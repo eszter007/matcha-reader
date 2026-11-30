@@ -70,6 +70,7 @@
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
+#include "util/TaskWatchdog.h"
 #include "util/Timezones.h"
 
 #if CROSSPOINT_VECTOR_FONTS
@@ -1268,6 +1269,14 @@ static void runPowerUpAction() {
 }
 
 void loop() {
+  // Watched from the first loop, not setup(): boot work such as the stats journal compact is not
+  // a hang. Fed once per loop; long jobs inside one loop feed it themselves.
+  static bool watchingForHangs = false;
+  if (!watchingForHangs) {
+    watchCurrentTaskForHangs();
+    watchingForHangs = true;
+  }
+  resetTaskWatchdogIfSubscribed();
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
   static unsigned long lastMemPrint = 0;

@@ -39,6 +39,7 @@
 // viewing (ReaderActivity::onGoToBmpViewer), so nothing in this file references it.
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
+#include "util/TaskWatchdog.h"
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -82,8 +83,11 @@ void ActivityManager::renderTaskTrampoline(void* param) {
 }
 
 void ActivityManager::renderTaskLoop() {
+  watchCurrentTaskForHangs();
   while (true) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    resetTaskWatchdogIfSubscribed();
+    // Wake each second while idle to feed the watchdog; only a stuck render() stops feeding.
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) == 0) continue;
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
     RenderLock lock;
