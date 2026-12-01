@@ -12,6 +12,7 @@
 
 #include "SyncEngine.h"
 #include "activities/reader/ProgressFile.h"
+#include "stats/StatsSync.h"
 
 namespace {
 struct SleepBook {
@@ -170,4 +171,8 @@ void syncEngine::syncOnSleep() {
   sleepBook.reset();
   LOG_INF("SYNC", "Sync on sleep: contacting the server");
   uploadUnlessBehind(book.path, book.progress);
+  // Reading time too, so the CrossPoint app shows this session without a manual sync.
+  if (KOREADER_STORE.getServerType() == KOReaderServerType::CROSSPOINT) {
+    statsSync::run("", "", true);
+  }
 }
