@@ -64,7 +64,8 @@ bool prepareSleepSync();
 
 // Syncs the recorded book without asking anything: extensions first, then the
 // local position is uploaded unless the server is further ahead, which is left
-// for a manual sync. The caller has WiFi up.
+// for a manual sync. A CrossPoint server then also gets the reading stats.
+// The caller has WiFi up.
 void syncOnSleep();
 
 // Fetches the server's position for the book, then uploads `progress` unless the server is further

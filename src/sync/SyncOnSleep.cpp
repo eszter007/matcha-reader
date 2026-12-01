@@ -12,6 +12,7 @@
 
 #include "SyncEngine.h"
 #include "activities/reader/ProgressFile.h"
+#include "stats/StatsSync.h"
 
 namespace {
 struct SleepBook {
@@ -169,5 +170,7 @@ void syncEngine::syncOnSleep() {
   const SleepBook book = std::move(*sleepBook);
   sleepBook.reset();
   LOG_INF("SYNC", "Sync on sleep: contacting the server");
-  uploadUnlessBehind(book.path, book.progress);
+  // The reader recorded this session's minutes when it closed. Skipped when the server could not be
+  // reached, so sleep does not wait out more timeouts.
+  if (uploadUnlessBehind(book.path, book.progress)) statsSync::run("", "", /*background=*/true);
 }

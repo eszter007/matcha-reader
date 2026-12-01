@@ -470,7 +470,7 @@ bool buildBatch(const std::vector<PendingBook>& books, BookCursor& at, const int
 }
 }  // namespace
 
-bool statsSync::run(const std::string& bookPath, const std::string& documentHash) {
+bool statsSync::run(const std::string& bookPath, const std::string& documentHash, const bool background) {
   tm local{};
   if (!ready(local)) return false;
 
@@ -493,7 +493,8 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
   books.reserve(ReadingStatsStore::MAX_BOOKS);
   std::vector<AccountBaseline> baselines;
   std::vector<ActivityBook> activityBooks;
-  if (HalMemory::getDefaultHeap().largestBlockBytes >= MAX_ACTIVITY_BOOKS * sizeof(ActivityBook) + 1024) {
+  if (!background &&
+      HalMemory::getDefaultHeap().largestBlockBytes >= MAX_ACTIVITY_BOOKS * sizeof(ActivityBook) + 1024) {
     activityBooks.reserve(MAX_ACTIVITY_BOOKS);
   }
   uint32_t ownTimeOfDay[ReadingStatsStore::TIME_OF_DAY_BUCKETS] = {};
@@ -563,8 +564,8 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
 
   // The progress index too: loaded once TLS holds its buffers, it would need a large block next to them.
   remoteProgress::Feed feed;
-  const bool feedReady = feed.begin(accountKey());
-  if (!feedReady) LOG_ERR("STATS", "Not enough heap for the progress index");
+  const bool feedReady = !background && feed.begin(accountKey());
+  if (!background && !feedReady) LOG_ERR("STATS", "Not enough heap for the progress index");
 
   auto http = makeUniqueNoThrow<freeink::SecureHttpClient>();
   if (!http || !heapForTls()) return false;
@@ -618,7 +619,7 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
   }
   // Only after a complete upload: then the server holds everything the baselines count.
   if (ok) downloadOverview(*http, baselines);
-  downloadActivity(*http, activityBooks);
+  if (!background) downloadActivity(*http, activityBooks);
   if (feedReady) pullProgress(*http, feed);
   // Free the TLS session before the progress request that follows.
   http->end();
