@@ -6,10 +6,13 @@ All POD fields are written in the ESP32 little-endian representation used by
 
 ## `book.bin`
 
-### Version 11
+### Version 12
 
 `book.bin` stores EPUB metadata plus lookup tables for spine and TOC entries.
 The current firmware writes this version from `BookMetadataCache`.
+
+Version 12 stores TOC titles without soft hyphens (U+00AD). The layout is
+unchanged from version 11.
 
 Version 11 appends one byte to the metadata block: `pageProgressionRtl`, 1 when
 the OPF spine declares `page-progression-direction="rtl"`. The reader opens a
@@ -22,7 +25,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 11
+#define EXPECTED_VERSION 12
 #define MAX_STRING_LENGTH 65535
 
 struct String {
