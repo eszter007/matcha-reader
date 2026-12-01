@@ -4,6 +4,7 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -571,7 +572,10 @@ bool PngToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
 }
 
 bool PngToFramebufferConverter::decoderFitsHeap() {
-  return ESP.getMaxAllocHeap() >= PNG_DECODER_SIZE && ESP.getFreeHeap() >= MIN_FREE_HEAP_FOR_PNG;
+  // The default heap, not the internal one: with PSRAM, malloc places a block this large there, so a
+  // fragmented internal heap must not refuse a decoder that would fit.
+  const HalMemory::HeapStats heap = HalMemory::getDefaultHeap();
+  return heap.largestBlockBytes >= PNG_DECODER_SIZE && heap.freeBytes >= MIN_FREE_HEAP_FOR_PNG;
 }
 
 bool PngToFramebufferConverter::supportsFormat(const std::string& extension) {
