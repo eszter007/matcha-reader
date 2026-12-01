@@ -922,14 +922,14 @@ bool EpubReaderWordLookupActivity::resolveOpenPoint() {
   // English, where every word is -- so a hold that lands on a gutter, on furigana (drawn outside
   // the cell), or on a particle between two matches hits nothing exactly. On the device that was
   // most holds, and they fell back to a cursor in the middle of the page (#278 follow-up).
+  // Decide only once the cells around the hold are mapped: before that, the word the finger is
+  // really on may not be segmented yet, and the pick would be its mapped neighbour or a shorter
+  // word inside it (か月 for 一か月). The rest of the page can still be cold -- waiting for all of it
+  // was the whole hold-to-definition delay on a slow card.
+  if (!scan.isDone() && !ensureHeldNeighbourhoodMapped()) return false;
   int hit = selectableIndexAtPoint(openAtX, openAtY);
   bool openDefinition = hit >= 0;
   if (hit < 0) {
-    // Snap only once the cells around the hold are mapped: before that, the word the finger is
-    // really on may simply not be segmented yet, and snapping would pick its already-mapped
-    // neighbour. The rest of the page can still be cold -- waiting for all of it was the whole
-    // hold-to-definition delay on a slow card.
-    if (!scan.isDone() && !heldNeighbourhoodMapped()) return false;
     int distance = 0;
     hit = nearestSelectableToPoint(openAtX, openAtY, distance);
     // Nothing selectable on the page at all: leave the panel where the caller put it.
@@ -986,7 +986,7 @@ bool EpubReaderWordLookupActivity::nearestGlyphToPoint(const int x, const int y,
   return true;
 }
 
-bool EpubReaderWordLookupActivity::heldNeighbourhoodMapped() const {
+bool EpubReaderWordLookupActivity::ensureHeldNeighbourhoodMapped() {
   if (openAimGlyph == SIZE_MAX || openAimGlyph >= scan.onPageGlyphCount()) return false;
   const uint16_t column = scan.allGlyphs[openAimGlyph].column;
   const size_t reach = static_cast<size_t>(WordSelectionScan::kMaxLookupChars);
@@ -995,7 +995,18 @@ bool EpubReaderWordLookupActivity::heldNeighbourhoodMapped() const {
     if (scan.allGlyphs[i].column != column) break;
     if (!scan.isGlyphMapped(i)) return false;
   }
-  return true;
+  // A word that starts before the held cell (the 一 of 一か月 when か was held) is not recorded
+  // by the aimed pass, so map the cells such a word can start on before snapping to a neighbour.
+  const uint32_t paragraph = scan.allGlyphs[openAimGlyph].paragraphIndex;
+  const size_t back = static_cast<size_t>(WordSelectionScan::kMaxMatchChars);
+  size_t earliestUnmapped = SIZE_MAX;
+  for (size_t i = openAimGlyph; i-- > 0 && openAimGlyph - i < back;) {
+    if (scan.allGlyphs[i].paragraphIndex != paragraph) break;
+    if (!scan.isGlyphMapped(i)) earliestUnmapped = i;
+  }
+  if (earliestUnmapped == SIZE_MAX) return true;
+  scan.aimAtGlyph(earliestUnmapped);
+  return false;
 }
 
 int EpubReaderWordLookupActivity::nearestSelectableToPoint(const int x, const int y, int& outDistance) const {
@@ -1028,15 +1039,22 @@ int EpubReaderWordLookupActivity::selectableIndexAtPoint(const int x, const int 
   // buildBoxesFor so the hit test and the drawn highlight can never disagree. A few hundred
   // iterations of integer compares is nothing against the e-ink refresh a tap triggers.
   HighlightBox boxes[kMaxHighlightBoxes];
+  // Scans aimed mid-page can leave overlapping words (か月 inside 一か月); the earliest start is
+  // the one a straight walk of the page would have chosen.
+  int best = -1;
   const int total = static_cast<int>(scan.selectToAllIdx.size());
   for (int idx = 0; idx < total; idx++) {
+    if (best >= 0 && scan.selectToAllIdx[idx] >= scan.selectToAllIdx[best]) continue;
     const int count = buildBoxesFor(idx, boxes);
     for (int b = 0; b < count; b++) {
       const HighlightBox& box = boxes[b];
-      if (x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h) return idx;
+      if (x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h) {
+        best = idx;
+        break;
+      }
     }
   }
-  return -1;
+  return best;
 }
 
 void EpubReaderWordLookupActivity::refreshCursorBoxes() {
