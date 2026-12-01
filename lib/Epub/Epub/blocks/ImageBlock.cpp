@@ -3,6 +3,7 @@
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <Serialization.h>
@@ -168,7 +169,9 @@ int loadPxcSlot(uint64_t cacheHash, HalFile& cacheFile, uint16_t cachedWidth, ui
     // Gate on THIS chunk, not the whole payload: the point of chunking is that a partial hold is
     // still worth having. maxAlloc is the binding constraint in practice -- measured declining at
     // maxAlloc=20468 for a 16KB chunk, i.e. the chunk fit and only the margin did not.
-    if (ESP.getFreeHeap() < want + PXC_HEAP_RESERVE || ESP.getMaxAllocHeap() < want + PXC_MAX_ALLOC_RESERVE) {
+    // The default heap: with PSRAM, malloc places a chunk this large there.
+    const HalMemory::HeapStats heap = HalMemory::getDefaultHeap();
+    if (heap.freeBytes < want + PXC_HEAP_RESERVE || heap.largestBlockBytes < want + PXC_MAX_ALLOC_RESERVE) {
       break;
     }
     pxcChunks[i] = makeUniqueNoThrow<uint8_t[]>(want);

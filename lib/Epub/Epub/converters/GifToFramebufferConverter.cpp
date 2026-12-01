@@ -265,7 +265,8 @@ bool GifToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
   ImageDimensions sourceDimensions;
   if (!validateAndStoreDimensions(info.canvasWidth, info.canvasHeight, sourceDimensions, "GIF")) return false;
 
-  const size_t freeHeap = HalMemory::getInternalHeap().freeBytes;
+  // The default heap: with PSRAM, malloc places the decoder there.
+  const size_t freeHeap = HalMemory::getDefaultHeap().freeBytes;
   if (freeHeap < MIN_FREE_HEAP_FOR_GIF) {
     LOG_ERR("GIF", "Not enough heap for GIF decoder (%u free, need %u)", freeHeap, MIN_FREE_HEAP_FOR_GIF);
     return false;
