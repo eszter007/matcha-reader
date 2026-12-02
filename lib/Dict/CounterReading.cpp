@@ -415,11 +415,87 @@ bool readCounter(const uint64_t number, const Counter& c, std::string& out) {
   return true;
 }
 
+// Value of one kanji numeral at the start of `s`: 0-9 for a digit, 10-1000 for 十百千, 10^4-10^12
+// for 万億兆. 0 with `len` 0 when none.
+uint64_t kanjiNumeral(const std::string_view s, size_t& len) {
+  constexpr struct {
+    const char* text;
+    uint64_t value;
+  } kNumerals[] = {{"〇", 0},
+                   {"一", 1},
+                   {"二", 2},
+                   {"三", 3},
+                   {"四", 4},
+                   {"五", 5},
+                   {"六", 6},
+                   {"七", 7},
+                   {"八", 8},
+                   {"九", 9},
+                   {"十", 10},
+                   {"百", 100},
+                   {"千", 1000},
+                   {"万", 10000},
+                   {"億", 100000000ull},
+                   {"兆", 1000000000000ull}};
+  for (const auto& k : kNumerals) {
+    if (startsWith(s, k.text)) {
+      len = std::strlen(k.text);
+      return k.value;
+    }
+  }
+  len = 0;
+  return 0;
+}
+
+// 二十一 -> 21, 三千五百 -> 3500, 二〇二四 -> 2024 (digit by digit), 五万 -> 50000.
+bool parseKanjiNumber(std::string_view s, uint64_t& out) {
+  uint64_t total = 0, section = 0, digits = 0;
+  bool anyDigit = false;
+  while (!s.empty()) {
+    size_t len;
+    const uint64_t v = kanjiNumeral(s, len);
+    if (len == 0) return false;
+    s.remove_prefix(len);
+    if (v < 10) {
+      digits = digits * 10 + v;
+      anyDigit = true;
+      if (digits > kMaxNumber) return false;
+    } else if (v < 10000) {
+      section += (anyDigit ? digits : 1) * v;
+      digits = 0;
+      anyDigit = false;
+    } else {
+      section += digits;
+      if (section == 0) section = 1;
+      if (section > kMaxNumber / v) return false;
+      total += section * v;
+      section = digits = 0;
+      anyDigit = false;
+    }
+  }
+  out = total + section + digits;
+  return out > 0 && out <= kMaxNumber;
+}
+
 }  // namespace
+
+size_t kanjiNumberLength(const std::string_view text) {
+  size_t at = 0;
+  while (at < text.size()) {
+    size_t len;
+    const uint64_t v = kanjiNumeral(text.substr(at), len);
+    if (len == 0 || (at == 0 && v >= 10000)) break;
+    at += len;
+  }
+  return at;
+}
 
 bool parseNumber(const std::string_view digits, uint64_t& out) {
   out = 0;
   if (digits.empty()) return false;
+  if (static_cast<unsigned char>(digits[0]) >= 0xE3 && static_cast<unsigned char>(digits[0]) != 0xEF) {
+    return parseKanjiNumber(digits, out);
+  }
   for (size_t i = 0; i < digits.size();) {
     uint64_t d;
     const auto c = static_cast<unsigned char>(digits[i]);
