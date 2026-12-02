@@ -1031,6 +1031,19 @@ void WordSelectionScan::scanOnePosition() {
       result.matchLength = counterBytes;
       result.deinflected = false;
     }
+  } else if (digitGlyphs == 0 && std::strcmp(DictIndex::languageFolder(), "jp") == 0) {
+    // A kanji number with a counter (八歳, 二十人) likewise, unless the dictionary has the whole
+    // word (十分, 一人, 一番).
+    const size_t numberBytes = CounterReading::kanjiNumberLength(text);
+    const size_t counterBytes =
+        numberBytes > 0 ? CounterReading::matchCounter(std::string_view(text).substr(numberBytes)) : 0;
+    uint64_t number = 0;
+    if (counterBytes > 0 && numberBytes + counterBytes > (hasMatch ? result.matchLength : 0) &&
+        CounterReading::parseNumber(std::string_view(text).substr(0, numberBytes), number)) {
+      hasMatch = true;
+      result.matchLength = numberBytes + counterBytes;
+      result.deinflected = false;
+    }
   }
   // Declared out here so the push below can record the match's cell span (see GlyphRef::matchLen).
   int matchChars = 0;
