@@ -2131,7 +2131,7 @@ void EpubReaderActivity::dropSectionsKeepingPosition() {
   if (verticalSection) {
     cachedSpineIndex = currentSpineIndex;
     nextPageNumber = verticalSection->currentPage;
-    cachedChapterTotalPageCount = verticalSection->pageCount;
+    cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
     cachedVisibleTextOffset = visibleOffsetForPage(verticalSection->currentPage);
   } else if (section) {
     cachedSpineIndex = currentSpineIndex;
@@ -2845,7 +2845,7 @@ void EpubReaderActivity::applyOrientation(const uint8_t orientation) {
     RenderLock lock(*this);
     if (verticalSection) {
       cachedSpineIndex = currentSpineIndex;
-      cachedChapterTotalPageCount = verticalSection->pageCount;
+      cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
       nextPageNumber = verticalSection->currentPage;
     } else if (section) {
       rememberCurrentContentOffset();
@@ -2889,7 +2889,7 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
     RenderLock lock(*this);
     if (verticalSection) {
       cachedSpineIndex = currentSpineIndex;
-      cachedChapterTotalPageCount = verticalSection->pageCount;
+      cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
       nextPageNumber = verticalSection->currentPage;
     } else if (section) {
       rememberCurrentContentOffset();
@@ -3277,7 +3277,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       rememberCurrentContentOffset();
       if (verticalSection) {
         cachedSpineIndex = currentSpineIndex;
-        cachedChapterTotalPageCount = verticalSection->pageCount;
+        cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
         nextPageNumber = verticalSection->currentPage;
       } else if (section) {
         cachedSpineIndex = currentSpineIndex;
@@ -4584,7 +4584,7 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   // Also saved after following a link: footnote links and contents-page links cannot be told apart,
   // and after a contents link this is the page being read. Back returns through the link stack.
   const int page = vertical ? verticalSection->currentPage : section->currentPage;
-  const int pageCount = vertical ? verticalSection->pageCount : section->estimatedTotalPages();
+  const int pageCount = vertical ? verticalSection->estimatedTotalPages() : section->estimatedTotalPages();
   if (currentSpineIndex != lastSavedSpineIndex || page != lastSavedPage || pageCount != lastSavedPageCount) {
     saveProgress(currentSpineIndex, page, pageCount, verticalOverride, furiganaOverride);
   }
@@ -5441,9 +5441,10 @@ EpubReaderActivity::SectionPageSpan EpubReaderActivity::sectionPageSpan() const 
   const int rawCount = chapterPageTotal(0);
   if (verticalSection && verticalSection->isBuilding()) {
     // Mid-build, pageCount is only how far the slices got, and the page on screen can be the one
-    // the current slice just laid out. Count against the chapter's last known length, as below.
+    // the current slice just laid out. Count against the chapter's last known length or the
+    // build's estimate, whichever is longer.
     const bool knownLength = cachedChapterTotalPageCount > 0 && currentSpineIndex == cachedSpineIndex;
-    const int total = std::max(knownLength ? cachedChapterTotalPageCount : rawCount, rawPage + 1);
+    const int total = std::max({knownLength ? cachedChapterTotalPageCount : 0, rawCount, rawPage + 1});
     return {std::max(rawPage + 1, 1), total};
   }
   if (rawCount <= 0) {
@@ -6467,7 +6468,7 @@ void EpubReaderActivity::renderStatusBar() const {
 
   // section is null in vertical mode (verticalSection owns the chapter there), and null again
   // between chapters -- upstream can't hit either case, so its call was unguarded.
-  const bool building = section && section->isBuilding();
+  const bool building = (section && section->isBuilding()) || (verticalSection && verticalSection->isBuilding());
   // Time left is measured in the unit the pace learns from, from the top of the page on screen (it
   // is still to be read): characters where the book has a count, else the share of the book's
   // bytes. Pages are the fallback while the position is unknown.
@@ -9018,7 +9019,7 @@ int EpubReaderActivity::builtPageCount(const int fallback) const {
 }
 
 int EpubReaderActivity::chapterPageTotal(const int fallback) const {
-  return verticalSection ? verticalSection->pageCount : section ? section->estimatedTotalPages() : fallback;
+  return verticalSection ? verticalSection->estimatedTotalPages() : section ? section->estimatedTotalPages() : fallback;
 }
 
 CrossPointPosition EpubReaderActivity::getCurrentPosition() const {

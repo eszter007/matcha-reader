@@ -11,6 +11,7 @@
 
 #include "Epub.h"
 #include "FootnoteEntry.h"
+#include "PageCountEstimate.h"
 #include "ReaderRenderSpec.h"
 
 class Page;
@@ -54,11 +55,7 @@ class Section {
     // HTML byte progress, for estimating the section's total page count while it's still building.
     uint32_t bytesConsumed = 0;
     uint32_t totalBytes = 0;
-    // Exponentially-smoothed page-count estimate (0 = not yet seeded) and the bytesConsumed at its
-    // last update. The raw byte-ratio estimate jitters as the build crosses dense/sparse regions;
-    // the EMA is stepped once per build advance (not per redraw) to damp that wobble.
-    float smoothedEstimate = 0;
-    uint32_t smoothedAtConsumed = 0;
+    PageCountEstimate estimate;
     // Held for the whole build, not per tick. Laying out pages is not "idle" just because no
     // button was pressed: the main loop drops the CPU to LOW_POWER_FREQ after
     // IDLE_POWER_SAVING_MS of no input (10 MHz, or 80 with a USB host, against 160 on the C3). A per-tick lock let the

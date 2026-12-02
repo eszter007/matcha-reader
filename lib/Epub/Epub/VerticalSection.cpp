@@ -26,6 +26,7 @@
 #include "Epub/converters/ImageDimsProbe.h"
 #include "Epub/parsers/XhtmlDoctype.h"
 #include "GfxRenderer.h"
+#include "PageCountEstimate.h"
 #include "ReaderFontScale.h"
 #include "VisibleTextUtils.h"
 
@@ -2249,6 +2250,10 @@ struct VerticalSection::BuildContext {
   // A slice deadline suspended the parser mid-buffer; it is resumed before more is read.
   bool suspended = false;
   bool suspendedOnFinalBuffer = false;
+  // HTML byte progress, recorded after each slice for estimatedTotalPages().
+  uint32_t bytesConsumed = 0;
+  uint32_t totalBytes = 0;
+  PageCountEstimate estimate;
 };
 
 VerticalSection::VerticalSection(const std::shared_ptr<Epub>& epub, const int spineIndex, GfxRenderer& renderer)
@@ -2268,6 +2273,11 @@ void VerticalSection::abandonBuild() {
   pageOffsets_.clear();
   pageCount = 0;
   loadedPageIndex_ = -1;
+}
+
+uint16_t VerticalSection::estimatedTotalPages() const {
+  if (!build_) return pageCount;
+  return build_->estimate.update(pageCount, build_->bytesConsumed, build_->totalBytes, pageCount);
 }
 
 bool VerticalSection::createSectionFile(const ReaderRenderSpec& spec) {
@@ -2566,6 +2576,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
     abandonBuild();
     return false;
   }
+  b.totalBytes = static_cast<uint32_t>(b.htmlFile.size());
   b.starvedInLayout = starvedGlyphCount(renderer) - b.starvedGlyphsAtStart;
   return true;
 }
@@ -2589,6 +2600,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
   const auto inProgress = [&] {
     accountStarved();
     pageCount = static_cast<uint16_t>(pageOffsets_.size());
+    b.bytesConsumed = static_cast<uint32_t>(b.htmlFile.position());
     return BuildStep::InProgress;
   };
 
