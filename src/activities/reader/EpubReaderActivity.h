@@ -44,7 +44,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int shownPage(int fallback) const;
   // Pages laid out so far; while a horizontal chapter builds, only up to its build watermark.
   int builtPageCount(int fallback) const;
-  // The chapter's page total: estimated while a horizontal chapter builds, exact otherwise.
+  // The chapter's page total: estimated while the chapter builds, exact otherwise.
   int chapterPageTotal(int fallback) const;
   // Content offset of a page of the current chapter in the active layout; nullopt past the built pages.
   std::optional<uint32_t> visibleOffsetForPage(int page) const;
