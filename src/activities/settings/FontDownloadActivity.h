@@ -146,6 +146,7 @@ class FontDownloadActivity final : public UiListActivity {
   bool parseManifestFile();
   void trimCatalogTo(const std::vector<int>& familyIndices);
   void restoreCatalog();
+  bool parseManifest(HalFile& manifestFile);
   // cppcheck-suppress arithOperationsOnVoidPointer // unique_ptr<char[]>::get() is char*, not void*
   const char* str(StrRef ref) const { return stringArena_ ? stringArena_.get() + ref : ""; }
   // Returns false if the string does not fit the arena reserved for the manifest.

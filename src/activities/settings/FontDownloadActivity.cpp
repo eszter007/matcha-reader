@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -17,6 +18,7 @@
 #include <cstring>
 
 #include "CrossPointSettings.h"
+#include "FontManifestReader.h"
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
@@ -228,6 +230,8 @@ void FontDownloadActivity::onWifiSelectionComplete(const bool success) {
 void FontDownloadActivity::clearManifest() {
   // Swap rather than clear: clear() keeps the capacity, and this runs to hand
   // the heap back while the error screen is up. Reverse allocation order.
+  std::vector<fui::ListItem>().swap(rowItems_);
+  std::vector<std::string>().swap(rowLabels_);
   std::vector<int>().swap(filteredIndices_);
   std::vector<ManifestFamily>().swap(families_);
   std::vector<StrRef>().swap(scriptGroupLabels_);
@@ -302,26 +306,29 @@ bool FontDownloadActivity::parseManifestFile() {
     return false;
   }
 
+  const bool parsed = parseManifest(manifestFile);
+  manifestFile.close();
+  Storage.remove(MANIFEST_TMP);
+  return parsed;
+}
+
+bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
+  FontManifestReader reader(manifestFile);
   JsonDocument doc;
   DeserializationError err;
   {
-    // "styles" is the only key the catalog never reads. Dropping it keeps the
-    // DOM about 1KB smaller while it coexists with the arena allocated below.
     JsonDocument filter;
     filter["version"] = true;
     filter["baseUrl"] = true;
     filter["scriptGroups"][0]["tag"] = true;
     filter["scriptGroups"][0]["label"] = true;
-    filter["families"][0]["name"] = true;
-    filter["families"][0]["description"] = true;
-    filter["families"][0]["scripts"] = true;
-    filter["families"][0]["files"][0]["name"] = true;
-    filter["families"][0]["files"][0]["size"] = true;
-    filter["families"][0]["files"][0]["crc32"] = true;
-    err = deserializeJson(doc, manifestFile, DeserializationOption::Filter(filter));
+    if (filter.overflowed()) {
+      LOG_ERR("FONT", "OOM building manifest header filter");
+      errorMessage_ = tr(STR_MEMORY_ERROR);
+      return false;
+    }
+    err = deserializeJson(doc, reader, DeserializationOption::Filter(filter));
   }
-  manifestFile.close();
-
   if (err) {
     LOG_ERR("FONT", "Manifest parse error: %s (%u free, %u max block)", err.c_str(), ESP.getFreeHeap(),
             ESP.getMaxAllocHeap());
@@ -339,7 +346,25 @@ bool FontDownloadActivity::parseManifestFile() {
   }
 
   JsonArray groupsArr = doc["scriptGroups"].as<JsonArray>();
-  JsonArray familiesArr = doc["families"].as<JsonArray>();
+  err = reader.locateFamilies();
+  if (err) {
+    LOG_ERR("FONT", "Cannot locate manifest families: %s", err.c_str());
+    errorMessage_ = err == DeserializationError::NoMemory ? tr(STR_MEMORY_ERROR) : tr(STR_INVALID_FONT_MANIFEST);
+    return false;
+  }
+  JsonDocument filter;
+  filter["name"] = true;
+  filter["description"] = true;
+  filter["scripts"] = true;
+  filter["files"][0]["name"] = true;
+  filter["files"][0]["size"] = true;
+  filter["files"][0]["crc32"] = true;
+  if (filter.overflowed()) {
+    LOG_ERR("FONT", "OOM building manifest family filter");
+    errorMessage_ = tr(STR_MEMORY_ERROR);
+    return false;
+  }
+  size_t familyCount = 0;
 
   // Size the arena and the file table in one pass so neither reallocates while
   // the catalog is built: a mid-build growth would both fragment the heap and
@@ -351,7 +376,23 @@ bool FontDownloadActivity::parseManifestFile() {
   for (size_t groupIndex = 0; groupIndex < groupCount; groupIndex++) {
     arenaBytes += std::strlen(groupsArr[groupIndex]["label"] | "") + 1;
   }
-  for (JsonObject fObj : familiesArr) {
+  JsonDocument entry;
+  const auto readFamily = [&] {
+    err = reader.nextFamily(entry, filter);
+    if (err) {
+      LOG_ERR("FONT", "Manifest family parse error: %s", err.c_str());
+      errorMessage_ = err == DeserializationError::NoMemory ? tr(STR_MEMORY_ERROR) : tr(STR_INVALID_FONT_MANIFEST);
+    }
+    return !err && !entry.isNull();
+  };
+  while (readFamily()) {
+    JsonObject fObj = entry.as<JsonObject>();
+    // List actions carry a signed 16-bit row index, including the two bulk actions.
+    if (++familyCount > INT16_MAX - 1) {
+      LOG_ERR("FONT", "Too many manifest families");
+      errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+      return false;
+    }
     arenaBytes += std::strlen(fObj["name"] | "") + 1;
     arenaBytes += std::strlen(fObj["description"] | "") + 1;
     for (JsonObject fileObj : fObj["files"].as<JsonArray>()) {
@@ -359,6 +400,7 @@ bool FontDownloadActivity::parseManifestFile() {
       manifestFileCount++;
     }
   }
+  if (err) return false;
 
   // Release the previous catalog before measuring, so a retry is judged on the
   // heap the build will really see rather than on one still holding the state
@@ -376,11 +418,11 @@ bool FontDownloadActivity::parseManifestFile() {
   // are reserved at the end of this function, while the document is still live.
   // sizeof the element types rather than constants, so the arithmetic follows
   // the structs.
-  const size_t rowCapacity = std::max(familiesArr.size() + 2, groupCount + 1);
+  const size_t rowCapacity = std::max(familyCount + 2, groupCount + 1);
   const size_t fileTableBytes = manifestFileCount * sizeof(ManifestFile);
-  const size_t familyTableBytes = familiesArr.size() * sizeof(ManifestFamily);
+  const size_t familyTableBytes = familyCount * sizeof(ManifestFamily);
   const size_t groupLabelBytes = groupCount * sizeof(StrRef);
-  const size_t filteredIndexBytes = familiesArr.size() * sizeof(int);
+  const size_t filteredIndexBytes = familyCount * sizeof(int);
   const size_t rowLabelBytes = rowCapacity * sizeof(decltype(rowLabels_)::value_type);
   const size_t rowItemBytes = rowCapacity * sizeof(decltype(rowItems_)::value_type);
   const size_t buildBytes = arenaBytes + fileTableBytes + familyTableBytes + groupLabelBytes + filteredIndexBytes +
@@ -415,7 +457,20 @@ bool FontDownloadActivity::parseManifestFile() {
     return false;
   }
 
-  scriptGroupLabels_.reserve(groupCount);
+  // With exceptions disabled, vector::reserve aborts on OOM. Check each block
+  // against the heap left by the preceding reservations.
+  const auto reserveRows = [this](auto& rows, size_t count) {
+    if (count <= rows.capacity()) return true;
+    const size_t bytes = count * sizeof(rows[0]);
+    if (HalMemory::getDefaultHeap().largestBlockBytes < bytes) {
+      LOG_ERR("FONT", "OOM: %zu byte manifest table", bytes);
+      errorMessage_ = tr(STR_MEMORY_ERROR);
+      return false;
+    }
+    rows.reserve(count);
+    return true;
+  };
+  if (!reserveRows(scriptGroupLabels_, groupCount)) return false;
   if (groupsArr.size() > MAX_SCRIPT_GROUPS) {
     LOG_ERR("FONT", "Manifest declares more than %zu script groups; extra groups ignored", MAX_SCRIPT_GROUPS);
   }
@@ -436,10 +491,20 @@ bool FontDownloadActivity::parseManifestFile() {
     scriptGroupLabels_.push_back(labelRef);
   }
 
-  families_.reserve(familiesArr.size());
-  filteredIndices_.reserve(familiesArr.size());
+  if (!reserveRows(families_, familyCount) || !reserveRows(filteredIndices_, familyCount)) return false;
 
-  for (JsonObject fObj : familiesArr) {
+  if (!reader.rewindFamilies()) {
+    LOG_ERR("FONT", "Cannot rewind manifest families");
+    errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+    return false;
+  }
+  while (readFamily()) {
+    JsonObject fObj = entry.as<JsonObject>();
+    if (families_.size() == familyCount) {
+      LOG_ERR("FONT", "Manifest family count changed while reading");
+      errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+      return false;
+    }
     ManifestFamily family;
     if (!internString(fObj["name"] | "", family.name) || !internString(fObj["description"] | "", family.description)) {
       errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
@@ -476,6 +541,11 @@ bool FontDownloadActivity::parseManifestFile() {
       file.crc32 = fileObj["crc32"].as<uint32_t>();
 
       family.totalSize += file.size;
+      if (fileEntryCount_ >= manifestFileCount) {
+        LOG_ERR("FONT", "Manifest file count changed while reading");
+        errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+        return false;
+      }
       files_[fileEntryCount_++] = file;
     }
     family.fileCount = fileEntryCount_ - family.fileStart;
@@ -508,10 +578,10 @@ bool FontDownloadActivity::parseManifestFile() {
     families_.push_back(family);
   }
 
-  // rowCapacity is the figure the gate above budgeted for; reuse it rather than
-  // recomputing, so the two cannot drift apart.
-  rowLabels_.reserve(rowCapacity);
-  rowItems_.reserve(rowCapacity);
+  if (err) return false;
+
+  // rowCapacity is the figure the gate above budgeted for.
+  if (!reserveRows(rowLabels_, rowCapacity) || !reserveRows(rowItems_, rowCapacity)) return false;
 
   LOG_DBG("FONT", "Manifest loaded: %zu families, %zu script groups", families_.size(), scriptGroupLabels_.size());
   return true;
