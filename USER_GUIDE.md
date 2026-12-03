@@ -1,6 +1,6 @@
-# CrossPoint User Guide
+# Matcha Reader User Guide
 
-This guide covers the **CrossPoint** firmware as shipped in Matcha Reader: the buttons, the main screens and the reading features.
+This guide covers the **Matcha** firmware as shipped in Matcha Reader: the buttons, the main screens and the reading features.
 
 > [!TIP]
 > Japanese and Chinese dictionaries, fonts, and manga or manhua must be converted before the device can use them.
