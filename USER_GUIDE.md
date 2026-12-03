@@ -1,4 +1,4 @@
-# Matcha Reader User Guide
+# Matcha User Guide
 
 This guide covers the **Matcha** firmware as shipped in Matcha Reader: the buttons, the main screens and the reading features.
 
@@ -9,7 +9,7 @@ This guide covers the **Matcha** firmware as shipped in Matcha Reader: the butto
 > computer. The one exception is manga text recognition with Gemini, an option that sends page panels to Google using your own API key.
 > ([source](https://github.com/eszter007/matcha-reader-tools))
 
-- [CrossPoint User Guide](#crosspoint-user-guide)
+- [Matcha User Guide](#matcha-user-guide)
   - [1. Hardware Overview](#1-hardware-overview)
     - [Button Layout](#button-layout)
     - [Taking a Screenshot](#taking-a-screenshot)
