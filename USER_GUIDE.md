@@ -851,7 +851,7 @@ Sync keeps your reading position the same on every device that uses the same syn
 All settings live in **Settings → Connectivity → CrossPoint Sync**. Two of them decide what gets sent.
 
 **Server Type** tells the device what kind of server it talks to:
-- **Matcha**: The default CrossPoint sync server, or a self-hosted server that works like it. Sends the standard KOReader position plus a more precise position of its own.
+- **CrossPoint**: The default CrossPoint sync server, or a self-hosted server that works like it. Sends the standard KOReader position plus a more precise position of its own.
 - **KoSync**: Standard KOReader sync servers, e.g. `sync.koreader.rocks` or a self-hosted `koreader/kosync`. Sends only the standard KOReader data.
 - **Other**: Custom servers that support the extra CrossPoint data. With **Send Document Metadata** on, it can also send the ISBN, ASIN, series name and series number.
 
@@ -867,7 +867,7 @@ On each device:
 1. Go to **Settings → Connectivity → CrossPoint Sync**.
 2. Enter your **Username** and **Password**. Use the same ones on every device.
 3. Leave **Sync Server URL** empty, or enter `https://sync.crosspointreader.com`.
-4. Set **Server Type** to **Matcha**.
+4. Set **Server Type** to **CrossPoint**.
 5. On your first device, select **Sign Up** once to create the account. On every other device, select **Authenticate**.
 
 Accounts belong to one server. An account on `sync.koreader.rocks` does not exist on the CrossPoint server. Sign up again (you can reuse the same username and password), or use Option B to stay on the old server.
