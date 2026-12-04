@@ -1,5 +1,6 @@
 #include "Epub.h"
 
+#include <BitmapHelpers.h>
 #include <BmpToBmpConverter.h>
 #include <BufferedFile.h>
 #include <BuildScratch.h>
@@ -1187,8 +1188,11 @@ bool Epub::generateThumbBmp(int height, BmpConvertCancelFn shouldCancel, void* c
   // power-interrupted run leaves a 0-byte or truncated file. Answering "already generated" for
   // that husk made the failure permanent AND invisible -- the caller drew a placeholder forever
   // while this function reported success and never attempted the thumbnail again.
-  if (bmpCacheIsUsable("EBP", getThumbBmpPath(height))) {
-    return true;
+  const std::string thumbPath = getThumbBmpPath(height);
+  if (FsHelpers::hasCurrentThumbBmp("EBP", thumbPath, THUMB_BMP_FORMAT)) return true;
+  if (Storage.exists(thumbPath.c_str())) {
+    LOG_DBG("EBP", "Replacing outdated or incomplete thumb: %s", thumbPath.c_str());
+    Storage.remove(thumbPath.c_str());
   }
 
   if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {

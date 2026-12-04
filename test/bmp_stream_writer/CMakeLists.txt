@@ -1,7 +1,6 @@
 add_executable(BmpStreamWriterTest
   BmpStreamWriterTest.cpp
   ${REPO_ROOT}/lib/GfxRenderer/BmpStreamWriter.cpp
-  ThumbMidtonesStub.cpp
 )
 
 target_include_directories(BmpStreamWriterTest PRIVATE

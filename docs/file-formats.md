@@ -848,12 +848,16 @@ Distinct from the CLX1 index below, which serves the CrossPoint list view. The t
 separate indexes and separate filenames — sharing a path means each write destroys the other's
 index, so both rebuild on every switch between the views.
 
-`"LIBX"` magic, `uint8_t` version (currently 3), `uint32_t` entry count (rejected above 2048),
+`"LIBX"` magic, `uint8_t` version (currently 4), `uint32_t` entry count (rejected above 2048),
 then that many 15-byte records: `pathHash` (`uint32_t`), `fileSize` (`uint32_t`, the size of
 `panels.idx` for a manga folder, of the file itself for a `.matcha`), `modifiedStamp` (`uint32_t`, packed FAT date/time, 0 when the
 driver has none), `thumbHeight` (`uint16_t`, the cover height the thumbnail was verified for),
 and `flags` (`uint8_t`: bit 0 a verified thumbnail is present, bit 1 the book declares no cover).
 A mismatched magic, version or count is treated as no index at all and the scan runs in full.
+
+Cover thumbnails (`thumb_<height>.bmp`) are 1-bit BMPs with `THUMB_BMP_FORMAT` (currently 2) in the
+header's `bfReserved1`. A thumbnail without it is made again. Version 4 of this index was introduced
+so that every thumbnail is checked once for it.
 
 ## CLX1 — library index (`.crosspoint/library.idx`)
 

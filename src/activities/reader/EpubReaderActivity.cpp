@@ -1,5 +1,6 @@
 #include "EpubReaderActivity.h"
 
+#include <BitmapHelpers.h>
 #include <BlePageTurner.h>
 #include <DictIndex.h>
 #include <Epub/Kinsoku.h>
@@ -3113,7 +3114,7 @@ bool EpubReaderActivity::isAtEndOfBook() const { return epub && currentSpineInde
 std::string EpubReaderActivity::prepareEndOfBookCover(const int height) {
   if (!epub) return "";
   const std::string path = epub->getThumbBmpPath(height);
-  if (FsHelpers::hasCompleteBmp("ERS", path)) return path;
+  if (FsHelpers::hasCurrentThumbBmp("ERS", path, THUMB_BMP_FORMAT)) return path;
   // The JPEG decoder wants ~52 KB free, and at the end of a book the reading font and its glyph
   // caches still hold part of that. The ticket draws in the built-in UI fonts, so lend the decode
   // the SD fonts' memory and put them back afterwards: Back returns to the last page, which must

@@ -28,7 +28,7 @@ TEST(AbsoluteGrayscale, DitherersReportScratchAllocationFailure) {
   EXPECT_FALSE(failedAtkinson.isValid());
 
   rowAllocationToFail = 0;
-  Atkinson1BitDitherer failedOneBit(8);
+  FloydSteinberg1BitDitherer failedOneBit(8);
   rowAllocationToFail = -1;
   EXPECT_FALSE(failedOneBit.isValid());
 
@@ -37,7 +37,7 @@ TEST(AbsoluteGrayscale, DitherersReportScratchAllocationFailure) {
   rowAllocationToFail = -1;
   EXPECT_FALSE(failedFloyd.isValid());
   AtkinsonDitherer atkinson(8);
-  Atkinson1BitDitherer oneBit(8);
+  FloydSteinberg1BitDitherer oneBit(8);
   FloydSteinbergDitherer floyd(8);
   EXPECT_TRUE(atkinson.isValid());
   EXPECT_TRUE(oneBit.isValid());

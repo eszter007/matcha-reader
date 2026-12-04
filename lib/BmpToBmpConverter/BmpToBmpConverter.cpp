@@ -26,14 +26,6 @@ void write32(Print& out, const uint32_t v) {
   out.write(static_cast<uint8_t>((v >> 24) & 0xFF));
 }
 
-// A monochrome manga page is already spatially dithered. Box-filtering it back to gray and then
-// feeding that gray into Atkinson a second time otherwise biases small thumbnails toward black:
-// Atkinson intentionally propagates only 75% of the quantization error, so dark midtones lose
-// part of the error that would have restored their white-dot density. Apply a gentle, endpoint-
-// preserving midtone lift before the second dither. Pure line work (0) and paper (255) remain
-// byte-for-byte unchanged; the maximum lift is 32 at mid-gray.
-int restoreMonochromeMidtone(const int gray) { return gray + (gray * (255 - gray) + 255) / 510; }
-
 // `topDown` follows the SOURCE's row order: rows are emitted in the order they are read, so
 // letting the header describe that order is what avoids buffering the whole image just to flip
 // it (a 266x400 thumb would be ~14KB of it).
@@ -44,8 +36,8 @@ void writeBmpHeader1bit(Print& out, const int width, const int height, const boo
   out.write('B');
   out.write('M');
   write32(out, 62 + imageSize);
-  write32(out, 0);
-  write32(out, 62);  // 14 (file header) + 40 (DIB header) + 8 (palette)
+  write32(out, THUMB_BMP_FORMAT);  // bfReserved1, bfReserved2 = 0
+  write32(out, 62);                // 14 (file header) + 40 (DIB header) + 8 (palette)
 
   write32(out, 40);
   write32(out, static_cast<uint32_t>(width));
@@ -105,12 +97,11 @@ bool BmpToBmpConverter::bmpFileTo1BitBmpStreamWithSize(HalFile& srcFile, Print& 
     LOG_ERR("BMP", "OOM building %dx%d thumbnail", targetWidth, targetHeight);
     return false;
   }
-  Atkinson1BitDitherer dither(targetWidth);
+  FloydSteinberg1BitDitherer dither(targetWidth);
   if (!dither.isValid()) {
     LOG_ERR("BMP", "OOM allocating dither rows for %d px", targetWidth);
     return false;
   }
-  const bool restoreTone = src.is1Bit();
 
   const bool topDown = src.isTopDown();
   writeBmpHeader1bit(bmpOut, targetWidth, targetHeight, topDown);
@@ -122,7 +113,6 @@ bool BmpToBmpConverter::bmpFileTo1BitBmpStreamWithSize(HalFile& srcFile, Print& 
     for (int dx = 0; dx < targetWidth; dx++) {
       // No source pixel landed here (possible only at a rounding edge): treat as paper white.
       int gray = count[dx] ? static_cast<int>(sum[dx] / count[dx]) : 255;
-      if (restoreTone) gray = restoreMonochromeMidtone(gray);
       if (dither.processPixel(gray, dx)) {
         outRow[dx / 8] |= static_cast<uint8_t>(0x80 >> (dx % 8));  // palette index 1 = white
       }
@@ -248,10 +238,10 @@ bool BmpToBmpConverter::bmpFileToBmpStream(HalFile& bmpFile, Print& bmpOut, cons
     return false;
   }
   std::unique_ptr<AtkinsonDitherer> dither2;
-  std::unique_ptr<Atkinson1BitDitherer> dither1;
+  std::unique_ptr<FloydSteinberg1BitDitherer> dither1;
   if (!directNative) {
     if (oneBit) {
-      dither1 = makeUniqueNoThrow<Atkinson1BitDitherer>(dstW);
+      dither1 = makeUniqueNoThrow<FloydSteinberg1BitDitherer>(dstW);
     } else {
       dither2 = makeUniqueNoThrow<AtkinsonDitherer>(dstW, originalThresholds);
     }

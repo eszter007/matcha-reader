@@ -38,11 +38,11 @@ bool writeBmpHeader(Print& bmpOut, const int width, const int height, const bool
   const uint32_t headerSize = 54 + colors * 4;
   const uint32_t fileSize = headerSize + imageSize;
 
-  if (!writeByte(bmpOut, 'B') || !writeByte(bmpOut, 'M') || !write32(bmpOut, fileSize) || !write32(bmpOut, 0) ||
-      !write32(bmpOut, headerSize) || !write32(bmpOut, 40) || !write32Signed(bmpOut, width) ||
-      !write32Signed(bmpOut, -height) || !write16(bmpOut, 1) || !write16(bmpOut, bitsPerPixel) || !write32(bmpOut, 0) ||
-      !write32(bmpOut, imageSize) || !write32(bmpOut, 2835) || !write32(bmpOut, 2835) || !write32(bmpOut, colors) ||
-      !write32(bmpOut, colors)) {
+  if (!writeByte(bmpOut, 'B') || !writeByte(bmpOut, 'M') || !write32(bmpOut, fileSize) ||
+      !write16(bmpOut, oneBit ? THUMB_BMP_FORMAT : 0) || !write16(bmpOut, 0) || !write32(bmpOut, headerSize) ||
+      !write32(bmpOut, 40) || !write32Signed(bmpOut, width) || !write32Signed(bmpOut, -height) || !write16(bmpOut, 1) ||
+      !write16(bmpOut, bitsPerPixel) || !write32(bmpOut, 0) || !write32(bmpOut, imageSize) || !write32(bmpOut, 2835) ||
+      !write32(bmpOut, 2835) || !write32(bmpOut, colors) || !write32(bmpOut, colors)) {
     return false;
   }
 
@@ -120,8 +120,8 @@ bool BmpStreamWriter::begin(Print& output, const int width, const int height, co
   }
 
   if (oneBit) {
-    atkinson1BitDitherer = makeUniqueNoThrow<Atkinson1BitDitherer>(width);
-    if (!atkinson1BitDitherer || !atkinson1BitDitherer->isValid()) {
+    floydSteinberg1BitDitherer = makeUniqueNoThrow<FloydSteinberg1BitDitherer>(width);
+    if (!floydSteinberg1BitDitherer || !floydSteinberg1BitDitherer->isValid()) {
       LOG_ERR("BMP", "OOM: 1-bit ditherer");
       return false;
     }
@@ -146,9 +146,9 @@ bool BmpStreamWriter::writeRow(const uint8_t* grayRow, const int y) {
 
   if (oneBit) {
     for (int x = 0; x < width; x++) {
-      packedRow[x / 8] |= atkinson1BitDitherer->processPixel(grayRow[x], x) << (7 - x % 8);
+      packedRow[x / 8] |= floydSteinberg1BitDitherer->processPixel(grayRow[x], x) << (7 - x % 8);
     }
-    atkinson1BitDitherer->nextRow();
+    floydSteinberg1BitDitherer->nextRow();
   } else {
     for (int x = 0; x < width; x++) {
       const uint8_t gray = adjustPixel(grayRow[x]);
