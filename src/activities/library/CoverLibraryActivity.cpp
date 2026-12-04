@@ -4,6 +4,7 @@
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <HiddenItems.h>
 #include <I18n.h>
@@ -25,6 +26,7 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "components/BookActionsMenu.h"
+#include "components/CoverCache.h"
 #include "components/HomeTabBar.h"
 #include "components/LibraryTabs.h"
 #include "components/UIScale.h"
@@ -1044,6 +1046,28 @@ void CoverLibraryActivity::ringSetFocus(const TabRing::Focus focus, const bool a
   contentIndex = atEnd ? getContentItemCount() : 1;
 }
 
+void CoverLibraryActivity::prefetchCovers() {
+  // One cover per loop pass, once input has settled, so the next pages come from PSRAM when they
+  // are turned to. warm() is a no-op on boards without PSRAM.
+  constexpr uint32_t PREFETCH_IDLE_MS = 400;
+  constexpr int PREFETCH_AHEAD = 60;
+  if (!HalMemory::hasPsram() || millis() - lastInputMs < PREFETCH_IDLE_MS || RenderLock::peek()) return;
+  const int thumbH = gridCoverHeight_.load(std::memory_order_acquire);
+  if (thumbH <= 0) return;
+  if (prefetchRow_ != scrollRow) {
+    prefetchRow_ = scrollRow;
+    prefetchIndex_ = scrollRow * GRID_COLS;
+  }
+  const int end = std::min(static_cast<int>(gridItems.size()), scrollRow * GRID_COLS + PREFETCH_AHEAD);
+  if (prefetchIndex_ < 0 || prefetchIndex_ >= end) return;
+  const GridItem& item = gridItems[prefetchIndex_++];
+  if (item.bookIdx < 0 || item.bookIdx >= static_cast<int>(recentBooks.size())) return;
+  const std::string& cover = recentBooks[item.bookIdx].coverBmpPath;
+  // Generated thumbnails only: a raw manga page image is not drawn from the cache.
+  if (cover.find("[HEIGHT]") == std::string::npos && !UITheme::isGeneratedThumbPath(cover)) return;
+  CoverCache::warm(UITheme::getCoverThumbPath(cover, thumbH));
+}
+
 void CoverLibraryActivity::loop() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
   if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) confirmPressSeen_ = true;
@@ -1070,6 +1094,7 @@ void CoverLibraryActivity::loop() {
     lastInputMs = millis();
     coverWorker_.requestCancel();
   }
+  prefetchCovers();
 
   const int pageItems =
       UITheme::getInstance().getNumberOfItemsPerPage(renderer, true, false, true, true, HomeTabBar::extraPageReserve());
