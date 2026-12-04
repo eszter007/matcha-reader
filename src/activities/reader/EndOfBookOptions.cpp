@@ -84,6 +84,7 @@ constexpr float STUB_ANGLE = -5.0f;
 constexpr float STAMP_ANGLE = 14.0f;
 constexpr int BUTTON_H = 80;
 constexpr int MIN_TOP_W = 280;
+constexpr int TEAR_GAP = 16;  // the halves part a little at the tear
 
 enum class Shape { Top, Stub, Disc };
 
@@ -192,10 +193,12 @@ Turn turnFor(const float degrees) {
 
 // Writes a captured piece back turned about its centre, which lands at (cx, cy). Each screen pixel
 // samples the piece 3x3: inside the shape for a majority it becomes paper, and ink once a third of
-// the paper samples are ink, so 1 px strokes survive the turn. Only the turned piece's bounding box
-// is visited, and the source position steps along each row by addition.
+// the paper samples are ink, so 1 px strokes survive the turn. Inside `photo` (piece coordinates)
+// the centre sample decides instead: the third-ink rule would fill in a dithered cover's white dots.
+// Only the turned piece's bounding box is visited, and the source position steps along each row by
+// addition.
 void writeTilted(const GfxRenderer& renderer, const Capture& piece, const Shape shape, const Turn t, const int cx,
-                 const int cy) {
+                 const int cy, const Rect photo = {}) {
   const int w = piece.w;
   const int h = piece.h;
   const int32_t ac = std::abs(t.c);
@@ -231,6 +234,10 @@ void writeTilted(const GfxRenderer& renderer, const Capture& piece, const Shape 
         if (piece.at(sx, sy)) ink++;
       }
       if (paper < 5) continue;
+      if (ux >= photo.x && ux < photo.x + photo.width && uy >= photo.y && uy < photo.y + photo.height) {
+        renderer.drawPixel(cx + dx, cy + dy, piece.at(ux, uy));
+        continue;
+      }
       renderer.drawPixel(cx + dx, cy + dy, ink * 3 >= paper);
     }
   }
@@ -412,19 +419,20 @@ void EndOfBookOptions::loadSummary(const std::string& bookPath, const char* book
 }
 
 void EndOfBookOptions::loadOnce(const std::string& currentBookPath, const std::string& bookTitle,
-                                const char* bookLanguage, const std::string& coverThumbPath) {
+                                const char* bookLanguage, CoverFn prepareCover, void* coverCtx) {
   if (isLoaded.load(std::memory_order_acquire)) {
     return;
   }
   loadSummary(currentBookPath, bookLanguage);
   folder = FsHelpers::extractFolderPath(currentBookPath);
-  coverPath = coverThumbPath;
   if (!bookTitle.empty()) {
     title = bookTitle;
   } else {
     const auto slash = currentBookPath.find_last_of('/');
     title = displayName(slash == std::string::npos ? currentBookPath : currentBookPath.substr(slash + 1));
   }
+  // After the title and the stats: the cover's size depends on both.
+  if (prepareCover) coverPath = prepareCover(coverCtx, coverHeight());
   const std::vector<std::string> next = NextBookFinder::findNextBooks(currentBookPath, 1);
   if (!next.empty()) {
     nextName = next.front();
@@ -496,6 +504,24 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
     return Action::Redraw;
   }
   return Action::None;
+}
+
+int EndOfBookOptions::maxCoverHeight(const Rect& safe, const int bottom) const {
+  const int lineH = renderer.getLineHeight(UI_12_FONT_ID);
+  const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, title.c_str(), MIN_TOP_W - 24, 2, EpdFontFamily::BOLD);
+  const int titleH = lineH * static_cast<int>(std::max<size_t>(1, titleLines.size()));
+  const int topChrome = 12 + 8 + titleH + 10 + TEAR;
+  return bottom - safe.y - 8 - topChrome - TEAR_GAP - stubHeight() - 28;
+}
+
+int EndOfBookOptions::coverHeight() const {
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  const int bottom = safe.y + safe.height - BUTTON_H - 10 - 12;
+  // Thumbnails are 2:3. Same limits as drawTicket(), so the cover is drawn 1:1.
+  int h = std::min(maxCoverHeight(safe, bottom), COVER_HEIGHT);
+  const int maxCoverW = safe.width - 90;
+  if (h * 2 / 3 > maxCoverW) h = maxCoverW * 3 / 2;
+  return std::max(1, h);
 }
 
 int EndOfBookOptions::stubHeight() const {
@@ -585,9 +611,7 @@ void EndOfBookOptions::drawTicket(const Rect& safe, const int bottom) const {
   // Wrapped to the narrowest the top half gets, so the lines fit whatever the cover's width.
   const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, title.c_str(), MIN_TOP_W - 24, 2, EpdFontFamily::BOLD);
   const int titleH = lineH * static_cast<int>(std::max<size_t>(1, titleLines.size()));
-  const int topChrome = 12 + 8 + titleH + 10 + TEAR;
-  constexpr int TEAR_GAP = 16;  // the halves part a little at the tear
-  const int maxCoverH = bottom - safe.y - 8 - topChrome - TEAR_GAP - stubH - 28;
+  const int maxCoverH = maxCoverHeight(safe, bottom);
   if (hasCover) {
     coverH = std::min(maxCoverH, COVER_HEIGHT);
     coverW = srcW * coverH / srcH;
@@ -652,7 +676,11 @@ void EndOfBookOptions::drawTicket(const Rect& safe, const int bottom) const {
 
   const int topCx = topX + topW / 2;
   const int topCy = topY + topH / 2;
-  if (topCaptured) writeTilted(renderer, top, Shape::Top, turnFor(TOP_ANGLE), topCx, topCy);
+  if (topCaptured) {
+    // Inset by the cover's 1 px outline, which keeps the stroke rule.
+    const Rect photo = hasCover ? Rect{coverX - topX + 1, coverY - topY + 1, coverW - 2, coverH - 2} : Rect{};
+    writeTilted(renderer, top, Shape::Top, turnFor(TOP_ANGLE), topCx, topCy, photo);
+  }
   top.ink.reset();  // freed before the stamp's rotation buffer, the largest block on this screen
   if (stubCaptured) {
     writeTilted(renderer, stub, Shape::Stub, turnFor(STUB_ANGLE), stubX + stubW / 2, stubY + stubH / 2);

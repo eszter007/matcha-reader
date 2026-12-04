@@ -307,8 +307,10 @@ bool ReaderActivity::renderEndOfBook(const char* logTag) {
     if (!endOfBookOptions->menuActive()) {
       // The stamp counts the read up to this screen, so its last minutes go in first.
       ReaderUtils::flushReadingStats(readingSessionStartMs, true, bookPath.c_str(), getBookLanguage(), true);
-      endOfBookOptions->loadOnce(bookPath, getBookTitle(), getBookLanguage(),
-                                 prepareEndOfBookCover(EndOfBookOptions::COVER_HEIGHT));
+      endOfBookOptions->loadOnce(
+          bookPath, getBookTitle(), getBookLanguage(),
+          [](void* ctx, const int height) { return static_cast<ReaderActivity*>(ctx)->prepareEndOfBookCover(height); },
+          this);
     }
     // Release-publish AFTER loadOnce() so the main task's acquire load can't
     // observe an object whose names/selector are still being populated.

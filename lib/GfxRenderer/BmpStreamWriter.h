@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <memory>
 
-class Atkinson1BitDitherer;
+class FloydSteinberg1BitDitherer;
 class AtkinsonDitherer;
 class Print;
 
@@ -52,7 +52,7 @@ class BmpStreamWriter {
   std::unique_ptr<uint8_t[]> packedRow;
   std::unique_ptr<uint8_t[]> scratchRow;
   std::unique_ptr<AtkinsonDitherer> atkinsonDitherer;
-  std::unique_ptr<Atkinson1BitDitherer> atkinson1BitDitherer;
+  std::unique_ptr<FloydSteinberg1BitDitherer> floydSteinberg1BitDitherer;
 };
 
 class GrayRowScaler {

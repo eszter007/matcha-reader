@@ -1,6 +1,7 @@
 #include "HomeActivity.h"
 
 #include <Bitmap.h>
+#include <BitmapHelpers.h>
 #include <Epub.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
@@ -195,7 +196,8 @@ void HomeActivity::postNextCoverJob(const int coverHeight) {
     // or a thumbnail truncated by an interrupted conversion, would otherwise count as a cover --
     // the card then skipped regeneration and drew a placeholder forever.
     const bool coverMissing =
-        !coverIsThumb || !FsHelpers::hasCompleteBmp("HOME", UITheme::getCoverThumbPath(book.coverBmpPath, coverHeight));
+        !coverIsThumb || !FsHelpers::hasCurrentThumbBmp(
+                             "HOME", UITheme::getCoverThumbPath(book.coverBmpPath, coverHeight), THUMB_BMP_FORMAT);
     if (!coverMissing || CoverWorker::failedThisSession(book.path)) {
       coverScanIndex_++;
       continue;
