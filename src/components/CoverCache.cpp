@@ -81,7 +81,7 @@ struct Guard {
 };
 
 const uint8_t* load(const std::string& path, const uint32_t hash, size_t& size, const bool mayReset) {
-  if (Entry* e = find(hash)) {
+  if (const Entry* e = find(hash)) {
     size = e->size;
     return arena.get() + TABLE_BYTES + e->offset;
   }
