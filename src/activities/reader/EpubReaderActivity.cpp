@@ -1745,12 +1745,8 @@ void EpubReaderActivity::readerLoop() {
       (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FOOTNOTES && mappedInput.wasPowerSingleClick() &&
        !gpio.wasReleased(HalGPIO::BTN_DOWN)) ||
       (!endOfBookMenuOpen && mappedInput.sideActionFired(CrossPointSettings::SIDE_BTN_FOOTNOTES))) {
-    // Inside a footnote the click is REPURPOSED: instead of opening the panel again it jumps back
-    // to the reference it was read from. That repurposing is the whole of what
-    // pwrBtnFootnoteBack ("Quick-return from footnotes") names, so it is what the setting gates --
-    // switched off, the click keeps one meaning everywhere and opens the panel, and Back (handled
-    // above) remains the way out of a footnote.
-    if (footnoteDepth > 0 && SETTINGS.pwrBtnFootnoteBack) {
+    // Inside a followed footnote the press jumps back to the reference it was read from.
+    if (footnoteDepth > 0) {
       restoreSavedPosition();
     } else {
       openFootnotesPanel();

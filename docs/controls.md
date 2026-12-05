@@ -5,7 +5,7 @@ options depend on the device.
 
 - **Home button gestures** opens the existing gesture assignments.
 - **Power button** contains **Short click**, **Double click** (not on boards whose power button
-  is also Confirm), **Power + Up**, and **Quick return from links**.
+  is also Confirm), and **Power + Up**.
 - **Front buttons** contains remapping, orientation, Back behavior, and the two
   long-press settings at the bottom.
 - **Side buttons** contains the upper and lower side button actions and page-turn long press.

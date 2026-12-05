@@ -639,8 +639,7 @@ Which rows you see depends on your device. Touch devices hide the rows that only
 The rows are grouped by the control they change. Each one is described further down.
 
 - **Home Button Gestures** (devices with a Home key)
-- **Power button**: **Short click**, **Double click** (X4 Pro), **Power + Up**, and **Quick return from links**
-  (only while a click is set to **Links and footnotes**).
+- **Power button**: **Short click**, **Double click** (X4 Pro), and **Power + Up**.
 - **Front buttons** (button devices): **Remap Front Buttons**, **Orient Front Buttons**, **Short Back to File
   Browser**, **Page turn long press** and **Menu long press**.
 - **Side buttons**: **Upper Side Button in Reader**, **Lower Side Button in Reader** and **Page turn long press**.
@@ -761,9 +760,6 @@ The rows are grouped by the control they change. Each one is described further d
   tapping empty space in the centre opens the reader menu. In the centre, a tap up to a line away from text still
   looks up the nearest word, so a slightly missed word does not open the menu. In manga, holding inside a speech bubble still looks up
   the text.
-
-- **Quick return from links** (on by default, in Power button): Only shown while **Short click** is
-  **Links and footnotes**. A quick press of Power on a footnote page then takes you back, like the Back button.
 
 - **Short Back to File Browser** (off by default, button devices): Swaps what Back does in a book. A short press
   opens the file browser and a long press goes Home, instead of the other way round.
@@ -1154,7 +1150,7 @@ A large image gets a page to itself. If it is wider than it is tall, it is turne
 
 ### Links and footnotes
 
-Books can link to other places in the same book: chapter links, cross-references and footnotes. On a touch device, tap a link to follow it. Press **Back** to return to where you were.
+Books can link to other places in the same book: chapter links, cross-references and footnotes. On a touch device, tap a link to follow it. Press **Back** to return to where you were. When a button is set to **Footnotes**, pressing it again after following a link also takes you back.
 
 The book remembers your way back. If the device goes to sleep, or you close the book after following a link, it reopens on the page you were reading, and **Back** still takes you to the link. It keeps up to three of these return points.
 
