@@ -22,6 +22,7 @@
 #include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <XteinkDetect.h>
+#include <esp_timer.h>
 #ifdef CROSSPOINT_PACKED_BUILTIN_FONTS
 #include <BuiltinFontsShared.generated.h>
 #else
@@ -185,6 +186,37 @@ enum class BootResume : uint8_t {
 // startDeepSleep() does not return, so a set latch only ends at the wakeup reset.
 static bool deepSleepInProgress = false;
 static unsigned long lastInputTime = 0;
+
+// A power press during the sleep sequence (Sync On Sleep can run for many
+// seconds) asks to wake. A 20 ms timer watches the button from the start of
+// sleep: the sleep press must be released first, then a press held for two
+// samples counts. Sleep then skips its network work and wakes at once.
+namespace sleepwake {
+std::atomic<bool> requested{false};
+bool released = false;
+uint8_t pressedSamples = 0;
+esp_timer_handle_t timer = nullptr;
+
+void sample(void*) {
+  if (gpio.isPowerButtonPhysicallyPressed()) {
+    if (released && ++pressedSamples >= 2) requested = true;
+  } else {
+    released = true;
+    pressedSamples = 0;
+  }
+}
+
+void start() {
+  const esp_timer_create_args_t args{&sample, nullptr, ESP_TIMER_TASK, "sleepwake", false};
+  if (esp_timer_create(&args, &timer) != ESP_OK || esp_timer_start_periodic(timer, 20 * 1000) != ESP_OK) {
+    LOG_ERR("SLP", "Wake watch unavailable");
+  }
+}
+
+void stop() {
+  if (timer) esp_timer_stop(timer);
+}
+}  // namespace sleepwake
 
 // Screens that block auto-sleep can hold one static image for as long as they
 // run. Once input stops, power the panel down as sleep does; the next paint wakes it.
@@ -543,6 +575,10 @@ static bool joinWifiForSleep(const bool showPopup) {
     WiFi.begin(network.ssid.c_str(), network.password.c_str());
     const unsigned long joinDeadline = millis() + 10000;
     while (WiFi.status() != WL_CONNECTED && millis() < joinDeadline) {
+      if (sleepwake::requested) {
+        LOG_INF("SLP", "Sleep WiFi join stopped: power button pressed");
+        return false;
+      }
       delay(100);
     }
     if (WiFi.status() == WL_CONNECTED) break;
@@ -605,13 +641,17 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     LOG_INF("SLP", "Sleep events not delivered: no queued event asks for a connection");
     return;
   }
-  if (joinWifiForSleep(true)) pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
+  if (joinWifiForSleep(true) && !sleepwake::requested) pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
 }
 
 // Sync On Sleep: syncs the book the reader was showing. Runs after the sleep
 // screen is up, so the reader's memory is free and nothing is drawn afterwards.
 static void syncBookOnSleep(const bool allowNetwork) {
   if (!syncEngine::sleepSyncPending()) return;
+  if (sleepwake::requested) {
+    LOG_INF("SLP", "Sync on sleep skipped: power button pressed");
+    return;
+  }
   if (!allowNetwork) {
     LOG_INF("SLP", "Sync on sleep skipped: network not allowed");
     return;
@@ -692,6 +732,7 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   // Stop Bluetooth before plugin delivery can start WiFi; a timeout defers delivery.
   deepSleepInProgress = true;
+  sleepwake::start();
   const bool bluetoothStopped = bleturner::beforeSleep(2000);
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   sleepJoinFailed = false;
@@ -729,8 +770,11 @@ void enterDeepSleep(bool fromTimeout = false) {
     WiFi.mode(WIFI_OFF);
   }
 
+  const bool wakeNow = sleepwake::requested;
+  sleepwake::stop();
+  if (wakeNow) LOG_INF("SLP", "Power button pressed during sleep; waking at once");
 #if FREEINK_DEVICE_PICCO
-  const bool wakeOnHeldButton = holdSleepWhileUsbPowered();
+  const bool wakeOnHeldButton = !wakeNow && holdSleepWhileUsbPowered();
 #else
   const bool wakeOnHeldButton = false;
 #endif
@@ -740,7 +784,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
 
-  powerManager.startDeepSleep(gpio, wakeOnHeldButton);
+  powerManager.startDeepSleep(gpio, wakeOnHeldButton, wakeNow);
 }
 
 void setupDisplayAndFonts(bool seamless = false) {
@@ -857,14 +901,17 @@ void setup() {
   // only SD state survives to the next boot.
   // The Metalio's power-switch chip already demanded a real press, and the board usually boots after
   // the button is released: a hold check there would power it straight back off.
+  // A press during the last sleep sequence woke the device through a timer; it was already debounced.
+  const bool pressedDuringSleep =
+      esp_reset_reason() == ESP_RST_DEEPSLEEP && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
   const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton || BoardConfig::isMetalioEInk4() ||
-                                gpio.verifyPowerButtonWakeup();
+                                pressedDuringSleep || gpio.verifyPowerButtonWakeup();
   // EEGO A4: a power-button wake needs the button held until 400 ms after boot
   // unless a click is set to wake. Sampled here, at the deadline; the decision
   // waits for SETTINGS like the one above. A released button ends the wait.
   constexpr unsigned long EEGO_WAKE_HOLD_MS = 400;
   bool eegoWakeHeld = true;
-  if (BoardConfig::isEegoA4() && wakeupReason == HalGPIO::WakeupReason::PowerButton) {
+  if (BoardConfig::isEegoA4() && wakeupReason == HalGPIO::WakeupReason::PowerButton && !pressedDuringSleep) {
     while (millis() < EEGO_WAKE_HOLD_MS && gpio.isPowerButtonPhysicallyPressed()) delay(5);
     eegoWakeHeld = gpio.isPowerButtonPhysicallyPressed();
   }
