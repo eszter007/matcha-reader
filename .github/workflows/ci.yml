@@ -40,8 +40,8 @@ jobs:
           git diff --exit-code || (echo "Please run 'bin/clang-format-fix' to fix formatting issues" && exit 1)
 
   cppcheck:
-    # 24.04: pioarduino's cppcheck needs libpcre3, which ubuntu-latest (26.04) no longer ships.
-    runs-on: ubuntu-24.04
+    # The current tool-cppcheck binary needs glibc 2.43; the libpcre3 step below covers 26.04.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:

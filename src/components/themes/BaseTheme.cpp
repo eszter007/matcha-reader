@@ -1376,35 +1376,20 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   // Draw Title
   if (!title.empty()) {
     textY -= textYOffset;
-    // Centered chapter title text
-    // Page width minus existing content with 30px padding on each side
-    const int rendererableScreenWidth =
-        renderer.getScreenWidth() - (metrics.statusBarHorizontalMargin * 2) - orientedMarginLeft - orientedMarginRight;
-
-    const int titleMarginLeft = leftClusterWidth + 30;
-    const int titleMarginRight = rightClusterWidth + 30;
-
-    // Attempt to center title on the screen, but if title is too wide then later we will center it within the
-    // available space.
-    int titleMarginLeftAdjusted = std::max(titleMarginLeft, titleMarginRight);
-    int availableTitleSpace = rendererableScreenWidth - 2 * titleMarginLeftAdjusted;
-
-    int titleWidth;
-    titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
-    if (titleWidth > availableTitleSpace) {
-      // Not enough space to center on the screen, center it within the remaining space instead
-      availableTitleSpace = rendererableScreenWidth - titleMarginLeft - titleMarginRight;
-      titleMarginLeftAdjusted = titleMarginLeft;
+    // Centered on the screen, moved only as far as it must to keep a gap from both clusters,
+    // whose edges already clear the bezel and the rounded corners.
+    const int gap = renderer.getTextWidth(SMALL_FONT_ID, "   ");
+    const int left = leftClusterX + leftClusterWidth + (leftClusterWidth > 0 ? gap : 0);
+    const int right = rightClusterX - rightClusterWidth - (rightClusterWidth > 0 ? gap : 0);
+    if (right > left) {
+      if (renderer.getTextWidth(SMALL_FONT_ID, title.c_str()) > right - left) {
+        title = renderer.truncatedText(SMALL_FONT_ID, title.c_str(), right - left);
+      }
+      const int titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
+      const int centerX = renderer.getScreenWidth() / 2;
+      const int x = std::clamp(centerX - titleWidth / 2, left, right - titleWidth);
+      renderer.drawText(SMALL_FONT_ID, x, textY, title.c_str());
     }
-    if (titleWidth > availableTitleSpace) {
-      title = renderer.truncatedText(SMALL_FONT_ID, title.c_str(), availableTitleSpace);
-      titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
-    }
-
-    renderer.drawText(SMALL_FONT_ID,
-                      titleMarginLeftAdjusted + metrics.statusBarHorizontalMargin + orientedMarginLeft +
-                          (availableTitleSpace - titleWidth) / 2,
-                      textY, title.c_str());
   }
 }
 
