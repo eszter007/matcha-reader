@@ -84,6 +84,7 @@
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingWordFont.h"
 #include "clippings/ClippingsManager.h"
+#include "components/CoverCache.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
@@ -3126,6 +3127,7 @@ std::string EpubReaderActivity::prepareEndOfBookCover(const int height) {
   }
   // A failed conversion is not recorded anywhere: the next finished book simply tries again.
   const bool made = epub->generateThumbBmp(height);
+  CoverCache::invalidate(path);
   if (lendFonts) sdFontSystem.ensureLoaded(renderer);
   return made ? path : "";
 }

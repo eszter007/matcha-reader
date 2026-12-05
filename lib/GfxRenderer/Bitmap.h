@@ -67,7 +67,10 @@ class Bitmap {
   static const char* errorToString(BmpReaderError err);
 
   explicit Bitmap(HalFile& file, bool dithering = false, bool originalThresholds = false)
-      : file(file), dithering(dithering), originalThresholds(originalThresholds) {}
+      : file(&file), dithering(dithering), originalThresholds(originalThresholds) {}
+  // A whole BMP file already in memory (the cover cache). `data` must outlive the Bitmap.
+  Bitmap(const uint8_t* data, size_t size, bool dithering = false, bool originalThresholds = false)
+      : mem(data), memSize(size), dithering(dithering), originalThresholds(originalThresholds) {}
   ~Bitmap();
   BmpReaderError parseHeaders();
   BmpReaderError readNextRow(uint8_t* data, uint8_t* rowBuffer) const;
@@ -99,10 +102,17 @@ class Bitmap {
   bool hasNativePalette() const { return nativePalette; }
 
  private:
-  static uint16_t readLE16(HalFile& f);
-  static uint32_t readLE32(HalFile& f);
+  uint16_t readLE16() const;
+  uint32_t readLE32() const;
+  // Source access: the file, or the in-memory copy when mem is set.
+  bool srcSeek(size_t pos) const;
+  bool srcSkip(size_t count) const;
+  int srcRead(void* buf, size_t count) const;
 
-  HalFile& file;
+  HalFile* file = nullptr;
+  const uint8_t* mem = nullptr;
+  size_t memSize = 0;
+  mutable size_t memPos = 0;
   bool dithering = false;
   bool originalThresholds = false;
   int width = 0;

@@ -10,6 +10,8 @@
 #include <MangaPanel.h>
 #include <Xtc.h>
 
+#include "CoverCache.h"
+
 namespace {
 // Cover art is 2:3. Thumbs are checked against both dimensions, not just the height.
 constexpr size_t SESSION_FAILURE_SLOTS = 16;
@@ -119,6 +121,7 @@ void CoverWorker::runJob() {
       if (targetHeight <= 0 || shouldCancel(this)) continue;
       if (thumbHeightValid(mangaBook.getThumbBmpPath(targetHeight), targetHeight)) continue;
       Storage.remove(mangaBook.getThumbBmpPath(targetHeight).c_str());
+      CoverCache::invalidate(mangaBook.getThumbBmpPath(targetHeight));
       mangaBook.generateThumbBmp(targetHeight, &shouldCancel, this);
     }
     result.hasGridThumb = thumbHeightValid(mangaBook.getThumbBmpPath(job_.gridHeight), job_.gridHeight);
@@ -133,6 +136,7 @@ void CoverWorker::runJob() {
       if (!loaded || shouldCancel(this)) break;
       if (thumbHeightValid(epub.getThumbBmpPath(targetHeight), targetHeight)) continue;
       Storage.remove(epub.getThumbBmpPath(targetHeight).c_str());
+      CoverCache::invalidate(epub.getThumbBmpPath(targetHeight));
       epub.generateThumbBmp(targetHeight, &shouldCancel, this);
     }
     result.hasGridThumb = loaded && thumbHeightValid(epub.getThumbBmpPath(job_.gridHeight), job_.gridHeight);
@@ -169,6 +173,7 @@ void CoverWorker::runJob() {
       if (!loaded || shouldCancel(this)) break;
       if (thumbHeightValid(xtc.getThumbBmpPath(targetHeight), targetHeight)) continue;
       Storage.remove(xtc.getThumbBmpPath(targetHeight).c_str());
+      CoverCache::invalidate(xtc.getThumbBmpPath(targetHeight));
       xtc.generateThumbBmp(targetHeight, &shouldCancel, this);
     }
     result.hasGridThumb = loaded && thumbHeightValid(xtc.getThumbBmpPath(job_.gridHeight), job_.gridHeight);

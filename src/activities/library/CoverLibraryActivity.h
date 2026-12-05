@@ -308,6 +308,10 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   bool applyLibraryScan();
   void finishLibraryScan();
   uint32_t lastInputMs = 0;  // idle gate for the heavy thumb/indexing slices
+  // Idle prefetch of the covers below the visible rows into the PSRAM cover cache.
+  int prefetchRow_ = -1;
+  int prefetchIndex_ = 0;
+  void prefetchCovers();
   void scanDirectoryEntry();
   // Progress percentages fill progressively from loop() (PROGRESS_PENDING sentinel) instead of
   // ~5 file reads per book up front.

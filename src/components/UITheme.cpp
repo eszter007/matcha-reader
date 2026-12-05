@@ -17,6 +17,7 @@
 #include <memory>
 #include <numeric>
 
+#include "CoverCache.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "components/CoverGridHomeUi.h"
@@ -229,7 +230,9 @@ bool UITheme::drawCoverThumbFilled(GfxRenderer& renderer, const std::string& cov
   }
 
   HalFile file;
-  if (!Storage.openFileForRead("HOME", coverThumbPath, file)) {
+  size_t cachedSize = 0;
+  const uint8_t* cached = CoverCache::get(coverThumbPath, cachedSize);
+  if (!cached && !Storage.openFileForRead("HOME", coverThumbPath, file)) {
     // Same fallback as drawCoverThumb(): reuse a thumbnail this book has at another height rather
     // than drawing a placeholder for artwork that exists. This is the LIBRARY's draw path -- the
     // grid calls here, the home cards call drawCoverThumb(), and only fixing one of them leaves
@@ -237,7 +240,7 @@ bool UITheme::drawCoverThumbFilled(GfxRenderer& renderer, const std::string& cov
     const std::string sibling = findSiblingCoverThumb(coverThumbPath);
     if (sibling.empty() || !Storage.openFileForRead("HOME", sibling, file)) return false;
   }
-  Bitmap bitmap(file);
+  Bitmap bitmap = cached ? Bitmap(cached, cachedSize) : Bitmap(file);
   if (bitmap.parseHeaders() != BmpReaderError::Ok || bitmap.getHeight() <= 0) return false;
   // Crop the longer axis so the short one fills the box.
   const float bmpRatio = static_cast<float>(bitmap.getWidth()) / static_cast<float>(bitmap.getHeight());
@@ -356,7 +359,9 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
   }
 
   HalFile file;
-  if (!Storage.openFileForRead("HOME", coverThumbPath, file)) {
+  size_t cachedSize = 0;
+  const uint8_t* cached = CoverCache::get(coverThumbPath, cachedSize);
+  if (!cached && !Storage.openFileForRead("HOME", coverThumbPath, file)) {
     // Nothing at this size -- reuse a thumbnail this book already has at another one. drawBitmap
     // rescales (allowUpscale), so a sibling renders correctly at the requested height.
     //
@@ -371,7 +376,7 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
         !Storage.openFileForRead("HOME", sibling, file))
       return 0;
   }
-  Bitmap bitmap(file);
+  Bitmap bitmap = cached ? Bitmap(cached, cachedSize) : Bitmap(file);
   if (bitmap.parseHeaders() != BmpReaderError::Ok) return 0;
   const int drawWidth = (boxWidth > 0) ? boxWidth : bitmap.getWidth();
   if (!renderer.drawBitmap(bitmap, x, y, drawWidth, coverHeight, cropX, cropY, /*allowUpscale=*/true)) return 0;
