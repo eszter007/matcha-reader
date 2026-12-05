@@ -115,14 +115,8 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
     // home_button::isSetting: the home-button shortcut targets are configured from their own
     // screen, not listed as ordinary rows.
     if (setting.category == StrId::STR_NONE_OPT || home_button::isSetting(setting.valuePtr)) continue;
-    // Per-setting visibility, independent of which list the setting lands in: a board with a home
-    // key configures that menu from its own screen, and the footnote-return toggle only means
-    // anything while the power button is set to Footnotes.
+    // A board with a home key configures that menu from its own screen.
     if (BoardConfig::hasHomeKey() && setting.valuePtr == &CrossPointSettings::longPressMenuFunction) continue;
-    if (setting.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack &&
-        SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::FOOTNOTES) {
-      continue;
-    }
     if (dictionaryPage) {
       if (dictionaryRowOrder(setting) >= 0) submenuSettings.push_back(std::move(setting));
       continue;

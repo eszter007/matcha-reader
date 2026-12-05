@@ -628,7 +628,6 @@ STR_SAVE_PROGRESS_FAILED: "Не удалось сохранить прогрес
 STR_SECTION_PREFIX: "Раздел "
 STR_UPLOAD: "Отправить"
 STR_OPDS_SERVER_URL: "URL OPDS сервера"
-STR_PWR_BTN_FOOTNOTE_BACK: "Быстрый возврат из ссылок"
 STR_SET_SLEEP_COVER: "На экран сна"
 STR_LINK: "[ссылка]"
 STR_SCREENSHOT_BUTTON: "Сделать снимок экрана"
