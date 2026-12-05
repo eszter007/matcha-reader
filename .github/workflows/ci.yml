@@ -78,8 +78,9 @@ jobs:
           # Bump the prefix whenever the Core pin moves: a ~/.platformio restored from a
           # run on a different Core carries that Core's tool-scons, which then fights the
           # platform's over the same package directory.
-          key: pio620s4111-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
-          restore-keys: pio620s4111-${{ runner.os }}-
+          # "cppcheck" keeps restore-keys from matching a build job's cache.
+          key: pio620s4111-${{ runner.os }}-cppcheck-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio620s4111-${{ runner.os }}-cppcheck-
 
       - name: Install cppcheck runtime dependency
         run: |
