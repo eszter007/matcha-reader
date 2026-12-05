@@ -40,8 +40,8 @@ jobs:
           git diff --exit-code || (echo "Please run 'bin/clang-format-fix' to fix formatting issues" && exit 1)
 
   cppcheck:
-    # 24.04: pioarduino's cppcheck needs libpcre3, which ubuntu-latest (26.04) no longer ships.
-    runs-on: ubuntu-24.04
+    # The current tool-cppcheck binary needs glibc 2.43; the libpcre3 step below covers 26.04.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
@@ -78,9 +78,8 @@ jobs:
           # Bump the prefix whenever the Core pin moves: a ~/.platformio restored from a
           # run on a different Core carries that Core's tool-scons, which then fights the
           # platform's over the same package directory.
-          # "cppcheck" keeps restore-keys from matching a build job's cache.
-          key: pio620s4111-${{ runner.os }}-cppcheck-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
-          restore-keys: pio620s4111-${{ runner.os }}-cppcheck-
+          key: pio620s4111-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio620s4111-${{ runner.os }}-
 
       - name: Install cppcheck runtime dependency
         run: |
