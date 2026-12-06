@@ -22,11 +22,9 @@
 namespace fui = freeink::ui;
 
 namespace {
-constexpr const char* MANIFEST_TMP = "/dictionaries/.manifest.tmp";
-constexpr const char* PACK_TMP = "/dictionaries/.pack.zip";
 constexpr size_t MANIFEST_MAX_BYTES = 8192;
-// Inflating needs a 32 KB window in one block, plus the decompressor state and two 4 KB buffers.
-constexpr uint32_t UNPACK_MIN_MAX_ALLOC = 36000;
+// Inflating needs one 32 KB window block; its state and two 4 KB buffers fit elsewhere in free heap.
+constexpr uint32_t UNPACK_MIN_MAX_ALLOC = 33 * 1024;
 constexpr uint32_t UNPACK_MIN_FREE_HEAP = 56000;
 // Room kept free on the card beyond the zip and the unpacked files.
 constexpr uint64_t SPACE_MARGIN = 4ull * 1024 * 1024;
@@ -69,8 +67,8 @@ void DictionaryDownloadActivity::onEnter() {
 
 void DictionaryDownloadActivity::onExit() {
   Activity::onExit();
-  Storage.remove(MANIFEST_TMP);
-  Storage.remove(PACK_TMP);
+  if (!manifestTmp_.empty()) Storage.remove(manifestTmp_.c_str());
+  if (!packTmp_.empty()) Storage.remove(packTmp_.c_str());
   // The restart brings back the heap Wi-Fi took and the fonts released on enter.
   if (wifiStarted_) {
     if (WiFi.getMode() != WIFI_MODE_NULL) WiFi.disconnect(false);
@@ -100,6 +98,16 @@ void DictionaryDownloadActivity::onWifiSelectionComplete(const bool connected) {
 }
 
 bool DictionaryDownloadActivity::loadManifest() {
+  // Temp files go in the dictionaries folder the reader uses.
+  const std::string root = dictinstall::ensureRootDir();
+  if (root.empty()) {
+    LOG_ERR("DICTDL", "No dictionaries folder");
+    fail(tr(STR_DICT_DOWNLOAD_FAILED));
+    return false;
+  }
+  manifestTmp_ = root + "/.manifest.tmp";
+  packTmp_ = root + "/.pack.zip";
+  const char* MANIFEST_TMP = manifestTmp_.c_str();
   Storage.remove(MANIFEST_TMP);
   if (HttpDownloader::downloadToFile(DICT_MANIFEST_URL, MANIFEST_TMP) != HttpDownloader::OK) {
     LOG_ERR("DICTDL", "Failed to fetch %s", DICT_MANIFEST_URL);
@@ -240,11 +248,12 @@ void DictionaryDownloadActivity::install(const int packIndex) {
     return;
   }
 
-  Storage.remove(PACK_TMP);
+  Storage.remove(packTmp_.c_str());
   const auto result = HttpDownloader::downloadToFile(
-      pack.url, PACK_TMP, [this](size_t done, size_t total) { reportProgress(done, total); }, &cancelRequested_);
+      pack.url, packTmp_.c_str(), [this](size_t done, size_t total) { reportProgress(done, total); },
+      &cancelRequested_);
   if (result == HttpDownloader::ABORTED) {
-    Storage.remove(PACK_TMP);
+    Storage.remove(packTmp_.c_str());
     {
       RenderLock lock(*this);
       state_ = PACK_LIST;
@@ -254,19 +263,19 @@ void DictionaryDownloadActivity::install(const int packIndex) {
   }
   if (result != HttpDownloader::OK) {
     LOG_ERR("DICTDL", "Download of %s failed (%d)", pack.url.c_str(), result);
-    Storage.remove(PACK_TMP);
+    Storage.remove(packTmp_.c_str());
     fail(tr(STR_DICT_DOWNLOAD_FAILED));
     return;
   }
   {
     HalFile zip;
-    const bool opened = Storage.openFileForRead("DICTDL", PACK_TMP, zip);
+    const bool opened = Storage.openFileForRead("DICTDL", packTmp_.c_str(), zip);
     const size_t size = opened ? zip.fileSize() : 0;
     if (size != pack.size) {
       LOG_ERR("DICTDL", "Pack is %u bytes, manifest says %u", static_cast<unsigned>(size),
               static_cast<unsigned>(pack.size));
       zip.close();
-      Storage.remove(PACK_TMP);
+      Storage.remove(packTmp_.c_str());
       fail(tr(STR_DICT_DAMAGED));
       return;
     }
@@ -289,13 +298,14 @@ void DictionaryDownloadActivity::install(const int packIndex) {
   DictIndex::releaseCaches();
   if (ESP.getFreeHeap() < UNPACK_MIN_FREE_HEAP || ESP.getMaxAllocHeap() < UNPACK_MIN_MAX_ALLOC) {
     LOG_ERR("DICTDL", "Low heap for unpacking (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-    Storage.remove(PACK_TMP);
+    Storage.remove(packTmp_.c_str());
     fail(tr(STR_LOW_MEMORY_RETRY));
     return;
   }
 
-  const auto installed = dictinstall::installFromZip(PACK_TMP, pack, &onUnpackProgress, this, &cancelRequested_);
-  Storage.remove(PACK_TMP);
+  const auto installed =
+      dictinstall::installFromZip(packTmp_.c_str(), pack, &onUnpackProgress, this, &cancelRequested_);
+  Storage.remove(packTmp_.c_str());
   refreshMarker();
   switch (installed) {
     case dictinstall::Result::Ok: {

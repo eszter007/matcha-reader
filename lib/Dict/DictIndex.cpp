@@ -14,6 +14,8 @@
 #include <string_view>
 #include <vector>
 
+#include "DictFolder.h"
+
 namespace {
 // Headroom to leave behind an allocation of `bytes`. Scaled, not flat: an 8KB reserve added to a
 // 54-byte definition refused every entry once the largest block fell below ~8KB (observed on
@@ -211,8 +213,9 @@ std::string g_rootResolved;
 
 const char* dictRoot() {
   if (g_rootResolved.empty()) {
-    const std::string hidden = std::string("/.dictionaries/") + g_languageFolder;
-    g_rootResolved = Storage.exists(hidden.c_str()) ? hidden : std::string("/dictionaries/") + g_languageFolder;
+    char dir[32];
+    dictLanguageDir(g_languageFolder, dir, sizeof(dir));
+    g_rootResolved = dir;
   }
   return g_rootResolved.c_str();
 }

@@ -593,9 +593,9 @@ to that book only.
   - **Word Lookup Font Size**: Text size in the word lookup window: **Tiny**, **Small** (default), **Medium** or
     **Large**.
   - **Japanese dictionary**, **Mandarin dictionary**, **Cantonese dictionary**: Show **Installed** when the files for
-    that language were found (`/dictionaries/jp/`, `zh/` or `yue/`), else **Install**. Select a row to download the
+    that language were found (`/.dictionaries/jp/` or `/dictionaries/jp/`, the same for `zh/` and `yue/`), else **Install**. Select a row to download the
     dictionary over Wi-Fi: the reader lists the available dictionaries with their size (Mandarin offers
-    **Chinese (Simplified)** and **Chinese (Traditional)**), downloads the one you pick and unpacks it onto the card.
+    **Chinese (Simplified)** and **Chinese (Traditional)**), downloads the one you pick and unpacks it into that language's existing folder. A new language goes into `/.dictionaries/` when the card has that folder, else into `/dictionaries/`.
     The Japanese dictionary is a 32 MB download and takes about 130 MB on the card. A dictionary installed this way
     shows **Update** on that screen when a newer version is published. Back cancels. A cancelled or failed download
     does not change the installed dictionary. Only the files of the downloaded dictionary are replaced. If the folder
