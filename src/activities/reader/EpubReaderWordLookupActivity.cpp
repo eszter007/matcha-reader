@@ -2208,6 +2208,13 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
     std::string head;
     static constexpr char kGrammarHead[] = "\xe2\x80\x94 Grammar: ";
     static constexpr char kArrow[] = "\xe2\x86\x92 ";  // opens an alternative headword's entry
+    // A merged dictionary opens each entry with its source line (U+E001); the arrow follows it.
+    static constexpr char kSourceMarker[] = "\xee\x80\x81";
+    size_t arrowAt = 0;
+    if (piece.compare(0, sizeof(kSourceMarker) - 1, kSourceMarker) == 0) {
+      const size_t sourceEnd = piece.find('\n');
+      arrowAt = sourceEnd == std::string::npos ? piece.size() : sourceEnd + 1;
+    }
     if (kanjipages::takeHeading(piece, head)) {
       // "— Kanji: 学 —": the character is the page's headword, also for its further records.
       kanjiHead = head;
@@ -2225,12 +2232,13 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
       piece.erase(0, lineEnd == std::string::npos ? piece.size() : lineEnd + 1);
       grammarHead = head;
       alternativeHead.clear();
-    } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && piece.compare(0, sizeof(kArrow) - 1, kArrow) == 0) {
+    } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && piece.compare(arrowAt, sizeof(kArrow) - 1, kArrow) == 0) {
       // Another headword the same text can be (see kAlternativeSeparator): it names its own page.
-      const size_t lineEnd = piece.find('\n');
-      head = piece.substr(sizeof(kArrow) - 1,
-                          (lineEnd == std::string::npos ? piece.size() : lineEnd) - (sizeof(kArrow) - 1));
-      piece.erase(0, lineEnd == std::string::npos ? piece.size() : lineEnd + 1);
+      const size_t headAt = arrowAt + sizeof(kArrow) - 1;
+      const size_t lineEnd = piece.find('\n', headAt);
+      const size_t headEnd = lineEnd == std::string::npos ? piece.size() : lineEnd;
+      head = piece.substr(headAt, headEnd - headAt);
+      piece.erase(arrowAt, (lineEnd == std::string::npos ? piece.size() : lineEnd + 1) - arrowAt);
       alternativeHead = head;
     } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && !alternativeHead.empty()) {
       // A further record of that headword: it keeps the name until the next one or the grammar.

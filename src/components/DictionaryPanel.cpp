@@ -40,6 +40,21 @@ constexpr int MIN_RADIUS = 6;
 // definition uses. A CJK headword is routed to a CJK face by the renderer's own font resolution.
 constexpr int HEADWORD_FONT_ID = NOTOSERIF_12_FONT_ID;
 
+// The SD card font of a Chinese book is lent only to the UI fonts during a lookup, and only in
+// regular weight. A headword it covers is drawn in that font so it matches the entry body;
+// the built-in bold CJK face is coarser.
+struct HeadwordFont {
+  int fontId;
+  EpdFontFamily::Style style;
+};
+
+HeadwordFont headwordFont(const GfxRenderer& renderer, const char* headword) {
+  if (renderer.drawsInFallback(UI_12_FONT_ID, headword, EpdFontFamily::REGULAR)) {
+    return {UI_12_FONT_ID, EpdFontFamily::REGULAR};
+  }
+  return {HEADWORD_FONT_ID, EpdFontFamily::BOLD};
+}
+
 // The save-sentence button: the icon's size, and the extra reach around it a finger gets.
 constexpr int ADD_ICON_SIZE = 24;
 constexpr int ADD_TAP_SLOP = 12;
@@ -162,8 +177,9 @@ DictionaryPanel::Layout DictionaryPanel::draw(const GfxRenderer& renderer, const
   const int headwordRight = cornerIcon ? rightEdge - ADD_ICON_SIZE - TITLE_GAP : rightEdge;
   if (headword && headword[0] != '\0') {
     char buf[128];
-    ellipsize(renderer, HEADWORD_FONT_ID, headword, headwordRight - textX, buf, sizeof(buf), EpdFontFamily::BOLD);
-    renderer.drawText(HEADWORD_FONT_ID, textX, headwordY, buf, true, EpdFontFamily::BOLD);
+    const HeadwordFont font = headwordFont(renderer, headword);
+    ellipsize(renderer, font.fontId, headword, headwordRight - textX, buf, sizeof(buf), font.style);
+    renderer.drawText(font.fontId, textX, headwordY, buf, true, font.style);
   }
   if (cornerIcon) {
     const int iconX = rightEdge - ADD_ICON_SIZE;
