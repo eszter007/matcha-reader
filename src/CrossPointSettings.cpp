@@ -473,7 +473,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
         copyToField(p.sdFontFamilyName, o["sdFontFamilyName"] | "", sizeof(p.sdFontFamilyName));
         p.publisherFonts = (o["publisherFonts"] | 0) != 0 ? 1 : 0;
         p.lookupWordMarks = (o["lookupWordMarks"] | 0) != 0 ? 1 : 0;
-        p.furigana = (o["furigana"] | 1) != 0 ? 1 : 0;
+        p.furigana = clamp(o["furigana"] | uint8_t{CrossPointSettings::FURIGANA_ALL},
+                           uint8_t{CrossPointSettings::FURIGANA_MODE_COUNT}, uint8_t{CrossPointSettings::FURIGANA_ALL});
         p.furiganaSize = clamp(o["furiganaSize"] | ruby::DEFAULT_SIZE, ruby::SIZE_COUNT, ruby::DEFAULT_SIZE);
       }
       scriptTextProfiles[i - 1] = p;

@@ -54,6 +54,8 @@ class ChapterHtmlSlimParser {
   std::unique_ptr<ParsedText> currentTextBlock = nullptr;
   // Ruby text state
   bool inRuby = false;
+  // The open <ruby> is tool-generated and its annotation is dropped (see generatedRubyHidden).
+  bool rubyDropped = false;
   int rubyStartWordIndex = -1;
   bool collectingRubyText = false;
   std::string rubyTextBuffer;
@@ -196,6 +198,8 @@ class ChapterHtmlSlimParser {
   // Reserve the leading a ruby annotation needs above the ascender only when it will be drawn.
   // See ReaderRenderSpec::furiganaEnabled.
   bool furiganaEnabled;
+  // See ReaderRenderSpec::generatedRubyHidden.
+  bool generatedRubyHidden = false;
   const CssParser* cssParser;
   // Chain of open elements, for descendant (`.callout p`) and child (`div > p`) selectors.
   // Pushed at the top of startElement and popped at the top of endElement -- one push per
@@ -441,6 +445,7 @@ class ChapterHtmlSlimParser {
     wordSpacingPercent = wordPercent;
   }
   void setParagraphIndentSpaces(const uint8_t spaces) { paragraphIndentSpaces = spaces; }
+  void setGeneratedRubyHidden(const bool hidden) { generatedRubyHidden = hidden; }
 
   // One-shot parse: builds every page before returning (begin + step* + finish).
   bool parseAndBuildPages();

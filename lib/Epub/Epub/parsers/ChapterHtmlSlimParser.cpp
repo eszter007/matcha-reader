@@ -2397,6 +2397,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->nextWordContinues = true;
     }
     self->inRuby = true;
+    self->rubyDropped = self->generatedRubyHidden && ruby::hasGeneratedClass(atts);
     self->rubyStartWordIndex = self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0;
     self->rubyElemBase.clear();
     self->rubyElemRuby.clear();
@@ -3184,7 +3185,9 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       std::string cleanRuby = trimAndNormalize(self->rubyTextBuffer);
       if (!cleanRuby.empty()) {
         if (baseWordCount > 0) {
-          self->currentTextBlock->setRubyGroupAt(self->rubyStartWordIndex, baseWordCount, cleanRuby);
+          if (!self->rubyDropped) {
+            self->currentTextBlock->setRubyGroupAt(self->rubyStartWordIndex, baseWordCount, cleanRuby);
+          }
           // Harvest for the per-book furigana glossary: the base is every word this <rt>
           // was just attached to (a group ruby can span several).
           std::string base;
@@ -3198,7 +3201,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
             self->rubyElemRunCount++;
           }
           self->rubyStartWordIndex = currentWordCount;
-        } else if (self->rubyStartWordIndex > 0) {
+        } else if (self->rubyStartWordIndex > 0 && !self->rubyDropped) {
           int leaderIdx = self->rubyStartWordIndex - 1;
           while (leaderIdx >= 0 &&
                  (self->currentTextBlock->getWordStyleAt(leaderIdx) & EpdFontFamily::RUBY_CONTINUE) != 0) {
@@ -3230,6 +3233,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     self->rubyElemRuby.clear();
     self->rubyElemRunCount = 0;
     self->inRuby = false;
+    self->rubyDropped = false;
     self->rubyStartWordIndex = -1;
     self->rubyTextBuffer.clear();
     // Inline close: text following </ruby> joins the annotated base with no space.

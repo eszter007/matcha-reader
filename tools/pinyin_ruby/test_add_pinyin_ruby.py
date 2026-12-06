@@ -14,7 +14,7 @@ class ContextualReadings(unittest.TestCase):
         ctx = tool.contextual_readings(["此石"], READINGS, lambda batch: [["ci3", "shi2"]])
         self.assertEqual(ctx, {"此石": {1: "shi2"}})  # 此 is not in READINGS: left to the dictionary
         out = tool.annotate_xhtml("<p>此石</p>", WORDS, set(), False, ctx)
-        self.assertIn("<ruby>石<rt>shí</rt></ruby>", out)
+        self.assertIn("<ruby class=\"mr-gen\">石<rt>shí</rt></ruby>", out)
 
     def test_an_unlisted_reading_is_refused(self):
         ctx = tool.contextual_readings(["石"], READINGS, lambda batch: [["hua1"]])
@@ -32,7 +32,7 @@ class ContextualReadings(unittest.TestCase):
 
     def test_a_character_without_a_dictionary_word_takes_the_model_reading(self):
         ctx = tool.contextual_readings(["塊"], READINGS, lambda batch: [["kuai4"]])
-        self.assertIn("<ruby>塊<rt>kuài</rt></ruby>", tool.annotate_xhtml("<p>塊</p>", WORDS, set(), False, ctx))
+        self.assertIn("<ruby class=\"mr-gen\">塊<rt>kuài</rt></ruby>", tool.annotate_xhtml("<p>塊</p>", WORDS, set(), False, ctx))
 
     def test_a_long_passage_is_asked_sentence_by_sentence(self):
         asked = []
@@ -64,7 +64,7 @@ class SpokenReadings(unittest.TestCase):
 
     def rt(self, text, **kw):
         import re
-        return re.findall(r"<ruby>(.*?)<rt>(.*?)</rt></ruby>", tool.annotate_xhtml(f"<p>{text}</p>", self.WORDS, set(), False, **kw))
+        return re.findall(r"<ruby class=\"mr-gen\">(.*?)<rt>(.*?)</rt></ruby>", tool.annotate_xhtml(f"<p>{text}</p>", self.WORDS, set(), False, **kw))
 
     def test_yi_and_bu_change_tone(self):
         self.assertEqual(self.rt("一个")[0], ("一", "yí"))
@@ -90,7 +90,7 @@ class SpokenReadings(unittest.TestCase):
     def test_context_crosses_inline_tags(self):
         import re
         def rt(doc):
-            return re.findall(r"<ruby>(.*?)<rt>(.*?)</rt></ruby>", tool.annotate_xhtml(doc, self.WORDS, set(), False))
+            return re.findall(r"<ruby class=\"mr-gen\">(.*?)<rt>(.*?)</rt></ruby>", tool.annotate_xhtml(doc, self.WORDS, set(), False))
         self.assertEqual(rt("<p>不<em>是</em></p>")[0], ("不", "bú"))
         self.assertEqual(rt("<p>第<em>一天</em></p>")[1], ("一", "yī"))
         self.assertEqual(rt("<p>一<em>个</em></p>")[0], ("一", "yí"))

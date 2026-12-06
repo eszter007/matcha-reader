@@ -6525,6 +6525,7 @@ ReaderRenderSpec EpubReaderActivity::readerSpec(const uint16_t viewportWidth, co
   ReaderRenderSpec spec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
   spec.fontId = effectiveReaderFontId();
   spec.furiganaEnabled = useFurigana();
+  spec.generatedRubyHidden = SETTINGS.furigana == CrossPointSettings::FURIGANA_BOOK;
   spec.furiganaSize = furiganaSize();
   spec.rubyScale = ruby::scaleForSize(spec.furiganaSize);
   // Drawing reads the ruby scale from the renderer; it follows the spec the pages are laid out with.

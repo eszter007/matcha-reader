@@ -125,7 +125,7 @@ def annotate_xhtml(doc: str, furigana: dict) -> str:
             if start < pos:
                 continue  # overlaps the previous span: keep the first
             built.append(html.escape(text[pos:start], quote=False))
-            built.append(f"<ruby>{html.escape(text[start:end])}<rt>{html.escape(kana)}</rt></ruby>")
+            built.append(f"{ruby_epub.RUBY_OPEN}{html.escape(text[start:end])}<rt>{html.escape(kana)}</rt></ruby>")
             pos = end
         built.append(html.escape(text[pos:], quote=False))
         out.append("".join(built))
