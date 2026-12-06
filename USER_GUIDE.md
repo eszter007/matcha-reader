@@ -1505,15 +1505,17 @@ German, French, Spanish, Italian, Portuguese, Dutch, Hungarian, Polish, Russian,
 (up to 40 characters). You can also set both in the web **Settings** page while File Transfer is running. The typed
 language is saved as `gemini.lang` next to `gemini.key`.
 
-**Before the first use**, get a Gemini API key from Google and save it as a text file named `gemini.key` in the
-`/.system/` folder on the SD card. A `/system/` folder works too. The dotted name hides the folder in the file
-browser. Until a key is saved, the reader hides Translate: the toolbar's Translate tab, the menu's
-**Translate Page** row and the **Translate** button on a selection. **Translation Settings** stays in Settings, so
-you can enter the key there. The reader checks for the key when you open the toolbar, the menu or a selection.
+**Before the first use**, get a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+The easiest way to save it: start **File Transfer** on the reader, open the address it shows in a browser, go
+to **Settings → Translation** and paste the key into **Gemini API Key**. You can also type it on the reader under
+**Settings → Reader → Translation Settings**, or save it by hand as a text file named `gemini.key` in the
+`/.system/` folder on the SD card (a `/system/` folder works too). Until a key is saved, the reader hides
+Translate: the toolbar's Translate tab, the menu's **Translate Page** row and the **Translate** button on a
+selection. **Translation Settings** stays in Settings, so you can enter the key there. The reader checks for the key when you open the toolbar, the menu or a selection.
 
 If Google's servers are busy (an error ending in **(503)**, common with a free-tier key) or the key's quota for
 the model is used up, the reader tries a lighter Gemini model before giving up. To choose the model yourself,
-save its name, for example `gemini-flash-lite-latest`, in a text file named `gemini.model` next to `gemini.key`.
+pick it under **Translation Settings** on the reader or in the web **Settings** page.
 
 **What happens**
 

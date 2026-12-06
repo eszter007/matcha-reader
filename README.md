@@ -212,7 +212,7 @@ Your own dictionaries convert in the [browser tool](https://eszter007.github.io/
 **5. Optional extras.**
 
 - **Interface language:** Settings → System → Language. Packs download over Wi-Fi. See [Guide §3.9](USER_GUIDE.md#39-language-packs-sd-card).
-- **Page translation:** save a [Google AI Studio](https://aistudio.google.com/apikey) key as `/.system/gemini.key` on the card.
+- **Page translation:** get a [Google AI Studio](https://aistudio.google.com/apikey) key. Start **File Transfer** on the reader, open its address in a browser and paste the key under **Settings → Translation → Gemini API Key**.
 - **Your own logo:** a `logo.bmp` (222x316, on white) in the card's `.system` folder. See [Guide §3.7](USER_GUIDE.md#custom-logo).
 
 ## Building from source
