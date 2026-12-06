@@ -956,8 +956,10 @@ static void renderCharAtScale(const GfxRenderer& renderer, const GfxRenderer::Re
     // centres on integers. Off-by-a-half here shifts every glyph a subpixel and thickens one side.
     // Each branch divides only for the coordinate it uses; the other value is never read.
     const int32_t syFP = interpolate ? ((2 * dstY + 1) * stepFP) / 2 - 32768 : 0;
-    const int srcY = interpolate ? 0 : std::min<int>(glyph->height - 1, (dstY * 256) / scale);
-    const int srcYEnd = interpolate ? 0 : std::clamp<int>(((dstY + 1) * 256) / scale, srcY + 1, glyph->height);
+    // Shrinking splits the source rows over the rounded destination size, so every source row
+    // lands in some block: the one stroke of 一 is its bottom row.
+    const int srcY = interpolate ? 0 : (dstY * glyph->height) / height;
+    const int srcYEnd = interpolate ? 0 : std::max<int>(((dstY + 1) * glyph->height) / height, srcY + 1);
     for (int dstX = 0; dstX < width; ++dstX) {
       // The BW pass reads the glyph as a solid shape; the grayscale passes need the real tones.
       const bool binarize = renderMode == GfxRenderer::BW && !crispEnlarge;
@@ -966,8 +968,8 @@ static void renderCharAtScale(const GfxRenderer& renderer, const GfxRenderer::Re
         const int32_t sxFP = ((2 * dstX + 1) * stepFP) / 2 - 32768;
         ink = sampleGlyphInk(bitmap, fontData->is2Bit, binarize, glyph->width, glyph->height, sxFP, syFP);
       } else {
-        const int srcX = std::min<int>(glyph->width - 1, (dstX * 256) / scale);
-        const int srcXEnd = std::clamp<int>(((dstX + 1) * 256) / scale, srcX + 1, glyph->width);
+        const int srcX = (dstX * glyph->width) / width;
+        const int srcXEnd = std::max<int>(((dstX + 1) * glyph->width) / width, srcX + 1);
         ink = averageGlyphInk(bitmap, fontData->is2Bit, binarize, glyph->width, srcX, srcY, srcXEnd, srcYEnd);
       }
       if (renderMode == GfxRenderer::BW) {

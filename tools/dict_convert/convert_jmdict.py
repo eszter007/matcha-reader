@@ -486,6 +486,17 @@ def _flatten_list(node: dict) -> str:
     return "\n" + "\n".join(lines) + "\n" if lines else ""
 
 
+def _is_sense_list(node: dict) -> bool:
+    """Jitendex's list of sense groups, or of the senses in one group."""
+    data = node.get("data")
+    if isinstance(data, dict) and data.get("content") == "sense-groups":
+        return True
+    items = node.get("content")
+    items = items if isinstance(items, list) else [items]
+    return any(isinstance(it, dict) and isinstance(it.get("data"), dict) and
+               it["data"].get("content") in ("sense", "sense-group") for it in items)
+
+
 def _is_gloss_list(node: dict, items: list) -> bool:
     """A list of glosses, which the device joins into one numbered sense: Jitendex marks it
     data-content "glossary"; a list of foreign-language glosses has no Japanese in it. Other lists
@@ -639,6 +650,18 @@ def _image_text(node: dict) -> str:
 
 
 
+def _antonym_note(text: str) -> str:
+    """One antonym as a line: "↔ 一般② ordinary; average". The parts arrive as
+    adjacent spans, so the target word and its glosses can touch ("普遍universal")."""
+    line = re.sub(r"\s+", " ", text).strip()
+    if not line:
+        return ""
+    line = re.sub(r"^antonym\s*:?\s*", "", line, flags=re.IGNORECASE)
+    line = re.sub(r" (?=[\u2460-\u2473])", "", line)  # the sense number stays on its word: 一般②
+    line = re.sub(r"([\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\u2460-\u2473）)])(?=[A-Za-z(])", r"\1 ", line)
+    return "↔ " + line
+
+
 def flatten_structured_content(content) -> str:
     """Recursively extract display text from Yomitan structured content,
     using the semantic data-content attributes from Jitendex."""
@@ -661,6 +684,10 @@ def flatten_structured_content(content) -> str:
 }
         dc = data.get("content", "")
         cls = data.get("class", "")
+        if dc == "attribution":
+            # Jitendex's source line ("JMdict | Tatoeba [1]") is links; their text names the source.
+            parts = inner if isinstance(inner, list) else [inner]
+            inner = [p.get("content", "") if isinstance(p, dict) and p.get("tag") == "a" else p for p in parts]
         text = flatten_structured_content(inner)
 
         if tag == "br":
@@ -738,6 +765,12 @@ def flatten_structured_content(content) -> str:
             return text
 
 #Notes — indented with arrow
+        if dc == "info-gloss-label":
+            return ""  # "Explanation": the arrow already marks the note
+        if dc == "info-gloss-content":
+            return text + "\n"
+        if dc == "info-gloss" and cls == "extra-box":
+            return "  → " + text
         if dc == "sense-note-label":
             return text + ": "
         if dc == "sense-note-content":
@@ -758,6 +791,17 @@ def flatten_structured_content(content) -> str:
 #Cross - references
         if dc == "xref" and cls == "extra-box":
             return ""
+        # Antonyms: one "↔ 一般② ordinary; average" line each, which the device sets as an
+        # indented upright note. Jitendex wraps each in an "antonym" block; yomitan-import lists them
+        # in an "antonyms" ul ("antonym: 一般 ordinary; average").
+        if dc == "antonym":
+            return "\n" + _antonym_note(text) + "\n"
+        if dc == "antonyms" and tag == "ul":
+            items = inner if isinstance(inner, list) else [inner]
+            notes = [_antonym_note(flatten_structured_content(
+                item.get("content", "") if isinstance(item, dict) and item.get("tag") == "li" else item))
+                for item in items]
+            return "\n" + "\n".join(n for n in notes if n) + "\n"
         if dc == "reference-label":
             return text + " "
 
@@ -775,6 +819,9 @@ def flatten_structured_content(content) -> str:
                 return text
             return "\n" + text + "\n" if text.strip() else ""
         if tag in ("ol", "ul"):
+            # Jitendex's sense lists are laid out by the sense-group/sense handlers above.
+            if _is_sense_list(content):
+                return text
             return _flatten_list(content)
 
         return text
