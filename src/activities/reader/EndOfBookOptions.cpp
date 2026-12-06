@@ -198,7 +198,7 @@ Turn turnFor(const float degrees) {
 // Only the turned piece's bounding box is visited, and the source position steps along each row by
 // addition.
 void writeTilted(const GfxRenderer& renderer, const Capture& piece, const Shape shape, const Turn t, const int cx,
-                 const int cy, const Rect photo = {}) {
+                 const int cy, const Rect photo = Rect{}) {
   const int w = piece.w;
   const int h = piece.h;
   const int32_t ac = std::abs(t.c);
