@@ -43,12 +43,14 @@
 #include "stats/StatsSync.h"
 
 namespace {
-// Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
-// 0xFC partials), matching the clean pass before absolute gray below.
-#if FREEINK_DEVICE_METALIO_EINK4
-constexpr auto kSleepClean = HalDisplay::FULL_REFRESH;
-#else
 constexpr auto kSleepClean = HalDisplay::HALF_REFRESH;
+
+// Metalio's HALF drives the whole panel to black and then to the new image, which already clears
+// the old screen. A white wipe before it only adds flashes.
+#if FREEINK_DEVICE_METALIO_EINK4
+constexpr bool kWipeBeforeHalfPaint = false;
+#else
+constexpr bool kWipeBeforeHalfPaint = true;
 #endif
 
 // The absolute gray paint has no base pass. On Metalio the prior screen shows
@@ -892,9 +894,9 @@ void SleepActivity::renderCustomSleepScreen() const {
 
 // Sleep screens paint with kSleepClean: HALF, not
 // the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
-// complaint), except on Metalio.
+// complaint).
 void SleepActivity::renderDefaultSleepScreen() const {
-  if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
+  if (kWipeBeforeHalfPaint && SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
       SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
     renderBlankSleepScreen();
   }
@@ -1333,7 +1335,7 @@ void SleepActivity::renderDeparturesSleepScreen() const {
   const int pageHeight = renderer.getScreenHeight();
   const DepartureTiles& layout = pageHeight < DEP_COMPACT_BELOW ? DEP_COMPACT : DEP_REGULAR;
   // Clean to white first, else the old screen ghosts through the new one.
-  renderBlankSleepScreen();
+  if (kWipeBeforeHalfPaint) renderBlankSleepScreen();
   renderer.clearScreen();
 
   const int headerY = layout.firstRow - 56;
