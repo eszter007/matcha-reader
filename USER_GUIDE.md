@@ -1650,9 +1650,11 @@ Lookup works as described in 6.1. Some things are specific to Chinese:
 - **The page is split into dictionary words**, and the highlight lands only on words that have an entry. Chinese
   words do not change form, so every word is looked up as written. If the dictionary was converted with a
   `--frequency` list, the reader prefers the common split (结婚的和尚未结婚的 reads 和 + 尚未, not 和尚).
-- **The entry** shows the pinyin first (with zhuyin or jyutping after it), then the HSK or TOCFL level, then the
-  word in the other script when it differs (`說話 / 说话`), then the meanings, then up to two example sentences
-  with translations.
+- **The entry header** shows the word in both scripts when they differ, the book's script first: `说话 / 說話` in
+  a Simplified dictionary, `說話 / 说话` in a Traditional or Cantonese one. Below it come the pinyin, written per
+  word (`Zhōngguó`), with zhuyin or jyutping after it, then the HSK or TOCFL level, then the meanings, then up to
+  two example sentences with translations under **EXAMPLES**. Dictionaries converted before this change show the
+  other-script line in the entry instead; convert or download them again to get the new layout.
 - **Several readings or dictionaries** each get a page, e.g. 好 hǎo and 好 hào, or the CC-CEDICT and the MoE
   entry. Use Left / Right to move between them.
 - **Names and grammar.** A dictionary converted with `--split-names` marks proper nouns as **Name** entries. A

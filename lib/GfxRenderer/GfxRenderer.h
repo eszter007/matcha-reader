@@ -250,6 +250,10 @@ class GfxRenderer {
     releaseSizedVectorFaces(nullptr);
     freeBwBufferChunks();
   }
+  // True when `text` in this style is drawn in fontId's registered fallback font instead.
+  bool drawsInFallback(const int fontId, const char* text, const EpdFontFamily::Style style) const {
+    return resolveTextFontId(fontId, text, style) != fontId;
+  }
 
   // Setup
   void begin();  // must be called right after display.begin()

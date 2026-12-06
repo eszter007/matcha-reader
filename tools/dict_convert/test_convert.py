@@ -84,9 +84,9 @@ class Frequency(unittest.TestCase):
 class Cedict(unittest.TestCase):
     def test_definition(self):
         text = conv.format_definition_cedict("說話", "说话", "shuo1 hua4", ["to speak", "to say"], zhuyin=True)
-        self.assertEqual(text, "【shuō huà ㄕㄨㄛ ㄏㄨㄚˋ】\n→ 說話 / 说话\n• to speak\n\n• to say\n")
+        self.assertEqual(text, "→ 說話 / 说话\n【shuōhuà ㄕㄨㄛ ㄏㄨㄚˋ】\n• to speak\n\n• to say\n")
         text = conv.format_definition_cedict("你好", "你好", "ni3 hao3", ["hello"], zhuyin=False)
-        self.assertEqual(text, "【nǐ hǎo】\n• hello\n")
+        self.assertEqual(text, "→ 你好\n【nǐhǎo】\n• hello\n")
 
 
 
@@ -105,7 +105,7 @@ class CedictExtras(unittest.TestCase):
         m = conv._CEDICT_LINE_RE.match("三 三 [san1] {saam1} /three/love affair/ # adapted from cc-cedict")
         self.assertEqual((m.group(4), m.group(5)), ("saam1", "three/love affair"))
         text = conv.format_definition_cedict("你好", "你好", "ni3 hao3", ["hello"], False, "nei5 hou2", "HSK 1")
-        self.assertEqual(text, "【nǐ hǎo · nei5 hou2】\n[HSK 1]\n• hello\n")
+        self.assertEqual(text, "→ 你好\n【nǐhǎo · nei5 hou2】\n[HSK 1]\n• hello\n")
 
     def test_levels_and_tsv(self):
         import tempfile
@@ -144,7 +144,18 @@ class Examples(unittest.TestCase):
             self.assertEqual(ex[2], [])  # single characters get none
             self.assertEqual(ex[3], [("你好。", "Hello.")])
             text = conv.format_definition_cedict("中國", "中国", "Zhong1 guo2", ["China"], False, examples=ex[0])
-            self.assertTrue(text.endswith("China\n\n我在中国说话。\nI speak in China."), text)
+            self.assertTrue(text.endswith("China\n\n例句 · EXAMPLES\n我在中国说话。\nI speak in China."), text)
+            simp = conv.format_definition_cedict("中國", "中国", "Zhong1 guo2", ["China"], False,
+                                                 simplified_first=True)
+            self.assertTrue(simp.startswith("→ 中国 / 中國\n【Zhōngguó】\n"), simp)
+
+
+class PinyinWords(unittest.TestCase):
+    def test_join(self):
+        self.assertEqual(conv.join_pinyin_words("Zhōng guó"), "Zhōngguó")
+        self.assertEqual(conv.join_pinyin_words("Xī ān"), "Xī'ān")
+        self.assertEqual(conv.join_pinyin_words("Běi jīng Dà xué"), "Běijīng Dàxué")
+        self.assertEqual(conv.join_pinyin_words("yī gè , liǎng gè"), "yīgè , liǎnggè")
 
 
 class ScriptFilters(unittest.TestCase):

@@ -804,6 +804,16 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
     }
 
     flushGlosses();
+    // Sentences matched to the whole word (CC-CEDICT with Tatoeba) come after every sense
+    // under this heading, so they do not read as examples of the last sense.
+    static constexpr char kWordExamplesHeading[] =
+        "\xe4\xbe\x8b\xe5\x8f\xa5 \xc2\xb7 EXAMPLES";  // 例句 · EXAMPLES, as the converters write it
+    if (line == kWordExamplesHeading) {
+      // Latin only: bold Han skips a Chinese book's SD font and smears in the built-in face.
+      appendLine("");
+      appendLine(std::string(kBlockHeadingPrefix) + "EXAMPLES");
+      continue;
+    }
     // Non-bullet lines in this dictionary are example sentences (the following Latin line is
     // their translation). The renderer uses the Japanese/Latin distinction for regular/italic.
     appendLine("  │ " + line);

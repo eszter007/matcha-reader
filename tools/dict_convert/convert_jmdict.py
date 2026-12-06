@@ -1464,6 +1464,27 @@ def pinyin_to_marks(numbered: str) -> str:
     return re.sub(r"(?<=\S) r(?=$|[\s,·])", "r", marked)
 
 
+_PINYIN_VOWEL_START_RE = re.compile(r"^[aāáǎàoōóǒòeēéěè]", re.IGNORECASE)
+
+
+def join_pinyin_words(marked: str) -> str:
+    """Tone-marked syllables written as words, the way dictionaries print them: 'Zhōng guó' ->
+    'Zhōngguó', 'Xī ān' -> "Xī'ān". A capital starts a new word (Běijīng Dàxué), and separators
+    (commas, ·) keep their spaces."""
+    out = ""
+    prev_syllable = False
+    for token in marked.split(" "):
+        if not token:
+            continue
+        syllable = token[0].isalpha()
+        if syllable and prev_syllable and not token[0].isupper():
+            out += ("'" if _PINYIN_VOWEL_START_RE.match(token) else "") + token
+        else:
+            out += (" " if out else "") + token
+        prev_syllable = syllable
+    return out
+
+
 _ZHUYIN_INITIALS = [
     ("zh", "ㄓ"), ("ch", "ㄔ"), ("sh", "ㄕ"), ("b", "ㄅ"), ("p", "ㄆ"), ("m", "ㄇ"), ("f", "ㄈ"),
     ("d", "ㄉ"), ("t", "ㄊ"), ("n", "ㄋ"), ("l", "ㄌ"), ("g", "ㄍ"), ("k", "ㄎ"), ("h", "ㄏ"),
@@ -1743,9 +1764,15 @@ _CEDICT_LINE_RE = re.compile(r"^(\S+)\s+(\S+)\s+\[([^\]]*)\](?:\s+\{([^}]*)\})?\
 _CANTO_READING_RE = re.compile(r"^(\S+)\s+(\S+)\s+\[([^\]]*)\]\s+\{([^}]*)\}")
 
 
+# Opens the word-level example block; the device draws it as a heading after the senses, since a
+# sentence is matched to the word, not to one of its senses.
+EXAMPLES_HEADING = "例句 · EXAMPLES"  # also in js/dict-zh.js and DefinitionTextRenderer.cpp
+
+
 def format_definition_cedict(trad: str, simp: str, pinyin: str, glosses: list, zhuyin: bool,
-                             jyutping: str = "", level: str = "", examples: list = None) -> str:
-    reading = pinyin_to_marks(pinyin)
+                             jyutping: str = "", level: str = "", examples: list = None,
+                             simplified_first: bool = False) -> str:
+    reading = join_pinyin_words(pinyin_to_marks(pinyin))
     if zhuyin:
         reading += " " + pinyin_to_zhuyin(pinyin)
     if jyutping:
@@ -1753,14 +1780,21 @@ def format_definition_cedict(trad: str, simp: str, pinyin: str, glosses: list, z
     # The device's entry renderer speaks Jitendex's layout: "• gloss" bullets, one sense per
     # blank-line-separated group, "→ note" lines, and any other line an example sentence. An
     # entry without bullets is taken for a names dictionary and gets every line numbered.
-    parts = ["【" + reading + "】"]
+    # The "→ both scripts" line comes first: the panel takes an entry's opening arrow line as
+    # that entry's header, also for the second and later entries of a word.
+    # Every entry gets one, also when both scripts agree, so no entry inherits the header before it.
+    if trad == simp:
+        parts = [f"→ {simp}"]
+    else:
+        parts = [f"→ {simp} / {trad}" if simplified_first else f"→ {trad} / {simp}"]
+    parts.append("【" + reading + "】")
     if level:
         parts.append(f"[{level}]")  # a tag line: the device shows it on the entry's grammar line
-    if trad != simp:
-        parts.append(f"→ {trad} / {simp}")
     glosses = [prettify_cedict_gloss(g) for g in glosses if g][:12]
     parts.extend(f"• {g}\n" for g in glosses)
     # Example sentences, each with its translation on the next line.
+    if examples:
+        parts.append(EXAMPLES_HEADING)
     for sentence, translation in (examples or []):
         parts.append(sentence)
         if translation:
@@ -1981,9 +2015,11 @@ def convert_cedict(path: str, zhuyin: bool = False, split_names: bool = False, l
         level = levels.get(simp) or levels.get(trad) or ""
         reading_canto = canto or jyutping.get((trad, simp, pinyin), "")
         definition = format_definition_cedict(trad, simp, pinyin, glosses, zhuyin, reading_canto, level,
-                                              examples[idx] if examples else None)
+                                              examples[idx] if examples else None,
+                                              simplified_first=examples_script == "simplified")
         def_bytes = definition.encode("utf-8")
-        target = names if split_names and is_proper_noun_pinyin(pinyin, glosses) else records
+        # A graded word (中国, HSK 1) is vocabulary even where CC-CEDICT capitalises it as a name.
+        target = names if split_names and not level and is_proper_noun_pinyin(pinyin, glosses) else records
         for hw in dict.fromkeys((trad, simp)):  # both forms, once each
             hw_bytes = hw.encode("utf-8")
             if len(hw_bytes) >= HEADWORD_SIZE:
