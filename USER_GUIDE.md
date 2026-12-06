@@ -215,7 +215,7 @@ On a touch device, tap a tab.
 On a device with buttons only, the cursor moves in one loop through the whole screen: the screen's own tabs at the top (if it has any), then its list or covers, then the bottom tabs, and back to the top.
 
 * **Up / Side Up** and **Down / Side Down** move the cursor around the loop.
-* **Confirm** on a top tab moves to the next one, e.g. the languages in Insights. In the cover Library the title is the top stop, and **Confirm** opens its menu. After the last top tab, the cursor moves to the bottom tabs.
+* **Confirm** on a top tab moves to the next one. In the cover Library and in Insights the title is the top stop, and **Confirm** opens its menu. After the last top tab, the cursor moves to the bottom tabs.
 * **Left** and **Right** on a top tab move to the previous or next one. In the bottom tabs, they move between Home, Library, File Transfer, Insights and Settings.
 * **Confirm** on a bottom tab opens that screen. **Confirm** on the tab you are already on sends the cursor back to the first top tab.
 * **Back** leaves the screen. Hold **Back** to go to Home.
@@ -475,12 +475,13 @@ other four only affect the CrossPoint List. The cover grid always shows every bo
 
 #### 3.6.5 Insights
 
-- **Show language insights** (on by default): Shows a tab per language in [Insights](#71-insights). Turn it off to see only
-  the totals for all languages. Insights are still recorded per language, so turning it back on brings the tabs back.
+- **Show language insights** (on by default): Lets you pick a language from the title of [Insights](#71-insights). Turn it
+  off to see only the totals for all languages. Insights are still recorded per language, so turning it back on brings
+  the languages back.
 
-- **Hide unknown languages** (on by default, shown while language insights are on): Hides the **Unknown** tab, which
+- **Hide unknown languages** (on by default, shown while language insights are on): Hides **Unknown language**, which
   holds time on books that declare no language, e.g. TXT and XTC files. The CrossPoint app has no such group either.
-  The time still counts in the **All** tab.
+  The time still counts in **All languages**.
 
 - **Insights data** (All devices by default): **All devices** shows your whole sync account in
   [Insights](#71-insights) and on the **Insights** sleep screen, as the CrossPoint app counts it: every device, the app's
@@ -1928,26 +1929,26 @@ A book keeps its insights when you move or rename it, on the reader (including *
 to Read Folder**) or on a computer: a book that opens with no history takes over the history of the
 book with the same file name that is no longer on the card.
 
-The tabs at the top split these numbers by language. **All** covers everything. After it comes one tab for each
-language you have read. Each tab has its own streak, calendar and totals, so reading an English book does not
-break your Japanese streak.
+Once you have read in more than one language, the title reads **Insights ▾**. Select it to choose which numbers to
+show: **All languages**, then each language you have read, the most-read first. Each language has its own streak,
+calendar and totals, so reading an English book does not break your Japanese streak. With a language chosen, the
+title shows it, e.g. **Insights · 日本語 ▾**.
 
-To hide the language tabs and keep only the totals, turn off **Settings → Insights → Show language insights**. Books
-that declare no language get an **Unknown** tab only with **Hide unknown languages** turned off.
+To keep only the totals, turn off **Settings → Insights → Show language insights**. Books that declare no language
+are listed as **Unknown language**, at the end, only with **Hide unknown languages** turned off.
 
-A tab shows the language's name if the firmware has a translation for it, e.g. `ja` shows as 日本語. Otherwise it
-shows the language code, such as `ZH`. Books with no language tag (TXT, XTC and manga converted without
-`--language`) are collected in an **Unknown** tab.
+A language shows its own name if the firmware has a translation for it, e.g. `ja` shows as 日本語. Otherwise it
+shows the language code, such as `KO`. Books with no language tag (TXT, XTC and manga converted without
+`--language`) count as **Unknown language**.
 
 | Button | Action |
 | --- | --- |
-| Confirm | Next tab. After the last tab, the cursor moves into the bottom tab bar (Cover Grid theme). |
+| Confirm | Opens the language menu. Without one (a single language), moves the cursor into the bottom tab bar (Cover Grid theme). |
 | Left / Right | Previous or next month in the calendar. The button hints show which month you will move to. |
 | Up / Down | Scroll. At the end of the page, Down selects **Refresh Insights** and the next Down moves the cursor into the bottom tab bar. From there, Down goes back to the top of the page and Up to its end. |
 | Back | Back one screen. Hold it to go Home. |
 
-On a touch device, tap a tab or swipe left and right across the page to switch tabs. Tap the arrows next to the
-month to change it.
+On a touch device, tap the title to open the language menu. Tap the arrows next to the month to change it.
 
 **Refresh Insights** at the bottom of the page syncs your insights with the CrossPoint sync server and uploads the
 reading position of every book you opened on this device; see

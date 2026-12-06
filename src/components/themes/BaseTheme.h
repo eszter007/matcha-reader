@@ -296,14 +296,16 @@ class BaseTheme {
   virtual void drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle = nullptr,
                           bool backButton = true, int underline = -1) const;
   // The Library's header: the title opens a menu, so a chevron follows it, and a Files button sits
-  // at the right edge. This frame registers no hit rects; `hits` receives the two tap targets.
-  // titleFocused draws the key cursor around the title.
+  // at the right edge unless filesButton is false. This frame registers no hit rects; `hits`
+  // receives the tap targets (files stays empty without the button). titleFocused draws the key
+  // cursor around the title.
   struct MenuHeaderHits {
     Rect title;
     Rect files;
   };
   static void drawMenuHeader(const GfxRenderer& renderer, Rect rect, const char* title, bool backButton,
-                             bool titleFocused, MenuHeaderHits* hits, bool filesFocused = false);
+                             bool titleFocused, MenuHeaderHits* hits, bool filesFocused = false,
+                             bool filesButton = true, const char* titleSuffix = nullptr);
   // The pieces of that header for screens that build their own FreeInkUI header: the Files icon
   // for the trailing slot, and the chevron drawn after a left-aligned title, which returns the
   // title's tap target.
@@ -312,7 +314,8 @@ class BaseTheme {
   static const freeink::Icon& menuRefreshIcon();
   // draw=false only measures, so a focus fill can go down before the header.
   static freeink::ui::Rect drawTitleMenu(freeink::ui::DrawTarget& target, freeink::ui::Rect band,
-                                         const freeink::ui::HeaderProps& props, bool draw = true);
+                                         const freeink::ui::HeaderProps& props, bool draw = true,
+                                         const char* titleSuffix = nullptr);
   // The key focus on a header control: a light grey fill under it, the same as a selected row.
   static void drawHeaderFocus(const GfxRenderer& renderer, Rect box);
   // Where the header draws its icon-only trailing button.
@@ -328,7 +331,7 @@ class BaseTheme {
  private:
   static void drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
                              bool backButton, int underline, bool titleFocused, MenuHeaderHits* menu,
-                             bool filesFocused = false);
+                             bool filesFocused = false, bool filesButton = true, const char* titleSuffix = nullptr);
 
  public:
   // The header band every screen draws in: the caller's full-width rect inset

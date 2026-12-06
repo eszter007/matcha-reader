@@ -8,7 +8,7 @@ It includes everything in upstream CrossPoint. You can try it in the [simulator]
   <img src="docs/images/screenshots/vertical-text.png" width="200" alt="Vertical Japanese text">
   <img src="docs/images/screenshots/word-lookup.png" width="200" alt="Dictionary word lookup panel">
   <img src="docs/images/screenshots/manga-full-page.png" width="200" alt="Manga reader, full page">
-  <img src="docs/images/screenshots/insights.png" width="200" alt="Reading insights, split by language across the tabs">
+  <img src="docs/images/screenshots/insights.png" width="200" alt="Reading insights, split by language">
 </p>
 
 **Runs on:** Xteink X4, X3, X4 Pro and X4 Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio 3.97", EEGO A4 (both variants), BOOX Picco, OnePage Reader.
@@ -127,13 +127,13 @@ A cover grid of every book on the card and a tab bar for Home, Library, File Tra
   <img src="docs/images/screenshots/tab-home.png" width="150" alt="Home tab: the cover grid">
   <img src="docs/images/screenshots/library.png" width="150" alt="Library tab: All books with the Files button, and a two-book series stack">
   <img src="docs/images/screenshots/tab-transfer.png" width="150" alt="File Transfer tab">
-  <img src="docs/images/screenshots/insights.png" width="150" alt="Insights tab, with a tab per language">
+  <img src="docs/images/screenshots/insights.png" width="150" alt="Insights, with a language menu in the title">
   <img src="docs/images/screenshots/tab-settings.png" width="150" alt="Settings tab">
 </p>
 
 ### Reading insights
 
-Streak, minutes today and this week, your best day, books finished and a calendar, split by language. Each book has its own insights, and finishing one shows a summary. The **Insights** sleep screen shows them on a split-flap board. With the CrossPoint sync server they sync across devices and come back to a reset device. **Refresh Insights** also uploads the reading position of every book you opened on the device. A reading day can start at a time you choose instead of midnight. See [Guide §7](USER_GUIDE.md#7-reading-insights) and [§3.7](USER_GUIDE.md#37-sleep-screen).
+Streak, minutes today and this week, your best day, books finished and a calendar, split by language: tap the title (**Insights ▾**) to pick one. Each book has its own insights, and finishing one shows a summary. The **Insights** sleep screen shows them on a split-flap board. With the CrossPoint sync server they sync across devices and come back to a reset device. **Refresh Insights** also uploads the reading position of every book you opened on the device. A reading day can start at a time you choose instead of midnight. See [Guide §7](USER_GUIDE.md#7-reading-insights) and [§3.7](USER_GUIDE.md#37-sleep-screen).
 
 <p align="center">
   <img src="docs/images/screenshots/insights.png" width="240" alt="Insights with streak, insight cards and calendar">
