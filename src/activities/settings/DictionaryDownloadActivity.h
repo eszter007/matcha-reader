@@ -44,6 +44,9 @@ class DictionaryDownloadActivity final : public UiListActivity {
   int lastRenderedPercent_ = -1;
   unsigned long lastProgressMs_ = 0;
   bool cancelRequested_ = false;
+  // Download temp files in the dictionaries folder, set when the list is fetched.
+  std::string manifestTmp_;
+  std::string packTmp_;
   bool wifiStarted_ = false;
   bool radioOff_ = false;  // set once unpacking starts
   const char* errorMessage_ = nullptr;

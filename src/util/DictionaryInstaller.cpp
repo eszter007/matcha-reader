@@ -1,6 +1,7 @@
 #include "DictionaryInstaller.h"
 
 #include <ArduinoJson.h>
+#include <DictIndex.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <ZipFile.h>
@@ -81,7 +82,9 @@ class StagingSink : public Print {
 };
 
 void folderPath(const char* folder, const char* name, const char* suffix, char* out, size_t size) {
-  snprintf(out, size, "/dictionaries/%s/%s%s", folder, name, suffix);
+  char dir[32];
+  DictIndex::languageDir(folder, dir, sizeof(dir));
+  snprintf(out, size, "%s/%s%s", dir, name, suffix);
 }
 
 void removeStaged(const char* folder, const std::vector<PackFile>& files, size_t count) {
@@ -131,6 +134,12 @@ bool parseManifest(const char* json, const size_t length, std::vector<Pack>& out
     out.push_back(std::move(pack));
   }
   return true;
+}
+
+std::string ensureRootDir() {
+  if (Storage.exists("/.dictionaries")) return "/.dictionaries";
+  if (!Storage.ensureDirectoryExists("/dictionaries")) return {};
+  return "/dictionaries";
 }
 
 bool readMarker(const char* folder, Marker& out) {
@@ -194,7 +203,7 @@ Result installFromZip(const char* zipPath, const Pack& pack, ProgressFn progress
   }
 
   char folderDir[32];
-  snprintf(folderDir, sizeof(folderDir), "/dictionaries/%s", folder);
+  DictIndex::languageDir(folder, folderDir, sizeof(folderDir));
   if (!Storage.ensureDirectoryExists(folderDir)) {
     LOG_ERR("DICTDL", "Cannot create %s", folderDir);
     return Result::WriteFailed;

@@ -211,8 +211,9 @@ std::string g_rootResolved;
 
 const char* dictRoot() {
   if (g_rootResolved.empty()) {
-    const std::string hidden = std::string("/.dictionaries/") + g_languageFolder;
-    g_rootResolved = Storage.exists(hidden.c_str()) ? hidden : std::string("/dictionaries/") + g_languageFolder;
+    char dir[32];
+    DictIndex::languageDir(g_languageFolder, dir, sizeof(dir));
+    g_rootResolved = dir;
   }
   return g_rootResolved.c_str();
 }
@@ -591,6 +592,14 @@ bool DictIndex::lookupKanji(const char* character, DictEntry& out) {
 }
 
 bool DictIndex::isAvailable() { return Storage.exists(vocabIdxPath()) && Storage.exists(vocabDatPath()); }
+
+void DictIndex::languageDir(const char* folder, char* out, const size_t size) {
+  snprintf(out, size, "/.dictionaries/%s", folder);
+  if (Storage.exists(out)) return;
+  snprintf(out, size, "/dictionaries/%s", folder);
+  if (Storage.exists(out) || !Storage.exists("/.dictionaries")) return;
+  snprintf(out, size, "/.dictionaries/%s", folder);
+}
 
 bool DictIndex::isInstalled(const char* folder) {
   char previous[sizeof(g_languageFolder)];
