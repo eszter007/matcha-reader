@@ -591,9 +591,16 @@ to that book only.
 - **Dictionary Settings**: Opens a page with the word lookup settings:
   - **Word Lookup Font Size**: Text size in the word lookup window: **Tiny**, **Small** (default), **Medium** or
     **Large**.
-  - **Japanese dictionary**, **Mandarin dictionary**, **Cantonese dictionary**: Read-only. They show **Installed**
-    when the files for that language were found (`/dictionaries/jp/`, `zh/` or `yue/`), else **Not installed**. These
-    dictionaries are used automatically in books of their language, so they are not in the fallback list.
+  - **Japanese dictionary**, **Mandarin dictionary**, **Cantonese dictionary**: Show **Installed** when the files for
+    that language were found (`/dictionaries/jp/`, `zh/` or `yue/`), else **Install**. Select a row to download the
+    dictionary over Wi-Fi: the reader lists the available dictionaries with their size (Mandarin offers
+    **Chinese (Simplified)** and **Chinese (Traditional)**), downloads the one you pick and unpacks it onto the card.
+    The Japanese dictionary is a 32 MB download and takes about 130 MB on the card. A dictionary installed this way
+    shows **Update** on that screen when a newer version is published. Back cancels. A cancelled or failed download
+    does not change the installed dictionary. Only the files of the downloaded dictionary are replaced. If the folder
+    holds a dictionary you copied in yourself, the reader asks before replacing files with the same names, and never
+    offers updates for it. Leaving the screen restarts the reader. These dictionaries are used automatically in books
+    of their language, so they are not in the fallback list.
   - **Fallback for other languages**: The StarDict dictionary for word lookups, or **None**. Lookups use a dictionary
     that matches the book's language first, then this one. Only shown when a dictionary folder exists under
     `/dictionaries/` or `/.dictionaries/` on the SD card. See [docs/dictionary.md](docs/dictionary.md).

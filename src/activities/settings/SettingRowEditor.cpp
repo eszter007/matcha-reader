@@ -348,6 +348,10 @@ void SettingRowEditor::drawHelp(const GfxRenderer& renderer, const std::vector<S
 
 std::string SettingRowEditor::valueText(const SettingInfo& setting) {
   if (setting.action == SettingAction::HomeButton) return tr(STR_CONFIGURE);
+  if (setting.action == SettingAction::InstallDictionary && setting.valueGetter) {
+    const uint8_t value = setting.valueGetter();
+    return value < setting.enumValues.size() ? I18N.get(setting.enumValues[value]) : "";
+  }
   if (setting.action == SettingAction::StatsDayStart) {
     char text[8];
     statsday::formatQuarter(SETTINGS.statsDayStartQuarter, text, sizeof(text));

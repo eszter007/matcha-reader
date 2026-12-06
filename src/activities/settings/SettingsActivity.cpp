@@ -21,6 +21,7 @@
 #include "ClearCacheActivity.h"
 #include "ClockSettingsActivity.h"
 #include "CrossPointSettings.h"
+#include "DictionaryDownloadActivity.h"
 #include "EnumSettingPopup.h"
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
@@ -475,6 +476,17 @@ void SettingsActivity::toggleSelectedSetting() {
         return;
       }
       startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+      return;
+    }
+    case SettingAction::InstallDictionary: {
+      const char* folder = dictionaryRowFolder(setting.nameId);
+      if (!folder) return;
+      auto activity = makeUniqueNoThrow<DictionaryDownloadActivity>(renderer, mappedInput, folder, setting.nameId);
+      if (!activity) {
+        LOG_ERR("SET", "OOM: DictionaryDownloadActivity");
+        return;
+      }
+      startActivityForResult(std::move(activity), [this](const ActivityResult&) { rebuildSettings(); });
       return;
     }
     case SettingAction::TranslationSettings: {

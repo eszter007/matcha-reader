@@ -20,6 +20,7 @@
 #include "ClearCacheActivity.h"
 #include "ClockSettingsActivity.h"
 #include "CrossPointSettings.h"
+#include "DictionaryDownloadActivity.h"
 #include "EnumSettingPopup.h"
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
@@ -482,6 +483,17 @@ void ReaderSettingsActivity::toggleCurrentSetting() {
   }
 
   const auto& setting = (*currentSettings)[selectedSetting];
+  if (setting.action == SettingAction::InstallDictionary) {
+    const char* folder = dictionaryRowFolder(setting.nameId);
+    if (!folder) return;
+    auto next = makeUniqueNoThrow<DictionaryDownloadActivity>(renderer, mappedInput, folder, setting.nameId);
+    if (!next) {
+      LOG_ERR("SETTINGS", "OOM: DictionaryDownloadActivity");
+      return;
+    }
+    startActivityForResult(std::move(next), [this](const ActivityResult&) { rebuildSettingsLists(); });
+    return;
+  }
   // Applied dictionary rows in reader settings are informational: they have a getter but no setter.
   if (setting.valueGetter && !setting.valueSetter) return;
 
@@ -651,8 +663,8 @@ void ReaderSettingsActivity::drawFooter() {
   // A row with a getter but no setter is informational (the applied-dictionary rows in reader
   // settings): toggleCurrentSetting() returns early on it, so hinting "Toggle" promises an
   // action that does nothing. Upstream has no such rows and so has no label for them.
-  const bool readOnlyRow =
-      ring > 0 && (*currentSettings)[ring - 1].valueGetter && !(*currentSettings)[ring - 1].valueSetter;
+  const bool readOnlyRow = ring > 0 && (*currentSettings)[ring - 1].type != SettingType::ACTION &&
+                           (*currentSettings)[ring - 1].valueGetter && !(*currentSettings)[ring - 1].valueSetter;
   // What Confirm does on this row, as toggleCurrentSetting() decides it: an action row opens a
   // screen, a choice of more than two opens the picker, anything else changes in place.
   const auto rowLabel = [](const SettingInfo& setting) {

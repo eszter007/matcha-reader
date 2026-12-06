@@ -24,6 +24,7 @@
 #include "SdCardFontSystem.h"
 #include "activities/settings/SettingInfo.h"
 #include "components/UITheme.h"
+#include "util/DictionaryInstaller.h"
 #include "util/DictionaryRegistry.h"
 #include "util/SlideSwitch.h"
 
@@ -208,18 +209,34 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
   return s;
 }
 
-// Whether a Japanese or Chinese dictionary was found on the card. They never appear in the
-// fallback picker (they serve their own language's books only), so without this row a working
-// install looks missing. Read-only: a getter and no setter.
+// A Japanese, Mandarin or Cantonese dictionary row: shows whether its folder holds a dictionary,
+// and Confirm opens the download screen that installs or updates it. These dictionaries never
+// appear in the fallback picker (they serve their own language's books only).
 inline SettingInfo buildDictionaryStatusSetting(const StrId nameId, const char* folder) {
   SettingInfo s;
   s.nameId = nameId;
-  s.type = SettingType::ENUM;
-  s.enumValues = {StrId::STR_DICT_NOT_INSTALLED, StrId::STR_DICT_INSTALLED};
+  s.type = SettingType::ACTION;
+  s.action = SettingAction::InstallDictionary;
+  s.enumValues = {StrId::STR_INSTALL, StrId::STR_DICT_INSTALLED};
   const bool installed = DictIndex::isInstalled(folder);
   s.valueGetter = [installed]() -> uint8_t { return installed ? 1 : 0; };
   s.category = StrId::STR_CAT_READER;
   return s;
+}
+
+// The folder a dictionary row installs into, nullptr for any other row.
+inline const char* dictionaryRowFolder(const StrId nameId) {
+  static_assert(sizeof(dictinstall::FOLDERS) / sizeof(dictinstall::FOLDERS[0]) == 3, "one row per folder");
+  switch (nameId) {
+    case StrId::STR_DICT_STATUS_JA:
+      return dictinstall::FOLDERS[0];
+    case StrId::STR_DICT_STATUS_ZH:
+      return dictinstall::FOLDERS[1];
+    case StrId::STR_DICT_STATUS_YUE:
+      return dictinstall::FOLDERS[2];
+    default:
+      return nullptr;
+  }
 }
 
 inline SettingInfo buildWordLookupFontSizeSetting() {
@@ -515,16 +532,16 @@ void forEachSetting(const SdCardFontRegistry* registry, const std::vector<Dictio
     if (hasDictionaries) {
       SettingInfo dictionary =
           buildDictionarySetting(*dictionaries, options.bookLanguage, options.showAppliedDictionary);
-      const bool global = dictionary.nameId == StrId::STR_FALLBACK_DICTIONARY;
       offer(dictionary);
-      // Global settings only: in a book the dictionary row already names what that book uses.
-      if (global && readerRows) {
-        static constexpr std::pair<StrId, const char*> STATUSES[] = {
-            {StrId::STR_DICT_STATUS_JA, "jp"}, {StrId::STR_DICT_STATUS_ZH, "zh"}, {StrId::STR_DICT_STATUS_YUE, "yue"}};
-        for (const auto& [nameId, folder] : STATUSES) {
-          SettingInfo status = buildDictionaryStatusSetting(nameId, folder);
-          offer(status);
-        }
+    }
+    // Global settings only, with or without a dictionary yet: these rows install them. In a book
+    // the dictionary row already names what that book uses.
+    if (!options.showAppliedDictionary && readerRows) {
+      static constexpr StrId STATUSES[] = {StrId::STR_DICT_STATUS_JA, StrId::STR_DICT_STATUS_ZH,
+                                           StrId::STR_DICT_STATUS_YUE};
+      for (const StrId nameId : STATUSES) {
+        SettingInfo status = buildDictionaryStatusSetting(nameId, dictionaryRowFolder(nameId));
+        offer(status);
       }
     }
     if (readerRows) {
