@@ -581,9 +581,11 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
 }
 
 void BaseTheme::drawMenuHeader(const GfxRenderer& renderer, const Rect rect, const char* title, const bool backButton,
-                               const bool titleFocused, MenuHeaderHits* hits, const bool filesFocused) {
+                               const bool titleFocused, MenuHeaderHits* hits, const bool filesFocused,
+                               const bool filesButton, const char* titleSuffix) {
   MenuHeaderHits local;
-  drawHeaderBand(renderer, rect, title, nullptr, backButton, -1, titleFocused, hits ? hits : &local, filesFocused);
+  drawHeaderBand(renderer, rect, title, nullptr, backButton, -1, titleFocused, hits ? hits : &local, filesFocused,
+                 filesButton, titleSuffix);
 }
 
 // The Cover Grid theme draws Tabler outlines, like its tab bar; the others Lucide, like their headers.
@@ -600,7 +602,8 @@ const freeink::Icon& BaseTheme::menuRefreshIcon() {
 }
 
 freeink::ui::Rect BaseTheme::drawTitleMenu(freeink::ui::DrawTarget& target, const freeink::ui::Rect band,
-                                           const freeink::ui::HeaderProps& props, const bool draw) {
+                                           const freeink::ui::HeaderProps& props, const bool draw,
+                                           const char* titleSuffix) {
   namespace fui = freeink::ui;
   // Same geometry as the header's left-aligned title, after the leading button when there is one.
   int titleX = band.x + props.sidePadding;
@@ -611,12 +614,35 @@ freeink::ui::Rect BaseTheme::drawTitleMenu(freeink::ui::DrawTarget& target, cons
   const int titleW = target.measureText(props.titleText.font, props.title, props.titleText).width;
   const int lineH = target.lineHeight(props.titleText.font);
   const int titleY = band.y + props.titleOffsetY + (band.height - lineH) / 2;
+  // "Title · suffix", each piece drawn on its own: a string with a glyph the UI face lacks (a CJK
+  // language name) is drawn whole in the fallback font, which would unbold the title and widen the dot.
+  fui::TextStyle suffixText = props.titleText;
+  suffixText.bold = false;
+  constexpr const char* SEPARATOR = " \xC2\xB7 ";  // " · "
   const freeink::Icon& chevron = UITheme::hasCoverGridHome() ? icon_tabler_menu_chevron_24 : icon_menu_chevron_24;
-  const int chevronX = titleX + titleW + 6;
+  const int sepW =
+      (titleSuffix && titleSuffix[0]) ? target.measureText(suffixText.font, SEPARATOR, suffixText).width : 0;
+  // A long name is cut with an ellipsis so the chevron stays on screen.
+  const int suffixRoom = band.right() - props.sidePadding - chevron.w - 6 - (titleX + titleW + sepW);
+  const bool hasSuffix = sepW > 0 && suffixRoom > 0;
+  const int suffixW =
+      hasSuffix ? sepW + std::min<int>(suffixRoom, target.measureText(suffixText.font, titleSuffix, suffixText).width)
+                : 0;
+  const int chevronX = titleX + titleW + suffixW + 6;
   // Centred on the lowercase letters: centring on the line box sat it above them.
   const fui::Rect xInk = target.inkBounds(props.titleText.font, "x", props.titleText);
   const int chevronY = titleY + xInk.y + xInk.height / 2 - chevron.h / 2;
   if (draw) {
+    if (hasSuffix) {
+      fui::drawText(target,
+                    fui::Rect{static_cast<int16_t>(titleX + titleW), static_cast<int16_t>(titleY),
+                              static_cast<int16_t>(sepW), static_cast<int16_t>(lineH)},
+                    SEPARATOR, suffixText);
+      fui::drawText(target,
+                    fui::Rect{static_cast<int16_t>(titleX + titleW + sepW), static_cast<int16_t>(titleY),
+                              static_cast<int16_t>(suffixW - sepW), static_cast<int16_t>(lineH)},
+                    titleSuffix, suffixText);
+    }
     fui::drawBitmap(target,
                     fui::Rect{static_cast<int16_t>(chevronX), static_cast<int16_t>(chevronY),
                               static_cast<int16_t>(chevron.w), static_cast<int16_t>(chevron.h)},
@@ -641,7 +667,8 @@ void BaseTheme::drawHeaderFocus(const GfxRenderer& renderer, const Rect box) {
 
 void BaseTheme::drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
                                const bool backButton, const int underline, const bool titleFocused,
-                               MenuHeaderHits* menu, const bool filesFocused) {
+                               MenuHeaderHits* menu, const bool filesFocused, const bool filesButton,
+                               const char* titleSuffix) {
   // Every activity header renders through the FreeInkUI header + battery
   // indicator components, styled by the active theme's tokens (padding,
   // centering, underline). Non-interactive frame: no hit rects registered.
@@ -743,8 +770,8 @@ void BaseTheme::drawHeaderBand(const GfxRenderer& renderer, Rect rect, const cha
   props.styles.normal.border = fui::Paint::none();
   props.styles.normal.borderWidth = 0;
   props.borderEdges = fui::EdgesNone;
-  if (menu) {
-    props.titleText.align = fui::TextAlign::Left;
+  if (menu) props.titleText.align = fui::TextAlign::Left;
+  if (menu && filesButton) {
     props.trailingIcon = fui::bitmapFromIcon(menuFolderIcon());
     props.trailingAction = 1;  // any non-NO_ACTION id: paints the button, routing is via `menu`
     props.trailingSize = props.leadingSize;
@@ -752,9 +779,12 @@ void BaseTheme::drawHeaderBand(const GfxRenderer& renderer, Rect rect, const cha
     props.trailingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
   }
   if (menu && title) {
-    const fui::Rect files = headerTrailingRect(band, props);
-    menu->files = Rect{files.x, files.y, files.width, files.height};
-    const fui::Rect hit = drawTitleMenu(ui.target, band, props, /*draw=*/false);
+    menu->files = Rect{};
+    if (filesButton) {
+      const fui::Rect files = headerTrailingRect(band, props);
+      menu->files = Rect{files.x, files.y, files.width, files.height};
+    }
+    const fui::Rect hit = drawTitleMenu(ui.target, band, props, /*draw=*/false, titleSuffix);
     menu->title = Rect{hit.x, hit.y, hit.width, hit.height};
     // The focus fill goes under the header, so the band must not paint over it.
     props.styles.normal.background = fui::Paint::none();
@@ -762,7 +792,7 @@ void BaseTheme::drawHeaderBand(const GfxRenderer& renderer, Rect rect, const cha
     if (filesFocused) drawHeaderFocus(renderer, menu->files);
   }
   fui::header(ui.frame, band, props);
-  if (menu && title) drawTitleMenu(ui.target, band, props);
+  if (menu && title) drawTitleMenu(ui.target, band, props, /*draw=*/true, titleSuffix);
   if (rule > 0) {
     ui.target.fill(fui::Rect{static_cast<int16_t>(rect.x), static_cast<int16_t>(rect.y + rect.height - rule),
                              static_cast<int16_t>(rect.width), static_cast<int16_t>(rule)},
