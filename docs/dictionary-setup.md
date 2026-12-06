@@ -8,6 +8,8 @@ files are in [dictionary.md](dictionary.md).
 
 ## Quick start
 
+On the reader, **Settings → Reader → Dictionary Settings** can download and install the Japanese, Mandarin and Cantonese dictionaries over Wi-Fi. To copy the files yourself:
+
 **Japanese.** Download `japanese-dictionaries.zip` from the [dictionaries release](https://github.com/eszter007/matcha-reader-assets/releases/tag/dictionaries-2.0) and copy its `dictionaries` folder to the root of the card, so it holds `dictionaries/jp/`. Nothing to convert.
 
 **Mandarin.** Download the simplified or the traditional pack from the [dictionaries release](https://github.com/eszter007/matcha-reader-assets/releases/tag/dictionaries-2.0) and unzip it so that the card holds `dictionaries/zh/`. Install one, not both. To build your own, convert CC-CEDICT with the [browser tool](https://eszter007.github.io/matcha-reader-tools/) or the command under [Chinese](#chinese-mandarin-simplified-or-traditional) below.

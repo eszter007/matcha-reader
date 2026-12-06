@@ -45,6 +45,7 @@ enum class SettingAction {
   LightSchedule,
   ShortcutsSettings,
   DictionarySettings,
+  InstallDictionary,
   TranslationSettings,
   HyphenationLanguages,
   About,
