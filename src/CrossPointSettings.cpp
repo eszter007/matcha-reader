@@ -303,7 +303,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   const bool hasSavedWidth = indentSpaces.is<int>();
   const int savedWidth = hasSavedWidth ? indentSpaces.as<int>() : 0;
   paragraphIndentSpaces = migrateParagraphIndentSpaces(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
-  if (!hasSavedWidth || savedWidth < 0 || savedWidth > 5) needsResave = true;
+  if (!hasSavedWidth || savedWidth < 0 || savedWidth > paragraph_indent::BOOK) needsResave = true;
 
   // Older files stored one combined touch mode under "touchReaderControls": 0=off, 1=tap,
   // 2=swipe, 3=inverted tap, 4=inverted swipe (Matcha-only, for right-to-left vertical text).

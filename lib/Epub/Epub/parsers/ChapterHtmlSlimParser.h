@@ -444,7 +444,10 @@ class ChapterHtmlSlimParser {
     characterSpacing = character;
     wordSpacingPercent = wordPercent;
   }
-  void setParagraphIndentSpaces(const uint8_t spaces) { paragraphIndentSpaces = spaces; }
+  void setParagraphIndentSpaces(const uint8_t spaces) {
+    paragraphIndentSpaces =
+        spaces == paragraph_indent::BOOK && !extraParagraphSpacing ? paragraph_indent::BOOK_OR_SPACES : spaces;
+  }
   void setGeneratedRubyHidden(const bool hidden) { generatedRubyHidden = hidden; }
 
   // One-shot parse: builds every page before returning (begin + step* + finish).

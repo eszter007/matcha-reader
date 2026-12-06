@@ -525,8 +525,10 @@ to that book only.
       a column, so a tighter setting fits more characters in each column.
     - **Extra Paragraph Spacing** (on by default): adds space between paragraphs. When off, paragraphs start with an
       indent instead.
-    - **Paragraph Indentation**: how far the first line of a paragraph is pushed in, from **Off** to five spaces
-      (default two). It replaces the book's own indent, except where the book pulls the first line out to the left.
+    - **Paragraph Indentation**: how far the first line of a paragraph is pushed in. **Book** (default on new
+      installs) uses the book's own indent, so the first paragraph after a heading stays flush where the book says
+      so; a book without one gets two spaces while **Extra Paragraph Spacing** is off. **Off** to five spaces sets the
+      same indent on every paragraph, except where the book pulls the first line out to the left.
       Vertical text is not affected.
     - **Alignment**: **Justify** (default), **Left**, **Center**, **Right**, or **Book's Style**, which follows
       the book.

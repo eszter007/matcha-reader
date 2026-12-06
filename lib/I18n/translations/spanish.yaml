@@ -753,6 +753,7 @@ STR_CLIPPING_EXPORT_FAILED: "Recorte guardado; no se exportó"
 STR_GO_TO_PASSAGE: "Ir al pasaje"
 
 STR_PARAGRAPH_INDENTATION: "Sangría de párrafo"
+STR_INDENT_BOOK: "Libro"
 STR_DOWNLOAD_COMPLETE: "Descarga completada"
 STR_BT_PAGE_TURNER: "Pasapáginas Bluetooth"
 STR_BT_SCAN: "Buscar mandos"

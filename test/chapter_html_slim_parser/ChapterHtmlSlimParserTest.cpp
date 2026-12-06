@@ -1084,6 +1084,32 @@ TEST(ParagraphIndentation, PreservesAlignmentEligibilityAndScaledSpaceRounding) 
       /*lineCompression=*/1.0f, /*characterSpacing=*/0, /*wordSpacingPercent=*/75);
 }
 
+TEST(ParagraphIndentation, BookUsesTheBooksTextIndent) {
+  GfxRenderer renderer;
+  const auto firstX = [&](const BlockStyle& style, const uint8_t setting) {
+    ParsedText text(false, false, style, setting);
+    text.addWord("word", EpdFontFamily::REGULAR);
+    int x = -1;
+    text.layoutAndExtractLines(renderer, 0, 200, [&](std::unique_ptr<TextBlock> line, auto) {
+      if (x < 0) x = firstWordX(*line);
+    });
+    return x;
+  };
+  BlockStyle style;
+  style.alignment = CssTextAlign::Left;
+  // No text-indent in the book: none, or the fallback spaces when paragraphs have no extra spacing.
+  EXPECT_EQ(firstX(style, paragraph_indent::BOOK), 0);
+  EXPECT_EQ(firstX(style, paragraph_indent::BOOK_OR_SPACES), 4 * paragraph_indent::BOOK_FALLBACK_SPACES);
+  // The book's own value, including 0 (the first paragraph after a heading).
+  style.textIndentDefined = true;
+  style.textIndent = 0;
+  EXPECT_EQ(firstX(style, paragraph_indent::BOOK_OR_SPACES), 0);
+  style.textIndent = 15;
+  EXPECT_EQ(firstX(style, paragraph_indent::BOOK), 15);
+  // A fixed setting ignores it.
+  EXPECT_EQ(firstX(style, 2), 8);
+}
+
 TEST(ParagraphIndentation, ReducesOnlyFirstLineAvailableWidth) {
   GfxRenderer renderer;
   BlockStyle style;
@@ -1110,8 +1136,9 @@ TEST(ParagraphIndentation, PreviewKeyTracksOffAndWidths) {
 }
 
 TEST(ParagraphIndentation, MigratesLegacySettingsAndClampsWidths) {
-  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, true), 0);
-  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, false), 2);
+  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, true), paragraph_indent::BOOK);
+  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, false), paragraph_indent::BOOK);
+  EXPECT_EQ(migrateParagraphIndentSpaces(true, paragraph_indent::BOOK, false), paragraph_indent::BOOK);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 0, false), 0);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 2, true), 2);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 5, false), 5);

@@ -802,8 +802,13 @@ int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer
     return 0;
   }
   if (blockStyle.textIndentDefined && blockStyle.textIndent < 0) return blockStyle.textIndent;
-  if (paragraphIndentSpaces == 0) return 0;
-  return scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent) * paragraphIndentSpaces;
+  uint8_t spaces = paragraphIndentSpaces;
+  if (spaces == paragraph_indent::BOOK || spaces == paragraph_indent::BOOK_OR_SPACES) {
+    if (blockStyle.textIndentDefined) return blockStyle.textIndent;
+    spaces = spaces == paragraph_indent::BOOK_OR_SPACES ? paragraph_indent::BOOK_FALLBACK_SPACES : 0;
+  }
+  if (spaces == 0) return 0;
+  return scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent) * spaces;
 }
 
 int ParsedText::resolveLineIndent(const size_t lineIndex, const GfxRenderer& renderer, const int fontId) const {
