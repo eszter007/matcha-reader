@@ -186,8 +186,8 @@ int DictionaryDefinitionActivity::measureEntryPages(const Entry& entry) {
     const int fontId = DefinitionText::wordLookupFontId();
     const uint16_t scale = DefinitionText::wordLookupFontScale();
     const int lineHeight = std::max(1, renderer.getLineHeightScaled(fontId, scale));
-    const int metadataLines = DefinitionText::entryMetadataLineCount(renderer, area, fontId, scale,
-                                                                     {entry.reading, entry.grammar, std::string()});
+    const int metadataLines = DefinitionText::entryMetadataLineCount(
+        renderer, area, fontId, scale, {.reading = entry.reading, .grammar = entry.grammar});
     const int lines = std::max(1, body.height / lineHeight);
     const auto wrap = DefinitionText::drawWrapped(renderer, fontId, text, body.x, body.y, lineHeight, body.width,
                                                   body.y, 0, scale, nullptr, lines, metadataLines);
@@ -268,8 +268,8 @@ void DictionaryDefinitionActivity::showEntry(const size_t index, const bool atLa
     const int fontId = DefinitionText::wordLookupFontId();
     const uint16_t scale = DefinitionText::wordLookupFontScale();
     const int lineHeight = std::max(1, renderer.getLineHeightScaled(fontId, scale));
-    const int metadataLines = DefinitionText::entryMetadataLineCount(renderer, area, fontId, scale,
-                                                                     {entry.reading, entry.grammar, std::string()});
+    const int metadataLines = DefinitionText::entryMetadataLineCount(
+        renderer, area, fontId, scale, {.reading = entry.reading, .grammar = entry.grammar});
     definitionTextLines = std::max(1, body.height / lineHeight);
     const auto wrap = DefinitionText::drawWrapped(renderer, fontId, definition, body.x, body.y, lineHeight, body.width,
                                                   body.y, 0, scale, nullptr, definitionTextLines, metadataLines);
@@ -729,7 +729,7 @@ void DictionaryDefinitionActivity::drawDefinitionText(const int x, const int sta
     prepareDefinitionTextFont(entry, definition);
   }
   const int lineHeight = std::max(1, renderer.getLineHeightScaled(fontId, scale));
-  const DefinitionText::EntryMetadata metadata{entry.reading, entry.grammar, std::string()};
+  const DefinitionText::EntryMetadata metadata{.reading = entry.reading, .grammar = entry.grammar};
   const int scroll = currentPage * definitionTextLines;
   const int metadataLines = DefinitionText::entryMetadataLineCount(renderer, area, fontId, scale, metadata);
   const int metadataEndY =

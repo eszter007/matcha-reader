@@ -390,6 +390,48 @@ class MarkupCleanup(unittest.TestCase):
             {"tag": "tr", "content": {"tag": "td", "content": "豚に真珠"}}]}
         self.assertEqual(conv.flatten_structured_content(node).strip(), "類句：馬の耳に念仏\n豚に真珠")
 
+    def test_antonyms_become_note_lines(self):
+        def jitendex(word, number, glosses):
+            return {"tag": "div", "data": {"content": "antonym", "class": "extra-box"}, "content": [
+                {"tag": "span", "data": {"content": "reference-label"}, "content": "Antonym"},
+                {"tag": "span", "content": [{"tag": "a", "content": word}, number]},
+                {"tag": "span", "data": {"content": "xref-glossary"}, "content": glosses}]}
+        node = {"tag": "div", "content": [jitendex("一般", "②", " ordinary; common"),
+                                          jitendex("普遍", "", "universal; general")]}
+        self.assertEqual([line for line in conv.flatten_structured_content(node).split("\n") if line],
+                         ["↔ 一般② ordinary; common", "↔ 普遍 universal; general"])
+        listed = {"tag": "ul", "data": {"content": "antonyms"}, "content": [{"tag": "li", "content": [
+            "antonym: ", {"tag": "a", "content": "攻撃"},
+            {"tag": "span", "data": {"content": "refGlosses"}, "content": " 1. attack"}]}]}
+        self.assertEqual(conv.flatten_structured_content(listed).strip(), "↔ 攻撃 1. attack")
+
+    def test_explanation_ends_before_example(self):
+        node = {"tag": "div", "content": [
+            {"tag": "div", "data": {"content": "info-gloss", "class": "extra-box"}, "content": [
+                {"tag": "div", "data": {"content": "info-gloss-label", "class": "extra-label"}, "content": "Explanation"},
+                {"tag": "div", "data": {"content": "info-gloss-content", "class": "extra-content"}, "content": "polite greeting"}]},
+            "彼女は挨拶した。"]}
+        lines = [l for l in conv.flatten_structured_content(node).split("\n") if l.strip()]
+        self.assertEqual(lines[0].strip(), "→ polite greeting")
+        self.assertEqual(lines[1].strip(), "彼女は挨拶した。")
+
+    def test_jitendex_senses_keep_their_layout(self):
+        node = {"tag": "ul", "lang": "ja", "data": {"content": "sense-groups"}, "content": [
+            {"tag": "li", "data": {"content": "sense-group"}, "content": [
+                {"tag": "span", "data": {"class": "tag", "content": "part-of-speech-info"}, "content": "noun"},
+                {"tag": "ol", "content": [{"tag": "li", "data": {"content": "sense"}, "content": [
+                    {"tag": "ul", "data": {"content": "glossary"}, "content": [
+                        {"tag": "li", "content": "greeting"}, {"tag": "li", "content": "salute"}]},
+                    {"tag": "div", "data": {"content": "example-sentence-a"}, "content": "彼女は挨拶した。"}]}]}]}]}
+        lines = [l.strip() for l in conv.flatten_structured_content(node).split("\n") if l.strip()]
+        self.assertEqual(lines, ["[noun]", "• greeting", "• salute", "彼女は挨拶した。"])
+
+    def test_jitendex_attribution_names_sources(self):
+        node = {"tag": "div", "data": {"content": "attribution"}, "content": [
+            {"tag": "a", "href": "https://www.edrdg.org/jmwsgi/entr.py", "content": "JMdict"}, " | Tatoeba ",
+            {"tag": "a", "href": "https://tatoeba.org/en/sentences/show/1", "content": "[1]"}]}
+        self.assertEqual(conv.flatten_structured_content(node).strip(), "JMdict | Tatoeba [1]")
+
     def test_glued_bullet_starts_line(self):
         self.assertEqual(conv._clean_markup("・違い• 本文\n• gloss"), "・違い\n本文\n• gloss")
 

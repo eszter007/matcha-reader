@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 #include "components/themes/BaseTheme.h"
@@ -608,6 +609,7 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
   std::string previousTags = headerGrammar;
   std::string pendingTagNote;  // goes under the next numbered sense
   int senseNumber = 1;
+  size_t firstSenseAt = std::string::npos;  // where "1. " went into `formatted`
   int nameNumber = 1;
   static constexpr char kBullet[] = "\xe2\x80\xa2";
   // Without bullets an entry is either a names-slot entry (each line a reading, numbered) or a
@@ -623,6 +625,7 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
   };
   const auto flushGlosses = [&] {
     if (glosses.empty()) return;
+    if (senseNumber == 1) firstSenseAt = formatted.empty() ? 0 : formatted.size() + 1;
     appendLine(std::to_string(senseNumber++) + ". " + glosses);
     glosses.clear();
     if (!pendingTagNote.empty()) {
@@ -730,6 +733,15 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
       appendLine(std::string(kArrow) + " " + note);
       continue;
     }
+    // An antonym ("↔ 一般② ordinary"): an upright note under the sense.
+    static constexpr char kAntonym[] = "\xe2\x86\x94";
+    if (line.compare(0, sizeof(kAntonym) - 1, kAntonym) == 0) {
+      flushGlosses();
+      std::string antonym = line.substr(sizeof(kAntonym) - 1);
+      trim(antonym);
+      appendLine(std::string(kAntonym) + " " + antonym);
+      continue;
+    }
 
     // Source/readings belong in the panel chrome. The first one is normally removed by
     // extractEntryMetadata(); this also keeps merged sibling entries from leaking their headers.
@@ -799,6 +811,8 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
 
   flushGlosses();
   if (!pendingTagNote.empty()) appendLine(pendingTagNote);
+  // A single sense needs no number.
+  if (senseNumber == 2 && firstSenseAt != std::string::npos) formatted.erase(firstSenseAt, sizeof("1. ") - 1);
   text = std::move(formatted);
 }
 
@@ -826,7 +840,7 @@ void prewarmStyledText(GfxRenderer& renderer, const int fontId, const std::strin
     size_t visibleStart = contentStart;
     while (visibleStart < lineEnd && (text[visibleStart] == ' ' || text[visibleStart] == '\t')) visibleStart++;
     static constexpr char kArrow[] = "\xe2\x86\x92";
-    const bool note = text.compare(visibleStart, sizeof(kArrow) - 1, kArrow) == 0;
+    const bool note = text.compare(visibleStart, sizeof(kArrow) - 1, kArrow) == 0;  // ↔ antonym lines stay upright
     const bool example = text.compare(contentStart, 6, "  │ ") == 0;
     const bool translation = italicLine || (example && !containsJapanese(text, contentStart, lineEnd));
     const auto style = (blockHeading || boldLine) ? EpdFontFamily::BOLD
@@ -996,6 +1010,11 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
   WrapResult out;
   int defY = startY;
   int lineIndex = 0;
+  // Pages step by whole pageLines, so a page stops at its line budget even when the tucked-up
+  // note and example lines leave pixels free below; otherwise those lines repeat on the next page.
+  const int pageEndLine = pageLines > 0 ? ((pageLineOffset + scrollOffset) / pageLines + 1) * pageLines - pageLineOffset
+                                        : std::numeric_limits<int>::max();
+  bool previousExample = false;  // the paragraph above was an example sentence
 
   size_t nlPos = 0;
   while (nlPos <= text.size()) {
@@ -1004,6 +1023,7 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
     if (text.compare(nlPos, sizeof(kPictureMarker) - 1, kPictureMarker) == 0) {
       placePicture(renderer, text, nlPos + sizeof(kPictureMarker) - 1, paraEnd, textX, lineHeight, maxWidth, maxY,
                    scrollOffset, boxes == nullptr, pageLines, pageLineOffset, lineIndex, defY, out);
+      previousExample = false;
       nlPos = nextNl == std::string::npos ? text.size() + 1 : nextNl + 1;
       continue;
     }
@@ -1011,21 +1031,27 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
     const bool isBoldLine = text.compare(nlPos, sizeof(kBoldLinePrefix) - 1, kBoldLinePrefix) == 0;
     const bool isItalicLine = text.compare(nlPos, sizeof(kItalicLinePrefix) - 1, kItalicLinePrefix) == 0;
     const size_t contentStart = nlPos + ((isBlockHeading || isBoldLine || isItalicLine) ? 2 : 0);
-    const bool isNote = [&text, contentStart, paraEnd] {
+    // A note opens with → (italic) or ↔ (an antonym, upright); the marker hangs before its text.
+    const char* noteMarker = [&text, contentStart, paraEnd]() -> const char* {
       size_t start = contentStart;
       while (start < paraEnd && (text[start] == ' ' || text[start] == '\t')) start++;
       static constexpr char kArrow[] = "\xe2\x86\x92";
-      return text.compare(start, sizeof(kArrow) - 1, kArrow) == 0;
+      static constexpr char kAntonym[] = "\xe2\x86\x94";
+      if (text.compare(start, sizeof(kArrow) - 1, kArrow) == 0) return kArrow;
+      if (text.compare(start, sizeof(kAntonym) - 1, kAntonym) == 0) return kAntonym;
+      return nullptr;
     }();
+    const bool isNote = noteMarker != nullptr;
+    const bool isAntonym = isNote && noteMarker[2] == '\x94';
     const bool isExample = text.find("  │ ", contentStart) == contentStart;
     const bool translation = isItalicLine || (isExample && !containsJapanese(text, contentStart, paraEnd));
     const uint16_t paragraphScale = isBlockHeading ? std::min<uint16_t>(scale, 192) : scale;
     // `black=false` means white in every render mode; it is not a gray brush. The first panel
     // render can still be in a grayscale plane, so keep all text visible there as well.
     const bool paragraphBlack = true;
-    const EpdFontFamily::Style paragraphStyle = (isBlockHeading || isBoldLine) ? EpdFontFamily::BOLD
-                                                : (translation || isNote)      ? EpdFontFamily::ITALIC
-                                                                               : EpdFontFamily::REGULAR;
+    const EpdFontFamily::Style paragraphStyle = (isBlockHeading || isBoldLine)            ? EpdFontFamily::BOLD
+                                                : (translation || (isNote && !isAntonym)) ? EpdFontFamily::ITALIC
+                                                                                          : EpdFontFamily::REGULAR;
     const EpdFontFamily::Style measurementStyle = isBoldLine ? EpdFontFamily::REGULAR : paragraphStyle;
     const bool alphaLabel = contentStart + 1 < paraEnd && text[contentStart] >= 'a' && text[contentStart] <= 'z' &&
                             text[contentStart + 1] == ')';
@@ -1037,8 +1063,11 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
         (hangingSense || isNote || isExample)
             ? renderer.getTextWidthScaled(fontId, hangingPrefix, paragraphScale, EpdFontFamily::REGULAR)
             : 0;
+    char markerWithSpace[8] = "";
+    if (isNote) snprintf(markerWithSpace, sizeof(markerWithSpace), "%s ", noteMarker);
     const int continuationIndent =
-        isNote ? hangingIndent + renderer.getTextWidthScaled(fontId, "→ ", paragraphScale, EpdFontFamily::REGULAR)
+        isNote ? hangingIndent +
+                     renderer.getTextWidthScaled(fontId, markerWithSpace, paragraphScale, EpdFontFamily::REGULAR)
                : hangingIndent;
     // An example is indented on every line, its first included: the marker is stripped before
     // measuring, so there is no leading prefix to stand in for the indent the way "1. " does on a
@@ -1084,12 +1113,34 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
       // Drawn apart from the text: the renderer routes a whole string to the CJK fallback when
       // one glyph is missing, and the serif face has no arrow.
       if (isNote && firstLine) {
-        renderer.drawTextScaled(fontId, textX + hangingIndent, y, "\xe2\x86\x92", paragraphScale, paragraphBlack,
+        renderer.drawTextScaled(fontId, textX + hangingIndent, y, noteMarker, paragraphScale, paragraphBlack,
                                 EpdFontFamily::REGULAR);
       }
       layoutScriptRuns(renderer, fontId, line, textX + lineIndent(firstLine), y, paragraphScale, /*draw=*/true,
                        paragraphBlack, paragraphStyle);
       if (isExample) renderer.drawLine(exampleRuleX, y, exampleRuleX, y + lineHeight - 1, 1, paragraphBlack);
+    };
+    // Where the next line goes once lineIndex counts it. A wrapped → note tucks its lines up a
+    // third of a line; an example block starts a third of a line below the gloss above it, so its
+    // rule and text do not run into the gloss, and its own lines sit a sixth of a line closer.
+    // None of this applies to the first line on the page.
+    const bool exampleBlockStart = isExample && !previousExample;
+    previousExample = isExample;
+    // A shifted line that would run past the bottom of the panel goes back to its place on the
+    // line grid, or to the last line slot when the entry header above is taller than the lines it
+    // is counted as, so every line of a page's budget is drawn and none is lost between pages.
+    const auto shiftedLineY = [&](const bool firstLine) {
+      if (lineIndex - 1 <= scrollOffset) return defY;
+      if (isNote && !isAntonym && !firstLine) return defY - std::max(1, lineHeight / 3);
+      if (exampleBlockStart && firstLine) return defY + std::max(1, lineHeight / 3);
+      // Inside the block the sentence and its translation read as one example: lines sit closer.
+      if (isExample && !(exampleBlockStart && firstLine)) return defY - std::max(1, lineHeight / 6);
+      return defY;
+    };
+    const auto lineYFor = [&](const bool firstLine) {
+      const int y = shiftedLineY(firstLine);
+      if (y + lineHeight <= maxY) return y;
+      return std::min({y, startY + (lineIndex - 1 - scrollOffset) * lineHeight, maxY - lineHeight});
     };
     bool firstParagraphLine = true;
     size_t remStart = contentStart;
@@ -1126,9 +1177,8 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
         if (layoutScriptRuns(renderer, fontId, lineBuf, 0, 0, paragraphScale, /*draw=*/false, true, measurementStyle) <=
             availableWidth(firstParagraphLine)) {
           lineIndex++;
-          const int lineY =
-              isNote && !firstParagraphLine && lineIndex - 1 > scrollOffset ? defY - std::max(1, lineHeight / 3) : defY;
-          if (lineIndex > scrollOffset && lineY + lineHeight <= maxY) {
+          const int lineY = lineYFor(firstParagraphLine);
+          if (lineIndex > scrollOffset && lineIndex <= pageEndLine && lineY + lineHeight <= maxY) {
             drawWrappedLine(lineBuf, firstParagraphLine, lineY, lineStart);
             defY = lineY + lineHeight;
             out.linesDrawn++;
@@ -1172,7 +1222,8 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
         // Labels that are still part of the text must not be split off it. An example's marker
         // was dropped from `remStart`, so its first line starts at real text and needs no guard.
         const size_t unbreakablePrefix = !firstParagraphLine ? 0 : alphaLabel ? 2 : indented ? 3 : 0;
-        if (text[pos] == ' ' && pos >= remStart + unbreakablePrefix) {
+        // A " · " separator stays at the end of its line, not the start of the next.
+        if (text[pos] == ' ' && pos >= remStart + unbreakablePrefix && !orphansSeparator(text, pos)) {
           lastSpaceBreak = lineBuf.size();
         }
         pos += charLen;
@@ -1194,9 +1245,8 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
       }
 
       lineIndex++;
-      const int lineY =
-          isNote && !firstParagraphLine && lineIndex - 1 > scrollOffset ? defY - std::max(1, lineHeight / 3) : defY;
-      if (lineIndex > scrollOffset && lineY + lineHeight <= maxY) {
+      const int lineY = lineYFor(firstParagraphLine);
+      if (lineIndex > scrollOffset && lineIndex <= pageEndLine && lineY + lineHeight <= maxY) {
         drawWrappedLine(lineBuf, firstParagraphLine, lineY, lineStart);
         defY = lineY + lineHeight;
         out.linesDrawn++;
