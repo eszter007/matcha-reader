@@ -251,6 +251,9 @@ struct TextExtractor {
   // Ruby parsing state
   bool inRuby = false;
   bool inRt = false;
+  // See ReaderRenderSpec::generatedRubyHidden; rubyDropped is set for such an open <ruby>.
+  bool generatedRubyHidden = false;
+  bool rubyDropped = false;
   bool inRp = false;
   std::string rubyBase;
   std::string rubyAnnotation;
@@ -815,6 +818,7 @@ struct TextExtractor {
     if (strcasecmp(name, "ruby") == 0) {
       self->flushCurrentText();
       self->inRuby = true;
+      self->rubyDropped = self->generatedRubyHidden && ruby::hasGeneratedClass(atts);
       self->rubyBase.clear();
       self->rubyBase.reserve(RUBY_RESERVE_HINT);
       self->rubyAnnotation.clear();
@@ -978,6 +982,7 @@ struct TextExtractor {
           self->rubyElemRuby += self->rubyAnnotation;
           self->rubyElemRunCount++;
         }
+        if (self->rubyDropped) self->rubyAnnotation.clear();
         self->pushRun(RubyRun{std::move(self->rubyBase), std::move(self->rubyAnnotation), self->currentStyle(),
                               self->hasEmphasis(), self->rubyBaseOffset});
         self->rubyElemRuns++;
@@ -1006,6 +1011,7 @@ struct TextExtractor {
       self->rubyElemRunCount = 0;
       self->mergeJukugo();
       self->inRuby = false;
+      self->rubyDropped = false;
       // Furigana-dense text accumulates many small runs without currentText ever growing;
       // stream them onward at the same cadence as the byte bound (see SOFT_FLUSH_RUNS).
       if (self->currentRuns.size() >= SOFT_FLUSH_RUNS) self->emitRuns(false);
@@ -2516,6 +2522,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
 
   b.extractor.sink = &b.sink;
   b.extractor.rubyHarvest = &b.sink.rubyHarvest;
+  b.extractor.generatedRubyHidden = spec.furiganaEnabled && spec.generatedRubyHidden;
   b.extractor.blockStyles = &b.blockStyles;
   buildAnchors_.clear();
   b.extractor.anchors = &buildAnchors_;

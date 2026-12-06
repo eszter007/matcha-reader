@@ -69,6 +69,19 @@ constexpr StrId WORD_SPACING_IDS[] = {StrId::STR_SPACING_50_PERCENT,  StrId::STR
 constexpr StrId CHARACTER_SPACING_IDS[] = {StrId::STR_SPACING_MINUS_2, StrId::STR_SPACING_MINUS_1,
                                            StrId::STR_SPACING_ZERO, StrId::STR_SPACING_PLUS_1,
                                            StrId::STR_SPACING_PLUS_2};
+// Furigana picker rows, in display order, and the stored value each one sets.
+constexpr StrId FURIGANA_IDS[] = {StrId::STR_FURIGANA_ALL, StrId::STR_FURIGANA_BOOK, StrId::STR_STATE_OFF};
+constexpr uint8_t FURIGANA_VALUES[] = {CrossPointSettings::FURIGANA_ALL, CrossPointSettings::FURIGANA_BOOK,
+                                       CrossPointSettings::FURIGANA_OFF};
+static_assert(std::size(FURIGANA_IDS) == std::size(FURIGANA_VALUES));
+
+int furiganaRow(const uint8_t value) {
+  for (size_t i = 0; i < std::size(FURIGANA_VALUES); i++) {
+    if (FURIGANA_VALUES[i] == value) return static_cast<int>(i);
+  }
+  return 0;
+}
+
 constexpr StrId VERTICAL_TEXT_IDS[] = {StrId::STR_VERTICAL_AUTOMATIC, StrId::STR_STATE_ON, StrId::STR_STATE_OFF};
 constexpr StrId ALIGNMENT_IDS[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
                                    StrId::STR_BOOK_S_STYLE};
@@ -393,8 +406,7 @@ const char* TextSettingsActivity::confirmLabelText() const {
   if (index >= LAYOUT_FIRST_ROW) {
     // The switches toggle in place; every other row opens a picker.
     const LayoutRow row = layoutRowAt(index - LAYOUT_FIRST_ROW);
-    if (row == LayoutRow::ParaSpacing || row == LayoutRow::BookSideMargins || row == LayoutRow::Furigana ||
-        row == LayoutRow::WordMarks) {
+    if (row == LayoutRow::ParaSpacing || row == LayoutRow::BookSideMargins || row == LayoutRow::WordMarks) {
       return tr(STR_TOGGLE);
     }
   }
@@ -493,9 +505,13 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       requestUpdate();
       break;
     case LayoutRow::Furigana: {
-      RenderLock lock;
-      SETTINGS.furigana = !SETTINGS.furigana;
-      rebuildRowItems();  // Furigana Size shows only while furigana is on
+      const bool chinese = profile_ != CrossPointSettings::TextProfileId::Japanese;
+      optionPopup_.show(chinese ? StrId::STR_PINYIN_LABEL : StrId::STR_FURIGANA_LABEL, FURIGANA_IDS,
+                        static_cast<int>(std::size(FURIGANA_IDS)), furiganaRow(SETTINGS.furigana), [this](int idx) {
+                          RenderLock lock;
+                          SETTINGS.furigana = FURIGANA_VALUES[idx];
+                          rebuildRowItems();  // Furigana Size shows only while furigana is on
+                        });
       requestUpdate();
       break;
     }
@@ -599,9 +615,6 @@ bool TextSettingsActivity::layoutRowIsSwitch(const int row, bool& checked) const
     case LayoutRow::BookSideMargins:
       checked = SETTINGS.bookCssMargins != 0;
       return true;
-    case LayoutRow::Furigana:
-      checked = SETTINGS.furigana != 0;
-      return true;
     case LayoutRow::WordMarks:
       checked = SETTINGS.lookupWordMarks != 0;
       return true;
@@ -661,13 +674,15 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
       const uint8_t v = setting ? *setting : 0;
       return I18N.get(VERTICAL_TEXT_IDS[v < std::size(VERTICAL_TEXT_IDS) ? v : 0]);
     }
+    case LayoutRow::Furigana:
+      return I18N.get(FURIGANA_IDS[furiganaRow(SETTINGS.furigana)]);
     case LayoutRow::FuriganaSize: {
       char label[8];
       snprintf(label, sizeof(label), tr(STR_PERCENT_VALUE_FORMAT), furiganaSizePercent(SETTINGS.furiganaSize));
       return label;
     }
 
-    // ParaSpacing, BookSideMargins, Furigana and WordMarks draw switches -- see layoutRowIsSwitch().
+    // ParaSpacing, BookSideMargins and WordMarks draw switches -- see layoutRowIsSwitch().
     default:
       return "";
   }

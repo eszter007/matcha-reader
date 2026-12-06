@@ -75,6 +75,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
 
   // Auto follows the timezone's baked DST rule; On/Off override it — the
   // escape hatch for a zone whose law changed before the firmware caught up.
+  // Stored values: 0 and 1 were the old off/on switch.
+  enum FURIGANA_MODE { FURIGANA_OFF = 0, FURIGANA_ALL = 1, FURIGANA_BOOK = 2, FURIGANA_MODE_COUNT };
   enum CLOCK_DST_MODE { CLOCK_DST_AUTO = 0, CLOCK_DST_ON = 1, CLOCK_DST_OFF = 2, CLOCK_DST_MODE_COUNT };
 
   enum ORIENTATION {
@@ -458,9 +460,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Japanese/Chinese word lookup: a line under (horizontal) or beside (vertical) every word the
   // dictionary knows, while picking a word. Per text profile; the Latin value is never used.
   uint8_t lookupWordMarks = 0;
-  // Japanese and Chinese: ruby (furigana, pinyin or zhuyin) over the text. A book's own choice
-  // overrides it. Per text profile; the Latin value is never used.
-  uint8_t furigana = 1;
+  // Japanese and Chinese: ruby (furigana, pinyin or zhuyin) over the text. FURIGANA_BOOK hides
+  // the ruby the Matcha tools generated. A book's own on/off choice overrides it. Per text profile;
+  // the Latin value is never used.
+  uint8_t furigana = FURIGANA_ALL;
   // Furigana size: 0..3 = 40/50/60/70 % of the text (ruby::SIZE_SCALES), 50 % by default. A book's
   // own choice overrides it, as for furigana. Per text profile; the Latin value is never used.
   uint8_t furiganaSize = 1;
