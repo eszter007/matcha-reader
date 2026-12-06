@@ -535,12 +535,17 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       requestUpdate();
       break;
     case LayoutRow::ParaIndentation: {
+      // Rows: Book, Off, then 1-5 spaces.
       std::vector<std::string> options;
-      options.reserve(6);
+      options.reserve(paragraph_indent::MAX_SPACES + 2);
+      options.push_back(tr(STR_INDENT_BOOK));
       options.push_back(tr(STR_STATE_OFF));
-      for (int spaces = 1; spaces <= 5; ++spaces) options.push_back(std::to_string(spaces));
-      optionPopup_.show(StrId::STR_PARAGRAPH_INDENTATION, options, SETTINGS.paragraphIndentSpaces, [](int idx) {
-        SETTINGS.paragraphIndentSpaces = static_cast<uint8_t>(idx);
+      for (int spaces = 1; spaces <= paragraph_indent::MAX_SPACES; ++spaces) options.push_back(std::to_string(spaces));
+      const uint8_t current = SETTINGS.paragraphIndentSpaces;
+      const int selected =
+          current == paragraph_indent::BOOK ? 0 : std::min<int>(current, paragraph_indent::MAX_SPACES) + 1;
+      optionPopup_.show(StrId::STR_PARAGRAPH_INDENTATION, options, selected, [](int idx) {
+        SETTINGS.paragraphIndentSpaces = idx == 0 ? paragraph_indent::BOOK : static_cast<uint8_t>(idx - 1);
         SETTINGS.saveToFile();
       });
       requestUpdate();
@@ -653,7 +658,8 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
       return I18N.get(LINE_SPACING_IDS[v < std::size(LINE_SPACING_IDS) ? v : CrossPointSettings::LINE_SPACING_120]);
     }
     case LayoutRow::ParaIndentation: {
-      const int spaces = std::clamp<int>(SETTINGS.paragraphIndentSpaces, 0, 5);
+      if (SETTINGS.paragraphIndentSpaces == paragraph_indent::BOOK) return tr(STR_INDENT_BOOK);
+      const int spaces = std::clamp<int>(SETTINGS.paragraphIndentSpaces, 0, paragraph_indent::MAX_SPACES);
       return spaces == 0 ? tr(STR_STATE_OFF) : std::to_string(spaces);
     }
     case LayoutRow::Alignment: {

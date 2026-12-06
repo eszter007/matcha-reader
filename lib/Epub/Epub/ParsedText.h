@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "ParagraphIndent.h"
 #include "WordStore.h"
 #include "blocks/BlockStyle.h"
 #include "blocks/TextBlock.h"
