@@ -14,6 +14,8 @@
 #include <string_view>
 #include <vector>
 
+#include "DictFolder.h"
+
 namespace {
 // Headroom to leave behind an allocation of `bytes`. Scaled, not flat: an 8KB reserve added to a
 // 54-byte definition refused every entry once the largest block fell below ~8KB (observed on
@@ -212,7 +214,7 @@ std::string g_rootResolved;
 const char* dictRoot() {
   if (g_rootResolved.empty()) {
     char dir[32];
-    DictIndex::languageDir(g_languageFolder, dir, sizeof(dir));
+    dictLanguageDir(g_languageFolder, dir, sizeof(dir));
     g_rootResolved = dir;
   }
   return g_rootResolved.c_str();
@@ -592,14 +594,6 @@ bool DictIndex::lookupKanji(const char* character, DictEntry& out) {
 }
 
 bool DictIndex::isAvailable() { return Storage.exists(vocabIdxPath()) && Storage.exists(vocabDatPath()); }
-
-void DictIndex::languageDir(const char* folder, char* out, const size_t size) {
-  snprintf(out, size, "/.dictionaries/%s", folder);
-  if (Storage.exists(out)) return;
-  snprintf(out, size, "/dictionaries/%s", folder);
-  if (Storage.exists(out) || !Storage.exists("/.dictionaries")) return;
-  snprintf(out, size, "/.dictionaries/%s", folder);
-}
 
 bool DictIndex::isInstalled(const char* folder) {
   char previous[sizeof(g_languageFolder)];

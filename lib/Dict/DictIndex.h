@@ -55,11 +55,6 @@ class DictIndex {
   // the folder and back, which drops the lookup caches: not for use during a lookup session.
   static bool isInstalled(const char* folder);
 
-  // The folder a language's files live in: /.dictionaries/<folder> or /dictionaries/<folder>,
-  // whichever exists (the hidden one first). With neither, the root the card already has, the
-  // hidden one first. The installer writes where the reader will look.
-  static void languageDir(const char* folder, char* out, size_t size);
-
   // Select the language folder the files are read from: "jp" (default) or "zh". The reader sets
   // it when a book opens. Switching releases every cache, so call it between lookup sessions.
   static void setLanguageFolder(const char* folder);

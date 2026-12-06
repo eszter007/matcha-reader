@@ -19,6 +19,7 @@ target_include_directories(DictionaryInstallerTest BEFORE PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
   ${REPO_ROOT}/test/zip_file/stubs
   ${REPO_ROOT}/lib/ZipFile
+  ${REPO_ROOT}/lib/Dict
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/lib/hal
   ${REPO_ROOT}/lib/miniz/src

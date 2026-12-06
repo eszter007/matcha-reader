@@ -1,7 +1,7 @@
 #include "DictionaryInstaller.h"
 
 #include <ArduinoJson.h>
-#include <DictIndex.h>
+#include <DictFolder.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <ZipFile.h>
@@ -83,7 +83,7 @@ class StagingSink : public Print {
 
 void folderPath(const char* folder, const char* name, const char* suffix, char* out, size_t size) {
   char dir[32];
-  DictIndex::languageDir(folder, dir, sizeof(dir));
+  dictLanguageDir(folder, dir, sizeof(dir));
   snprintf(out, size, "%s/%s%s", dir, name, suffix);
 }
 
@@ -203,7 +203,7 @@ Result installFromZip(const char* zipPath, const Pack& pack, ProgressFn progress
   }
 
   char folderDir[32];
-  DictIndex::languageDir(folder, folderDir, sizeof(folderDir));
+  dictLanguageDir(folder, folderDir, sizeof(folderDir));
   if (!Storage.ensureDirectoryExists(folderDir)) {
     LOG_ERR("DICTDL", "Cannot create %s", folderDir);
     return Result::WriteFailed;

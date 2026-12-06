@@ -6,7 +6,7 @@
 #include <vector>
 
 // Installs a dictionary pack downloaded from the dictionaries release: one zip whose
-// dictionaries/<folder>/<file> entries replace those files in DictIndex::languageDir(<folder>).
+// dictionaries/<folder>/<file> entries replace those files in dictLanguageDir(<folder>).
 // Files of the folder that the pack does not hold (a user's own dictionaries) are left alone.
 namespace dictinstall {
 
@@ -48,13 +48,13 @@ std::string ensureRootDir();
 // missing, are skipped. False when the document is not a manifest this firmware reads.
 bool parseManifest(const char* json, size_t length, std::vector<Pack>& out);
 
-// The marker of DictIndex::languageDir(<folder>), false when there is none.
+// The marker of dictLanguageDir(<folder>), false when there is none.
 bool readMarker(const char* folder, Marker& out);
 
 // Bytes done so far and in total; called between chunks.
 using ProgressFn = void (*)(void* ctx, uint64_t done, uint64_t total);
 
-// Unpacks the pack at zipPath into DictIndex::languageDir(<folder>). Every file is written to
+// Unpacks the pack at zipPath into dictLanguageDir(<folder>). Every file is written to
 // "<name>.new" and checked against the zip's CRC before any installed file is touched, so a
 // failure or a cancel leaves the installed dictionary as it was; the .new files are removed.
 // The swap sets the old files aside and puts them back if it cannot finish.
