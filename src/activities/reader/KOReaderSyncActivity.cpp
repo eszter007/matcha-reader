@@ -22,6 +22,7 @@
 #include "ReaderUtils.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
+#include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/ClockSyncActivity.h"
 #include "components/UITheme.h"
@@ -152,7 +153,7 @@ bool KOReaderSyncActivity::smartSyncEnabled() const {
   return KOREADER_STORE.getSyncBehavior() == KOReaderSyncBehavior::SMART;
 }
 
-void KOReaderSyncActivity::markAutoReturn() { autoReturnAt = millis() + AUTO_RETURN_DELAY_MS; }
+void KOReaderSyncActivity::markAutoReturn() { autoReturnFrom = millis(); }
 
 void KOReaderSyncActivity::completeAlreadySynced() {
   {
@@ -891,7 +892,7 @@ void KOReaderSyncActivity::render(RenderLock&&) {
 
 void KOReaderSyncActivity::loop() {
   if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
-    if (autoReturnAt != 0 && millis() >= autoReturnAt) {
+    if ((state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) && successScreenExpired(autoReturnFrom)) {
       returnToReader();
       return;
     }

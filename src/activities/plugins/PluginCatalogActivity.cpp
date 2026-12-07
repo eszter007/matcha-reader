@@ -1315,8 +1315,12 @@ void PluginCatalogActivity::noteFileFailure() {
 }
 
 void PluginCatalogActivity::downloadFinished(const bool cancelled) {
-  state = cancelled ? State::BROWSING : State::DONE;
-  requestUpdate();
+  if (cancelled) {
+    state = State::BROWSING;
+    requestUpdate();
+    return;
+  }
+  showDone();
 }
 
 HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& item) {
@@ -1564,7 +1568,8 @@ bool PluginCatalogActivity::handleCustomInput() {
     int tx = 0;
     int ty = 0;
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(tx, ty)) {
+        mappedInput.wasReleased(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(tx, ty) ||
+        doneExpired()) {
       // The just-finished download may have installed/updated a plugin; refresh
       // the install badges so the row no longer reads "Update".
       computeInstallStatus();

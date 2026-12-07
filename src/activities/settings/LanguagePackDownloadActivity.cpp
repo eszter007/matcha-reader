@@ -141,8 +141,7 @@ void LanguagePackDownloadActivity::downloadFinished(const bool cancelled) {
   }
   ActivityResult result;
   setResult(std::move(result));
-  state = State::DONE;
-  requestUpdate();
+  showDone();
 }
 
 bool LanguagePackDownloadActivity::handleCustomInput() {
@@ -151,7 +150,8 @@ bool LanguagePackDownloadActivity::handleCustomInput() {
 
   int x = 0, y = 0;
   if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-      mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+      mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
+      doneExpired()) {
     finish();
   }
   return true;

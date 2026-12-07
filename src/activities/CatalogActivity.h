@@ -2,6 +2,7 @@
 
 #include <I18n.h>
 
+#include "SuccessAutoClose.h"
 #include "UiListActivity.h"
 #include "network/HttpDownloader.h"
 
@@ -33,6 +34,7 @@ class CatalogActivity : public UiListActivity {
   static constexpr freeink::ui::ActionId ACTION_CANCEL = ACTION_USER + 1;
 
   State state = State::LOADING;
+  unsigned long doneAt = 0;  // millis() when State::DONE was entered
   std::string errorMessage, statusMessage;
   size_t downloadProgress = 0, downloadTotal = 0;
   bool cancelDownload = false;
@@ -70,6 +72,13 @@ class CatalogActivity : public UiListActivity {
   // `detail` (e.g. "HTTP 404") follows the message when not empty.
   void fail(StrId message, const std::string& detail = {});
   void beginLoading();
+  // Enters State::DONE; the subclass closes it on input or once doneExpired().
+  void showDone() {
+    state = State::DONE;
+    doneAt = millis();
+    requestUpdate();
+  }
+  bool doneExpired() const { return state == State::DONE && successScreenExpired(doneAt); }
   void checkAndConnectWifi();
   // Frees the resident SD fonts so the first TLS fetch has room, then calls startBrowse().
   void startBrowseOnline();

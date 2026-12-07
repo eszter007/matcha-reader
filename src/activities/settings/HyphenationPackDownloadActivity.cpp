@@ -105,8 +105,7 @@ void HyphenationPackDownloadActivity::downloadFinished(const bool cancelled) {
   Hyphenator::resetPacks();
   ActivityResult result;
   setResult(std::move(result));
-  state = State::DONE;
-  requestUpdate();
+  showDone();
 }
 
 bool HyphenationPackDownloadActivity::handleCustomInput() {
@@ -114,7 +113,8 @@ bool HyphenationPackDownloadActivity::handleCustomInput() {
   if (state != State::DONE) return false;
   int x = 0, y = 0;
   if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-      mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+      mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
+      doneExpired()) {
     leave();
   }
   return true;
