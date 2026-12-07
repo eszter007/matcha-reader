@@ -34,6 +34,7 @@ class StatsSyncActivity final : public Activity {
  private:
   enum State { SYNCING, DONE, NO_ACCOUNT, FAILED, CANCELLED };
   State state = SYNCING;
+  unsigned long doneAt = 0;  // millis() when DONE was entered
   const Origin origin;
   const bool syncClock;
   static inline bool running = false;

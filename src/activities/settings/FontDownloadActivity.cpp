@@ -22,6 +22,7 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
@@ -600,6 +601,7 @@ void FontDownloadActivity::downloadAll() {
   {
     RenderLock lock(*this);
     state_ = COMPLETE;
+    completeAt_ = millis();
   }
 }
 
@@ -614,6 +616,7 @@ void FontDownloadActivity::updateAll() {
   {
     RenderLock lock(*this);
     state_ = COMPLETE;
+    completeAt_ = millis();
   }
 }
 
@@ -916,6 +919,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
   {
     RenderLock lock(*this);
     state_ = COMPLETE;
+    completeAt_ = millis();
   }
 }
 
@@ -1214,7 +1218,8 @@ bool FontDownloadActivity::handleCustomInput() {
     int x = 0;
     int y = 0;
     if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
+        successScreenExpired(completeAt_)) {
       {
         RenderLock lock(*this);
         state_ = FAMILY_LIST;

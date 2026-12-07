@@ -15,6 +15,7 @@
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
+#include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/ClockSyncActivity.h"
 #include "activities/settings/SettingsSection.h"
@@ -124,9 +125,8 @@ void StatsSyncActivity::runSync() {
   if (downloaded && uploaded && clockOk && booksOk) {
     // The restart then returns to where the sync started; "Done" is the only sign it went through.
     state = DONE;
-    requestUpdateAndWait();
-    delay(1000);
-    leave();
+    doneAt = millis();
+    requestUpdate();
     return;
   }
   LOG_ERR("STATS", "Refresh incomplete: download %d, upload %d, clock %d, books %d", downloaded, uploaded, clockOk,
@@ -177,7 +177,10 @@ void StatsSyncActivity::loop() {
   }
   int x = 0;
   int y = 0;
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) leave();
+  if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y) ||
+      (state == DONE && successScreenExpired(doneAt))) {
+    leave();
+  }
 }
 
 void StatsSyncActivity::render(RenderLock&&) {

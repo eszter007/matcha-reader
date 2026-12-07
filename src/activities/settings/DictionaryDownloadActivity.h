@@ -48,7 +48,8 @@ class DictionaryDownloadActivity final : public UiListActivity {
   std::string manifestTmp_;
   std::string packTmp_;
   bool wifiStarted_ = false;
-  bool radioOff_ = false;  // set once unpacking starts
+  unsigned long completeAt_ = 0;  // millis() when COMPLETE was entered
+  bool radioOff_ = false;         // set once unpacking starts
   const char* errorMessage_ = nullptr;
   std::vector<freeink::ui::ListItem> rowItems_;
   std::vector<std::string> rowSubtitles_;

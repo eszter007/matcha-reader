@@ -13,6 +13,7 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
@@ -312,6 +313,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
       {
         RenderLock lock(*this);
         state_ = COMPLETE;
+        completeAt_ = millis();
       }
       requestUpdate();
       return;
@@ -336,7 +338,8 @@ bool DictionaryDownloadActivity::handleCustomInput() {
     int x = 0;
     int y = 0;
     if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
+        (state_ == COMPLETE && successScreenExpired(completeAt_))) {
       // A completed install, an error before the list loaded, or one after Wi-Fi went off has
       // nothing to go back to.
       if (state_ == COMPLETE || packs_.empty() || radioOff_) {
