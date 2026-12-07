@@ -306,10 +306,8 @@ bool FontDownloadActivity::parseManifestFile() {
     return false;
   }
 
-  const bool parsed = parseManifest(manifestFile);
-  manifestFile.close();
-  Storage.remove(MANIFEST_TMP);
-  return parsed;
+  // The file stays until onExit(): restoreCatalog() parses it again after a download.
+  return parseManifest(manifestFile);
 }
 
 bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
