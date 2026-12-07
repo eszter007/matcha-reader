@@ -8,7 +8,9 @@
 #include <GifImageLayout.h>
 #include <GifLimitedWriter.h>
 #include <GifToBmpConverter.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
+#include <InflateStream.h>
 #include <JpegToBmpConverter.h>
 #include <Logging.h>
 #include <PngToBmpConverter.h>
@@ -542,9 +544,12 @@ void Epub::parseCssFiles() const {
     // matters: without it the extraction below is attempted, fails on exactly this block, and the
     // failed attempts leave the heap more fragmented than before for no gain.
     const uint32_t freeHeap = ESP.getFreeHeap();
-    const uint32_t maxBlock = ESP.getMaxAllocHeap();
+    const uint32_t maxBlock = HalMemory::largestBlockFor(INFLATE_WINDOW_BYTES);
     // During a framebuffer loan the extraction's inflate takes the lent block, not the heap.
-    const bool windowAvailable = maxBlock >= INFLATE_WINDOW_BYTES || buildscratch::available(INFLATE_WINDOW_BYTES);
+    const size_t stateBytes = InflateStream::stateBytes();
+    const bool windowAvailable =
+        (maxBlock >= INFLATE_WINDOW_BYTES && HalMemory::largestBlockFor(stateBytes) >= stateBytes) ||
+        buildscratch::available(INFLATE_WINDOW_BYTES);
     if (freeHeap < MIN_HEAP_FOR_CSS_PARSING || !windowAvailable) {
       LOG_ERR("EBP", "Insufficient heap for CSS parsing (free=%u, maxAlloc=%u, need %zu free and %u contiguous): %s",
               freeHeap, maxBlock, MIN_HEAP_FOR_CSS_PARSING, INFLATE_WINDOW_BYTES, cssPath.c_str());
@@ -578,8 +583,11 @@ void Epub::parseCssFiles() const {
       // stylesheets in as this book's permanent styling: An.epub loses style-advance.css (938 of
       // its 1936 rules) that way. Above the window size the failure is a genuinely unreadable
       // entry, which no retry fixes -- cache what parsed rather than re-parsing on every open.
-      const uint32_t maxAlloc = ESP.getMaxAllocHeap();
-      if (maxAlloc < INFLATE_WINDOW_BYTES) {
+      // The state and the window can come from different pools on PSRAM boards; either one short
+      // is a heap failure.
+      const uint32_t maxAlloc = HalMemory::largestBlockFor(INFLATE_WINDOW_BYTES);
+      if (maxAlloc < INFLATE_WINDOW_BYTES ||
+          HalMemory::largestBlockFor(InflateStream::stateBytes()) < InflateStream::stateBytes()) {
         LOG_ERR("EBP", "Could not read CSS file on low heap (maxAlloc=%u): %s", maxAlloc, cssPath.c_str());
         skippedFileForHeap = true;
       } else {

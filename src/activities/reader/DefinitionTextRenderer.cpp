@@ -6,6 +6,7 @@
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -1310,9 +1311,11 @@ void collectCjkBoxes(const GfxRenderer& renderer, const WrapGeometry& geometry, 
   const int perLine = std::max(1, geometry.maxWidth * 4 / (geometry.lineHeight * 3));
   const size_t count = static_cast<size_t>(lines * perLine);
   // The list plus the wrapper's own line buffer, with the same headroom drawWrapped asks for.
-  if (ESP.getMaxAllocHeap() < count * sizeof(CharBox) + LINE_BUF_CAP * 2) {
+  // The line buffer stays in internal RAM even when the list goes to PSRAM.
+  const size_t boxBytes = count * sizeof(CharBox);
+  if (HalMemory::largestBlockFor(boxBytes) < boxBytes + LINE_BUF_CAP * 2 || ESP.getMaxAllocHeap() < LINE_BUF_CAP * 2) {
     LOG_ERR("DEFTXT", "No heap for %u character boxes (maxAlloc=%u)", static_cast<unsigned>(count),
-            ESP.getMaxAllocHeap());
+            static_cast<unsigned>(HalMemory::largestBlockFor(boxBytes)));
     return;
   }
   out.reserve(count);

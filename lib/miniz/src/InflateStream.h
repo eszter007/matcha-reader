@@ -51,6 +51,8 @@ class InflateStream {
   // Allocate decompressor state (and the 32KB window when streaming) and reset
   // stream state. Releases prior storage first; leaves no allocation on OOM.
   bool init(bool streaming);
+  // Size of the decompressor state, the first of init()'s two heap blocks.
+  static size_t stateBytes();
 
   // Free the decompressor state and window.
   void deinit();

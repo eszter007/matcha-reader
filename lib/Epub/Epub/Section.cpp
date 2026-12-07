@@ -3,7 +3,9 @@
 #include <ComplexShaper.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
+#include <InflateStream.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <Serialization.h>
@@ -702,7 +704,10 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
         // No block for the 32KB inflate window: lend the framebuffer to InflateStream, as the
         // vertical build does. The page stays on the panel; the loan marks the buffer stale.
         std::optional<GfxRenderer::FrameBufferLoan> loan;
-        if (ESP.getMaxAllocHeap() < INFLATE_HEAP_NEEDED && renderer.hasFrameBuffer()) loan.emplace(renderer);
+        if ((HalMemory::largestBlockFor(INFLATE_HEAP_NEEDED) < INFLATE_HEAP_NEEDED ||
+             HalMemory::largestBlockFor(InflateStream::stateBytes()) < InflateStream::stateBytes()) &&
+            renderer.hasFrameBuffer())
+          loan.emplace(renderer);
         streamed = epub->readItemContentsToStream(localPath, tmpHtml, 8192);
       }
       fileSize = tmpHtml.size();

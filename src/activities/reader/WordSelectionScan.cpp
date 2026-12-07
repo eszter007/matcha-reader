@@ -4,6 +4,7 @@
 #include <CounterReading.h>
 #include <DictIndex.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -43,7 +44,7 @@ constexpr size_t LINEAR_GROWTH_STEP = 32;
 // when the heap is genuinely gone; large requests keep the original 16KB reserve.
 bool fitsWithMargin(const size_t bytes) {
   const size_t margin = bytes < SMALL_ALLOC_MARGIN ? bytes : SMALL_ALLOC_MARGIN;
-  return ESP.getMaxAllocHeap() >= bytes + margin;
+  return HalMemory::largestBlockFor(bytes) >= bytes + margin;
 }
 }  // namespace
 

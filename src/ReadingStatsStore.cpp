@@ -1,6 +1,7 @@
 #include "ReadingStatsStore.h"
 
 #include <Arduino.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <SdSystemDir.h>
@@ -47,7 +48,7 @@ static std::recursive_mutex& journalMutex() {
 }
 // Heap a table reserve must leave behind; a reserve() that cannot be served aborts.
 static constexpr uint32_t TABLE_RESERVE_MARGIN = 4 * 1024;
-static bool tableFits(const size_t bytes) { return ESP.getMaxAllocHeap() >= bytes + TABLE_RESERVE_MARGIN; }
+static bool tableFits(const size_t bytes) { return HalMemory::largestBlockFor(bytes) >= bytes + TABLE_RESERVE_MARGIN; }
 // v3 appends the per-book block after the finished-book paths; v4 appends the per-day-per-language
 // block after that. Each older reader stops where its own format ends and ignores what follows,
 // rather than rejecting the file -- it will, however, drop the newer blocks the next time it saves. v5 appends
