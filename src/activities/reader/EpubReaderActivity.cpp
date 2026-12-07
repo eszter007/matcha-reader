@@ -2,6 +2,7 @@
 
 #include <BitmapHelpers.h>
 #include <BlePageTurner.h>
+#include <DictFolder.h>
 #include <DictIndex.h>
 #include <Epub/Kinsoku.h>
 #include <Epub/Page.h>
@@ -77,6 +78,7 @@
 #include "SilentRestart.h"
 #include "VerticalClipCells.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "activities/settings/DictionaryDownloadActivity.h"
 #include "activities/settings/HyphenationPackDownloadActivity.h"
 #include "activities/settings/ReaderSettingsActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
@@ -923,9 +925,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
       startClipSelection(lookupAtX, lookupAtY, lookupAtX, lookupAtY);
       return;
     }
-    showDictionaryMessage = true;
-    dictionaryMessageTime = millis();
-    requestUpdate();
+    offerDictionaryDownload();
     return;
   }
   if (!section) return;
@@ -1450,11 +1450,6 @@ void EpubReaderActivity::readerLoop() {
     requestUpdate();
   }
 
-  if (showDictionaryMessage && (millis() - dictionaryMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
-    showDictionaryMessage = false;
-    requestUpdate();
-  }
-
   if (showFontDamagedMessage && (millis() - fontDamagedMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
     showFontDamagedMessage = false;
     requestUpdate();
@@ -1598,12 +1593,10 @@ void EpubReaderActivity::readerLoop() {
         launchKOReaderSync();
         return;
       case HomeButtonAction::Dictionary:
-        if (!showDictionaryMessage) {
-          // The page is on screen for a Home-key hold exactly as it is for a Confirm hold, so
-          // word selection starts on it rather than re-rendering (upstream calls this with no
-          // argument; this fork's overload takes the flag).
-          openDictionaryWordSelect(/*pageOnScreen=*/true);
-        }
+        // The page is on screen for a Home-key hold exactly as it is for a Confirm hold, so
+        // word selection starts on it rather than re-rendering (upstream calls this with no
+        // argument; this fork's overload takes the flag).
+        openDictionaryWordSelect(/*pageOnScreen=*/true);
         return;
       case HomeButtonAction::CreateClipping:
         startClipSelection();
@@ -2676,6 +2669,55 @@ bool EpubReaderActivity::mapSyncedPosition(CrossPointPosition& out, int& percent
     return false;
   }
   return true;
+}
+
+// A lookup found no dictionary for the book's language. Japanese, Mandarin and Cantonese have a
+// download; any language can use a StarDict dictionary copied to its folder on the card.
+void EpubReaderActivity::offerDictionaryDownload() {
+  if (!epub) return;
+  static constexpr StrId TITLES[] = {StrId::STR_DICT_STATUS_JA, StrId::STR_DICT_STATUS_ZH, StrId::STR_DICT_STATUS_YUE};
+  static_assert(sizeof(TITLES) / sizeof(TITLES[0]) == sizeof(dictinstall::FOLDERS) / sizeof(dictinstall::FOLDERS[0]),
+                "one title per download folder");
+  const std::string lang = DictionaryRegistry::languageFolder(effectiveLanguage());
+  const char* folder = nullptr;
+  StrId title = StrId::STR_DICT_NO_DICT_SET;
+  for (size_t i = 0; i < sizeof(TITLES) / sizeof(TITLES[0]); ++i) {
+    if (lang == dictinstall::FOLDERS[i]) {
+      folder = dictinstall::FOLDERS[i];
+      title = TITLES[i];
+      break;
+    }
+  }
+  char body[200];
+  if (lang.empty()) {
+    // No language tag: lookup uses the fallback dictionary, not a language folder.
+    snprintf(body, sizeof(body), "%s", tr(STR_DICT_MISSING_NO_LANGUAGE));
+  } else {
+    char dir[48];
+    dictLanguageDir(lang.c_str(), dir, sizeof(dir));
+    snprintf(body, sizeof(body), folder ? tr(STR_DICT_MISSING_DOWNLOAD_FORMAT) : tr(STR_DICT_MISSING_COPY_FORMAT), dir);
+  }
+  auto confirmation =
+      folder ? makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, I18N.get(title), body, tr(STR_NOT_NOW),
+                                                       tr(STR_DOWNLOAD), ConfirmationStyle{.messageBody = true})
+             : makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, I18N.get(title), body, tr(STR_OK_BUTTON),
+                                                       std::string{},
+                                                       ConfirmationStyle{.cancelOnly = true, .messageBody = true});
+  if (!confirmation) {
+    LOG_ERR("ERS", "OOM: dictionary prompt");
+    return;
+  }
+  startActivityForResult(std::move(confirmation), [this, folder, title](const ActivityResult& result) {
+    if (result.isCancelled || !folder || !epub) return;
+    // The reader closes, saving its position, and leaving the download screen reopens the book.
+    auto download =
+        makeUniqueNoThrow<DictionaryDownloadActivity>(renderer, mappedInput, folder, title, epub->getPath());
+    if (!download) {
+      LOG_ERR("ERS", "OOM: dictionary download");
+      return;
+    }
+    activityManager.replaceActivity(std::move(download));
+  });
 }
 
 // A book whose language has hyphenation rules only as a download, read with hyphenation on.
@@ -4299,10 +4341,6 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
   // decode block the moment any input or queued render arrives.
   // Not while a vertical chapter is still building between frames: a decode needs the heap it lays out in.
   if (!verticalBuildInProgress_.load(std::memory_order_relaxed)) warmNextPageImageCache(viewportWidth, viewportHeight);
-
-  if (showDictionaryMessage) {
-    GUI.drawPopup(renderer, tr(STR_DICT_NO_DICT_SET));
-  }
 
   // Glyphs of a damaged .cpfont draw as blanks; say why, once per loaded font.
   if (SdCardFont::takeCorruptGlyphNotice()) {
@@ -6818,15 +6856,12 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
   if (!epub) return;
   if (!DictIndex::isAvailable()) {
     // As for the StarDict path: without a dictionary a hold on a word starts a clipping on it.
-    if (lookupAtX >= 0 && lookupAtY >= 0) {
+    if (lookupAtX >= 0 && lookupAtY >= 0 && selectionText.empty()) {
       startClipSelection(lookupAtX, lookupAtY, lookupAtX, lookupAtY);
       return;
     }
     LOG_ERR("ERS", "Word lookup: no dictionary (%s / %s)", DictIndex::vocabIdxPath(), DictIndex::vocabDatPath());
-    // Say so on the page, as the other-language lookup does when it finds no dictionary.
-    showDictionaryMessage = true;
-    dictionaryMessageTime = millis();
-    requestUpdate();
+    offerDictionaryDownload();
     return;
   }
   // The scan-result cache path lets a re-open of the same page skip the dictionary scan.

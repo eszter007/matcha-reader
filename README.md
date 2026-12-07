@@ -199,7 +199,7 @@ Install both Chinese zips so dictionary entries can show the other script. Other
 
 **4. Install a dictionary** for each language you want to look words up in. The book's language picks the folder by itself.
 
-For Japanese, Mandarin and Cantonese the reader can do it over Wi-Fi: **Settings → Reader → Dictionary Settings**, select **Japanese dictionary**, **Mandarin dictionary** or **Cantonese dictionary** and pick **Install**. Select it again later: the screen shows **Update** when a new version is out. To copy the files yourself instead:
+For Japanese, Mandarin and Cantonese the reader can do it over Wi-Fi: **Settings → Reader → Dictionary Settings**, select **Japanese dictionary**, **Mandarin dictionary** or **Cantonese dictionary** and pick **Install**. Select it again later: the screen shows **Update** when a new version is out. If you look up a word in a book with no dictionary for its language, the reader asks you to download one (Japanese, Mandarin, Cantonese) or tells you which folder to copy one to (other languages). To copy the files yourself instead:
 
 | Language | What to do |
 | --- | --- |

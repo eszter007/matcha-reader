@@ -28,6 +28,10 @@ void discover(std::vector<DictionaryEntry>& out);
 // Returns false if the folder holds no usable dictionary in either root.
 bool resolveBasePath(const char* folderName, std::string& basePathOut);
 
+// The folder a language's dictionaries live in below the dictionary root: the two-letter code
+// ("en" for "en-GB" or "eng"), "jp" for Japanese, "yue" for Cantonese. Empty for no language.
+std::string languageFolder(const std::string& language);
+
 // Every dictionary for the book language, looked up together: `preferred` (the settings pick)
 // first when it is one of them, then the rest in name order, at most `max`. A language with none
 // gets `preferred` alone, as folderForLanguageOrFallback does. Empty when there is nothing to use.

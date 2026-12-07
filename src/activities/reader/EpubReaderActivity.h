@@ -149,9 +149,6 @@ class EpubReaderActivity final : public ReaderActivity {
   static constexpr uint8_t MAX_PAGE_LOAD_RETRIES = 3;
   bool automaticPageTurnActive = false;
   bool showBookmarkMessage = false;
-  // "No dictionary set" popup, shown when a lookup is triggered without a configured dictionary.
-  bool showDictionaryMessage = false;
-  unsigned long dictionaryMessageTime = 0UL;
   bool ignoreNextConfirmRelease = false;
   bool showFontDamagedMessage = false;
   unsigned long fontDamagedMessageTime = 0UL;
@@ -728,6 +725,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool writeSyncedPosition() override;
   int syncedPositionPercent() override;
   bool offerHyphenationPack() override;
+  void offerDictionaryDownload();
   // The book position an Insights-synced position maps to, and its percent here; false when the book has
   // none, or has been read past it here (then it is dismissed).
   bool mapSyncedPosition(CrossPointPosition& out, int& percent);

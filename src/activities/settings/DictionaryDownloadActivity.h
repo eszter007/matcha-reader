@@ -21,7 +21,9 @@
 // the heap Wi-Fi took and the fonts released for it.
 class DictionaryDownloadActivity final : public UiListActivity {
  public:
-  DictionaryDownloadActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const char* folder, StrId title);
+  // bookPath: opened from that book's reader, so leaving reopens it instead of Home.
+  DictionaryDownloadActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const char* folder, StrId title,
+                             std::string bookPath = {});
 
   void onEnter() override;
   void onExit() override;
@@ -34,6 +36,7 @@ class DictionaryDownloadActivity final : public UiListActivity {
 
   const char* folder_;
   StrId title_;
+  std::string bookPath_;
   State state_ = WIFI_SELECTION;
   std::vector<dictinstall::Pack> packs_;  // this folder's entries only
   dictinstall::Marker marker_;
@@ -58,9 +61,11 @@ class DictionaryDownloadActivity final : public UiListActivity {
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   bool handleCustomInput() override;
+  void onBackButton() override;
   void drawChrome() override;
   void drawFooter() override;
 
+  void leave();
   void onWifiSelectionComplete(bool connected);
   bool loadManifest();
   void refreshMarker();
