@@ -103,8 +103,9 @@ void BookStatsActivity::render(RenderLock&&) {
   auto metrics = theme.getMetrics();
   Rect screen = theme.getScreenSafeArea(renderer, true, false);
 
-  const int headerLineY = screen.y + metrics.topPadding + metrics.headerHeight - 3;
-  const int headerBottom = screen.y + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  // The header sits where every other screen draws it, ignoring the bezel inset.
+  const int headerLineY = metrics.topPadding + metrics.headerHeight - 3;
+  const int headerBottom = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
   const int contentTop = headerBottom - scrollOffset;
 
   const int cardMargin = 20;
@@ -178,8 +179,8 @@ void BookStatsActivity::render(RenderLock&&) {
   }
 
   // Header last, over the scrolled content, so text cannot bleed through.
-  renderer.fillRect(0, 0, screen.width, headerLineY, false);
-  GUI.drawHeader(renderer, Rect{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight},
+  renderer.fillRect(0, 0, renderer.getScreenWidth(), headerLineY, false);
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight},
                  bookTitle.c_str(), dateLine[0] ? dateLine : nullptr);
 
   // Hints name the months Left/Right land on, as on the other two stats screens.

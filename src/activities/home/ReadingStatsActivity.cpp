@@ -282,7 +282,8 @@ void ReadingStatsActivity::render(RenderLock&&) {
   constexpr int HEADER_STRIP_BELOW_TITLE = 19;
   const bool headerRule = !UITheme::hasCoverGridHome() && metrics.headerUnderlineSize > 0;
   const int headerGap = headerRule ? metrics.verticalSpacing : 16 - HEADER_STRIP_BELOW_TITLE - 8;
-  const int headerBottom = screen.y + metrics.topPadding + metrics.headerHeight + headerGap;
+  // The header sits where every other screen draws it, ignoring the bezel inset.
+  const int headerBottom = metrics.topPadding + metrics.headerHeight + headerGap;
   const int contentTop = headerBottom - scrollOffset;
 
   // Draw header AFTER content so it covers scrolled text underneath.
@@ -311,7 +312,7 @@ void ReadingStatsActivity::render(RenderLock&&) {
   // choice the title opens the menu.
   const auto savedClip = renderer.getClipRect();
   {
-    const Rect headerRect{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight};
+    const Rect headerRect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight};
     const char* title = tr(STR_STATS);
     const char* suffix = selectedLanguage > 0 ? languageLabels[selectedLanguage].c_str() : nullptr;
     if (hasLanguageMenu()) {
@@ -324,7 +325,7 @@ void ReadingStatsActivity::render(RenderLock&&) {
       titleHit = Rect{};
       GUI.drawHeader(renderer, headerRect, title, nullptr, HomeTabBar::showsBackButton(true), -1);
     }
-    renderer.setClipRect(0, headerBottom + 8, screen.width, renderer.getScreenHeight() - headerBottom - 8);
+    renderer.setClipRect(0, headerBottom + 8, renderer.getScreenWidth(), renderer.getScreenHeight() - headerBottom - 8);
   }
 
   int y = contentTop + 8;
