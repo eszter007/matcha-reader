@@ -9,10 +9,13 @@
 #include <WiFi.h>
 
 #include <cstring>
+#include <utility>
 
+#include "CrossPointState.h"
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "activities/ActivityManager.h"
 #include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/ConfirmationActivity.h"
@@ -40,8 +43,11 @@ std::string formatMegabytes(const uint64_t bytes) {
 }  // namespace
 
 DictionaryDownloadActivity::DictionaryDownloadActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                                       const char* folder, const StrId title)
-    : UiListActivity("DictionaryDownload", renderer, mappedInput), folder_(folder), title_(title) {}
+                                                       const char* folder, const StrId title, std::string bookPath)
+    : UiListActivity("DictionaryDownload", renderer, mappedInput),
+      folder_(folder),
+      title_(title),
+      bookPath_(std::move(bookPath)) {}
 
 void DictionaryDownloadActivity::onEnter() {
   UiListActivity::onEnter();
@@ -74,13 +80,33 @@ void DictionaryDownloadActivity::onExit() {
   if (wifiStarted_) {
     if (WiFi.getMode() != WIFI_MODE_NULL) WiFi.disconnect(false);
     delay(30);
-    silentRestart();
+    if (bookPath_.empty()) {
+      silentRestart();
+    } else {
+      if (APP_STATE.openEpubPath != bookPath_) {
+        APP_STATE.openEpubPath = bookPath_;
+        APP_STATE.saveToFile();
+      }
+      silentRestartToReader();
+    }
+  }
+}
+
+// Opened from a book: go back to it. Boards that restart after Wi-Fi land there from onExit();
+// touch boards stop Wi-Fi in place and would otherwise fall through to Home.
+void DictionaryDownloadActivity::onBackButton() { leave(); }
+
+void DictionaryDownloadActivity::leave() {
+  if (bookPath_.empty()) {
+    finish();
+  } else {
+    activityManager.goToReader(bookPath_);
   }
 }
 
 void DictionaryDownloadActivity::onWifiSelectionComplete(const bool connected) {
   if (!connected) {
-    finish();
+    leave();
     return;
   }
   {
@@ -320,7 +346,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
     }
     case dictinstall::Result::Cancelled:
       // Wi-Fi is off by now, so the list could not download anything: leave instead.
-      finish();
+      leave();
       return;
     case dictinstall::Result::BadArchive:
     case dictinstall::Result::Corrupt:
@@ -343,7 +369,7 @@ bool DictionaryDownloadActivity::handleCustomInput() {
       // A completed install, an error before the list loaded, or one after Wi-Fi went off has
       // nothing to go back to.
       if (state_ == COMPLETE || packs_.empty() || radioOff_) {
-        finish();
+        leave();
         return true;
       }
       {
