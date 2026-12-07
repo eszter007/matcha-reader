@@ -892,7 +892,7 @@ void KOReaderSyncActivity::render(RenderLock&&) {
 
 void KOReaderSyncActivity::loop() {
   if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
-    if (successScreenExpired(autoReturnFrom)) {
+    if ((state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) && successScreenExpired(autoReturnFrom)) {
       returnToReader();
       return;
     }
