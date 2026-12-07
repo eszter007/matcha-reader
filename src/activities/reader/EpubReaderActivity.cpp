@@ -5035,13 +5035,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     };
 
 #ifdef BOARD_HAS_PSRAM
-    if (!grayPlanes || grayPlaneCapacity < planeBytes) {
-      grayPlanes.reset();
-      grayPlaneCapacity = 0;
-      grayPlanes = HalMemory::allocatePsram(2 * planeBytes);
-      if (grayPlanes) grayPlaneCapacity = planeBytes;
-    }
-    if (grayPlanes) stripRows = gh;  // whole planes fit in PSRAM: one band each
+    if (ensureGrayPlanes(planeBytes)) stripRows = gh;  // whole planes fit in PSRAM: one band each
 #endif
 
     // Render one plane band-by-band into a whole-plane buffer without touching
@@ -5580,12 +5574,24 @@ EpubReaderActivity::GrayPassResult EpubReaderActivity::runGrayPass(const GrayPas
     const int gh = renderer.getDisplayHeight();
     const int gwBytes = renderer.getDisplayWidthBytes();
     int stripRows = spec.stripRows;
-    auto scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * stripRows);
-    if (!scratch && stripRows > 80) {
-      stripRows = 80;
-      scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * stripRows);
+    std::unique_ptr<uint8_t[]> scratch;
+    uint8_t* band = nullptr;
+#ifdef BOARD_HAS_PSRAM
+    // One whole-plane band draws the page once per plane, not once per strip.
+    if (ensureGrayPlanes(static_cast<size_t>(gwBytes) * gh)) {
+      band = grayPlanes.get();
+      stripRows = gh;
     }
-    if (!scratch) return skip("no strip scratch");
+#endif
+    if (!band) {
+      scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * stripRows);
+      if (!scratch && stripRows > 80) {
+        stripRows = 80;
+        scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * stripRows);
+      }
+      if (!scratch) return skip("no strip scratch");
+      band = scratch.get();
+    }
     // Bands may be streamed in any order: X4 windows each via setRamArea, X3 via PTL.
     for (int plane = 0; plane < 2 && !cancelled; plane++) {
       const bool lsb = plane == 0;
@@ -5596,11 +5602,11 @@ EpubReaderActivity::GrayPassResult EpubReaderActivity::runGrayPass(const GrayPas
           break;
         }
         const int rows = (gh - y < stripRows) ? (gh - y) : stripRows;
-        renderer.beginStripTarget(scratch.get(), y, rows);
+        renderer.beginStripTarget(band, y, rows);
         renderer.clearScreen(spec.clear);
         draw();
         renderer.endStripTarget();
-        renderer.writeGrayscalePlaneStrip(lsb, scratch.get(), y, rows);
+        renderer.writeGrayscalePlaneStrip(lsb, band, y, rows);
       }
     }
   } else {
@@ -5646,6 +5652,18 @@ EpubReaderActivity::GrayPassResult EpubReaderActivity::runGrayPass(const GrayPas
           strips ? "strips" : "full frame", tDisplay - t0, tResync - tDisplay, millis() - tResync, cancelled);
   return cancelled ? GrayPassResult::Cancelled : GrayPassResult::Shown;
 }
+
+#ifdef BOARD_HAS_PSRAM
+bool EpubReaderActivity::ensureGrayPlanes(const size_t planeBytes) {
+  if (!grayPlanes || grayPlaneCapacity < planeBytes) {
+    grayPlanes.reset();
+    grayPlaneCapacity = 0;
+    grayPlanes = HalMemory::allocatePsram(2 * planeBytes);
+    if (grayPlanes) grayPlaneCapacity = planeBytes;
+  }
+  return static_cast<bool>(grayPlanes);
+}
+#endif
 
 bool EpubReaderActivity::imageWantsGrayPass(const std::string& imagePath) {
   return !(FsHelpers::hasBmpExtension(imagePath) && BmpToFramebufferConverter::isMonochromeStatic(imagePath));

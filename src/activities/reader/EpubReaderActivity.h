@@ -36,6 +36,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // Reused for this reader's lifetime; never consumes internal RAM.
   HalMemory::PsramBuffer grayPlanes;
   size_t grayPlaneCapacity = 0;
+  // Two planes of planeBytes each in grayPlanes; false when PSRAM cannot hold them.
+  bool ensureGrayPlanes(size_t planeBytes);
 #endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section = nullptr;

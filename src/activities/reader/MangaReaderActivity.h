@@ -1,6 +1,9 @@
 #pragma once
 
 #include <MangaPanel.h>
+#ifdef BOARD_HAS_PSRAM
+#include <HalMemory.h>
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -49,6 +52,14 @@ class MangaReaderActivity final : public PagedReaderActivity {
 
  private:
   std::unique_ptr<manga::MangaBook> book;
+#ifdef BOARD_HAS_PSRAM
+  // LSB then MSB plane, each grayPlaneBytes; kept between pages.
+  HalMemory::PsramBuffer grayPlanes;
+  size_t grayPlaneBytes = 0;
+  // Builds both gray planes from the pixel cache in one read and shows them. False leaves the
+  // framebuffer and panel untouched, so the caller runs the two-pass path.
+  bool showGrayFromCacheOnePass(PixelCacheIO::Reader& cache, int x, int y, int w, int h);
+#endif
   // A panel chosen in the reader menu (translation, word lookup) opens over the page only once
   // render() has put the page back: the menu handler sets panelAfterRender, render() marks the
   // page drawn, loop() opens the panel.
