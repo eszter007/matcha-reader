@@ -5241,12 +5241,12 @@ void EpubReaderActivity::updateChapterPageSpan(const uint16_t viewportWidth, con
   const int livePages = builtPageCount(0);
   // Model input: the chapter's estimated total, the same number sectionPageSpan() shows. The
   // watermark makes a half-built chapter look only as long as the pages laid out so far, which
-  // shrinks the X/Y span and, through spinePagesReal, the whole-book percentage with it. Vertical
-  // builds in one pass, so its pageCount is already the total.
+  // shrinks the X/Y span and, through spinePagesReal, the whole-book percentage with it.
   const int liveTotalPages = chapterPageTotal(0);
   const bool vertical = useVerticalText();
   const bool wantChars = wantCharCounts();
-  if (chapterSpanSpine == currentSpineIndex && chapterSpanLivePages == livePages && chapterSpanVertical == vertical &&
+  if (chapterSpanSpine == currentSpineIndex && chapterSpanLivePages == livePages &&
+      chapterSpanLiveTotal == liveTotalPages && chapterSpanVertical == vertical &&
       chapterSpanBuildActive == buildActive && chapterSpanChars == wantChars &&
       !storedCharsChanged.exchange(false, std::memory_order_relaxed)) {
     return;
@@ -5256,6 +5256,7 @@ void EpubReaderActivity::updateChapterPageSpan(const uint16_t viewportWidth, con
   const bool spanModeChanged = chapterSpanVertical != vertical;
   chapterSpanSpine = currentSpineIndex;
   chapterSpanLivePages = livePages;
+  chapterSpanLiveTotal = liveTotalPages;
   chapterSpanVertical = vertical;
   chapterSpanBuildActive = buildActive;
   chapterPagesBefore = 0;
