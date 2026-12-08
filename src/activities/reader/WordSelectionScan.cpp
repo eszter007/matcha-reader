@@ -654,8 +654,14 @@ namespace {
 // "!?" run: the word stayed unselectable on that page for good, since nothing re-examined a
 // cache that looked valid. Rebuilding costs one rescan (~300 ms, once per page).
 constexpr uint32_t WLSCAN_MULTI_MAGIC = 0x424D4C57;  // "WLMB": bumped whenever segmentation changes
+#ifdef BOARD_HAS_PSRAM
+// Paging back past a few pages finds them still cached. The carry buffer (over 4 KB) is in PSRAM.
+constexpr uint16_t WLSCAN_MAX_PAGES = 32;
+constexpr size_t WLSCAN_MAX_CARRY_BYTES = 16 * 1024;  // bound on the older entries carried forward
+#else
 constexpr uint16_t WLSCAN_MAX_PAGES = 8;
 constexpr size_t WLSCAN_MAX_CARRY_BYTES = 4096;  // bound on the older entries carried forward
+#endif
 
 struct WlscanFileHeader {
   uint32_t magic;
