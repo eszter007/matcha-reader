@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -211,7 +212,11 @@ void DictionaryDefinitionActivity::measureNextEntry() {
     if (i == currentEntry || (i < entryPages.size() && entryPages[i] != 0)) continue;
     // The layout holds a copy of the text and its pages for a moment: skip it while the heap is
     // short, so it is measured on a later tick rather than starving the panel.
-    if (ESP.getMaxAllocHeap() < entries[i].definition.size() * 3 + MEASURE_HEAP_HEADROOM) return;
+    // The headroom is internal RAM for the panel, whichever pool the measure itself uses.
+    const size_t measureBytes = entries[i].definition.size() * 3;
+    if (HalMemory::largestBlockFor(measureBytes) < measureBytes + MEASURE_HEAP_HEADROOM ||
+        ESP.getMaxAllocHeap() < MEASURE_HEAP_HEADROOM)
+      return;
     RenderLock lock;  // layout measures with the fonts the render task draws with
     notePages(i, measureEntryPages(entries[i]));
     return;

@@ -1,6 +1,7 @@
 #include "BookStatsDownload.h"
 
 #include <Arduino.h>
+#include <HalMemory.h>
 #include <Logging.h>
 #include <SdSystemDir.h>
 
@@ -43,7 +44,7 @@ bool readBook(HalFile& f, Book& book) {
 bool readDays(HalFile& f, const uint16_t count, std::vector<BookDay>& days) {
   days.clear();
   // reserve() aborts on failure under -fno-exceptions.
-  if (ESP.getMaxAllocHeap() < count * sizeof(BookDay) + 4096) {
+  if (HalMemory::largestBlockFor(count * sizeof(BookDay)) < count * sizeof(BookDay) + 4096) {
     LOG_ERR("BKDL", "Not enough heap for %u days", static_cast<unsigned>(count));
     return false;
   }

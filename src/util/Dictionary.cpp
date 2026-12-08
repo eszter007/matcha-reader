@@ -1,6 +1,7 @@
 #include "Dictionary.h"
 
 #include <Arduino.h>
+#include <HalMemory.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <Utf8.h>
@@ -199,7 +200,7 @@ Dictionary::LookupResult decodeInlineFields(std::string& text, size_t start, boo
         text.resize(written);
         return Dictionary::LookupResult::Found;
       }
-      if (ESP.getMaxAllocHeap() < decodedSize + 1 + DEFINITION_HEAP_HEADROOM_BYTES) {
+      if (HalMemory::largestBlockFor(decodedSize + 1) < decodedSize + 1 + DEFINITION_HEAP_HEADROOM_BYTES) {
         LOG_ERR("DICT", "Low heap for %u byte decoded definition", static_cast<unsigned>(decodedSize));
         return Dictionary::LookupResult::LowMemory;
       }
@@ -841,7 +842,7 @@ bool Dictionary::readDefinition(const DictLocation& location, std::string& out, 
   // Refuse before touching the heap or the SD: std::string growth aborts on OOM
   // (-fno-exceptions), and the extraction below transiently holds a chunk buffer
   // plus a 32KB inflate window we'd rather not commit to a doomed lookup.
-  if (ESP.getMaxAllocHeap() < size + DEFINITION_HEAP_HEADROOM_BYTES) {
+  if (HalMemory::largestBlockFor(size) < size + DEFINITION_HEAP_HEADROOM_BYTES) {
     LOG_ERR("DICT", "Low heap for %lu byte definition", static_cast<unsigned long>(size));
     return fail(LookupResult::LowMemory);
   }
@@ -906,7 +907,7 @@ bool Dictionary::readDefinition(const DictLocation& location, std::string& out, 
     }
   }
   // Keep room for the viewer's plain-text fallback while retaining the input.
-  if (htmlDefinitions && ESP.getMaxAllocHeap() < out.size() + DEFINITION_HEAP_HEADROOM_BYTES) {
+  if (htmlDefinitions && HalMemory::largestBlockFor(out.size()) < out.size() + DEFINITION_HEAP_HEADROOM_BYTES) {
     LOG_ERR("DICT", "Low heap for %lu byte definition fallback", static_cast<unsigned long>(out.size()));
     return fail(LookupResult::LowMemory);
   }
@@ -1043,7 +1044,8 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
   std::string more;
   for (uint8_t i = 0; i < sameHeadwordCount; i++) {
     const size_t joined = definitionOut.size() + 5 + sameHeadword[i].size;
-    if (joined > MAX_DEFINITION_BYTES || ESP.getMaxAllocHeap() < joined + DEFINITION_HEAP_HEADROOM_BYTES) break;
+    if (joined > MAX_DEFINITION_BYTES || HalMemory::largestBlockFor(joined) < joined + DEFINITION_HEAP_HEADROOM_BYTES)
+      break;
     if (!readDefinition(sameHeadword[i], more)) break;
     definitionOut += htmlDefinitions ? "<hr/>" : "\n\n";
     definitionOut += more;

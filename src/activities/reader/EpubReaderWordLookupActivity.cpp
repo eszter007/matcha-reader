@@ -8,6 +8,7 @@
 #include <FontDecompressor.h>
 #include <Furigana.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -1095,8 +1096,9 @@ void EpubReaderWordLookupActivity::refreshMarks() {
     const int capacity = static_cast<int>(std::min<size_t>(scan.onPageGlyphCount(), kMaxMarks));
     if (capacity == 0) return;
     const uint32_t bytes = static_cast<uint32_t>(capacity) * sizeof(HighlightBox);
-    if (ESP.getMaxAllocHeap() < bytes + kMarksHeapFloor) {
-      LOG_INF("WLA", "Word marks skipped: maxAlloc=%u", ESP.getMaxAllocHeap());
+    // The floor is internal RAM the scan keeps for itself, whichever pool the marks use.
+    if (HalMemory::largestBlockFor(bytes) < bytes + kMarksHeapFloor || ESP.getMaxAllocHeap() < kMarksHeapFloor) {
+      LOG_INF("WLA", "Word marks skipped: maxAlloc=%u", static_cast<unsigned>(HalMemory::largestBlockFor(bytes)));
       marksUnavailable = true;
       return;
     }
@@ -1823,7 +1825,8 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
       // The dictionary entries follow on pages of their own, under their own headword. Both copies of
       // the definition are live while it is appended, so it is kept only when that fits.
       const bool keepPrefix = hasResult && resultMatchLen >= 2 &&
-                              ESP.getMaxAllocHeap() > definition.size() + resultDefinition.size() + 8 * 1024;
+                              HalMemory::largestBlockFor(definition.size() + resultDefinition.size()) >
+                                  definition.size() + resultDefinition.size() + 8 * 1024;
       if (keepPrefix) {
         static constexpr char kEntrySep[] = "\n\n---\n";
         definition.reserve(definition.size() + sizeof(kEntrySep) - 1 + resultDefinition.size());

@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <DictIndex.h>
+#include <HalMemory.h>
 #include <Logging.h>
 #include <Utf8.h>
 
@@ -43,7 +44,7 @@ inline int collect(const std::string& headword, std::array<Page, kMaxPages>& pag
     if (repeat) continue;
     DictEntry entry;
     if (!DictIndex::lookupKanji(ch, entry) || entry.definition.empty()) continue;
-    if (ESP.getMaxAllocHeap() < kept + entry.definition.size() + kHeapHeadroom) {
+    if (HalMemory::largestBlockFor(kept + entry.definition.size()) < kept + entry.definition.size() + kHeapHeadroom) {
       LOG_ERR("KANJI", "Skipping kanji page, heap too low (maxAlloc=%u)", ESP.getMaxAllocHeap());
       break;
     }
@@ -66,7 +67,7 @@ inline void appendTo(const std::string& headword, std::string& definition) {
     added += 2 + sizeof(kMarker) + sizeof(kMarkerEnd) + 5 + pages[i].definition.size();
   }
   // One reserve for every page: appending page by page would copy the whole definition each time.
-  if (ESP.getMaxAllocHeap() < definition.size() + added + kHeapHeadroom) {
+  if (HalMemory::largestBlockFor(definition.size() + added) < definition.size() + added + kHeapHeadroom) {
     LOG_ERR("KANJI", "Skipping kanji pages, heap too low (maxAlloc=%u)", ESP.getMaxAllocHeap());
     return;
   }

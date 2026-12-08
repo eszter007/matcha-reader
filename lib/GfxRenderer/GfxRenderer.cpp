@@ -6,6 +6,7 @@
 #include <ComplexShaper.h>
 #include <FontDecompressor.h>
 #include <HalGPIO.h>
+#include <HalMemory.h>
 #include <IndicReorder.h>
 #include <IndicScripts.h>
 #include <Logging.h>
@@ -3933,8 +3934,11 @@ bool GfxRenderer::storeBwBuffer(const size_t headroom) {
   freeBwBufferChunks();
   // Refuse up front when the copy cannot fit: every caller has a fallback (re-render, skip the
   // grays), while an attempt that fails at chunk N leaves N freed 8 KB holes behind.
-  if (ESP.getFreeHeap() < frameBufferSize + headroom || ESP.getMaxAllocHeap() < BW_BUFFER_CHUNK_SIZE) {
-    LOG_DBG("GFX", "Not storing BW buffer: free=%u maxAlloc=%u", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  if (HalMemory::freeBytesFor(BW_BUFFER_CHUNK_SIZE) < frameBufferSize + headroom ||
+      HalMemory::largestBlockFor(BW_BUFFER_CHUNK_SIZE) < BW_BUFFER_CHUNK_SIZE) {
+    LOG_DBG("GFX", "Not storing BW buffer: free=%u maxAlloc=%u",
+            static_cast<unsigned>(HalMemory::freeBytesFor(BW_BUFFER_CHUNK_SIZE)),
+            static_cast<unsigned>(HalMemory::largestBlockFor(BW_BUFFER_CHUNK_SIZE)));
     return false;
   }
   // Allocate and copy each chunk

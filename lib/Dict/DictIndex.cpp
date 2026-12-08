@@ -1,5 +1,6 @@
 #include "DictIndex.h"
 
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -25,7 +26,7 @@ namespace {
 constexpr uint32_t DICT_ALLOC_RESERVE = 8 * 1024;
 bool dictFitsWithReserve(const size_t bytes) {
   const size_t reserve = bytes < DICT_ALLOC_RESERVE ? bytes : DICT_ALLOC_RESERVE;
-  return ESP.getMaxAllocHeap() >= bytes + reserve;
+  return HalMemory::largestBlockFor(bytes) >= bytes + reserve;
 }
 
 // Re-opening the idx/dat files on every lookup was the dominant cost of building the Word Lookup
