@@ -3401,7 +3401,8 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     if (!verticalSection || (finishedBetweenFrames && !verticalSection->isBuilding())) {
       if (!finishedBetweenFrames) {
         LOG_DBG("ERS", "Loading vertical section, index: %d", currentSpineIndex);
-        prewarmedVPage_ = -1;  // fresh section: whatever sits in the mini-font cache is stale
+        prewarmedVPage_ = -1;     // fresh section: whatever sits in the mini-font cache is stale
+        lastRenderedVPage_ = -1;  // its first page is a new page for the post-render warm
         // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
         // instead of returning null, and this allocation can land on a badly fragmented heap.
         verticalSection = makeUniqueNoThrow<VerticalSection>(epub, currentSpineIndex, renderer);
@@ -3732,6 +3733,8 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         ImagePageSpec spec;
         spec.page = verticalSection->currentPage;
         spec.refineOnly = takeRequestedImageRefine(spec.page);
+        // An image page also starts the warm of the page after it (post-render tail).
+        if (!spec.refineOnly) renderedVPage_ = verticalSection->currentPage;
         spec.asyncBw = canShowImagePageAsync();
         imagePageRefreshAsync = spec.asyncBw && !spec.refineOnly;
         spec.gray.strips = renderer.supportsStripGrayscale();
@@ -4479,7 +4482,13 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
   // block is STILL small the build runs degraded -- observed at maxAlloc=63476: styled blocks
   // skipped, glyphs dropped, the section stamped stale the moment it was written. Leave it unbuilt:
   // a roomier tick retries, and the foreground open (which frees more first) builds it properly.
+#ifdef BOARD_HAS_PSRAM
+  // The build's large buffers go to PSRAM here (builds measured clean at 81-90 KB). Above the
+  // build's own 64 KB font-release point, so a background build keeps the warmed glyphs.
+  constexpr uint32_t SILENT_VBUILD_MIN_ALLOC = 72 * 1024;
+#else
   constexpr uint32_t SILENT_VBUILD_MIN_ALLOC = 96 * 1024;
+#endif
   constexpr uint32_t SILENT_INDEX_BACKOFF_MS = 1500;  // well under WINDOW * a turn (~600 ms)
   // Horizontal: below this the build would inflate in the lent framebuffer, leaving it white under
   // the page this tail has just drawn. The foreground build on arrival lends safely instead.
@@ -4582,6 +4591,17 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
         if (prewarmVerticalPageGlyphs(*np)) prewarmedVPage_ = warmTarget;
       }
     }
+#ifdef BOARD_HAS_PSRAM
+    // On a chapter's last page, warm the next chapter's first page: its glyphs stay in the PSRAM
+    // TTF cache, so the chapter change does not load them at button time.
+    else if (!skipPrewarm && pageChanged && forward && warmTarget == verticalSection->pageCount &&
+             currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+      auto next = makeUniqueNoThrow<VerticalSection>(epub, currentSpineIndex + 1, renderer);
+      if (next && next->loadSectionFile(readerSpec(viewportWidth, viewportHeight))) {
+        if (const VerticalPage* p = next->getPage(0); p && !p->isImagePage()) prewarmVerticalPageGlyphs(*p);
+      }
+    }
+#endif
   } else {
     prewarmedHPage_ = -1;
     // Warming loads an extra page transiently, so take the classic cold turn when the largest
