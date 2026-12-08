@@ -1,5 +1,6 @@
 #include "DictIndex.h"
 
+#include <BlockCache.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -102,6 +103,8 @@ struct DictFileHandles {
   static constexpr size_t BLOCK_RECORDS = 64;
   std::unique_ptr<DictIndexRecord[]> blockCache;
   bool blockCacheTried = false;
+  // Key of this .idx in BlockCache (PSRAM boards; 0 = not set).
+  uint32_t blockKey = 0;
   size_t blockStart = SIZE_MAX;  // record index blockCache[0] corresponds to; SIZE_MAX = empty
   size_t blockCount = 0;         // valid records currently in blockCache
 
@@ -143,6 +146,7 @@ struct DictFileHandles {
     triedOpen = false;
     blockCache.reset();
     blockCacheTried = false;
+    blockKey = 0;
     blockStart = SIZE_MAX;
     blockCount = 0;
     spxTried = false;
@@ -525,6 +529,12 @@ bool readIndexRecord(DictFileHandles& h, size_t idx, size_t recordCount, DictInd
     g_recordCacheHits++;
     return true;
   }
+  if (h.blockKey != 0) {
+    // PSRAM boards: blocks shared across lookups and pages.
+    const bool ok = BlockCache::read(h.blockKey, h.idxFile, recordCount * sizeof(DictIndexRecord),
+                                     idx * sizeof(DictIndexRecord), &out, sizeof(DictIndexRecord));
+    return ok;
+  }
   g_recordCacheMisses++;
 
   if (!h.blockCache && !h.blockCacheTried) {
@@ -686,6 +696,7 @@ bool DictIndex::lookupInFile(const char* headword, const char* idxPath, const ch
   }
 
   const size_t recordCount = fileSize / sizeof(DictIndexRecord);
+  if (h.blockKey == 0 && BlockCache::ready()) h.blockKey = BlockCache::keyFor(idxPath, fileSize);
 
   // Build the RAM coarse tier from the .spx sidecar on first use for this dict.
   if (!h.spxTried) {

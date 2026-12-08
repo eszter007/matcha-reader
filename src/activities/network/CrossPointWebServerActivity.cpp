@@ -1,5 +1,6 @@
 #include "CrossPointWebServerActivity.h"
 
+#include <BlockCache.h>
 #include <DNSServer.h>
 #include <DictIndex.h>
 #include <ESPmDNS.h>
@@ -355,6 +356,7 @@ void CrossPointWebServerActivity::startWebServer() {
   // replaces a dictionary through this very server would otherwise keep the old paths and open
   // handles for the rest of the session.
   DictIndex::releaseCaches();
+  BlockCache::clear();  // dictionary files may be replaced while this screen is open
   LOG_DBG("WEBACT", "Free heap before server alloc: %d bytes", ESP.getFreeHeap());
 
   // Create the web server instance

@@ -94,7 +94,7 @@ ResidentFiles::Ref ResidentFiles::acquire(const char* key, const uint32_t versio
       return Ref{static_cast<int8_t>(i), s.generation};
     }
   }
-  if (!loadsAllowed_) return ref;
+  if (loadsLeft_ == 0) return ref;
   // Not even a full eviction would give one block this large: keep the entries.
   if (HalMemory::getPsramHeap().largestBlockBytes + residentBytes() < bytes) return ref;
   const int i = makeRoom(bytes);
@@ -110,6 +110,7 @@ ResidentFiles::Ref ResidentFiles::acquire(const char* key, const uint32_t versio
     }
     done += n;
   }
+  if (loadsLeft_ > 0) loadsLeft_--;
   Slot& s = g_slots[i];
   s.key = key;
   s.version = version;

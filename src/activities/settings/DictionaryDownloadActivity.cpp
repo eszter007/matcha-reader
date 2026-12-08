@@ -1,6 +1,7 @@
 #include "DictionaryDownloadActivity.h"
 
 #include <Arduino.h>
+#include <BlockCache.h>
 #include <DictIndex.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -323,6 +324,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
   radioOff_ = true;
   // Lookups keep the dictionary files open between sessions; close them before replacing them.
   DictIndex::releaseCaches();
+  BlockCache::clear();  // dictionary files may be replaced while this screen is open
   if (ESP.getFreeHeap() < UNPACK_MIN_FREE_HEAP || ESP.getMaxAllocHeap() < UNPACK_MIN_MAX_ALLOC) {
     LOG_ERR("DICTDL", "Low heap for unpacking (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
     Storage.remove(packTmp_.c_str());

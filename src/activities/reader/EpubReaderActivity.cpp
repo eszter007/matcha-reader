@@ -6719,7 +6719,7 @@ void EpubReaderActivity::stepSpxBuild() {
 }
 
 void EpubReaderActivity::stepLookupPrescan() {
-  const ResidentFiles::NoLoads noLoads;            // a slice must not stall on a whole-file read
+  const ResidentFiles::LoadLimit oneLoad(1);       // one index load per slice, not a long stall
   constexpr unsigned long PRESCAN_REST_MS = 1500;  // after the page is up: past a run of turns
   constexpr uint32_t PRESCAN_SLICE_MS = 25;
   constexpr uint32_t PRESCAN_MIN_ALLOC = 40 * 1024;
