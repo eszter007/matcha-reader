@@ -270,6 +270,8 @@ struct TextExtractor {
   uint32_t visibleTextOffset = 0;
   // The same without <rt> text and whitespace, for the reader's character count.
   uint32_t readableTextChars = 0;
+  // Parser byte position of <body>, so the page estimate leaves the head out.
+  uint32_t bodyStartByte = 0;
   // Element ids met in the chapter, with the visible text offset where each element starts.
   std::vector<std::pair<std::string, uint32_t>>* anchors = nullptr;
   // The chapter's TOC targets: recorded whatever their tag and past the cap, as the horizontal
@@ -759,7 +761,11 @@ struct TextExtractor {
       self->skipDepth = 1;
       return;
     }
-    if (strcasecmp(name, "body") == 0) self->insideBody = true;
+    if (strcasecmp(name, "body") == 0) {
+      self->insideBody = true;
+      const XML_Index at = XML_GetCurrentByteIndex(self->parser);
+      if (at > 0) self->bodyStartByte = static_cast<uint32_t>(at);
+    }
     if (self->anchors) {
       const bool general = strcasecmp(name, "span") != 0 && self->anchors->size() < MAX_ANCHORS_PER_CHAPTER;
       const bool hasToc = self->tocAnchors && !self->tocAnchors->empty();
@@ -1455,6 +1461,9 @@ struct LayoutPageSink final : ParagraphSink {
   const uint16_t viewportHeight;
   size_t imgIdx = 0;
   bool failed = false;
+  // Visible text offset at the end of the last page written. Text parsed past it still waits for
+  // layout, so the page estimate must not count it as laid out.
+  uint32_t laidOutChars = 0;
   // Per-book furigana glossary harvest: unique (base, ruby) pairs seen during this build,
   // merged into <cache>/ruby.bin after a successful parse (see RubyGlossary). Bounded by
   // RubyGlossary's per-section cap, so worst case is a few KB of short strings.
@@ -1857,6 +1866,16 @@ struct LayoutPageSink final : ParagraphSink {
       failed = true;
       return;
     }
+    // Approximates TextExtractor's visibleTextOffset (see characterData): each glyph, its ruby text,
+    // a run's whole string. Whitespace is not on the page, so this may run slightly behind.
+    uint32_t pageChars = 0;
+    for (const auto& g : p.glyphs) {
+      if (VerticalParsedText::isImageMarker(g.codepoint)) continue;
+      const auto text = static_cast<uint32_t>(utf8Count(p.glyphTextStr(g)));
+      const bool run = g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun;
+      pageChars += run ? std::max<uint32_t>(text, 1) : 1 + text;
+    }
+    laidOutChars = std::max(laidOutChars, p.visibleTextOffset + pageChars);
     if (pageOffsets.size() == pageOffsets.capacity()) {
       // std::vector's automatic doubling throws/aborts when the heap is fragmented, so grow by a
       // bounded step that still leaves working headroom. Step down through smaller ones rather
@@ -2256,8 +2275,7 @@ struct VerticalSection::BuildContext {
   // A slice deadline suspended the parser mid-buffer; it is resumed before more is read.
   bool suspended = false;
   bool suspendedOnFinalBuffer = false;
-  // HTML byte progress, recorded after each slice for estimatedTotalPages().
-  uint32_t bytesConsumed = 0;
+  // Chapter HTML size, for estimatedTotalPages().
   uint32_t totalBytes = 0;
   PageCountEstimate estimate;
 };
@@ -2283,7 +2301,25 @@ void VerticalSection::abandonBuild() {
 
 uint16_t VerticalSection::estimatedTotalPages() const {
   if (!build_) return pageCount;
-  return build_->estimate.update(pageCount, build_->bytesConsumed, build_->totalBytes, pageCount);
+  BuildContext& b = *build_;
+  // pageOffsets_, not pageCount: the early render runs inside a slice, where pageCount still holds
+  // the previous slice's count (0 on the first page).
+  const auto built = static_cast<uint32_t>(pageOffsets_.size());
+  const auto floor = static_cast<uint16_t>(std::min<uint32_t>(built, 60000));
+  // The parser's position, not the file's: the file runs a whole parse buffer ahead. Without a
+  // parser the parse is complete and finishBuild() is flushing the last pages.
+  const XML_Index parsed = b.parser ? XML_GetCurrentByteIndex(b.parser) : static_cast<XML_Index>(b.totalBytes);
+  if (parsed <= 0) return floor;  // parsing has not started
+  const auto read = std::min(static_cast<uint32_t>(parsed), b.totalBytes);
+  // Body bytes behind the pages laid out: the head makes no pages, and the parser runs up to a
+  // layout batch (a few pages of large type) ahead of the layout.
+  const uint32_t head = std::min(b.extractor.bodyStartByte, read);
+  uint64_t laidBytes = read - head;
+  const uint32_t parsedChars = b.extractor.visibleTextOffset;
+  const uint32_t laidChars = b.sink.laidOutChars;
+  if (laidChars > 0 && parsedChars > laidChars) laidBytes = laidBytes * laidChars / parsedChars;
+  if (b.totalBytes <= head) return floor;
+  return b.estimate.update(built, static_cast<uint32_t>(laidBytes), b.totalBytes - head, floor);
 }
 
 bool VerticalSection::createSectionFile(const ReaderRenderSpec& spec) {
@@ -2607,7 +2643,6 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
   const auto inProgress = [&] {
     accountStarved();
     pageCount = static_cast<uint16_t>(pageOffsets_.size());
-    b.bytesConsumed = static_cast<uint32_t>(b.htmlFile.position());
     return BuildStep::InProgress;
   };
 

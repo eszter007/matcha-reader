@@ -455,8 +455,10 @@ class GfxRenderer {
   // grayscale planes band-by-band without a full second buffer.
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
 #ifdef BOARD_HAS_PSRAM
-  // Caller owns both equally sized targets until endStripTarget(). Text-only passes.
+  // Caller owns both equally sized targets until endStripTarget(). Supports text and
+  // DirectPixelWriter images; drawBitmap and other image paths write the LSB plane only.
   void beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, int rows) const;
+  uint8_t* getGrayPairMsb() const { return _grayPairMsb; }
 #endif
   void endStripTarget() const;
 

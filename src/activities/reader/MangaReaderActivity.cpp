@@ -938,8 +938,17 @@ void MangaReaderActivity::renderFullPage() {
   renderer.drawText(SMALL_FONT_ID, statusX, statusY, statusBuf, true);
 
   // Display with grayscale: BW first, then LSB/MSB planes for 4-level gray.
+#ifdef BOARD_HAS_PSRAM
+  // The BW refresh leaves the framebuffer intact (the one-pass path relies on it too), so the
+  // fallback may store it afterwards.
+  ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
+  const bool grayDone = showGrayFromCacheOnePass(cache, x, y, destWidth, destHeight);
+  if (!grayDone) renderer.storeBwBuffer();
+#else
   renderer.storeBwBuffer();
   ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
+  constexpr bool grayDone = false;
+#endif
 
   // Read the pixels the BW pass just cached instead of re-decoding the JPEG. Falls back to a
   // real decode if the cache write failed (e.g. under memory pressure) or wasn't enabled.
@@ -947,8 +956,10 @@ void MangaReaderActivity::renderFullPage() {
     if (!cache.render(renderer, x, y, destWidth, destHeight)) decoder->decodeToFramebuffer(imgPath, renderer, config);
     return true;
   };
-  renderer.drawGrayPlanes(drawPlane, 0x00);
-  renderer.restoreBwBuffer();
+  if (!grayDone) {
+    renderer.drawGrayPlanes(drawPlane, 0x00);
+    renderer.restoreBwBuffer();
+  }
 
   if (rotatePage) {
     renderer.setOrientation(savedOrientation);
@@ -1145,7 +1156,14 @@ void MangaReaderActivity::renderPanelZoom() {
     // wave entirely. Store the BW framebuffer, rebuild the LSB/MSB planes from the now-warm pixel
     // cache, and show the combined 4-level gray in one wave. Identical plane-build to the old
     // non-deferred path, minus that first BW wave.
-    if (!renderer.storeBwBuffer()) {
+#ifdef BOARD_HAS_PSRAM
+    const bool grayDone = showGrayFromCacheOnePass(cache, x, y, fitW, fitH);
+#else
+    constexpr bool grayDone = false;
+#endif
+    if (grayDone) {
+      // Planes were built from the pixel cache in one read.
+    } else if (!renderer.storeBwBuffer()) {
       // OOM saving the BW framebuffer. Unlike the non-deferred path we can degrade cleanly here: the
       // fast BW panel is already on screen, so just skip the gray upgrade (no clearScreen, no plane
       // build, no restoreBwBuffer of chunks that were never stored) and leave the BW image up.
@@ -2194,3 +2212,43 @@ void MangaReaderActivity::fillSyncBook(PagedSyncBook& paged) const {
   paged.series = book->getSeries();
   paged.seriesIndex = book->getSeriesIndex();
 }
+
+#ifdef BOARD_HAS_PSRAM
+bool MangaReaderActivity::showGrayFromCacheOnePass(PixelCacheIO::Reader& cache, const int x, const int y, const int w,
+                                                   const int h) {
+  if (!cache.isOpen() || !renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Overlay).stripUploads) {
+    return false;
+  }
+  const int gh = renderer.getDisplayHeight();
+  const size_t planeBytes = static_cast<size_t>(renderer.getDisplayWidthBytes()) * gh;
+  if (!grayPlanes || grayPlaneBytes < planeBytes) {
+    grayPlanes.reset();
+    grayPlaneBytes = 0;
+    grayPlanes = HalMemory::allocatePsram(2 * planeBytes);
+    if (!grayPlanes) return false;
+    grayPlaneBytes = planeBytes;
+  }
+  uint8_t* lsb = grayPlanes.get();
+  uint8_t* msb = lsb + grayPlaneBytes;
+
+  const auto t0 = millis();
+  renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+  renderer.beginGrayPairTarget(lsb, msb, gh);
+  renderer.clearScreen(0x00);
+  const bool drawn = cache.render(renderer, x, y, w, h);
+  renderer.endStripTarget();
+  if (!drawn) {
+    renderer.setRenderMode(GfxRenderer::BW);
+    return false;
+  }
+  const auto tDraw = millis();
+  renderer.waitRefreshComplete();
+  renderer.writeGrayscalePlaneStrip(true, lsb, 0, gh);
+  renderer.writeGrayscalePlaneStrip(false, msb, 0, gh);
+  renderer.displayGrayBuffer();
+  renderer.setRenderMode(GfxRenderer::BW);
+  renderer.cleanupGrayscaleWithFrameBuffer();
+  LOG_DBG("MRA", "Gray one pass: draw=%lums total=%lums", tDraw - t0, millis() - t0);
+  return true;
+}
+#endif

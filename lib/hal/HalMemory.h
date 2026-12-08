@@ -24,6 +24,12 @@ class HalMemory {
   static HeapStats getDefaultHeap();
   static HeapStats getInternalHeap();
   static HeapStats getPsramHeap();
+  // Largest block / free bytes that a plain malloc or new of `bytes` can use. With PSRAM in the
+  // malloc pool, requests at or above CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL go to PSRAM first, so the
+  // internal-only ESP.getMaxAllocHeap() undercounts them. Internal RAM otherwise, which equals
+  // ESP.getMaxAllocHeap() / ESP.getFreeHeap(). Keep internal checks for Wi-Fi, TLS and DMA memory.
+  static size_t largestBlockFor(size_t bytes);
+  static size_t freeBytesFor(size_t bytes);
   // Whether this board has PSRAM to use. Constant false on builds without it, so the code it guards
   // compiles out there.
 #ifdef BOARD_HAS_PSRAM

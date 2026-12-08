@@ -1,6 +1,7 @@
 #include "BookActivity.h"
 
 #include <Arduino.h>
+#include <HalMemory.h>
 #include <Logging.h>
 #include <SdSystemDir.h>
 
@@ -93,7 +94,7 @@ bool find(const std::string& bookPath, Book& book, std::vector<BookDay>& days) {
     book.started = getDate(rec + 4);
     book.finished = getDate(rec + 8);
     // reserve() aborts on failure under -fno-exceptions.
-    if (ESP.getMaxAllocHeap() < count * sizeof(BookDay) + 4096) {
+    if (HalMemory::largestBlockFor(count * sizeof(BookDay)) < count * sizeof(BookDay) + 4096) {
       LOG_ERR("BKAC", "Not enough heap for %u days", static_cast<unsigned>(count));
       return false;
     }

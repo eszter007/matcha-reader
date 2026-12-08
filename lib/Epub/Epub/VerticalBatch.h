@@ -1,9 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
-#ifdef BOARD_HAS_PSRAM
 #include <HalMemory.h>
-#endif
 
 #include <algorithm>
 #include <cstddef>
@@ -23,21 +21,6 @@ inline constexpr size_t kScale = 4;
 inline constexpr size_t kScale = 1;
 #endif
 
-// Allocations from this size up go to PSRAM on PSRAM boards (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL).
-inline constexpr size_t kPsramThreshold = 4096;
-
-// The largest block an allocation of `bytes` can get: internal heap, or PSRAM for one large
-// enough to be placed there. ESP.getMaxAllocHeap() alone counts internal heap only.
-inline uint32_t largestBlockFor(const size_t bytes) {
-#ifdef BOARD_HAS_PSRAM
-  if (bytes >= kPsramThreshold) {
-    return std::max<uint32_t>(ESP.getMaxAllocHeap(),
-                              static_cast<uint32_t>(HalMemory::getPsramHeap().largestBlockBytes));
-  }
-#else
-  (void)bytes;
-#endif
-  return ESP.getMaxAllocHeap();
-}
+inline uint32_t largestBlockFor(const size_t bytes) { return static_cast<uint32_t>(HalMemory::largestBlockFor(bytes)); }
 
 }  // namespace vertical_batch

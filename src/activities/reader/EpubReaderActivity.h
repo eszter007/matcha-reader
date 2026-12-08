@@ -36,6 +36,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // Reused for this reader's lifetime; never consumes internal RAM.
   HalMemory::PsramBuffer grayPlanes;
   size_t grayPlaneCapacity = 0;
+  // Two planes of planeBytes each in grayPlanes; false when PSRAM cannot hold them.
+  bool ensureGrayPlanes(size_t planeBytes);
 #endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section = nullptr;
@@ -985,6 +987,8 @@ class EpubReaderActivity final : public ReaderActivity {
   int bookPageFor(int spineIndex, int sectionPage) const;
   mutable int chapterSpanSpine = -1;
   mutable int chapterSpanLivePages = -1;
+  // Also keyed on the estimate: inside a build slice the watermark stays put while pages are laid out.
+  mutable int chapterSpanLiveTotal = -1;
   mutable bool chapterSpanVertical = false;
   // Part of the memo key: a span computed while a build held the card skipped the per-spine
   // probes, so it must be recomputed once the build releases it, even if nothing else changed.

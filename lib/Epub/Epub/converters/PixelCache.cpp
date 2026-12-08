@@ -132,6 +132,10 @@ bool PixelCacheIO::Reader::render(GfxRenderer& renderer, int x, int y, int expec
   } else if (pw.mode == GfxRenderer::GRAYSCALE_MSB) {
     byteHasDraw = DRAW_BYTE_TABLES.msb;
   }
+  // A gray-pair pass draws what either plane draws; the MSB levels include the LSB one.
+#ifdef BOARD_HAS_PSRAM
+  if (pw.msbFb) byteHasDraw = DRAW_BYTE_TABLES.msb;
+#endif
 
   const unsigned long startMs = millis();
   unsigned long readMs = 0;

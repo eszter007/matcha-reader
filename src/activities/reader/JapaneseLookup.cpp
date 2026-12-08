@@ -5,6 +5,7 @@
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Utf8.h>
@@ -178,7 +179,7 @@ void appendGrammar(std::string& definition, const std::string& grammarHeadword, 
   // One guarded reserve and appends: a temporary `a + b + c` chain needs about twice the merged size
   // in contiguous heap, an abort() risk exactly when definitions are long.
   const size_t mergedLen = definition.size() + grammarHeadword.size() + grammarDefinition.size() + 32;
-  if (ESP.getMaxAllocHeap() <= mergedLen + 8 * 1024) {
+  if (HalMemory::largestBlockFor(mergedLen) <= mergedLen + 8 * 1024) {
     LOG_ERR(tag, "Skipping grammar merge, heap too low (maxAlloc=%u)", ESP.getMaxAllocHeap());
     return;
   }
