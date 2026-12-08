@@ -1527,7 +1527,7 @@ void MangaReaderActivity::dropLookupPrescan() {
 }
 
 void MangaReaderActivity::stepLookupPrescan() {
-  const ResidentFiles::NoLoads noLoads;  // a slice must not stall on a whole-file read
+  const ResidentFiles::LoadLimit oneLoad(1);  // one index load per slice, not a long stall
   // Same pacing as EpubReaderActivity::stepLookupPrescan().
   constexpr unsigned long PRESCAN_REST_MS = 1500;
   constexpr uint32_t PRESCAN_SLICE_MS = 25;

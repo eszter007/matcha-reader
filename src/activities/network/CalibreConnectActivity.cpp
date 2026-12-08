@@ -1,5 +1,6 @@
 #include "CalibreConnectActivity.h"
 
+#include <BlockCache.h>
 #include <DictIndex.h>
 #include <ESPmDNS.h>
 #include <GfxRenderer.h>
@@ -105,6 +106,7 @@ void CalibreConnectActivity::startWebServer() {
   // dictionary, and its resident caches are several KB on a heap that is about to hand lwIP its
   // send buffers. Outside the render lock -- it touches no pixels.
   DictIndex::releaseCaches();
+  BlockCache::clear();  // dictionary files may be replaced while this screen is open
   LOG_DBG("CAL", "Free heap before server alloc: %d bytes", ESP.getFreeHeap());
 
   webServer = makeUniqueNoThrow<CrossPointWebServer>();

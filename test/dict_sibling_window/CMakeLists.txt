@@ -2,6 +2,7 @@ add_executable(DictSiblingWindowTest
   DictSiblingWindowTest.cpp
   ${REPO_ROOT}/lib/Dict/DictIndex.cpp
   ${REPO_ROOT}/lib/Memory/ResidentFiles.cpp
+  ${REPO_ROOT}/lib/Memory/BlockCache.cpp
 )
 
 # The stubs directory comes first so <HalStorage.h> and <Logging.h> resolve to the host

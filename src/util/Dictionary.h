@@ -169,6 +169,13 @@ class Dictionary {
     // locate() then searches memory instead of the SD card. Invalid otherwise.
     ResidentFiles::Ref residentIdx;
     ResidentFiles::Ref residentSamples;
+    // BlockCache keys (PSRAM boards; 0 = read the files directly) and the sidecar sizes they need.
+    uint32_t idxKey = 0;
+    uint32_t qidxKey = 0;
+    uint32_t qidxSize = 0;
+    uint32_t synKey = 0;
+    uint32_t sidxKey = 0;
+    uint32_t sidxSize = 0;
   };
 
   // Open .idx (required) and .qidx (optional — locate() falls back to a full
@@ -187,7 +194,16 @@ class Dictionary {
   // only has to linear-scan at most SAMPLE_INTERVAL entries from there. Returns
   // 0 — scan source from the start — when sampleCount is 0 or a sample is
   // unreadable. Clobbers wordBuf.
-  uint32_t bisectSamples(HalFile& sidecar, HalFile& source, uint32_t sampleCount, const char* target);
+  // One sorted word file and its sample sidecar; keys are 0 where BlockCache is not used.
+  struct SampledFile {
+    HalFile& sidecar;
+    HalFile& source;
+    uint32_t sidecarKey;
+    uint32_t sidecarSize;
+    uint32_t sourceKey;
+    uint32_t sourceSize;
+  };
+  uint32_t bisectSamples(const SampledFile& files, uint32_t sampleCount, const char* target);
 
   DictLocation locate(LookupSession& session, const char* target, std::string* matchedHeadwordOut);
 

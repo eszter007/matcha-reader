@@ -1,6 +1,7 @@
 #include "Dictionary.h"
 
 #include <Arduino.h>
+#include <BlockCache.h>
 #include <HalMemory.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -59,6 +60,30 @@ bool readSampleOffset(HalFile& file, uint32_t sampleIndex, uint32_t* out) {
   if (!file.seekSet(SIDECAR_HEADER_BYTES + static_cast<size_t>(sampleIndex) * sizeof(uint32_t))) return false;
   return file.read(out, sizeof(*out)) == static_cast<int>(sizeof(*out));
 }
+
+#ifdef BOARD_HAS_PSRAM
+// readWordInto() through BlockCache: copies the NUL-terminated word at `at` into buf (truncated
+// to fit) and returns the offset just past its NUL, or 0 at the end or on a read error.
+size_t cachedWordInto(const uint32_t key, HalFile& file, const size_t size, size_t at, char* buf,
+                      const size_t bufSize) {
+  size_t i = 0;
+  while (true) {
+    size_t avail = 0;
+    const uint8_t* p = BlockCache::view(key, file, size, at, avail);
+    if (!p) return 0;
+    const auto* nul = static_cast<const uint8_t*>(std::memchr(p, 0, avail));
+    const size_t len = nul ? static_cast<size_t>(nul - p) : avail;
+    const size_t copy = std::min(len, bufSize - 1 - i);
+    std::memcpy(buf + i, p, copy);
+    i += copy;
+    at += len;
+    if (nul) {
+      buf[i] = '\0';
+      return at + 1;
+    }
+  }
+}
+#endif
 
 // A dictionary's .idx is kept in PSRAM up to this size; larger ones are searched on the card.
 constexpr uint32_t MAX_RESIDENT_IDX_BYTES = 2 * 1024 * 1024;
@@ -566,6 +591,11 @@ bool Dictionary::openSession(LookupSession& session) {
         header.sampleCount <= (qidxSize - SIDECAR_HEADER_BYTES) / sizeof(uint32_t)) {
       session.sampleCount = header.sampleCount;
       session.entryCount = header.entryCount;
+      if (BlockCache::ready()) {
+        session.qidxKey = BlockCache::keyFor((basePath + ".qidx").c_str(), header.sampleCount);
+        session.qidxSize = static_cast<uint32_t>(qidxSize);
+        session.idxKey = BlockCache::keyFor((basePath + ".idx").c_str(), session.idxSize);
+      }
       if (ResidentFiles::kAvailable && session.idxSize <= MAX_RESIDENT_IDX_BYTES) {
         // Samples first: they are small, and loading them second could evict the index just loaded.
         const std::string samplesKey = basePath + ".qidx";
@@ -601,6 +631,11 @@ bool Dictionary::openSynonyms(LookupSession& session) {
   if (buildPath(path, sizeof(path), ".sidx") && Storage.openFileForRead("DICT", path, session.sidx)) {
     const SidecarHeader header = readSidecarHeader(session.sidx, SIDX_MAGIC, SAMPLE_INTERVAL);
     if (header.valid && header.sourceFileSize == session.synSize) session.synSampleCount = header.sampleCount;
+    if (session.synSampleCount > 0 && BlockCache::ready()) {
+      session.sidxKey = BlockCache::keyFor((basePath + ".sidx").c_str(), session.synSampleCount);
+      session.sidxSize = static_cast<uint32_t>(session.sidx.fileSize());
+      session.synKey = BlockCache::keyFor((basePath + ".syn").c_str(), session.synSize);
+    }
   }
 
   // Unlike .qidx, whose absence only costs locate() a bounded-cost scan of an
@@ -622,7 +657,26 @@ bool Dictionary::openSynonyms(LookupSession& session) {
 // Shared by locate() (.qidx over .idx) and locateSynonym() (.sidx over .syn):
 // both sidecars have the same layout and both sources are sorted word-first, so
 // the descent is identical and only the file pair differs.
-uint32_t Dictionary::bisectSamples(HalFile& sidecar, HalFile& source, uint32_t sampleCount, const char* target) {
+uint32_t Dictionary::bisectSamples(const SampledFile& files, uint32_t sampleCount, const char* target) {
+  HalFile& sidecar = files.sidecar;
+  HalFile& source = files.source;
+  const auto sampleAt = [&](const uint32_t i, uint32_t* out) {
+#ifdef BOARD_HAS_PSRAM
+    if (files.sidecarKey != 0) {
+      return BlockCache::read(files.sidecarKey, sidecar, files.sidecarSize,
+                              SIDECAR_HEADER_BYTES + static_cast<size_t>(i) * sizeof(uint32_t), out, sizeof(*out));
+    }
+#endif
+    return readSampleOffset(sidecar, i, out);
+  };
+  const auto wordAt = [&](const uint32_t offset) {
+#ifdef BOARD_HAS_PSRAM
+    if (files.sourceKey != 0) {
+      return cachedWordInto(files.sourceKey, source, files.sourceSize, offset, wordBuf, sizeof(wordBuf)) != 0;
+    }
+#endif
+    return source.seekSet(offset) && readWordInto(source, wordBuf, sizeof(wordBuf)) >= 0;
+  };
   uint32_t startByte = 0;
   if (sampleCount == 0) return startByte;  // no usable sidecar: scan from the start
 
@@ -631,8 +685,7 @@ uint32_t Dictionary::bisectSamples(HalFile& sidecar, HalFile& source, uint32_t s
   while (lo < hi) {
     const uint32_t mid = (lo + hi + 1) / 2;
     uint32_t offset = 0;
-    if (!readSampleOffset(sidecar, mid, &offset) || !source.seekSet(offset) ||
-        readWordInto(source, wordBuf, sizeof(wordBuf)) < 0) {
+    if (!sampleAt(mid, &offset) || !wordAt(offset)) {
       lo = 0;  // unreadable sample: abandon the descent and scan from the start
       break;
     }
@@ -648,7 +701,7 @@ uint32_t Dictionary::bisectSamples(HalFile& sidecar, HalFile& source, uint32_t s
       hi = mid - 1;
     }
   }
-  readSampleOffset(sidecar, lo, &startByte);
+  sampleAt(lo, &startByte);
   return startByte;
 }
 
@@ -711,7 +764,28 @@ DictLocation Dictionary::locate(LookupSession& session, const char* target, std:
   }
 
   // Bisect the sampled offsets to the last sample whose headword < target.
-  const uint32_t startByte = bisectSamples(session.qidx, session.idx, session.sampleCount, target);
+  const uint32_t startByte =
+      bisectSamples({session.qidx, session.idx, session.qidxKey, session.qidxSize, session.idxKey, session.idxSize},
+                    session.sampleCount, target);
+
+#ifdef BOARD_HAS_PSRAM
+  if (session.idxKey != 0) {
+    // The scan below, through BlockCache.
+    size_t at = startByte;
+    while (at < session.idxSize) {
+      const size_t next = cachedWordInto(session.idxKey, session.idx, session.idxSize, at, wordBuf, sizeof(wordBuf));
+      uint8_t suffix[8];
+      if (next == 0 || next + 8 > session.idxSize) break;  // end of the index, as on the card path
+      if (!BlockCache::read(session.idxKey, session.idx, session.idxSize, next, suffix, 8)) {
+        result.readError = true;
+        break;
+      }
+      if (!take(suffix)) break;
+      at = next + 8;
+    }
+    return result;
+  }
+#endif
 
   // Linear scan of at most SAMPLE_INTERVAL entries: headword NUL, BE32 offset,
   // BE32 size. The index is sorted, so stop at the first headword > target.
@@ -783,7 +857,9 @@ DictLocation Dictionary::locateSynonym(LookupSession& session, const char* targe
 
   // Bisect the sampled offsets to the last synonym <= target, same descent
   // locate() runs over .qidx/.idx.
-  const uint32_t startByte = bisectSamples(session.sidx, session.syn, session.synSampleCount, target);
+  const uint32_t startByte =
+      bisectSamples({session.sidx, session.syn, session.sidxKey, session.sidxSize, session.synKey, session.synSize},
+                    session.synSampleCount, target);
 
   // Linear scan of at most SAMPLE_INTERVAL entries: synonym NUL, BE32 ordinal.
   // Sorted, so stop at the first synonym > target. Reading the ordinal before
