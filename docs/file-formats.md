@@ -119,6 +119,11 @@ failed write removes the file.
 
 ## `section.bin`
 
+### Version 121 (fork numbering)
+
+Binary layout unchanged. Upstream merge (their v79): closing punctuation after an explicit hyphen
+or em dash stays attached to it, so cached line breaks are rebuilt.
+
 ### Version 119 (fork numbering)
 
 The furigana byte (after `honorBookInsets`) is 0 when furigana is off and half the ruby scale
