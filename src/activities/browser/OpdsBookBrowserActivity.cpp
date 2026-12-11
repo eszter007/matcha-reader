@@ -326,11 +326,7 @@ void OpdsBookBrowserActivity::buildTruncationNotice(UiScreen& screen) {
   if (!message) return;
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Menu font slots can point to SD fonts that allocate scratch memory on every draw.
-#ifdef OMIT_FONTS
-  constexpr int noticeFont = NOTOSANS_14_FONT_ID;
-#else
-  constexpr int noticeFont = NOTOSANS_12_FONT_ID;
-#endif
+  constexpr int noticeFont = NOTOSERIF_12_FONT_ID;
   const int lineHeight = renderer.getLineHeight(noticeFont);
   const fui::Rect band = screen.takeBottom(static_cast<int16_t>(lineHeight + metrics.verticalSpacing));
   int textWidth = renderer.getTextWidth(noticeFont, message);
