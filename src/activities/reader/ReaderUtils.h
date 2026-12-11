@@ -370,8 +370,11 @@ inline bool isInTouchMenuZone(const GfxRenderer& renderer, const int x, const in
   return x >= zoneWidth && x < width - zoneWidth && y >= zoneHeight && y < height - zoneHeight;
 }
 
+// Touch off disables the tap like other page taps. The menu then needs Confirm
+// or a power-button shortcut; the control center can turn touch back on.
 inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager& input) {
   if (!input.hasTouch()) return false;
+  if (!SETTINGS.touchReaderControls) return false;
   int x = 0;
   int y = 0;
   return input.wasScreenTapped(x, y) && isInTouchMenuZone(renderer, x, y);
@@ -379,8 +382,7 @@ inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager
 
 // Reader menu opens on the menu edge-swipe or a center-third tap. Home-key
 // actions are configured separately from screen gestures.
-// Menu gestures honor showReaderMenu independently of touchReaderControls,
-// which only gates page-turn touch zones in detectTouchPageTurn().
+// Swipe Up still opens the menu with touch off; the center tap does not.
 // A vertical swipe inside a dictionary panel: +1 to read further down a long entry (finger moves
 // up, as when scrolling on a phone), -1 to go back up, 0 otherwise. Independent of
 // touchReaderControls on purpose -- that setting chooses how PAGES turn, and scrolling an entry
