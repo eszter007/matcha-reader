@@ -474,6 +474,63 @@ class MarkupCleanup(unittest.TestCase):
         out = conv.apply_pitch(rec, {("犬", "いぬ"): [2]})
         self.assertEqual(out[0][1].decode("utf-8"), conv.SOURCE_MARKER + "Wadoku\n【いぬ】｟2｠\nHund")
 
+    def test_kanjium_pitch_list(self):
+        rows = "\ufeff犬\tいぬ\t2\n橋\tきょう\t1\n橋\tはし\t2\nかさかさ\t\t(副)1,(形動)0\n２つ\tふたつ\t(副)0,(名)3\n雨\tあめ\t-\n"
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "accents.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(rows)
+            pitch = conv.load_pitch(path)
+        self.assertEqual(pitch[("犬", "いぬ")], [2])
+        self.assertEqual(pitch[("橋", "はし")], [2])
+        self.assertEqual(pitch[("橋", "")], [1, 2])  # every reading's downsteps, in file order
+        self.assertNotIn(("雨", "あめ"), pitch)  # no digits: leaves the word to a later --pitch file
+        self.assertEqual(pitch[("かさかさ", "かさかさ")], [1, 0])  # no reading: the word is kana
+        self.assertEqual(pitch[("２つ", "ふたつ")], [0, 3])
+
+    def test_pitch_matches_other_kana_script(self):
+        rec = [
+            ("塩化ナトリウム".encode(), "【えんかナトリウム】\nsalt".encode(), 0, 0),
+            ("です".encode(), "copula".encode(), 0, 0),
+            ("カキ".encode(), "oyster".encode(), 0, 0),
+            ("です".encode(), "【です】\ncopula".encode(), 0, 0),
+        ]
+        pitch = {("塩化ナトリウム", "えんかなとりうむ"): [5], ("デス", "デス"): [1], ("カキ", "カキ"): [1], ("かき", "かき"): [0]}
+        out = [r[1].decode() for r in conv.apply_pitch(rec, pitch)]
+        self.assertEqual(out[0], "【えんかナトリウム】｟5｠\nsalt")
+        self.assertEqual(out[1], "copula")  # a kana word in the other script is a different word
+        self.assertEqual(out[2], "【カキ】｟1｠\noyster")
+        self.assertEqual(out[3], "【です】\ncopula")  # the same with a reading line (JMdict JSON input)
+
+    def test_second_pitch_file_fills_gaps(self):
+        with tempfile.TemporaryDirectory() as d:
+            first, second = os.path.join(d, "a.txt"), os.path.join(d, "b.txt")
+            with open(first, "w", encoding="utf-8") as f:
+                f.write("犬\tいぬ\t2\n雨\tあめ\t-\n")
+            with open(second, "w", encoding="utf-8") as f:
+                f.write("犬\tいぬ\t0\n雨\tあめ\t1\n")
+            pitch = conv.load_pitches([first, second])
+        self.assertEqual(pitch[("犬", "いぬ")], [2])
+        self.assertEqual(pitch[("雨", "あめ")], [1])
+
+    def test_pitch_zip_and_empty_file(self):
+        import contextlib
+        import io
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as d:
+            zpath = os.path.join(d, "nhk.zip")
+            with zipfile.ZipFile(zpath, "w") as z:
+                z.writestr("term_meta_bank_1.json", json.dumps([["犬", "pitch", {"reading": "いぬ", "pitches": [{"position": 2}]}]]))
+            self.assertEqual(conv.load_pitch(zpath)[("犬", "いぬ")], [2])
+            empty = os.path.join(d, "empty.txt")
+            with open(empty, "w", encoding="utf-8") as f:
+                f.write("not a pitch list\n")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(conv.load_pitch(empty), {})
+            self.assertIn("no pitch readings", err.getvalue())
+
     def test_cross_reference_number_dropped(self):
         self.assertEqual(conv._clean_markup("{百均（ひゃっきん）:81491}"), "百均（ひゃっきん）")
 

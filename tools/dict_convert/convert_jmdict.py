@@ -1638,6 +1638,47 @@ def load_yomitan_pitch(path: str) -> dict:
     return pitch
 
 
+def load_kanjium_pitch(path: str) -> dict:
+    """kanjium's accents.txt (word, reading, downsteps such as "0,2" or "(副)0,(名)3"; an empty
+    reading means the word is kana) to the same shape as load_yomitan_pitch."""
+    pitch = {}
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) < 3 or not cols[0]:
+                continue
+            positions = [int(n) for n in re.findall(r"\d+", re.sub(r"\([^)]*\)", "", cols[2]))]
+            if not positions:
+                continue
+            for key in ((cols[0], cols[1] or cols[0]), (cols[0], "")):
+                known = pitch.setdefault(key, [])
+                known.extend(p for p in positions if p not in known)
+    print(f"Pitch accents {path}: {sum(1 for k in pitch if k[1])} readings")
+    return pitch
+
+
+def load_pitch(path: str) -> dict:
+    import zipfile
+
+    pitch = load_yomitan_pitch(path) if zipfile.is_zipfile(path) else load_kanjium_pitch(path)
+    if not pitch:
+        print(f"Warning: {path} has no pitch readings", file=sys.stderr)
+    return pitch
+
+
+def load_pitches(paths: list) -> dict:
+    """Each --pitch file in turn; a later file only fills words the earlier ones lack."""
+    pitch = {}
+    for path in paths:
+        for key, value in load_pitch(path).items():
+            pitch.setdefault(key, value)
+    return pitch
+
+
+def _hiragana(text: str) -> str:
+    return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in text)
+
+
 _READING_LINE_RE = re.compile(r"^【([^】]*)】(｛[^｝]*｝)?")
 
 
@@ -1646,6 +1687,9 @@ def apply_pitch(records: list, pitch: dict) -> list:
     draws a line over the high morae. A kana-only headword (no reading line) gets one too."""
     if not pitch:
         return records
+    folded = {}
+    for (w, r), v in pitch.items():
+        folded.setdefault((_hiragana(w), _hiragana(r)), v)
     out = []
     count = 0
     for hw, d, p, pos in records:
@@ -1657,7 +1701,11 @@ def apply_pitch(records: list, pitch: dict) -> list:
             source, text = text[:cut], text[cut:]
         m = _READING_LINE_RE.match(text)
         reading = m.group(1) if m else word
-        positions = pitch.get((word, reading)) or (pitch.get((word, "")) if not m else None)
+        keys = [(word, reading)] + ([(word, "")] if not m else [])
+        positions = next((pitch[k] for k in keys if k in pitch), None)
+        # Only a word with kanji: kana words in the other script are often different words (です, デス).
+        if not positions and _hiragana(word) != _hiragana(reading):
+            positions = folded.get((_hiragana(word), _hiragana(reading)))
         if positions:
             mark = "｟" + str(positions[0]) + "｠"
             text = text[:m.end()] + mark + text[m.end():] if m else "【" + word + "】" + mark + "\n" + text
@@ -2372,8 +2420,8 @@ def main():
     parser.add_argument(
         "--pitch",
         action="append",
-        help="Japanese: a Yomitan pitch-accent dictionary (NHK 2016, 大辞泉): the lookup panel draws "
-        "a line over the high syllables of each reading. Repeat for a fallback.",
+        help="Japanese: a Yomitan pitch-accent dictionary (NHK 2016, 大辞泉) or kanjium's accents.txt: "
+        "the lookup panel draws a line over the high syllables of each reading. Repeat for a fallback.",
     )
     parser.add_argument(
         "--images",
@@ -2472,11 +2520,7 @@ def main():
         name_records = apply_frequency(name_records, priorities, twins, shares)
 
     if args.pitch and not chinese:
-        pitch = {}
-        for path in args.pitch:
-            for key, value in load_yomitan_pitch(path).items():
-                pitch.setdefault(key, value)
-        records = apply_pitch(records, pitch)
+        records = apply_pitch(records, load_pitches(args.pitch))
 
     title = args.title or ""
     if not title and titles:
