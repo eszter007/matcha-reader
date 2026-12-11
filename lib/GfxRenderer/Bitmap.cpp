@@ -110,6 +110,13 @@ BmpReaderError Bitmap::parseHeaders() {
   preloadBuf.reset();
   preloadPos = 0;
   prevRowY = -1;
+  // Any ditherer left from a previous file must go before this parse decides
+  // anything: the read path keys off the raw pointers, and a row buffer sized
+  // for the old width would overflow on this one.
+  delete atkinsonDitherer;
+  atkinsonDitherer = nullptr;
+  delete fsDitherer;
+  fsDitherer = nullptr;
   if (!mem && (!file || !*file)) return BmpReaderError::FileInvalid;
   if (!srcSeek(0)) return BmpReaderError::SeekStartFailed;
 
