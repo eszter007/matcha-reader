@@ -343,6 +343,20 @@ bool FontCacheManager::PrewarmScope::endScanAndPrewarm() {
   return ok;
 }
 
+void FontCacheManager::PrewarmScope::endScanAndVisit(const ScanVisitor visit, void* ctx) {
+  manager_->scanMode_ = ScanMode::None;
+  for (uint16_t i = 0; i < manager_->scanCodepointCount_; i++) {
+    const uint32_t packed = manager_->scanCodepoints_[i];
+    const uint8_t fontSlot = static_cast<uint8_t>(packed >> SCAN_FONT_SHIFT);
+    const uint8_t style = static_cast<uint8_t>((packed >> SCAN_STYLE_SHIFT) & 0x03);
+    visit(ctx, manager_->scanFontIds_[fontSlot], style, packed & SCAN_CODEPOINT_MASK);
+  }
+  manager_->scanCodepointCount_ = 0;
+  manager_->scanFontCount_ = 0;
+  memset(manager_->scanGroupCounts_, 0, sizeof(manager_->scanGroupCounts_));
+  active_ = false;
+}
+
 FontCacheManager::PrewarmScope::~PrewarmScope() {
   if (active_) {
     endScanAndPrewarm();  // no-op if already called

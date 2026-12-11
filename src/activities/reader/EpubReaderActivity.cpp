@@ -30,6 +30,7 @@
 #include <Serialization.h>
 #include <TrustedTime.h>
 #include <Utf8.h>
+#include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
@@ -93,6 +94,10 @@
 #include "util/BookInsights.h"
 #include "util/BookProgress.h"
 #include "util/BookmarkUtil.h"
+#include "util/PageGlyphSnapshot.h"
+#if CROSSPOINT_VECTOR_FONTS
+#include <TtfEpdFont.h>
+#endif
 #include "util/DictionaryRegistry.h"
 #include "util/GeminiConfig.h"
 #include "util/HyphenationPacks.h"
@@ -662,6 +667,7 @@ void EpubReaderActivity::onReaderEnter() {
   sniffLanguageIfNeeded();
   applyLanguageState();
   applyBookTextProfile();
+  restorePageGlyphSnapshot();
 
   loadLinkStack();
   loadJumpOrigin();
@@ -760,6 +766,7 @@ void EpubReaderActivity::stepCharScan() {
 
 void EpubReaderActivity::onReaderExit() {
   if (epub) storedChars.save(*epub);
+  savePageGlyphSnapshot();
   bookFonts.unload(renderer);
   saveTextSettingsIfDirty();  // a Text/Page change made with a panel still open
   // The extractor holds a raw pointer to this activity's epub; drop it before
@@ -6626,6 +6633,77 @@ void EpubReaderActivity::syncBookFonts() {
   } else {
     bookFonts.unload(renderer);
   }
+}
+
+#if CROSSPOINT_VECTOR_FONTS
+namespace {
+TtfEpdFont* snapshotFontLookup(void* ctx, const int fontId) {
+  return static_cast<FontCacheManager*>(ctx)->getTtfFont(fontId);
+}
+
+void addSnapshotText(std::vector<PageGlyphSnapshot::Glyph>& glyphs, const int fontId, const uint8_t style,
+                     const std::string& text) {
+  for (const auto* p = reinterpret_cast<const unsigned char*>(text.c_str()); *p != '\0';) {
+    const uint32_t cp = utf8NextCodepoint(&p);
+    if (cp != 0) glyphs.push_back({fontId, style, cp});
+  }
+}
+
+void addScannedGlyph(void* ctx, const int fontId, const uint8_t style, const uint32_t codepoint) {
+  static_cast<std::vector<PageGlyphSnapshot::Glyph>*>(ctx)->push_back({fontId, style, codepoint});
+}
+}  // namespace
+#endif
+
+void EpubReaderActivity::savePageGlyphSnapshot() {
+#if CROSSPOINT_VECTOR_FONTS
+  auto* fcm = renderer.getFontCacheManager();
+  if (!epub || !fcm) return;
+  const int fontId = effectiveReaderFontId();
+  std::vector<PageGlyphSnapshot::Glyph> glyphs;
+  if (verticalSection) {
+    const VerticalPage* vpage = verticalSection->getPage();
+    if (!vpage || vpage->isImagePage()) return;
+    glyphs.reserve(vpage->glyphs.size() + 64);
+    for (const auto& g : vpage->glyphs) {
+      const auto style = static_cast<uint8_t>(g.style & 0x03);
+      if (g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun) {
+        addSnapshotText(glyphs, fontId, style, vpage->glyphTextStr(g));
+        continue;
+      }
+      if (g.codepoint != 0 && !VerticalParsedText::isImageMarker(g.codepoint)) {
+        glyphs.push_back({fontId, style, g.codepoint});
+      }
+      // Ruby draws the body font at half size; which face it uses depends on the style.
+      const std::string& ruby = vpage->glyphTextStr(g);
+      if (useFurigana() && !ruby.empty()) {
+        addSnapshotText(glyphs, fontId, style, ruby);
+        addSnapshotText(glyphs, fontId, EpdFontFamily::REGULAR, ruby);
+      }
+    }
+  } else if (section) {
+    const auto page = section->loadPageAt(section->currentPage);
+    if (!page) return;
+    // A scan pass records every (font, style, codepoint) the page draws, headings included.
+    auto scope = fcm->createPrewarmScope();
+    page->render(renderer, fontId, 0, 0, !useFurigana());
+    glyphs.reserve(512);
+    scope.endScanAndVisit(&addScannedGlyph, &glyphs);
+  } else {
+    return;
+  }
+  PageGlyphSnapshot::save(epub->getCachePath(), glyphs, &snapshotFontLookup, fcm);
+#endif
+}
+
+void EpubReaderActivity::restorePageGlyphSnapshot() {
+#if CROSSPOINT_VECTOR_FONTS
+  auto* fcm = renderer.getFontCacheManager();
+  if (!epub || !fcm) return;
+  const auto t0 = millis();
+  const int restored = PageGlyphSnapshot::restore(epub->getCachePath(), &snapshotFontLookup, fcm);
+  if (restored > 0) LOG_DBG("ERS", "Restored %d page glyphs in %lums", restored, millis() - t0);
+#endif
 }
 
 int EpubReaderActivity::effectiveReaderFontId() const {

@@ -117,6 +117,26 @@ scan the whole rules cache again. It is deleted whenever `css_rules.cache` is wr
 Only a complete scan is written. A read error or a heap-short stylesheet filter writes nothing, and a
 failed write removes the file.
 
+## `pageglyphs.bin`
+
+PSRAM boards only. Lives in the book's cache directory and holds the TTF glyph bitmaps of the page the
+book was closed on (`PageGlyphSnapshot`). Reopening the book loads them into the font caches, so the
+first page draws without FreeType. It is rewritten on every close. At most 128 KB.
+
+### Version 1
+
+All values little-endian.
+
+- `u32` magic `PGS1`, `u16` version (1), `u16` section count
+- One section per font:
+  - `i32` font ID, `u32` font content key (`TtfEpdFont::contentKey()`), `u32` size in 26.6 pixels,
+    `u8` 1 for 2-bit glyphs, `u16` record count
+  - Per record: `u8` style, `u32` codepoint, `u16` advanceX, `u8` width, `u8` height, `i16` left,
+    `i16` top, `u16` bitmap length, then the bitmap packed as the glyph cache stores it
+
+A section whose font is not loaded, or whose content key, size or bit depth differs, is skipped. Bump the
+version when glyph rasterization or packing in `TtfEpdFont` changes.
+
 ## `section.bin`
 
 ### Version 119 (fork numbering)
