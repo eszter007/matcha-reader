@@ -175,6 +175,9 @@ To turn the device off with a short press instead, set **Short click** to **Slee
 
 To restart a frozen device, or after a firmware update, press and release **Reset**, then quickly press and hold **Power** for a few seconds.
 
+> [!NOTE]
+> On the **M5Paper S3** there is no power button the firmware can read: it sleeps on the **Time to Sleep** timer and wakes when you tap the screen. Double-click the side button to turn it fully off.
+
 ### First Launch
 
 The first time you turn the device on, it opens the **[Home](#31-home-screen)** screen.

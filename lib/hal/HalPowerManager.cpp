@@ -19,7 +19,7 @@
 #include <HalFrontlight.h>
 #endif
 
-#if FREEINK_DEVICE_PICCO
+#if FREEINK_DEVICE_PICCO || FREEINK_DEVICE_PAPERS3
 #include <driver/gpio.h>
 #endif
 
@@ -188,6 +188,19 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton,
   // return on battery. The power button then cold-boots. With USB holding power up it returns, and
   // the device deep-sleeps instead.
   freeink::metalio::powerOff();
+#endif
+#if FREEINK_DEVICE_PAPERS3
+  // No GPIO power button to wake from deep sleep (the side button feeds the
+  // PMS150G latch, touch INT GPIO48 is not an RTC IO), and powerOff() cannot
+  // drop power while USB is attached. Light-sleep instead, wake on the GT911
+  // INT line, then restart so the normal boot path restores the saved state.
+  {
+    const auto touchIrq = static_cast<gpio_num_t>(BoardConfig::ACTIVE.touch.irq);
+    gpio_wakeup_enable(touchIrq, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+    esp_light_sleep_start();
+    ESP.restart();
+  }
 #endif
 
   if (wakeOnHeldButton) {
