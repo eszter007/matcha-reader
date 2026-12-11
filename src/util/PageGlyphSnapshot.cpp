@@ -174,8 +174,8 @@ int restore(const std::string& cachePath, const FontLookup lookup, void* ctx) {
     }
     TtfEpdFont* font = lookup(ctx, fontId);
     // A changed font file, size or anti-aliasing mode draws different bitmaps: skip the section.
-    const bool usable = font && contentKey == font->contentKey() && size26_6 == font->size26_6() &&
-                        (twoBit != 0) == font->twoBit();
+    const bool usable =
+        font && contentKey == font->contentKey() && size26_6 == font->size26_6() && (twoBit != 0) == font->twoBit();
     bool full = false;
     for (uint16_t i = 0; i < count; ++i) {
       uint8_t style;
