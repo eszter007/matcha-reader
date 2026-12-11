@@ -113,6 +113,16 @@ class TtfEpdFont {
   void setGlyphLoadFailureFlag(std::atomic<bool>* failure) { glyphLoadFailed_ = failure; }
   bool addCoverage(const char* utf8, uint8_t style = 0);
 
+  // Page glyph snapshot, so a reopened book's first page draws without FreeType.
+  // visitCachedGlyphs() reports each of cps already cached for style, with its bitmap as the
+  // cache stores it (nullptr when empty); restoreGlyph() inserts one back.
+  using GlyphVisitor = void (*)(void* ctx, uint32_t cp, const EpdGlyph& glyph, const uint8_t* bitmap);
+  void visitCachedGlyphs(uint8_t style, const uint32_t* cps, size_t count, GlyphVisitor visit, void* ctx) const;
+  bool restoreGlyph(uint8_t style, uint32_t cp, const EpdGlyph& glyph, const uint8_t* bitmap);
+  // Exact raster size; with contentKey() it identifies the glyph bitmaps this font draws.
+  uint32_t size26_6() const { return size26_6_; }
+  bool twoBit() const { return faces_[0].twoBit; }
+
  private:
   std::atomic<bool>* glyphLoadFailed_ = nullptr;
 
@@ -177,6 +187,10 @@ class TtfEpdFont {
     EpdFont font{&data};
   };
 
+  // Inserts a glyph into the face cache: eg carries its metrics and wanted dataLength; the
+  // bitmap is copied from packed, else packed from g. incomplete marks a degraded fault.
+  const EpdGlyph* storeGlyph(Face& f, uint32_t cp, EpdGlyph eg, const freeink::font::GlyphBitmap* g,
+                             const uint8_t* packed, bool allowFlush, bool incomplete);
   static const EpdGlyph* missThunk(void* ctx, uint32_t codepoint);
   static const uint8_t* bitmapThunk(void* ctx, const EpdGlyph* glyph);
   static bool coverageThunk(void* ctx, uint32_t codepoint);

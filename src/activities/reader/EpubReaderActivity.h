@@ -388,6 +388,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // false when the heap was too tight to prewarm -- rendering still works via the slower
   // per-glyph on-demand path.
   bool prewarmVerticalPageGlyphs(const VerticalPage& vpage);
+  // Glyphs of the page the book closes on, kept in its cache for a faster reopen.
+  void savePageGlyphSnapshot();
+  void restorePageGlyphSnapshot();
   // True only while a mid-build early render is running (the build is paused mid-layout and
   // resumes the moment it returns). Selects the conservative prewarm heap floor there, and the
   // reading floor everywhere else -- see prewarmVerticalPageGlyphs().

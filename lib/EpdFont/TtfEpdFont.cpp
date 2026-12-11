@@ -10,6 +10,7 @@
 #include <esp_heap_caps.h>
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 
 #include "Fnv1a.h"
@@ -479,13 +480,33 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
     glyphLoadFailed_->store(true, std::memory_order_relaxed);
     return nullptr;
   }
-  uint32_t px = (g && g->pixels) ? static_cast<uint32_t>(g->width) * g->height : 0;
-  size_t bytes = px ? (f.twoBit ? (px + 3) / 4 : (px + 7) / 8) : 0;
-  if (bytes > f.cap) {
-    bytes = 0;
-    px = 0;
-    f.miniMetadataOnly = true;
+  EpdGlyph eg{};
+  const int32_t adv12_4 = haveMetrics ? fp4::truncate26_6_to_4(gm.advance26_6) : (g ? g->advance << 4 : 0);
+  eg.advanceX = static_cast<uint16_t>(adv12_4 < 0 ? 0 : adv12_4);
+  const uint32_t px = (g && g->pixels) ? static_cast<uint32_t>(g->width) * g->height : 0;
+  if (px) {
+    eg.width = static_cast<uint8_t>(g->width);
+    eg.height = static_cast<uint8_t>(g->height);
+    eg.left = g->xoff;
+    // FreeInkFont's yoff is negative-above (top offset from baseline); CrossPoint's
+    // EpdGlyph.top is positive-above (renderer computes screen Y = cursorY - top,
+    // matching the .cpfont converter's top = FreeType bitmap_top). Flip the sign.
+    eg.top = static_cast<int16_t>(-g->yoff);
+    eg.dataLength = static_cast<uint16_t>(f.twoBit ? (px + 3) / 4 : (px + 7) / 8);
   }
+  return storeGlyph(f, cp, eg, g, nullptr, allowFlush, /*incomplete=*/!g || !haveMetrics);
+}
+
+const EpdGlyph* TtfEpdFont::storeGlyph(Face& f, const uint32_t cp, EpdGlyph eg, const freeink::font::GlyphBitmap* g,
+                                       const uint8_t* packed, const bool allowFlush, const bool incomplete) {
+  size_t bytes = eg.dataLength;
+  const auto dropBitmap = [&] {
+    bytes = 0;
+    eg.width = eg.height = 0;
+    eg.left = eg.top = 0;
+    f.miniMetadataOnly = true;
+  };
+  if (bytes > f.cap) dropBitmap();
   // Determine whether this glyph routes to coreBmp or tailBmp
   if (!f.coreFull) {
     if (f.coreCount >= f.maxCoreGlyphs || f.coreUsed + bytes > f.coreCap) {
@@ -503,11 +524,7 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
         return nullptr;
       }
       trimTail(f);
-      if (bytes > f.tailCap) {
-        bytes = 0;
-        px = 0;
-        f.miniMetadataOnly = true;
-      }
+      if (bytes > f.tailCap) dropBitmap();
       // If trimTail fell back to flushFace, core was cleared (coreFull = false, coreCount = 0).
       // Re-evaluate coreFull for the freshly flushed face so isTail routes to core.
       if (!f.coreFull && (f.coreCount >= f.maxCoreGlyphs || f.coreUsed + bytes > f.coreCap)) {
@@ -548,59 +565,49 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
   size_t& bmpUsed = isTail ? f.tailUsed : f.coreUsed;
   const size_t bmpCap = isTail ? f.tailCap : f.coreCap;
 
-  if (px && !reserveChecked(bmpVec, bmpUsed + bytes, 4096, bmpCap)) {
+  if (bytes && !reserveChecked(bmpVec, bmpUsed + bytes, 4096, bmpCap)) {
     evictOthers();
     if (!reserveChecked(bmpVec, bmpUsed + bytes, 4096, bmpCap)) {
       if (glyphLoadFailed_) {
         glyphLoadFailed_->store(true, std::memory_order_relaxed);
         return nullptr;
       }
-      bytes = 0;
-      px = 0;
-      f.miniMetadataOnly = true;
+      dropBitmap();
     }
   }
 
-  if (!g || !haveMetrics) f.miniMetadataOnly = true;
-  EpdGlyph eg{};
-  const int32_t adv12_4 = haveMetrics ? fp4::truncate26_6_to_4(gm.advance26_6) : (g ? g->advance << 4 : 0);
-  eg.advanceX = static_cast<uint16_t>(adv12_4 < 0 ? 0 : adv12_4);
-  if (px && g && g->pixels) {
+  if (incomplete) f.miniMetadataOnly = true;
+  if (bytes) {
     // Grow the byte arena on demand toward the book's page high-water mark.
     // flush/trim above guarantees bmpUsed + bytes <= bmpCap, so this never exceeds
     // the ceiling; capacity is retained across page turns (clearCache keeps it).
     if (bmpVec.size() < bmpUsed + bytes) bmpVec.resize(bmpUsed + bytes, 0);
     uint8_t* dst = bmpVec.data() + bmpUsed;
-    for (size_t i = 0; i < bytes; ++i) dst[i] = 0;
-    for (uint32_t i = 0; i < px; ++i) {
-      const uint8_t a = g->pixels[i];
-      if (f.twoBit) {
-        // Same 25/50/75% level thresholds as the .cpfont converter
-        // (fontconvert_sdcard.py's 4-bit >=4/8/12 downsample), so a TTF face
-        // prints at the same stroke weight as its .cpfont rendition. The BW
-        // page-turn pass inks ANY nonzero level, so the 25% start is what
-        // gives CJK strokes their full weight; starting at 50% rendered
-        // visibly thinner than cpfont.
-        const uint8_t v = a < 64 ? 0 : a < 128 ? 1 : a < 192 ? 2 : 3;
-        dst[i >> 2] |= static_cast<uint8_t>(v << ((3 - (i & 3)) * 2));
-      } else if (a >= 128) {
-        dst[i >> 3] |= static_cast<uint8_t>(1u << (7 - (i & 7)));
+    if (packed) {
+      memcpy(dst, packed, bytes);
+    } else {
+      for (size_t i = 0; i < bytes; ++i) dst[i] = 0;
+      const uint32_t px = static_cast<uint32_t>(eg.width) * eg.height;
+      for (uint32_t i = 0; i < px; ++i) {
+        const uint8_t a = g->pixels[i];
+        if (f.twoBit) {
+          // Same 25/50/75% level thresholds as the .cpfont converter
+          // (fontconvert_sdcard.py's 4-bit >=4/8/12 downsample), so a TTF face
+          // prints at the same stroke weight as its .cpfont rendition. The BW
+          // page-turn pass inks ANY nonzero level, so the 25% start is what
+          // gives CJK strokes their full weight; starting at 50% rendered
+          // visibly thinner than cpfont.
+          const uint8_t v = a < 64 ? 0 : a < 128 ? 1 : a < 192 ? 2 : 3;
+          dst[i >> 2] |= static_cast<uint8_t>(v << ((3 - (i & 3)) * 2));
+        } else if (a >= 128) {
+          dst[i >> 3] |= static_cast<uint8_t>(1u << (7 - (i & 7)));
+        }
       }
     }
-    eg.width = static_cast<uint8_t>(g->width);
-    eg.height = static_cast<uint8_t>(g->height);
-    eg.left = g->xoff;
-    // FreeInkFont's yoff is negative-above (top offset from baseline); CrossPoint's
-    // EpdGlyph.top is positive-above (renderer computes screen Y = cursorY - top,
-    // matching the .cpfont converter's top = FreeType bitmap_top). Flip the sign.
-    eg.top = static_cast<int16_t>(-g->yoff);
-    eg.dataOffset = static_cast<uint32_t>(bmpUsed);
-    eg.dataLength = static_cast<uint16_t>(bytes);
-    bmpUsed += bytes;
-  } else {
-    eg.dataOffset = static_cast<uint32_t>(bmpUsed);
-    eg.dataLength = 0;
   }
+  eg.dataOffset = static_cast<uint32_t>(bmpUsed);
+  eg.dataLength = static_cast<uint16_t>(bytes);
+  bmpUsed += bytes;
 
   f.glyphs.push_back(eg);
   if (!isTail) {
@@ -847,6 +854,30 @@ bool TtfEpdFont::addCoverage(const char* utf8, const uint8_t style) {
     if (f.flushed || f.miniMetadataOnly || f.faultFailed) return false;
   }
   return true;
+}
+
+void TtfEpdFont::visitCachedGlyphs(const uint8_t style, const uint32_t* cps, const size_t count,
+                                   const GlyphVisitor visit, void* ctx) const {
+  if (!loaded_ || cps == nullptr || style >= 4 || visit == nullptr) return;
+  const Face& f = faces_[style];
+  if (f.miniMetadataOnly) return;  // degraded glyphs must be rebuilt, not saved
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t cp = cps[i];
+    const auto it = std::lower_bound(f.cps.begin(), f.cps.end(), cp);
+    if (it == f.cps.end() || *it != cp) continue;
+    const EpdGlyph& g = f.glyphs[f.slot[static_cast<size_t>(it - f.cps.begin())]];
+    visit(ctx, cp, g, bitmapThunk(const_cast<Face*>(&f), &g));
+  }
+}
+
+bool TtfEpdFont::restoreGlyph(const uint8_t style, const uint32_t cp, const EpdGlyph& glyph, const uint8_t* bitmap) {
+  if (!loaded_ || style >= 4 || (glyph.dataLength > 0 && bitmap == nullptr)) return false;
+  Face& f = faces_[style];
+  const auto it = std::lower_bound(f.cps.begin(), f.cps.end(), cp);
+  if (it != f.cps.end() && *it == cp) return true;
+  f.flushed = false;
+  const EpdGlyph* stored = storeGlyph(f, cp, glyph, nullptr, bitmap, /*allowFlush=*/false, /*incomplete=*/false);
+  return stored != nullptr && stored->dataLength == glyph.dataLength;
 }
 
 #endif  // CROSSPOINT_VECTOR_FONTS

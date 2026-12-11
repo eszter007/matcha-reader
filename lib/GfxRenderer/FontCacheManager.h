@@ -59,6 +59,12 @@ class FontCacheManager {
   bool isScanning() const;
   void recordText(const char* text, int fontId, EpdFontFamily::Style style);
 
+  // The vector font registered under fontId, or nullptr.
+  TtfEpdFont* getTtfFont(int fontId) const {
+    const auto it = ttfFonts_.find(fontId);
+    return it == ttfFonts_.end() ? nullptr : it->second;
+  }
+
   // The FontDecompressor pointer, needed by GfxRenderer::getGlyphBitmap()
   FontDecompressor* getDecompressor() const { return fontDecompressor_; }
 
@@ -81,6 +87,10 @@ class FontCacheManager {
       endScanAndPrewarm();
       active_ = false;
     }
+    // Reports each (font, style, codepoint) the scan recorded, then ends the scan without
+    // loading anything. For callers that want the page's glyph list, not a warm cache.
+    using ScanVisitor = void (*)(void* ctx, int fontId, uint8_t style, uint32_t codepoint);
+    void endScanAndVisit(ScanVisitor visit, void* ctx);
     PrewarmScope(PrewarmScope&& other) noexcept;
     PrewarmScope& operator=(PrewarmScope&&) = delete;
     PrewarmScope(const PrewarmScope&) = delete;
@@ -102,7 +112,7 @@ class FontCacheManager {
   const std::map<int, EpdFontFamily>& fontMap_;
   const std::map<int, SdCardFont*>& sdCardFonts_;
   // Read only when CROSSPOINT_VECTOR_FONTS is on (PSRAM boards).
-  [[maybe_unused]] const std::map<int, TtfEpdFont*>& ttfFonts_;
+  const std::map<int, TtfEpdFont*>& ttfFonts_;
   FontDecompressor* fontDecompressor_ = nullptr;
 
   enum class ScanMode : uint8_t { None, Scanning };
