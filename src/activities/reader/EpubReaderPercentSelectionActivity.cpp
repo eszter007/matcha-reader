@@ -239,7 +239,7 @@ void EpubReaderPercentSelectionActivity::buildKeypad(UiScreen& screen) {
                          touch ? fui::clampI16(safe.width) : frame.width, fui::clampI16(safe.height)};
   char readout[8];
   snprintf(readout, sizeof(readout), "%d%%", percent);
-  uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, NOTOSANS_18_FONT_ID);
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, NOTOSERIF_18_FONT_ID);
 
   auto& dialogProps = sliderDialogChrome(screen, tr(STR_GO_TO_PERCENT), readout);
 
