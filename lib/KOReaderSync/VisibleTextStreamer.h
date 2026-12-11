@@ -97,7 +97,7 @@ inline bool isChapterStartXPath(const std::string& xpath) {
     return false;
   }
   size_t bodyContentStart = docBodyPos + strlen(kDocBody);
-  if (bodyContentStart == xpath.size()) {
+  if (bodyContentStart == xpath.size() || xpath.compare(bodyContentStart, std::string::npos, ".0") == 0) {
     return true;
   }
   if (xpath[bodyContentStart] != '/') {
