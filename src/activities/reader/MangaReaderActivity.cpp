@@ -669,6 +669,11 @@ int MangaReaderActivity::getProgressBasisPoints() const {
 
 void MangaReaderActivity::render(RenderLock&&) {
   if (!book) return;
+  renderActive_ = true;
+  struct RenderActiveReset {
+    std::atomic<bool>& flag;
+    ~RenderActiveReset() { flag = false; }
+  } renderActiveReset{renderActive_};
 
   if (outlineOnlyUpdate_) {
     outlineOnlyUpdate_ = false;
@@ -1288,9 +1293,11 @@ void MangaReaderActivity::prefetchTaskLoop() {
 
 bool MangaReaderActivity::prefetchShouldCancel(const void* selfPtr) {
   const auto* self = static_cast<const MangaReaderActivity*>(selfPtr);
-  // Exit: the activity is tearing down. peek: a real render holds (or has just taken) the
-  // rendering mutex -- the foreground work the background warm must never compete with.
-  return self->prefetchExitRequested || RenderLock::peek();
+  // Exit: the activity is tearing down. renderActive_: a real render is running -- the
+  // foreground work the background warm must never compete with.
+  if (!self->prefetchExitRequested && !self->renderActive_) return false;
+  self->prefetchCancelled_ = true;
+  return true;
 }
 
 void MangaReaderActivity::postPrefetchJob(PrefetchJob&& job) {
@@ -1342,6 +1349,7 @@ void MangaReaderActivity::applyPrefetchResult() {
 }
 
 void MangaReaderActivity::workerWarmNextPage() {
+  prefetchCancelled_ = false;
   prefetchResult.pending = true;  // every exit path below hands a result (possibly a deferral) back
   // Defer, don't consume, while a render is active or teardown started: completed stays false,
   // so the loop retries after the next dwell.
@@ -1394,7 +1402,7 @@ void MangaReaderActivity::workerWarmNextPage() {
       Storage.remove(tmpPath.c_str());
     }
     prefetchResult.completed = true;
-  } else if (!prefetchShouldCancel(this)) {
+  } else if (!prefetchCancelled_) {
     // Genuine decode failure (not a cancellation): give up for this page, old-code policy.
     // The converter already dropped its partial tmp.
     prefetchResult.completed = true;
@@ -1403,6 +1411,7 @@ void MangaReaderActivity::workerWarmNextPage() {
 }
 
 void MangaReaderActivity::workerWarmPanel() {
+  prefetchCancelled_ = false;
   prefetchResult.pending = true;  // every exit path below hands a result (possibly a deferral) back
   if (prefetchShouldCancel(this)) return;
 
@@ -1483,7 +1492,7 @@ void MangaReaderActivity::workerWarmPanel() {
       Storage.remove(tmpPath.c_str());
     }
     prefetchResult.completed = true;
-  } else if (!prefetchShouldCancel(this)) {
+  } else if (!prefetchCancelled_) {
     prefetchResult.completed = true;  // genuine failure: give up for this slot, old-code policy
   }
   // Cancelled: completed stays false (dims, if probed, still get published) -> retried later.
