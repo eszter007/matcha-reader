@@ -531,6 +531,118 @@ class MarkupCleanup(unittest.TestCase):
                 self.assertEqual(conv.load_pitch(empty), {})
             self.assertIn("no pitch readings", err.getvalue())
 
+    PARTNER_ROWS = (
+        "# Word partners from Japanese Wikipedia (CC BY-SA 4.0)\n"
+        "# head\thead_form\tparticle\ttail\ttail_form\tkind\tcount\tscore\n"
+        "雨\t雨\tが\t降る\t降る\tnpv\t1266\t11.336\n"
+        "雨\t雨\tに\t濡れる\t濡れる\tnpv\t125\t8.539\n"
+        "激しい\t激しい\t\t雨\t雨\tan\t221\t7.659\n"
+        "雨\t雨\tが\t降る\t降る\tnpv\t9\t1.0\n"
+        "冷たい\t冷たい\t\t雨\t雨\tan\t44\t6.863\n"
+        "道\tみち\tを\t因る\tよる\tnpv\t5\t2.0\n"
+    )
+
+    def _partners(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "partners.tsv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.PARTNER_ROWS)
+            return conv.load_partners(path)
+
+    def test_partners_top_three_by_score(self):
+        partners, kana_partners = self._partners()
+        self.assertEqual(partners["雨"], ["が降る", "に濡れる", "激しい"])  # dedupe, score order, top 3
+        self.assertEqual(partners["降る"], ["雨が"])  # tail match: head form + particle
+        self.assertEqual(partners["激しい"], ["雨"])  # adjective-noun row: no particle
+        self.assertEqual(partners["因る"], ["みちを"])
+        self.assertNotIn("よる", partners)  # a kana form of a kanji lemma is kept apart
+        self.assertEqual(kana_partners["よる"], ["みちを"])
+        self.assertNotIn("# head", partners)
+
+    def test_partners_line_before_source_line(self):
+        sc = {"type": "structured-content", "content": [
+            {"tag": "ul", "content": [{"tag": "li", "content": "rain"}, {"tag": "li", "content": "rainy day"}]},
+            {"tag": "div", "data": {"content": "attribution"}, "content": "JMdict | Tatoeba"}]}
+        text = conv.format_definition_yomitan("雨", "あめ", [sc])
+        self.assertEqual(text, "【あめ】\n\n• rain\n• rainy day\n\nJMdict | Tatoeba")
+        out = conv.apply_partners([("雨".encode(), text.encode(), 0, 0)], {"雨": ["が降る", "激しい"]})
+        self.assertEqual(out[0][1].decode(),
+                         "【あめ】\n\n• rain\n• rainy day\n→ Often with: が降る · 激しい\n\nJMdict | Tatoeba")
+
+    def test_partners_line_last_without_source_line(self):
+        text = conv.format_definition_jmdict({"kana": [{"text": "あめ"}], "sense": [{"gloss": [{"text": "rain"}]}]})
+        out = conv.apply_partners([("雨".encode(), text.encode(), 0, 0)], {"雨": ["が降る"]})
+        self.assertEqual(out[0][1].decode(), "【あめ】\nrain\n→ Often with: が降る")
+
+    def test_partners_no_blank_line_after_trailing_newline(self):
+        out = conv.apply_partners([("雨".encode(), "【あめ】\nrain\n".encode(), 0, 0)], {"雨": ["が降る"]})
+        self.assertEqual(out[0][1].decode(), "【あめ】\nrain\n→ Often with: が降る")
+
+    def test_partners_keep_source_marker_first(self):
+        text = conv.SOURCE_MARKER + "Jitendex\n【あめ】\nrain"
+        out = conv.apply_partners([("雨".encode(), text.encode(), 0, 0)], {"雨": ["が降る"]})
+        self.assertEqual(out[0][1].decode(), conv.SOURCE_MARKER + "Jitendex\n【あめ】\nrain\n→ Often with: が降る")
+
+    def test_partners_skip_reading_records(self):
+        rec = [("あめ".encode(), "【あめ】\nrain".encode(), 0, conv.POS_READING)]
+        self.assertEqual(conv.apply_partners(rec, {"あめ": ["が降る"]}), rec)
+
+    def test_partners_shared_form_not_merged(self):
+        # する is the form of both 擦る (墨をする) and 為る; only the lemmas get partners.
+        rows = "墨\tすみ\tを\t擦る\tする\tnpv\t9\t7.0\n中心\t中心\tと\t為る\tする\tnpv\t9\t6.1\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "p.tsv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(rows)
+            partners, kana_partners = conv.load_partners(path)
+        self.assertNotIn("する", partners)
+        self.assertNotIn("する", kana_partners)
+        self.assertEqual(partners["為る"], ["中心と"])
+        self.assertEqual(kana_partners["すみ"], ["をする"])
+
+    def test_partners_kana_form_needs_kana_tag(self):
+        # かい is the written form of 甲斐 in the TSV; the particle かい must not get 甲斐's partners.
+        kana = {"かい": ["を奏する"], "うさぎ": ["を飼う"]}
+        recs = [
+            ("かい".encode(), "[particle]\n• yes?".encode(), 255, 0),
+            ("うさぎ".encode(), "[noun] [kana]\n• rabbit".encode(), 255, 0),
+        ]
+        out = conv.apply_partners(recs, {}, kana)
+        self.assertEqual([("Often with" in d.decode()) for _, d, _, _ in out], [False, True])
+
+    def test_partners_kana_variant_and_merge(self):
+        # アイデア is a katakana form of アイディア: a normal match. うさぎ is a lemma and also the kana
+        # form of 兎; usually-kana entries get both, others only the lemma's own partners.
+        rows = ("話\t話\tを\tアイディア\tアイデア\tnpv\t5\t3.0\n"
+                "籠\t籠\tに\tうさぎ\tウサギ\tnpv\t5\t2.0\n"
+                "白い\t白い\t\t兎\tうさぎ\tan\t5\t4.0\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "p.tsv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(rows)
+            partners, kana_partners = conv.load_partners(path)
+        self.assertEqual(partners["アイデア"], ["話を"])
+        self.assertEqual(partners["うさぎ"], ["籠に"])
+        self.assertEqual(kana_partners["うさぎ"], ["白い", "籠に"])
+        recs = [
+            ("うさぎ".encode(), "[noun]\n• rabbit".encode(), 255, 0),
+            ("うさぎ".encode(), "[noun] [kana]\n• rabbit".encode(), 255, 0),
+            ("アイデア".encode(), "[noun] [kana]\n• idea".encode(), 255, 0),
+        ]
+        out = [d.decode().rsplit("\n", 1)[1] for _, d, _, _ in conv.apply_partners(recs, partners, kana_partners)]
+        self.assertEqual(out, ["→ Often with: 籠に", "→ Often with: 白い · 籠に", "→ Often with: 話を"])
+
+    def test_partners_only_top_priority_records(self):
+        # 降る: ふる (255) gets the line, くだる (227) does not; がん's top record is a reading record.
+        recs = [
+            ("降る".encode(), "【くだる】\nto descend".encode(), 227, 0x2),
+            ("降る".encode(), "【ふる】\nto fall".encode(), 255, 0x2),
+            ("がん".encode(), "【がん】\nwith a thump".encode(), 128, 0x20),
+            ("がん".encode(), "【がん】\ncancer".encode(), 255, 0x20 | conv.POS_READING),
+        ]
+        out = conv.apply_partners(recs, {"降る": ["雨が"], "がん": ["を患う"]})
+        self.assertEqual([("Often with" in d.decode()) for _, d, _, _ in out], [False, True, False, False])
+
     def test_cross_reference_number_dropped(self):
         self.assertEqual(conv._clean_markup("{百均（ひゃっきん）:81491}"), "百均（ひゃっきん）")
 

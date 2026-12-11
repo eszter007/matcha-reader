@@ -1715,6 +1715,84 @@ def apply_pitch(records: list, pitch: dict) -> list:
     return out
 
 
+_KANA_ONLY = re.compile(r"[\u3040-\u30ff]+")
+
+
+def load_partners(path: str, limit: int = 3) -> tuple:
+    """Kehai's partners-wikipedia.tsv (head, head_form, particle, tail, tail_form, kind, count, score)
+    to {word: [up to `limit` partner phrases, best score first]}. A word matches by lemma or by written
+    form; as the head it gets "particle + tail form" (雨 → が降る), as the tail "head form + particle".
+    A kana form of a lemma not written in kana (ウサギ of 兎, but also かい of 甲斐 and ラム of ＲＡＭ)
+    goes only into the second dict, for entries the dictionary marks as usually written in kana."""
+    rows = []
+    lemmas_of = {}
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            cols = line.rstrip("\n").split("\t")
+            if line.startswith("#") or len(cols) < 8:
+                continue
+            try:
+                score = float(cols[7])
+            except ValueError:
+                continue
+            rows.append((score, *cols[:5]))
+            lemmas_of.setdefault(cols[1], set()).add(cols[0])
+            lemmas_of.setdefault(cols[4], set()).add(cols[3])
+    # A form shared by several lemmas (する: 擦る, 為る) would merge their partners, so it is skipped.
+    found = {}
+    found_kana = {}
+    for score, head, head_form, particle, tail, tail_form in rows:
+        for lemma, form, text in ((head, head_form, particle + tail_form), (tail, tail_form, head_form + particle)):
+            if lemma:
+                found.setdefault(lemma, []).append((score, text))
+            if not form or form == lemma or len(lemmas_of[form]) > 1:
+                continue
+            kana_of_kanji = _KANA_ONLY.fullmatch(form) and not _KANA_ONLY.fullmatch(lemma)
+            (found_kana if kana_of_kanji else found).setdefault(form, []).append((score, text))
+
+    def best(scored):
+        return list(dict.fromkeys(text for _, text in sorted(scored, key=lambda r: -r[0])))[:limit]
+
+    partners = {word: best(scored) for word, scored in found.items()}
+    kana_partners = {word: best(scored + found.get(word, [])) for word, scored in found_kana.items()}
+    print(f"Word partners {path}: {len(partners)} words, {len(kana_partners)} more if usually kana")
+    return partners, kana_partners
+
+
+def apply_partners(records: list, partners: dict, kana_partners: dict = None) -> list:
+    """Add `→ Often with: A · B · C` at the end of each entry's body, above a trailing source line
+    (JMdict | Tatoeba), which the device drops. Kana reading records are left alone, and so is any
+    record below its headword's top priority: 降る's くだる sense must not show ふる's partners.
+    `kana_partners` apply only to an entry with Jitendex's [kana] tag (usually written in kana)."""
+    top = {}
+    for hw, _, p, _ in records:
+        top[hw] = max(p, top.get(hw, p))
+    out = []
+    count = 0
+    for hw, d, p, pos in records:
+        if pos & POS_READING or p < top[hw]:
+            out.append((hw, d, p, pos))
+            continue
+        word = hw.decode("utf-8")
+        text = d.decode("utf-8")
+        texts = (kana_partners or {}).get(word) if "[kana]" in text else None
+        texts = texts or partners.get(word)
+        if not texts:
+            out.append((hw, d, p, pos))
+            continue
+        line = "→ Often with: " + " · ".join(texts)
+        body, _, last = text.rpartition("\n")
+        if body and any(name in last for name in ("JMdict", "JMnedict", "Tatoeba")):
+            kept = body.rstrip("\n")
+            text = kept + "\n" + line + body[len(kept):] + "\n" + last
+        else:
+            text = text.rstrip("\n") + "\n" + line
+        count += 1
+        out.append((hw, _utf8(text), p, pos))
+    print(f"Word partners added to {count} entries")
+    return out
+
+
 def load_frequency(path: str, kind: str = "auto") -> dict:
     """Read a word list into {word: priority}.
 
@@ -2424,6 +2502,11 @@ def main():
         "the lookup panel draws a line over the high syllables of each reading. Repeat for a fallback.",
     )
     parser.add_argument(
+        "--partners",
+        help="Japanese: a word-partner TSV built from Japanese Wikipedia (CC BY-SA 4.0). The lookup "
+        "panel shows up to three common partners as an \"Often with:\" line.",
+    )
+    parser.add_argument(
         "--images",
         action="store_true",
         help="Yomitan: keep the pictures some dictionaries carry (デジタル大辞泉, 広辞苑, 日本国語大辞典) as "
@@ -2473,9 +2556,11 @@ def main():
     seen = {}  # CC-CEDICT entries already converted from an earlier input -> has a Cantonese reading
     bilingual_headwords = set()  # what CC-CEDICT left in the vocabulary; see keep_names_together
     titles = []
+    partners_need_jitendex = False
     for path in args.input:
         fmt = args.format or detect_format(path, args.lang)
         print(f"{path}: format {fmt}")
+        partners_need_jitendex |= fmt != "yomitan"
         title = DEFAULT_TITLES.get(fmt, "")
         if fmt == "mdict":
             part = convert_mdict(path)
@@ -2512,6 +2597,13 @@ def main():
 
     if name_records:
         records, name_records = keep_names_together(records, name_records, bilingual_headwords)
+
+    # Before --frequency, which gives every record of a headword one priority.
+    if args.partners and not chinese and args.name == "vocab":
+        if partners_need_jitendex:
+            print("Warning: --partners is meant for Jitendex; with other input, every equally common "
+                  "reading of a kanji word gets the partner line, and words usually written in kana get none.")
+        records = apply_partners(records, *load_partners(args.partners))
 
     if args.frequency:
         priorities = load_frequency(args.frequency, args.frequency_kind)
