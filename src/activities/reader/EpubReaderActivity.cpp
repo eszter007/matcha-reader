@@ -1274,6 +1274,9 @@ void EpubReaderActivity::readerLoop() {
       const unsigned long debounceMs = maxLookahead > 1 ? 0UL : 400UL;
       const int step = idlePrewarmOffset + 1;
       const int targetPage = idlePrewarmBackward ? section->currentPage - step : section->currentPage + step;
+      // A non-accumulating scope clears the cache, which would discard the post-render warm of the
+      // target page (prewarmedHPage_) and leave the next turn drawing every glyph cold.
+      if (maxLookahead == 1 && targetPage == prewarmedHPage_) idlePrewarmOffset = maxLookahead;
       if (idlePrewarmOffset < maxLookahead && millis() - lastRenderCompleteMs > debounceMs && !inputWaiting()) {
         const auto p = targetPage >= 0 && targetPage < static_cast<int>(section->pageCount)
                            ? section->loadPage(targetPage)
