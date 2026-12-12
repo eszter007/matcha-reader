@@ -739,6 +739,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // released the section.
   ChapterPosition chapterPosition() const;
   int bookPercentFor(const ChapterPosition& position) const;
+  // Book percentage of a page in a chapter, on the status bar's page model; -1 without one.
+  int bookPercentForPage(int spineIndex, int page, int pageCount) const;
+  static int bookmarkPercent(const void* ctx, const BookmarkEntry& bookmark);
   // Opens the reader menu for the current position (short-press Confirm)
   void openReaderMenu();
   // Toolbar reader menu (see Overlay above).

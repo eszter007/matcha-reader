@@ -9,12 +9,20 @@
 #include "activities/UiListActivity.h"
 #include "components/OptionPopup.h"
 
+// Book percentage shown for a bookmark, in the reader's page model so it matches the status bar.
+// Returns -1 when the reader has no figure for it; the list then shows the stored percentage.
+struct BookmarkPercentFn {
+  const void* ctx = nullptr;
+  int (*fn)(const void* ctx, const BookmarkEntry& bookmark) = nullptr;
+};
+
 class EpubReaderBookmarksActivity final : public UiListActivity {
   // The list rides the UiListActivity scaffold (themed rows, touch routing);
   // the title keeps its legacy draw, and OptionPopup keeps its legacy overlay
   // rendering for the delete confirmation.
   std::shared_ptr<Epub> epub;
   std::string epubPath;
+  BookmarkPercentFn percentFn;
   std::vector<BookmarkEntry> bookmarks;
   // Row buffers derived from `bookmarks`, rebuilt only when it changes
   // (onEnter() load, post-delete) instead of on every repaint — buildScreen()
@@ -29,7 +37,7 @@ class EpubReaderBookmarksActivity final : public UiListActivity {
  public:
   explicit EpubReaderBookmarksActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                        const std::shared_ptr<Epub>& epub, const std::string& epubPath,
-                                       bool scrubOnEnter);
+                                       bool scrubOnEnter, BookmarkPercentFn percentFn = {});
   void onEnter() override;
   void render(RenderLock&&) override;
 

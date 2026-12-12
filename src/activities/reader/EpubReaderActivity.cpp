@@ -694,6 +694,27 @@ int EpubReaderActivity::bookPercentFor(const ChapterPosition& position) const {
   return static_cast<int>(std::clamp(fraction, 0.0f, 1.0f) * 100.0f + 0.5f);
 }
 
+int EpubReaderActivity::bookPercentForPage(const int spineIndex, const int page, const int pageCount) const {
+  if (bookPagesTotal <= 0 || pageCount <= 0 || spineIndex < 0 ||
+      spineIndex >= static_cast<int>(spinePagesEffective.size())) {
+    return -1;
+  }
+  int before = 0;
+  for (int i = 0; i < spineIndex; i++) before += spinePagesEffective[i];
+  // Counted like chapterPageInfo(): the page on screen is included. A bookmark saved under another
+  // layout is scaled to the chapter's current page count.
+  const int pageNumber = std::clamp(page + 1, 1, pageCount);
+  const float inChapter = static_cast<float>(pageNumber) * spinePagesEffective[spineIndex] / pageCount;
+  const float percent = 100.0f * (before + inChapter) / static_cast<float>(bookPagesTotal);
+  return std::clamp(static_cast<int>(percent + 0.5f), 0, 100);
+}
+
+int EpubReaderActivity::bookmarkPercent(const void* ctx, const BookmarkEntry& bookmark) {
+  const auto* self = static_cast<const EpubReaderActivity*>(ctx);
+  return self->bookPercentForPage(bookmark.computedSpineIndex, bookmark.computedChapterProgress,
+                                  bookmark.computedChapterPageCount);
+}
+
 // Counts one uncounted spine file while the page sits idle, so the status bar's book total becomes
 // exact without opening every chapter. Any input stops the count; the file is counted again later.
 void EpubReaderActivity::stepCharScan() {
@@ -2610,8 +2631,10 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::BOOKMARKS: {
+      updateChapterPageSpan(lastViewportWidth, lastViewportHeight);
       startActivityForResult(std::make_unique<EpubReaderBookmarksActivity>(renderer, mappedInput, epub, epub->getPath(),
-                                                                           /*scrubOnEnter=*/shownPageHasImages_),
+                                                                           /*scrubOnEnter=*/shownPageHasImages_,
+                                                                           BookmarkPercentFn{this, &bookmarkPercent}),
                              progressChangeResultHandler);
       break;
     }
