@@ -140,6 +140,11 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 125 (fork numbering)
+
+Binary layout unchanged. With an SD card font, the capitals that small caps draws are now in the
+layout's advance table, so small-caps words laid out at version 124 had widths that were too small.
+
 ### Version 124 (fork numbering)
 
 Binary layout unchanged. Words in `font-variant: small-caps` keep their letters, and their style
