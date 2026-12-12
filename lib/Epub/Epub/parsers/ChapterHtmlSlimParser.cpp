@@ -96,19 +96,6 @@ const char* emphasisMarkUtf8(const CssTextEmphasis e) {
   }
 }
 
-// In-place uppercase for the small-caps approximation: ASCII a-z plus the
-// two-byte Latin-1 range (à..þ -> À..Þ, skipping ÷ and ß). We cannot render
-// true small capitals (no per-word font size), so full caps conveys the style.
-void smallCapsTransform(char* s) {
-  for (unsigned char* p = reinterpret_cast<unsigned char*>(s); *p; p++) {
-    if (*p >= 'a' && *p <= 'z') {
-      *p -= 0x20;
-    } else if (*p == 0xC3 && p[1] >= 0xA0 && p[1] <= 0xBE && p[1] != 0xB7) {
-      p[1] -= 0x20;
-      p++;
-    }
-  }
-}
 constexpr const char* BOLD_TAGS[] = {"b", "strong"};
 constexpr const char* ITALIC_TAGS[] = {"i", "em"};
 constexpr const char* UNDERLINE_TAGS[] = {"u", "ins"};
@@ -533,14 +520,13 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
     fontStyle = static_cast<EpdFontFamily::Style>(fontStyle | EpdFontFamily::SUP);
   } else if (effectiveSub) {
     fontStyle = static_cast<EpdFontFamily::Style>(fontStyle | EpdFontFamily::SUB);
+  } else if (effectiveSmallCaps) {
+    fontStyle = static_cast<EpdFontFamily::Style>(fontStyle | EpdFontFamily::SMALL_CAPS);
   }
 
   // flush the buffer
   partWordBuffer[partWordBufferIndex] = '\0';
   partWordBufferIndex = applyTextTransform(partWordBuffer, effectiveTextTransform, !nextWordContinues);
-  if (effectiveSmallCaps) {
-    smallCapsTransform(partWordBuffer);
-  }
   // Per-word font from an inline font-size. Sup/sub already draw at 50% scale, so a size on
   // the same run would shrink twice -- the vertical shift wins. An override equal to the
   // line's own font is stored as 0 to keep the block on the no-override fast path.

@@ -140,6 +140,12 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 124 (fork numbering)
+
+Binary layout unchanged. Words in `font-variant: small-caps` keep their letters, and their style
+has SUP and SUB set together (`EpdFontFamily::SMALL_CAPS`). Lowercase letters draw as capitals at
+3/4 size, so cached words are rebuilt.
+
 ### Version 123 (fork numbering)
 
 Binary layout unchanged. Joiners, variation selectors and soft hyphens draw nothing and take no width,
