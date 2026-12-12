@@ -22,11 +22,12 @@ constexpr int ENTER_ACTIONS_MODE_MS = 700;
 
 EpubReaderBookmarksActivity::EpubReaderBookmarksActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                          const std::shared_ptr<Epub>& epub, const std::string& epubPath,
-                                                         const bool scrubOnEnter)
+                                                         const bool scrubOnEnter, const BookmarkPercentFn percentFn)
     : UiListActivity("EpubReaderBookmarks", renderer, mappedInput, /*wantsTouchLongPress=*/true),
       scrubOnEnter_(scrubOnEnter),
       epub(epub),
-      epubPath(epubPath) {}
+      epubPath(epubPath),
+      percentFn(percentFn) {}
 
 void EpubReaderBookmarksActivity::onEnter() {
   UiListActivity::onEnter();
@@ -55,7 +56,9 @@ void EpubReaderBookmarksActivity::rebuildBookmarkRowItems() {
   for (const auto& bookmark : bookmarks) {
     const auto tocIndex = epub->getTocIndexForSpineIndex(bookmark.computedSpineIndex);
     const auto tocTitle = (tocIndex >= 0) ? epub->getTocItem(tocIndex).title : tr(STR_UNNAMED);
-    std::string subtitle = std::to_string((int)(std::clamp(bookmark.percentage, 0.0f, 1.0f) * 100.0f + 0.5f)) + "% - ";
+    int percent = percentFn.fn ? percentFn.fn(percentFn.ctx, bookmark) : -1;
+    if (percent < 0) percent = static_cast<int>(std::clamp(bookmark.percentage, 0.0f, 1.0f) * 100.0f + 0.5f);
+    std::string subtitle = std::to_string(percent) + "% - ";
     if (bookmark.computedChapterPageCount > 0) {
       subtitle += std::to_string(bookmark.computedChapterProgress + 1) + "/" +
                   std::to_string(bookmark.computedChapterPageCount) + " - ";
