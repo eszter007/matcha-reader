@@ -3665,6 +3665,8 @@ bool GfxRenderer::drawCharUpscaled(const int fontId, const uint32_t cp, const in
   const int srcH = glyph->height;
   if (inkWidthOut) *inkWidthOut = srcW * scale;
   if (inkHeightOut) *inkHeightOut = srcH * scale;
+  // A prewarm scan pass only records glyphs; drawing here put a neighbour page's drop cap on screen.
+  if (fontCacheManager_ && fontCacheManager_->isScanning()) return true;
 
   // Destination-space walk with the same sampler the scaled-word path uses: point-replicating each
   // source texel into a scale x scale block magnifies the source grid's staircase along with the
