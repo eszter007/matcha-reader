@@ -4399,6 +4399,9 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
     if (building && !HalMemory::hasPsram()) {
       discardOverlayPage();
     } else {
+      // The font caches keep their arenas while heap looks plentiful; the snapshot is about to
+      // take 48 KB of it, so give them back first.
+      releaseRenderFontMemory();
       overlayPageStored = renderer.storeBwBuffer(OVERLAY_SNAPSHOT_HEADROOM);
     }
     renderOverlay();
@@ -9083,6 +9086,9 @@ void EpubReaderActivity::addBookmark() {
     RenderLock lock(*this);
     pageCount = chapterPageTotal(0);
     currentPage = shownPage(0);
+    // The toolbar's page snapshot (48 KB) is retaken by the re-render below; drop it now so
+    // resolving the position can inflate the chapter (32 KB window).
+    discardOverlayPage();
   }
 
   SavedProgressPosition progress = ProgressMapper::toSavedProgress(epub, getCurrentPosition());
