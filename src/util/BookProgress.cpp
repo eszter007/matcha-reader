@@ -56,9 +56,30 @@ int mangaProgressPercent(const std::string& path) {
 }
 
 std::string bookCachePath(const std::string& path) {
-  const std::string hash = std::to_string(std::hash<std::string>{}(path));
+  std::string cachePath = bookCachePath(path, path);
+  // Progress is read from here without opening the book, so an old-style folder moves now.
+  if (FsHelpers::hasReflowableBookExtension(path)) Epub::migrateLegacyCache(path, "/.crosspoint", cachePath);
+  return cachePath;
+}
+
+std::string bookCachePath(const std::string& path, const uint64_t fileSize, const uint32_t modificationTime) {
+  if (FsHelpers::hasReflowableBookExtension(path)) {
+    std::string cachePath = Epub::makeCachePath(path, "/.crosspoint", fileSize, modificationTime);
+    Epub::migrateLegacyCache(path, "/.crosspoint", cachePath);
+    return cachePath;
+  }
+  return bookCachePath(path, path);
+}
+
+bool hasBookCache(const std::string& path) {
+  return FsHelpers::hasReflowableBookExtension(path) || FsHelpers::hasXtcExtension(path) ||
+         manga::MangaBook::isMangaFolder(path);
+}
+
+std::string bookCachePath(const std::string& path, const std::string& identityPath) {
   // TXT and Markdown are read through the EPUB pipeline, so their cache is an epub_ one too.
-  if (FsHelpers::hasReflowableBookExtension(path)) return "/.crosspoint/epub_" + hash;
+  if (FsHelpers::hasReflowableBookExtension(path)) return Epub::makeCachePath(path, "/.crosspoint", identityPath);
+  const std::string hash = std::to_string(std::hash<std::string>{}(path));
   if (FsHelpers::hasXtcExtension(path)) return "/.crosspoint/xtc_" + hash;
   if (manga::MangaBook::isMangaFolder(path)) return manga::MangaBook::cachePathFor(path);
   return {};
@@ -212,9 +233,7 @@ int loadOwnBookProgress(const std::string& path) {
   return mangaProgressPercent(path);
 }
 
-int badgePercent(const std::string& path, const int percent) {
-  return percent < 0 && !bookCachePath(path).empty() ? 0 : percent;
-}
+int badgePercent(const std::string& path, const int percent) { return percent < 0 && hasBookCache(path) ? 0 : percent; }
 
 int loadBadgeProgress(const std::string& path) { return badgePercent(path, loadBookProgress(path)); }
 

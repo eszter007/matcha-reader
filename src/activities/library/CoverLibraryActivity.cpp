@@ -461,21 +461,26 @@ bool CoverLibraryActivity::stepLibraryScan() {
       scan_.thumbIndex++;
       return false;
     }
-    const std::string cachePath = bookCachePath(book.path);
-    std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbH) + ".bmp";
 
     // Index shortcut: a record whose size, modification stamp and cover height all still match
     // was verified by an earlier scan, so skip the file open entirely. Only books the index
     // does not vouch for pay for thumbHeightValid() -- that per-book open on every Library
     // visit is what made this pass expensive on a full card.
     uint32_t bookSize = 0, bookStamp = 0;
+    uint64_t keySize = 0;
+    uint32_t keyTime = 0;
     {
       HalFile bf;
       if (Storage.openFileForRead("LIB", book.path, bf)) {
         bookSize = static_cast<uint32_t>(bf.size());
         bookStamp = bf.modifiedStamp();
+        keySize = bf.fileSize64();
+        keyTime = bf.modificationTime();
       }
     }
+    // The book is already open for the index check, so the cache key reuses its size and date.
+    const std::string cachePath = keySize != 0 ? bookCachePath(book.path, keySize, keyTime) : bookCachePath(book.path);
+    std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbH) + ".bmp";
     const uint32_t bookHash = static_cast<uint32_t>(std::hash<std::string>{}(book.path));
     const LibraryIndexEntry* indexed = findIndexEntry(bookHash);
     // The index knows a thumb WAS produced; it cannot know the file is still there. Trusting the

@@ -228,6 +228,8 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_TRANSLATION_SETTINGS, SettingAction::TranslationSettings);
   addAction(SettingsSection::Reader, StrId::STR_HYPHENATION_LANGUAGES, SettingAction::HyphenationLanguages);
   if (section == SettingsSection::Controls && subCategory == StrId::STR_NONE_OPT) {
+    // Remapping assigns four roles to four distinct physical front keys.
+    const bool canRemapFront = !BoardConfig::hasTouch() && BoardConfig::hasHorizontalKeys();
     if (controlsGroup == ControlsGroup::Root) {
       if (BoardConfig::hasHomeKey()) {
         addAction(section, StrId::STR_HOME_BUTTON, SettingAction::HomeButton);
@@ -238,7 +240,7 @@ void SettingsActivity::rebuildSettings() {
                           return sectionFor(setting) == section && showOnDevice(setting) &&
                                  belongsToControlsGroup(setting, group);
                         }) ||
-            (group == ControlsGroup::Front && !BoardConfig::hasTouch())) {
+            (group == ControlsGroup::Front && canRemapFront)) {
           addAction(section, title, action);
         }
       };
@@ -248,7 +250,7 @@ void SettingsActivity::rebuildSettings() {
       }
       addGroup(ControlsGroup::Side, StrId::STR_SIDE_BUTTONS, SettingAction::ControlsSide);
       addGroup(ControlsGroup::Touch, StrId::STR_TAPS_AND_GESTURES, SettingAction::ControlsTouch);
-    } else if (controlsGroup == ControlsGroup::Front && !BoardConfig::hasTouch()) {
+    } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
   }

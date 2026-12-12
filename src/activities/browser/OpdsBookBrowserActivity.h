@@ -12,6 +12,7 @@
 #include "activities/CatalogActivity.h"
 #include "components/HomeTabBar.h"
 #include "network/OpdsHttpTransport.h"
+#include "util/OpdsTruncationNotice.h"
 
 struct DetailsSpec;
 
@@ -62,6 +63,7 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
   // Feed-reported pagination ("Page N of M" between the arrows); 0 = unknown.
   int pageCurrent = 0;
   int pageTotal = 0;
+  OpdsTruncationNotice truncationNotice;
   void setSearchQuery(const std::string& query);
   // The book the open details page acquires, and its cover art on an SD temp
   // (removed when the page closes).
@@ -107,6 +109,7 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
   void buildPaginationBar(UiScreen& screen);
   void followPageLink(const std::string& href);
   void buildBrowsingScreen(UiScreen& screen);
+  void buildTruncationNotice(UiScreen& screen);
   static void onPageEvent(const freeink::ui::ActionEvent& event, void* user);
 
   // LCP acquisition: fetch the license, fulfill through the LCP service,

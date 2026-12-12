@@ -67,6 +67,7 @@
 #include "MappedInputManager.h"
 #include "ProgressMapper.h"
 #include "QrDisplayActivity.h"
+#include "QueuedTurns.h"
 #include "ReaderActivity.h"
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
@@ -322,8 +323,9 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
     return;
   }
 
-  // Cache dir is keyed by hash of the epub path (see Epub ctor), so it must be re-keyed.
-  const std::string newCachePath = bookCachePath(dstPath);
+  // The cache folder name includes the path hash, so it must be re-keyed.
+  // A rename target: no old-style folder at dstPath may be moved onto this name first.
+  const std::string newCachePath = bookCachePath(dstPath, dstPath);
   bool cacheMoved = false;
   if (!oldCachePath.empty() && Storage.exists(oldCachePath.c_str())) {
     cacheMoved = Storage.rename(oldCachePath.c_str(), newCachePath.c_str());
@@ -1782,8 +1784,23 @@ void EpubReaderActivity::readerLoop() {
       return;
     }
     const bool forward = pendingManualTurn > 0;
+    int queued = forward ? pendingManualTurn : -pendingManualTurn;
     pendingManualTurn = 0;
-    const bool succeeded = pageTurn(forward);
+    // Presses queued while the panel was busy collapse into one refresh: the lock keeps the render
+    // task off until the last turn, and pageTurn() takes it nested. A run stops at a chapter edge
+    // or at the end of a chapter that is still being laid out; the rest of it is dropped.
+    // A vertical build holds the lock for its whole run, so a turn it serves takes one press.
+    bool succeeded = false;
+    if (buildServingTurns) {
+      succeeded = pageTurn(forward);
+    } else {
+      RenderLock lock(*this);
+      const int startSpine = currentSpineIndex;
+      while (queued-- > 0 && pageTurn(forward)) {
+        succeeded = true;
+        if (currentSpineIndex != startSpine || (section && section->isBuilding())) break;
+      }
+    }
     notePageTurn(forward, succeeded);
     if (succeeded && pendingManualTurnTouch) haptic_feedback::touchAction();
     pendingManualTurnTouch = false;
@@ -1876,10 +1893,10 @@ void EpubReaderActivity::readerLoop() {
   // lastPageTurnTime gap bridges that startup latency; after it, peek() takes
   // over for the rest of the (variable-length) render. The press is latched, not
   // dropped: the consume block above runs it on the first idle tick, so one
-  // eager tap during a slow render still turns the page. Latching (assign, not
-  // increment) means mashing collapses to a single queued turn.
+  // eager tap during a slow render still turns the page. Up to four presses
+  // either way are counted and applied together.
   if (turnGuardActive) {
-    pendingManualTurn = prevTriggered ? -1 : 1;
+    pendingManualTurn = queueTurn(pendingManualTurn, !prevTriggered);
     pendingManualTurnTouch = touch.prev || touch.next;
     return;
   }

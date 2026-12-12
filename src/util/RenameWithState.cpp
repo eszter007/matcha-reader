@@ -58,7 +58,7 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
     bool cacheMoved = false;
     bool marksMoved = false;
     const std::string oldCache = ::bookCachePath(bookPath);
-    const std::string newCache = ::bookCachePath(newBookPath);
+    const std::string newCache = ::bookCachePath(newBookPath, bookPath);
     if (!moveState(oldCache, newCache, cacheMoved, logTag)) {
       allMoved = false;
       return false;
@@ -76,7 +76,7 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
   const auto rollBackState = [&]() {
     bookwalk::forEachBook(oldPath, 0, [&](const std::string& bookPath) {
       const std::string newBookPath = rebase(bookPath, oldPath, newPath);
-      moveStateBack(::bookCachePath(newBookPath), ::bookCachePath(bookPath), logTag);
+      moveStateBack(::bookCachePath(newBookPath, bookPath), ::bookCachePath(bookPath), logTag);
       if (FsHelpers::hasReflowableBookExtension(bookPath)) {
         moveStateBack(BookmarkUtil::getBookmarkPath(newBookPath), BookmarkUtil::getBookmarkPath(bookPath), logTag);
       }
@@ -102,7 +102,8 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
   // so each entry is mapped back to find what it used to be.
   bookwalk::forEachBook(newPath, 0, [&](const std::string& newBookPath) {
     const std::string oldBookPath = rebase(newBookPath, newPath, oldPath);
-    RECENT_BOOKS.updatePath(oldBookPath, newBookPath, ::bookCachePath(oldBookPath), ::bookCachePath(newBookPath));
+    RECENT_BOOKS.updatePath(oldBookPath, newBookPath, ::bookCachePath(oldBookPath, newBookPath),
+                            ::bookCachePath(newBookPath, newBookPath));
     return true;
   });
   // Pass 4: insights, which are filed under the book path too.

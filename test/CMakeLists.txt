@@ -54,6 +54,9 @@ add_subdirectory(ot_shaper)
 add_subdirectory(complex_shaper)
 add_subdirectory(flash_blob_cache)
 add_subdirectory(text_block_display)
+add_subdirectory(queued_turns)
+add_subdirectory(text_transform)
+add_subdirectory(scaled_glyph)
 add_subdirectory(opds_filename)
 add_subdirectory(url_utils)
 add_subdirectory(recent_pages)
@@ -121,6 +124,7 @@ add_subdirectory(absolute_grayscale)
 add_subdirectory(gif_support)
 
 add_subdirectory(bmp_to_bmp)
+add_subdirectory(png_to_bmp)
 
 add_subdirectory(sd_card_font)
 add_subdirectory(sd_font_registry)
@@ -139,6 +143,9 @@ add_subdirectory(protected_paths)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)
+add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+  "CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+  ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_ops/run_image_ops.py)
 add_test(NAME translation_spacing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_translation_spacing.py)
 add_test(NAME TrustedTimeTimezone COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_trusted_time.py)
 add_test(NAME RemoteButtonInputIntegration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_remote_button_input.py)

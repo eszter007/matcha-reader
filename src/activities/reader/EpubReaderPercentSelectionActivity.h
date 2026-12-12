@@ -7,7 +7,7 @@
 
 class EpubReaderPercentSelectionActivity final : public Activity, private UiAppHost {
  public:
-  // Slider-style percent selector for jumping within a book.
+  // Whole-percent selector for jumping within a book.
   explicit EpubReaderPercentSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                               int initialPercent, bool scrubOnEnter = false);
 
@@ -21,14 +21,12 @@ class EpubReaderPercentSelectionActivity final : public Activity, private UiAppH
   // diff and would show through this screen. Scrubbed once on the first paint.
   const bool scrubOnEnter_;
   bool firstPaint_ = true;
-  // The UiAppHost app hosts the shared slider dialog popup (capsule slider,
-  // [-] [+] [Confirm] buttons) drawn over the screen underneath; the header
-  // stays on GUI.drawHeader.
   static void percentScreen(UiScreen& screen, void* user);
-  static void onSliderEvent(const freeink::ui::ActionEvent& event, void* user);
-  static void onStepEvent(const freeink::ui::ActionEvent& event, void* user);
-  static void onOkEvent(const freeink::ui::ActionEvent& event, void* user);
+  static void onKeypadEvent(const freeink::ui::ActionEvent& event, void* user);
   void buildPercentScreen(UiScreen& screen);
+  void buildKeypad(UiScreen& screen);
+  void handleKey(int value, bool fromTouch = false);
+  void moveKeypadFocus(int row, int column);
   void cancel();
   void confirm();
 
@@ -37,12 +35,9 @@ class EpubReaderPercentSelectionActivity final : public Activity, private UiAppH
 
   ButtonNavigator buttonNavigator;
 
-  // Swallow the swipe/tap fallout of a slider drag so its release can't trigger
-  // the back gesture and cancel the dialog, or step the percent as a swipe.
-  bool draggingSlider = false;
+  bool keypadActive = false;
+  bool hasTyped = false;
+  int8_t keypadFocus = 0;
 
-  // Change the current percent by a delta and wrap within bounds.
   void adjustPercent(int delta);
-  // Absolute percent (clamped 0-100), from slider drag/tap positions.
-  void setPercent(int value);
 };

@@ -1,6 +1,7 @@
 # File Formats
 
-These formats describe the SD-card cache files under `/.crosspoint/epub_<hash>/`.
+These formats describe the SD-card cache files under
+`/.crosspoint/epub_<hash>_<size>_<mtime>/`.
 All POD fields are written in the ESP32 little-endian representation used by
 `Serialization.h`; strings are length-prefixed UTF-8.
 
@@ -138,6 +139,16 @@ A section whose font is not loaded, or whose content key, size or bit depth diff
 version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
+
+### Version 122 (fork numbering)
+
+Binary layout unchanged. CSS `text-transform` now changes the case of Latin, Greek and Cyrillic
+letters, not only ASCII, so cached words are rebuilt.
+
+### Version 121 (fork numbering)
+
+Binary layout unchanged. Upstream merge (their v79): closing punctuation after an explicit hyphen
+or em dash stays attached to it, so cached line breaks are rebuilt.
 
 ### Version 119 (fork numbering)
 
@@ -816,7 +827,7 @@ Per-book furigana glossary: unique `(base text, ruby reading)` pairs harvested f
 lookup consults it so "In this book: <reading>" can be shown for later, bare-kanji
 occurrences of a word whose reading the book annotated only on first appearance.
 
-Location: `.crosspoint/epub_<hash>/ruby.bin`. Unlike section caches the pairs depend
+Location: `.crosspoint/epub_<hash>_<size>_<mtime>/ruby.bin`. Unlike section caches the pairs depend
 only on book content — never on font, margins, or viewport — so the file survives
 relayouts and is only removed with the book's cache directory.
 

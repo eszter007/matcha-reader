@@ -1,5 +1,7 @@
 #include "InflectionRules.h"
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -356,31 +358,22 @@ bool endsWith(const std::string& word, const char* suffix, size_t suffixLen) {
   return word.size() > suffixLen && word.compare(word.size() - suffixLen, suffixLen, suffix) == 0;
 }
 
-// Lowercase the accented capitals French uses. Dictionary::cleanWord() folds
-// ASCII only, so a sentence-initial "École" or "Être" keeps its capital and can
+// Lowercase non-ASCII capitals (accented Latin, Greek, Cyrillic). Dictionary::cleanWord()
+// folds ASCII only, so a sentence-initial "École" or "Слово" keeps its capital and can
 // never match a lowercase headword under the index's ASCII-only comparator.
-// Folding a copy and probing it as a candidate — rather than folding the key in
-// place — keeps a dictionary whose headword really is capitalised reachable by
-// the exact match that runs first.
+// Folding a copy and probing it as a candidate, not folding the key in place, keeps a
+// dictionary whose headword really is capitalised reachable by the exact match that runs first.
 // False when nothing changed.
 bool foldAccentedCase(const std::string& in, std::string& out) {
-  out = in;
+  out.clear();
+  out.reserve(in.size());
   bool changed = false;
-  for (size_t i = 0; i + 1 < out.size(); i++) {
-    const auto lead = static_cast<unsigned char>(out[i]);
-    const auto next = static_cast<unsigned char>(out[i + 1]);
-    // À-Þ (C3 80-C3 9E) lowercase by +0x20, skipping × (C3 97), which is maths.
-    if (lead == 0xC3 && next >= 0x80 && next <= 0x9E && next != 0x97) {
-      out[i + 1] = static_cast<char>(next + 0x20);
-      changed = true;
-    } else if (lead == 0xC5 && next == 0x92) {  // Œ → œ
-      out[i + 1] = static_cast<char>(0x93);
-      changed = true;
-    } else if (lead == 0xC5 && next == 0xB8) {  // Ÿ → ÿ (C3 BF, not C5 B9)
-      out[i] = static_cast<char>(0xC3);
-      out[i + 1] = static_cast<char>(0xBF);
-      changed = true;
-    }
+  const auto* p = reinterpret_cast<const unsigned char*>(in.c_str());
+  while (*p) {
+    const uint32_t cp = utf8NextCodepoint(&p);
+    const uint32_t lower = cp < 0x80 ? cp : utf8ToLower(cp);
+    changed = changed || lower != cp;
+    utf8AppendCodepoint(lower, out);
   }
   return changed;
 }

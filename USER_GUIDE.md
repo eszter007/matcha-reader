@@ -119,7 +119,7 @@ The X4 Pro and the M5Stack Paper Mono have a built-in light. On the X4 Pro you c
 
 * **Open the panel:** Swipe down from the top edge of the screen. This works on almost every screen, including Home, Browse Files and a book. Tapping the status bar at the top also opens it.
 * **Adjust the light:** Drag the **Brightness** and **Warmth** sliders. The light changes as you drag.
-* **Turn the light on or off:** Tap the **Light** button in the row of quick buttons, or press **Confirm**. The same row has **Dark**, **Refresh**, **Rotate** and **Touch**, and on devices with Bluetooth a **Bluetooth** button for the page turner. Each icon shows what a tap does: **Rotate** shows the page the way it will turn to.
+* **Turn the light on or off:** Tap the **Light** button in the row of quick buttons, or press **Confirm**. The same row has **Dark**, **Refresh**, **Rotate** and **Touch**, and on devices with Bluetooth a **Bluetooth** button for the page turner. Each icon shows what a tap does: **Rotate** shows the page the way it will turn to. With **Touch** off, a tap in the middle of a page no longer opens the reader menu; swipe down from the top edge to turn touch back on.
 * **Use the buttons:** While the panel is open, **Side Up**/**Side Down**, **Left**/**Right** and the page-turn buttons change the brightness. Hold a button to keep changing it. On devices with side buttons on the edge, the upper button always makes the light brighter.
 * **Close the panel:** Swipe up, tap below the panel, or press **Back**.
 * **Quick on/off (X4 Pro only):** Double-click **Power**. This shortcut is **Double click** in **Settings → Controls → Power button** and is set to **Frontlight** by default.
@@ -169,7 +169,7 @@ the levels change at the wrong times.
 
 ### Power On / Off
 
-**Hold the Power button for about half a second** to turn the device on or off.
+**Hold the Power button for about half a second** to turn the device on or off. This applies on every device.
 
 To turn the device off with a short press instead, set **Short click** to **Sleep** in **Settings → Controls → Power button** (see **[Controls Settings](#367-controls)**).
 
@@ -825,7 +825,9 @@ In the Cover Grid theme the server list and the catalog keep the bottom bar, wit
    - **Custom Header 1** and **Custom Header 2**: Only if your server's instructions tell you to set them. Most people leave these empty.
 4. To remove a server, open it and select **Delete Server**.
 
-The same **OPDS Servers** screen also has **Download folder** (where downloaded books are saved) and **Filename format** (how they are named).
+The same **OPDS Servers** screen also has **Download folder** (where downloaded books are saved) and **Filename format** (how they are named: **Author - Title**, the default, **Title - Author**, **Title**, or **Server
+Filename**, the name the server gives the file). A very long feed shows only its first entries, with a note at the
+bottom of the list.
 
 > [!NOTE]
 > Logins use standard "Basic" authentication. If your Calibre Content Server requires a login, set its authentication type to **Basic** (Digest does not work).
@@ -1140,6 +1142,10 @@ You can give each side button a different job (e.g. Sleep or Footnotes) in **Set
 
 The Power button can turn pages too. Set **Short click** in **Settings → Controls → Power button** to **Next Page** or **Previous Page**.
 
+In EPUB books, page-turn presses made while the screen is still refreshing are counted, up to four in either
+direction. When the screen is free, the reader goes straight to the page you asked for and draws only that one. A run of
+presses stops at the end of a chapter.
+
 ### Chapter Navigation
 
 To jump a whole chapter with a long press, open **Settings → Controls → Front buttons** (or **Side buttons**) and set **Page turn long press** to **Chapter Skip**. It is off by default.
@@ -1243,7 +1249,7 @@ The menu shows these entries, top to bottom. Some only appear when they apply to
 | **Bluetooth Page Turner** | Connects a Bluetooth page turner. Only in builds that support it. |
 | **Look Up** | Looks up a word in your StarDict dictionary. Shown once a dictionary is selected. Hidden in Japanese books, and in Chinese books that use Word Lookup. |
 | **Auto Turn (Pages Per Minute)** | Turns pages automatically (see [Auto Page Turn](#auto-page-turn)). |
-| **Go to %** | Jumps to a point in the book by percentage. |
+| **Go to %** | Jumps to a point in the book by percentage. Hold **Confirm** to type the percentage on a keypad. |
 | **Take screenshot** | Saves the screen as an image in the `screenshots/` folder on the SD card. |
 | **Show page as QR** | Shows the text of the current page as a QR code, so you can scan it with your phone. |
 | **Go Home** | Closes the book and opens the Home screen. |
@@ -2123,4 +2129,7 @@ book. If a book crashes while opening, the next start goes to Home on its own.
 **Broken cache or settings:** delete the `.crosspoint` folder on the SD card. This also removes your reading
 positions, saved Wi-Fi networks and settings. Your reading insights are kept. To lose less, delete only part of it:
 `settings.json` resets your settings, `state.json` resets what the device remembers between restarts, and the
-`epub_*` folders hold each book's prepared pages and reading position.
+`epub_*` folders hold each book's prepared pages and reading position. A book's folder name includes its file size
+and date, so copying a changed file over a book starts that book fresh. Folders made by older firmware are renamed
+the first time the book is opened or shown, so reading positions are kept after an update. The folder of a replaced
+book stays on the card until you clear the cache.

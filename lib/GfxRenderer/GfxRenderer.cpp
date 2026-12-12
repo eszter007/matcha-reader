@@ -7,6 +7,7 @@
 #include <FontDecompressor.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
+#include <ImageOpsConfig.h>
 #include <IndicReorder.h>
 #include <IndicScripts.h>
 #include <Logging.h>
@@ -23,7 +24,12 @@
 #include "../Memory/Memory.h"
 #include "FontCacheManager.h"
 #include "GlyphBitmap.h"
+#include "ScaledGlyph.h"
 #include "TextAdvance.h"
+
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include "ImagePackedWriter.h"
+#endif
 
 namespace {
 constexpr int trackingBetween(const uint32_t leftCp, const uint32_t rightCp, const int8_t tracking) {
@@ -646,15 +652,36 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
   // The bearings are halved for the same reason baseX/baseY halve them: the grid is half-size.
   const int outerBase = cursorX + glyph->top / 2;
   const int innerBase = cursorY + glyph->left / 2;
-  const auto plot = [&](const int dstX, const int dstY) {
+  const auto plotInk = [&](const int dstX, const int dstY, const bool state) {
     if constexpr (Rotation == TextRotation::Rotated90CCW) {
-      renderer.drawPixel(outerBase - dstY, innerBase + dstX, pixelState);
+      renderer.drawPixel(outerBase - dstY, innerBase + dstX, state);
     } else {
-      renderer.drawPixel(baseX + dstX, baseY + dstY, pixelState);
+      renderer.drawPixel(baseX + dstX, baseY + dstY, state);
     }
   };
+  const auto plot = [&](const int dstX, const int dstY) { plotInk(dstX, dstY, pixelState); };
 
-  if (fontData->is2Bit) {
+  if (fontData->is2Bit && renderMode != GfxRenderer::BW) {
+    // Gray passes: each destination pixel takes the area-weighted mean level of the source pixels
+    // it covers, then marks the planes as an unscaled glyph's pixel of that level would.
+    const auto sample = [&](const int x, const int y) -> int {
+      const int pos = y * srcW + x;
+      return (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
+    };
+    for (int dstY = 0; dstY < dstH; dstY++) {
+      const scaledGlyph::SrcSpan rows =
+          scaledGlyph::srcSpan(dstY, srcH, scaledGlyph::SUP_SUB_SCALE_NUM, scaledGlyph::SUP_SUB_SCALE_DEN);
+      for (int dstX = 0; dstX < dstW; dstX++) {
+        const int bmpVal =
+            3 - scaledGlyph::downscaledLevel(sample, srcW, rows, dstX, dstY, scaledGlyph::SUP_SUB_SCALE_NUM,
+                                             scaledGlyph::SUP_SUB_SCALE_DEN);
+        if ((renderMode == GfxRenderer::GRAYSCALE_MSB && (bmpVal == 1 || bmpVal == 2)) ||
+            (renderMode == GfxRenderer::GRAYSCALE_LSB && bmpVal == 1)) {
+          plotInk(dstX, dstY, false);
+        }
+      }
+    }
+  } else if (fontData->is2Bit) {
     // 2-bit packed format: 4 pixels per byte, MSB first, 2 bits per pixel.
     // raw value: 0=white, 1=light-gray, 2=dark-gray, 3=black.
     for (int dstY = 0; dstY < dstH; dstY++) {
@@ -2170,6 +2197,50 @@ void GfxRenderer::drawIcon(const uint8_t bitmap[], const int x, const int y, con
   }
 }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+namespace {
+imagePacked::Writer makeImagePackedWriter(const GfxRenderer& renderer, int width, int imageX, int first, int end,
+                                          bool monochrome, bool transparent, bool enabled) {
+  glyphBitmap::Target target{renderer.getWriteTarget(),  renderer.getDisplayWidth(), renderer.getDisplayWidthBytes(),
+                             renderer.getWriteOriginY(), renderer.getWriteRows(),    {}};
+  auto& frame = target.frame;
+  const auto orientation = renderer.getOrientation();
+  const int w = renderer.getDisplayWidth(), h = renderer.getDisplayHeight();
+  rotateCoordinates(orientation, imageX, 0, &frame.x, &frame.y, w, h);
+  int px, py;
+  rotateCoordinates(orientation, imageX + 1, 0, &px, &py, w, h);
+  frame.dxX = px - frame.x;
+  frame.dxY = py - frame.y;
+  rotateCoordinates(orientation, imageX, 1, &px, &py, w, h);
+  frame.dyX = px - frame.x;
+  frame.dyY = py - frame.y;
+  const auto clip = renderer.getClipRect();
+  first = std::max({first, -imageX, clip[0] - imageX});
+  end = std::min({end, renderer.getScreenWidth() - imageX, clip[0] + clip[2] - imageX});
+  const auto mode = renderer.getRenderMode();
+  auto plane = glyphBitmap::Plane::BW;
+  if (!monochrome) {
+    switch (mode) {
+      case GfxRenderer::BW:
+        break;
+      case GfxRenderer::GRAYSCALE_LSB:
+        plane = glyphBitmap::Plane::GrayLSB;
+        break;
+      case GfxRenderer::GRAYSCALE_MSB:
+        plane = glyphBitmap::Plane::GrayMSB;
+        break;
+      default:
+        enabled = false;
+        break;
+    }
+  }
+  return imagePacked::Writer(target, width, first, end, std::max(0, clip[1]),
+                             std::min(renderer.getScreenHeight(), clip[1] + clip[3]), plane,
+                             renderer.grayPlanesAreAbsolute(), transparent, enabled);
+}
+}  // namespace
+#endif
+
 bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, const int maxWidth, const int maxHeight,
                              const float cropX, const float cropY, const bool allowUpscale,
                              const bool whiteAsTransparent, const bool ditherGrays) const {
@@ -2238,6 +2309,14 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   auto* outputRow = rowScratch.get();
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  bool canPack = !isScaled;
+#ifdef BOARD_HAS_PSRAM
+  canPack = canPack && !_grayPairMsb;
+#endif
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x - cropPixX, cropPixX, bitmap.getWidth() - cropPixX,
+                                      false, whiteAsTransparent, canPack);
+#endif
   for (int bmpY = 0; bmpY < (bitmap.getHeight() - cropPixY); bmpY++) {
     // The BMP's (0, 0) is the bottom-left corner (if the height is positive, top-left if negative).
     // Screen's (0, 0) is the top-left corner.
@@ -2269,6 +2348,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = cropPixX; bmpX < bitmap.getWidth() - cropPixX; bmpX++) {
       int screenX = bmpX - cropPixX;
       if (isScaled) {
@@ -2298,6 +2380,9 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
     }
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   const int sourceWidth = bitmap.getWidth() - cropPixX * 2;
   const int sourceHeight = bitmap.getHeight() - cropPixY * 2;
   const int renderedWidth = isScaled ? static_cast<int>(std::floor((sourceWidth - 1) * scale)) + 1 : sourceWidth;
@@ -2353,6 +2438,13 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
   auto* outputRow = rowScratch.get();
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  bool canPack = !isScaled;
+#ifdef BOARD_HAS_PSRAM
+  canPack = canPack && !_grayPairMsb;
+#endif
+  auto packed = makeImagePackedWriter(*this, bitmap.getWidth(), x, 0, bitmap.getWidth(), true, true, canPack);
+#endif
   const int screenW = getScreenWidth();
   const int screenH = getScreenHeight();
 
@@ -2404,6 +2496,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
       continue;
     }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+    if (packed.writeRow(outputRow, screenY)) continue;
+#endif
     for (int bmpX = 0; bmpX < srcW; bmpX++) {
       int screenX = x + (isScaled ? ((bmpX * scaleFP) >> 16) : bmpX);
       if (screenX >= screenW) {
@@ -2425,6 +2520,9 @@ bool GfxRenderer::drawBitmap1Bit(const Bitmap& bitmap, const int x, const int y,
     }
   }
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  packed.flush();
+#endif
   const int renderedWidth =
       isScaled ? static_cast<int>(std::floor((bitmap.getWidth() - 1) * scale)) + 1 : bitmap.getWidth();
   const int renderedHeight =

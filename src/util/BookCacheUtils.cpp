@@ -9,7 +9,22 @@
 
 #include <cstring>
 
+#include "BookProgress.h"
 #include "ClippingStore.h"
+
+namespace {
+// Resolved while the book file still exists: the EPUB key includes its size and date.
+std::string getBookCachePath(const std::string& path) {
+  if (!FsHelpers::hasReflowableBookExtension(path) && !FsHelpers::hasXtcExtension(path)) return "";
+  return bookCachePath(path);
+}
+
+void removeCacheDir(const std::string& cachePath) {
+  if (!cachePath.empty() && Storage.exists(cachePath.c_str()) && !Storage.removeDir(cachePath.c_str())) {
+    LOG_ERR("BookCache", "Failed to clear cache: %s", cachePath.c_str());
+  }
+}
+}  // namespace
 
 bool isBookCacheDirectoryName(const char* name) {
   if (!name) {
@@ -26,13 +41,7 @@ bool isBookCacheDirectoryName(const char* name) {
 }
 
 void clearBookCache(const std::string& path) {
-  if (FsHelpers::hasReflowableBookExtension(path)) {
-    Epub(path, "/.crosspoint").clearCache();
-  } else if (FsHelpers::hasXtcExtension(path)) {
-    Xtc(path, "/.crosspoint").clearCache();
-  } else {
-    return;
-  }
+  removeCacheDir(getBookCachePath(path));
   LOG_DBG("BookCache", "Done checking metadata cache for: %s", path.c_str());
 }
 
@@ -64,8 +73,9 @@ void sleepImageChanged(const char* path) {
 }
 
 bool removeBookFile(const std::string& path) {
+  const std::string cachePath = getBookCachePath(path);
   if (!Storage.remove(path.c_str())) return false;
   sleepImageChanged(path.c_str());
-  clearBookCache(path);
+  removeCacheDir(cachePath);
   return ClippingStore::deleteForFilePath(path, "epub");
 }
