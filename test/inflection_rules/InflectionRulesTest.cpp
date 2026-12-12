@@ -207,6 +207,12 @@ TEST(French, FoldsAccentedCapitals) {
   EXPECT_TRUE(contains(french("Œuvre"), "œuvre"));
 }
 
+TEST(Generic, FoldsGreekAndCyrillicCapitals) {
+  EXPECT_TRUE(contains(generic("Слово"), "слово"));
+  EXPECT_TRUE(contains(generic("Ёлка"), "ёлка"));
+  EXPECT_TRUE(contains(generic("Άνθρωπος"), "άνθρωπος"));
+}
+
 TEST(French, FoldingFeedsTheRewritePass) {
   // The rewrite pass runs on the folded stem, so one variants() call spans both.
   EXPECT_TRUE(contains(french("Élevait"), "élever"));
