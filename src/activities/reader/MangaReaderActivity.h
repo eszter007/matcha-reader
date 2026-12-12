@@ -333,6 +333,12 @@ class MangaReaderActivity final : public PagedReaderActivity {
   //    new page's panelDims/flags.
   TaskHandle_t prefetchTaskHandle = nullptr;
   std::atomic<bool> prefetchExitRequested{false};
+  // Set while render() runs. The input loop also takes RenderLock briefly on every tick to read
+  // touch, so RenderLock::peek() alone would cancel nearly every background decode.
+  std::atomic<bool> renderActive_{false};
+  // Set by prefetchShouldCancel() when it asked for an abort, so a decode that stopped for a
+  // render that has since finished is retried instead of recorded as a failure.
+  mutable std::atomic<bool> prefetchCancelled_{false};
   std::atomic<bool> prefetchTaskExited{false};
   std::atomic<bool> prefetchBusy{false};
   std::atomic<uint32_t> pageGeneration{0};
