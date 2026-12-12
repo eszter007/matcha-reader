@@ -73,8 +73,9 @@ bool writePageProgress(const std::string& path, const uint32_t page) {
     return ProgressFile::writeAtomic(cachePath, data, sizeof(data));
   }
   if (!manga::MangaBook::isMangaFolder(path)) return false;
-  // MangaReaderActivity's record: page, panel (-1, the full page), panels-only flag (kept).
-  uint8_t data[7] = {};
+  // MangaReaderActivity's record: page, panel (-1, the full page), panels-only and
+  // panel-zoom-used flags (kept).
+  uint8_t data[8] = {};
   {
     HalFile f;
     if (ProgressFile::openForRead("PROG", cachePath, f)) f.read(data, sizeof(data));
