@@ -187,7 +187,8 @@ void renderCanvasRow(const uint8_t* grayRow, int srcY, GifContext& ctx) {
           ctx.packedRow[dstX / 4] |= ditheredGray << (6 - (dstX % 4) * 2);
         else
 #endif
-          if (!ctx.cacheOnly) pw.writePixel(outX, ditheredGray);
+            if (!ctx.cacheOnly)
+          pw.writePixel(outX, ditheredGray);
         if (caching) cw.writePixel(outX, ditheredGray);
       }
 

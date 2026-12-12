@@ -24,7 +24,10 @@ TEST(TextTransform, LowercaseChangesLatinGreekAndCyrillic) {
 }
 
 TEST(TextTransform, LowercaseShrinksCapitalSharpS) {
-  EXPECT_EQ(transformed("STRA\xE1\xBA\x9E" "E", CssTextTransform::Lowercase), "straße");
+  EXPECT_EQ(transformed("STRA\xE1\xBA\x9E"
+                        "E",
+                        CssTextTransform::Lowercase),
+            "straße");
 }
 
 TEST(TextTransform, CapitalizeSkipsLeadingPunctuation) {
