@@ -1248,6 +1248,8 @@ constexpr int DEP_LABEL_GAP = 9;
 constexpr int DEP_MAX_ROW_STEP = 136;
 // Screens shorter than this use the compact tiles.
 constexpr int DEP_COMPACT_BELOW = 760;
+// Space between the rows and a cat beside them.
+constexpr int DEP_CAT_GAP = 8;
 
 struct DepartureTiles {
   int tileW;
@@ -1261,18 +1263,14 @@ constexpr DepartureTiles DEP_REGULAR = {58, 90, 6, 100, DepDigits};
 constexpr DepartureTiles DEP_COMPACT = {44, 68, 5, 88, DepDigitsCompact};
 
 struct DepartureCat {
-  GrayLogo::Size size;
-  int width;
-  int height;
+  GrayLogo::Box box;
   // The built-in cat draws nothing in the leftmost openLeft columns of its top openRows rows, so a
   // row's label may reach into that corner.
   int openLeft;
   int openRows;
+  // Only a custom logo, which scales to any box, tries this one.
+  bool customOnly;
 };
-
-// Largest first: the screen uses the biggest cat that leaves the rows room.
-constexpr DepartureCat DEP_CATS[] = {{GrayLogo::Size::Regular, GrayLogo::WIDTH, GrayLogo::HEIGHT, 24, 72},
-                                     {GrayLogo::Size::Small, GrayLogo::SMALL_WIDTH, GrayLogo::SMALL_HEIGHT, 0, 0}};
 
 // Draws one bitmap from the inflated lettering, a horizontal run of ink at a time.
 void drawDepartureBitmap(const GfxRenderer& renderer, const uint8_t* type, const DepartureBitmap& bitmap, const int x,
@@ -1372,16 +1370,24 @@ void SleepActivity::renderDeparturesSleepScreen() const {
   const int bezel = std::max(pageWidth - content.x - content.width, pageHeight - content.y - content.height);
   const int catInset = std::max(10, bezel + corner * 3 / 10);
   const bool builtinCat = !GrayLogo::customLogoPresent();
+  // Largest first: the screen uses the biggest logo that leaves the rows room. Between the cat's two
+  // sizes, a custom logo tries the widest box beside the rows.
+  const int fittedW =
+      std::clamp(pageWidth - catInset - rowsRight - DEP_CAT_GAP, GrayLogo::SMALL_WIDTH, GrayLogo::WIDTH);
+  const DepartureCat candidates[] = {{GrayLogo::REGULAR_BOX, 24, 72, false},
+                                     {{fittedW, fittedW * GrayLogo::HEIGHT / GrayLogo::WIDTH}, 0, 0, true},
+                                     {GrayLogo::SMALL_BOX, 0, 0, false}};
   const DepartureCat* cat = nullptr;
   int catX = 0;
   int catY = 0;
   int rowStep = 0;
-  for (const DepartureCat& candidate : DEP_CATS) {
-    const int x = pageWidth - candidate.width - catInset;
-    const int top = pageHeight - candidate.height - catInset;
-    int limit = top + candidate.height / 2 - blockH / 2 - 16;
-    if (rowsRight + 8 > x) {
-      const bool besideOpenCorner = builtinCat && rowsRight + 8 <= x + candidate.openLeft;
+  for (const DepartureCat& candidate : candidates) {
+    if (builtinCat && candidate.customOnly) continue;
+    const int x = pageWidth - candidate.box.width - catInset;
+    const int top = pageHeight - candidate.box.height - catInset;
+    int limit = top + candidate.box.height / 2 - blockH / 2 - 16;
+    if (rowsRight + DEP_CAT_GAP > x) {
+      const bool besideOpenCorner = builtinCat && rowsRight + DEP_CAT_GAP <= x + candidate.openLeft;
       limit = std::min(limit, top + (besideOpenCorner ? candidate.openRows : 8));
     }
     const int step = (limit - layout.firstRow - layout.tileH - labelH) / 2;
@@ -1405,14 +1411,14 @@ void SleepActivity::renderDeparturesSleepScreen() const {
   }
 
   // NEXT / ONE MORE CHAPTER, centred on the cat's height, or at the foot of the screen without it.
-  int y = cat ? catY + cat->height / 2 - blockH / 2 : pageHeight - 40 - blockH;
+  int y = cat ? catY + cat->box.height / 2 - blockH / 2 : pageHeight - 40 - blockH;
   drawDepartureBitmap(renderer, type.get(), DepWordNext, DEP_MARGIN, y, true);
   y += DepWordNext.height + 16;
   drawDepartureBitmap(renderer, type.get(), DepWordOneMore, DEP_MARGIN, y, true);
   y += DepWordOneMore.height + 14;
   drawDepartureBitmap(renderer, type.get(), DepWordChapter, DEP_MARGIN, y, true);
   type.reset();  // before the small cat inflates its own buffer
-  if (cat) GrayLogo::drawBase(renderer, catX, catY, true, cat->size);
+  if (cat) GrayLogo::drawBase(renderer, catX, catY, true, cat->box);
 
   renderer.invertScreen();
   if (!cat) {
@@ -1422,5 +1428,5 @@ void SleepActivity::renderDeparturesSleepScreen() const {
   const BwFrameKeeper bwFrame(renderer, kKeepBwFrameUnderGrayLogo);
   if (!bwFrame.ready()) LOG_ERR("SLP", "B/W sleep frame not kept; the charge strip will show the gray plane");
   renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
-  GrayLogo::flushGrayPasses(renderer, catX, catY, true, cat->size);
+  GrayLogo::flushGrayPasses(renderer, catX, catY, true, cat->box);
 }

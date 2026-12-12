@@ -10,7 +10,7 @@ class GfxRenderer;
 // ignores the grayscale render modes entirely.
 //
 // The logo is logo.bmp in the SD card's system folder (sdsystem::dir(), beside the reading stats) when that file loads,
-// scaled down to fit and centred in the WIDTH x HEIGHT (or SMALL_*) box, and the cat (images/CatLogo.h) otherwise.
+// scaled down to fit and centred in the given box, and the cat (images/CatLogo.h) otherwise.
 //
 // Usage (mirrors the cover flow):
 //   renderer.clearScreen();
@@ -33,7 +33,15 @@ constexpr int HEIGHT = 324;
 constexpr int SMALL_WIDTH = 130;
 constexpr int SMALL_HEIGHT = 183;
 
-enum class Size : uint8_t { Regular, Small };
+// The box a logo is drawn in. The cat comes in two sizes: the regular one when the box holds it, the
+// small one otherwise. A custom logo scales to any box up to WIDTH x HEIGHT.
+struct Box {
+  int width;
+  int height;
+  constexpr bool operator==(const Box&) const = default;
+};
+constexpr Box REGULAR_BOX = {WIDTH, HEIGHT};
+constexpr Box SMALL_BOX = {SMALL_WIDTH, SMALL_HEIGHT};
 // Wordmark and status line sit at the bottom of the screen, under the poster-size cat.
 constexpr int WORDMARK_FROM_BOTTOM = 96;
 constexpr int STATUS_FROM_BOTTOM = 62;
@@ -47,7 +55,7 @@ constexpr int top(const int pageHeight) {
 
 // True when the SD card holds a logo.bmp, which drawBase shows in place of the cat.
 bool customLogoPresent();
-void drawBase(const GfxRenderer& renderer, int x, int y, bool invertedScreen, Size size = Size::Regular);
+void drawBase(const GfxRenderer& renderer, int x, int y, bool invertedScreen, Box box = REGULAR_BOX);
 // Plain 1-bit rendering (dark gray -> black, light gray -> white), no gray passes needed.
 // Used on the boot screen: wake-from-sleep reboots through it, so it must stay fast, and its
 // full refresh is what wipes the sleep screen's gray charge states -- putting gray-nudged
@@ -56,5 +64,5 @@ void drawBase(const GfxRenderer& renderer, int x, int y, bool invertedScreen, Si
 void drawBw(const GfxRenderer& renderer, int x, int y);
 // Call AFTER displayGrayscaleBase(). Destroys the BW framebuffer contents (plane scratch);
 // a caller that updates the frame afterwards keeps a copy (SleepActivity BwFrameKeeper). Restores BW render mode.
-void flushGrayPasses(GfxRenderer& renderer, int x, int y, bool invertedScreen, Size size = Size::Regular);
+void flushGrayPasses(GfxRenderer& renderer, int x, int y, bool invertedScreen, Box box = REGULAR_BOX);
 }  // namespace GrayLogo
