@@ -609,7 +609,8 @@ void EndOfBookOptions::drawStub(const int x, const int y, const int w, const int
   const int ruleY = valueY + valueH + renderer.getLineHeight(SMALL_FONT_ID) + 10;
   renderer.drawLine(x + pad, ruleY, x + w - pad, ruleY, true);
   char line[64];
-  snprintf(line, sizeof(line), "%lu %s", static_cast<unsigned long>(summary.sentences), tr(STR_STAT_SENTENCES_SAVED));
+  I18N.formatCount(line, sizeof(line), StrId::STR_EOB_SENTENCES_SAVED,
+                   static_cast<int>(std::min<unsigned long>(summary.sentences, INT32_MAX)));
   renderer.drawText(UI_10_FONT_ID, x + pad, ruleY + 8, line, true);
 }
 
