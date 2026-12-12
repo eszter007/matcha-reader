@@ -182,13 +182,14 @@ void renderCanvasRow(const uint8_t* grayRow, int srcY, GifContext& ctx) {
           ditheredGray = gray / 85;
           if (ditheredGray > 3) ditheredGray = 3;
         }
+        bool drawDirect = !ctx.cacheOnly;
 #if CROSSPOINT_ACCELERATED_IMAGES
-        if (packed)
+        if (packed) {
           ctx.packedRow[dstX / 4] |= ditheredGray << (6 - (dstX % 4) * 2);
-        else
+          drawDirect = false;
+        }
 #endif
-            if (!ctx.cacheOnly)
-          pw.writePixel(outX, ditheredGray);
+        if (drawDirect) pw.writePixel(outX, ditheredGray);
         if (caching) cw.writePixel(outX, ditheredGray);
       }
 
