@@ -362,6 +362,16 @@ void TextBlock::render(const GfxRenderer& renderer, const int baseFontId, const 
   // `rubies` is only read when the line carries ruby, so it stays empty (no allocation)
   // for every line of a non-CJK book.
   const bool blockHasRuby = hasRuby();
+
+  // A gray strip pass renders the whole page once per band; skip a line whose ink cannot reach
+  // the active band before any word is shaped or measured. Always true outside strip mode. The
+  // box allows an ascender above the line top for raised combining marks and two below for
+  // descenders and decoration lines, across the full width (a negative indent inks left of x).
+  // Lines with a drop cap or ruby are always drawn: both reach well outside this box.
+  if (!dropCap.present() && !blockHasRuby &&
+      !renderer.glyphIntersectsStrip(0, y - ascender, renderer.getScreenWidth(), y + 3 * ascender)) {
+    return;
+  }
   std::vector<RubyDrawInfo> rubies;
   if (blockHasRuby) layoutRuby(renderer, fontId, x, rubies);
 

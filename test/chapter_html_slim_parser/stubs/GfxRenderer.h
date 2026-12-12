@@ -4,6 +4,7 @@
 #include <Utf8.h>
 
 #include <deque>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -42,6 +43,15 @@ class GfxRenderer {
   // Fixture metrics: every glyph is 8 px wide, a space is 4 px, kerning is zero.
   static int trackingBetween(uint32_t left, uint32_t right, int8_t tracking) {
     return left == 0 || left == ' ' || right == ' ' ? 0 : tracking;
+  }
+  // Active gray strip band as a logical rectangle [x0, x1) x [y0, y1). Unset, it matches
+  // everything, as the real renderer does outside strip mode.
+  struct StripBand {
+    int x0, y0, x1, y1;
+  };
+  std::optional<StripBand> strip;
+  bool glyphIntersectsStrip(int x0, int y0, int x1, int y1) const {
+    return !strip || !(x1 < strip->x0 || x0 >= strip->x1 || y1 < strip->y0 || y0 >= strip->y1);
   }
   bool isFontCacheScanning() const { return false; }
   void drawLine(int, int, int, int, int, bool) const {}
