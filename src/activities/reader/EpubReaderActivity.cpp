@@ -5606,8 +5606,14 @@ bool EpubReaderActivity::prewarmVerticalPageGlyphs(const VerticalPage& vpage) {
       std::accumulate(vpage.glyphs.begin(), vpage.glyphs.end(), uint8_t{0},
                       [](uint8_t m, const auto& g) { return static_cast<uint8_t>(m | (1u << (g.style & 0x03))); });
   if (styleMask == 0) styleMask = 1 << EpdFontFamily::REGULAR;
-  const std::string pageText = PageTextExtractor::fromVerticalPage(vpage);
-  fcm->prewarmCache(effectiveReaderFontId(), pageText.c_str(), styleMask, /*accumulate=*/false);
+  // Each style gets only its own glyphs: a two-glyph bold heading loaded with the whole page text
+  // costs as much as the body (a 136-glyph page took 40 KB with the heading, 16 KB without).
+  for (uint8_t style = 0; style < 4; style++) {
+    if (!(styleMask & (1u << style))) continue;
+    const std::string styleText = PageTextExtractor::fromVerticalPage(vpage, style);
+    fcm->prewarmCache(effectiveReaderFontId(), styleText.c_str(), static_cast<uint8_t>(1u << style),
+                      /*accumulate=*/false);
+  }
   return true;
 }
 
@@ -5822,6 +5828,11 @@ void EpubReaderActivity::renderVerticalGrayPlanes(const bool withText, const boo
   if (const VerticalPage* vpage = verticalSection ? verticalSection->getPage() : nullptr) {
     // Every strip re-reads an image's whole pixel cache, so images take the taller strip; text culls
     // out-of-band glyphs and stays on the smaller scratch.
+    // The post-render tail warms the next page, which evicts this one's glyphs: without them every
+    // strip of every plane loads its glyphs from SD one at a time.
+    if (withText && prewarmedVPage_ != verticalSection->currentPage && prewarmVerticalPageGlyphs(*vpage)) {
+      prewarmedVPage_ = verticalSection->currentPage;
+    }
     GrayPassSpec spec;
     spec.strips = renderer.supportsStripGrayscale();
     spec.stripRows = withImages ? 160 : 80;
@@ -5969,17 +5980,23 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   // EARLY_PREWARM_MARGIN free, load the glyphs on demand instead (~25 ms each from SD).
   bool skipPrewarm = false;
   if (!HalMemory::hasPsram()) {
-    constexpr uint32_t PREWARM_COST_PER_STYLE = 20 * 1024;
+    // Each style present loads its kern tables plus its own glyphs (prewarmVerticalPageGlyphs).
+    constexpr uint32_t PREWARM_COST_PER_STYLE = 4 * 1024;
+    constexpr uint32_t PREWARM_COST_PER_GLYPH = 128;
+    // Freed again when the prewarm returns: the codepoint list, SD read buffers and kern tables of
+    // the style being loaded. Measured ~15 KB above the settled cost on a two-style kanji page.
+    constexpr uint32_t PREWARM_TRANSIENT = 12 * 1024;
     constexpr uint32_t EARLY_PREWARM_MARGIN = 16 * 1024;
     const uint8_t styleMask =
         std::accumulate(page.glyphs.begin(), page.glyphs.end(), uint8_t{0},
                         [](uint8_t m, const auto& g) { return static_cast<uint8_t>(m | (1u << (g.style & 0x03))); });
-    const uint32_t cost = std::max(1, __builtin_popcount(styleMask)) * PREWARM_COST_PER_STYLE;
+    const uint32_t cost = std::max(1, __builtin_popcount(styleMask)) * PREWARM_COST_PER_STYLE +
+                          static_cast<uint32_t>(page.glyphs.size()) * PREWARM_COST_PER_GLYPH;
     // A style's glyph buffer is one block of up to ~14 KB, so a fragmented heap fails it too.
     constexpr uint32_t PREWARM_MIN_BLOCK = 16 * 1024;
     const uint32_t freeHeap = ESP.getFreeHeap();
     const uint32_t maxAlloc = ESP.getMaxAllocHeap();
-    skipPrewarm = freeHeap < cost + EARLY_PREWARM_MARGIN || maxAlloc < PREWARM_MIN_BLOCK;
+    skipPrewarm = freeHeap < cost + PREWARM_TRANSIENT + EARLY_PREWARM_MARGIN || maxAlloc < PREWARM_MIN_BLOCK;
     LOG_DBG("ERS", "Early page: free=%u maxAlloc=%u, prewarm needs ~%u: %s", freeHeap, maxAlloc, cost,
             skipPrewarm ? "glyphs on demand" : "prewarm");
   }
