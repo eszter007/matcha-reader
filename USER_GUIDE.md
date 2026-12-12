@@ -1140,6 +1140,10 @@ You can give each side button a different job (e.g. Sleep or Footnotes) in **Set
 
 The Power button can turn pages too. Set **Short click** in **Settings → Controls → Power button** to **Next Page** or **Previous Page**.
 
+In EPUB books, page-turn presses made while the screen is still refreshing are counted, up to four in either
+direction. When the screen is free, the reader goes straight to the page you asked for and draws only that one. A run of
+presses stops at the end of a chapter.
+
 ### Chapter Navigation
 
 To jump a whole chapter with a long press, open **Settings → Controls → Front buttons** (or **Side buttons**) and set **Page turn long press** to **Chapter Skip**. It is off by default.
