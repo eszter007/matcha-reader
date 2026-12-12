@@ -265,6 +265,19 @@ TEST(Generic, KeepsTheEnglishBehaviour) {
   EXPECT_TRUE(contains(generic("dog's"), "dog"));
 }
 
+// The caller takes the first candidate the index has: "hat" and "hate" are both words.
+TEST(Generic, PrefersTheEStemBeforeAnUndoubledConsonant) {
+  const auto hated = generic("hated");
+  ASSERT_FALSE(hated.empty());
+  EXPECT_EQ(hated.front(), "hate");
+  EXPECT_TRUE(contains(hated, "hat"));
+  EXPECT_EQ(generic("hoping").front(), "hope");
+  EXPECT_EQ(generic("walked").front(), "walk");
+  EXPECT_EQ(generic("played").front(), "play");
+  EXPECT_TRUE(contains(generic("visited"), "visit"));
+  EXPECT_TRUE(contains(generic("hopped"), "hop"));
+}
+
 TEST(Generic, DoesNotApplyFrenchRules) {
   EXPECT_FALSE(contains(generic("parlons"), "parler"));
   EXPECT_FALSE(contains(generic("l'eau"), "eau"));
