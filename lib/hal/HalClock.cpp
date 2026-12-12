@@ -190,8 +190,8 @@ bool HalClock::syncFromNTP(bool (*shouldAbort)(void* ctx), void* ctx) {
 
 bool HalClock::systemTimeValid() { return time(nullptr) >= buildEpoch(); }
 
-void HalClock::restoreSystemTime() const {
-  if (systemTimeValid()) return;  // internal RTC timer survived (deep sleep / soft reset)
+bool HalClock::restoreSystemTime() const {
+  if (systemTimeValid()) return false;  // internal RTC timer survived (deep sleep / soft reset)
 
   time_t best = buildEpoch();
   char buf[24] = {};
@@ -206,6 +206,7 @@ void HalClock::restoreSystemTime() const {
   gmtime_r(&best, &timeinfo);
   LOG_INF("CLK", "System time restored to %04d-%02d-%02d %02d:%02d UTC (stash/build-date; sync via WiFi for exact)",
           timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday, timeinfo.tm_hour, timeinfo.tm_min);
+  return true;
 }
 
 void HalClock::persistSystemTime() const {

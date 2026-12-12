@@ -69,6 +69,7 @@
 #include "fontIds.h"
 #include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
+#include "stats/PendingSessions.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
 #include "util/NightLight.h"
@@ -983,7 +984,7 @@ void setup() {
   // restarts at the 1970 epoch, which put reading stats and the Insights calendar in January
   // 1970. Restores from the periodic SD stash below (or the firmware build date), so "today"
   // stays plausible; a WiFi connection re-syncs it exactly via NTP.
-  halClock.restoreSystemTime();
+  const bool clockWasLost = halClock.restoreSystemTime();
 
   RECENT_BOOKS.loadFromFile();
   // Runs after the card is mounted: a language that is not compiled in loads its .cplang pack
@@ -1001,16 +1002,18 @@ void setup() {
   // timestamps, TLS and file dates read. Placed before trustedtime::init(),
   // whose floor restore vetoes a lagging RTC and restores the floor instead.
   struct tm rtcLocal;
+  bool rtcSetClock = false;
   if (halClock.localTime(rtcLocal)) {
     // localTime() renders the RTC's UTC epoch under the TZ rule applied above,
     // so mktime() inverts it exactly (tm_isdst included).
-    trustedtime::adopt(static_cast<int64_t>(mktime(&rtcLocal)));
+    rtcSetClock = trustedtime::adopt(static_cast<int64_t>(mktime(&rtcLocal)));
     LOG_INF("CLK", "RTC clock read: %04d-%02d-%02d %02d:%02d", rtcLocal.tm_year + 1900, rtcLocal.tm_mon + 1,
             rtcLocal.tm_mday, rtcLocal.tm_hour, rtcLocal.tm_min);
   }
   // Restore the monotonic clock floor before anything reads time() (event
   // timestamps, loan-expiry checks).
-  trustedtime::init();
+  trustedtime::init(clockWasLost && !rtcSetClock);
+  pendingsessions::flush();
   bleturner::begin(pageturner::host, SETTINGS.ble);
 
   switch (wakeupReason) {

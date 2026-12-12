@@ -7,6 +7,7 @@
 #include <HalGPIO.h>
 #include <HalTiltSensor.h>
 #include <Logging.h>
+#include <TrustedTime.h>
 #include <components/bars/tap-zones.h>
 
 #include <cctype>
@@ -21,6 +22,7 @@
 #include "MappedInputManager.h"
 #include "ReadingStatsStore.h"
 #include "activities/ActivityManager.h"
+#include "stats/PendingSessions.h"
 #include "util/StatsDay.h"
 
 namespace ReaderUtils {
@@ -86,6 +88,13 @@ inline bool flushReadingStats(unsigned long& sessionStartMs, const bool force = 
   // longer tracks that choice. localtime_r into a stack tm: the shared static buffer
   // is not safe with the render task also converting time.
   const time_t now = time(nullptr);
+  // The clock is a guess after a power loss on a board without an RTC: hold the minutes until
+  // the first sync says which day they belong to (see PendingSessions).
+  if (trustedtime::clockEstimated()) {
+    if (!pendingsessions::add(static_cast<int64_t>(now), minutes, bookPath, language)) return false;
+    sessionStartMs = pause ? millis() : sessionStartMs + static_cast<unsigned long>(minutes) * 60000UL;
+    return true;
+  }
   struct tm t = {};
   localtime_r(&now, &t);
   // The day counts from Settings > Insights > Day Starts At; the time-of-day bucket uses the clock.

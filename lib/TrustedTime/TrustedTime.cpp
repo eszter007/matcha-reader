@@ -30,6 +30,11 @@ constexpr int64_t MIN_ADVANCE_SECS = 60;
 
 constexpr const char* PREFS_NAMESPACE = "cptime";
 constexpr const char* PREFS_KEY = "floor";
+// Start epoch of the current estimate period, absent when the clock is real.
+constexpr const char* KEY_ESTIMATE = "est";
+// Correction measured by the first SNTP sync of a period, and that period.
+constexpr const char* KEY_DELTA = "estd";
+constexpr const char* KEY_DELTA_PERIOD = "estp";
 
 // Latest time this boot has seen (or restored from NVS). trustedNow() never
 // reports earlier, so a backward clock step (a bad SNTP answer, a manual set)
@@ -62,8 +67,37 @@ void writeFloor(const int64_t value) {
   prefs.end();
 }
 
+// Boot sample: nothing but SNTP sets the clock after init(), so the clock just before a sync
+// is this plus the millis() since.
+int64_t bootClock = 0;
+unsigned long bootMs = 0;
+int64_t estimate = 0;  // cached KEY_ESTIMATE
+
+int64_t readKey(const char* key) {
+  Preferences prefs;
+  if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/true)) return 0;
+  const int64_t value = prefs.isKey(key) ? prefs.getLong64(key, 0) : 0;
+  prefs.end();
+  return value;
+}
+
 // SNTP sync callback (lwIP task context; Preferences/NVS is mutex-guarded).
-void onTimeSynced(struct timeval*) { note(); }
+void onTimeSynced(struct timeval*) {
+  if (estimate != 0) {
+    const int64_t before = bootClock + static_cast<int64_t>((millis() - bootMs) / 1000);
+    const int64_t delta = static_cast<int64_t>(time(nullptr)) - before;
+    Preferences prefs;
+    if (prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) {
+      prefs.putLong64(KEY_DELTA, delta);
+      prefs.putLong64(KEY_DELTA_PERIOD, estimate);
+      prefs.remove(KEY_ESTIMATE);
+      prefs.end();
+    }
+    LOG_INF("TIME", "Estimated clock corrected by %lld s", static_cast<long long>(delta));
+    estimate = 0;
+  }
+  note();
+}
 
 void configureSntp() {
   // SNTP uses UTC epochs regardless of the display timezone. Copy TZ before
@@ -76,18 +110,51 @@ void configureSntp() {
 
 }  // namespace
 
-void init() {
+void init(const bool clockWasLost) {
   sntp_set_time_sync_notification_cb(&onTimeSynced);
   const int64_t floor = readFloor();
-  if (floor < MIN_VALID_EPOCH) return;
-  raiseFloor(floor);
-  if (static_cast<int64_t>(time(nullptr)) < floor) {
-    // Cold boot reset the clock; resume from the floor so time keeps moving
-    // forward across power cycles instead of restarting at epoch 0.
-    timeval tv = {static_cast<time_t>(floor), 0};
-    settimeofday(&tv, nullptr);
-    LOG_DBG("TIME", "Clock restored to persisted floor");
+  if (floor >= MIN_VALID_EPOCH) {
+    raiseFloor(floor);
+    if (static_cast<int64_t>(time(nullptr)) < floor) {
+      // Cold boot reset the clock; resume from the floor so time keeps moving
+      // forward across power cycles instead of restarting at epoch 0.
+      timeval tv = {static_cast<time_t>(floor), 0};
+      settimeofday(&tv, nullptr);
+      LOG_DBG("TIME", "Clock restored to persisted floor");
+    }
   }
+  bootClock = static_cast<int64_t>(time(nullptr));
+  bootMs = millis();
+  if (clockWasLost) {
+    // A new period: one started before this power loss can no longer be measured.
+    estimate = bootClock;
+    Preferences prefs;
+    if (prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) {
+      prefs.putLong64(KEY_ESTIMATE, estimate);
+      prefs.end();
+    }
+  } else {
+    estimate = readKey(KEY_ESTIMATE);
+  }
+}
+
+bool clockEstimated() { return estimate != 0; }
+
+int64_t estimatePeriod() { return estimate; }
+
+bool clockCorrection(int64_t& deltaSecs, int64_t& period) {
+  period = readKey(KEY_DELTA_PERIOD);
+  if (period == 0) return false;
+  deltaSecs = readKey(KEY_DELTA);
+  return true;
+}
+
+void clearClockCorrection() {
+  Preferences prefs;
+  if (!prefs.begin(PREFS_NAMESPACE, /*readOnly=*/false)) return;
+  prefs.remove(KEY_DELTA);
+  prefs.remove(KEY_DELTA_PERIOD);
+  prefs.end();
 }
 
 void note() {
@@ -97,25 +164,26 @@ void note() {
   if (now - readFloor() >= MIN_ADVANCE_SECS) writeFloor(now);
 }
 
-void adopt(const int64_t epoch) {
+bool adopt(const int64_t epoch) {
   // Out of range: leave the clock and the floor exactly as they are.
-  if (epoch < MIN_VALID_EPOCH || epoch > MAX_VALID_EPOCH) return;
+  if (epoch < MIN_VALID_EPOCH || epoch > MAX_VALID_EPOCH) return false;
   // Compared against the persisted floor, not the in-RAM one: boot calls this
   // before init(), so the in-RAM floor is still empty and the persisted value is
   // the only record of a time this device has already lived through.
   const int64_t stored = readFloor();
-  if (stored >= MIN_VALID_EPOCH && epoch - stored > MAX_RTC_LEAD_SECS) return;
+  if (stored >= MIN_VALID_EPOCH && epoch - stored > MAX_RTC_LEAD_SECS) return false;
   // Deep sleep keeps the system clock, so a wake arrives with a live clock and
   // an empty floor while the RTC may be the older reading: whichever is newer
   // wins, and only inside the supported window.
   const int64_t now = static_cast<int64_t>(time(nullptr));
   const bool nowPlausible = now >= MIN_VALID_EPOCH && now <= MAX_VALID_EPOCH;
   const int64_t candidate = nowPlausible && now > epoch ? now : epoch;
-  if (candidate < raiseFloor(0)) return;  // never rewind below a time we already trust
+  if (candidate < raiseFloor(0)) return false;  // never rewind below a time we already trust
   raiseFloor(candidate);
   timeval tv = {static_cast<time_t>(candidate), 0};
   settimeofday(&tv, nullptr);
   if (candidate - readFloor() >= MIN_ADVANCE_SECS) writeFloor(candidate);
+  return true;
 }
 
 void startSync() {
