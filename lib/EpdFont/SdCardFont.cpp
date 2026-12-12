@@ -86,16 +86,13 @@ bool collectUniqueCodepoints(const char* text, uint32_t* codepoints, uint32_t& c
     if (cp == 0) break;
     // Shaped text carries its own advances; no token needs a table entry.
     if (shaping::isGlyphToken(cp) || shaping::isPositionToken(cp)) continue;
-    bool found = false;
-    for (uint32_t i = 0; i < cpCount; i++) {
-      if (codepoints[i] == cp) {
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
+    // Small caps measures a lowercase letter by its capital (GfxRenderer smallCapCodepoint), which
+    // the text itself may never contain: without it the capital measured 0 and words overlapped.
+    const uint32_t upper = utf8SmallCapsUpper(cp);
+    for (const uint32_t c : {cp, upper}) {
+      if (std::find(codepoints, codepoints + cpCount, c) != codepoints + cpCount) continue;
       if (cpCount >= maxCount) return true;
-      codepoints[cpCount++] = cp;
+      codepoints[cpCount++] = c;
     }
   }
   return false;
