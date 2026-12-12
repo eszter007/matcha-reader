@@ -67,7 +67,8 @@ class HalClock {
   // True when time(nullptr) is at least the firmware build date (i.e. was ever set).
   static bool systemTimeValid();
   // Boot: seed the system clock from the SD stash / build date when it is unset.
-  void restoreSystemTime() const;
+  // True when the clock had been lost and was seeded from the stash or build date.
+  bool restoreSystemTime() const;
   // Periodic (and after NTP sync): stash the current epoch to SD when valid.
   void persistSystemTime() const;
 

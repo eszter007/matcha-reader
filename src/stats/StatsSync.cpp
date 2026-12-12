@@ -23,6 +23,7 @@
 #include "CrossPointSettings.h"
 #include "DailyStatsParser.h"
 #include "OverviewParser.h"
+#include "PendingSessions.h"
 #include "ProgressChangesParser.h"
 #include "util/RemoteProgress.h"
 #include "util/StatsDay.h"
@@ -473,6 +474,7 @@ bool buildBatch(const std::vector<PendingBook>& books, BookCursor& at, const int
 bool statsSync::run(const std::string& bookPath, const std::string& documentHash, const bool uploadOnly) {
   tm local{};
   if (!ready(local)) return false;
+  pendingsessions::flush();  // a sync just measured the clock: their days are known now
 
   // The stats tables are read before any TLS: they can be tens of KB and are gone by then. The day and
   // book lists are reserved first, so they sit below the tables instead of splitting the heap they free.

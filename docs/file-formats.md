@@ -1129,6 +1129,20 @@ together. The stored source path is informational and is refreshed on the next
 save; the current file path selects the store. Local book deletion cleans up all
 of these sidecars but preserves the independent `My Clippings.txt` export.
 
+## Held reading sessions (`stats_pending.bin`, in the system folder)
+
+Reading sessions recorded while the clock is only an estimate: a board without an RTC after a power
+loss, before the first SNTP sync. Each record:
+
+* `'S'`, then `int64` estimate period (the epoch the estimate started at), `int64` epoch of the session
+  on the estimated clock, `uint16` minutes
+* `uint8` language length and bytes (at most 15), `uint16` book path length and bytes (at most 512)
+
+At boot and before a stats upload the sessions are written to the stats journal and the book's day
+list: shifted by the correction the sync measured (NVS `cptime/estd` for period `cptime/estp`), as
+they are when their period can no longer be measured, or after 14 days. The file is removed when
+nothing is left.
+
 ## chars.bin
 
 Per book, in the book's cache folder. Each spine file's readable character count for the status bar's Character Count: every codepoint except whitespace and furigana. It does not depend on layout settings.
