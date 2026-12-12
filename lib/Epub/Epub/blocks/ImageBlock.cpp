@@ -183,7 +183,7 @@ void replayPackedRows(DirectPixelWriter& pixels, const imagePacked::BandRows& ro
 int replayLane(const DirectPixelWriter& pixels, int y) { return (pixels.phyXBase + y * pixels.phyXStepY) & 7; }
 
 int replayStablePxcRows(DirectPixelWriter& pixels, int row, int bytesPerRow, int x, int y) {
-  int count = portraitImage::batchRows(pixels, y + row, pxcSlotHeight - row);
+  int count = portraitImage::batchRows(pixels, y + row, pxcSlotRows - row);
   imagePacked::BandRows rows{};
   for (int r = 0; r < count; ++r) {
     const size_t start = static_cast<size_t>(row + r) * bytesPerRow;

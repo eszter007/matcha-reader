@@ -669,9 +669,12 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
       return (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
     };
     for (int dstY = 0; dstY < dstH; dstY++) {
-      const scaledGlyph::SrcSpan rows = scaledGlyph::srcSpan(dstY, srcH, 1, 2);
+      const scaledGlyph::SrcSpan rows =
+          scaledGlyph::srcSpan(dstY, srcH, scaledGlyph::SUP_SUB_SCALE_NUM, scaledGlyph::SUP_SUB_SCALE_DEN);
       for (int dstX = 0; dstX < dstW; dstX++) {
-        const int bmpVal = 3 - scaledGlyph::downscaledLevel(sample, srcW, rows, dstX, dstY, 1, 2);
+        const int bmpVal =
+            3 - scaledGlyph::downscaledLevel(sample, srcW, rows, dstX, dstY, scaledGlyph::SUP_SUB_SCALE_NUM,
+                                             scaledGlyph::SUP_SUB_SCALE_DEN);
         if ((renderMode == GfxRenderer::GRAYSCALE_MSB && (bmpVal == 1 || bmpVal == 2)) ||
             (renderMode == GfxRenderer::GRAYSCALE_LSB && bmpVal == 1)) {
           plotInk(dstX, dstY, false);

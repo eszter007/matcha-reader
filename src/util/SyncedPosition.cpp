@@ -162,7 +162,7 @@ void fetchAhead(const remoteProgress::Feed& feed) {
   };
   // Every book on the card, manga folders included (the library index leaves those out).
   bookwalk::forEachBook("/", 0, [&](const std::string& path) {
-    if (bookCachePath(path).empty()) return true;  // not a book
+    if (!hasBookCache(path)) return true;  // not a book
     if (fetched >= MAX_FETCHES_PER_SYNC || millis() - start > MAX_FETCH_MS) {
       // Past the budget: only the cheap clean-up above, the fetches come with the next sync.
       deferred = true;

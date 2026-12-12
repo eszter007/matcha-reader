@@ -478,10 +478,8 @@ bool CoverLibraryActivity::stepLibraryScan() {
         keyTime = bf.modificationTime();
       }
     }
-    // The book is already open for the index check, so the EPUB cache key reuses its size and date.
-    const std::string cachePath = FsHelpers::hasReflowableBookExtension(book.path)
-                                      ? Epub::makeCachePath(book.path, "/.crosspoint", keySize, keyTime)
-                                      : bookCachePath(book.path);
+    // The book is already open for the index check, so the cache key reuses its size and date.
+    const std::string cachePath = keySize != 0 ? bookCachePath(book.path, keySize, keyTime) : bookCachePath(book.path);
     std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbH) + ".bmp";
     const uint32_t bookHash = static_cast<uint32_t>(std::hash<std::string>{}(book.path));
     const LibraryIndexEntry* indexed = findIndexEntry(bookHash);

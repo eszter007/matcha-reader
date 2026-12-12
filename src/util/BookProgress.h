@@ -21,6 +21,10 @@ std::string bookCachePath(const std::string& path);
 // Same, with the EPUB cache keyed by the size and date of the file at `identityPath`: a book being
 // renamed is only at its old path.
 std::string bookCachePath(const std::string& path, const std::string& identityPath);
+// Same, with the book's size and date already read (the library scan has the file open).
+std::string bookCachePath(const std::string& path, uint64_t fileSize, uint32_t modificationTime);
+// True for the books bookCachePath() has a folder for, without touching the card.
+bool hasBookCache(const std::string& path);
 
 // Mark a book finished / not started. "Read" writes a progress record every reader and both
 // grids agree is 100%, or, when the book's cache cannot place its end (never opened, or laid out by

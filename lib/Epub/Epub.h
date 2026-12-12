@@ -78,6 +78,12 @@ class Epub {
                                    const std::string& identitySourcePath);
   static std::string makeCachePath(const std::string& filepath, const std::string& cacheDir, uint64_t fileSize,
                                    uint32_t modificationTime);
+  // The cache folder name from before the size and date were part of it.
+  static std::string legacyCachePath(const std::string& filepath, const std::string& cacheDir);
+  // Renames the book's legacy cache folder to `cachePath` when only the legacy one exists, so its
+  // progress and word data carry over.
+  static void migrateLegacyCache(const std::string& filepath, const std::string& cacheDir,
+                                 const std::string& cachePath);
   explicit Epub(std::string filepath, const std::string& cacheDir);
   ~Epub() = default;
   std::string& getBasePath() { return contentBasePath; }
