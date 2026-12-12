@@ -4493,9 +4493,10 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
   // skipped, glyphs dropped, the section stamped stale the moment it was written. Leave it unbuilt:
   // a roomier tick retries, and the foreground open (which frees more first) builds it properly.
 #ifdef BOARD_HAS_PSRAM
-  // The build's large buffers go to PSRAM here (builds measured clean at 81-90 KB). Above the
-  // build's own 64 KB font-release point, so a background build keeps the warmed glyphs.
-  constexpr uint32_t SILENT_VBUILD_MIN_ALLOC = 72 * 1024;
+  // The build's large buffers go to PSRAM here: builds measured clean from 62 KB up. After a
+  // long chapter the largest block sits near 69 KB, so a higher gate left the next chapter to
+  // the foreground build.
+  constexpr uint32_t SILENT_VBUILD_MIN_ALLOC = 64 * 1024;
 #else
   constexpr uint32_t SILENT_VBUILD_MIN_ALLOC = 96 * 1024;
 #endif
