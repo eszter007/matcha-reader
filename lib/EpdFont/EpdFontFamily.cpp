@@ -89,6 +89,7 @@ std::optional<EpdGlyph> EpdFontFamily::getGlyph(const uint32_t cp, const Style s
 
 const EpdGlyph* EpdFontFamily::getGlyph(const uint32_t cp, EpdGlyph& scratch, const Style style,
                                         GlyphBitmapSource* source, const bool tryVariant) const {
+  if (utf8IsInvisibleFormat(cp)) return nullptr;
   if (const EpdFont* first = nonCjkFallbackFont(cp, style)) return glyphFrom(first, cp, scratch, source);
   const EpdFont* f = getFont(style);
   if (f->hasGlyph(cp)) return glyphFrom(f, cp, scratch, source);
@@ -135,6 +136,7 @@ const EpdGlyph* EpdFontFamily::missingCjkGlyph(const EpdFont* f, const uint32_t 
 
 const EpdGlyph* EpdFontFamily::getGlyphResident(const uint32_t cp, EpdGlyph& scratch, const Style style,
                                                 GlyphBitmapSource* source, const bool tryVariant) const {
+  if (utf8IsInvisibleFormat(cp)) return nullptr;
   if (const EpdFont* first = nonCjkFallbackFont(cp, style)) return glyphFrom(first, cp, scratch, source);
   const EpdFont* f = getFont(style);
   if (f->hasGlyph(cp)) return glyphFrom(f, cp, scratch, source);

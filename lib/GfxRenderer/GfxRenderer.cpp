@@ -742,7 +742,7 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
     // the page, and 26 identical lines say no more than one does. Render-task only, so the static
     // needs no synchronisation.
     static uint32_t lastReported = 0;
-    if (cp != lastReported && !fontFamily.hasGlyphFallback()) {
+    if (cp != lastReported && !fontFamily.hasGlyphFallback() && !utf8IsInvisibleFormat(cp)) {
       lastReported = cp;
       LOG_ERR("GFX", "No glyph for codepoint %d (U+%04X)", cp, cp);
     }

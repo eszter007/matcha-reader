@@ -140,6 +140,11 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 123 (fork numbering)
+
+Binary layout unchanged. Joiners, variation selectors and soft hyphens draw nothing and take no width,
+and a CJK line no longer breaks before them, so cached lines are rebuilt.
+
 ### Version 122 (fork numbering)
 
 Binary layout unchanged. CSS `text-transform` now changes the case of Latin, Greek and Cyrillic

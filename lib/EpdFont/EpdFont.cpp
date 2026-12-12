@@ -232,6 +232,8 @@ const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallb
 }
 
 const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {
+  // Joiners, variation selectors and soft hyphens have no shape, even where a font gives them one.
+  if (utf8IsInvisibleFormat(cp)) return nullptr;
   const int32_t i = epdGlyphIndex(data, cp);
   if (i >= 0) {
     if (index) *index = static_cast<uint32_t>(i);

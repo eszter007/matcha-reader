@@ -208,6 +208,13 @@ inline bool isArabicVowelMark(const uint32_t cp) {
   return (cp >= 0x064B && cp <= 0x0650) || cp == 0x0652 || cp == 0x0670;
 }
 
+// Format characters with no visible shape: joiners, variation selectors and the soft hyphen.
+// A font that lacks one draws nothing for it instead of the replacement glyph.
+inline bool utf8IsInvisibleFormat(const uint32_t cp) {
+  return cp == 0x00AD || cp == 0x200C || cp == 0x200D || (cp >= 0xFE00 && cp <= 0xFE0F) ||
+         (cp >= 0xE0100 && cp <= 0xE01EF);
+}
+
 // Returns true for Unicode combining diacritical marks that should not advance the cursor.
 inline bool utf8IsCombiningMark(const uint32_t cp) {
   return (cp >= 0x0300 && cp <= 0x036F)      // Combining Diacritical Marks
