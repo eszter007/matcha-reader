@@ -91,8 +91,7 @@ bool commit(const Session& s, const int64_t epoch) {
   change.bookPath = s.bookPath.empty() ? nullptr : s.bookPath.c_str();
   change.language = s.language.c_str();
   if (!ReadingStatsStore::record(change)) return false;
-  if (change.bookPath &&
-      !BookStats::addMinutes(change.bookPath, change.year, change.month, change.day, s.minutes)) {
+  if (change.bookPath && !BookStats::addMinutes(change.bookPath, change.year, change.month, change.day, s.minutes)) {
     LOG_ERR("PEND", "book stats update failed (%u min not attributed)", s.minutes);
   }
   return true;
@@ -168,8 +167,7 @@ void flush() {
     Storage.remove(tempPath().c_str());
   }
   if (hasCorrection && !correctionStillNeeded) trustedtime::clearClockCorrection();
-  LOG_INF("PEND", "Pending sessions: %d written (shift %lld s), %d held", written, static_cast<long long>(delta),
-          held);
+  LOG_INF("PEND", "Pending sessions: %d written (shift %lld s), %d held", written, static_cast<long long>(delta), held);
 }
 
 }  // namespace pendingsessions
