@@ -2944,32 +2944,21 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     self->wordsExtractedInBlock = 0;
   }
 
-  // Collect footnote link display text (for the number label)
-  // Skip whitespace and brackets to normalize noterefs like "[1]" → "1"
+  // Collect footnote link display text (for the number label). The text can arrive in several
+  // pieces ("Chapter " then "II"), so whitespace runs fold to one space here and the ends are
+  // trimmed when the link closes: "[ 12 ]" -> "12", "Chapter II" stays "Chapter II".
   if (self->insideFootnoteLink) {
-    int start = 0;
-    int end = len - 1;
-
-    // Example input and output texts:
-    // "     [  12  ]   " => "12"
-    // "   turn to 256  " => "turn to 256"
-
-    // Ignore leading whitespaces and left square brackets
-    while (start < len && (isWhitespace(s[start]) || (s[start] == '['))) {
-      ++start;
+    auto& linkTextLen = self->currentFootnoteLinkTextLen;
+    char* const linkText = self->currentFootnote.number;
+    for (int i = 0; i < len && linkTextLen < sizeof(self->currentFootnote.number) - 1; ++i) {
+      const char c = s[i];
+      if (isWhitespace(c)) {
+        if (linkTextLen > 0 && linkText[linkTextLen - 1] != ' ') linkText[linkTextLen++] = ' ';
+      } else if (!(c == '[' && linkTextLen == 0)) {
+        linkText[linkTextLen++] = c;
+      }
     }
-
-    // Ignore trailing whitespaces and right square brackets
-    while (end >= start && (isWhitespace(s[end]) || (s[end] == ']'))) {
-      --end;
-    }
-
-    // Extract footnote link text
-    for (int i = start; (self->currentFootnoteLinkTextLen < sizeof(self->currentFootnote.number) - 1) && (i <= end);
-         ++i) {
-      self->currentFootnote.number[self->currentFootnoteLinkTextLen++] = s[i];
-    }
-    self->currentFootnote.number[self->currentFootnoteLinkTextLen] = '\0';
+    linkText[linkTextLen] = '\0';
   }
 
   uint32_t nextCodepointOffset = callbackVisibleOffset;
@@ -3313,6 +3302,12 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
 
   // Closing a footnote link — create entry from collected text and href
   if (self->insideFootnoteLink && self->depth == self->footnoteLinkDepth) {
+    {
+      auto& linkTextLen = self->currentFootnoteLinkTextLen;
+      char* const linkText = self->currentFootnote.number;
+      while (linkTextLen > 0 && (linkText[linkTextLen - 1] == ' ' || linkText[linkTextLen - 1] == ']')) --linkTextLen;
+      linkText[linkTextLen] = '\0';
+    }
     if (self->currentFootnote.number[0] != '\0' && !self->currentFootnote.href.empty()) {
       FootnoteEntry entry;
       strncpy(entry.number, self->currentFootnote.number, sizeof(entry.number) - 1);
