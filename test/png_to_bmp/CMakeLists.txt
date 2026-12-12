@@ -8,6 +8,7 @@ foreach(target IN ITEMS PngToBmpTest PngToBmpScalarTest)
     ${REPO_ROOT}/lib/Memory/BuildScratch.cpp
     ${REPO_ROOT}/lib/hal/HalMemory.cpp
     ${REPO_ROOT}/lib/miniz/src/InflateStream.cpp
+    ${REPO_ROOT}/lib/miniz/src/MinizAlloc.cpp
     ${REPO_ROOT}/lib/miniz/src/miniz_impl.c)
   target_include_directories(${target} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs
@@ -15,6 +16,7 @@ foreach(target IN ITEMS PngToBmpTest PngToBmpScalarTest)
     ${REPO_ROOT}/test/gif_support/stubs
     ${REPO_ROOT}/test/inflate_stream/stubs
     ${REPO_ROOT}/lib/PngToBmpConverter
+    ${REPO_ROOT}/lib/JpegToBmpConverter
     ${REPO_ROOT}/lib/GfxRenderer
     ${REPO_ROOT}/lib/ImageOps/include
     ${REPO_ROOT}/lib/Memory

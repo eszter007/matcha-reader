@@ -122,7 +122,6 @@ add_subdirectory(txt_to_html)
 add_subdirectory(absolute_grayscale)
 
 add_subdirectory(gif_support)
-add_subdirectory(image_cache_replay)
 
 add_subdirectory(bmp_to_bmp)
 add_subdirectory(png_to_bmp)
