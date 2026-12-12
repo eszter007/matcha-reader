@@ -24,6 +24,7 @@
 #include "../Memory/Memory.h"
 #include "FontCacheManager.h"
 #include "GlyphBitmap.h"
+#include "ScaledGlyph.h"
 #include "TextAdvance.h"
 
 #if CROSSPOINT_ACCELERATED_IMAGES
@@ -651,15 +652,33 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
   // The bearings are halved for the same reason baseX/baseY halve them: the grid is half-size.
   const int outerBase = cursorX + glyph->top / 2;
   const int innerBase = cursorY + glyph->left / 2;
-  const auto plot = [&](const int dstX, const int dstY) {
+  const auto plotInk = [&](const int dstX, const int dstY, const bool state) {
     if constexpr (Rotation == TextRotation::Rotated90CCW) {
-      renderer.drawPixel(outerBase - dstY, innerBase + dstX, pixelState);
+      renderer.drawPixel(outerBase - dstY, innerBase + dstX, state);
     } else {
-      renderer.drawPixel(baseX + dstX, baseY + dstY, pixelState);
+      renderer.drawPixel(baseX + dstX, baseY + dstY, state);
     }
   };
+  const auto plot = [&](const int dstX, const int dstY) { plotInk(dstX, dstY, pixelState); };
 
-  if (fontData->is2Bit) {
+  if (fontData->is2Bit && renderMode != GfxRenderer::BW) {
+    // Gray passes: each destination pixel takes the area-weighted mean level of the source pixels
+    // it covers, then marks the planes as an unscaled glyph's pixel of that level would.
+    const auto sample = [&](const int x, const int y) -> int {
+      const int pos = y * srcW + x;
+      return (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
+    };
+    for (int dstY = 0; dstY < dstH; dstY++) {
+      const scaledGlyph::SrcSpan rows = scaledGlyph::srcSpan(dstY, srcH, 1, 2);
+      for (int dstX = 0; dstX < dstW; dstX++) {
+        const int bmpVal = 3 - scaledGlyph::downscaledLevel(sample, srcW, rows, dstX, dstY, 1, 2);
+        if ((renderMode == GfxRenderer::GRAYSCALE_MSB && (bmpVal == 1 || bmpVal == 2)) ||
+            (renderMode == GfxRenderer::GRAYSCALE_LSB && bmpVal == 1)) {
+          plotInk(dstX, dstY, false);
+        }
+      }
+    }
+  } else if (fontData->is2Bit) {
     // 2-bit packed format: 4 pixels per byte, MSB first, 2 bits per pixel.
     // raw value: 0=white, 1=light-gray, 2=dark-gray, 3=black.
     for (int dstY = 0; dstY < dstH; dstY++) {
