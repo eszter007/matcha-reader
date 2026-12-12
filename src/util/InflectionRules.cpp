@@ -434,14 +434,29 @@ void addEnglishVariants(const std::string& surface, const std::string& word, std
   if (ends("ies")) add(word.substr(0, n - 3) + "y");      // stories -> story
   if (ends("es")) add(word.substr(0, n - 2));             // boxes -> box
   if (ends("s")) add(word.substr(0, n - 1));              // dogs -> dog
+  // A stem ending consonant-vowel-consonant doubles its last letter before -ed/-ing (hat ->
+  // hatted, hop -> hopping), so "hated" and "hoping" are most likely "hate" and "hope". The
+  // caller takes the first candidate the index has, so the -e form goes first for such stems.
+  const auto isVowel = [](const char c) { return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u'; };
+  const auto endsCvc = [&isVowel](const std::string& stem) {
+    const size_t len = stem.size();
+    if (len < 3) return false;
+    const char last = stem[len - 1];
+    return !isVowel(last) && last != 'w' && last != 'x' && last != 'y' && isVowel(stem[len - 2]) &&
+           !isVowel(stem[len - 3]);
+  };
   if (ends("ed")) {
-    add(word.substr(0, n - 2));                                            // walked -> walk
+    std::string stem = word.substr(0, n - 2);
+    if (endsCvc(stem)) add(stem + "e");                                    // hated -> hate
+    add(std::move(stem));                                                  // walked -> walk
     add(word.substr(0, n - 1));                                            // loved -> love
     if (n >= 4 && word[n - 3] == word[n - 4]) add(word.substr(0, n - 3));  // stopped -> stop
   }
   if (ends("ing")) {
-    add(word.substr(0, n - 3));                                            // walking -> walk
-    add(word.substr(0, n - 3) + "e");                                      // making -> make
+    std::string stem = word.substr(0, n - 3);
+    if (endsCvc(stem)) add(stem + "e");                                    // hoping -> hope
+    add(stem);                                                             // walking -> walk
+    add(std::move(stem) + "e");                                            // making -> make
     if (n >= 5 && word[n - 4] == word[n - 5]) add(word.substr(0, n - 4));  // running -> run
   }
 }
