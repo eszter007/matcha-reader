@@ -319,7 +319,8 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
   }
 
   // The cache folder name includes the path hash, so it must be re-keyed.
-  const std::string newCachePath = bookCachePath(dstPath);
+  // A rename target: no old-style folder at dstPath may be moved onto this name first.
+  const std::string newCachePath = bookCachePath(dstPath, dstPath);
   bool cacheMoved = false;
   if (!oldCachePath.empty() && Storage.exists(oldCachePath.c_str())) {
     cacheMoved = Storage.rename(oldCachePath.c_str(), newCachePath.c_str());

@@ -103,7 +103,7 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
   bookwalk::forEachBook(newPath, 0, [&](const std::string& newBookPath) {
     const std::string oldBookPath = rebase(newBookPath, newPath, oldPath);
     RECENT_BOOKS.updatePath(oldBookPath, newBookPath, ::bookCachePath(oldBookPath, newBookPath),
-                            ::bookCachePath(newBookPath));
+                            ::bookCachePath(newBookPath, newBookPath));
     return true;
   });
   // Pass 4: insights, which are filed under the book path too.
