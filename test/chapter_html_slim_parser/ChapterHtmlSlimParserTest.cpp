@@ -311,6 +311,23 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, expectedHref));
 }
 
+// Link text split across character-data calls keeps its inner space; brackets and outer
+// whitespace are trimmed across the pieces.
+TEST_F(ChapterHtmlSlimParserTest, FootnoteLabelKeepsSpacesAcrossTextPieces) {
+  const auto label = [&](std::initializer_list<const char*> pieces) {
+    parser.pendingFootnotes.clear();
+    const XML_Char* attributes[] = {"href", "#note", nullptr};
+    ChapterHtmlSlimParser::startElement(&parser, "a", attributes);
+    for (const char* piece : pieces) ChapterHtmlSlimParser::characterData(&parser, piece, strlen(piece));
+    ChapterHtmlSlimParser::endElement(&parser, "a");
+    return parser.pendingFootnotes.empty() ? std::string() : std::string(parser.pendingFootnotes.back().second.number);
+  };
+  EXPECT_EQ(label({"Chapter ", "II"}), "Chapter II");
+  EXPECT_EQ(label({"Chapter", " ", "II"}), "Chapter II");
+  EXPECT_EQ(label({"  [ 12 ", " ]  "}), "12");
+  EXPECT_EQ(label({"turn  to\n256"}), "turn to 256");
+}
+
 INSTANTIATE_TEST_SUITE_P(CssVerticalAlign, ChapterHtmlSlimParserTest,
                          ::testing::Values("vertical-align: super", "vertical-align: sub"));
 

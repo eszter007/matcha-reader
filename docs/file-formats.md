@@ -140,6 +140,11 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 126 (fork numbering)
+
+Binary layout unchanged. A footnote label whose text arrived in several pieces lost the spaces
+between them ("ChapterII"), so cached labels are rebuilt.
+
 ### Version 125 (fork numbering)
 
 Binary layout unchanged. With an SD card font, the capitals that small caps draws are now in the
