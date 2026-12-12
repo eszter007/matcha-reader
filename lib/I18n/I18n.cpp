@@ -77,10 +77,12 @@ plural::Rule pluralRule(const Language lang) {
 // .cplang layout, little-endian, written by scripts/gen_i18n.py::write_language_packs():
 //   magic[8] "CPLANG\0\0" | version u16 | keyCount u16 | blobLen u16 | code[4]
 //   offsets u16 * keyCount | blob blobLen
-// Offsets carry the same bit-15 "same as English" encoding the compiled tables use, which is
-// why English is always built in -- a pack resolves those entries against STRINGS_EN_DATA.
+// Offsets use the same SAME_AS_ENGLISH marker as the compiled tables, which is why English is
+// always built in -- a pack resolves those entries through OFFSETS_EN.
 constexpr char PACK_MAGIC[8] = {'C', 'P', 'L', 'A', 'N', 'G', '\0', '\0'};
-constexpr uint16_t PACK_VERSION = 1;
+constexpr uint16_t PACK_VERSION = 2;
+// Offset of a string identical to English; written by scripts/gen_i18n.py.
+constexpr uint16_t SAME_AS_ENGLISH = 0xFFFF;
 constexpr size_t PACK_HEADER_BYTES = 18;
 
 // HalFile::read reports a signed count on device and an unsigned one in the host test stub;
@@ -147,11 +149,10 @@ const char* I18n::lookup(StrId id, bool& english) const {
   const LangStrings lang = _packStrings.data ? _packStrings : getLanguageStrings(_language);
   if (!lang.data || !lang.offsets) return "???";
 
-  // If bit 15 of the offset is set, apply the offset to the English lookup table
   const uint16_t off = lang.offsets[index];
-  if (off & 0x8000) {
+  if (off == SAME_AS_ENGLISH) {
     english = true;
-    return STRINGS_EN_DATA + (off & 0x7FFF);
+    return STRINGS_EN_DATA + OFFSETS_EN[index];
   }
   return lang.data + off;
 }
