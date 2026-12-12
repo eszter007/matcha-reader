@@ -21,6 +21,7 @@
 #include "FontManifestReader.h"
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
+#include "SettingsSection.h"
 #include "SilentRestart.h"
 #include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -164,7 +165,7 @@ void FontDownloadActivity::onExit() {
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
-    silentRestart();
+    silentRestartToSettings(static_cast<int>(SettingsSection::Reader));
   }
 }
 
@@ -1289,7 +1290,7 @@ void FontDownloadActivity::drawFooter() {
     const char* confirmLabel = !hasVisibleFamilies            ? ""
                                : isSelectedFamilyDeletable()  ? tr(STR_DELETE)
                                : isUpdateAllRow(nav.selected) ? tr(STR_UPDATE)
-                                                              : tr(STR_DOWNLOAD);
+                                                              : tr(STR_INSTALL);
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, hasVisibleFamilies ? tr(STR_DIR_UP) : "",
                                               hasVisibleFamilies ? tr(STR_DIR_DOWN) : "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
