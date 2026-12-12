@@ -120,6 +120,11 @@ failed write removes the file.
 
 ## `section.bin`
 
+### Version 122 (fork numbering)
+
+Binary layout unchanged. CSS `text-transform` now changes the case of Latin, Greek and Cyrillic
+letters, not only ASCII, so cached words are rebuilt.
+
 ### Version 121 (fork numbering)
 
 Binary layout unchanged. Upstream merge (their v79): closing punctuation after an explicit hyphen

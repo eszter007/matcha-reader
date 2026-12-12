@@ -23,9 +23,9 @@
 #include "../../../../src/fontIds.h"
 #include "../../../../src/util/InflectionRules.h"
 #include "Epub.h"
-#include "Epub/AsciiTextTransform.h"
 #include "Epub/Page.h"
 #include "Epub/ReaderFontScale.h"
+#include "Epub/TextTransform.h"
 #include "Epub/VisibleTextUtils.h"
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/ImageDimsProbe.h"
@@ -537,7 +537,7 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
 
   // flush the buffer
   partWordBuffer[partWordBufferIndex] = '\0';
-  applyAsciiTextTransform(partWordBuffer, effectiveTextTransform, !nextWordContinues);
+  partWordBufferIndex = applyTextTransform(partWordBuffer, effectiveTextTransform, !nextWordContinues);
   if (effectiveSmallCaps) {
     smallCapsTransform(partWordBuffer);
   }
