@@ -8537,6 +8537,7 @@ void EpubReaderActivity::applyReaderTextSettings(const bool persist) {
   // Locked because the render task can load or unload SD font variants too.
   RenderLock lock;
   sdFontSystem.ensureLoaded(renderer);
+  syncBookFonts();
 }
 
 // The More panel carries everything the classic list menu offers except the
