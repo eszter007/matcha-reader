@@ -21,6 +21,7 @@
 #include "FontManifestReader.h"
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
+#include "SettingsSection.h"
 #include "SilentRestart.h"
 #include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -164,7 +165,7 @@ void FontDownloadActivity::onExit() {
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
-    silentRestart();
+    silentRestartToSettings(static_cast<int>(SettingsSection::Reader));
   }
 }
 

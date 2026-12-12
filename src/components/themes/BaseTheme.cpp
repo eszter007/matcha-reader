@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 #include "I18n.h"
@@ -197,7 +198,9 @@ void BaseTheme::drawHintLabel(const GfxRenderer& renderer, const int fontId, con
 
   const int textHeight = renderer.getTextHeight(fontId);
   const int textWidth = renderer.getTextWidth(fontId, label);
-  if (textWidth <= maxTextWidth) {
+  // A single word can't wrap without splitting it, so it may use the padding too.
+  const bool singleWord = std::strchr(label, ' ') == nullptr;
+  if (textWidth <= maxTextWidth || (singleWord && textWidth <= boxWidth - 2)) {
     const int textY = boxTop + std::max(1, (boxHeight - textHeight) / 2);
     renderer.drawText(fontId, x + (boxWidth - 1 - textWidth) / 2, textY, label);
     return;

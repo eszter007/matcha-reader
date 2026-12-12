@@ -15,6 +15,7 @@
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
+#include "SettingsSection.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/SuccessAutoClose.h"
@@ -82,7 +83,7 @@ void DictionaryDownloadActivity::onExit() {
     if (WiFi.getMode() != WIFI_MODE_NULL) WiFi.disconnect(false);
     delay(30);
     if (bookPath_.empty()) {
-      silentRestart();
+      silentRestartToSettings(static_cast<int>(SettingsSection::Reader));
     } else {
       if (APP_STATE.openEpubPath != bookPath_) {
         APP_STATE.openEpubPath = bookPath_;
