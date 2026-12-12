@@ -448,9 +448,9 @@ void TextBlock::render(const GfxRenderer& renderer, const int baseFontId, const 
     // A word in another loaded size: drawText puts its baseline at its own ascender, so the same
     // correction lands it on the line's baseline.
     if (wordFontId != fontId) wordY += ascender - renderer.getFontAscenderSize(wordFontId);
-    if ((currentStyle & EpdFontFamily::SUP) != 0) {
+    if (EpdFontFamily::isSup(currentStyle)) {
       wordY -= ascender * 2 / 5;
-    } else if ((currentStyle & EpdFontFamily::SUB) != 0) {
+    } else if (EpdFontFamily::isSub(currentStyle)) {
       wordY += ascender / 4;
     }
 
@@ -523,7 +523,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int baseFontId, const 
       int lineWidth =
           renderer.getTextWidthScaled(wordFontId, word, wordScale, currentStyle, baseDir, blockStyle.letterSpacing);
 
-      if ((currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
+      if (EpdFontFamily::isSupSub(currentStyle)) {
         lineWidth = (lineWidth + 1) / 2;
       }
 
@@ -534,7 +534,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int baseFontId, const 
         lineStartX += renderer.getTextAdvanceX(wordFontId, "\xe2\x80\x83", currentStyle, blockStyle.letterSpacing);
         lineWidth = renderer.getTextWidthScaled(wordFontId, visibleText, wordScale, currentStyle, baseDir,
                                                 blockStyle.letterSpacing);
-        if ((currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
+        if (EpdFontFamily::isSupSub(currentStyle)) {
           lineWidth = (lineWidth + 1) / 2;
         }
       }
@@ -545,7 +545,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int baseFontId, const 
       const int glyphAscender = wordScaled ? static_cast<int>((ascender * wordScale + 128) / WORD_SCALE_ONE)
                                            : renderer.getFontAscenderSize(wordFontId);
       const int baseline = wordY + glyphAscender;
-      const bool script = (currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
+      const bool script = EpdFontFamily::isSupSub(currentStyle);
       const int inkAscender = script ? glyphAscender / 2 : glyphAscender;
       for (auto& line : decorationLines) {
         if ((currentStyle & line.style) == 0) {

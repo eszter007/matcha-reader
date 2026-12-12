@@ -614,13 +614,26 @@ static AlignedMemRect screenRectToAlignedMemRect(GfxRenderer::Orientation orient
 
 // Shared glyph rendering logic for normal and rotated text.
 // Coordinate mapping and cursor advance direction are selected at compile time via the template parameter.
-// Render a glyph at 50% scale. Used for SUP/SUB style bits.
+// Small caps: a lowercase letter draws as its capital at 3/4 size. Returns the codepoint to
+// draw and sets smallCap when it is scaled.
+static uint32_t smallCapCodepoint(const uint32_t cp, const EpdFontFamily::Style style, bool& smallCap) {
+  smallCap = false;
+  if (!EpdFontFamily::isSmallCaps(style)) return cp;
+  const uint32_t upper = utf8SmallCapsUpper(cp);
+  smallCap = upper != cp;
+  return upper;
+}
+
+static int32_t smallCapAdvanceFP(const int32_t advanceFP) {
+  return scaledGlyph::advanceFP(advanceFP, false, true, false);
+}
+
+// Render a glyph scaled by scaleNum/scaleDen <= 1: half size for SUP/SUB, 3/4 for small caps.
 //
-// Each destination pixel represents a 2x2 source block. Drawing when that block
-// contains ink preserves thin strokes that nearest-neighbor sampling can skip.
+// In black-and-white, a destination pixel is drawn when the source pixels it covers hold ink,
+// which keeps thin strokes that nearest-neighbor sampling can skip.
 //
-// The advance width is also halved in drawText() so layout reserves exactly the right
-// horizontal space for the scaled glyph.
+// The caller scales the advance by the same factor, so layout reserves the space the glyph uses.
 // Rotation mirrors renderCharImpl's Rotated90CCW mapping applied to the SCALED destination grid.
 // Without it a rotated SUP/SUB glyph has no renderer at all: drawCharVerticalRotatedInCell blits
 // through the UNSCALED path, so a half-size annotation glyph (vertical-text ruby containing a
@@ -628,7 +641,9 @@ static AlignedMemRect screenRectToAlignedMemRect(GfxRenderer::Orientation orient
 template <TextRotation Rotation = TextRotation::None>
 static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode,
                              const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
-                             const bool pixelState, const EpdFontFamily::Style style) {
+                             const bool pixelState, const EpdFontFamily::Style style,
+                             const int scaleNum = scaledGlyph::SUP_SUB_SCALE_NUM,
+                             const int scaleDen = scaledGlyph::SUP_SUB_SCALE_DEN) {
   if (renderer.grayPlanesAreAbsolute()) renderMode = GfxRenderer::BW;
   EpdGlyph scratch;
   GlyphBitmapSource source;
@@ -641,17 +656,18 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
 
   const int srcW = glyph->width;
   const int srcH = glyph->height;
-  const int dstW = (srcW + 1) / 2;  // ceil so odd-width glyphs aren't clipped
-  const int dstH = (srcH + 1) / 2;
+  const int dstW = scaledGlyph::scaledExtent(srcW, scaleNum, scaleDen);
+  const int dstH = scaledGlyph::scaledExtent(srcH, scaleNum, scaleDen);
   // Scale the glyph bearing by the same factor so the scaled glyph sits at the correct
   // pixel offset from the (already-shifted) cursor position.
-  const int baseX = cursorX + glyph->left / 2;
-  const int baseY = cursorY - glyph->top / 2;
+  const int left = glyph->left * scaleNum / scaleDen;
+  const int top = glyph->top * scaleNum / scaleDen;
+  const int baseX = cursorX + left;
+  const int baseY = cursorY - top;
 
   // dstX/dstY index the scaled glyph grid; map them to the screen for the requested rotation.
-  // The bearings are halved for the same reason baseX/baseY halve them: the grid is half-size.
-  const int outerBase = cursorX + glyph->top / 2;
-  const int innerBase = cursorY + glyph->left / 2;
+  const int outerBase = cursorX + top;
+  const int innerBase = cursorY + left;
   const auto plotInk = [&](const int dstX, const int dstY, const bool state) {
     if constexpr (Rotation == TextRotation::Rotated90CCW) {
       renderer.drawPixel(outerBase - dstY, innerBase + dstX, state);
@@ -659,72 +675,39 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
       renderer.drawPixel(baseX + dstX, baseY + dstY, state);
     }
   };
-  const auto plot = [&](const int dstX, const int dstY) { plotInk(dstX, dstY, pixelState); };
 
-  if (fontData->is2Bit && renderMode != GfxRenderer::BW) {
-    // Gray passes: each destination pixel takes the area-weighted mean level of the source pixels
-    // it covers, then marks the planes as an unscaled glyph's pixel of that level would.
-    const auto sample = [&](const int x, const int y) -> int {
-      const int pos = y * srcW + x;
-      return (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
-    };
-    for (int dstY = 0; dstY < dstH; dstY++) {
-      const scaledGlyph::SrcSpan rows =
-          scaledGlyph::srcSpan(dstY, srcH, scaledGlyph::SUP_SUB_SCALE_NUM, scaledGlyph::SUP_SUB_SCALE_DEN);
-      for (int dstX = 0; dstX < dstW; dstX++) {
-        const int bmpVal =
-            3 - scaledGlyph::downscaledLevel(sample, srcW, rows, dstX, dstY, scaledGlyph::SUP_SUB_SCALE_NUM,
-                                             scaledGlyph::SUP_SUB_SCALE_DEN);
+  const bool twoBit = fontData->is2Bit;
+  // Source level 0 (white) .. 3 (black).
+  const auto sample = [&](const int x, const int y) -> int {
+    const int pos = y * srcW + x;
+    if (twoBit) return (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
+    return ((bitmap[pos >> 3] >> (7 - (pos & 7))) & 1) ? 3 : 0;
+  };
+
+  for (int dstY = 0; dstY < dstH; dstY++) {
+    const scaledGlyph::SrcSpan rows = scaledGlyph::srcSpan(dstY, srcH, scaleNum, scaleDen);
+    for (int dstX = 0; dstX < dstW; dstX++) {
+      if (twoBit && renderMode != GfxRenderer::BW) {
+        // Gray passes: the area-weighted mean level of the covered source pixels, marked on the
+        // planes as an unscaled glyph's pixel of that level would be.
+        const int bmpVal = 3 - scaledGlyph::downscaledLevel(sample, srcW, rows, dstX, dstY, scaleNum, scaleDen);
         if ((renderMode == GfxRenderer::GRAYSCALE_MSB && (bmpVal == 1 || bmpVal == 2)) ||
             (renderMode == GfxRenderer::GRAYSCALE_LSB && bmpVal == 1)) {
           plotInk(dstX, dstY, false);
         }
+        continue;
       }
-    }
-  } else if (fontData->is2Bit) {
-    // 2-bit packed format: 4 pixels per byte, MSB first, 2 bits per pixel.
-    // raw value: 0=white, 1=light-gray, 2=dark-gray, 3=black.
-    for (int dstY = 0; dstY < dstH; dstY++) {
-      const int srcY = dstY * 2;
-      for (int dstX = 0; dstX < dstW; dstX++) {
-        const int srcX = dstX * 2;
-        uint8_t coverage = 0;
-        uint8_t maxRaw = 0;
-        for (int sampleY = 0; sampleY < 2 && srcY + sampleY < srcH; sampleY++) {
-          for (int sampleX = 0; sampleX < 2 && srcX + sampleX < srcW; sampleX++) {
-            const int pos = (srcY + sampleY) * srcW + srcX + sampleX;
-            const uint8_t byte = bitmap[pos >> 2];
-            const uint8_t raw = (byte >> ((3 - (pos & 3)) * 2)) & 0x3;
-            coverage += raw;
-            if (raw > maxRaw) maxRaw = raw;
-          }
-        }
-        if (maxRaw >= 2 || coverage >= 2) {
-          plot(dstX, dstY);
+      const scaledGlyph::SrcSpan cols = scaledGlyph::srcSpan(dstX, srcW, scaleNum, scaleDen);
+      int coverage = 0;
+      int maxLevel = 0;
+      for (int y = rows.begin; y < rows.end; y++) {
+        for (int x = cols.begin; x < cols.end; x++) {
+          const int level = sample(x, y);
+          coverage += level;
+          maxLevel = std::max(maxLevel, level);
         }
       }
-    }
-  } else {
-    // 1-bit packed format: 8 pixels per byte, MSB first.
-    for (int dstY = 0; dstY < dstH; dstY++) {
-      const int srcY = dstY * 2;
-      for (int dstX = 0; dstX < dstW; dstX++) {
-        const int srcX = dstX * 2;
-        bool hasInk = false;
-        for (int sampleY = 0; sampleY < 2 && srcY + sampleY < srcH; sampleY++) {
-          for (int sampleX = 0; sampleX < 2 && srcX + sampleX < srcW; sampleX++) {
-            const int pos = (srcY + sampleY) * srcW + srcX + sampleX;
-            const uint8_t byte = bitmap[pos >> 3];
-            const uint8_t bit = 7 - (pos & 7);
-            if ((byte >> bit) & 1) {
-              hasInk = true;
-            }
-          }
-        }
-        if (hasInk) {
-          plot(dstX, dstY);
-        }
-      }
+      if (twoBit ? (maxLevel >= 2 || coverage >= 2) : maxLevel > 0) plotInk(dstX, dstY, pixelState);
     }
   }
 }
@@ -1039,7 +1022,7 @@ static void drawGlyphAtScale(const GfxRenderer& renderer, const GfxRenderer::Ren
                              const EpdFontFamily& font, const uint32_t cp, const int cursorX, const int cursorY,
                              const bool black, const EpdFontFamily::Style style, const uint16_t scale) {
 #if CROSSPOINT_VECTOR_FONTS
-  const bool supSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
+  const bool supSub = EpdFontFamily::isSupSub(style);
   if (scale != 256 && !supSub && font.getDataForGlyph(cp, style) == font.getData(style)) {
     if (TtfEpdFont* sized = renderer.sizedVectorFace(fontId, scale)) {
       const EpdFontFamily sharp = sized->family();
@@ -1286,7 +1269,9 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       continue;
     }
 
-    if (!isShapedGlyph) cp = font.applyLigatures(cp, textCursor, style);
+    bool smallCap = false;
+    if (!isShapedGlyph) cp = smallCapCodepoint(cp, style, smallCap);
+    if (!isShapedGlyph && !smallCap) cp = font.applyLigatures(cp, textCursor, style);
 
     // Differential rounding: snap (previous advance + current kern) as one unit so
     // identical character pairs always produce the same pixel step regardless of
@@ -1310,7 +1295,7 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     int dy = shaped.dy;
     shaped.reset();
 
-    const bool isSupSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
+    const bool isSupSub = EpdFontFamily::isSupSub(style);
     if (isSupSub) {
       // Halve the advance so the cursor advances by the same amount the scaled glyph
       // actually occupies, keeping spacing correct without needing a separate smaller font.
@@ -1319,9 +1304,14 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       dy /= 2;
     }
 
+    if (smallCap) prevAdvanceFP = smallCapAdvanceFP(prevAdvanceFP);
+
     if (isSupSub) {
       // yPos already carries the vertical offset applied by TextBlock::render().
       renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style);
+    } else if (smallCap) {
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style,
+                       scaledGlyph::SMALL_CAPS_SCALE_NUM, scaledGlyph::SMALL_CAPS_SCALE_DEN);
     } else {
       renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style);
     }
@@ -1494,7 +1484,7 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
     int shapedDx = shaped.dx;
     int shapedDy = shaped.dy;
     shaped.reset();
-    const bool isSupSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
+    const bool isSupSub = EpdFontFamily::isSupSub(style);
     if (isSupSub) {
       prevAdvanceFP = (prevAdvanceFP + 1) / 2;
       shapedDx /= 2;
@@ -3242,7 +3232,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
   auto sdIt = sdCardFonts_.find(resolvedFontId);
   if (mode == TextMeasureMode::Layout && sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
     int widthPx = 0;
-    const bool isSupSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
+    const bool isSupSub = EpdFontFamily::isSupSub(style);
     const uint8_t styleIdx = resolveSdCardStyle(*sdIt->second, style);
     const auto fontIt = fontMap.find(resolvedFontId);
     if (fontIt == fontMap.end()) {
@@ -3269,6 +3259,8 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
         continue;
       }
       prevShaped = false;
+      bool smallCap = false;
+      cp = smallCapCodepoint(cp, style, smallCap);
       int32_t advFP = sdIt->second->getAdvance(cp, styleIdx);
       if (advFP == 0) {
         // Missing from the selected SD font: price it from the companion's advance table
@@ -3281,6 +3273,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
           advFP = glyph ? glyph->advanceX : 0;
         }
       }
+      if (smallCap) advFP = smallCapAdvanceFP(advFP);
       widthPx += fp4::toPixel(isSupSub ? (advFP + 1) / 2 : advFP);
       glyphCount++;
     }
@@ -3308,7 +3301,9 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     if (!isShapedGlyph && (BidiUtils::isTransparentMark(cp) || utf8IsCombiningMark(cp))) {
       continue;
     }
-    if (!isShapedGlyph) cp = font.applyLigatures(cp, text, style);
+    bool smallCap = false;
+    if (!isShapedGlyph) cp = smallCapCodepoint(cp, style, smallCap);
+    if (!isShapedGlyph && !smallCap) cp = font.applyLigatures(cp, text, style);
 
     // Differential rounding: snap (previous advance + current kern) together,
     // matching drawText so measurement and rendering agree exactly.
@@ -3339,9 +3334,10 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       prevAdvanceFP = fallbackSdFont_->getAdvance(cp, 0);
     }
 
-    if ((style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
+    if (EpdFontFamily::isSupSub(style)) {
       prevAdvanceFP = (prevAdvanceFP + 1) / 2;
     }
+    if (smallCap) prevAdvanceFP = smallCapAdvanceFP(prevAdvanceFP);
     // A run of shaped glyphs takes letter spacing once, as drawVisualText steps it.
     if (!(isShapedGlyph && shapedText && shaping::isGlyphToken(prevCp))) glyphCount++;
     prevCp = cp;
@@ -3375,18 +3371,21 @@ int GfxRenderer::getRenderAdvanceX(const int fontId, const char* text, const Epd
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
     if (cp >= 0x0591 && cp <= 0x05C7) continue;
     if (utf8IsCombiningMark(cp)) continue;
-    cp = font.applyLigatures(cp, text, style);
+    bool smallCap = false;
+    cp = smallCapCodepoint(cp, style, smallCap);
+    if (!smallCap) cp = font.applyLigatures(cp, text, style);
     if (prevCp != 0) {
       const auto kernFP = font.getKerning(prevCp, cp, style);
       widthPx += fp4::toPixel(prevAdvanceFP + kernFP);
     }
     const auto glyph = font.getGlyph(cp, style);
     prevAdvanceFP = glyph ? glyph->advanceX : 0;
-    if ((style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
+    if (EpdFontFamily::isSupSub(style)) {
       // drawText halves the cursor advance for scaled SUP/SUB glyphs; mirror it so the
       // render-truth contract holds for those styles too.
       prevAdvanceFP = (prevAdvanceFP + 1) / 2;
     }
+    if (smallCap) prevAdvanceFP = smallCapAdvanceFP(prevAdvanceFP);
     prevCp = cp;
   }
   widthPx += fp4::toPixel(prevAdvanceFP);
@@ -3827,7 +3826,7 @@ void GfxRenderer::drawCharVerticalRotatedInCell(const int fontId, const int cell
   // SUP/SUB are rendered at 50% by the scaled path (see renderCharScaled); getGlyph returns the
   // full-size glyph regardless, so the extents -- and the blit below -- have to halve to match
   // or a ruby annotation's rotated glyph is drawn twice the size of the text around it.
-  const bool scaledStyle = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
+  const bool scaledStyle = EpdFontFamily::isSupSub(style);
   // After CCW rotation, glyph height maps to X extent and glyph width maps to Y extent.
   const bool sized = !scaledStyle && scale != 256;  // drawn at a CSS font-size
   const int rotatedW = scaledStyle ? (glyph->height + 1) / 2

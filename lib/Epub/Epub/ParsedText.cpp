@@ -2150,8 +2150,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     while (spanIndex < lineLinkIdsSeen.size() && lineLinkIdsSeen[spanIndex] != linkId) spanIndex++;
     int width = willReorder ? reorderedWidthsScratch[i] : wordWidths[lastBreakAt + i];
     const int right = lineXPos[i] + width;
-    const int topLift =
-        (lineWordStyles[i] & EpdFontFamily::SUP) != 0 ? renderer.getFontAscenderSize(fontId) * 2 / 5 : 0;
+    const int topLift = EpdFontFamily::isSup(lineWordStyles[i]) ? renderer.getFontAscenderSize(fontId) * 2 / 5 : 0;
 
     if (spanIndex == lineLinkIdsSeen.size()) {
       lineLinks.emplace_back();

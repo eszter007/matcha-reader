@@ -27,6 +27,13 @@ class EpdFontFamily {
     RUBY_CONTINUE = 64,  // Group ruby follower marker (used internally by Epub layout)
   };
   static constexpr uint8_t TEXT_DECORATION_MASK = static_cast<uint8_t>(UNDERLINE | STRIKETHROUGH);
+  // Small caps: lowercase letters drawn as capitals at 3/4 size. Stored as SUP and SUB together,
+  // which never occur on one word, because every free style bit is taken in the section format.
+  static constexpr Style SMALL_CAPS = static_cast<Style>(SUP | SUB);
+  static constexpr bool isSup(const uint8_t style) { return (style & (SUP | SUB)) == SUP; }
+  static constexpr bool isSub(const uint8_t style) { return (style & (SUP | SUB)) == SUB; }
+  static constexpr bool isSupSub(const uint8_t style) { return isSup(style) || isSub(style); }
+  static constexpr bool isSmallCaps(const uint8_t style) { return (style & SMALL_CAPS) == SMALL_CAPS; }
 
   // pointSize becomes pixels at FONT_RASTER_DPI.
   explicit EpdFontFamily(uint16_t pointSize, const EpdFont* regular, const EpdFont* bold = nullptr,
