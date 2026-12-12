@@ -55,10 +55,12 @@ int mangaProgressPercent(const std::string& path) {
   return std::clamp(percent, 0, 100);
 }
 
-std::string bookCachePath(const std::string& path) {
-  const std::string hash = std::to_string(std::hash<std::string>{}(path));
+std::string bookCachePath(const std::string& path) { return bookCachePath(path, path); }
+
+std::string bookCachePath(const std::string& path, const std::string& identityPath) {
   // TXT and Markdown are read through the EPUB pipeline, so their cache is an epub_ one too.
-  if (FsHelpers::hasReflowableBookExtension(path)) return "/.crosspoint/epub_" + hash;
+  if (FsHelpers::hasReflowableBookExtension(path)) return Epub::makeCachePath(path, "/.crosspoint", identityPath);
+  const std::string hash = std::to_string(std::hash<std::string>{}(path));
   if (FsHelpers::hasXtcExtension(path)) return "/.crosspoint/xtc_" + hash;
   if (manga::MangaBook::isMangaFolder(path)) return manga::MangaBook::cachePathFor(path);
   return {};

@@ -1448,7 +1448,7 @@ void loop() {
 #if LOG_LEVEL >= 2
         // Debug builds only: remote control for driving a test from the host (scripts/devctl.py).
       } else if (cmd.startsWith("RMDIR:")) {
-        // Drop one book cache, e.g. /.crosspoint/epub_<hash>.
+        // Drop one book cache, e.g. /.crosspoint/epub_<hash>_<size>_<mtime>.
         // Exactly one directory directly under /.crosspoint/: never the root itself, ".", "..", or
         // anything nested.
         const String path = cmd.substring(6);

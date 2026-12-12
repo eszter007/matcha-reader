@@ -18,6 +18,9 @@ int loadBadgeProgress(const std::string& path);
 // Cache directory a book's progress and layout files live in, whatever its type, or empty for a
 // path that is not a book. Same paths the readers use, derived without loading the book.
 std::string bookCachePath(const std::string& path);
+// Same, with the EPUB cache keyed by the size and date of the file at `identityPath`: a book being
+// renamed is only at its old path.
+std::string bookCachePath(const std::string& path, const std::string& identityPath);
 
 // Mark a book finished / not started. "Read" writes a progress record every reader and both
 // grids agree is 100%, or, when the book's cache cannot place its end (never opened, or laid out by

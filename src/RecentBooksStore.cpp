@@ -24,6 +24,17 @@ bool coverPathResolvable(const std::string& coverBmpPath) {
   return rest.find('[') == std::string::npos && rest.find(']') == std::string::npos;
 }
 
+// An EPUB cache folder named by the path hash alone: the folder now also carries the book's size
+// and date, and moves to that name the first time the book is looked up.
+bool inLegacyEpubCache(const std::string& coverBmpPath) {
+  constexpr char PREFIX[] = "/.crosspoint/epub_";
+  constexpr size_t PREFIX_LEN = sizeof(PREFIX) - 1;
+  if (coverBmpPath.compare(0, PREFIX_LEN, PREFIX) != 0) return false;
+  size_t at = PREFIX_LEN;
+  while (at < coverBmpPath.size() && coverBmpPath[at] >= '0' && coverBmpPath[at] <= '9') ++at;
+  return at > PREFIX_LEN && at < coverBmpPath.size() && coverBmpPath[at] == '/';
+}
+
 constexpr size_t LIBRARY_CACHE_MAX_BOOKS = 2048;
 
 class JsonFileReader {
@@ -87,7 +98,7 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc, const size_t maxBooks) {
     book.title = obj["title"] | "";
     book.author = obj["author"] | "";
     book.coverBmpPath = obj["coverBmpPath"] | "";
-    if (!coverPathResolvable(book.coverBmpPath)) {
+    if (!coverPathResolvable(book.coverBmpPath) || inLegacyEpubCache(book.coverBmpPath)) {
       LOG_DBG("RBS", "Dropping unresolvable cover path %s", book.coverBmpPath.c_str());
       book.coverBmpPath.clear();
     }

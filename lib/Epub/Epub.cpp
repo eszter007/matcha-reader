@@ -181,8 +181,37 @@ bool bmpCacheIsUsable(const char* moduleName, const std::string& path) {
 }
 }  // namespace
 
+std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir, const uint64_t fileSize,
+                                const uint32_t modificationTime) {
+  const std::string legacy = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
+  std::string path = legacy + "_" + std::to_string(fileSize) + "_" + std::to_string(modificationTime);
+  // Caches from before the size and date were part of the name keep the book's progress and
+  // word data: the first lookup moves the folder to its new name.
+  if (fileSize != 0 && !Storage.exists(path.c_str()) && Storage.exists(legacy.c_str())) {
+    if (Storage.rename(legacy.c_str(), path.c_str())) {
+      LOG_INF("EBP", "Moved cache %s -> %s", legacy.c_str(), path.c_str());
+    } else {
+      LOG_ERR("EBP", "Failed to move cache %s -> %s", legacy.c_str(), path.c_str());
+    }
+  }
+  return path;
+}
+
+std::string Epub::makeCachePath(const std::string& filepath, const std::string& cacheDir,
+                                const std::string& identitySourcePath) {
+  uint64_t fileSize = 0;
+  uint32_t modificationTime = 0;
+  if (HalFile source = Storage.open(identitySourcePath.c_str())) {
+    fileSize = source.fileSize64();
+    modificationTime = source.modificationTime();
+  } else {
+    LOG_ERR("EBP", "Could not open book to identify cache: %s", identitySourcePath.c_str());
+  }
+  return makeCachePath(filepath, cacheDir, fileSize, modificationTime);
+}
+
 Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::move(filepath)) {
-  cachePath = cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(this->filepath));
+  cachePath = makeCachePath(this->filepath, cacheDir, this->filepath);
 }
 
 bool Epub::findContentOpfFile(std::string* contentOpfFile, BmpConvertCancelFn shouldCancel, void* cancelCtx,
