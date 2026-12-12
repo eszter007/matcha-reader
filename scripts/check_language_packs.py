@@ -19,8 +19,9 @@ import sys
 from pathlib import Path
 
 MAGIC = b"CPLANG\0\0"
-VERSION = 1
+VERSION = 2
 HEADER_BYTES = 18
+SAME_AS_ENGLISH = 0xFFFF  # resolved through the firmware's OFFSETS_EN
 
 
 def read_key_count(keys_header: Path) -> int:
@@ -59,11 +60,11 @@ def check_pack(path: Path, expected_keys: int) -> None:
     if len(data) != expected_size:
         raise SystemExit(f"{path}: {len(data)} bytes, header describes {expected_size}")
 
-    # Every offset must land inside its own blob, or inside the English blob when bit 15
-    # marks the entry as "same as English" -- the device resolves those without a bounds check.
+    # Every offset must land inside its own blob unless it marks the entry as "same as English";
+    # the device reads the blob without a bounds check.
     offsets = struct.unpack_from(f"<{key_count}H", data, HEADER_BYTES)
     for index, off in enumerate(offsets):
-        if not (off & 0x8000) and (off & 0x7FFF) >= blob_len:
+        if off != SAME_AS_ENGLISH and off >= blob_len:
             raise SystemExit(f"{path}: offset {off} for key {index} is past the {blob_len}B blob")
 
 
