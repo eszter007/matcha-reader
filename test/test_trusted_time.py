@@ -33,24 +33,37 @@ inline void configTzTime(const char* tz, const char*) {
     "Preferences.h": r'''
 #pragma once
 #include <cstdint>
-// Stands in for the NVS floor: keeps the last written value for the process so
-// init()'s restore and adopt()'s wear guard are observable.
+#include <cstring>
+#include <map>
+#include <string>
+// Stands in for NVS: the floor keeps the last written value for the process so
+// init()'s restore and adopt()'s wear guard are observable; other keys live in a map.
 inline int64_t storedFloor = 0;
+inline std::map<std::string, int64_t> storedKeys;
 struct Preferences {
   bool begin(const char*, bool) { return true; }
-  int64_t getLong64(const char*, int64_t value) { return value ? value : storedFloor; }
-  void putLong64(const char*, int64_t v) { storedFloor = v; }
+  bool isKey(const char* key) { return strcmp(key, "floor") == 0 || storedKeys.count(key) != 0; }
+  int64_t getLong64(const char* key, int64_t value) {
+    if (strcmp(key, "floor") == 0) return value ? value : storedFloor;
+    const auto it = storedKeys.find(key);
+    return it == storedKeys.end() ? value : it->second;
+  }
+  void putLong64(const char* key, int64_t v) {
+    if (strcmp(key, "floor") == 0) storedFloor = v; else storedKeys[key] = v;
+  }
+  bool remove(const char* key) { return storedKeys.erase(key) != 0; }
   void end() {}
 };
 ''',
-    "Logging.h": '#pragma once\n#define LOG_DBG(...) ((void)0)\n',
+    "Logging.h": '#pragma once\n#define LOG_DBG(...) ((void)0)\n#define LOG_INF(...) ((void)0)\n',
     "esp_sntp.h": r'''
 #pragma once
 #include <Arduino.h>
 constexpr int SNTP_SYNC_STATUS_COMPLETED = 1;
 inline bool esp_sntp_enabled() { return enabled; }
 inline int sntp_get_sync_status() { return completed ? SNTP_SYNC_STATUS_COMPLETED : 0; }
-inline void sntp_set_time_sync_notification_cb(void (*)(timeval*)) {}
+inline void (*syncCallback)(timeval*) = nullptr;
+inline void sntp_set_time_sync_notification_cb(void (*cb)(timeval*)) { syncCallback = cb; }
 ''',
 }
 
@@ -58,6 +71,7 @@ CHECK = r'''
 #include <TrustedTime.h>
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_sntp.h>
 #include <cassert>
 #include <cstring>
 int main() {
@@ -139,6 +153,27 @@ int main() {
   enabled = false;
   trustedtime::startSync();
   assert(strcmp(getenv("TZ"), "UTC0") == 0);
+
+  // A lost clock is an estimate until SNTP answers; the sync measures how far it was off
+  // from the boot clock plus millis() since. The host clock stands still against ticks, so
+  // ten seconds of ticks read as the clock running ten seconds fast.
+  int64_t delta = 0;
+  int64_t period = 0;
+  assert(!trustedtime::clockEstimated());
+  trustedtime::init(true);
+  assert(trustedtime::clockEstimated());
+  const int64_t estimate = trustedtime::estimatePeriod();
+  assert(estimate != 0 && !trustedtime::clockCorrection(delta, period));
+  ticks += 10000;
+  syncCallback(nullptr);
+  assert(!trustedtime::clockEstimated() && trustedtime::estimatePeriod() == 0);
+  assert(trustedtime::clockCorrection(delta, period));
+  assert(period == estimate && delta <= -8 && delta >= -10);
+  // A wake from deep sleep keeps the state: no estimate, the correction still pending.
+  trustedtime::init(false);
+  assert(!trustedtime::clockEstimated() && trustedtime::clockCorrection(delta, period));
+  trustedtime::clearClockCorrection();
+  assert(!trustedtime::clockCorrection(delta, period));
 }
 '''
 
