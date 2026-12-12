@@ -2161,6 +2161,7 @@ int SdCardFont::fetchAdvancesForCodepoints(uint32_t* codepoints, uint32_t cpCoun
         if (fullWidthAdvance_[si] != 0 || fullWidthProbePending) continue;
         fullWidthProbePending = true;  // let exactly this one through to the SD read below
       }
+      if (utf8IsInvisibleFormat(cp)) continue;            // zero advance, drawn as nothing
       if (advanceTableLookup(si, cp, nullptr)) continue;  // already cached
       int32_t idx = findGlobalGlyphIndex(s, cp);
       if (idx < 0) {

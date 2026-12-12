@@ -83,7 +83,7 @@ bool boundaryAllowsBreak(const uint32_t leftCp, const uint32_t rightCp) {
   }
   if (!utf8IsCjkBreakable(leftCp) && !utf8IsCjkBreakable(rightCp)) return false;
   if (isNoBreakAfterCjkPunctuation(leftCp) || isNoBreakBeforeCjkPunctuation(rightCp)) return false;
-  if (utf8IsCombiningMark(rightCp)) return false;
+  if (utf8IsCombiningMark(rightCp) || utf8IsInvisibleFormat(rightCp)) return false;
   return true;
 }
 
