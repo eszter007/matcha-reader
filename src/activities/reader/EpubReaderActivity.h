@@ -493,6 +493,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // Loading notice for UI actions waiting behind a running build. Called between pages on the
   // render task, so it shares the framebuffer with the page render rather than racing it.
   static void buildNoticeThunk(void* ctx);
+  // Uncompressed size of the current spine item.
+  size_t currentSpineBytes() const;
   // One slice of a vertical chapter build that render() left running; finishes it when done.
   void tickVerticalBuild();
   // Set by tickVerticalBuild() when the build finished: the next render() positions the page in the

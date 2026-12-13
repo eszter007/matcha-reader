@@ -918,6 +918,11 @@ bool EpubReaderActivity::suspendSectionBuild() {
   return false;
 }
 
+size_t EpubReaderActivity::currentSpineBytes() const {
+  return epub->getCumulativeSpineItemSize(currentSpineIndex) -
+         (currentSpineIndex > 0 ? epub->getCumulativeSpineItemSize(currentSpineIndex - 1) : 0);
+}
+
 void EpubReaderActivity::releaseReloadableMemory() {
   if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
   // The release emptied the mini-font cache, so no page is warm any more. A stale claim makes the
@@ -3478,14 +3483,27 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       } else if (!verticalSection->loadSectionFile(readerSpec(viewportWidth, viewportHeight),
                                                    /*retryDegraded=*/true)) {
         LOG_DBG("ERS", "Vertical cache not found, building...");
-        // A vertical relayout in place (font size, spacing) shows the reader's page through the early
-        // render within a few seconds, and that render already takes the HALF pass set above. A popup
-        // first costs a whole panel refresh before the build can start.
-        const bool skipIndexingPopup = reflowingInPlace && !pendingPercentJump && !pendingPageJump.has_value();
-        if (!skipIndexingPopup) GUI.drawPopup(renderer, tr(STR_INDEXING));
-        // Same force every horizontal Indexing-popup site applies: the popup paints FAST, and a
-        // rebuilt layout replaces it with shifted content -- HALF-clear or both ghost under the page.
-        pagesUntilFullRefresh = 1;
+        // The early render below shows the reader's page as soon as it is laid out, so a popup first
+        // only costs a panel refresh. Up front only when that page is known to be slow: a percent
+        // jump waits for the whole chapter, a deep target lays out every page before it, and a big
+        // chapter is inflated before page 1. Any other build that is still waiting after
+        // BUILD_POPUP_DEADLINE_MS gets the popup from the build loop.
+        const int popupTarget =
+            pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber > 0 ? nextPageNumber : 0);
+        const bool slowFirstPage = pendingPercentJump || popupTarget > BUILD_POPUP_PAGE_THRESHOLD ||
+                                   currentSpineBytes() > BUILD_POPUP_BYTE_THRESHOLD;
+        // A relayout in place (font size, spacing) keeps the reader's page on screen until the early
+        // render replaces it, so it never needs the popup.
+        bool indexingPopupShown = reflowingInPlace && !pendingPercentJump && !pendingPageJump.has_value();
+        const auto showIndexingPopup = [&] {
+          LOG_DBG("ERS", "Indexing popup for vertical chapter %d", currentSpineIndex);
+          GUI.drawPopup(renderer, tr(STR_INDEXING));
+          // The popup paints FAST, and the page replaces it with shifted content: HALF-clear or both
+          // ghost under the page.
+          pagesUntilFullRefresh = 1;
+          indexingPopupShown = true;
+        };
+        if (slowFirstPage && !indexingPopupShown) showIndexingPopup();
 
         // Building a chapter's vertical section is the single most memory-intensive step in the
         // reader (whole-chapter text extraction + XML parsing + layout, observed on a real device
@@ -3553,8 +3571,13 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         VerticalSection::BuildStep step = verticalSection->startBuild(readerSpec(viewportWidth, viewportHeight))
                                               ? VerticalSection::BuildStep::InProgress
                                               : VerticalSection::BuildStep::Failed;
+        const uint32_t buildStartMs = millis();
         while (step == VerticalSection::BuildStep::InProgress && !(earlyTarget >= 0 && earlyPageActuallyDisplayed_) &&
                !leavingReader()) {
+          // While the chapter is extracted the framebuffer is on loan; the next slice retries.
+          if (!indexingPopupShown && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS && renderer.hasFrameBuffer()) {
+            showIndexingPopup();
+          }
           step = verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &leavingReader);
         }
         // The page after it too, briefly, so the first forward turn is served from a written page.
@@ -4038,9 +4061,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
                         : target + PARTIAL_REBUILD_START_MARGIN < static_cast<int>(section->pageCount))) {
           LOG_DBG("ERS", "Partial covers target %d of %d; deferring extension build", target, section->pageCount);
         } else {
-          const size_t spineBytes =
-              epub->getCumulativeSpineItemSize(currentSpineIndex) -
-              (currentSpineIndex > 0 ? epub->getCumulativeSpineItemSize(currentSpineIndex - 1) : 0);
+          const size_t spineBytes = currentSpineBytes();
           // Popup only when the build will actually be slow: a big spine whose HTML still needs
           // inflating (the multi-second cost), or a deep page target. A reopen with cached HTML builds
           // fast, so no popup -- that's what made an already-indexed book look like it was reindexing.
