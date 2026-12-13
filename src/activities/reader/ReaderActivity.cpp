@@ -159,15 +159,15 @@ void ReaderActivity::onExit() {
   // Before onReaderExit(): it releases the book (and may move a finished one), after which
   // neither the session's document id nor the exit percentage can be computed.
   flushReaderSession();
+  // The first page can finish rendering after the last reader loop. Recorded here, while the book
+  // is still loaded: after onReaderExit() its title, author and cover read as empty.
+  rememberBookOnceRendered();
   const ScreenshotInfo exitInfo = hasBook() ? getScreenshotInfo() : ScreenshotInfo{};
   const bool hadBook = hasBook();
   onReaderExit();
   restoreReaderFonts();
   // Read from the saved progress, as on entry, so a book opened without moving compares equal.
   if (hadBook) remoteProgress::readHere(bookPath, enterPercent, loadOwnBookProgress(bookPath));
-
-  // The first page can finish rendering after the last reader loop.
-  rememberBookOnceRendered();
 
   // Keep rebuildable font buffers from pinning the heap between reading sessions.
   if (auto* fontCache = renderer.getFontCacheManager()) {
