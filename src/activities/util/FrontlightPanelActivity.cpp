@@ -335,6 +335,7 @@ int FrontlightPanelActivity::computePanelBottom() const {
   // The quick buttons are touch targets, so a buttons-only board gets none and the sheet is
   // exactly the frontlight controls. Mirrors the band buildPanelScreen() reserves.
   if (mappedInput.hasTouch()) {
+    // cppcheck-suppress knownConditionTrueFalse ; rows is 0 on boards without a frontlight
     y += kQuickCircle + (rows > 0 ? kQuickRowGap - kGap : 0);
     ++rows;
   }
