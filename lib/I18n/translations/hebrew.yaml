@@ -746,7 +746,7 @@ STR_QUICK_RESUME_TIMEOUT: "חזרה מהירה לאחר שינה אוטומטי�
 STR_SIDE_BTN_FOLLOW_ORIENTATION: "התאמת לחצני צד לכיוון המסך"
 STR_TIMEZONE: "אזור זמן"
 STR_LONG_PRESS_MENU: "לחיצה ארוכה על תפריט"
-STR_KOSYNC: "CrossPoint Sync"
+STR_KOSYNC: "KOSync"
 STR_SAVE_VOCABULARY_LOOKUPS: "שמור חיפושי מילון"
 STR_SLEEP_TIMER_VALUE_FORMAT: "%u דקות"
 STR_SLEEP_NEVER: "אף פעם"

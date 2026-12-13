@@ -14,10 +14,10 @@
 
 namespace fui = freeink::ui;
 
-fui::Insets catalogContentMargin() {
+fui::Insets catalogContentMargin(const bool bandBelow, const int bottomInset) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  return {static_cast<int16_t>(metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing), 0,
-          static_cast<int16_t>(metrics.buttonHintsHeight), 0};
+  return {static_cast<int16_t>(metrics.topPadding + metrics.headerHeight + (bandBelow ? 0 : metrics.verticalSpacing)),
+          0, static_cast<int16_t>(bottomInset >= 0 ? bottomInset : metrics.buttonHintsHeight), 0};
 }
 
 void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
@@ -66,9 +66,7 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
   header.sidePadding = theme.headerSidePadding;
   header.minTouchSize = theme.minTouchSize;
   fui::header(screen.frame(), band, header);
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(metrics.topPadding + metrics.headerHeight + (bandBelow ? 0 : metrics.verticalSpacing)), 0,
-      static_cast<int16_t>(bottomInset >= 0 ? bottomInset : metrics.buttonHintsHeight), 0});
+  screen.setContentMarginFromScreen(catalogContentMargin(bandBelow, bottomInset));
 }
 
 void catalogCenteredBlock(UiAppHost::UiScreen& screen, const std::initializer_list<CatalogLine> lines) {

@@ -383,7 +383,8 @@ Some rows only appear on certain devices or while another setting is on. The not
   flash once when the result appears.
 
 - **SD Card Firmware Update**: Installs firmware without a cable. Copy the firmware `.bin` file to the SD card, then
-  pick it from the list.
+  pick it from the list. On the EEGO A4, progress moves in steps of about 10%, and the screen may flash once
+  when the result appears.
 
 **Check for Updates** and **SD Card Firmware Update** are missing on boards that cannot update themselves.
 **Refresh Library** is under **Settings → Library**. **Manage Fonts** is at the bottom of the font list in
