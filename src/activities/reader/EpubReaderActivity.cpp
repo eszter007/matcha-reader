@@ -1821,23 +1821,34 @@ void EpubReaderActivity::readerLoop() {
     int queued = forward ? pendingManualTurn : -pendingManualTurn;
     pendingManualTurn = 0;
     // Presses queued while the panel was busy collapse into one refresh: the lock keeps the render
-    // task off until the last turn, and pageTurn() takes it nested. A run stops at a chapter edge
-    // or at the end of a chapter that is still being laid out; the rest of it is dropped.
+    // task off until the last turn, and pageTurn() takes it nested. A run stops at a chapter edge;
+    // the rest of it is dropped. In a chapter still being laid out, turns past its first unbuilt
+    // page wait for the render that builds it.
     // A vertical build holds the lock for its whole run, so a turn it serves takes one press.
     bool succeeded = false;
     if (buildServingTurns) {
       succeeded = pageTurn(forward);
     } else {
       RenderLock lock(*this);
-      const int startSpine = currentSpineIndex;
-      while (queued-- > 0 && pageTurn(forward)) {
-        succeeded = true;
-        if (currentSpineIndex != startSpine || (section && section->isBuilding())) break;
+      int held = 0;
+      if (forward && section) {
+        const auto turns = splitQueuedForwardTurns(queued, section->isBuilding(), section->currentPage,
+                                                   static_cast<int>(section->pageCount));
+        queued = turns.now;
+        held = turns.held;
       }
+      const int startSpine = currentSpineIndex;
+      while (queued > 0 && pageTurn(forward)) {
+        succeeded = true;
+        --queued;
+        if (currentSpineIndex != startSpine) break;
+      }
+      if (succeeded && queued == 0 && currentSpineIndex == startSpine) pendingManualTurn = static_cast<int8_t>(held);
     }
     notePageTurn(forward, succeeded);
     if (succeeded && pendingManualTurnTouch) haptic_feedback::touchAction();
-    pendingManualTurnTouch = false;
+    // Held turns keep the flag, so their replay buzzes too.
+    if (pendingManualTurn == 0) pendingManualTurnTouch = false;
     return;
   }
 
