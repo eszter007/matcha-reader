@@ -276,7 +276,31 @@ void CatalogActivity::finishDownload(const HttpDownloader::DownloadError result,
   }
 }
 
+void CatalogActivity::render(RenderLock&& lock) {
+  // The window matches catalogContentMargin() only without a tab band or tab bar.
+  const bool plainLayout = ringTopTabCount() == 0 && !hasTabBar();
+  const auto visit = state == State::DOWNLOADING && plainLayout ? activityManager.visit() : 0;
+  if (!visit || downloadVisit != visit) {
+    downloadVisit = 0;
+    UiListActivity::render(std::move(lock));
+    downloadVisit = visit;
+    return;
+  }
+
+  // The cancel button moves when a transfer switches from byte count to bar.
+  const auto margin = catalogContentMargin();
+  const int width = renderer.getScreenWidth();
+  const int height = renderer.getScreenHeight() - margin.top - margin.bottom;
+  renderer.fillRect(0, margin.top, width, height, false);
+  renderUi();
+  renderer.displayWindow(0, margin.top, width, height);
+}
+
 void CatalogActivity::screenHeader(UiScreen& screen, const char* title) {
+  if (downloadVisit) {
+    screen.setContentMarginFromScreen(catalogContentMargin());
+    return;
+  }
   const bool search = state == State::BROWSING && hasSearch();
   const bool band = ringTopTabCount() > 0;
   catalogScreenHeader(

@@ -27,6 +27,7 @@ class CatalogActivity : public UiListActivity {
 
   void onEnter() override;
   void onExit() override;
+  void render(RenderLock&& lock) override;
 
  protected:
   using UiListActivity::UiListActivity;
@@ -112,6 +113,7 @@ class CatalogActivity : public UiListActivity {
   // The glyph slab is suspended while a download runs (see beginDownload()).
   bool slabSuspended = false;
   bool searchPending = false;  // NavPrevious pressed on a searchable top row
+  uint32_t downloadVisit = 0;
   int lastRenderedPercent = -1;
   unsigned long lastProgressUpdateMs = 0;
 };
