@@ -1,5 +1,6 @@
 #include "EndOfBookOptions.h"
 
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -720,15 +721,17 @@ void EndOfBookOptions::drawTicket(const Rect& safe, const int bottom) const {
 void EndOfBookOptions::drawButtons(const int x, const int y, const int w, const int h, const int selected) const {
   constexpr int RADIUS = 10;
   constexpr int ICON = 32;
-  // A touch board fills no button until one is pressed (see buttonCursorShown).
+  // A touch board marks the cursor with a thick outline, so the button never turns black.
   const bool cursorShown = MappedInputManager::buttonCursorShown();
-  const bool homeSelected = cursorShown && isHomeIndex(selected);
+  const bool outlineCursor = BoardConfig::hasTouch();
+  const bool homeSelected = cursorShown && !outlineCursor && isHomeIndex(selected);
+  const int homeBorder = cursorShown && outlineCursor && isHomeIndex(selected) ? 5 : 2;
   const int homeW = nextName.empty() ? w : h;  // a square beside Continue
   homeRect = {x, y, homeW, h};
   if (homeSelected) {
     renderer.fillRoundedRect(x, y, homeW, h, RADIUS, Color::Black);
   } else {
-    renderer.drawRoundedRect(x, y, homeW, h, 2, RADIUS, true);
+    renderer.drawRoundedRect(x, y, homeW, h, homeBorder, RADIUS, true);
   }
   int iconX = x + (homeW - ICON) / 2;
   if (nextName.empty()) {
@@ -751,11 +754,12 @@ void EndOfBookOptions::drawButtons(const int x, const int y, const int w, const 
   const int cx = x + homeW + 12;
   const int cw = w - homeW - 12;
   continueRect = {cx, y, cw, h};
-  const bool sel = cursorShown && !isHomeIndex(selected);
+  const bool continueCursor = cursorShown && !isHomeIndex(selected);
+  const bool sel = continueCursor && !outlineCursor;
   if (sel) {
     renderer.fillRoundedRect(cx, y, cw, h, RADIUS, Color::Black);
   } else {
-    renderer.drawRoundedRect(cx, y, cw, h, 2, RADIUS, true);
+    renderer.drawRoundedRect(cx, y, cw, h, continueCursor ? 5 : 2, RADIUS, true);
   }
   int textX = cx + 16;
   if (!nextCoverTemplate.empty()) {
