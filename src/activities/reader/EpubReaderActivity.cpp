@@ -937,6 +937,7 @@ void EpubReaderActivity::showBuildPopup() {
   // If it fires while the loan is active (e.g. the parser's size-based call during
   // startBuild), pending stays set and the deadline check retries after the loan.
   if (!buildPopupPending || !renderer.hasFrameBuffer()) return;
+  LOG_DBG("ERS", "Indexing popup for chapter %d", currentSpineIndex);
   GUI.drawPopup(renderer, tr(STR_INDEXING));
   // HALF-clear the popup when the page replaces it, else "INDEXING" ghosts.
   pagesUntilFullRefresh = 1;
@@ -3483,27 +3484,19 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       } else if (!verticalSection->loadSectionFile(readerSpec(viewportWidth, viewportHeight),
                                                    /*retryDegraded=*/true)) {
         LOG_DBG("ERS", "Vertical cache not found, building...");
-        // The early render below shows the reader's page as soon as it is laid out, so a popup first
-        // only costs a panel refresh. Up front only when that page is known to be slow: a percent
-        // jump waits for the whole chapter, a deep target lays out every page before it, and a big
-        // chapter is inflated before page 1. Any other build that is still waiting after
-        // BUILD_POPUP_DEADLINE_MS gets the popup from the build loop.
-        const int popupTarget =
+        const int landingPage =
             pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber > 0 ? nextPageNumber : 0);
-        const bool slowFirstPage = pendingPercentJump || popupTarget > BUILD_POPUP_PAGE_THRESHOLD ||
-                                   currentSpineBytes() > BUILD_POPUP_BYTE_THRESHOLD;
-        // A relayout in place (font size, spacing) keeps the reader's page on screen until the early
-        // render replaces it, so it never needs the popup.
-        bool indexingPopupShown = reflowingInPlace && !pendingPercentJump && !pendingPageJump.has_value();
-        const auto showIndexingPopup = [&] {
-          LOG_DBG("ERS", "Indexing popup for vertical chapter %d", currentSpineIndex);
-          GUI.drawPopup(renderer, tr(STR_INDEXING));
-          // The popup paints FAST, and the page replaces it with shifted content: HALF-clear or both
-          // ghost under the page.
-          pagesUntilFullRefresh = 1;
-          indexingPopupShown = true;
-        };
-        if (slowFirstPage && !indexingPopupShown) showIndexingPopup();
+        // Popup up front only when the first page is known to be slow; otherwise the build loop shows
+        // it after BUILD_POPUP_DEADLINE_MS. No inflate check as on the horizontal path: a vertical
+        // build always extracts the chapter text again. A relayout in place keeps the reader's page
+        // on screen until the early render replaces it, so it gets no popup.
+        const bool relayout = reflowingInPlace && !pendingPercentJump && !pendingPageJump.has_value();
+        // The "last page" sentinel of a backward chapter turn is not a deep target: most chapters are
+        // short, and a long one gets the deadline popup.
+        const bool deepTarget = landingPage > BUILD_POPUP_PAGE_THRESHOLD && landingPage != UINT16_MAX;
+        const bool slowFirstPage = pendingPercentJump || deepTarget || currentSpineBytes() > BUILD_POPUP_BYTE_THRESHOLD;
+        buildPopupPending = !relayout;
+        if (slowFirstPage) showBuildPopup();
 
         // Building a chapter's vertical section is the single most memory-intensive step in the
         // reader (whole-chapter text extraction + XML parsing + layout, observed on a real device
@@ -3530,7 +3523,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         // keep -1 and mid-build turns stay inert there, matching the classic wait path.
         int earlyTarget = -1;
         if (!pendingPercentJump) {
-          earlyTarget = pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber > 0 ? nextPageNumber : 0);
+          earlyTarget = landingPage;
           verticalSection->setEarlyRenderHook(this, &EpubReaderActivity::earlyRenderVerticalPageThunk, earlyTarget);
           verticalSection->setBuildNoticeHook(this, &EpubReaderActivity::buildNoticeThunk);
         }
@@ -3574,12 +3567,14 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         const uint32_t buildStartMs = millis();
         while (step == VerticalSection::BuildStep::InProgress && !(earlyTarget >= 0 && earlyPageActuallyDisplayed_) &&
                !leavingReader()) {
-          // While the chapter is extracted the framebuffer is on loan; the next slice retries.
-          if (!indexingPopupShown && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS && renderer.hasFrameBuffer()) {
-            showIndexingPopup();
+          if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
+            showBuildPopup();
+            // Drawing it may have loaded UI glyphs into the font memory released above for the build.
+            if (!buildPopupPending) releaseReloadableMemory();
           }
           step = verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &leavingReader);
         }
+        buildPopupPending = false;
         // The page after it too, briefly, so the first forward turn is served from a written page.
         const uint32_t aheadStart = millis();
         while (step == VerticalSection::BuildStep::InProgress && earlyTarget >= 0 &&

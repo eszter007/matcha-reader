@@ -493,8 +493,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // Loading notice for UI actions waiting behind a running build. Called between pages on the
   // render task, so it shares the framebuffer with the page render rather than racing it.
   static void buildNoticeThunk(void* ctx);
-  // Uncompressed size of the current spine item.
-  size_t currentSpineBytes() const;
   // One slice of a vertical chapter build that render() left running; finishes it when done.
   void tickVerticalBuild();
   // Set by tickVerticalBuild() when the build finished: the next render() positions the page in the
@@ -688,6 +686,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool buildPopupPending = false;
   // Draw the indexing popup mid-build (parser image-probe callback and deadline backstop).
   void showBuildPopup();
+  // Uncompressed size of the current spine item, for the popup size gate.
+  size_t currentSpineBytes() const;
   // Map the cached content position into the rebuilt section (used after a
   // settings change re-paginates a chapter). Returns true if currentPage moved.
   // No-op while the section is still building or when the pagination is unchanged (plain resume).
