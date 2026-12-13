@@ -867,18 +867,20 @@ bool EpubReaderActivity::makeRoomForChapterBuild() {
   return false;
 }
 
+bool EpubReaderActivity::buildHeapBelowFloors() {
+  // The heap the build's malloc and new draw from. With PSRAM, small requests fall back to it once
+  // internal RAM runs out, so internal RAM alone paused builds for good (OnePage).
+  const auto heap = HalMemory::getDefaultHeap();
+  return heap.freeBytes < BACKGROUND_BUILD_MIN_FREE_HEAP || heap.largestBlockBytes < BACKGROUND_BUILD_MIN_MAX_ALLOC;
+}
+
 bool EpubReaderActivity::buildTickHeapGate() {
   if (buildHeapPauseGeneration_ != buildGeneration_) {
     buildHeapPauseGeneration_ = buildGeneration_;
     buildHeapPausedSinceMs_ = 0;
     buildHeapPauseReleased_ = false;
   }
-  // The heap the build's malloc and new draw from. With PSRAM, small requests fall back to it once
-  // internal RAM runs out, so internal RAM alone paused builds for good (OnePage).
-  const auto belowFloors = [] {
-    const auto heap = HalMemory::getDefaultHeap();
-    return heap.freeBytes < BACKGROUND_BUILD_MIN_FREE_HEAP || heap.largestBlockBytes < BACKGROUND_BUILD_MIN_MAX_ALLOC;
-  };
+  const auto belowFloors = [] { return buildHeapBelowFloors(); };
   // Below the floors: the tick is deferrable, so wait -- page-turn transients free up between
   // turns. Once per pause, trade the reloadable caches first. Track the paused state so
   // skipLoopDelay() stops pinning the CPU at full speed while no build work happens.
@@ -1351,7 +1353,7 @@ void EpubReaderActivity::readerLoop() {
   {
     RenderLock lock{RenderLock::Try{}};
     if (lock.held() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
-        !partialRebuildStartFailed && !bleturner::holdsHeap() && overlay == Overlay::None &&
+        !partialRebuildStartFailed && !buildHeapBelowFloors() && !bleturner::holdsHeap() && overlay == Overlay::None &&
         section->currentPage + PARTIAL_REBUILD_START_MARGIN >= static_cast<int>(section->pageCount)) {
       // Reuse the last render's viewport so the extension paginates identically to the partial.
       const ReaderRenderSpec buildSpec = readerSpec(buildViewportWidth, buildViewportHeight);
@@ -1440,8 +1442,13 @@ void EpubReaderActivity::readerLoop() {
                 ESP.getMaxAllocHeap());
         suspendSectionBuild();
         // Not a failure: the partial serves its pages and crossing its watermark extends it in
-        // render(). Only the lazy background restart, which would stall the same way, stays off.
-        partialRebuildStartFailed = true;
+        // render(). The lazy background restart waits until the heap recovers, a bounded number
+        // of times, so a build that keeps stalling stops retrying.
+        if (stallRestartsLeft > 0) {
+          stallRestartsLeft--;
+        } else {
+          partialRebuildStartFailed = true;
+        }
         // Redraw with the heap back: a picture the page deferred is decoded by the warm that
         // follows a render, and nothing else would render until the next key press.
         requestUpdate();
@@ -3965,6 +3972,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     // Fresh section, fresh chance: a failed lazy extension start in a previous
     // section must not suppress watermark-triggered rebuilds for this one.
     partialRebuildStartFailed = false;
+    stallRestartsLeft = MAX_STALL_RESTARTS;
 
     // A finalized cache serves every page as-is. A partial cache (suspended build from a
     // previous session) serves its pages instantly too, but a build must still run to lay
@@ -4227,31 +4235,34 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // ahead of the background builder; pages already built do no work here.
   //
   // Crossing a partial's watermark before the extension rebuild has caught up means a
-  // synchronous wait spanning the remaining prefix re-layout -- potentially tens of
-  // seconds on a giant spine. Show the indexing popup so it isn't a silent freeze
-  // (the page that replaces it takes the HALF ghost-cleanup path). Ordinary window
-  // catch-ups on a non-partial build are a page or two and stay popup-free.
+  // synchronous re-layout of the chapter from its start. With cached HTML that is usually quick,
+  // so the indexing popup shows only once the wait passes BUILD_POPUP_DEADLINE_MS. When no
+  // background build will follow, build a window ahead so the next turns don't wait again.
   if (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
-    GUI.drawPopup(renderer, tr(STR_INDEXING));
-    pagesUntilFullRefresh = 1;
-  }
-  while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
-    // Start a build to extend a partial toward the requested page.
-    if (!section->isBuilding() && !startSectionBuild(renderSpec)) {
-      LOG_ERR("ERS", "Failed to start partial extension build");
-      section.reset();
-      showBuildError();
-      return;
-    }
-    // Extend until either the target page exists or the build completes.
-    while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
-      if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
-        LOG_ERR("ERS", "Failed during incremental section build");
+    const int extendTo = section->currentPage + (partialRebuildStartFailed ? BUILD_WINDOW_AHEAD : 0);
+    const unsigned long extendStartMs = millis();
+    buildPopupPending = true;
+    while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
+      // Start a build to extend a partial toward the requested page.
+      if (!section->isBuilding() && !startSectionBuild(renderSpec, [this] { showBuildPopup(); })) {
+        LOG_ERR("ERS", "Failed to start partial extension build");
+        buildPopupPending = false;
         section.reset();
         showBuildError();
         return;
       }
+      while (!section->isBuildComplete() && extendTo >= static_cast<int>(section->pageCount)) {
+        if (buildPopupPending && millis() - extendStartMs >= BUILD_POPUP_DEADLINE_MS) showBuildPopup();
+        if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+          LOG_ERR("ERS", "Failed during incremental section build");
+          buildPopupPending = false;
+          section.reset();
+          showBuildError();
+          return;
+        }
+      }
     }
+    buildPopupPending = false;
   }
   // For an in-progress incremental build, make sure the page we're about to show has been laid out.
   if (section->isBuilding()) {
