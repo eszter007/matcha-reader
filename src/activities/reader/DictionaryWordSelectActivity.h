@@ -77,6 +77,9 @@ class DictionaryWordSelectActivity final : public Activity {
     // one font and repainting the word with another sizes the highlight for text that is not
     // there -- see drawHighlightWithSnapshot.
     int fontId;
+    // The 256-based bitmap scale the page drew this word at (a scaled font-size on a single-size
+    // SD-card font); TextBlock::WORD_SCALE_ONE when unscaled.
+    uint16_t scale;
     // Layout hyphenation splits a word across a line break ("any-" / "one"), and each half reaches
     // this list as its own selectable token. These link the two halves so either one looks up the
     // whole word; -1 when the word is not part of a split. Indices into `words`.
@@ -90,6 +93,8 @@ class DictionaryWordSelectActivity final : public Activity {
   // reader selected one word, and showing only the half they pointed at makes the selection look
   // like it stopped at the line break.
   const WordBox* joinedPartner(size_t index) const;
+  // Draws the word white on black exactly where and at the size the page drew it.
+  void drawWordInverted(const WordBox& word) const;
 
   enum class Popup : uint8_t { None, NotFound, Error };
 
