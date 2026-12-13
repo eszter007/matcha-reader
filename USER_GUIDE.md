@@ -447,11 +447,11 @@ any profile of **Settings → Reader → Text Settings**.
   - **Contrast**: pure black and white.
   - **Inverted**: black and white, swapped.
 
-- **Quick Resume on Timeout** (off by default): When the device falls asleep by itself (see **Time to Sleep**), it
+- **Quick Resume on Auto-Sleep** (off by default): When the device falls asleep by itself (see **Time to Auto-Sleep**), it
   uses the Quick Resume screen whatever **Sleep Screen** is set to. Pressing the power button still shows your chosen
   sleep screen. Choosing **Quick Resume** as the sleep screen switches this on.
 
-- **Time to Sleep**: How long the device waits without use before it sleeps: 1 to 30 minutes (default 10), or
+- **Time to Auto-Sleep**: How long the device waits without use before it sleeps: 1 to 30 minutes (default 10), or
   **Never**.
 
 - **Restore Light on Wake** (on by default, devices with a frontlight only): Turns the light back on after sleep. See
