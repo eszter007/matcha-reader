@@ -61,6 +61,7 @@ The directory key combines the path hash with the source file size and FAT modif
 Rename/move flows must preserve progress and other book state; replacing contents
 at the same path selects a different cache when size or modification time changes.
 An older path-only `epub_<hash>` folder is renamed to the new key the first time the book is looked up.
+Its `sections/` folder is deleted first, because section files store absolute image paths.
 
 ### Cache Invalidation Rules
 

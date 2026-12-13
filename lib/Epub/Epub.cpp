@@ -193,6 +193,13 @@ std::string Epub::legacyCachePath(const std::string& filepath, const std::string
 void Epub::migrateLegacyCache(const std::string& filepath, const std::string& cacheDir, const std::string& cachePath) {
   const std::string legacy = legacyCachePath(filepath, cacheDir);
   if (cachePath == legacy || Storage.exists(cachePath.c_str()) || !Storage.exists(legacy.c_str())) return;
+  // Sections store image paths inside the old folder, so drop them before the move. Rebuilt
+  // sections restore the position from the text offset in progress.bin.
+  const std::string sections = legacy + "/sections";
+  if (Storage.exists(sections.c_str()) && !Storage.removeDir(sections.c_str())) {
+    LOG_ERR("EBP", "Failed to clear old sections: %s", sections.c_str());
+    return;
+  }
   if (Storage.rename(legacy.c_str(), cachePath.c_str())) {
     LOG_INF("EBP", "Moved cache %s -> %s", legacy.c_str(), cachePath.c_str());
   } else {
