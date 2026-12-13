@@ -918,6 +918,11 @@ bool EpubReaderActivity::suspendSectionBuild() {
   return false;
 }
 
+size_t EpubReaderActivity::currentSpineBytes() const {
+  return epub->getCumulativeSpineItemSize(currentSpineIndex) -
+         (currentSpineIndex > 0 ? epub->getCumulativeSpineItemSize(currentSpineIndex - 1) : 0);
+}
+
 void EpubReaderActivity::releaseReloadableMemory() {
   if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
   // The release emptied the mini-font cache, so no page is warm any more. A stale claim makes the
@@ -932,6 +937,7 @@ void EpubReaderActivity::showBuildPopup() {
   // If it fires while the loan is active (e.g. the parser's size-based call during
   // startBuild), pending stays set and the deadline check retries after the loan.
   if (!buildPopupPending || !renderer.hasFrameBuffer()) return;
+  LOG_DBG("ERS", "Indexing popup for chapter %d", currentSpineIndex);
   GUI.drawPopup(renderer, tr(STR_INDEXING));
   // HALF-clear the popup when the page replaces it, else "INDEXING" ghosts.
   pagesUntilFullRefresh = 1;
@@ -3478,14 +3484,19 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       } else if (!verticalSection->loadSectionFile(readerSpec(viewportWidth, viewportHeight),
                                                    /*retryDegraded=*/true)) {
         LOG_DBG("ERS", "Vertical cache not found, building...");
-        // A vertical relayout in place (font size, spacing) shows the reader's page through the early
-        // render within a few seconds, and that render already takes the HALF pass set above. A popup
-        // first costs a whole panel refresh before the build can start.
-        const bool skipIndexingPopup = reflowingInPlace && !pendingPercentJump && !pendingPageJump.has_value();
-        if (!skipIndexingPopup) GUI.drawPopup(renderer, tr(STR_INDEXING));
-        // Same force every horizontal Indexing-popup site applies: the popup paints FAST, and a
-        // rebuilt layout replaces it with shifted content -- HALF-clear or both ghost under the page.
-        pagesUntilFullRefresh = 1;
+        const int landingPage =
+            pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber > 0 ? nextPageNumber : 0);
+        // Popup up front only when the first page is known to be slow; otherwise the build loop shows
+        // it after BUILD_POPUP_DEADLINE_MS. No inflate check as on the horizontal path: a vertical
+        // build always extracts the chapter text again. A relayout in place keeps the reader's page
+        // on screen until the early render replaces it, so it gets no popup.
+        const bool relayout = reflowingInPlace && !pendingPercentJump && !pendingPageJump.has_value();
+        // The "last page" sentinel of a backward chapter turn is not a deep target: most chapters are
+        // short, and a long one gets the deadline popup.
+        const bool deepTarget = landingPage > BUILD_POPUP_PAGE_THRESHOLD && landingPage != UINT16_MAX;
+        const bool slowFirstPage = pendingPercentJump || deepTarget || currentSpineBytes() > BUILD_POPUP_BYTE_THRESHOLD;
+        buildPopupPending = !relayout;
+        if (slowFirstPage) showBuildPopup();
 
         // Building a chapter's vertical section is the single most memory-intensive step in the
         // reader (whole-chapter text extraction + XML parsing + layout, observed on a real device
@@ -3512,7 +3523,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         // keep -1 and mid-build turns stay inert there, matching the classic wait path.
         int earlyTarget = -1;
         if (!pendingPercentJump) {
-          earlyTarget = pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber > 0 ? nextPageNumber : 0);
+          earlyTarget = landingPage;
           verticalSection->setEarlyRenderHook(this, &EpubReaderActivity::earlyRenderVerticalPageThunk, earlyTarget);
           verticalSection->setBuildNoticeHook(this, &EpubReaderActivity::buildNoticeThunk);
         }
@@ -3553,10 +3564,17 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         VerticalSection::BuildStep step = verticalSection->startBuild(readerSpec(viewportWidth, viewportHeight))
                                               ? VerticalSection::BuildStep::InProgress
                                               : VerticalSection::BuildStep::Failed;
+        const uint32_t buildStartMs = millis();
         while (step == VerticalSection::BuildStep::InProgress && !(earlyTarget >= 0 && earlyPageActuallyDisplayed_) &&
                !leavingReader()) {
+          if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
+            showBuildPopup();
+            // Drawing it may have loaded UI glyphs into the font memory released above for the build.
+            if (!buildPopupPending) releaseReloadableMemory();
+          }
           step = verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &leavingReader);
         }
+        buildPopupPending = false;
         // The page after it too, briefly, so the first forward turn is served from a written page.
         const uint32_t aheadStart = millis();
         while (step == VerticalSection::BuildStep::InProgress && earlyTarget >= 0 &&
@@ -4038,9 +4056,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
                         : target + PARTIAL_REBUILD_START_MARGIN < static_cast<int>(section->pageCount))) {
           LOG_DBG("ERS", "Partial covers target %d of %d; deferring extension build", target, section->pageCount);
         } else {
-          const size_t spineBytes =
-              epub->getCumulativeSpineItemSize(currentSpineIndex) -
-              (currentSpineIndex > 0 ? epub->getCumulativeSpineItemSize(currentSpineIndex - 1) : 0);
+          const size_t spineBytes = currentSpineBytes();
           // Popup only when the build will actually be slow: a big spine whose HTML still needs
           // inflating (the multi-second cost), or a deep page target. A reopen with cached HTML builds
           // fast, so no popup -- that's what made an already-indexed book look like it was reindexing.

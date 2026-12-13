@@ -686,6 +686,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool buildPopupPending = false;
   // Draw the indexing popup mid-build (parser image-probe callback and deadline backstop).
   void showBuildPopup();
+  // Uncompressed size of the current spine item, for the popup size gate.
+  size_t currentSpineBytes() const;
   // Map the cached content position into the rebuilt section (used after a
   // settings change re-paginates a chapter). Returns true if currentPage moved.
   // No-op while the section is still building or when the pagination is unchanged (plain resume).
