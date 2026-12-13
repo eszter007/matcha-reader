@@ -170,6 +170,7 @@ void DictionaryWordSelectActivity::extractWords() {
       // word alone, exactly as TextBlock::render resolves it. 0 = no override.
       const int32_t wordFont = block->wordFont(i);
       box.fontId = wordFont != 0 ? static_cast<int>(wordFont) : lineFontId;
+      box.scale = block->wordFontScale(i);
       // Link a hyphenated pair as it is discovered: the prefix was remembered when its line ended,
       // and this is the first selectable word of the next line -- the remainder.
       if (pendingHyphen >= 0) {
@@ -207,7 +208,10 @@ void DictionaryWordSelectActivity::extractWords() {
   if (styleMask == 0) styleMask = 0x01;  // REGULAR
   renderer.ensureSdCardFontReady(fontId, pageText.c_str(), styleMask);
   for (auto& word : words) {
-    word.width = static_cast<int16_t>(renderer.getTextAdvanceX(word.fontId, word.text, word.style));
+    word.width =
+        static_cast<int16_t>(word.scale == TextBlock::WORD_SCALE_ONE
+                                 ? renderer.getTextAdvanceX(word.fontId, word.text, word.style)
+                                 : renderer.getTextWidthScaled(word.fontId, word.text, word.scale, word.style));
   }
 }
 
@@ -239,6 +243,18 @@ const DictionaryWordSelectActivity::WordBox* DictionaryWordSelectActivity::joine
   const int16_t other = box.joinNext >= 0 ? box.joinNext : box.joinPrev;
   if (other < 0 || static_cast<size_t>(other) >= words.size()) return nullptr;
   return &words[static_cast<size_t>(other)];
+}
+
+void DictionaryWordSelectActivity::drawWordInverted(const WordBox& word) const {
+  if (word.scale == TextBlock::WORD_SCALE_ONE) {
+    renderer.drawText(word.fontId, word.x, word.y, word.text, false, word.style);
+    return;
+  }
+  // Same baseline correction as TextBlock::render: drawTextScaled puts the baseline at the scaled
+  // ascender, the page keeps the line's own.
+  const int ascender = renderer.getFontAscenderSize(word.fontId);
+  const int y = word.y + ascender - (ascender * word.scale + 128) / TextBlock::WORD_SCALE_ONE;
+  renderer.drawTextScaled(word.fontId, word.x, y, word.text, word.scale, false, word.style);
 }
 
 int DictionaryWordSelectActivity::wordHeight(const WordBox& word) const {
@@ -637,7 +653,7 @@ bool DictionaryWordSelectActivity::drawHighlightWithSnapshot() {
   // word.fontId, NOT the reader's font: the box was measured with the font the page laid this
   // word out in, so drawing it in a different size spills white glyphs past the black panel and
   // over the neighbouring words (the page's own ink is only erased inside the box).
-  renderer.drawText(word.fontId, word.x, word.y, word.text, false, word.style);
+  drawWordInverted(word);
   if (partner) {
     int px = partner->x - 2;
     int py = partner->y - 2;
@@ -653,7 +669,7 @@ bool DictionaryWordSelectActivity::drawHighlightWithSnapshot() {
     }
     if (pw > 0 && ph > 0) {
       renderer.fillRect(px, py, pw, ph, true);
-      renderer.drawText(partner->fontId, partner->x, partner->y, partner->text, false, partner->style);
+      drawWordInverted(*partner);
     }
   }
   pageHandles.draw(renderer);
