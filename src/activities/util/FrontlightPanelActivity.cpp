@@ -453,7 +453,7 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
 
 namespace {
 // An orientation as the reader toolbar draws it: a tall or wide page, with a bar along the edge
-// that is its top. The Rotate button shows the one a tap gives, as every button shows its action.
+// that is its top. The Rotate button shows the current one, as every button shows its state.
 void drawOrientationPicture(const GfxRenderer& renderer, const int orientation, const int cx, const int cy) {
   const bool landscape = orientation % 2 == 1;
   const bool turned = orientation >= 2;
@@ -469,12 +469,17 @@ void drawOrientationPicture(const GfxRenderer& renderer, const int orientation, 
 void FrontlightPanelActivity::drawQuickRow() {
   if (quickRowRect.width <= 0) return;
   const bool touchOn = SETTINGS.touchReaderControls != CrossPointSettings::TOUCH_READER_OFF;
-  // A button whose setting is on is filled black, as on CrossPoint.
+  // A button whose setting is on is filled black, as on CrossPoint. A toggle's icon shows its
+  // current state, e.g. Bluetooth off when it is off.
+  const bool darkOn = SETTINGS.screenInverted != 0;
   const bool bluetoothOn = SETTINGS.ble.enabled != 0;
-  const uint8_t* icons[kQuickMax] = {PanelMoonIcon,    PanelRefreshIcon,
+  const uint8_t* icons[kQuickMax] = {darkOn ? PanelMoonIcon : PanelSunIcon,
+                                     PanelRefreshIcon,
                                      nullptr,  // the orientation picture, drawn below
-                                     PanelTouchOnIcon, PanelBulbIcon,    PanelBluetoothIcon};
-  const bool active[kQuickMax] = {SETTINGS.screenInverted != 0, false, false, touchOn, lightOn, bluetoothOn};
+                                     touchOn ? PanelTouchOnIcon : PanelTouchOffIcon,
+                                     lightOn ? PanelBulbIcon : PanelBulbOffIcon,
+                                     bluetoothOn ? PanelBluetoothIcon : PanelBluetoothOffIcon};
+  const bool active[kQuickMax] = {darkOn, false, false, touchOn, lightOn, bluetoothOn};
   const int count = quickCount();
 
   // First and last buttons line up with the row edges; the rest share the space between.
@@ -496,7 +501,7 @@ void FrontlightPanelActivity::drawQuickRow() {
     if (icons[i]) {
       renderer.drawIcon(icons[i], iconX, iconY, kQuickIcon);
     } else {
-      drawOrientationPicture(renderer, (SETTINGS.orientation + 1) % 4, cx, quickRowRect.y + kQuickCircle / 2);
+      drawOrientationPicture(renderer, SETTINGS.orientation, cx, quickRowRect.y + kQuickCircle / 2);
     }
   }
 }
