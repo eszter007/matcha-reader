@@ -44,6 +44,15 @@ class HalGPIO {
 #endif
 
   bool lastUsbConnected = false;
+#if FREEINK_DEVICE_METALIO_EINK4
+  bool metalioBusSlowed = false;
+  void slowMetalioBus();
+#endif
+  // isUsbConnected() without a USB-detect pin reads the battery gauge or charger over I2C. The loop
+  // and render tasks both write these unlocked; a race costs at most one stale answer.
+  mutable unsigned long usbInferredAt = 0;
+  mutable bool usbInferred = false;
+  mutable bool usbInferredValid = false;
   bool usbStateChanged = false;
   uint8_t previousCapacitivePageButtons = 0;
   bool capacitivePagePressed = false;
