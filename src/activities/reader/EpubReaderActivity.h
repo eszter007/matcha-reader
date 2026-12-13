@@ -670,10 +670,13 @@ class EpubReaderActivity final : public ReaderActivity {
   // Reopening a partial does NOT immediately restart its extension build (a whole-chapter
   // re-layout from page 0 -- minutes of background CPU + SD writes on a giant spine, wasted
   // when the reader never crosses the watermark that session). Instead loop() starts it once
-  // the reader is within this many pages of the watermark: at ~30s per page read and ~100-300ms
-  // per page rebuilt, this margin gives the rebuild ample runway to catch up (and finalize)
-  // before the reader arrives.
-  static constexpr int PARTIAL_REBUILD_START_MARGIN = BUILD_WINDOW_AHEAD;
+  // the reader is within partialRebuildStartMargin() pages of the watermark. The rebuild lays
+  // out every partial page again at ~100-150 ms each in the background, so the margin grows with
+  // the partial: a quarter of it keeps the rebuild ahead of a reader turning a page a second.
+  static constexpr int MIN_PARTIAL_REBUILD_START_MARGIN = BUILD_WINDOW_AHEAD;
+  static constexpr int partialRebuildStartMargin(const int partialPages) {
+    return partialPages / 4 > MIN_PARTIAL_REBUILD_START_MARGIN ? partialPages / 4 : MIN_PARTIAL_REBUILD_START_MARGIN;
+  }
   // Show the indexing popup when an initial build must lay out more than this many pages up front
   // (a deep resume/jump into a not-yet-built section), so it isn't a silent wait. Kept independent
   // of the small look-ahead window so ordinary landings stay popup-free.
