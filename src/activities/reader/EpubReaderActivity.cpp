@@ -880,15 +880,14 @@ bool EpubReaderActivity::buildTickHeapGate() {
     buildHeapPausedSinceMs_ = 0;
     buildHeapPauseReleased_ = false;
   }
-  const auto belowFloors = [] { return buildHeapBelowFloors(); };
   // Below the floors: the tick is deferrable, so wait -- page-turn transients free up between
   // turns. Once per pause, trade the reloadable caches first. Track the paused state so
   // skipLoopDelay() stops pinning the CPU at full speed while no build work happens.
-  if (belowFloors() && !buildHeapPauseReleased_) {
+  if (buildHeapBelowFloors() && !buildHeapPauseReleased_) {
     releaseRenderFontMemory();
     buildHeapPauseReleased_ = true;
   }
-  buildHeapPaused = belowFloors();
+  buildHeapPaused = buildHeapBelowFloors();
   if (!buildHeapPaused) {
     buildHeapPausedSinceMs_ = 0;
     buildHeapPauseReleased_ = false;
@@ -1353,8 +1352,9 @@ void EpubReaderActivity::readerLoop() {
   {
     RenderLock lock{RenderLock::Try{}};
     if (lock.held() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
-        !partialRebuildStartFailed && !buildHeapBelowFloors() && !bleturner::holdsHeap() && overlay == Overlay::None &&
-        section->currentPage + PARTIAL_REBUILD_START_MARGIN >= static_cast<int>(section->pageCount)) {
+        !partialRebuildStartFailed && !bleturner::holdsHeap() && overlay == Overlay::None &&
+        section->currentPage + PARTIAL_REBUILD_START_MARGIN >= static_cast<int>(section->pageCount) &&
+        !buildHeapBelowFloors()) {
       // Reuse the last render's viewport so the extension paginates identically to the partial.
       const ReaderRenderSpec buildSpec = readerSpec(buildViewportWidth, buildViewportHeight);
       // Starting can inflate the chapter in the lent framebuffer; redraw the page it whitened.
@@ -4239,9 +4239,10 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // so the indexing popup shows only once the wait passes BUILD_POPUP_DEADLINE_MS. When no
   // background build will follow, build a window ahead so the next turns don't wait again.
   if (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
-    const int extendTo = section->currentPage + (partialRebuildStartFailed ? BUILD_WINDOW_AHEAD : 0);
+    const bool noBackgroundBuild = partialRebuildStartFailed || buildHeapBelowFloors() || bleturner::holdsHeap();
+    const int extendTo = section->currentPage + (noBackgroundBuild ? BUILD_WINDOW_AHEAD : 0);
     const unsigned long extendStartMs = millis();
-    buildPopupPending = true;
+    bool popupArmed = false;
     while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
       // Start a build to extend a partial toward the requested page.
       if (!section->isBuilding() && !startSectionBuild(renderSpec, [this] { showBuildPopup(); })) {
@@ -4250,6 +4251,11 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         section.reset();
         showBuildError();
         return;
+      }
+      // Armed after the start: the parser's size-based popup call inside startBuild stays silent.
+      if (!popupArmed) {
+        buildPopupPending = true;
+        popupArmed = true;
       }
       while (!section->isBuildComplete() && extendTo >= static_cast<int>(section->pageCount)) {
         if (buildPopupPending && millis() - extendStartMs >= BUILD_POPUP_DEADLINE_MS) showBuildPopup();
