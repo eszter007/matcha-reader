@@ -7,6 +7,11 @@
 #include <XteinkDetect.h>
 #include <esp_sleep.h>
 
+#if FREEINK_DEVICE_METALIO_EINK4
+#include <I2cBusLock.h>
+#include <Wire.h>
+#endif
+
 #include <atomic>
 
 #if FREEINK_DEVICE_LILYGO
@@ -135,6 +140,9 @@ void HalGPIO::begin() {
     pinMode(BoardConfig::ACTIVE.usbDetect, INPUT_PULLUP);
   }
   inputMgr.begin();
+#if FREEINK_DEVICE_METALIO_EINK4
+  slowMetalioBus();
+#endif
 #if CROSSPOINT_TOUCH_EDGE_LATCH
   // Latch the touch INT edge so the idle loop can end its sleep slice on a
   // touch (consumeTouchEdge), as it does on a button.
@@ -198,7 +206,23 @@ void HalGPIO::updateInjectedTouch() {
   }
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4
+// At 400 kHz, gauge (BQ27220) traffic can leave the shared bus unusable for 2 s, and the button
+// expander, touch, RTC and IMU on it fail meanwhile. setClock() re-adds every device at the new speed; later
+// Wire.begin() calls leave a started bus as it is. The bus may not be up yet when begin() runs
+// (a late expander), so update() retries until it is.
+void HalGPIO::slowMetalioBus() {
+  if (metalioBusSlowed || !BoardConfig::isMetalioEInk4() || !i2cIsInit(0)) return;
+  const freeink::I2cBusLock busLock;
+  metalioBusSlowed = Wire.setClock(100000);
+  if (!metalioBusSlowed) LOG_ERR("GPIO", "I2C clock change to 100 kHz failed");
+}
+#endif
+
 void HalGPIO::update() {
+#if FREEINK_DEVICE_METALIO_EINK4
+  slowMetalioBus();
+#endif
   inputMgr.update();
   if (inputMgr.wasTouchPressed()) injTouchHeldValid_ = false;  // a real touch reports its own time
   updateInjectedTouch();
@@ -432,11 +456,18 @@ bool HalGPIO::isUsbConnected() const {
   // A charger IC that reports its input rail (BQ25896, SGM41562, M5 PMIC)
   // answers directly; otherwise infer from charging state, where charge
   // termination at 100% reads as "not connected".
+  // update() asks every loop pass and each answer here costs I2C reads, so it is reused for
+  // USB_INFER_INTERVAL_MS.
+  constexpr unsigned long USB_INFER_INTERVAL_MS = 1000;
+  const unsigned long now = millis();
+  if (usbInferredValid && now - usbInferredAt < USB_INFER_INTERVAL_MS) return usbInferred;
   static const BatteryMonitor battery;
   bool known = false;
   const bool present = battery.isExternalPowerPresent(&known);
-  if (known) return present;
-  return battery.isCharging();
+  usbInferred = known ? present : battery.isCharging();
+  usbInferredAt = now;
+  usbInferredValid = true;
+  return usbInferred;
 }
 
 bool HalGPIO::coldBootImpliesPowerButton() const {
