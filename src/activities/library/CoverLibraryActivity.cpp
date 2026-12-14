@@ -737,7 +737,11 @@ bool CoverLibraryActivity::applyLibraryScan() {
     LOG_DBG("RBA", "Library scan applied: %u books", static_cast<unsigned>(recentBooks.size()));
   }
   lock.unlock();
-  if (changed) requestUpdate();
+  if (changed) {
+    // Saved at once, so leaving before the cover pass ends cannot reload the old folder list.
+    RecentBooksStore::saveBooksToPath(recentBooks, LIBRARY_CACHE_JSON);
+    requestUpdate();
+  }
   return true;
 }
 
