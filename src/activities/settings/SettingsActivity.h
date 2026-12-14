@@ -27,7 +27,7 @@ class SettingsActivity final : public UiListActivity, private SettingRowEditor::
 
   OptionPopup optionPopup;
   SettingRowEditor editor{*this, renderer, mappedInput, *this, optionPopup};
-  bool redrawFontPopupBackground = false;
+  bool redrawPopupBackground = false;
 
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every

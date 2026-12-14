@@ -426,6 +426,10 @@ any profile of **Settings → Reader → Text Settings**.
 - **Show File Extensions** (on by default): Shows each file's extension in Browse Files. Turn it off to give
   names the full row.
 
+- **Calibrate Display** (EEGO A4 only): Measures the screen's voltage setting again. Keep the reader on while it
+  takes three readings. The screen can fade for about 35 seconds. If calibration fails, the reader keeps the
+  previous setting.
+
 #### 3.6.3 Sleep
 
 - **Sleep Screen**: What the screen shows while the device sleeps.

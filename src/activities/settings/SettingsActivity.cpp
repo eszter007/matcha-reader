@@ -277,6 +277,12 @@ void SettingsActivity::rebuildSettings() {
       if (row != settings.end()) std::rotate(row, row + 1, settings.end());
     }
   }
+#if FREEINK_DEVICE_EEGO_A4
+  if (BoardConfig::isEegoA4()) {
+    addAction(SettingsSection::Display, StrId::STR_EEGO_A4_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay);
+  }
+#endif
+
   if (dictionaryPage) {
     std::sort(settings.begin(), settings.end(),
               [](const SettingInfo& a, const SettingInfo& b) { return dictionaryRowOrder(a) < dictionaryRowOrder(b); });
@@ -563,7 +569,7 @@ void SettingsActivity::toggleSelectedSetting() {
           if (!applied) {
             const char* const errorOptions[] = {tr(STR_OK_BUTTON)};
             optionPopup.showMessage("", tr(STR_UI_FONT_LOAD_FAILED), errorOptions, 1, 0, nullptr);
-            redrawFontPopupBackground = true;
+            redrawPopupBackground = true;
           }
         }
         if (!applied) return;
@@ -576,6 +582,32 @@ void SettingsActivity::toggleSelectedSetting() {
       requestUpdate();
       return;
     }
+#if FREEINK_DEVICE_EEGO_A4
+    case SettingAction::CalibrateDisplay: {
+      const char* const options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
+      optionPopup.showMessage(
+          tr(STR_EEGO_A4_CALIBRATE_DISPLAY), tr(STR_EEGO_A4_CALIBRATE_DISPLAY_PROMPT), options, 2, 0,
+          [this](int selection) {
+            if (selection != 1) return;
+            // Keep other renders off the panel until the measurement finishes.
+            RenderLock lock;
+            renderer.clearScreen();
+            GUI.drawPopup(renderer, tr(STR_EEGO_A4_CALIBRATING_DISPLAY));
+            const auto median = display.calibrateVcom();
+            if (median) {
+              LOG_INF("SET", "Display calibration saved: VCOM 0x%02X", static_cast<unsigned>(median));
+            } else {
+              LOG_ERR("SET",
+                      "Display calibration failed; previous setting kept. On early failure, check panel response.");
+            }
+            const char* const done[] = {tr(STR_OK_BUTTON)};
+            optionPopup.showMessage(tr(STR_EEGO_A4_CALIBRATE_DISPLAY),
+                                    median ? tr(STR_DONE) : tr(STR_ERROR_GENERAL_FAILURE), done, 1, 0, nullptr);
+            redrawPopupBackground = true;
+          });
+      return;
+    }
+#endif
     default:
       editor.launchSharedAction(setting.action);
       return;
@@ -652,7 +684,7 @@ void SettingsActivity::drawFooter() {
 }
 
 void SettingsActivity::render(RenderLock&& lock) {
-  if (std::exchange(redrawFontPopupBackground, false) && optionPopup.isActive()) {
+  if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
     renderer.clearScreen();
     drawChrome();
     renderUi();
