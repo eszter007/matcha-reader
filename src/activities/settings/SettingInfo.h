@@ -49,6 +49,9 @@ enum class SettingAction {
   TranslationSettings,
   HyphenationLanguages,
   About,
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
