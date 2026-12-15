@@ -24,7 +24,7 @@ inline VocabularyContext vocabularyContext(const sentencemining::BookContext& bo
 
 class VocabularyStore {
  public:
-  static constexpr const char* FILE_PATH = "/Vocabulary.txt";
+  static constexpr const char* FILE_PATH = "/vocabulary.jsonl";
 
   // A failed export must never prevent a successful dictionary lookup.
   static bool append(const VocabularyContext& context, const std::string& word, const std::string& headword,
