@@ -287,7 +287,7 @@ void ReadingStatsActivity::render(RenderLock&&) {
 
   // Draw header AFTER content so it covers scrolled text underneath.
   // Content is drawn first, then the header area is cleared and redrawn on top.
-  const int cardMargin = 20;
+  const int cardMargin = 20 - UITheme::sideMarginTrim();
   const int cardX = screen.x + cardMargin;
   const int cardW = screen.width - 2 * cardMargin;
 

@@ -60,8 +60,8 @@ bool HomeCoverCache::paint(fui::Rect rect, size_t index, const std::string& path
     return true;
   }
   cached.valid = false;
-  // The Library grid's painter: cover art or the book icon over its title, the outline, the drop
-  // shadow and the progress badge. Drawn here so the PSRAM snapshot below captures all of it.
+  // The Library grid's painter: cover art or the book icon over its title, the outline
+  // and the progress badge. Drawn here so the PSRAM snapshot below captures all of it.
   UITheme::drawBookCover(renderer, Rect{rect.x, rect.y, rect.width, rect.height}, path, title, progressPercent);
   if (coverCache) {
     const size_t needed = renderer.getRegionByteSize(rect.x, rect.y, rect.width, rect.height);

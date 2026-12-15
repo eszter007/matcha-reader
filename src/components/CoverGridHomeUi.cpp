@@ -21,7 +21,7 @@ constexpr fui::ActionId SELECT = 1;
 constexpr int16_t COVER_CELL_INSET = 6;
 // Outer covers sit this far inside contentSidePadding, as in the Library grid.
 constexpr int16_t COVER_SIDE_INSET = 4;
-// Between cover columns: the 2px drop shadow plus the focus ring.
+// Between cover columns: the focus ring and 2px of air.
 constexpr int16_t COVER_COLUMN_GAP = 2 + UITheme::FOCUS_RING_WIDTH;
 constexpr int COVER_ROW_EXTRA_HEIGHT = 8;
 // The slot height from the last Home visit, so the first draw of the next one
@@ -180,7 +180,11 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
   const fui::Rect body = screen.body();
   const int rowGap = std::max<int>(4, body.width / 100);
   grid.rowGap = rowGap;
-  const int coverRowHeight = std::max(1, (body.height - theme.spaceSm - 2 * rowGap) / 3 + COVER_ROW_EXTRA_HEIGHT);
+  // The extra height lets the rows use the slack above the tabs, but the last covers stay clear of them.
+  const int rowsBottom = HomeTabBar::top(renderer) - theme.spaceSm + COVER_CELL_INSET;
+  const int coverRowHeight =
+      std::max(1, std::min((body.height - theme.spaceSm - 2 * rowGap) / 3 + COVER_ROW_EXTRA_HEIGHT,
+                           (rowsBottom - body.y - theme.spaceSm - rowGap) / 3));
   const int16_t featuredHeight = std::min<int>(
       body.height, std::max<int>(coverRowHeight, screen.target().lineHeight(theme.bodyText.font) * (landscape ? 1 : 2) +
                                                      screen.target().lineHeight(theme.smallText.font) * 2 + 32));
@@ -347,12 +351,6 @@ bool CoverGridHomeUi::tryMoveSelection(const int from, const int to) {
                 static_cast<int16_t>(r.width + 2 * GAP), static_cast<int16_t>(r.height + 2 * GAP)};
   };
   UITheme::drawFocusRing(renderer, ringBox(from), false);
-  // The erase above paints the band white, and for a grid cover that band contains the drop
-  // shadow -- put it back, or the cover the cursor just left loses it.
-  if (from != 0) {
-    const auto& r = coverRects[from];
-    UITheme::drawCoverShadow(renderer, r.x, r.y, r.width, r.height);
-  }
   UITheme::drawFocusRing(renderer, ringBox(to));
   selected = to;
   return true;
@@ -376,7 +374,7 @@ void CoverGridHomeUi::drawTabs() {
 }
 
 bool CoverGridHomeUi::paintFramedCover(fui::DrawTarget& target, fui::Rect rect, size_t index) {
-  (void)target;  // the shared painter draws straight to the renderer, outline and shadow included
+  (void)target;  // the shared painter draws straight to the renderer, outline included
   // The false spine draws inside the cover paint (HomeCoverCache), glued to
   // the art's left edge, so it stays aligned whatever each cover's margin is.
   if (index == 0) heroCoverRect = rect;

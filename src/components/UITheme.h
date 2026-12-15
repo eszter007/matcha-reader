@@ -46,6 +46,9 @@ class UITheme {
   // Gap between the header band and the first row or card. It clears the header rule, which Cover
   // Grid does not draw.
   static int gapBelowHeader();
+  // How much narrower Cover Grid's side margins are than Lyra's, whose metrics it uses. getMetrics()
+  // already has it applied; only fixed margins outside the metrics need it.
+  static int sideMarginTrim();
   static void drawCoverGridHome(CoverGridHomeUi& home);
   void reload();
   void setTheme(CrossPointSettings::UI_THEME type);
@@ -79,11 +82,11 @@ class UITheme {
                                    int boxHeight, bool allowRawDecode = true);
   // One book cover as the Library grid paints it: the thumb (or, when there is none, the book
   // icon over the wrapped title so a coverless book is still identifiable), a hairline outline,
-  // the drop shadow, and the progress badge. Shared with the Home cover grid so a book looks the
+  // and the progress badge. Shared with the Home cover grid so a book looks the
   // same in both. `thumbPath` is already resolved for this box's height; progressPercent < 0
   // draws no badge.
   // badgeText, when given, replaces the progress badge; stackIcon puts Tabler's filled stack-2 icon
-  // before it and drops the shadow (a series stack shows its book count).
+  // before it (a series stack shows its book count).
   static void drawBookCover(GfxRenderer& renderer, Rect box, const std::string& thumbPath, const std::string& title,
                             int progressPercent, const char* badgeText = nullptr, bool stackIcon = false);
 
@@ -95,11 +98,6 @@ class UITheme {
   // language the Cover Grid theme's pills and cards use.
   static constexpr int FOCUS_RING_RADIUS = 8;
   static void drawFocusRing(const GfxRenderer& renderer, Rect box, bool on = true);
-  // The drop shadow under a cover: two px down its right edge and along its bottom, so a cover
-  // reads as a book standing on a shelf. Separate from drawBookCover() because erasing a focus
-  // ring takes the shadow with it -- the ring band and the shadow overlap -- so both grids have
-  // to put it back on a deselect.
-  static void drawCoverShadow(const GfxRenderer& renderer, int coverX, int coverY, int coverWidth, int coverHeight);
 
   static UIIcon getFileIcon(const std::string& filename);
   static int getStatusBarHeight();

@@ -108,7 +108,7 @@ void BookStatsActivity::render(RenderLock&&) {
   const int headerBottom = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
   const int contentTop = headerBottom - scrollOffset;
 
-  const int cardMargin = 20;
+  const int cardMargin = 20 - UITheme::sideMarginTrim();
   const int cardX = screen.x + cardMargin;
   const int cardW = screen.width - 2 * cardMargin;
 

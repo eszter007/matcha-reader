@@ -49,6 +49,8 @@ bool UITheme::supportsCoverGrid() { return true; }
 // cppcheck-suppress knownConditionTrueFalse ; supportsCoverGrid() is a capability hook, true on every board today
 bool UITheme::hasCoverGridHome() { return SETTINGS.uiTheme == CrossPointSettings::COVER_GRID && supportsCoverGrid(); }
 
+int UITheme::sideMarginTrim() { return hasCoverGridHome() ? 8 : 0; }
+
 int UITheme::gapBelowHeader() { return hasCoverGridHome() ? 0 : getInstance().getMetrics().verticalSpacing; }
 
 void UITheme::drawCoverGridHome(CoverGridHomeUi& home) { home.renderUi(); }
@@ -100,6 +102,10 @@ const ThemeMetrics& UITheme::getMetrics() const {
     if (hintsHidden) {
       adjustedMetrics.buttonHintsHeight = 0;
     }
+    const int sideTrim = sideMarginTrim();
+    adjustedMetrics.contentSidePadding -= sideTrim;
+    adjustedMetrics.headerSidePadding -= sideTrim;
+    adjustedMetrics.listInset -= sideTrim;
     metricsForHiddenHints = hintsHidden;
     metricsValid = true;
   }
@@ -403,13 +409,6 @@ void UITheme::drawBookCover(GfxRenderer& renderer, const Rect box, const std::st
   }
 
   renderer.drawRect(coverX, coverY, coverWidth, coverHeight, true);
-  // Drop shadow: two px down the right edge and along the bottom, so a cover reads as a book
-  // standing on a shelf. A stack's sheets already show depth, so its front cover has none.
-  if (!stackIcon) {
-    constexpr int SHADOW = 2;
-    renderer.fillRect(coverX + coverWidth, coverY + SHADOW, SHADOW, coverHeight, true);
-    renderer.fillRect(coverX + SHADOW, coverY + coverHeight, coverWidth, SHADOW, true);
-  }
 
   if (!hasCover) {
     const int lineHeight = renderer.getLineHeight(SMALL_FONT_ID);
@@ -479,13 +478,6 @@ void UITheme::drawBookCover(GfxRenderer& renderer, const Rect box, const std::st
     }
   }
   renderer.drawText(SMALL_FONT_ID, badgeX + 6 + iconSize + iconGap, badgeY + 2, badgeBuf, false);
-}
-
-void UITheme::drawCoverShadow(const GfxRenderer& renderer, const int coverX, const int coverY, const int coverWidth,
-                              const int coverHeight) {
-  constexpr int SHADOW = 2;
-  renderer.fillRect(coverX + coverWidth, coverY + SHADOW, SHADOW, coverHeight, true);
-  renderer.fillRect(coverX + SHADOW, coverY + coverHeight, coverWidth, SHADOW, true);
 }
 
 void UITheme::drawFocusRing(const GfxRenderer& renderer, const Rect box, const bool on) {
