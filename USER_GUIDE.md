@@ -1504,9 +1504,11 @@ Sentence mining saves only the words you choose. Vocabulary history keeps every 
 language and in manga too, without a button press. Turn it on in **Reader Settings → Save Vocabulary Lookups**
 (off by default). It works alongside sentence mining: neither changes what the other saves.
 
-Each lookup adds one line to `Vocabulary.txt` at the root of the SD card. Looking up a word again adds another
+Each lookup adds one line to `vocabulary.jsonl` at the root of the SD card. Looking up a word again adds another
 line. When you step to the next word or a selection brings in more words, each word gets its own line. A word
 looked up inside a definition is saved too, under the book the first lookup was made in.
+Earlier versions wrote `Vocabulary.txt`. To keep older lookups in the same file, rename it to
+`vocabulary.jsonl` on your computer before you look up new words.
 
 Each line is a JSON object (JSON Lines), the same format as CrossPoint's vocabulary history. It holds:
 

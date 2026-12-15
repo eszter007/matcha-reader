@@ -612,7 +612,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t translationTarget = 0;
   // Sentence mining: a word is saved once per sentence, or once in all (MINING_CARDS).
   uint8_t miningCards = MINING_SENTENCE_CARDS;
-  // Append every successful dictionary lookup to /Vocabulary.txt (default off).
+  // Append every successful dictionary lookup to /vocabulary.jsonl (default off).
   uint8_t vocabularyHistoryEnabled = 0;
   // Reader menu open gesture (SHOW_READER_MENU: off / center tap / bottom-edge
   // up-swipe). Only surfaced on home-key boards, where Home is the capacitive

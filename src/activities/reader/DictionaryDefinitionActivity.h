@@ -109,7 +109,7 @@ class DictionaryDefinitionActivity final : public Activity {
   }
   // The entry the panel opens on (the grammar entry when that is the better match).
   void setStartEntry(const size_t index) { startEntry = index; }
-  // Records each looked-up word to vocabulary history (/Vocabulary.txt), with where it was read.
+  // Records each looked-up word to vocabulary history (/vocabulary.jsonl), with where it was read.
   // Set by lookup screens only; a nested panel inherits it.
   void setVocabulary(VocabularyContext context) {
     vocabulary = std::move(context);

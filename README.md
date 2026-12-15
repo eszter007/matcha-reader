@@ -37,7 +37,7 @@ Look up any word on the page, in vertical or horizontal text. In Japanese and Ch
 
 **Sentence mining.** Save a word with its sentence to a CSV per language that Anki imports as is. Choose **Sentence cards** (a word is saved once per sentence) or **Word cards** (a word is saved only once) in Dictionary Settings. Japanese words also get their furigana per kanji, from the book or the dictionary. See [Guide §6.1](USER_GUIDE.md#sentence-mining).
 
-**Vocabulary history.** Optionally keep every word you look up, in any language and in manga, in `Vocabulary.txt` on the SD card. See [Guide §6.1](USER_GUIDE.md#vocabulary-history).
+**Vocabulary history.** Optionally keep every word you look up, in any language and in manga, in `vocabulary.jsonl` on the SD card. See [Guide §6.1](USER_GUIDE.md#vocabulary-history).
 
 **Page translation.** Translates the page with Gemini, into English or a language you pick in the settings, in the same panel. Needs Wi-Fi and your own API key. Without a key, the Translate tab, the Translate Page menu row and the Translate button on a selection are hidden. See [Guide §6.2](USER_GUIDE.md#62-page-translation).
 
