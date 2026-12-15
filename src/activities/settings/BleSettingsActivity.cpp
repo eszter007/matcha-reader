@@ -361,7 +361,7 @@ void BleSettingsActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
                                                 static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
 
   fui::ListProps props;
   props.rowProvider = [](void* ctx, const uint16_t index, fui::ListItem& item) {

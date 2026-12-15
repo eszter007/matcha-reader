@@ -43,6 +43,9 @@ class UITheme {
                                       TextVerticalAlignment verticalAlignment = TextVerticalAlignment::CENTER);
   static bool supportsCoverGrid();
   static bool hasCoverGridHome();
+  // Gap between the header band and the first row or card. It clears the header rule, which Cover
+  // Grid does not draw.
+  static int gapBelowHeader();
   static void drawCoverGridHome(CoverGridHomeUi& home);
   void reload();
   void setTheme(CrossPointSettings::UI_THEME type);

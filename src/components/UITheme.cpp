@@ -49,6 +49,8 @@ bool UITheme::supportsCoverGrid() { return true; }
 // cppcheck-suppress knownConditionTrueFalse ; supportsCoverGrid() is a capability hook, true on every board today
 bool UITheme::hasCoverGridHome() { return SETTINGS.uiTheme == CrossPointSettings::COVER_GRID && supportsCoverGrid(); }
 
+int UITheme::gapBelowHeader() { return hasCoverGridHome() ? 0 : getInstance().getMetrics().verticalSpacing; }
+
 void UITheme::drawCoverGridHome(CoverGridHomeUi& home) { home.renderUi(); }
 
 void UITheme::setTheme(CrossPointSettings::UI_THEME type) {

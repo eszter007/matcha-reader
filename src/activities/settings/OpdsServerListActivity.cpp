@@ -211,14 +211,14 @@ void OpdsServerListActivity::buildScreen(UiScreen& screen) {
     // Above the bottom bar that replaces the button hints.
     screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
                                                   static_cast<int16_t>(HomeTabBar::bottomInset()), 0});
-    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+    screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
   } else {
     screen.setContentMarginFromScreen(fui::Insets{
         static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight),
         static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
         static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height) + metrics.buttonHintsHeight),
         static_cast<int16_t>(safe.x)});
-    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+    screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
   }
 
   const int itemCount = getItemCount();

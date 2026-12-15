@@ -33,7 +33,7 @@ void TextProfileMenuActivity::buildScreen(UiScreen& screen) {
       static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight),
       static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
       static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height)), static_cast<int16_t>(safe.x)});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
   if (items_.empty()) {
     items_.reserve(std::size(MENU_PROFILES));
     for (int i = 0; i < listCount(); i++) {

@@ -103,11 +103,8 @@ int CoverLibraryActivity::getVisibleRows(int cellHeight, int contentHeight) cons
   return std::max(1, (contentHeight + GRID_ROW_GAP) / (cellHeight + GRID_ROW_GAP));
 }
 
-// Where content starts under the header. Cover Grid draws no rule under its header, so the gap
-// that cleared the rule would only push the grid down.
-static int contentTopFor(const ThemeMetrics& m) {
-  return m.topPadding + m.headerHeight + (UITheme::hasCoverGridHome() ? 0 : m.verticalSpacing);
-}
+// Where content starts under the header.
+static int contentTopFor(const ThemeMetrics& m) { return m.topPadding + m.headerHeight + UITheme::gapBelowHeader(); }
 
 int CoverLibraryActivity::gridContentHeight() const {
   const auto& m = UITheme::getInstance().getMetrics();
