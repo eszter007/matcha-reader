@@ -282,10 +282,7 @@ void CoverGridHomeUi::drawDetails(UiScreen& screen, const fui::Rect rect) {
 
   auto title = screen.theme().bodyText;
   title.bold = true;
-  const auto& author = screen.theme().smallText;
-  // The badge font: the percentage is a caption to the bar.
-  auto percent = author;
-  percent.font = fui::GfxRendererTarget::FONT_LABEL;
+  const auto& small = screen.theme().smallText;  // author and percentage
 
   // Landscape rows are too short for the full gaps.
   const bool landscape = renderer.getScreenWidth() > renderer.getScreenHeight();
@@ -296,8 +293,8 @@ void CoverGridHomeUi::drawDetails(UiScreen& screen, const fui::Rect rect) {
   title.maxLines = landscape ? 1 : 2;
   const int titleHeight =
       fui::measureWrappedText(target, book.title.c_str(), title, static_cast<int16_t>(width)).height;
-  const int authorHeight = book.author.empty() ? 0 : target.lineHeight(author.font);
-  const int percentHeight = target.lineHeight(percent.font);
+  const int authorHeight = book.author.empty() ? 0 : target.lineHeight(small.font);
+  const int percentHeight = target.lineHeight(small.font);
   int blockHeight = titleHeight;
   if (authorHeight > 0) blockHeight += authorGap + authorHeight;
   if (progress >= 0) blockHeight += barGap + BAR_HEIGHT + percentGap + percentHeight;
@@ -306,7 +303,7 @@ void CoverGridHomeUi::drawDetails(UiScreen& screen, const fui::Rect rect) {
   target.text(row(y, width, titleHeight), book.title.c_str(), title);
   y += titleHeight;
   if (authorHeight > 0) {
-    target.text(row(y + authorGap, width, authorHeight), book.author.c_str(), author);
+    target.text(row(y + authorGap, width, authorHeight), book.author.c_str(), small);
     y += authorGap + authorHeight;
   }
   if (progress < 0) return;
@@ -316,7 +313,7 @@ void CoverGridHomeUi::drawDetails(UiScreen& screen, const fui::Rect rect) {
   if (progress > 0) {
     target.fill(row(y, std::max(BAR_HEIGHT, width * std::min(progress, 100) / 100), BAR_HEIGHT), black, BAR_HEIGHT / 2);
   }
-  target.text(row(y + BAR_HEIGHT + percentGap, width, percentHeight), progressText, percent);
+  target.text(row(y + BAR_HEIGHT + percentGap, width, percentHeight), progressText, small);
 }
 
 fui::Rect CoverGridHomeUi::layoutGrid(fui::Rect rect) {
