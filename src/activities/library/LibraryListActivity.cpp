@@ -1028,7 +1028,6 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
     header.styles.normal.border = fui::Paint::solid(fui::Color::Black);
     header.styles.normal.borderWidth = theme.headerUnderline;
   }
-  header.trailingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
   // Cover Grid draws no rule under any header (see BaseTheme::drawHeader); the tab band follows.
   header.borderEdges = UITheme::hasCoverGridHome() ? fui::EdgesNone : fui::EdgeBottom;
   // Same battery/clock band as every GUI.drawHeader screen; the header
@@ -1040,41 +1039,39 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
     header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
     header.leadingAction = ACTION_BACK;
   }
-  if (!degraded) {
-    header.trailingIcon = fui::bitmapFromIcon(BaseTheme::menuFolderIcon());
-    header.trailingAction = ACTION_FILES;
-    header.trailingAdjacentIcon = fui::bitmapFromIcon(BaseTheme::menuSearchIcon());
-    header.trailingAdjacentAction = ACTION_SEARCH;
-    // Vertical placement comes from applyHeaderStatus: buttons center on the
-    // unified band.
-  }
   const auto frameRect = screen.frame().screen();
   // Header and tabs share a screen-relative boundary, independent of bezel insets.
   const fui::Rect band = BaseTheme::headerBand(renderer,
                                                fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
                                                          frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
                                                header);
+  // Right to left: files, search, and on touch rebuild (button boards reach it through the row options
+  // menu). Drawn here and not by fui::header, whose trailing slots cannot follow Cover Grid's narrower
+  // margin. Vertical placement comes from applyHeaderStatus.
+  const struct {
+    const freeink::Icon& icon;
+    fui::ActionId action;
+  } buttons[] = {{BaseTheme::menuFolderIcon(), ACTION_FILES},
+                 {BaseTheme::menuSearchIcon(), ACTION_SEARCH},
+                 {BaseTheme::menuRefreshIcon(), ACTION_REBUILD}};
+  const int buttonCount = degraded ? 0 : mappedInput.hasTouch() ? 3 : 2;
+  fui::Rect button = BaseTheme::headerTrailingRect(band, header);
+  button.x = static_cast<int16_t>(button.x + UITheme::sideMarginTrim());
+  const int16_t step = static_cast<int16_t>(button.width + 4);
+  // A centred title keeps the band's middle; only a left-aligned one can run into the buttons.
+  if (header.titleText.align == fui::TextAlign::Left) {
+    header.rightReserve = static_cast<int16_t>(buttonCount * step);
+  }
   if (ringHeaderButton() == 0) {
     // The fill goes under the header.
     header.styles.normal.background = fui::Paint::none();
-    const fui::Rect r = BaseTheme::headerTrailingRect(band, header);
-    BaseTheme::drawHeaderFocus(renderer, Rect{r.x, r.y, r.width, r.height});
-  }
-  // The header holds two trailing buttons; rebuild, touch only (button boards reach it through the
-  // row options menu), is a third just left of them, with its room taken from the title.
-  const bool rebuildButton = !degraded && mappedInput.hasTouch();
-  fui::Rect rebuildRect{};
-  if (rebuildButton) {
-    const fui::Rect files = BaseTheme::headerTrailingRect(band, header);
-    // Same spacing as the header between its two trailing buttons.
-    rebuildRect = fui::Rect{static_cast<int16_t>(files.x - 2 * (files.width + 4)), files.y, files.width, files.height};
-    header.rightReserve = static_cast<int16_t>(files.width + 4);
+    BaseTheme::drawHeaderFocus(renderer, Rect{button.x, button.y, button.width, button.height});
   }
   fui::header(screen.frame(), band, header);
-  if (rebuildButton) {
-    const freeink::Icon& icon = BaseTheme::menuRefreshIcon();
-    fui::drawBitmap(screen.frame().target(), rebuildRect, fui::bitmapFromIcon(icon), fui::BitmapMode::Center);
-    screen.frame().hit(rebuildRect, ACTION_REBUILD);
+  for (int i = 0; i < buttonCount; ++i) {
+    fui::drawBitmap(screen.frame().target(), button, fui::bitmapFromIcon(buttons[i].icon), fui::BitmapMode::Center);
+    screen.frame().hit(button, buttons[i].action);
+    button.x = static_cast<int16_t>(button.x - step);
   }
 }
 

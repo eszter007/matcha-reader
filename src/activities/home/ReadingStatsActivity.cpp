@@ -277,18 +277,17 @@ void ReadingStatsActivity::render(RenderLock&&) {
   // The tab bar replaces the hints at the bottom, so the scrollable area ends where it begins.
   if (HomeTabBar::enabled()) screen.height = HomeTabBar::top(renderer) - screen.y;
 
-  // The first card sits 8px below headerBottom. Without a header rule it goes 16px under the
-  // title, inside the ~19px the header box leaves empty below it.
-  constexpr int HEADER_STRIP_BELOW_TITLE = 19;
+  // The first card sits 8px below headerBottom. Without a header rule it lines up with the
+  // Library covers, which sit 4px below the header band.
   const bool headerRule = !UITheme::hasCoverGridHome() && metrics.headerUnderlineSize > 0;
-  const int headerGap = headerRule ? metrics.verticalSpacing : 16 - HEADER_STRIP_BELOW_TITLE - 8;
+  const int headerGap = headerRule ? metrics.verticalSpacing : 4 - 8;
   // The header sits where every other screen draws it, ignoring the bezel inset.
   const int headerBottom = metrics.topPadding + metrics.headerHeight + headerGap;
   const int contentTop = headerBottom - scrollOffset;
 
   // Draw header AFTER content so it covers scrolled text underneath.
   // Content is drawn first, then the header area is cleared and redrawn on top.
-  const int cardMargin = 20;
+  const int cardMargin = 20 - UITheme::sideMarginTrim();
   const int cardX = screen.x + cardMargin;
   const int cardW = screen.width - 2 * cardMargin;
 

@@ -103,11 +103,8 @@ int CoverLibraryActivity::getVisibleRows(int cellHeight, int contentHeight) cons
   return std::max(1, (contentHeight + GRID_ROW_GAP) / (cellHeight + GRID_ROW_GAP));
 }
 
-// Where content starts under the header. Cover Grid draws no rule under its header, so the gap
-// that cleared the rule would only push the grid down.
-static int contentTopFor(const ThemeMetrics& m) {
-  return m.topPadding + m.headerHeight + (UITheme::hasCoverGridHome() ? 0 : m.verticalSpacing);
-}
+// Where content starts under the header.
+static int contentTopFor(const ThemeMetrics& m) { return m.topPadding + m.headerHeight + UITheme::gapBelowHeader(); }
 
 int CoverLibraryActivity::gridContentHeight() const {
   const auto& m = UITheme::getInstance().getMetrics();
@@ -1487,7 +1484,6 @@ void CoverLibraryActivity::drawStackEdges(const int coverX, const int coverY, co
     const int x = coverX + step * STACK_STEP;
     const int y = coverY + (coverHeight - h) - step * rise;
     const int bookIdx = item.behindIdx[step - 1];
-    // Image and a hairline only: a drop shadow on every layer turned the edges into stripes.
     renderer.fillRect(x - STACK_GAP, y - STACK_GAP, w + 2 * STACK_GAP, h + 2 * STACK_GAP, false);
     if (bookIdx >= 0 && !recentBooks[bookIdx].coverBmpPath.empty()) {
       UITheme::drawCoverThumbFilled(renderer,
@@ -1499,7 +1495,7 @@ void CoverLibraryActivity::drawStackEdges(const int coverX, const int coverY, co
 }
 
 void CoverLibraryActivity::drawGridSelectionBorder(const int cellX, const int cellY, const int cellWidth,
-                                                   const int cellHeight, const bool on, const bool shadow) {
+                                                   const int cellHeight, const bool on) {
   (void)cellHeight;
   const int coverWidth = cellWidth - 2 * COVER_PADDING;
   const int coverHeight = coverWidth * COVER_ASPECT_DEN / COVER_ASPECT_NUM;
@@ -1512,8 +1508,6 @@ void CoverLibraryActivity::drawGridSelectionBorder(const int cellX, const int ce
                          Rect{coverX - COVER_PADDING, coverY - COVER_PADDING, coverWidth + 2 * COVER_PADDING,
                               coverHeight + 2 * COVER_PADDING},
                          on);
-  // The drop shadow lives in that same padding, so erasing the ring erases it too. Stacks have none.
-  if (!on && shadow) UITheme::drawCoverShadow(renderer, coverX, coverY, coverWidth, coverHeight);
 }
 
 void CoverLibraryActivity::drawGridCell(const int cellX, const int cellY, const int cellWidth, const int cellHeight,
@@ -1537,7 +1531,7 @@ void CoverLibraryActivity::drawGridCell(const int cellX, const int cellY, const 
 
   const std::string coverPath =
       coverBmpPath.empty() ? std::string() : UITheme::getCoverThumbPath(coverBmpPath, thumbHeight);
-  // Cover art, fallback, shadow and badge all come from the shared painter, so a book looks the
+  // Cover art, fallback and badge all come from the shared painter, so a book looks the
   // same here and on the Home cover grid. A stack's badge is its book count.
   char countBuf[8];
   if (stackCount > 0) snprintf(countBuf, sizeof(countBuf), "%d", stackCount);
@@ -1795,7 +1789,7 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
     const int col = idx % GRID_COLS;
     const int cellX = metrics.contentSidePadding + col * cellWidth;
     const int cellY = contentTop + (row - scrollRow) * rowStride;
-    drawGridSelectionBorder(cellX, cellY, cellWidth, cellHeight, idx == newIdx - 1, !gridItems[idx].isStack());
+    drawGridSelectionBorder(cellX, cellY, cellWidth, cellHeight, idx == newIdx - 1);
   }
   return true;
 }

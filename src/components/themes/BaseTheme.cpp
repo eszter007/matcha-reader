@@ -479,7 +479,7 @@ namespace {
 int headerBandTopShift() { return BaseTheme::HEADER_STATUS_TOP - UITheme::getInstance().getMetrics().topPadding; }
 }  // namespace
 
-int BaseTheme::headerStatusInset() { return HEADER_STATUS_EDGE_INSET; }
+int BaseTheme::headerStatusInset() { return HEADER_STATUS_EDGE_INSET - UITheme::sideMarginTrim(); }
 
 void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props) {
   const ThemeMetrics& metrics = UITheme::getInstance().getMetrics();
@@ -773,17 +773,16 @@ void BaseTheme::drawHeaderBand(const GfxRenderer& renderer, Rect rect, const cha
   props.styles.normal.borderWidth = 0;
   props.borderEdges = fui::EdgesNone;
   if (menu) props.titleText.align = fui::TextAlign::Left;
+  fui::Rect files{};
   if (menu && filesButton) {
-    props.trailingIcon = fui::bitmapFromIcon(menuFolderIcon());
-    props.trailingAction = 1;  // any non-NO_ACTION id: paints the button, routing is via `menu`
+    // Drawn below and not by fui::header, whose trailing slot cannot follow Cover Grid's narrower margin.
     props.trailingSize = props.leadingSize;
-    // No button background, so the focus fill under it stays visible.
-    props.trailingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
+    files = headerTrailingRect(band, props);
+    files.x = static_cast<int16_t>(files.x + UITheme::sideMarginTrim());
   }
   if (menu && title) {
     menu->files = Rect{};
     if (filesButton) {
-      const fui::Rect files = headerTrailingRect(band, props);
       menu->files = Rect{files.x, files.y, files.width, files.height};
     }
     const fui::Rect hit = drawTitleMenu(ui.target, band, props, /*draw=*/false, titleSuffix);
@@ -795,6 +794,9 @@ void BaseTheme::drawHeaderBand(const GfxRenderer& renderer, Rect rect, const cha
   }
   fui::header(ui.frame, band, props);
   if (menu && title) drawTitleMenu(ui.target, band, props, /*draw=*/true, titleSuffix);
+  if (menu && filesButton) {
+    fui::drawBitmap(ui.target, files, fui::bitmapFromIcon(menuFolderIcon()), fui::BitmapMode::Center);
+  }
   if (rule > 0) {
     ui.target.fill(fui::Rect{static_cast<int16_t>(rect.x), static_cast<int16_t>(rect.y + rect.height - rule),
                              static_cast<int16_t>(rect.width), static_cast<int16_t>(rule)},

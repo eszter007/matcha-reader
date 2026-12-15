@@ -655,7 +655,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
                   static_cast<int16_t>(hasTabBar() ? HomeTabBar::bottomInset()
                                                    : UITheme::getInstance().getMetrics().buttonHintsHeight),
                   0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
 
   // Full path band at the bottom: separator on top, left-truncated so the
   // deepest directory stays visible.
