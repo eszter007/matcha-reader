@@ -224,14 +224,8 @@ void CoverGridHomeUi::drawEmpty(UiScreen& screen) {
 
 void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int coverRowHeight) {
   const auto& theme = screen.theme();
-  const auto& book = books->front();
-  card.title = book.title.c_str();
-  card.author = book.author.empty() ? nullptr : book.author.c_str();
-  card.meta = nullptr;
-  card.progressLabel = progress >= 0 ? progressText : nullptr;
-  card.centerTextOnCover = true;
-  card.progress = std::max(0, progress);
-  card.progressMax = progress >= 0 ? 100 : 0;
+  // The card draws the cover and takes the tap; drawDetails() draws the text and progress beside it.
+  card.progressMax = 0;
   card.action = SELECT;
   // Focus outlines the whole card, the way Lyra boxes its continue-reading tile -- cover,
   // heading and progress together, since the card is one target. Only where a cursor exists:
@@ -250,13 +244,8 @@ void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int co
   card.styles.selected.foreground = fui::Paint::solid(fui::Color::Black);
   card.styles.selected.radius = 0;
   card.styles.active = card.styles.selected;
-  card.titleText = theme.bodyText;
-  card.titleText.maxLines = renderer.getScreenWidth() > renderer.getScreenHeight() ? 1 : 2;
-  card.authorText = theme.smallText;
-  card.progressText = theme.smallText;
-  card.progressHeight = 6;
   card.padding = fui::Insets{6, 6, 6, 6};
-  card.gap = theme.spaceLg + theme.spaceSm;
+  card.gap = 24;
   // Fit the shared 2:3 cover box within both the row and a grid column; the
   // SpaceBetween layout absorbs whatever slack remains.
   const int maxCoverWidth = (rect.width - 2 * COVER_CELL_INSET - (GRID_COLUMNS - 1) * COVER_COLUMN_GAP) / GRID_COLUMNS;
@@ -271,11 +260,63 @@ void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int co
   heroCardRect = rect;
   selectedCoverRect = fui::Rect{};
   fui::bookCard(screen.frame(), rect, card);
+  drawDetails(screen, rect);
   // The featured card's ring frames the whole card, not just its cover.
   if (selectedCoverRect.width > 0) {
     selectedCoverRect = heroCardRect;
     paintSelectionRing(0);
   }
+}
+
+// Title, author, progress bar and percentage as one block, centred beside the featured cover.
+void CoverGridHomeUi::drawDetails(UiScreen& screen, const fui::Rect rect) {
+  auto& target = screen.target();
+  const auto& book = books->front();
+  const int x = heroCoverRect.right() + card.gap;
+  const int width = rect.right() - card.padding.right - x;
+  if (width <= 0) return;
+  const auto row = [x](const int y, const int w, const int h) {
+    return fui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(w),
+                     static_cast<int16_t>(h)};
+  };
+
+  auto title = screen.theme().bodyText;
+  title.bold = true;
+  const auto& author = screen.theme().smallText;
+  // The badge font: the percentage is a caption to the bar.
+  auto percent = author;
+  percent.font = fui::GfxRendererTarget::FONT_LABEL;
+
+  // Landscape rows are too short for the full gaps.
+  const bool landscape = renderer.getScreenWidth() > renderer.getScreenHeight();
+  const int authorGap = landscape ? 2 : 8;
+  const int barGap = landscape ? 12 : 30;
+  const int percentGap = landscape ? 4 : 12;
+  constexpr int BAR_HEIGHT = 5;
+  title.maxLines = landscape ? 1 : 2;
+  const int titleHeight =
+      fui::measureWrappedText(target, book.title.c_str(), title, static_cast<int16_t>(width)).height;
+  const int authorHeight = book.author.empty() ? 0 : target.lineHeight(author.font);
+  const int percentHeight = target.lineHeight(percent.font);
+  int blockHeight = titleHeight;
+  if (authorHeight > 0) blockHeight += authorGap + authorHeight;
+  if (progress >= 0) blockHeight += barGap + BAR_HEIGHT + percentGap + percentHeight;
+
+  int y = heroCoverRect.y + std::max(0, (heroCoverRect.height - blockHeight) / 2);
+  target.text(row(y, width, titleHeight), book.title.c_str(), title);
+  y += titleHeight;
+  if (authorHeight > 0) {
+    target.text(row(y + authorGap, width, authorHeight), book.author.c_str(), author);
+    y += authorGap + authorHeight;
+  }
+  if (progress < 0) return;
+  y += barGap;
+  const auto black = fui::Paint::solid(fui::Color::Black);
+  target.fill(row(y + BAR_HEIGHT / 2, width, 1), black);
+  if (progress > 0) {
+    target.fill(row(y, std::max(BAR_HEIGHT, width * std::min(progress, 100) / 100), BAR_HEIGHT), black, BAR_HEIGHT / 2);
+  }
+  target.text(row(y + BAR_HEIGHT + percentGap, width, percentHeight), progressText, percent);
 }
 
 fui::Rect CoverGridHomeUi::layoutGrid(fui::Rect rect) {
