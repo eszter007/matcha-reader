@@ -1212,6 +1212,9 @@ class EpubReaderActivity final : public ReaderActivity {
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }
   bool remoteShortcut(bool readerMenu) override;
+  // Auto page turn is reading without input, so it must not trip the sleep timeout. An open toolbar
+  // panel pauses it.
+  bool preventAutoSleep() override { return automaticPageTurnActive && overlay == Overlay::None; }
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;
 };

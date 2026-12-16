@@ -325,7 +325,9 @@ namespace {
 //       dash's line. Lines move. The framing is unchanged.
 // v122: text-transform changes the case of Latin, Greek and Cyrillic letters, not only ASCII.
 //       Words change. The framing is unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 126;
+// v127: upstream merge (their v81): Arabic ae (U+06D5) joins the letter before it. Words change. The
+//       framing is unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 127;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
