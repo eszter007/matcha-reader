@@ -33,6 +33,9 @@ class MangaReaderActivity final : public PagedReaderActivity {
  protected:
   bool loadBook() override;
   bool hasBook() const override { return book != nullptr; }
+  // Auto page turn is reading without input, so it must not trip the sleep timeout. Word selection
+  // pauses it.
+  bool preventAutoSleep() override { return automaticPageTurnActive && !wordSelect_; }
   std::string getBookTitle() const override { return book ? book->getTitle() : std::string(); }
   std::string getBookAuthor() const override;
   std::string getBookThumbBmpPath() const override { return book ? book->getThumbBmpPath() : std::string(); }
