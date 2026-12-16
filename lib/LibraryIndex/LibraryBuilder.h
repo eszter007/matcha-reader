@@ -27,11 +27,27 @@
 
 namespace library {
 
-// Directory levels below the scan root that are walked. The measured corpus is
-// two deep (genre/author/book); the cap exists because a corrupted FAT can
-// contain a directory that contains itself — also measured on the same card —
-// and an uncapped walk would never return.
-inline constexpr int LIBRARY_MAX_DEPTH = 5;
+// Directory levels below the scan root that are walked, by both Library views. The
+// cap exists because a corrupted FAT can contain a directory that contains itself
+// (measured on a real card), and an uncapped walk would never return.
+inline constexpr int LIBRARY_MAX_DEPTH = 10;
+
+// The index stores a book's name and its folder path behind one length byte each, so a longer one
+// is left out of both Library views: a cut name would reconstruct a path that cannot open.
+inline constexpr size_t LIBRARY_MAX_NAME_BYTES = 255;
+inline constexpr size_t LIBRARY_MAX_FOLDER_PATH_BYTES = 255;
+inline bool fitsLibraryIndex(const std::string_view folderPath, const std::string_view name) {
+  return name.size() <= LIBRARY_MAX_NAME_BYTES && folderPath.size() <= LIBRARY_MAX_FOLDER_PATH_BYTES;
+}
+
+// Folder levels of an absolute path below the root: "/a" is 1, "/a/b" is 2.
+inline int libraryFolderDepth(const std::string_view path) {
+  int depth = 0;
+  for (size_t i = 0; i < path.size(); i++) {
+    if (path[i] == '/' && i + 1 < path.size()) depth++;
+  }
+  return depth;
+}
 
 // Duplicate identities remembered while one directory is enumerated. The
 // fixed, fallible allocation is 8 KiB at this cap; unlike std::vector it cannot
@@ -79,5 +95,9 @@ bool isLibraryIndexDirty();
 // Whether `path` (a full path or a bare name) passes the walk's name filter: a
 // book extension, and no hidden or system folder or file name.
 bool isLibraryBookFile(std::string_view path);
+
+// Whether `path` lies in a folder the Library never lists (fonts, dictionaries, plugins, sleep
+// images): files there stay reachable from the file browser only.
+bool isLibrarySkippedFolder(std::string_view path);
 
 }  // namespace library

@@ -28,6 +28,10 @@ struct DirectPixelWriter {
   // (originY 0, clipRows panelHeight) so the clip doubles as a bounds guard.
   int originY;
   int clipRows;
+#ifdef BOARD_HAS_PSRAM
+  // Gray-pair pass: fb is the LSB plane and this the MSB plane of the same band.
+  uint8_t* msbFb = nullptr;
+#endif
 
   // Orientation is collapsed into a linear transform:
   //   phyX = phyXBase + x * phyXStepX + y * phyXStepY
@@ -44,6 +48,9 @@ struct DirectPixelWriter {
     fb = renderer.getWriteTarget();
     originY = renderer.getWriteOriginY();
     clipRows = renderer.getWriteRows();
+#ifdef BOARD_HAS_PSRAM
+    msbFb = renderer.getGrayPairMsb();
+#endif
     mode = renderer.getRenderMode();
     absolute = renderer.grayPlanesAreAbsolute();
     ditherBw = renderer.imagesDitheredInBw();
@@ -154,6 +161,12 @@ struct DirectPixelWriter {
   // Must be called after beginRow() for the current row.
   // No bounds checking — caller guarantees coordinates are valid.
   inline void writePixel(int logicalX, uint8_t pixelValue, bool writeWhiteInBw = false) const {
+#ifdef BOARD_HAS_PSRAM
+    if (msbFb) {
+      writeGrayPair(logicalX, pixelValue);
+      return;
+    }
+#endif
     // Determine whether to draw based on render mode
     bool draw;
     bool state;
@@ -213,6 +226,34 @@ struct DirectPixelWriter {
   // of leaving the framebuffer untouched -- the mask already decided this pixel is opaque,
   // so it must cover whatever the framebuffer holds. Grayscale nudge passes keep the normal
   // semantics (they only ever lighten pixels the base pass drew).
+#ifdef BOARD_HAS_PSRAM
+  // Both gray planes of one pixel in a single visit.
+  inline void writeGrayPair(int logicalX, uint8_t pixelValue) const {
+    if (ditherBw) return;
+    const auto lsb = grayPlanePixel(pixelValue, false, absolute);
+    const auto msb = grayPlanePixel(pixelValue, true, absolute);
+    if (!lsb.write && !msb.write) return;
+    const int phyX = rowPhyXBase + logicalX * phyXStepX;
+    const int phyY = rowPhyYBase + logicalX * phyYStepX;
+    if (static_cast<unsigned>(phyX) >= static_cast<unsigned>(displayWidth)) return;
+    const int sy = phyY - originY;
+    if (static_cast<unsigned>(sy) >= static_cast<unsigned>(clipRows)) return;
+    const uint32_t byteIndex = static_cast<uint32_t>(sy) * displayWidthBytes + (phyX >> 3);
+    const uint8_t bitMask = 1 << (7 - (phyX & 7));
+    if (lsb.write) {
+      if (lsb.black)
+        fb[byteIndex] &= ~bitMask;
+      else
+        fb[byteIndex] |= bitMask;
+    }
+    if (msb.write) {
+      if (msb.black)
+        msbFb[byteIndex] &= ~bitMask;
+      else
+        msbFb[byteIndex] |= bitMask;
+    }
+  }
+#endif
   inline void writePixelOpaque(int logicalX, uint8_t pixelValue) const {
     if (mode != GfxRenderer::BW) {
       writePixel(logicalX, pixelValue);

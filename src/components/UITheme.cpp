@@ -1,5 +1,6 @@
 #include "UITheme.h"
 
+#include <BoardConfig.h>
 #include <Epub/converters/ImageDecoderFactory.h>
 #include <Epub/converters/ImageToFramebufferDecoder.h>
 #include <FsHelpers.h>
@@ -16,10 +17,12 @@
 #include <memory>
 #include <numeric>
 
+#include "CoverCache.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "components/CoverGridHomeUi.h"
 #include "components/icons/cover.h"
+#include "components/icons/stackIcon.h"
 #include "components/themes/BaseTheme.h"
 #include "components/themes/lyra/Lyra3CoversTheme.h"
 #include "components/themes/lyra/LyraTheme.h"
@@ -43,7 +46,12 @@ void UITheme::reload() {
 // are generated at slot height and drawn 1:1 that costs a few ms against a ~500ms FAST_REFRESH.
 bool UITheme::supportsCoverGrid() { return true; }
 
+// cppcheck-suppress knownConditionTrueFalse ; supportsCoverGrid() is a capability hook, true on every board today
 bool UITheme::hasCoverGridHome() { return SETTINGS.uiTheme == CrossPointSettings::COVER_GRID && supportsCoverGrid(); }
+
+int UITheme::sideMarginTrim() { return hasCoverGridHome() ? 8 : 0; }
+
+int UITheme::gapBelowHeader() { return hasCoverGridHome() ? 0 : getInstance().getMetrics().verticalSpacing; }
 
 void UITheme::drawCoverGridHome(CoverGridHomeUi& home) { home.renderUi(); }
 
@@ -85,15 +93,20 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
 }
 
 const ThemeMetrics& UITheme::getMetrics() const {
-  // hasTouch() can flip once touch init completes after static construction, so the
-  // cached copy is refreshed when the flag differs instead of copying the struct per call.
-  const bool touch = gpio.hasTouch();
-  if (!metricsValid || touch != metricsForTouch) {
+  // hasTouch() (inside buttonHintsHidden()) can flip once touch init completes after
+  // static construction, so the cached copy is refreshed when the flag differs
+  // instead of copying the struct per call.
+  const bool hintsHidden = BaseTheme::buttonHintsHidden();
+  if (!metricsValid || hintsHidden != metricsForHiddenHints) {
     adjustedMetrics = *currentMetrics;
-    if (touch) {
+    if (hintsHidden) {
       adjustedMetrics.buttonHintsHeight = 0;
     }
-    metricsForTouch = touch;
+    const int sideTrim = sideMarginTrim();
+    adjustedMetrics.contentSidePadding -= sideTrim;
+    adjustedMetrics.headerSidePadding -= sideTrim;
+    adjustedMetrics.listInset -= sideTrim;
+    metricsForHiddenHints = hintsHidden;
     metricsValid = true;
   }
   return adjustedMetrics;
@@ -226,7 +239,9 @@ bool UITheme::drawCoverThumbFilled(GfxRenderer& renderer, const std::string& cov
   }
 
   HalFile file;
-  if (!Storage.openFileForRead("HOME", coverThumbPath, file)) {
+  size_t cachedSize = 0;
+  const uint8_t* cached = CoverCache::get(coverThumbPath, cachedSize);
+  if (!cached && !Storage.openFileForRead("HOME", coverThumbPath, file)) {
     // Same fallback as drawCoverThumb(): reuse a thumbnail this book has at another height rather
     // than drawing a placeholder for artwork that exists. This is the LIBRARY's draw path -- the
     // grid calls here, the home cards call drawCoverThumb(), and only fixing one of them leaves
@@ -234,7 +249,7 @@ bool UITheme::drawCoverThumbFilled(GfxRenderer& renderer, const std::string& cov
     const std::string sibling = findSiblingCoverThumb(coverThumbPath);
     if (sibling.empty() || !Storage.openFileForRead("HOME", sibling, file)) return false;
   }
-  Bitmap bitmap(file);
+  Bitmap bitmap = cached ? Bitmap(cached, cachedSize) : Bitmap(file);
   if (bitmap.parseHeaders() != BmpReaderError::Ok || bitmap.getHeight() <= 0) return false;
   // Crop the longer axis so the short one fills the box.
   const float bmpRatio = static_cast<float>(bitmap.getWidth()) / static_cast<float>(bitmap.getHeight());
@@ -353,7 +368,9 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
   }
 
   HalFile file;
-  if (!Storage.openFileForRead("HOME", coverThumbPath, file)) {
+  size_t cachedSize = 0;
+  const uint8_t* cached = CoverCache::get(coverThumbPath, cachedSize);
+  if (!cached && !Storage.openFileForRead("HOME", coverThumbPath, file)) {
     // Nothing at this size -- reuse a thumbnail this book already has at another one. drawBitmap
     // rescales (allowUpscale), so a sibling renders correctly at the requested height.
     //
@@ -368,7 +385,7 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
         !Storage.openFileForRead("HOME", sibling, file))
       return 0;
   }
-  Bitmap bitmap(file);
+  Bitmap bitmap = cached ? Bitmap(cached, cachedSize) : Bitmap(file);
   if (bitmap.parseHeaders() != BmpReaderError::Ok) return 0;
   const int drawWidth = (boxWidth > 0) ? boxWidth : bitmap.getWidth();
   if (!renderer.drawBitmap(bitmap, x, y, drawWidth, coverHeight, cropX, cropY, /*allowUpscale=*/true)) return 0;
@@ -376,7 +393,8 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
 }
 
 void UITheme::drawBookCover(GfxRenderer& renderer, const Rect box, const std::string& thumbPath,
-                            const std::string& title, const int progressPercent) {
+                            const std::string& title, const int progressPercent, const char* badgeText,
+                            const bool stackIcon) {
   const int coverX = box.x;
   const int coverY = box.y;
   const int coverWidth = box.width;
@@ -391,11 +409,6 @@ void UITheme::drawBookCover(GfxRenderer& renderer, const Rect box, const std::st
   }
 
   renderer.drawRect(coverX, coverY, coverWidth, coverHeight, true);
-  // Drop shadow: two px down the right edge and along the bottom, so a cover reads as a book
-  // standing on a shelf.
-  constexpr int SHADOW = 2;
-  renderer.fillRect(coverX + coverWidth, coverY + SHADOW, SHADOW, coverHeight, true);
-  renderer.fillRect(coverX + SHADOW, coverY + coverHeight, coverWidth, SHADOW, true);
 
   if (!hasCover) {
     const int lineHeight = renderer.getLineHeight(SMALL_FONT_ID);
@@ -415,9 +428,11 @@ void UITheme::drawBookCover(GfxRenderer& renderer, const Rect box, const std::st
   // Progress badge, top-right, white on black: "New" for unstarted books, "Read" for finished
   // ones, else the percentage. A negative percent means the caller has not read it yet -- draw
   // nothing rather than a wrong badge.
-  if (progressPercent < 0) return;
+  if (progressPercent < 0 && !badgeText) return;
   char badgeBuf[32];  // a translated "Read" runs to nine two-byte letters
-  if (progressPercent <= 0) {
+  if (badgeText) {
+    snprintf(badgeBuf, sizeof(badgeBuf), "%s", badgeText);
+  } else if (progressPercent <= 0) {
     snprintf(badgeBuf, sizeof(badgeBuf), "%s", tr(STR_BOOK_BADGE_NEW));
   } else if (progressPercent >= 100) {
     snprintf(badgeBuf, sizeof(badgeBuf), "%s", tr(STR_BOOK_BADGE_READ));
@@ -426,7 +441,9 @@ void UITheme::drawBookCover(GfxRenderer& renderer, const Rect box, const std::st
   }
   const int badgeTextW = renderer.getTextWidth(SMALL_FONT_ID, badgeBuf);
   const int badgeH = renderer.getLineHeight(SMALL_FONT_ID) + 4;
-  const int badgeW = badgeTextW + 12;
+  const int iconSize = stackIcon ? STACK_ICON_SIZE : 0;
+  const int iconGap = stackIcon ? 3 : 0;
+  const int badgeW = badgeTextW + 12 + iconSize + iconGap;
   const int badgeX = coverX + coverWidth - badgeW;
   const int badgeY = coverY;
   // Black fill with a rounded bottom-left corner; pixels outside the arc stay untouched so the
@@ -447,14 +464,20 @@ void UITheme::drawBookCover(GfxRenderer& renderer, const Rect box, const std::st
   // White border on the two exposed edges (left + bottom); top/right sit on the cover edge.
   renderer.drawLine(badgeX, badgeY, badgeX, arcCy, false);
   renderer.drawLine(arcCx, badgeY + badgeH - 1, badgeX + badgeW - 1, badgeY + badgeH - 1, false);
-  renderer.drawText(SMALL_FONT_ID, badgeX + 6, badgeY + 2, badgeBuf, false);
-}
-
-void UITheme::drawCoverShadow(const GfxRenderer& renderer, const int coverX, const int coverY, const int coverWidth,
-                              const int coverHeight) {
-  constexpr int SHADOW = 2;
-  renderer.fillRect(coverX + coverWidth, coverY + SHADOW, SHADOW, coverHeight, true);
-  renderer.fillRect(coverX + SHADOW, coverY + coverHeight, coverWidth, SHADOW, true);
+  if (stackIcon) {
+    // White ink on the black badge, so not drawIcon(), which only plots black.
+    const int ox = badgeX + 6;
+    const int oy = badgeY + (badgeH - STACK_ICON_SIZE) / 2;
+    constexpr int rowBytes = (STACK_ICON_SIZE + 7) / 8;
+    for (int row = 0; row < STACK_ICON_SIZE; row++) {
+      for (int col = 0; col < STACK_ICON_SIZE; col++) {
+        if (((StackIcon[row * rowBytes + (col >> 3)] >> (7 - (col & 7))) & 1) == 0) {
+          renderer.drawPixel(ox + col, oy + row, false);
+        }
+      }
+    }
+  }
+  renderer.drawText(SMALL_FONT_ID, badgeX + 6 + iconSize + iconGap, badgeY + 2, badgeBuf, false);
 }
 
 void UITheme::drawFocusRing(const GfxRenderer& renderer, const Rect box, const bool on) {
@@ -535,6 +558,20 @@ int UITheme::getProgressBarHeight() {
   const ThemeMetrics metrics = UITheme::getInstance().getMetrics();
   const auto sb = SETTINGS.statusBarSpec();
   return sb.showsProgressBar() ? (sb.progressBarHeightPx + metrics.progressBarMarginTop) : 0;
+}
+
+// Height the reader's status bar takes above the bottom inset. The EEGO A4 draws
+// its progress bar inside the inset (BaseTheme::drawStatusBar), so the bar takes none.
+int UITheme::getReaderStatusBarHeight() {
+  return getStatusBarHeight() - (BoardConfig::isEegoA4() ? getProgressBarHeight() : 0);
+}
+
+int UITheme::getStatusBarOffsetY(const GfxRenderer& renderer) {
+  const int drop = BoardConfig::ACTIVE.statusBarOffsetY;
+  if (drop == 0) return 0;
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  return std::min(drop, bottom - (BoardConfig::ACTIVE.viewableInsets.bottom - drop));
 }
 
 // Centered text implementation that takes the safe area into account

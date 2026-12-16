@@ -1,5 +1,7 @@
 #pragma once
 
+#include <HalStorage.h>
+
 #include <cstdint>
 #include <string>
 
@@ -25,11 +27,11 @@ struct DictIndexRecord {
   // flagged matches -- text that equals a rare kanji word's reading is morphology, not the word.
   static constexpr uint8_t POS_READING = 0x40;
 
-  char headword[HEADWORD_SIZE];
-  uint32_t offset;
-  uint16_t length;
-  uint8_t priority;
-  uint8_t posFlags;
+  char headword[HEADWORD_SIZE]{};
+  uint32_t offset{};
+  uint16_t length{};
+  uint8_t priority{};
+  uint8_t posFlags{};
 } __attribute__((packed));
 
 static_assert(sizeof(DictIndexRecord) == 40, "DictIndexRecord must be 40 bytes");
@@ -37,7 +39,7 @@ static_assert(sizeof(DictIndexRecord) == 40, "DictIndexRecord must be 40 bytes")
 struct DictEntry {
   std::string headword;
   std::string definition;
-  uint8_t priority;
+  uint8_t priority{};
   uint8_t sourceDict = 0;  // DictIndex::DICT_* constant of the dictionary that answered (0 = unset)
   uint8_t posFlags = 0;    // DictIndexRecord::POS_* flags of the best matched record (0 = none/unset)
 };
@@ -61,9 +63,9 @@ class DictIndex {
   static const char* installedFolderFor(const char* folder);
   static const char* languageFolder();
 
-  // Display name of a dictionary slot (DICT_JMDICT, DICT_NAMES or DICT_GRAMMAR), from the
-  // <folder>/vocab.title, names.title or grammar.title the converter wrote. Empty when absent;
-  // the caller then falls back to a name of its own.
+  // Display name of a dictionary slot (DICT_JMDICT, DICT_NAMES, DICT_GRAMMAR or DICT_KANJI), from
+  // the <folder>/vocab.title, names.title, grammar.title or kanji.title (hanzi.title, hanja.title) the converter wrote.
+  // Empty when absent; the caller then falls back to a name of its own.
   static const char* slotTitle(uint8_t dict);
 
   // Preferred filenames. The vocab/names dictionaries also accept the pre-rename legacy
@@ -91,6 +93,12 @@ class DictIndex {
   static constexpr const char* GRAMMAR_DAT_PATH = "/dictionaries/jp/grammar.dat";
   static constexpr const char* OLD_GRAMMAR_IDX_PATH = "/dict/grammar.idx";
   static constexpr const char* OLD_GRAMMAR_DAT_PATH = "/dict/grammar.dat";
+  // One entry per character (KANJIDIC, Wiktionary hanzi), shown after a word's own entries.
+  static constexpr const char* KANJI_IDX_PATH = "/dictionaries/jp/kanji.idx";
+  static constexpr const char* KANJI_DAT_PATH = "/dictionaries/jp/kanji.dat";
+  // The same slot named for its script; read when kanji.idx is absent.
+  static constexpr const char* HANZI_IDX_PATH = "/dictionaries/jp/hanzi.idx";
+  static constexpr const char* HANJA_IDX_PATH = "/dictionaries/jp/hanja.idx";
 
   // Resolved paths for the vocab/names dictionaries: the preferred filename if it exists on the
   // SD card, else the legacy one. Probed lazily on first use and cached; releaseCaches() clears
@@ -102,6 +110,8 @@ class DictIndex {
   static const char* namesDatPath();
   static const char* grammarIdxPath();
   static const char* grammarDatPath();
+  static const char* kanjiIdxPath();
+  static const char* kanjiDatPath();
 
   // Which dictionaries lookupExact() should consult. Each dict search is ~2 SD reads, so scoping
   // out dictionaries a candidate can't possibly be in is the main lever for Word Lookup speed:
@@ -113,6 +123,12 @@ class DictIndex {
   static constexpr uint8_t DICT_GRAMMAR = 2;
   static constexpr uint8_t DICT_NAMES = 4;
   static constexpr uint8_t DICT_ALL = DICT_JMDICT | DICT_GRAMMAR | DICT_NAMES;
+  // Not in DICT_ALL: a word scan never matches it. Looked up per character with lookupKanji().
+  static constexpr uint8_t DICT_KANJI = 8;
+
+  // The kanji dictionary's entry for one character (UTF-8). False when there is none or no
+  // kanji dictionary is installed.
+  static bool lookupKanji(const char* character, DictEntry& out);
 
   // Look up a headword in the index.  Returns true and fills `out` on hit.
   // Collects all readings from the requested dictionaries into a single definition.
@@ -150,6 +166,35 @@ class DictIndex {
   static bool fitsInHeap(size_t bytes);
 
   static void releaseCaches();
+
+  // Builds missing or stale .spx sidecars on the device, a slice at a time. Without one, every
+  // lookup binary-searches its .idx on the SD card and one page's scan takes tens of seconds.
+  class SpxBuilder {
+   public:
+    SpxBuilder() = default;
+    ~SpxBuilder();  // an unfinished sidecar is removed
+    SpxBuilder(const SpxBuilder&) = delete;
+    SpxBuilder& operator=(const SpxBuilder&) = delete;
+
+    enum class Step : uint8_t { Running, Done, Failed };
+    // Starts the next dictionary whose .spx is missing or stale. False when none is left.
+    bool startNext();
+    // Writes checkpoints for about budgetMs. Done when this dictionary's .spx is in place.
+    Step step(uint32_t budgetMs);
+
+   private:
+    void abandon();
+    HalFile idx;
+    HalFile out;
+    char idxPath[64] = {};
+    char tmpPath[72] = {};
+    uint32_t recordCount = 0;
+    uint32_t fineCount = 0;
+    uint32_t written = 0;
+    uint8_t nextSlot = 0;
+    bool active = false;
+    unsigned long startMs = 0;
+  };
 
   // Diagnostic: logs and resets the running lookupExact()/record-cache counters. Call with a
   // label (e.g. "buildSelectableGlyphs") right after a scan to see the real call volume instead

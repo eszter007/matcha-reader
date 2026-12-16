@@ -258,7 +258,7 @@ TEST_F(ChapterHtmlSlimParserTest, UnequalTableCellsAndRubySurvivePageBreaks) {
       const auto& line = static_cast<const PageLine&>(*element);
       const auto& block = *line.getBlock();
       ASSERT_TRUE(block.valid());
-      EXPECT_LE(element->yPos + 16 + block.getRubyShift(12), parser.viewportHeight);
+      EXPECT_LE(element->yPos + 16 + block.getRubyShift(12, ruby::HALF), parser.viewportHeight);
       rubyLines += block.hasRuby();
       for (uint16_t word = 0; word < block.wordCount(); ++word) actual.insert(block.wordText(word));
     }
@@ -309,6 +309,23 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   ASSERT_EQ(parser.currentTextBlock->wordLinkIds.size(), 1u);
   EXPECT_EQ(parser.currentTextBlock->wordLinkIds.front(), linkId);
   EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, expectedHref));
+}
+
+// Link text split across character-data calls keeps its inner space; brackets and outer
+// whitespace are trimmed across the pieces.
+TEST_F(ChapterHtmlSlimParserTest, FootnoteLabelKeepsSpacesAcrossTextPieces) {
+  const auto label = [&](std::initializer_list<const char*> pieces) {
+    parser.pendingFootnotes.clear();
+    const XML_Char* attributes[] = {"href", "#note", nullptr};
+    ChapterHtmlSlimParser::startElement(&parser, "a", attributes);
+    for (const char* piece : pieces) ChapterHtmlSlimParser::characterData(&parser, piece, strlen(piece));
+    ChapterHtmlSlimParser::endElement(&parser, "a");
+    return parser.pendingFootnotes.empty() ? std::string() : std::string(parser.pendingFootnotes.back().second.number);
+  };
+  EXPECT_EQ(label({"Chapter ", "II"}), "Chapter II");
+  EXPECT_EQ(label({"Chapter", " ", "II"}), "Chapter II");
+  EXPECT_EQ(label({"  [ 12 ", " ]  "}), "12");
+  EXPECT_EQ(label({"turn  to\n256"}), "turn to 256");
 }
 
 INSTANTIATE_TEST_SUITE_P(CssVerticalAlign, ChapterHtmlSlimParserTest,
@@ -880,6 +897,30 @@ TEST_F(ChapterHtmlSlimParserTest, HeaderWithHiddenAttributeShouldBeSkipped) {
   ASSERT_EQ(parser.partWordBufferIndex, 0);
 }
 
+TEST_F(ChapterHtmlSlimParserTest, HeadingBlocksAreNotHyphenated) {
+  const XML_Char* noAttributes[] = {nullptr};
+  parser.hyphenationEnabled = true;
+
+  parser.beginParse();
+  ChapterHtmlSlimParser::startElement(&parser, "h2", noAttributes);
+  ChapterHtmlSlimParser::characterData(&parser, "Title ", 6);
+  ASSERT_NE(parser.currentTextBlock, nullptr);
+  EXPECT_FALSE(parser.currentTextBlock->isHyphenationEnabled());
+  // A line break inside the heading starts another block of the same heading.
+  ChapterHtmlSlimParser::startElement(&parser, "br", noAttributes);
+  ChapterHtmlSlimParser::endElement(&parser, "br");
+  ChapterHtmlSlimParser::characterData(&parser, "More ", 5);
+  EXPECT_FALSE(parser.currentTextBlock->isHyphenationEnabled());
+  ChapterHtmlSlimParser::endElement(&parser, "h2");
+
+  ChapterHtmlSlimParser::startElement(&parser, "p", noAttributes);
+  ChapterHtmlSlimParser::characterData(&parser, "Body ", 5);
+  ASSERT_NE(parser.currentTextBlock, nullptr);
+  EXPECT_TRUE(parser.currentTextBlock->isHyphenationEnabled());
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+  parser.abortParse();
+}
+
 TEST_F(ChapterHtmlSlimParserTest, SpanWithHiddenAttributeShouldBeSkipped) {
   const XML_Char* attributes[] = {"hidden", "hidden", nullptr};
 
@@ -965,6 +1006,30 @@ TEST_F(ChapterHtmlSlimParserTest, UppercaseHiddenAttributeIsAlsoSkipped) {
   EXPECT_EQ(parser.visibleTextOffset, 0u);
 }
 
+// The status bar's character count leaves out furigana and whitespace, while the reading
+// position still counts both.
+TEST_F(ChapterHtmlSlimParserTest, ReadableCountSkipsFuriganaAndWhitespace) {
+  parser.beginParse();
+  parser.insideBody = true;
+
+  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser, "a b\n", 4);
+  ChapterHtmlSlimParser::startElement(&parser, "ruby", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser, "\xE6\xBC\xA2\xE5\xAD\x97", 6);  // 漢字
+  ChapterHtmlSlimParser::startElement(&parser, "rt", nullptr);
+  ChapterHtmlSlimParser::characterData(&parser, "\xE3\x81\x8B\xE3\x82\x93\xE3\x81\x98", 9);  // かんじ
+  ChapterHtmlSlimParser::endElement(&parser, "rt");
+  ChapterHtmlSlimParser::endElement(&parser, "ruby");
+  ChapterHtmlSlimParser::characterData(&parser,
+                                       "\xE3\x80\x80"
+                                       "c",
+                                       4);  // ideographic space, c
+  ChapterHtmlSlimParser::endElement(&parser, "p");
+
+  EXPECT_EQ(parser.getVisibleTextChars(), 11u);
+  EXPECT_EQ(parser.getReadableTextChars(), 5u);  // a, b, 漢, 字, c
+}
+
 TEST_F(ChapterHtmlSlimParserTest, PassesIndentSettingsToNewTextBlock) {
   for (bool extraSpacing : {false, true}) {
     parser.extraParagraphSpacing = extraSpacing;
@@ -1036,6 +1101,32 @@ TEST(ParagraphIndentation, PreservesAlignmentEligibilityAndScaledSpaceRounding) 
       /*lineCompression=*/1.0f, /*characterSpacing=*/0, /*wordSpacingPercent=*/75);
 }
 
+TEST(ParagraphIndentation, BookUsesTheBooksTextIndent) {
+  GfxRenderer renderer;
+  const auto firstX = [&](const BlockStyle& style, const uint8_t setting) {
+    ParsedText text(false, false, style, setting);
+    text.addWord("word", EpdFontFamily::REGULAR);
+    int x = -1;
+    text.layoutAndExtractLines(renderer, 0, 200, [&](std::unique_ptr<TextBlock> line, auto) {
+      if (x < 0) x = firstWordX(*line);
+    });
+    return x;
+  };
+  BlockStyle style;
+  style.alignment = CssTextAlign::Left;
+  // No text-indent in the book: none, or the fallback spaces when paragraphs have no extra spacing.
+  EXPECT_EQ(firstX(style, paragraph_indent::BOOK), 0);
+  EXPECT_EQ(firstX(style, paragraph_indent::BOOK_OR_SPACES), 4 * paragraph_indent::BOOK_FALLBACK_SPACES);
+  // The book's own value, including 0 (the first paragraph after a heading).
+  style.textIndentDefined = true;
+  style.textIndent = 0;
+  EXPECT_EQ(firstX(style, paragraph_indent::BOOK_OR_SPACES), 0);
+  style.textIndent = 15;
+  EXPECT_EQ(firstX(style, paragraph_indent::BOOK), 15);
+  // A fixed setting ignores it.
+  EXPECT_EQ(firstX(style, 2), 8);
+}
+
 TEST(ParagraphIndentation, ReducesOnlyFirstLineAvailableWidth) {
   GfxRenderer renderer;
   BlockStyle style;
@@ -1062,8 +1153,9 @@ TEST(ParagraphIndentation, PreviewKeyTracksOffAndWidths) {
 }
 
 TEST(ParagraphIndentation, MigratesLegacySettingsAndClampsWidths) {
-  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, true), 0);
-  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, false), 2);
+  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, true), paragraph_indent::BOOK);
+  EXPECT_EQ(migrateParagraphIndentSpaces(false, 0, false), paragraph_indent::BOOK);
+  EXPECT_EQ(migrateParagraphIndentSpaces(true, paragraph_indent::BOOK, false), paragraph_indent::BOOK);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 0, false), 0);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 2, true), 2);
   EXPECT_EQ(migrateParagraphIndentSpaces(true, 5, false), 5);
@@ -1808,3 +1900,20 @@ TEST_F(ChapterWidowOrphanTest, LinkAboveTheCarryStaysOnItsPage) {
 }
 
 }  // namespace
+
+TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
+  GfxRenderer renderer;
+  for (const char* word : {"office", "שָׁלוֹם", "कि", "漢कि"}) {
+    ParsedText text;
+    text.addWord(word, EpdFontFamily::REGULAR);
+    const unsigned before = GfxRenderer::shapingMemoStarts;
+    unsigned lines = 0;
+    text.layoutAndExtractLines(renderer, 0, 200, [&](std::unique_ptr<TextBlock> block, auto) {
+      EXPECT_TRUE(block->valid());
+      ++lines;
+    });
+    EXPECT_GT(lines, 0u);
+    const bool indic = std::strstr(word, "कि") != nullptr;
+    EXPECT_EQ(GfxRenderer::shapingMemoStarts - before, indic ? 1u : 0u) << word;
+  }
+}

@@ -1,8 +1,11 @@
 #include "Section.h"
 
+#include <ComplexShaper.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
+#include <InflateStream.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <Serialization.h>
@@ -304,7 +307,27 @@ namespace {
 // v111: upstream merge (their v72 and v73): ruby layout reserves room for an overhanging
 //       annotation and spaces the base under a wider one, as Chromium does; TrueType fonts
 //       advance .notdef for missing glyphs. Lines move. The framing is unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 111;
+// v113: upstream merge (their v74): TrueType glyph advances keep their fraction until pixel
+//       placement instead of being rounded twice, so lines set in a vector font move. The framing
+//       is unchanged.
+// v114: upstream merge (their v75): headings are not hyphenated, so a heading that used to break
+//       inside a word now wraps whole. The framing is unchanged.
+// v115: IPA letters, the bullet operator and stars that no reader font has draw from the built-in
+//       symbol face instead of a replacement glyph, so lines holding them move. The framing is
+//       unchanged.
+// v117: upstream merge (their v76): Indic text is measured as shaped glyphs (OpenType conjuncts,
+//      reph, positioned marks, in the book's language; reordered vowel signs for fonts without
+//      shaping data), and TextBlocks store each complex-script word's drawn form so page turns
+//      never shape. The display-text flag is bit 2 here: bit 1 is the per-word font array.
+// v119: the furigana byte is half the ruby scale when furigana is on (was 1); ruby size
+//      sets the room above ruby lines and the ruby widths.
+// v121: upstream merge (their v79): closing punctuation after an em dash or hyphen stays on the
+//       dash's line. Lines move. The framing is unchanged.
+// v122: text-transform changes the case of Latin, Greek and Cyrillic letters, not only ASCII.
+//       Words change. The framing is unchanged.
+// v127: upstream merge (their v81): Arabic ae (U+06D5) joins the letter before it. Words change. The
+//       framing is unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 127;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -322,11 +345,11 @@ constexpr uint8_t SECTION_FILE_INCOMPLETE_VERSION = 0;
 // only fails (noisily, via the block-decode error path) when a page is loaded.
 // Derived so the pairing can't be forgotten: 0xFE for v28, 0xFD for v29, ...
 constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xFE - (SECTION_FILE_VERSION - 28);
-constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) + sizeof(bool) + sizeof(uint8_t) +
-                                 sizeof(uint16_t) + sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) +
-                                 sizeof(uint8_t) + sizeof(bool) + sizeof(bool) + sizeof(bool) + sizeof(uint32_t) +
-                                 sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) +
-                                 sizeof(int8_t) + sizeof(uint8_t) + sizeof(uint8_t);
+constexpr uint32_t HEADER_SIZE =
+    sizeof(uint8_t) + sizeof(int) + sizeof(float) + sizeof(bool) + sizeof(uint8_t) + sizeof(uint16_t) +
+    sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) + sizeof(uint8_t) + sizeof(bool) + sizeof(bool) +
+    sizeof(bool) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) +
+    sizeof(int8_t) + sizeof(uint8_t) + sizeof(uint8_t) + sizeof(uint8_t) + sizeof(uint32_t);
 }  // namespace
 
 // Out-of-line so the unique_ptr<ChapterHtmlSlimParser> in BuildContext can be
@@ -369,15 +392,16 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
     LOG_DBG("SCT", "File not open for writing header");
     return;
   }
-  static_assert(HEADER_SIZE ==
-                    sizeof(SECTION_FILE_VERSION) + sizeof(spec.fontId) + sizeof(spec.lineCompression) +
-                        sizeof(spec.extraParagraphSpacing) + sizeof(spec.paragraphIndentSpaces) +
-                        sizeof(spec.paragraphAlignment) + sizeof(spec.viewportWidth) + sizeof(spec.viewportHeight) +
-                        sizeof(pageCount) + sizeof(spec.hyphenationEnabled) + sizeof(spec.embeddedStyle) +
-                        sizeof(spec.imageRendering) + sizeof(spec.focusReadingEnabled) + sizeof(spec.honorBookInsets) +
-                        sizeof(spec.furiganaEnabled) + sizeof(spec.characterSpacing) + sizeof(spec.wordSpacingPercent) +
-                        sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
-                "Header size mismatch");
+  static_assert(
+      HEADER_SIZE == sizeof(SECTION_FILE_VERSION) + sizeof(spec.fontId) + sizeof(spec.lineCompression) +
+                         sizeof(spec.extraParagraphSpacing) + sizeof(spec.paragraphIndentSpaces) +
+                         sizeof(spec.paragraphAlignment) + sizeof(spec.viewportWidth) + sizeof(spec.viewportHeight) +
+                         sizeof(pageCount) + sizeof(spec.hyphenationEnabled) + sizeof(spec.embeddedStyle) +
+                         sizeof(spec.imageRendering) + sizeof(spec.focusReadingEnabled) + sizeof(spec.honorBookInsets) +
+                         sizeof(spec.furiganaEnabled) + sizeof(spec.characterSpacing) +
+                         sizeof(spec.wordSpacingPercent) + sizeof(uint8_t) + sizeof(spec.bookFontsSignature) +
+                         sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
+      "Header size mismatch");
   // Written as the incomplete sentinel; finalizeBuild() patches it to
   // SECTION_FILE_VERSION as the last step, committing the file.
   serialization::writePod(file, SECTION_FILE_INCOMPLETE_VERSION);
@@ -393,9 +417,12 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
   serialization::writePod(file, spec.imageRendering);
   serialization::writePod(file, spec.focusReadingEnabled);
   serialization::writePod(file, spec.honorBookInsets);
-  serialization::writePod(file, spec.furiganaEnabled);
+  serialization::writePod(file, furiganaCacheByte(spec));
   serialization::writePod(file, spec.characterSpacing);
   serialization::writePod(file, spec.wordSpacingPercent);
+  // Patterns change the layout, and a pack can be installed (or fail to load) after a build.
+  serialization::writePod(file, static_cast<uint8_t>(Hyphenator::hasPatterns()));
+  serialization::writePod(file, spec.bookFontsSignature);
   serialization::writePod(file, pageCount);  // Placeholder for page count (will be initially 0, patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for LUT offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for anchor map offset (patched later)
@@ -437,9 +464,11 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     uint8_t fileImageRendering;
     bool fileFocusReadingEnabled;
     bool fileHonorBookInsets;
-    bool fileFuriganaEnabled;
+    uint8_t fileFurigana;
     int8_t fileCharacterSpacing;
     uint8_t fileWordSpacingPercent;
+    uint8_t fileHyphenationPatterns;
+    uint32_t fileBookFontsSignature;
     serialization::readPod(file, fileFontId);
     serialization::readPod(file, fileLineCompression);
     serialization::readPod(file, fileExtraParagraphSpacing);
@@ -452,9 +481,13 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     serialization::readPod(file, fileImageRendering);
     serialization::readPod(file, fileFocusReadingEnabled);
     serialization::readPod(file, fileHonorBookInsets);
-    serialization::readPod(file, fileFuriganaEnabled);
+    serialization::readPod(file, fileFurigana);
     serialization::readPod(file, fileCharacterSpacing);
     serialization::readPod(file, fileWordSpacingPercent);
+    serialization::readPod(file, fileHyphenationPatterns);
+    serialization::readPod(file, fileBookFontsSignature);
+    Hyphenator::setPreferredLanguage(epub->getLanguage(), spec.hyphenationEnabled);
+    const uint8_t hyphenationPatterns = Hyphenator::hasPatterns() ? 1 : 0;
 
     if (spec.fontId != fileFontId || spec.lineCompression != fileLineCompression ||
         spec.extraParagraphSpacing != fileExtraParagraphSpacing ||
@@ -462,8 +495,9 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
         spec.viewportWidth != fileViewportWidth || spec.viewportHeight != fileViewportHeight ||
         spec.hyphenationEnabled != fileHyphenationEnabled || spec.embeddedStyle != fileEmbeddedStyle ||
         spec.imageRendering != fileImageRendering || spec.focusReadingEnabled != fileFocusReadingEnabled ||
-        spec.honorBookInsets != fileHonorBookInsets || spec.furiganaEnabled != fileFuriganaEnabled ||
-        spec.characterSpacing != fileCharacterSpacing || spec.wordSpacingPercent != fileWordSpacingPercent) {
+        spec.honorBookInsets != fileHonorBookInsets || furiganaCacheByte(spec) != fileFurigana ||
+        spec.characterSpacing != fileCharacterSpacing || spec.wordSpacingPercent != fileWordSpacingPercent ||
+        spec.bookFontsSignature != fileBookFontsSignature || hyphenationPatterns != fileHyphenationPatterns) {
       // Name the field(s). A mismatch here throws the whole chapter away and rebuilds it, and on a
       // build long enough to be SUSPENDED (which persists a partial) an unexplained rejection is
       // indistinguishable from an infinite rebuild loop -- reported in #209 as the orientation
@@ -499,11 +533,15 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
         note("focusReading", spec.focusReadingEnabled, fileFocusReadingEnabled);
       if (spec.honorBookInsets != fileHonorBookInsets)
         note("honorBookInsets", spec.honorBookInsets, fileHonorBookInsets);
-      if (spec.furiganaEnabled != fileFuriganaEnabled) note("furigana", spec.furiganaEnabled, fileFuriganaEnabled);
+      if (furiganaCacheByte(spec) != fileFurigana) note("furigana", furiganaCacheByte(spec), fileFurigana);
       if (spec.characterSpacing != fileCharacterSpacing)
         note("characterSpacing", spec.characterSpacing, fileCharacterSpacing);
       if (spec.wordSpacingPercent != fileWordSpacingPercent)
         note("wordSpacing", spec.wordSpacingPercent, fileWordSpacingPercent);
+      if (spec.bookFontsSignature != fileBookFontsSignature)
+        note("bookFonts", spec.bookFontsSignature, fileBookFontsSignature);
+      if (hyphenationPatterns != fileHyphenationPatterns)
+        note("hyphenationPatterns", hyphenationPatterns, fileHyphenationPatterns);
       why[at] = '\0';
       file.close();
       LOG_ERR("SCT", "Cache rejected (%s): want!=file %s", filePartial ? "partial" : "complete", why);
@@ -538,6 +576,19 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     serialization::readPod(file, partialTotalBytes_);
     partial_ = true;
     partialPageCount_ = pageCount;
+  }
+
+  visibleChars = 0;
+  readableChars = 0;
+  if (!filePartial) {
+    uint32_t visibleLutOffset = 0;
+    file.seek(HEADER_SIZE - sizeof(uint32_t));
+    serialization::readPod(file, visibleLutOffset);
+    if (visibleLutOffset >= HEADER_SIZE + 2 * sizeof(uint32_t) && visibleLutOffset <= file.size()) {
+      file.seek(visibleLutOffset - 2 * sizeof(uint32_t));
+      serialization::readPod(file, visibleChars);
+      serialization::readPod(file, readableChars);
+    }
   }
 
   // Explicit close() required: member variable persists beyond function scope
@@ -659,7 +710,10 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
         // No block for the 32KB inflate window: lend the framebuffer to InflateStream, as the
         // vertical build does. The page stays on the panel; the loan marks the buffer stale.
         std::optional<GfxRenderer::FrameBufferLoan> loan;
-        if (ESP.getMaxAllocHeap() < INFLATE_HEAP_NEEDED && renderer.hasFrameBuffer()) loan.emplace(renderer);
+        if ((HalMemory::largestBlockFor(INFLATE_HEAP_NEEDED) < INFLATE_HEAP_NEEDED ||
+             HalMemory::largestBlockFor(InflateStream::stateBytes()) < InflateStream::stateBytes()) &&
+            renderer.hasFrameBuffer())
+          loan.emplace(renderer);
         streamed = epub->readItemContentsToStream(localPath, tmpHtml, 8192);
       }
       fileSize = tmpHtml.size();
@@ -694,6 +748,8 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     if (!reusedHtml) Storage.remove(tmpHtmlPath.c_str());
     return false;
   }
+  // Before the header, which records whether the language's patterns loaded.
+  Hyphenator::setPreferredLanguage(epub->getLanguage(), spec.hyphenationEnabled);
   // Header is written with the incomplete-version sentinel; finalizeBuild() commits it.
   writeSectionFileHeader(spec);
 
@@ -780,6 +836,8 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   // captures the BuildContext pointer to append to its in-RAM LUT; build_ owns the
   // context for the parser's whole lifetime.
   BuildContext* ctxPtr = ctx.get();
+  // Ruby widths and the room above ruby lines are measured at this scale (RubySize.h).
+  renderer.setRubyScale(spec.rubyScale);
   ctx->parser = makeUniqueNoThrow<ChapterHtmlSlimParser>(
       epub, ctxPtr->parsePath, renderer, spec.fontId, spec.lineCompression, spec.extraParagraphSpacing,
       spec.paragraphAlignment, spec.viewportWidth, spec.viewportHeight, spec.hyphenationEnabled,
@@ -805,7 +863,8 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
 
   ctx->parser->setTextSpacing(spec.characterSpacing, spec.wordSpacingPercent);
   ctx->parser->setParagraphIndentSpaces(spec.paragraphIndentSpaces);
-  Hyphenator::setPreferredLanguage(epub->getLanguage());
+  ctx->parser->setGeneratedRubyHidden(spec.generatedRubyHidden);
+  ComplexShaper::setDocumentLanguage(epub->getLanguage().c_str());
   build_ = std::move(ctx);
 
   if (!build_->parser->beginParse()) {
@@ -941,27 +1000,7 @@ uint16_t Section::estimatedTotalPages() const {
   const uint32_t consumed = build_->bytesConsumed;
   const uint32_t total = build_->totalBytes;
   if (builtPageCount_ == 0 || consumed == 0 || total <= consumed) return partialEstimate();
-
-  // Raw extrapolation: scale the pages built so far by the fraction of HTML still unparsed. This
-  // re-derives from a growing, non-uniform sample, so it jitters up and down as the build crosses
-  // dense vs sparse regions of the chapter.
-  const uint64_t raw = static_cast<uint64_t>(builtPageCount_) * total / consumed;
-
-  // Damp that jitter with an exponential moving average. Step it once per build advance (keyed on
-  // bytesConsumed) rather than per status-bar redraw, so the smoothing rate doesn't depend on how
-  // often we repaint. As the build nears the end, consumed -> total and raw -> the built count, so
-  // the average settles onto the true count (and finalizeBuild then returns the exact pageCount).
-  constexpr float ALPHA = 0.25f;  // weight of each new sample; lower = steadier but slower to settle
-  if (build_->smoothedEstimate <= 0) {
-    build_->smoothedEstimate = static_cast<float>(raw);  // seed on the first estimate
-  } else if (consumed != build_->smoothedAtConsumed) {
-    build_->smoothedEstimate += ALPHA * (static_cast<float>(raw) - build_->smoothedEstimate);
-  }
-  build_->smoothedAtConsumed = consumed;
-
-  const uint64_t est = static_cast<uint64_t>(build_->smoothedEstimate + 0.5f);
-  if (est <= pageCount) return pageCount;  // never fewer than the pages already available
-  return est > 60000 ? 60000 : static_cast<uint16_t>(est);
+  return build_->estimate.update(builtPageCount_, consumed, total, pageCount);
 }
 
 // Write the LUTs and anchor map into the open tmp .bin, patch the header with the built
@@ -1014,6 +1053,13 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
   for (const auto& entry : build_->lut) {
     serialization::writePod(file, entry.listItemIndex);
   }
+
+  // Chapter text totals, read back from the 8 bytes ahead of the visible-offset LUT. A partial
+  // has not seen the chapter's end, so it stores zeros.
+  visibleChars = asPartial ? 0 : build_->parser->getVisibleTextChars();
+  readableChars = asPartial ? 0 : build_->parser->getReadableTextChars();
+  serialization::writePod(file, visibleChars);
+  serialization::writePod(file, readableChars);
 
   const uint32_t visibleLutFileOffset = static_cast<uint32_t>(file.position());
   for (const auto& entry : build_->lut) {
@@ -1131,6 +1177,10 @@ bool Section::finalizeBuild() {
   partial_ = false;
   partialPageCount_ = 0;
   pageCount = builtPageCount_;
+  // Drop caches grown beside parser allocations so prewarming can reuse the freed space.
+  if (auto* fontCache = renderer.getFontCacheManager()) {
+    fontCache->releaseAllFontMemory();  // upstream's releaseSdFontCaches()
+  }
   return true;
 }
 
@@ -1262,9 +1312,19 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
   }
   uint32_t lutOffset;
   serialization::readPod(f, lutOffset);
-  f.seek(lutOffset + sizeof(uint32_t) * page);
+  // A truncated or damaged file can point anywhere: keep both reads inside the file.
+  const size_t fileSize = f.size();
+  const size_t lutEntry = static_cast<size_t>(lutOffset) + sizeof(uint32_t) * page;
+  if (lutOffset < HEADER_SIZE || lutEntry + sizeof(uint32_t) > fileSize || !f.seek(lutEntry)) {
+    LOG_ERR("SCT", "Page %d: LUT entry outside section file", page);
+    return nullptr;
+  }
   uint32_t pagePos;
   serialization::readPod(f, pagePos);
+  if (pagePos < HEADER_SIZE || pagePos >= fileSize) {
+    LOG_ERR("SCT", "Page %d: page offset outside section file", page);
+    return nullptr;
+  }
 
   // Read this page's visible-codepoint start offset from the visible-offset LUT (last header slot)
   // in the same open handle, so the reader can persist progress without reopening the section file
@@ -1274,12 +1334,14 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
   serialization::readPod(f, visibleLutOffset);
   uint32_t visibleTextOffset = 0;
   const uint32_t visibleEntry = visibleLutOffset + sizeof(uint32_t) * page;
-  if (visibleLutOffset >= HEADER_SIZE && visibleEntry + sizeof(uint32_t) <= f.size()) {
+  if (visibleLutOffset >= HEADER_SIZE && visibleEntry + sizeof(uint32_t) <= fileSize) {
     f.seek(visibleEntry);
     serialization::readPod(f, visibleTextOffset);
   }
 
-  f.seek(pagePos);
+  if (!f.seek(pagePos)) {
+    return nullptr;
+  }
   auto p = Page::deserialize(f);
   if (p) {
     p->visibleTextOffset = visibleTextOffset;

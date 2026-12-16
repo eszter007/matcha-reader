@@ -9,11 +9,12 @@
 #include <deque>
 #include <mutex>
 #include <optional>
+#include <utility>
 
 #include "FsHelpers.h"
 
 namespace {
-constexpr uint8_t BOOK_CACHE_VERSION = 11;  // v11: spine page-progression-direction flag
+constexpr uint8_t BOOK_CACHE_VERSION = 12;  // v12: TOC titles stored without soft hyphens
 constexpr char bookBinFile[] = "/book.bin";
 constexpr char tmpSpineBinFile[] = "/spine.bin.tmp";
 constexpr char tmpTocBinFile[] = "/toc.bin.tmp";
@@ -113,13 +114,17 @@ bool BookMetadataCache::beginTocPass() {
   }
 
   spineHrefIndex.reset();
-  if (spineCount >= TOC_HREF_INDEX_THRESHOLD) {
+  sequentialSpineCursor = 0;
+  lastTocMatch = {0, 0, -1};
+  if (spineCount >= TOC_HREF_INDEX_THRESHOLD && spineCount <= MAX_SPINE_HREF_INDEX_ENTRIES) {
     spineHrefIndex = makeUniqueNoThrow<std::deque<SpineHrefIndexEntry>>();
     if (!spineHrefIndex) {
       // createTocEntry then scans the spine file for every TOC entry.
       LOG_ERR("BMC", "Failed to allocate %u B spine href index; scanning %d spine items per TOC entry",
               static_cast<unsigned>(sizeof(std::deque<SpineHrefIndexEntry>)), spineCount);
     }
+  } else if (spineCount > MAX_SPINE_HREF_INDEX_ENTRIES) {
+    LOG_INF("BMC", "Spine has %d items; scanning it in order for TOC hrefs", spineCount);
   }
   if (spineHrefIndex) {
     spineHrefIndex->resize(spineCount);
@@ -434,22 +439,46 @@ void BookMetadataCache::createTocEntry(const std::string& title, const std::stri
       LOG_DBG("BMC", "createTocEntry: Could not find spine item for TOC href %s", href.c_str());
     }
   } else {
-    spineFile.seek(0);
-    for (int i = 0; i < spineCount; i++) {
-      auto spineEntry = readSpineEntry(spineFile);
-      if (spineEntry.href == href) {
-        spineIndex = static_cast<int16_t>(i);
-        break;
+    // TOCs normally follow spine order: continue from the previous match and wrap once.
+    // An href that is in no spine item costs one full read of the spine file.
+    const uint64_t targetHash = fnvHash64(href);
+    const auto targetLen = static_cast<uint16_t>(href.size());
+    if (lastTocMatch.spineIndex >= 0 && lastTocMatch.hrefHash == targetHash && lastTocMatch.hrefLen == targetLen) {
+      spineIndex = lastTocMatch.spineIndex;
+    }
+    const int startIndex = sequentialSpineCursor;
+    for (int pass = 0; pass < 2 && spineIndex == -1; pass++) {
+      if (pass == 1) {
+        if (startIndex == 0) break;
+        spineFile.seek(0);
+      }
+      const int first = pass == 0 ? startIndex : 0;
+      const int last = pass == 0 ? spineCount : startIndex;
+      for (int i = first; i < last; i++) {
+        if (readSpineEntry(spineFile).href == href) {
+          spineIndex = static_cast<int16_t>(i);
+          sequentialSpineCursor = static_cast<uint16_t>(i + 1);
+          lastTocMatch = {targetHash, targetLen, spineIndex};
+          break;
+        }
       }
     }
+    // A miss read up to startIndex again, or to the end when it started at 0.
+    if (spineIndex == -1 && startIndex == 0) spineFile.seek(0);
     if (spineIndex == -1) {
       LOG_DBG("BMC", "createTocEntry: Could not find spine item for TOC href %s", href.c_str());
     }
   }
 
+  // Tools that pre-hyphenate a book (Calibre's "Insert soft hyphens") also add U+00AD to the
+  // nav document's titles. A title is drawn as stored, and the fonts draw U+00AD as a hyphen.
+  // Removed before composing, so a base letter and its mark on either side of one still combine.
+  std::string storedTitle = title;
+  for (size_t pos = 0; (pos = storedTitle.find("\xC2\xAD", pos)) != std::string::npos;) storedTitle.erase(pos, 2);
   // Compose the title to NFC at index time so the cache stores precomposed glyphs;
   // device fonts have no combining-mark positioning, so NFD titles render broken.
-  const TocEntry entry(utf8ComposeNfc(title), href, anchor, level, spineIndex);
+  storedTitle = utf8ComposeNfc(storedTitle);
+  const TocEntry entry(std::move(storedTitle), href, anchor, level, spineIndex);
   if (passOut) {
     writeTocEntryTo(*passOut, entry);
   } else {
@@ -461,57 +490,54 @@ void BookMetadataCache::createTocEntry(const std::string& title, const std::stri
 /* ============= READING / LOADING FUNCTIONS ================ */
 
 bool BookMetadataCache::load() {
+  loaded = false;
   if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, bookFile)) {
     return false;
   }
 
-  uint8_t version;
-  serialization::readPod(bookFile, version);
-  if (version != BOOK_CACHE_VERSION) {
-    LOG_DBG("BMC", "Cache version mismatch: expected %d, got %d", BOOK_CACHE_VERSION, version);
+  const auto rejectCache = [&] {
     // Explicit close() required: member variable persists beyond function scope
     bookFile.close();
     return false;
+  };
+  uint8_t version = 0;
+  if (!serialization::tryReadPod(bookFile, version) || version != BOOK_CACHE_VERSION) {
+    LOG_DBG("BMC", "Cache version mismatch: expected %d, got %d", BOOK_CACHE_VERSION, version);
+    return rejectCache();
   }
 
-  // A cache file that cannot be read through is treated as absent, not as a book with empty
-  // metadata: the caller rebuilds it, where a half-loaded cache would be believed and kept.
-  // This is the path that aborted on a device whose SD card was failing mid-read.
   uint8_t pageProgressionRtl = 0;
-  const bool headerOk = serialization::readPod(bookFile, lutOffset) && serialization::readPod(bookFile, spineCount) &&
-                        serialization::readPod(bookFile, tocCount) &&
-                        serialization::readString(bookFile, coreMetadata.title) &&
-                        serialization::readString(bookFile, coreMetadata.author) &&
-                        serialization::readString(bookFile, coreMetadata.language) &&
-                        serialization::readString(bookFile, coreMetadata.coverItemHref) &&
-                        serialization::readString(bookFile, coreMetadata.textReferenceHref) &&
-                        serialization::readPod(bookFile, pageProgressionRtl);
-  coreMetadata.pageProgressionRtl = pageProgressionRtl != 0;
-  if (!headerOk) {
-    LOG_ERR("BMC", "Cache header unreadable or corrupt; discarding");
-    bookFile.close();
-    return false;
+  if (!serialization::tryReadPod(bookFile, lutOffset) || !serialization::tryReadPod(bookFile, spineCount) ||
+      !serialization::tryReadPod(bookFile, tocCount) ||
+      !serialization::tryReadString(bookFile, coreMetadata.title, lutOffset) ||
+      !serialization::tryReadString(bookFile, coreMetadata.author, lutOffset) ||
+      !serialization::tryReadString(bookFile, coreMetadata.language, lutOffset) ||
+      !serialization::tryReadString(bookFile, coreMetadata.coverItemHref, lutOffset) ||
+      !serialization::tryReadString(bookFile, coreMetadata.textReferenceHref, lutOffset) ||
+      !serialization::tryReadPod(bookFile, pageProgressionRtl) || bookFile.position() != lutOffset) {
+    return rejectCache();
   }
+  coreMetadata.pageProgressionRtl = pageProgressionRtl != 0;
 
   // Spine entries follow the LUTs in index order; keep every SIZE_WINDOW-th cumulative size.
+  const size_t fileSize = bookFile.size();
+  const uint32_t lutSize = (static_cast<uint32_t>(spineCount) + tocCount) * sizeof(uint32_t);
+  if (lutOffset > fileSize || lutSize > fileSize - lutOffset || !bookFile.seek(lutOffset + lutSize)) {
+    return rejectCache();
+  }
   windowStarts.clear();
   bookSize = 0;
   windowFirst = -1;
   windowStarts.reserve((spineCount + SIZE_WINDOW - 1) / SIZE_WINDOW);
-  const uint32_t lutSize = (static_cast<uint32_t>(spineCount) + tocCount) * sizeof(uint32_t);
-  bookFile.seek(lutOffset + lutSize);
   for (uint16_t i = 0; i < spineCount; i++) {
     if (i % SIZE_WINDOW == 0) windowStarts.push_back(bookSize);
-    // Read the entry by hand rather than via readSpineEntry(): only cumulativeSize is wanted
-    // here, and the full read would allocate and immediately discard a std::string href per
-    // spine item -- spineCount allocate/free pairs at load, on a heap this code exists to
-    // spare. A string is [u32 length][bytes], so the href is skipped with a seek.
-    uint32_t hrefLen = 0;
-    serialization::readPod(bookFile, hrefLen);
-    bookFile.seekCur(static_cast<int32_t>(hrefLen));
-    serialization::readPod(bookFile, bookSize);
-    int16_t tocIndex = 0;
-    serialization::readPod(bookFile, tocIndex);
+    uint32_t hrefLen;
+    int16_t tocIndex;
+    if (!serialization::tryReadPod(bookFile, hrefLen) || hrefLen > fileSize - bookFile.position() ||
+        !bookFile.seekCur(hrefLen) || !serialization::tryReadPod(bookFile, bookSize) ||
+        !serialization::tryReadPod(bookFile, tocIndex)) {
+      return rejectCache();
+    }
   }
 
   loaded = true;

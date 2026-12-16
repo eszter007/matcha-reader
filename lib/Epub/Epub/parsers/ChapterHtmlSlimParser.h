@@ -5,6 +5,7 @@
 
 #include <array>
 #include <climits>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -37,6 +38,10 @@ class ChapterHtmlSlimParser {
   int skipUntilDepth = INT_MAX;
   int boldUntilDepth = INT_MAX;
   int italicUntilDepth = INT_MAX;
+  // Depth of the open h1-h6, INT_MAX outside one. Blocks started inside it are not
+  // hyphenated: a title split across lines mid-word reads badly.
+  int headingDepth = INT_MAX;
+  bool blockHyphenationEnabled() const { return hyphenationEnabled && headingDepth == INT_MAX; }
   // buffer for building up words from characters, will auto break if longer than this
   // leave one char at end for null pointer
   char partWordBuffer[MAX_WORD_SIZE + 1] = {};
@@ -49,6 +54,8 @@ class ChapterHtmlSlimParser {
   std::unique_ptr<ParsedText> currentTextBlock = nullptr;
   // Ruby text state
   bool inRuby = false;
+  // The open <ruby> is tool-generated and its annotation is dropped (see generatedRubyHidden).
+  bool rubyDropped = false;
   int rubyStartWordIndex = -1;
   bool collectingRubyText = false;
   std::string rubyTextBuffer;
@@ -132,6 +139,18 @@ class ChapterHtmlSlimParser {
   [[nodiscard]] bool preserveWhitespaceActive() const {
     return whitespaceScopeCount > 0 && whitespaceScopes[whitespaceScopeCount - 1].preserve;
   }
+  // font-family is inherited too, and <body> sets it without being a block: each element that
+  // names a family opens a scope holding its publisher font id (0 = the reader font).
+  struct FontFamilyScope {
+    uint16_t pathDepth;
+    int fontId;
+  };
+  static constexpr uint8_t MAX_FONT_FAMILY_SCOPES = 8;
+  FontFamilyScope fontFamilyScopes[MAX_FONT_FAMILY_SCOPES] = {};
+  uint8_t fontFamilyScopeCount = 0;
+  [[nodiscard]] int inheritedFamilyFontId() const {
+    return fontFamilyScopeCount > 0 ? fontFamilyScopes[fontFamilyScopeCount - 1].fontId : 0;
+  }
   void emitPreservedSpaces(uint32_t visibleOffset);
   void preservedLineBreak();
   // Widow/orphan control: a paragraph's lone first line, or its lone last line, moves to the next
@@ -179,6 +198,8 @@ class ChapterHtmlSlimParser {
   // Reserve the leading a ruby annotation needs above the ascender only when it will be drawn.
   // See ReaderRenderSpec::furiganaEnabled.
   bool furiganaEnabled;
+  // See ReaderRenderSpec::generatedRubyHidden.
+  bool generatedRubyHidden = false;
   const CssParser* cssParser;
   // Chain of open elements, for descendant (`.callout p`) and child (`div > p`) selectors.
   // Pushed at the top of startElement and popped at the top of endElement -- one push per
@@ -283,6 +304,8 @@ class ChapterHtmlSlimParser {
   // <body> text. Token offsets flow through line breaking so every completed page
   // records the first source character it renders.
   uint32_t visibleTextOffset = 0;
+  // Visible codepoints so far without furigana and whitespace, for the reader's character count.
+  uint32_t readableTextChars = 0;
   uint32_t partWordVisibleOffset = 0;
   uint32_t currentPageVisibleOffset = 0;
   bool currentPageVisibleOffsetSet = false;
@@ -358,6 +381,8 @@ class ChapterHtmlSlimParser {
 
   void flushPendingAnchor();
   void flushPartWordBuffer();
+  // Lays out all but the last line of a block grown past its word limit (`reason` is logged).
+  void softFlushIfLong(const char* reason);
   void fallbackTableRowToStacked();
   void closeTableCell();
   void finishTableRow();
@@ -368,10 +393,12 @@ class ChapterHtmlSlimParser {
   static void applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css);
   static void applyTextDecorationToEntry(StyleStackEntry& entry, const CssStyle& css);
   static void applyTextTransformToEntry(StyleStackEntry& entry, const CssStyle& css);
+  static void applyFontVariantToEntry(StyleStackEntry& entry, const CssStyle& css);
   static void applyVerticalAlignToEntry(StyleStackEntry& entry, const CssStyle& css);
   void pushTableTextStyleEntry(const CssStyle& cssStyle);
   void pushDecorationStyleEntry(CssTextDecoration defaultDecoration, const CssStyle& cssStyle);
-  void pushBlockFontScaleEntry(const CssStyle& cssStyle);
+  void pushBlockFontScaleEntry(const CssStyle& cssStyle, int baseFontId);
+  int blockBaseFontId(const CssStyle& cssStyle) const;
   void emitHorizontalRule(const BlockStyle& blockStyle);
   // XML callbacks
   static void XMLCALL startElement(void* userData, const XML_Char* name, const XML_Char** atts);
@@ -418,7 +445,11 @@ class ChapterHtmlSlimParser {
     characterSpacing = character;
     wordSpacingPercent = wordPercent;
   }
-  void setParagraphIndentSpaces(const uint8_t spaces) { paragraphIndentSpaces = spaces; }
+  void setParagraphIndentSpaces(const uint8_t spaces) {
+    paragraphIndentSpaces =
+        spaces == paragraph_indent::BOOK && !extraParagraphSpacing ? paragraph_indent::BOOK_OR_SPACES : spaces;
+  }
+  void setGeneratedRubyHidden(const bool hidden) { generatedRubyHidden = hidden; }
 
   // One-shot parse: builds every page before returning (begin + step* + finish).
   bool parseAndBuildPages();
@@ -436,6 +467,9 @@ class ChapterHtmlSlimParser {
 
   void addLineToPage(std::unique_ptr<TextBlock> line, uint32_t visibleOffset);
   const std::deque<std::pair<std::string, uint16_t>>& getAnchors() const { return anchorData; }
+  // Totals of the text parsed so far: the chapter's totals once the parse has finished.
+  uint32_t getVisibleTextChars() const { return visibleTextOffset; }
+  uint32_t getReadableTextChars() const { return readableTextChars; }
   // Every footnote reference in the section with the page it appears on (same page counter as
   // getAnchors), for the section-wide footnote table -- see Section::loadSectionFootnotes().
   const std::vector<std::pair<uint16_t, FootnoteEntry>>& getSectionFootnotes() const { return sectionFootnoteData; }

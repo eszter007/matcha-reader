@@ -16,10 +16,12 @@
 #include "CrossPointSettings.h"
 #include "HapticFeedback.h"
 #include "OpdsServerStore.h"
+#include "SdCardFontSystem.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/UiAppHelpers.h"
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
@@ -108,6 +110,16 @@ void ActivityManager::renderTaskLoop() {
 }
 
 void ActivityManager::loop() {
+#if CROSSPOINT_VECTOR_FONTS
+  if (sdFontSystem.uiTtfFailed()) {
+    RenderLock lock{RenderLock::Try{}};
+    if (lock.held()) {
+      sdFontSystem.recoverUiFont(renderer);
+      refreshSharedUiThemeTokens(makeUiTarget(renderer));
+      requestUpdate();
+    }
+  }
+#endif
   if (mappedInput.consumeSuppressedRelease()) return;
 
   if (currentActivity && currentActivity->requiresExclusiveStorageLoop()) {
@@ -121,7 +133,8 @@ void ActivityManager::loop() {
     return;
   }
 
-  if (currentActivity) {
+  // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
+  if (currentActivity && pendingAction == PendingAction::None) {
     // Before anything below waits on the RenderLock: going home pops the reader, which blocks until
     // the render task's background work ends. Buttons alone are seen by the reader itself; the Home
     // key and touch never reach it.
@@ -161,9 +174,19 @@ void ActivityManager::loop() {
       return;
     }
 
+    // The EEGO A4's fast waveform ghosts and menus never ask for anything else, so their screens
+    // get a cleaning HALF pass at the reader's Refresh Frequency. The reader keeps its own count.
+    {
+      const int every = SETTINGS.refreshFrequency == CrossPointSettings::REFRESH_NEVER
+                            ? 0
+                            : std::min(SETTINGS.getRefreshFrequency(), 255);
+      renderer.setFastRefreshCleanup(BoardConfig::isEegoA4() && !isReaderActivity() ? static_cast<uint8_t>(every) : 0);
+    }
+
     // Note: do not hold a lock here, the loop() method must be responsible for acquire one if needed.
     // Not while leaving: a reader that let go of its book for a sync would close itself and drop
     // the sync, and the page turner can hold a screen change over several passes.
+    // cppcheck-suppress knownConditionTrueFalse ; activity callbacks above can set pendingAction
     if (pendingAction == PendingAction::None) currentActivity->loop();
   }
 
@@ -188,14 +211,15 @@ void ActivityManager::loop() {
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
-      // Destroy the current activity
+      // A missing book can pop the reader before it paints over the A4 splash.
+      const bool cleanHome = BoardConfig::isEegoA4() && stackActivities.empty() && currentActivity->isReaderActivity();
       exitActivity(lock);
       pendingAction = PendingAction::None;
 
       if (stackActivities.empty()) {
         LOG_DBG("ACT", "No more activities on stack, going home");
         lock.unlock();  // goHome may acquire its own lock
-        goHome();
+        goHome(HomeMenuItem::NONE, cleanHome);
         continue;  // Will launch goHome immediately
 
       } else {
@@ -214,6 +238,7 @@ void ActivityManager::loop() {
         }
 
         // Request an update to ensure the popped activity gets re-rendered
+        // cppcheck-suppress knownConditionTrueFalse ; the result handler can set pendingAction
         if (pendingAction == PendingAction::None) {
           requestUpdate();
         }
@@ -243,6 +268,10 @@ void ActivityManager::loop() {
         continue;
       }
 
+      if (currentActivity &&
+          (pendingAction == PendingAction::Replace || pendingAction == PendingAction::ReplaceForSleep)) {
+        currentActivity->onLeaving();
+      }
       RenderLock lock;
       if (pendingAction == PendingAction::Replace || pendingAction == PendingAction::ReplaceForSleep) {
         // Destroy the current activity
@@ -306,6 +335,7 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
   pendingReaderPath.clear();
   // Note: no lock here, this is usually called by loop() and we may run into deadlock
   if (currentActivity) {
+    noteReaderResidue(*newActivity);
     // Defer launch if we're currently in an activity, to avoid deleting the current activity
     // leading to the "delete this" problem
     pendingActivity = std::move(newActivity);
@@ -315,6 +345,16 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     currentActivity = std::move(newActivity);
     currentActivity->onEnter();
   }
+}
+
+void ActivityManager::noteReaderResidue(const Activity& next) {
+  // Menu screens refresh FAST, which cannot clear a reader page (see goHome). Home scrubs itself,
+  // but a key press drops that pass, so the first other screen after a book takes it instead,
+  // unless a HALF/FULL pass already ran. Sleep and readers pick their own waveform.
+  readerResidueOwed = readerResidueOwed || currentActivity->isReaderActivity();
+  if (!readerResidueOwed || next.name == "Home" || next.name == "Sleep") return;
+  if (!next.isReaderActivity() && renderer.panelHasResidue()) renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+  readerResidueOwed = false;
 }
 
 void ActivityManager::goToFileTransfer() {
@@ -358,8 +398,9 @@ void ActivityManager::goToSettings(const SettingsSection openSection) {
   replaceActivity(std::make_unique<SettingsListActivity>(renderer, mappedInput, openSection));
 }
 
-void ActivityManager::goToFileBrowser(std::string path) {
-  replaceActivity(std::make_unique<FileBrowserActivity>(renderer, mappedInput, std::move(path)));
+void ActivityManager::goToFileBrowser(std::string path, const bool fromLibrary) {
+  replaceActivity(std::make_unique<FileBrowserActivity>(renderer, mappedInput, std::move(path),
+                                                        FileBrowserActivity::Mode::Books, fromLibrary));
 }
 
 void ActivityManager::goToLibrary(const int initialTab) {
@@ -368,8 +409,7 @@ void ActivityManager::goToLibrary(const int initialTab) {
   // so each keeps its own concrete type at the allocation, and a null is reported before
   // replaceActivity() sees it.
   if (SETTINGS.libraryView == CrossPointSettings::LIBRARY_VIEW_LIST) {
-    (void)initialTab;  // the indexed list has its own tab set
-    auto activity = makeUniqueNoThrow<LibraryListActivity>(renderer, mappedInput);
+    auto activity = makeUniqueNoThrow<LibraryListActivity>(renderer, mappedInput, initialTab);
     if (!activity) {
       LOG_ERR("ACT", "OOM: library list activity");
       return;
@@ -404,8 +444,8 @@ void ActivityManager::goToOpdsServers() {
   replaceActivity(std::move(activity));
 }
 
-void ActivityManager::goToPlugins(bool showOpds) {
-  auto activity = makeUniqueNoThrow<PluginCatalogActivity>(renderer, mappedInput, showOpds, /*rootMode=*/true);
+void ActivityManager::goToPlugins() {
+  auto activity = makeUniqueNoThrow<PluginCatalogActivity>(renderer, mappedInput, /*rootMode=*/true);
   if (!activity) {
     LOG_ERR("ACT", "OOM: plugin catalog activity");
     return;
@@ -463,7 +503,9 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::FILE_BROWSER;
     } else if (activityName == "Library") {
       initialMenuItem = HomeMenuItem::LIBRARY;
-    } else if (activityName == "OpdsBookBrowser" || activityName == "PluginCatalog") {
+    } else if (activityName == "PluginCatalog") {
+      initialMenuItem = HomeMenuItem::PLUGINS;
+    } else if (activityName == "OpdsBookBrowser") {
       initialMenuItem = HomeMenuItem::OPDS_BROWSER;
     } else if (activityName == "CrossPointWebServer") {
       initialMenuItem = HomeMenuItem::FILE_TRANSFER;
@@ -471,6 +513,8 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }
   }
+  // Leaving a reader cleans on every board (upstream does so on the EEGO A4 alone: its gray page
+  // ghosts in Home's dithered areas after a fast refresh).
   replaceActivity(
       std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh || leftReaderFrame));
 }
@@ -650,6 +694,11 @@ bool ActivityManager::startShortcutSync() {
   return pendingAction == PendingAction::None && currentActivity && currentActivity->startShortcutSync();
 }
 
+bool ActivityManager::closePanelsOverPage() {
+  if (pendingAction != PendingAction::None) return true;
+  return currentActivity && currentActivity->closeOverPage();
+}
+
 bool ActivityManager::skipLoopDelay() const { return currentActivity && currentActivity->skipLoopDelay(); }
 
 ScreenshotInfo ActivityManager::getScreenshotInfo() const {
@@ -715,7 +764,8 @@ void ActivityManager::requestUpdateAndWait() {
 // acquire wants -- the state the inner lock is protecting is already protected by the outer one
 // -- and the paths that nest are not locally visible: openWordLookupPanel() has to hold the lock
 // across the panel's construction (the section's page slot must not be re-faulted while the scan
-// copies out of it), and the constructor's reclaimFontHeap() takes the lock in turn. So a nested
+// copies out of it), and the constructor's
+// japanese_lookup::HeapCare::reclaimAtOpen() takes the lock in turn. So a nested
 // acquire is a no-op that owns nothing; the OUTERMOST RenderLock still does the single release.
 bool RenderLock::heldByCurrentTask() {
   return xSemaphoreGetMutexHolder(activityManager.renderingMutex) == xTaskGetCurrentTaskHandle();

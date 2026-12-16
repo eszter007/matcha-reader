@@ -192,10 +192,14 @@ void WifiSelectionActivity::startWifiScan(const bool autoScan) {
 
   // Set WiFi mode to station
   WiFi.mode(WIFI_STA);
+  scanRetriesLeft = SCAN_RETRIES;
+  requestScan();
+}
+
+void WifiSelectionActivity::requestScan() {
   WiFi.disconnect();
   delay(100);
-
-  // Start async scan
+  scanRequestedAt = millis();
   WiFi.scanNetworks(true);  // true = async scan
 }
 
@@ -208,6 +212,17 @@ void WifiSelectionActivity::processWifiScanResults() {
   }
 
   if (scanResult == WIFI_SCAN_FAILED) {
+    // The radio refuses a scan while it is still busy with a join that just failed, which would
+    // leave the list empty and the other saved networks untried. Ask again first. A refused scan
+    // fails at once; one that ran and timed out is not repeated.
+    const unsigned long sinceRequest = millis() - scanRequestedAt;
+    if (scanRetriesLeft > 0 && sinceRequest < SCAN_REFUSED_WITHIN_MS) {
+      if (sinceRequest < SCAN_RETRY_DELAY_MS) return;
+      scanRetriesLeft--;
+      LOG_DBG("WIFI", "Scan failed, retrying (%u left)", static_cast<unsigned>(scanRetriesLeft));
+      requestScan();
+      return;
+    }
     networks.clear();
     realNetworkCount = 0;
     appendHiddenNetworkEntry();
@@ -475,12 +490,12 @@ void WifiSelectionActivity::attemptConnection() {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 
-  // Set hostname so routers show "CrossPoint-Reader-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
+  // Set hostname so routers show "Matcha-Reader-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
   uint8_t mac[6] = {};
   const esp_err_t macResult = esp_read_mac(mac, ESP_MAC_WIFI_STA);
   if (macResult == ESP_OK) {
-    char hostname[sizeof("CrossPoint-Reader-") + 12];
-    snprintf(hostname, sizeof(hostname), "CrossPoint-Reader-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3],
+    char hostname[sizeof("Matcha-Reader-") + 12];
+    snprintf(hostname, sizeof(hostname), "Matcha-Reader-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3],
              mac[4], mac[5]);
     WiFi.setHostname(hostname);
   } else {
@@ -629,6 +644,12 @@ void WifiSelectionActivity::loop() {
         showNetworkListFromAutoConnect();
         return;
       }
+    } else if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+      // Stops a connect to the chosen network and goes back to the list, as a failed one does.
+      WiFi.disconnect();
+      state = WifiSelectionState::NETWORK_LIST;
+      requestUpdate();
+      return;
     }
     checkConnectionStatus();
     return;

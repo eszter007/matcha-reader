@@ -23,8 +23,10 @@
 #include "CrossPointSettings.h"
 #include "DailyStatsParser.h"
 #include "OverviewParser.h"
+#include "PendingSessions.h"
 #include "ProgressChangesParser.h"
 #include "util/RemoteProgress.h"
+#include "util/StatsDay.h"
 #include "util/SyncedPosition.h"
 
 namespace {
@@ -60,7 +62,7 @@ bool ready(tm& local) {
     LOG_ERR("STATS", "Clock not trusted; skipping stats sync");
     return false;
   }
-  localtime_r(&now, &local);
+  statsday::localDate(now, local);
   return true;
 }
 
@@ -135,7 +137,9 @@ int utcOffsetMinutes() {
   gmtime_r(&now, &utc);
   const int32_t days = statsSync::daysSince2000(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday) -
                        statsSync::daysSince2000(utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
-  return -((days * 24 + local.tm_hour - utc.tm_hour) * 60 + local.tm_min - utc.tm_min);
+  // A later day start moves the server's day boundary with it, as if the zone were that much further west.
+  return -((days * 24 + local.tm_hour - utc.tm_hour) * 60 + local.tm_min - utc.tm_min) +
+         statsday::startOffsetSeconds() / 60;
 }
 
 // The account's numbers as the server's Stats page counts them, every device and every source, for
@@ -247,9 +251,8 @@ constexpr size_t MAX_ACTIVITY_BOOKS = 40;
 // Unix seconds as a local calendar date; year 0 for none.
 BookDay localDate(const int64_t at) {
   if (at <= 0) return {};
-  const time_t t = static_cast<time_t>(at);
   tm local{};
-  localtime_r(&t, &local);
+  statsday::localDate(static_cast<time_t>(at), local);
   return {static_cast<uint16_t>(local.tm_year + 1900), static_cast<uint8_t>(local.tm_mon + 1),
           static_cast<uint8_t>(local.tm_mday), 0};
 }
@@ -468,9 +471,10 @@ bool buildBatch(const std::vector<PendingBook>& books, BookCursor& at, const int
 }
 }  // namespace
 
-bool statsSync::run(const std::string& bookPath, const std::string& documentHash) {
+bool statsSync::run(const std::string& bookPath, const std::string& documentHash, const bool uploadOnly) {
   tm local{};
   if (!ready(local)) return false;
+  pendingsessions::flush();  // a sync just measured the clock: their days are known now
 
   // The stats tables are read before any TLS: they can be tens of KB and are gone by then. The day and
   // book lists are reserved first, so they sit below the tables instead of splitting the heap they free.
@@ -491,7 +495,8 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
   books.reserve(ReadingStatsStore::MAX_BOOKS);
   std::vector<AccountBaseline> baselines;
   std::vector<ActivityBook> activityBooks;
-  if (HalMemory::getDefaultHeap().largestBlockBytes >= MAX_ACTIVITY_BOOKS * sizeof(ActivityBook) + 1024) {
+  if (!uploadOnly &&
+      HalMemory::getDefaultHeap().largestBlockBytes >= MAX_ACTIVITY_BOOKS * sizeof(ActivityBook) + 1024) {
     activityBooks.reserve(MAX_ACTIVITY_BOOKS);
   }
   uint32_t ownTimeOfDay[ReadingStatsStore::TIME_OF_DAY_BUCKETS] = {};
@@ -561,8 +566,8 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
 
   // The progress index too: loaded once TLS holds its buffers, it would need a large block next to them.
   remoteProgress::Feed feed;
-  const bool feedReady = feed.begin(accountKey());
-  if (!feedReady) LOG_ERR("STATS", "Not enough heap for the progress index");
+  const bool feedReady = !uploadOnly && feed.begin(accountKey());
+  if (!feedReady && !uploadOnly) LOG_ERR("STATS", "Not enough heap for the progress index");
 
   auto http = makeUniqueNoThrow<freeink::SecureHttpClient>();
   if (!http || !heapForTls()) return false;
@@ -615,8 +620,8 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
     if (from >= days.size()) break;
   }
   // Only after a complete upload: then the server holds everything the baselines count.
-  if (ok) downloadOverview(*http, baselines);
-  downloadActivity(*http, activityBooks);
+  if (ok && !uploadOnly) downloadOverview(*http, baselines);
+  if (!uploadOnly) downloadActivity(*http, activityBooks);
   if (feedReady) pullProgress(*http, feed);
   // Free the TLS session before the progress request that follows.
   http->end();

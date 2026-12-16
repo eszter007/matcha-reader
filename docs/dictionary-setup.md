@@ -8,6 +8,8 @@ files are in [dictionary.md](dictionary.md).
 
 ## Quick start
 
+On the reader, **Settings → Reader → Dictionary Settings** can download and install the Japanese, Mandarin and Cantonese dictionaries over Wi-Fi. To copy the files yourself:
+
 **Japanese.** Download `japanese-dictionaries.zip` from the [dictionaries release](https://github.com/eszter007/matcha-reader-assets/releases/tag/dictionaries-2.0) and copy its `dictionaries` folder to the root of the card, so it holds `dictionaries/jp/`. Nothing to convert.
 
 **Mandarin.** Download the simplified or the traditional pack from the [dictionaries release](https://github.com/eszter007/matcha-reader-assets/releases/tag/dictionaries-2.0) and unzip it so that the card holds `dictionaries/zh/`. Install one, not both. To build your own, convert CC-CEDICT with the [browser tool](https://eszter007.github.io/matcha-reader-tools/) or the command under [Chinese](#chinese-mandarin-simplified-or-traditional) below.
@@ -16,7 +18,7 @@ files are in [dictionary.md](dictionary.md).
 
 **French, English, German and others.** Find a StarDict dictionary (three files: `.ifo`, `.idx`, `.dict` or `.dict.dz`) and copy them into `dictionaries/<lang>/<name>/`, for example `dictionaries/fr/larousse/`. Nothing to convert.
 
-To check it worked, open a book in that language, open the reader menu and choose **Word Lookup**. Reader Settings also shows which dictionary the book reads.
+To check it worked, open a book in that language, open the reader menu and choose **Word Lookup**. **Reader Settings → Dictionary Settings** in the book also shows which dictionary it reads.
 
 ## Folder layout
 
@@ -25,15 +27,18 @@ Word lookup needs at least a vocabulary dictionary for each language you read. A
 ```
 dictionaries/
   jp/                          # Japanese
-    vocab.idx    vocab.dat    vocab.spx      # vocabulary (required)
-    names.idx    names.dat    names.spx      # names (recommended)
-    grammar.idx  grammar.dat  grammar.spx    # grammar reference (optional)
+    vocab.idx    vocab.dat    vocab.spx    vocab.title    # vocabulary (required)
+    names.idx    names.dat    names.spx    names.title    # names (recommended)
+    grammar.idx  grammar.dat  grammar.spx  grammar.title  # grammar reference (optional)
+    kanji.idx    kanji.dat    kanji.spx    kanji.title    # kanji, one entry per character (optional)
   zh/                          # Mandarin, simplified and traditional books alike
     vocab.idx    vocab.dat    vocab.spx    vocab.title    # vocabulary (required)
     names.idx    names.dat    names.spx    names.title    # proper nouns (optional)
     grammar.idx  grammar.dat  grammar.spx  grammar.title  # grammar patterns (optional)
+    hanzi.idx    hanzi.dat    hanzi.spx    hanzi.title    # hanzi, one entry per character (optional)
   yue/                         # Cantonese
     vocab.idx    vocab.dat    vocab.spx    vocab.title
+    hanzi.idx    hanzi.dat    hanzi.spx    hanzi.title    # hanzi, one entry per character (optional)
   en/your_dictionary_name/     # English, StarDict files
   fr/your_dictionary_name/     # French, StarDict files
 ```
@@ -49,6 +54,22 @@ python3 tools/dict_convert/convert_jmdict.py \
   --input jitendex-yomitan.zip \
   --output-dir /path/to/sd/dictionaries/jp/    # add --name names / --name grammar for the others
 ```
+
+Add `--furigana auto` to attach the reading over each kanji from [JmdictFurigana](https://github.com/Doublevil/JmdictFurigana) (downloaded once into `--output-dir`, about 5 MB), or `--furigana JmdictFurigana.json` for a copy you already have. Saved words then get a Furigana column, and flashcards place each reading beside its kanji. A book's own furigana is used first when the word has it.
+
+**Kanji dictionaries.** A Yomitan kanji dictionary (KANJIDIC, Wiktionary 漢字, JPDB Kanji and others) converts with `--name kanji` into the kanji files, with the script (the browser tool does not make kanji files). A lookup, in a book or in manga, then shows the word's own pages first and after them one page for each of the first four kanji of the word that have an entry. Several kanji dictionaries can be merged into one file by repeating `--input`; each shows as its own page. The same works for hanzi under `zh/` or `yue/`. The files can be named `kanji.*`, `hanzi.*` (`hanzi.idx`, `hanzi.dat`, `hanzi.spx`, `hanzi.title`) or `hanja.*`; convert with `--name kanji`, `--name hanzi` or `--name hanja` to get that name. When a folder has more than one, `kanji.*` is used.
+
+**Pitch accent.** Add `--pitch` with a Yomitan pitch-accent dictionary (NHK 2016, 大辞泉) or kanjium's [`accents.txt`](https://raw.githubusercontent.com/mifunetoshiro/kanjium/master/data/source_files/raw/accents.txt) (CC BY-SA 4.0) when converting the vocabulary: the lookup panel then draws a line over the high syllables of each reading, with a short stroke where the pitch drops. Repeat `--pitch` to fall back to a second one for words the first lacks.
+
+**Word partners.** Add `--partners` with a word-partner file built from Japanese Wikipedia when converting the vocabulary: the entry for the word's main reading then ends with a line such as `→ Often with: が降る · に濡れる · 激しい` (for 雨), up to three words most strongly linked to it. Use it with Jitendex: with JMdict JSON every common reading of a kanji word gets the line (降る shows it under くだる too), and words usually written in kana (ウサギ) get none. The browser tool has no partner option; use the script. The file is tab-separated, one row per pair: head, head form, particle, tail, tail form, kind, count, score; lines starting with `#` are skipped. The counts come from Japanese Wikipedia text, licensed CC BY-SA 4.0: keep that attribution when you share the converted dictionary.
+
+**Pictures.** Some Yomitan dictionaries hold pictures: デジタル大辞泉, 広辞苑 and 日本国語大辞典, for example. Add `--images` to keep them. The lookup panel then shows each picture in the entry, in four shades of gray, at most 400×320 pixels. A picture that does not fit on the rest of a page starts on the next page. The converter writes the pictures as BMP files to an `images/` folder next to the dictionary files; copy that folder to the card too. This is off by default, because the pictures take a lot of space: デジタル大辞泉 has about 15,000 pictures, 380 MB on top of 154 MB of text. It needs Pillow (`pip install pillow`). Small label icons, such as the 〔名〕 part-of-speech marks, become text with or without `--images`.
+
+**Arabic in 深辞海.** 深辞海 (Japanese–Arabic) converts, but the lookup panel cannot show Arabic yet: the Arabic words appear as `�`, even with an Arabic font on the card. The Japanese parts of each entry display normally.
+
+**Frequency lists.** A Yomitan frequency list (a zip with only `term_meta_bank` or `kanji_meta_bank` files, such as Aozora Bunko or Innocent Corpus) has no definitions. Pass it as `--frequency` to order the entries of a word found in several dictionaries.
+
+The `.title` file holds the name shown in the lookup panel. The converter takes it from the Yomitan dictionary's own title (or `--title`); without one the panel shows a default name such as JMdict.
 
 To add furigana to a Japanese book that has none, annotate the EPUB once before copying it to the card. Readings depend on context, so this always goes through Gemini (the book's text is sent to it under your own key):
 
@@ -109,7 +130,18 @@ python3 tools/dict_convert/convert_jmdict.py --lang yue \
   --jyutping cccedict-canto-readings.txt --output-dir /path/to/sd/dictionaries/yue/
 ```
 
-The converter writes the `.spx` sparse index that makes lookups fast itself; only a copy of the script run outside the repository needs `python3 scripts/gen_dict_spx.py` on the folder afterwards. CC-CEDICT is CC BY-SA; the MoE dictionary is CC BY-ND and is shortened for the screen without changing its wording; Tatoeba sentences are CC BY.
+The converter writes the `.spx` sparse index that makes lookups fast itself; only a copy of the script run outside the repository needs `python3 scripts/gen_dict_spx.py` on the folder afterwards. If a `.spx` file is missing or out of date, the reader builds it while a Japanese or Chinese book is open; lookups are slower until it is done. CC-CEDICT is CC BY-SA; the MoE dictionary is CC BY-ND and is shortened for the screen without changing its wording; Tatoeba sentences are CC BY.
+
+## Korean
+
+A Korean book (tagged `ko` or `kor`) reads StarDict dictionaries from `dictionaries/ko/<name>/`, like the other languages below. To use a Yomitan Korean dictionary, such as KRDICT, convert it to StarDict with `--lang ko`:
+
+```bash
+python3 tools/dict_convert/convert_jmdict.py --lang ko --format yomitan \
+  --input krdict-yomitan.zip --output-dir /path/to/sd/dictionaries/ko/krdict/
+```
+
+The reading shows in brackets (`[저ː]`), and the part of speech and level as a tag line (`〔감탄사 · 초급〕`). Words on the page resolve to their dictionary form: particles come off nouns (학교에서 → 학교) and verb endings are undone to the 다 form (먹었습니다 → 먹다, 공부했어요 → 공부하다, 더워요 → 덥다). Korean text needs a Korean font on the card, such as Noto Sans KR, and you must choose it yourself: open a Korean book, then **Reader Settings → Text Settings → Font**. Japanese and Chinese books pick a font from the card on their own; Korean books do not, and show `�` until a Korean font is chosen. When a word has several entries with the same spelling (먹다 "to eat" and 먹다 "to go deaf"), each one starts with ①, ② and so on.
 
 ## Other languages
 
@@ -117,4 +149,4 @@ Every other language uses plain StarDict, with no conversion: put each dictionar
 
 You can put several dictionaries in one language, each in its own folder (`en/collins/`, `en/wiktionary/`). A lookup checks all of them, up to four, and shows every entry it finds one after another: page past the end of one dictionary's entry and the next dictionary's follows, with the footer naming the dictionary and its place (`Collins (1/2)`). The dictionary picked in Settings comes first if it is one of them, then the rest by folder name. Saving a sentence records the dictionary whose entry is on screen.
 
-The dictionary you pick in Settings is also the fallback, used when the book has no language or no folder matches it. Reader Settings shows which dictionary a book reads first.
+The dictionary you pick in Settings is also the fallback, used when the book has no language or no folder matches it. In a book, **Reader Settings → Dictionary Settings** shows which dictionary it reads first.

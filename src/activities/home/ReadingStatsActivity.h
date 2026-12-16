@@ -5,16 +5,16 @@
 
 #include "ReadingStatsStore.h"
 #include "activities/Activity.h"
+#include "components/OptionPopup.h"
 #include "components/StatsWidgets.h"
 #include "components/TabRing.h"
-#include "components/UiTabBand.h"
 #include "components/themes/BaseTheme.h"
 #include "util/ButtonNavigator.h"
 
 class ReadingStatsActivity final : public Activity, public TabRing::Host {
   ButtonNavigator buttonNavigator;
-  // The language tabs, the same FreeInkUI band the list screens build.
-  UiTabBand::Host tabBand_;
+  // The language menu the header title opens.
+  OptionPopup languageMenu;
   // Swallows the release that ends a long Back press, so going home does not also finish().
   bool backLongPressFired = false;
   int scrollOffset = 0;
@@ -41,30 +41,29 @@ class ReadingStatsActivity final : public Activity, public TabRing::Host {
   bool refreshFocused = false;
   Rect refreshRow{};
 
-  // Tab 0 is every language together; 1..N are the languages the store has records for, in its
-  // order. One screen rather than a list and a detail screen behind a button, so a language is
-  // one tab away on every theme.
+  // Choice 0 is every language together; 1..N are the languages the store has records for, most
+  // read first, with books of no language last.
   std::vector<ReadingStatsStore::LanguageSummary> languages;
   // The stats tables, held while this screen is open.
   std::optional<ReadingStatsStore::Loaded> stats_;
-  std::vector<std::string> tabLabels;
-  int selectedTab = 0;
-  // Where the band was drawn, for loop()'s hit test. Empty until the first render.
-  Rect tabBar{};
+  std::vector<std::string> languageLabels;
+  int selectedLanguage = 0;
+  // The header title's tap target. Empty without a menu or before the first render.
+  Rect titleHit{};
 
-  // nullptr on the All tab, which reads the store's unfiltered totals.
+  // nullptr for All languages, which reads the store's unfiltered totals.
   const char* selectedCode() const;
-  void selectTab(int index);
-  void stepTab(int direction);
-  static std::string makeTabLabel(const char* code);
+  bool hasLanguageMenu() const { return languageLabels.size() > 1; }
+  void openLanguageMenu();
+  static std::string makeLanguageLabel(const char* code);
   bool stepMonthFromTap();
   void startRefresh();
 
-  // TabRing::Host. The page is one scrolling view under the tabs, so the cursor is either on the
-  // page (tabs included: Confirm steps them from anywhere) or in the bottom bar.
-  int ringTopTabCount() const override { return static_cast<int>(tabLabels.size()); }
-  int ringActiveTopTab() const override { return selectedTab; }
-  void ringSelectTopTab(int index) override { selectTab(index); }
+  // TabRing::Host. The page is one scrolling view, so the cursor is either on the page (Confirm
+  // opens the language menu from anywhere on it) or in the bottom bar.
+  int ringTopTabCount() const override { return 0; }
+  int ringActiveTopTab() const override { return 0; }
+  void ringSelectTopTab(int) override {}
   HomeTab ringBottomTab() const override { return HomeTab::Stats; }
   // Left/Right step the month on the page.
   bool ringContentLeftRightToBar() const override { return false; }
@@ -77,7 +76,7 @@ class ReadingStatsActivity final : public Activity, public TabRing::Host {
 
  public:
   explicit ReadingStatsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-      : Activity("ReadingStats", renderer, mappedInput), tabBand_(renderer) {}
+      : Activity("ReadingStats", renderer, mappedInput) {}
   void onEnter() override;
   void onExit() override;
   void loop() override;

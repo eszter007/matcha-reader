@@ -4,8 +4,10 @@
 
 #include <algorithm>
 
+#include "ShapingTokens.h"
+
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
-                            int* maxY) const {
+                            int* maxY, const EpdFont* fallback) const {
   *minX = startX;
   *minY = startY;
   *maxX = startX;
@@ -22,26 +24,34 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
   uint32_t cp;
   uint32_t prevCp = 0;
+  shaping::PendingGlyph shaped;
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&string)))) {
-    const bool isCombining = utf8IsCombiningMark(cp);
+    if (shaped.consume(cp)) continue;
+    const bool isShaped = shaping::isGlyphToken(cp);
+    const bool isCombining = !isShaped && utf8IsCombiningMark(cp);
 
-    if (!isCombining) {
+    if (!isCombining && !isShaped && (!fallback || hasCodepoint(cp))) {
       cp = applyLigatures(cp, string);
     }
 
     EpdGlyph solidFallback;
-    const EpdGlyph* glyph = getGlyphMetrics(cp, solidFallback);
+    const EpdFont* face = fontForCodepoint(cp, fallback);
+    if (fallback && !face) continue;
+    const EpdGlyph* glyph = face->getGlyphMetrics(cp, solidFallback);
     if (!glyph) {
       // Keep cursor movement stable when a base glyph is missing, but don't attach subsequent
       // combining marks to stale base metrics.
       if (!isCombining) {
         lastBaseX += fp4::toPixel(prevAdvanceFP);  // flush pending advance before resetting
+        // A missing shaped glyph still moves the pen by its shaped advance, as in drawText.
+        if (isShaped) lastBaseX += fp4::toPixel(shaped.advanceOr(0));
         prevCp = 0;
         prevAdvanceFP = 0;
         lastBaseLeft = 0;
         lastBaseWidth = 0;
         lastBaseTop = 0;
       }
+      shaped.reset();
       continue;
     }
 
@@ -49,14 +59,16 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
     const int raiseBy = isCombining ? combiningMark::raiseAboveBase(anchor, glyph->top, glyph->height, lastBaseTop) : 0;
 
     if (!isCombining && prevCp != 0) {
-      const auto kernFP = getKerning(prevCp, cp);  // 4.4 fixed-point kern
+      const auto kernFP = isShaped || shaping::isGlyphToken(prevCp) || face != fontForCodepoint(prevCp, fallback)
+                              ? 0
+                              : face->getKerning(prevCp, cp);  // 4.4 kern
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP);
     }
 
     const int glyphBaseX = isCombining ? combiningMark::anchorOver(anchor, lastBaseX, lastBaseLeft, lastBaseWidth,
                                                                    glyph->left, glyph->width)
-                                       : lastBaseX;
-    const int glyphBaseY = startY - raiseBy;
+                                       : lastBaseX + shaped.dx;
+    const int glyphBaseY = startY - raiseBy + shaped.dy;
 
     *minX = std::min(*minX, glyphBaseX + glyph->left);
     *maxX = std::max(*maxX, glyphBaseX + glyph->left + glyph->width);
@@ -67,16 +79,17 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
       lastBaseLeft = glyph->left;
       lastBaseWidth = glyph->width;
       lastBaseTop = glyph->top;
-      prevAdvanceFP = glyph->advanceX;  // 12.4 fixed-point
+      prevAdvanceFP = shaped.advanceOr(glyph->advanceX);  // 12.4 fixed-point
       prevCp = cp;
     }
+    shaped.reset();
   }
 }
 
-void EpdFont::getTextDimensions(const char* string, int* w, int* h) const {
+void EpdFont::getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback) const {
   int minX = 0, minY = 0, maxX = 0, maxY = 0;
 
-  getTextBounds(string, 0, 0, &minX, &minY, &maxX, &maxY);
+  getTextBounds(string, 0, 0, &minX, &minY, &maxX, &maxY, fallback);
 
   *w = maxX - minX;
   *h = maxY - minY;
@@ -213,21 +226,34 @@ uint32_t EpdFont::applyLigatures(uint32_t cp, const char*& text) const {
 
 bool EpdFont::hasGlyph(const uint32_t cp) const { return epdGlyphIndex(data, cp) >= 0; }
 
-const EpdGlyph* EpdFont::getGlyph(const uint32_t cp) const {
-  const int32_t index = epdGlyphIndex(data, cp);
-  if (index >= 0) return &data->glyph[index];
+const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallback) const {
+  if (!fallback || hasCodepoint(cp)) return this;
+  return fallback != this && fallback->hasCodepoint(cp) ? fallback : nullptr;
+}
+
+const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {
+  // Joiners, variation selectors and soft hyphens have no shape, even where a font gives them one.
+  if (utf8IsInvisibleFormat(cp)) return nullptr;
+  const int32_t i = epdGlyphIndex(data, cp);
+  if (i >= 0) {
+    if (index) *index = static_cast<uint32_t>(i);
+    return &data->glyphAt(static_cast<uint32_t>(i), scratch);
+  }
 
   // Codepoint not in interval table — try on-demand loading (SD card fonts).
   if (data->glyphMissHandler) {
     const EpdGlyph* loaded = data->glyphMissHandler(data->glyphMissCtx, cp);
-    if (loaded) return loaded;
+    if (loaded) {
+      if (index) *index = 0;  // SD/TTF use the returned cache address.
+      return loaded;
+    }
   }
 
   // The turned comma (Hawaiian ʻokina) takes the left quotation mark's shape when absent.
-  if (cp == 0x02BB && hasCodepoint(0x2018)) return getGlyph(0x2018);
+  if (cp == 0x02BB && hasCodepoint(0x2018)) return getGlyph(0x2018, scratch, index);
 
   if (cp != REPLACEMENT_GLYPH) {
-    return getGlyph(REPLACEMENT_GLYPH);
+    return getGlyph(REPLACEMENT_GLYPH, scratch, index);
   }
   return nullptr;
 }
@@ -243,11 +269,11 @@ bool EpdFont::hasCodepoint(const uint32_t cp) const {
   return false;
 }
 
-const EpdGlyph* EpdFont::getGlyphMetrics(const uint32_t cp, EpdGlyph& solidFallback) const {
-  if (!syntheticGlyph::isSolid(cp) || hasCodepoint(cp)) return getGlyph(cp);
+const EpdGlyph* EpdFont::getGlyphMetrics(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {
+  if (!syntheticGlyph::isSolid(cp) || hasCodepoint(cp)) return getGlyph(cp, scratch, index);
 
   // Match the current font's em width and ascender without allocating a bitmap.
-  const EpdGlyph* emGlyph = hasCodepoint('M') ? getGlyph('M') : nullptr;
+  const EpdGlyph* emGlyph = hasCodepoint('M') ? getGlyph('M', scratch) : nullptr;
   const int ascender = data->ascender > 0 ? data->ascender : 8;
   const uint16_t advance = emGlyph && emGlyph->advanceX > 0
                                ? emGlyph->advanceX
@@ -258,12 +284,13 @@ const EpdGlyph* EpdFont::getGlyphMetrics(const uint32_t cp, EpdGlyph& solidFallb
   const int width = std::min(255, square ? std::min(height, advancePx) : advancePx);
   const int left = square ? std::max(0, (advancePx - width) / 2) : 0;
   const int top = square ? height + std::max(0, (ascender - height) / 2) : height;
-  solidFallback = {static_cast<uint8_t>(width),
-                   static_cast<uint8_t>(height),
-                   advance,
-                   static_cast<int16_t>(left),
-                   static_cast<int16_t>(top),
-                   0,
-                   0};
-  return &solidFallback;
+  if (index) *index = GlyphBitmapSource::SOLID;
+  scratch = {static_cast<uint8_t>(width),
+             static_cast<uint8_t>(height),
+             advance,
+             static_cast<int16_t>(left),
+             static_cast<int16_t>(top),
+             0,
+             0};
+  return &scratch;
 }

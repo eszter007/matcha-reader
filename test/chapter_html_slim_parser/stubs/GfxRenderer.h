@@ -4,7 +4,9 @@
 #include <Utf8.h>
 
 #include <deque>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace BidiUtils {
@@ -16,15 +18,40 @@ enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 
 class GfxRenderer {
  public:
   enum class TextMeasureMode { Layout, Rendered };
+  struct LaidOutText {
+    const char* text;
+    const char* display;
+  };
+  enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
+  RenderMode renderMode = BW;
+  bool absoluteGrayPlanes = false;
+  RenderMode getRenderMode() const { return renderMode; }
+  bool grayPlanesAreAbsolute() const { return absoluteGrayPlanes; }
   // The fixture has no framebuffer to lend; image probes run as without a loan.
   class FrameBufferLoan {
    public:
     explicit FrameBufferLoan(GfxRenderer&) {}
     void end() {}
   };
+  // Ruby size hooks (lib/Epub/Epub/RubyText.h): bitmap faces drawn as is, ruby at half size.
+  struct FaceScale {
+    bool identity() const { return true; }
+  };
+  bool isVectorFont(int) const { return false; }
+  FaceScale faceScaleFor(int) const { return {}; }
+  uint16_t rubyScale() const { return 128; }
   // Fixture metrics: every glyph is 8 px wide, a space is 4 px, kerning is zero.
   static int trackingBetween(uint32_t left, uint32_t right, int8_t tracking) {
     return left == 0 || left == ' ' || right == ' ' ? 0 : tracking;
+  }
+  // Active gray strip band as a logical rectangle [x0, x1) x [y0, y1). Unset, it matches
+  // everything, as the real renderer does outside strip mode.
+  struct StripBand {
+    int x0, y0, x1, y1;
+  };
+  std::optional<StripBand> strip;
+  bool glyphIntersectsStrip(int x0, int y0, int x1, int y1) const {
+    return !strip || !(x1 < strip->x0 || x0 >= strip->x1 || y1 < strip->y0 || y0 >= strip->y1);
   }
   bool isFontCacheScanning() const { return false; }
   void drawLine(int, int, int, int, int, bool) const {}
@@ -42,6 +69,7 @@ class GfxRenderer {
     EpdFontFamily::Style style;
     BidiUtils::BidiBaseDir direction;
   };
+  // Every string drawText received, in order (a laid-out word's display form when it has one).
   mutable std::vector<TextDraw> textDraws;
   void drawText(int, int x, int, const char* text, bool = true, EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                 BidiUtils::BidiBaseDir direction = BidiUtils::BidiBaseDir::AUTO, int8_t = 0) const {
@@ -51,6 +79,10 @@ class GfxRenderer {
                       EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                       BidiUtils::BidiBaseDir direction = BidiUtils::BidiBaseDir::AUTO, int8_t spacing = 0) const {
     drawText(font, x, y, text, black, style, direction, spacing);
+  }
+  void drawText(int font, int x, int y, const LaidOutText& text, bool black, EpdFontFamily::Style style,
+                BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0) const {
+    drawText(font, x, y, text.display ? text.display : text.text, black, style, baseDir, tracking);
   }
   int getTextWidth(int font, const char* text, EpdFontFamily::Style style,
                    BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO) const {
@@ -88,6 +120,13 @@ class GfxRenderer {
     }
     return width;
   }
+  int getTextAdvanceX(int font, const LaidOutText& text, EpdFontFamily::Style style, int8_t tracking = 0,
+                      BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO,
+                      TextMeasureMode mode = TextMeasureMode::Layout) const {
+    (void)baseDir;
+    (void)mode;
+    return getTextAdvanceX(font, text.display ? text.display : text.text, style, tracking);
+  }
   // The delta the real renderer reports between two glyphs. The stub has no kerning pairs, so
   // tracking (CSS letter-spacing plus the reader's character-spacing setting, which callers
   // combine into this one value) is the whole of it -- returning 0 regardless left every
@@ -115,4 +154,13 @@ class GfxRenderer {
                         int* = nullptr, int* = nullptr) const {
     return true;
   }
+
+  bool resolveForDisplay(int, const char*, EpdFontFamily::Style, std::string&) const { return false; }
+  inline static unsigned shapingMemoStarts = 0;
+  struct ShapingMemoScope {
+    explicit ShapingMemoScope(bool enabled = true) {
+      if (enabled) ++shapingMemoStarts;
+    }
+    ~ShapingMemoScope() {}
+  };
 };

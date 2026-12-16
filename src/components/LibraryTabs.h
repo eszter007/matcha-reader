@@ -8,20 +8,24 @@
 #include "components/UiTabBand.h"
 #include "components/themes/BaseTheme.h"
 
-// The Library's tab band, shared by the activities that draw it. In the Cover Grid theme it
-// carries two more tabs, OPDS (the server list) and Files (the SD browser): each is one of the
-// library's views there rather than its own destination in the bottom bar. Selecting one switches
-// activity -- each keeps its own screen, navigation and long-press actions -- and draws this same
-// band with its tab marked, so the switch reads as a tab change.
+// The Library's views and the switch between them. The cover Library draws no band: its header
+// title menu picks a shelf, and Files opens from the header's folder button or that menu.
+// activate() is how either Library reaches Files (the SD browser) or comes back.
 //
-// Every other theme keeps the two tabs it always had; Browse Files and the OPDS browser stay
-// separate entries on their home menu.
+// With Library View = List the list draws its own band: Recent, Title, Author, then Files on
+// devices with buttons only (touch devices get the header's folder button instead).
 namespace LibraryTabs {
 
-enum Tab : int { Books = 0, Shelves = 1, Opds = 2, Files = 3 };
+enum Tab : int { Books = 0, Shelves = 1, Files = 2 };
 
-// 4 in the Cover Grid theme, 2 elsewhere.
+// Library View = List: the band is the list's, in every theme.
+bool listView();
+
+// 3 in the Cover Grid theme, 2 elsewhere, 4 with Library View = List.
 int count();
+
+// The index of the Files tab in the current band.
+int filesTab();
 
 // The band's tabs with `active` marked, for UiTabBand; returns how many. `tabs` holds MAX_TABS.
 constexpr int MAX_TABS = 4;

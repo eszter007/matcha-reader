@@ -1,5 +1,7 @@
 #include "SentenceMiningCsv.h"
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -19,15 +21,7 @@ bool isContinuationByte(const unsigned char c) { return (c & 0xC0) == 0x80; }
 
 // Length of the UTF-8 sequence starting at text[i] (1 for a stray continuation byte).
 size_t charLength(std::string_view text, const size_t i) {
-  const auto c = static_cast<unsigned char>(text[i]);
-  size_t n = 1;
-  if (c >= 0xF0) {
-    n = 4;
-  } else if (c >= 0xE0) {
-    n = 3;
-  } else if (c >= 0xC0) {
-    n = 2;
-  }
+  const size_t n = utf8CharLength(static_cast<unsigned char>(text[i]));
   return i + n <= text.size() ? n : 1;
 }
 
@@ -124,8 +118,34 @@ std::string headerLines() {
   return "#separator:comma\n"
          "#html:true\n"
          "#guid column:1\n"
-         "#tags column:10\n"
-         "#columns:GUID,Word,Reading,Sentence,Definition,Book,Author,Date,Dictionary,Tags\n";
+         "#tags column:11\n"
+         "#columns:GUID,Word,Reading,Sentence,Definition,Book,Author,Date,Dictionary,Furigana,Tags\n";
+}
+
+bool isLegacyHeader(const std::string_view head) { return head.find("#tags column:10\n") != std::string_view::npos; }
+
+void LegacyRowMigrator::feed(const std::string_view chunk, std::string& out) {
+  // Tags was the tenth field: the empty Furigana field goes in after the ninth comma.
+  constexpr uint8_t TAGS_COMMAS = 9;
+  for (const char c : chunk) {
+    if (atLineStart_ && !inQuotes_) {
+      comment_ = c == '#';
+      commas_ = 0;
+    }
+    atLineStart_ = false;
+    if (comment_) {
+      if (c == '\n') atLineStart_ = true;
+      continue;
+    }
+    out += c;
+    if (c == '"') {
+      inQuotes_ = !inQuotes_;  // a doubled quote toggles twice
+    } else if (!inQuotes_ && c == ',') {
+      if (++commas_ == TAGS_COMMAS) out += ',';
+    } else if (!inQuotes_ && c == '\n') {
+      atLineStart_ = true;
+    }
+  }
 }
 
 std::string csvField(std::string_view value) {
@@ -297,6 +317,41 @@ bool GuidFinder::feed(const std::string_view chunk) {
   return false;
 }
 
+WordFinder::WordFinder(const std::string_view word) : needle(csvField(word)) { needle += ','; }
+
+bool WordFinder::feed(const std::string_view chunk) {
+  if (found) return true;
+  for (const char c : chunk) {
+    if (atLineStart && !inQuotes) {
+      atLineStart = false;
+      comment = c == '#';
+      field = 0;
+      matched = 0;
+      candidate = true;
+    }
+    if (comment) {
+      atLineStart = c == '\n';
+      continue;
+    }
+    if (field == 1 && candidate) {
+      if (c != needle[matched]) {
+        candidate = false;
+      } else if (++matched == needle.size()) {
+        found = true;
+        return true;
+      }
+    }
+    if (c == '"') {
+      inQuotes = !inQuotes;
+    } else if (!inQuotes && c == ',') {
+      if (field < 2) ++field;
+    } else if (!inQuotes && c == '\n') {
+      atLineStart = true;
+    }
+  }
+  return false;
+}
+
 std::string formatRow(const Card& card) {
   const std::string guid = makeGuid(card.word, card.sentence);
   const std::string bookTag = tagFromTitle(card.book);
@@ -305,9 +360,10 @@ std::string formatRow(const Card& card) {
 
   std::string row;
   row.reserve(guid.size() + card.word.size() + card.reading.size() + card.sentence.size() + definition.size() +
-              card.book.size() + card.author.size() + card.date.size() + card.dictionary.size() + tags.size() + 32);
-  const std::string_view fields[] = {guid,      card.word,   card.reading, card.sentence,   definition,
-                                     card.book, card.author, card.date,    card.dictionary, tags};
+              card.book.size() + card.author.size() + card.date.size() + card.dictionary.size() + card.furigana.size() +
+              tags.size() + 32);
+  const std::string_view fields[] = {guid,        card.word, card.reading,    card.sentence, definition, card.book,
+                                     card.author, card.date, card.dictionary, card.furigana, tags};
   bool first = true;
   for (const auto field : fields) {
     if (!first) row += ',';

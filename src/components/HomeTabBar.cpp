@@ -3,6 +3,8 @@
 #include <BoardConfig.h>
 #include <GfxRenderer.h>
 
+#include <algorithm>
+
 #include "MappedInputManager.h"
 #include "UITheme.h"
 #include "activities/Activity.h"
@@ -10,9 +12,6 @@
 
 namespace {
 constexpr int ICON_SIZE = 32;
-// Underline under the tab you are in, matching the cover grid's previous fui tab band.
-constexpr int UNDERLINE_HEIGHT = 2;
-constexpr int UNDERLINE_GAP = 6;
 
 struct TabIcons {
   const uint8_t* outline;
@@ -31,10 +30,18 @@ int barLeft() { return UITheme::getInstance().getMetrics().headerSidePadding; }
 
 int barWidth(const GfxRenderer& renderer) { return renderer.getScreenWidth() - 2 * barLeft(); }
 
-int slotStep(const GfxRenderer& renderer) { return barWidth(renderer) / HomeTabBar::COUNT; }
+int slotStep(const GfxRenderer& renderer) { return barWidth(renderer) / HomeTabBar::count(); }
 }  // namespace
 
 bool HomeTabBar::enabled() { return UITheme::hasCoverGridHome(); }
+
+int HomeTabBar::count() { return COUNT; }
+
+HomeTab HomeTabBar::tabAt(const int slot) {
+  return slot >= 0 && slot < count() ? static_cast<HomeTab>(slot) : HomeTab::Count;
+}
+
+int HomeTabBar::slotOf(const HomeTab tab) { return tab < HomeTab::Count ? static_cast<int>(tab) : -1; }
 
 int HomeTabBar::height() { return UITheme::getInstance().getMetrics().coverGridTabBarHeight; }
 
@@ -52,7 +59,7 @@ void HomeTabBar::draw(const GfxRenderer& renderer, const HomeTab active, const i
   const int bandTop = top(renderer);
   const int step = slotStep(renderer);
   if (step <= 0) return;
-  const int iconY = bandTop + (height() - ICON_SIZE - UNDERLINE_GAP - UNDERLINE_HEIGHT) / 2;
+  const int iconY = bandTop + (height() - ICON_SIZE) / 2;
 
   renderer.fillRect(0, bandTop, renderer.getScreenWidth(), height(), false);
 
@@ -60,21 +67,16 @@ void HomeTabBar::draw(const GfxRenderer& renderer, const HomeTab active, const i
   // board's cursor enters the band on the active slot, and with nothing drawn there the first
   // Left/Right press looked like a dead key. Nothing moves a cursor into the band on a board
   // without those keys, so `focused` is simply -1 there. On a touch board it shows only while
-  // buttons are in use; the underline still marks the tab you are in.
+  // buttons are in use; the filled icon marks the tab you are in.
   const int cursor = MappedInputManager::buttonCursorShown() ? focused : -1;
-  for (int i = 0; i < COUNT; ++i) {
+  for (int i = 0; i < count(); ++i) {
     const int slotX = barLeft() + i * step;
-    const bool isActive = i == static_cast<int>(active);
+    const HomeTab tab = tabAt(i);
+    const auto& icons = ICONS[static_cast<int>(tab)];
     if (i == cursor) {
       UITheme::drawFocusRing(renderer, Rect{slotX, bandTop, step, height()});
     }
-    renderer.drawIcon(isActive ? ICONS[i].filled : ICONS[i].outline, slotX + (step - ICON_SIZE) / 2, iconY, ICON_SIZE);
-    // The underline marks where the cursor is once it is in the band, and which tab you are in
-    // only while it is not: both at once read as two selections.
-    if (cursor >= 0 ? i == cursor : isActive) {
-      const int lineWidth = ICON_SIZE + 8;
-      renderer.fillRect(slotX + (step - lineWidth) / 2, iconY + ICON_SIZE + UNDERLINE_GAP, lineWidth, UNDERLINE_HEIGHT);
-    }
+    renderer.drawIcon(tab == active ? icons.filled : icons.outline, slotX + (step - ICON_SIZE) / 2, iconY, ICON_SIZE);
   }
 }
 
@@ -83,7 +85,7 @@ int HomeTabBar::hitTest(const MappedInputManager& input, const GfxRenderer& rend
   const int step = slotStep(renderer);
   if (step <= 0) return -1;
   int col = 0;
-  const auto hit = input.colTouch(col, barLeft(), step, COUNT, top(renderer), renderer.getScreenHeight());
+  const auto hit = input.colTouch(col, barLeft(), step, count(), top(renderer), renderer.getScreenHeight());
   if (hit == MappedInputManager::RowTouch::None) return -1;
   tapped = hit == MappedInputManager::RowTouch::Tap;
   return col;
@@ -96,7 +98,7 @@ HomeTabBar::Input HomeTabBar::route(const MappedInputManager& input, const GfxRe
   bool tapped = false;
   const int hit = hitTest(input, renderer, tapped);
   if (hit >= 0) {
-    if (tapped) activate(static_cast<HomeTab>(hit), current);
+    if (tapped) activate(tabAt(hit), current);
     return Input::Consumed;
   }
 
@@ -106,18 +108,19 @@ HomeTabBar::Input HomeTabBar::route(const MappedInputManager& input, const GfxRe
   // user already is rather than jumping to an end. Taken on the press: Left/Right are also
   // NavPrevious/NavNext, which the lists act on at the press, so a release here would come after
   // the list had already moved the cursor out of the band.
-  const int from = focus >= 0 ? focus : static_cast<int>(current);
+  const int n = count();
+  const int from = focus >= 0 ? focus : std::max(slotOf(current), 0);
   if (input.wasPressed(MappedInputManager::Button::Left)) {
-    focus = (from + COUNT - 1) % COUNT;
+    focus = (from + n - 1) % n;
     return Input::FocusMoved;
   }
   if (input.wasPressed(MappedInputManager::Button::Right)) {
-    focus = (from + 1) % COUNT;
+    focus = (from + 1) % n;
     return Input::FocusMoved;
   }
   if (focus >= 0 && input.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (focus == static_cast<int>(current)) return Input::Exited;
-    activate(static_cast<HomeTab>(focus), current);
+    if (focus == slotOf(current)) return Input::Exited;
+    activate(tabAt(focus), current);
     return Input::Consumed;
   }
   return Input::None;

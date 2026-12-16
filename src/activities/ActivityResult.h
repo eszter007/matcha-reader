@@ -24,6 +24,7 @@ struct MenuResult {
   int8_t verticalOverride = -1;
   int8_t furiganaOverride = -1;
   int8_t languageOverride = -1;  // cjk::LanguageChoice, -1 = untouched
+  int8_t recentPageIndex = -1;   // RECENT_PAGES: the row picked in its popup, 0 = newest
 };
 
 struct ChapterResult {
@@ -94,13 +95,16 @@ struct FootnoteResult {
   std::string href;
 };
 
+// A nested dictionary lookup was left with a long Back: every panel of the chain closes.
+struct LookupChainCloseResult {};
+
 struct FilePathResult {
   std::string path;
 };
 
 using ResultVariant = std::variant<std::monostate, WifiResult, KeyboardResult, MenuResult, ChapterResult, PercentResult,
                                    IntervalResult, PageResult, ClippingResult, ClipStartResult, ProgressChangeResult,
-                                   NetworkModeResult, FootnoteResult, FilePathResult>;
+                                   NetworkModeResult, FootnoteResult, FilePathResult, LookupChainCloseResult>;
 
 struct ActivityResult {
   bool isCancelled = false;

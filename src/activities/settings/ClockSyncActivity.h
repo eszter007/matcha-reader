@@ -31,6 +31,7 @@ class ClockSyncActivity final : public Activity {
   enum State { SYNCING, SUCCESS, NO_WIFI, FAILED };
   State state = SYNCING;
   char syncedTime[16] = {0};
+  unsigned long successAt = 0;  // millis() when SUCCESS was entered
   bool shouldTearDownWifiOnExit = false;
   const bool returnToReader;
   static inline bool running = false;

@@ -3,6 +3,9 @@
 #include <HalStorage.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#ifdef BOARD_HAS_PSRAM
+#include <HalMemory.h>
+#endif
 
 #include <atomic>
 #include <cstdint>
@@ -10,8 +13,11 @@
 #include <string>
 #include <vector>
 
+#include "ComplexShaper.h"
 #include "EpdFont.h"
 #include "EpdFontData.h"
+
+class HalFile;
 
 // On-disk binary format version for .cpfont files. Defined as a preprocessor
 // macro (rather than a constexpr) so it can be stringified into the SD-fonts
@@ -152,11 +158,15 @@ class SdCardFont {
   void resetStats();
   const Stats& getStats() const { return stats_; }
 
-  // Content hash of the file header + style TOC entries (computed during load).
+  // Content hash of the file header + style TOC entries + shaping blobs (computed during load).
   // Used to generate deterministic font IDs for section cache invalidation.
   uint32_t contentHash() const { return contentHash_; }
 
  private:
+#ifdef BOARD_HAS_PSRAM
+  static constexpr size_t BITMAP_READ_BYTES = 16 * 1024;
+  HalMemory::PsramBuffer bitmapReadBuffer_;
+#endif
   // Per-style metadata (parsed from file header/TOC)
   struct CpFontHeader {
     uint32_t intervalCount = 0;
@@ -306,6 +316,14 @@ class SdCardFont {
     // with no pairs). Subset hits skip the rebuild.
     bool miniKernBuilt = false;
 
+    // Optional shaping section (see docs/file-formats.md): the layout font
+    // the shaper shapes complex-script runs with. The shaper loads it on first
+    // use and drops it in releaseResidentCaches().
+    uint32_t shapingBlobOffset = 0;
+    uint32_t shapingBlobLength = 0;
+    uint32_t shapingBlobKey = 0;  // content hash from the section header
+    ComplexShaper* shaper = nullptr;
+
     // The EpdFont whose data pointer we manage
     EpdFont epdFont{&stubData};
   };
@@ -344,7 +362,7 @@ class SdCardFont {
   // resident bitmaps, which for a body-text size are tens to a few hundred bytes each.
   static constexpr uint32_t OVERFLOW_CAPACITY = 48;
   struct OverflowEntry {
-    EpdGlyph glyph;
+    EpdGlyph glyph{};
     uint8_t* bitmap = nullptr;
     uint32_t codepoint = 0;
     uint8_t styleIdx = 0;
@@ -488,6 +506,13 @@ class SdCardFont {
 
   // Static callback for EpdFontData::glyphMissHandler (per-style via OverflowContext)
   static const EpdGlyph* onGlyphMiss(void* ctx, uint32_t codepoint);
+
+  // Static callback for EpdFontData::shapeHandler (per-style via OverflowContext).
+  static bool onShape(void* ctx, const char* utf8, std::string* out);
+  // ComplexShaper::BlobLoader: maps or reads this style's layout font.
+  static bool loadShapingBlob(void* ctx, ComplexShaper::Blob* out);
+  // Reads and validates the shaping section header of style `styleIdx`.
+  bool loadShapingSection(HalFile& file, uint8_t styleIdx, uint32_t sectionOffset);
 
   // Static callback for EpdFontData::coverageHandler: answers hasCodepoint()
   // from the RAM-resident full interval table, without SD I/O.

@@ -1,8 +1,31 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #define REPLACEMENT_GLYPH 0xFFFD
+
+// Bytes in the UTF-8 sequence that starts with `lead`. A stray continuation byte or an invalid
+// lead byte counts as 1.
+inline size_t utf8CharLength(const unsigned char lead) {
+  return lead < 0xC0 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : lead < 0xF8 ? 4 : 1;
+}
+
+// Decodes the codepoint at byte `pos` of `s` and moves `pos` past it. A sequence cut off by the
+// end of `s` decodes to 0 and moves `pos` to the end. `pos` must be < s.size().
+inline uint32_t utf8DecodeAt(const std::string_view s, size_t& pos) {
+  const auto lead = static_cast<unsigned char>(s[pos]);
+  const size_t len = utf8CharLength(lead);
+  if (pos + len > s.size()) {
+    pos = s.size();
+    return 0;
+  }
+  uint32_t cp = len == 1 ? lead : lead & (0x7F >> len);
+  for (size_t i = 1; i < len; i++) cp = (cp << 6) | (static_cast<unsigned char>(s[pos + i]) & 0x3F);
+  pos += len;
+  return cp;
+}
 
 uint32_t utf8NextCodepoint(const unsigned char** string);
 // Encodes a Unicode codepoint into a caller-supplied buffer (>= 5 bytes) as UTF-8, NUL-terminated.
@@ -13,8 +36,6 @@ int utf8EncodeCodepoint(uint32_t cp, char out[5]);
 void utf8AppendCodepoint(uint32_t cp, std::string& out);
 // Remove the last UTF-8 codepoint from a std::string and return the new size.
 size_t utf8RemoveLastChar(std::string& str);
-// Truncate string by removing N UTF-8 codepoints from the end.
-void utf8TruncateChars(std::string& str, size_t numChars);
 
 // Canonical composition (NFC) for the Latin / Vietnamese range and Hangul:
 // precomposes a base letter followed by combining diacritical mark(s), and
@@ -100,6 +121,98 @@ inline bool utf8IsCjkCodepoint(const uint32_t cp) {
          || (cp >= 0x20000 && cp <= 0x2EBEF)   // CJK Extensions B-F
          || (cp >= 0x2F800 && cp <= 0x2FA1F)   // CJK Compatibility Ideographs Supplement
          || (cp >= 0x30000 && cp <= 0x323AF);  // CJK Extensions G-H
+}
+
+// CJK ideographs (kanji, hanzi): the unified blocks, their extensions in every plane, and the
+// compatibility ideographs.
+inline bool utf8IsKanji(const uint32_t cp) {
+  return (cp >= 0x3400 && cp <= 0x4DBF)        // CJK Extension A
+         || (cp >= 0x4E00 && cp <= 0x9FFF)     // CJK Unified Ideographs
+         || (cp >= 0xF900 && cp <= 0xFAFF)     // CJK Compatibility Ideographs
+         || (cp >= 0x20000 && cp <= 0x323AF);  // CJK Extensions B-H, Compatibility Supplement
+}
+
+// Uppercase partner of a lowercase Latin, Greek or Cyrillic letter; other codepoints are
+// returned unchanged. Used to synthesize small caps, so letters without a single-codepoint
+// uppercase form (e.g. U+00DF) stay as they are.
+inline uint32_t utf8SmallCapsUpper(const uint32_t cp) {
+  if (cp >= 'a' && cp <= 'z') return cp - 0x20;
+  if (cp < 0xE0) return cp;
+  if (cp <= 0xFE) return cp == 0xF7 ? cp : cp - 0x20;  // Latin-1 (skips the division sign)
+  if (cp == 0xFF) return 0x178;
+  if (cp <= 0x17F) {
+    // Latin Extended-A pairs: lowercase on odd codepoints, except the two odd-aligned runs.
+    const bool oddAligned = (cp >= 0x139 && cp <= 0x148) || (cp >= 0x179 && cp <= 0x17E);
+    if (cp == 0x131 || cp == 0x138 || cp == 0x149 || cp == 0x17F) return cp;
+    return (cp % 2 == (oddAligned ? 0u : 1u)) ? cp - 1 : cp;
+  }
+  if (cp == 0x3AC) return 0x386;  // Greek accented
+  if (cp >= 0x3AD && cp <= 0x3AF) return cp - 0x25;
+  if (cp >= 0x3B1 && cp <= 0x3C9) return cp == 0x3C2 ? 0x3A3 : cp - 0x20;  // Greek (final sigma -> Sigma)
+  if (cp >= 0x3CA && cp <= 0x3CB) return cp - 0x20;
+  if (cp == 0x3CC) return 0x38C;
+  if (cp >= 0x3CD && cp <= 0x3CE) return cp - 0x3F;
+  if (cp >= 0x430 && cp <= 0x44F) return cp - 0x20;  // Cyrillic
+  if (cp >= 0x450 && cp <= 0x45F) return cp - 0x50;
+  if (cp == 0x491) return 0x490;
+  return cp;
+}
+
+// The Hiragana block, including the voicing marks and iteration marks.
+inline bool utf8IsHiragana(const uint32_t cp) { return cp >= 0x3040 && cp <= 0x309F; }
+
+// The Katakana block, including ー and ・.
+inline bool utf8IsKatakana(const uint32_t cp) { return cp >= 0x30A0 && cp <= 0x30FF; }
+
+inline bool utf8IsKana(const uint32_t cp) { return utf8IsHiragana(cp) || utf8IsKatakana(cp); }
+
+// Lowercase partner of an uppercase Latin, Greek or Cyrillic letter; other codepoints are
+// returned unchanged.
+inline uint32_t utf8ToLower(const uint32_t cp) {
+  if (cp >= 'A' && cp <= 'Z') return cp + 0x20;
+  if (cp < 0xC0) return cp;
+  if (cp <= 0xDE) return cp == 0xD7 ? cp : cp + 0x20;  // Latin-1 (skips the multiplication sign)
+  if (cp >= 0x100 && cp <= 0x17F) {
+    // Latin Extended-A pairs: uppercase on even codepoints, except the two odd-aligned runs.
+    if (cp == 0x130 || cp == 0x131 || cp == 0x138 || cp == 0x149 || cp == 0x17F) return cp;
+    if (cp == 0x178) return 0xFF;
+    const bool oddAligned = (cp >= 0x139 && cp <= 0x148) || cp >= 0x179;
+    return (cp % 2 == (oddAligned ? 1u : 0u)) ? cp + 1 : cp;
+  }
+  if (cp == 0x1A0 || cp == 0x1AF) return cp + 1;  // Vietnamese horn letters
+  if (cp >= 0x1E00 && cp <= 0x1EFF) {
+    // Latin Extended Additional pairs (Vietnamese and others): uppercase on even codepoints.
+    if (cp == 0x1E9E) return 0xDF;
+    if (cp >= 0x1E96 && cp <= 0x1E9F) return cp;
+    return cp % 2 == 0 ? cp + 1 : cp;
+  }
+  if (cp == 0x386) return 0x3AC;  // Greek capitals with tonos
+  if (cp >= 0x388 && cp <= 0x38A) return cp + 0x25;
+  if (cp == 0x38C) return 0x3CC;
+  if (cp == 0x38E || cp == 0x38F) return cp + 0x3F;
+  if (cp >= 0x391 && cp <= 0x3AB) return cp == 0x3A2 ? cp : cp + 0x20;  // Greek
+  if (cp >= 0x400 && cp <= 0x40F) return cp + 0x50;                     // Cyrillic
+  if (cp >= 0x410 && cp <= 0x42F) return cp + 0x20;
+  if (cp == 0x490) return 0x491;  // Ukrainian Ghe
+  return cp;
+}
+
+// Hebrew combining marks (Unicode 18.0), including niqqud, cantillation and Judeo-Spanish varika.
+inline bool isHebrewMark(const uint32_t cp) {
+  return (cp >= 0x0591 && cp <= 0x05BD) || cp == 0x05BF || (cp >= 0x05C1 && cp <= 0x05C2) ||
+         (cp >= 0x05C4 && cp <= 0x05C5) || (cp >= 0x05C7 && cp <= 0x05C9) || cp == 0xFB1E;
+}
+
+// Basic harakat and superscript alef, excluding shaddah, hamza and maddah.
+inline bool isArabicVowelMark(const uint32_t cp) {
+  return (cp >= 0x064B && cp <= 0x0650) || cp == 0x0652 || cp == 0x0670;
+}
+
+// Format characters with no visible shape: joiners, variation selectors and the soft hyphen.
+// A font that lacks one draws nothing for it instead of the replacement glyph.
+inline bool utf8IsInvisibleFormat(const uint32_t cp) {
+  return cp == 0x00AD || cp == 0x200C || cp == 0x200D || (cp >= 0xFE00 && cp <= 0xFE0F) ||
+         (cp >= 0xE0100 && cp <= 0xE01EF);
 }
 
 // Returns true for Unicode combining diacritical marks that should not advance the cursor.

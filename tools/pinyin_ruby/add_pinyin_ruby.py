@@ -193,7 +193,7 @@ def ruby_for(chunk: str, syllables: list, zhuyin: bool) -> str:
             groups[-1][1] += "r"
             continue
         groups.append([ch, reading])
-    return "".join(f"<ruby>{html.escape(chars)}<rt>{html.escape(reading)}</rt></ruby>" for chars, reading in groups)
+    return "".join(f"{ruby_epub.RUBY_OPEN}{html.escape(chars)}<rt>{html.escape(reading)}</rt></ruby>" for chars, reading in groups)
 
 
 # Tags that stay inside a phrase: the tone of 不 in 不<em>是</em> depends on the next word all the same.

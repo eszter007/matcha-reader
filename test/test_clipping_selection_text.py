@@ -27,7 +27,7 @@ def method(name, next_name, text=source):
 extract_words = method("bool ClipSelectionActivity::extractWords", "void ClipSelectionActivity::prewarmVerticalPage")
 word_rect = method("Rect clippingWordRect", "int clampPercent", reader_source)
 saved_hit = method("int EpubReaderActivity::clippingAtPoint", "void EpubReaderActivity::recordTapLines", reader_source)
-saved_draw = method("void EpubReaderActivity::drawClippingHighlights", "\nnamespace {", reader_source)
+saved_draw = method("bool EpubReaderActivity::drawClippingHighlights", "\nnamespace {", reader_source)
 
 # Compile production extraction, export, and redraws with bounded UI/rendering stubs.
 harness = r"""
@@ -50,9 +50,11 @@ harness = r"""
 #include <Epub/ReaderRenderSpec.h>
 namespace BidiUtils { enum class BidiBaseDir : int8_t { AUTO = -1, LTR = 0, RTL = 1 }; }
 struct EpdFontFamily { enum Style { REGULAR, UNDERLINE = 4 }; };
+namespace ruby { template <class R> uint16_t horizontalScale(const R&, int) { return HALF; } }
 constexpr int TAG_PageLine = 1;
 struct Rect { int x = 0, y = 0, width = 0, height = 0; };
 enum class Color { LightGray };
+struct LaidOutText { const char* text; const char* display; };
 struct Block {
   struct Style { bool isRtl = false; int8_t characterSpacing = 0; } style;
   struct Range { uint32_t start = 0, end = 3; } range;
@@ -64,7 +66,7 @@ struct Block {
   bool prefixSpace = false;
   bool valid() const { return true; }
   const Style& getBlockStyle() const { return style; }
-  int getRubyShift(int) const { return 0; }
+  int getRubyShift(int, uint16_t) const { return 0; }
   uint16_t wordCount() const {
     return packedText.empty() ? (prefixSpace ? 2 : 1) : std::count(packedText.begin(), packedText.end(), '\0');
   }
@@ -75,6 +77,7 @@ struct Block {
     return word;
   }
   uint16_t wordTextLen(uint16_t i) const { return std::char_traits<char>::length(wordText(i)); }
+  LaidOutText laidOutWord(uint16_t i) const { return {wordText(i), nullptr}; }
   EpdFontFamily::Style wordStyle(uint16_t i) const { return styles.empty() ? EpdFontFamily::REGULAR : styles[i]; }
   int wordXpos(uint16_t) const { return 0; }
   Range wordSourceRange(uint16_t i) const {
@@ -91,7 +94,9 @@ struct PageLine {
 };
 struct Page { std::vector<std::unique_ptr<PageLine>> elements; };
 struct Renderer {
-  enum RenderMode { BW };
+  using LaidOutText = ::LaidOutText;
+  enum RenderMode { BW, GRAYSCALE_MSB };
+  enum class DitherMode { Replace, PreserveInk };
   struct Draw { int x, width, tracking; };
   mutable std::vector<Draw> draws;
   mutable std::vector<Draw> fills;
@@ -114,6 +119,9 @@ struct Renderer {
     }
     const int length = std::char_traits<char>::length(text);
     return length * 8 + (length - 1) * tracking;
+  }
+  int getTextAdvanceX(int font, const LaidOutText& text, EpdFontFamily::Style style, int8_t tracking = 0) const {
+    return getTextAdvanceX(font, text.display ? text.display : text.text, style, tracking);
   }
   void ensureSdCardFontReady(int, const char*, uint8_t) {}
   void ensureSdCardFontReady(int, const char* const* segments, const size_t* lengths, size_t count,
@@ -154,6 +162,10 @@ ClippingWordFont clippingWordFont(const Block& block, uint16_t, int fontId) {
 int clippingWordWidth(const Renderer& renderer, const ClippingWordFont& font, const char* text,
                       EpdFontFamily::Style style) {
   return renderer.getTextAdvanceX(font.fontId, text, style, font.letterSpacing);
+}
+int clippingWordWidth(const Renderer& renderer, const ClippingWordFont& font, const LaidOutText& text,
+                      const EpdFontFamily::Style style) {
+  return clippingWordWidth(renderer, font, text.text, style);
 }
 struct Theme {
   void drawSelectionHandle(const Renderer&, Rect, bool) const {}
@@ -226,7 +238,7 @@ struct EpubReaderActivity {
   int effectiveReaderFontId() const { return 0; }
   ReaderRenderSpec readerSpec(int width, int height) const { return SETTINGS.readerRenderSpec(width, height); }
   int clippingAtPoint(const Page&, int, int) const;
-  void drawClippingHighlights(const Page&, int, int, int) const;
+  bool drawClippingHighlights(const Page&, int, int, int) const;
 };
 """ + word_rect + saved_hit + saved_draw + r"""
 int loadLine(ClipSelectionActivity& activity, const std::vector<std::string>& logical,
@@ -354,12 +366,17 @@ int main() {
     savedClippings.clipping.startOffset = 0;
     savedClippings.clipping.endOffset = 3;
     activity.renderer.fills.clear();
-    reader.drawClippingHighlights(*activity.pages[0], 0, 0, 0);
+    assert(reader.drawClippingHighlights(*activity.pages[0], 0, 0, 0));
     assert(activity.renderer.fills.size() == 1);
     const int width = activity.words[0].width;
     assert(activity.renderer.fills[0].width == width);
     assert(reader.clippingAtPoint(*activity.pages[0], width - 1, 8) == 0);
     assert(reader.clippingAtPoint(*activity.pages[0], width, 8) == -1);
+    savedClippings.clipping.startOffset = 10;
+    savedClippings.clipping.endOffset = 13;
+    activity.renderer.fills.clear();
+    assert(!reader.drawClippingHighlights(*activity.pages[0], 0, 0, 0));
+    assert(activity.renderer.fills.empty());
   }
   for (const auto& logical : {std::vector<std::string>{"אחד", "alpha", "beta", "שני"},
                               std::vector<std::string>{"واحد", "alpha", "beta", "اثنان"}}) {

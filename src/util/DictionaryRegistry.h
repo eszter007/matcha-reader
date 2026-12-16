@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,11 @@ struct DictionaryEntry {
 
 namespace DictionaryRegistry {
 
+// Buffer size, in bytes with the terminator, for a dictionary folder name or
+// index stem read from the SD card. SETTINGS.dictionaryName is the same size,
+// so every folder the registry lists can be stored as the selected dictionary.
+inline constexpr size_t MAX_NAME_BYTES = 128;
+
 // Scan /dictionaries/*/ and /.dictionaries/*/ for dictionaries. Folders with
 // multiple index stems are ambiguous and skipped. Result is sorted
 // case-insensitively by name.
@@ -21,6 +27,10 @@ void discover(std::vector<DictionaryEntry>& out);
 // ("/dictionaries/<folder>/<stem>" or "/.dictionaries/<folder>/<stem>").
 // Returns false if the folder holds no usable dictionary in either root.
 bool resolveBasePath(const char* folderName, std::string& basePathOut);
+
+// The folder a language's dictionaries live in below the dictionary root: the two-letter code
+// ("en" for "en-GB" or "eng"), "jp" for Japanese, "yue" for Cantonese. Empty for no language.
+std::string languageFolder(const std::string& language);
 
 // Every dictionary for the book language, looked up together: `preferred` (the settings pick)
 // first when it is one of them, then the rest in name order, at most `max`. A language with none

@@ -1,7 +1,10 @@
 #include "TextSettingsActivity.h"
 
+#include <Epub/RubySize.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Memory.h>
+#include <VectorFontSupport.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -12,14 +15,17 @@
 
 #include "CrossPointSettings.h"
 #include "FontDownloadActivity.h"
+#include "HyphenationPackDownloadActivity.h"
 #include "MappedInputManager.h"
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
 #include "SdCardFontSystem.h"
 #include "TextSettingsPreview.h"
+#include "activities/ActivityManager.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "util/HyphenationPacks.h"
 #include "util/TextProfiles.h"
 
 namespace fui = freeink::ui;
@@ -27,12 +33,14 @@ namespace fui = freeink::ui;
 namespace {
 // Indexed by LayoutRow / StyleRow; rebuildRowItems() asserts the lengths match.
 constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
-    StrId::STR_LINE_SPACING,  StrId::STR_WORD_SPACING,          StrId::STR_CHARACTER_SPACING,
-    StrId::STR_EXTRA_SPACING, StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,
-    StrId::STR_SCREEN_MARGIN, StrId::STR_BOOK_CSS_MARGINS,      StrId::STR_TATEGAKI};
+    StrId::STR_LINE_SPACING,   StrId::STR_WORD_SPACING,          StrId::STR_CHARACTER_SPACING,
+    StrId::STR_EXTRA_SPACING,  StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,
+    StrId::STR_SCREEN_MARGIN,  StrId::STR_BOOK_CSS_MARGINS,      StrId::STR_TATEGAKI,
+    StrId::STR_FURIGANA_LABEL, StrId::STR_FURIGANA_SIZE,         StrId::STR_LOOKUP_WORD_MARKS};
 // Only Focus Reading shows in the preview; the other Style rows say so in their label.
 constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_HYPHENATION_NO_PREVIEW,
-                                        StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_TEXT_AA_NO_PREVIEW};
+                                        StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_PUBLISHER_FONTS_NO_PREVIEW,
+                                        StrId::STR_TEXT_AA_NO_PREVIEW};
 
 // Position of the active family within the DISPLAYED list. The list hides the JP
 // extension families, so a registry index is not a list index -- match by name.
@@ -61,9 +69,27 @@ constexpr StrId WORD_SPACING_IDS[] = {StrId::STR_SPACING_50_PERCENT,  StrId::STR
 constexpr StrId CHARACTER_SPACING_IDS[] = {StrId::STR_SPACING_MINUS_2, StrId::STR_SPACING_MINUS_1,
                                            StrId::STR_SPACING_ZERO, StrId::STR_SPACING_PLUS_1,
                                            StrId::STR_SPACING_PLUS_2};
+// Furigana picker rows, in display order, and the stored value each one sets.
+constexpr StrId FURIGANA_IDS[] = {StrId::STR_FURIGANA_ALL, StrId::STR_FURIGANA_BOOK, StrId::STR_STATE_OFF};
+constexpr uint8_t FURIGANA_VALUES[] = {CrossPointSettings::FURIGANA_ALL, CrossPointSettings::FURIGANA_BOOK,
+                                       CrossPointSettings::FURIGANA_OFF};
+static_assert(std::size(FURIGANA_IDS) == std::size(FURIGANA_VALUES));
+
+int furiganaRow(const uint8_t value) {
+  for (size_t i = 0; i < std::size(FURIGANA_VALUES); i++) {
+    if (FURIGANA_VALUES[i] == value) return static_cast<int>(i);
+  }
+  return 0;
+}
+
 constexpr StrId VERTICAL_TEXT_IDS[] = {StrId::STR_VERTICAL_AUTOMATIC, StrId::STR_STATE_ON, StrId::STR_STATE_OFF};
 constexpr StrId ALIGNMENT_IDS[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
                                    StrId::STR_BOOK_S_STYLE};
+// A Furigana Size index as the percentage it is labelled with.
+unsigned furiganaSizePercent(const int index) {
+  return (ruby::scaleForSize(static_cast<uint8_t>(index)) * 100 + 128) / 256;
+}
+
 constexpr int MARGIN_MIN = CrossPointSettings::SCREEN_MARGIN_MIN;
 constexpr int MARGIN_MAX = CrossPointSettings::SCREEN_MARGIN_MAX;
 constexpr int MARGIN_STEP = CrossPointSettings::SCREEN_MARGIN_STEP;
@@ -110,16 +136,23 @@ const char* previewSample(const CrossPointSettings::TextProfileId profile, const
 TextSettingsActivity::TextSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                            const SdCardFontRegistry* registry,
                                            const CrossPointSettings::TextProfileId profile, const CjkScript bookScript,
-                                           const bool verticalText, const bool editStoredProfile)
+                                           const bool verticalText, const bool editStoredProfile, const bool bookRtl)
     : UiListActivity("TextSettings", renderer, mappedInput),
       profile_(profile),
       bookScript_(bookScript),
       cjkBook_(bookScript != CjkScript::None),
       verticalText_(verticalText),
       editStoredProfile_(editStoredProfile),
+      bookRtl_(bookRtl),
       registry_(registry) {}
 
+void TextSettingsActivity::setHyphenationPack(const LanguageEntry* language, std::string bookPath) {
+  hyphenationPack_ = language;
+  bookPath_ = std::move(bookPath);
+}
+
 void TextSettingsActivity::onEnter() {
+  hyphenationPackMissing_ = hyphenationPack_ != nullptr && !hyphpacks::isInstalled(*hyphenationPack_);
   // From Settings, a profile other than Latin is edited in the live fields, as a book would read it.
   if (editStoredProfile_ && profile_ != CrossPointSettings::TextProfileId::Latin) {
     RenderLock lock;
@@ -128,6 +161,8 @@ void TextSettingsActivity::onEnter() {
     swappedIn_ = true;
     sdFontSystem.ensureLoaded(renderer);
   }
+  // Before UiListActivity::onEnter(), which can render: the row count reads it.
+  if (const uint8_t* setting = verticalTextSetting()) initialVerticalMode_ = *setting;
   UiListActivity::onEnter();
 
   metrics_ = UITheme::getInstance().getMetrics();
@@ -220,9 +255,12 @@ void TextSettingsActivity::rebuildRowItems() {
       // Visible position -> LayoutRow: not every row is shown for every book.
       const int layoutIndex = i - LAYOUT_FIRST_ROW;
       const LayoutRow row = layoutRowAt(layoutIndex);
-      item.label = row == LayoutRow::VerticalText && profile_ != CrossPointSettings::TextProfileId::Japanese
-                       ? tr(STR_ZHIPAI)
-                       : I18N.get(LAYOUT_ROW_NAME_IDS[static_cast<int>(row)]);
+      // Chinese profiles name the vertical and ruby rows for their own script.
+      const bool chinese = profile_ != CrossPointSettings::TextProfileId::Japanese;
+      item.label = row == LayoutRow::VerticalText && chinese   ? tr(STR_ZHIPAI)
+                   : row == LayoutRow::Furigana && chinese     ? tr(STR_PINYIN_LABEL)
+                   : row == LayoutRow::FuriganaSize && chinese ? tr(STR_PINYIN_SIZE)
+                                                               : I18N.get(LAYOUT_ROW_NAME_IDS[static_cast<int>(row)]);
       if (layoutIndex == 0) item.sectionHeading = layoutHeading_.c_str();
     } else {
       const int styleIndex = i - LAYOUT_FIRST_ROW - layoutCount;
@@ -282,7 +320,8 @@ void TextSettingsActivity::activateIndex(const int index) {
               rebuildSizeList();
               requestUpdate();
             });
-      } else if (idx != currentFamilyIndex_) {
+      } else if (idx != currentFamilyIndex_ || (fonts_[idx].isBuiltin && SETTINGS.sdFontFamilyName[0] != '\0')) {
+        // A builtin row can show while a saved SD family waits for a rescan: picking it clears that.
         applyFamily(idx);
       }
     });
@@ -331,7 +370,9 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
       rowItems_[i].toggle = layoutRowIsSwitch(layoutRow, checked);
       if (!rowItems_[i].toggle) rowValues_[i] = layoutValueText(layoutRow);
     } else {
-      rowItems_[i].toggle = styleRowIsSwitch(static_cast<int>(styleRowAt(i - LAYOUT_FIRST_ROW - layoutCount)), checked);
+      const StyleRow styleRow = styleRowAt(i - LAYOUT_FIRST_ROW - layoutCount);
+      rowItems_[i].toggle = styleRowIsSwitch(static_cast<int>(styleRow), checked);
+      if (styleRow == StyleRow::Hyphenation && hyphenationPackMissing_) rowValues_[i] = tr(STR_DOWNLOAD);
     }
     if (rowItems_[i].toggle) rowItems_[i].toggleChecked = checked;
     rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
@@ -363,9 +404,11 @@ const char* TextSettingsActivity::confirmLabelText() const {
   const int layoutCount = visibleLayoutRows(nullptr);
   if (index >= LAYOUT_FIRST_ROW + layoutCount) return tr(STR_TOGGLE);
   if (index >= LAYOUT_FIRST_ROW) {
-    // The two booleans toggle in place; every other row opens a picker.
+    // The switches toggle in place; every other row opens a picker.
     const LayoutRow row = layoutRowAt(index - LAYOUT_FIRST_ROW);
-    if (row == LayoutRow::ParaSpacing || row == LayoutRow::BookSideMargins) return tr(STR_TOGGLE);
+    if (row == LayoutRow::ParaSpacing || row == LayoutRow::BookSideMargins || row == LayoutRow::WordMarks) {
+      return tr(STR_TOGGLE);
+    }
   }
   return tr(STR_SELECT);
 }
@@ -420,14 +463,12 @@ void TextSettingsActivity::applyFamily(int listIndex) {
   if (font.isBuiltin) {
     SETTINGS.fontFamily = font.settingIndex;
     SETTINGS.sdFontFamilyName[0] = '\0';
-    sdFontSystem.ensureLoaded(renderer);  // unloads the previously resident SD font
+    sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);  // unloads the previously resident SD font
   } else if (registry_) {
-    const int sdIdx = font.settingIndex - CrossPointSettings::BUILTIN_FONT_COUNT;
-    const auto& families = registry_->getFamilies();
-    if (sdIdx < static_cast<int>(families.size())) {
-      strncpy(SETTINGS.sdFontFamilyName, families[sdIdx].name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
+    if (registry_->findFamily(font.name)) {
+      strncpy(SETTINGS.sdFontFamilyName, font.name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
       SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
-      sdFontSystem.ensureLoaded(renderer);
+      sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
     }
   }
   // A failed load clears the selection, so read back what is loaded rather than assume the pick.
@@ -450,7 +491,7 @@ void TextSettingsActivity::applySize(int listIndex) {
 
   currentSizeIndex_ = listIndex;
   SETTINGS.fontPointSize = sizes_[listIndex].pointSize;
-  sdFontSystem.ensureLoaded(renderer);
+  sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
 }
 
 void TextSettingsActivity::confirmLayoutRow(int row) {
@@ -463,13 +504,48 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       SETTINGS.bookCssMargins = !SETTINGS.bookCssMargins;
       requestUpdate();
       break;
+    case LayoutRow::Furigana: {
+      const bool chinese = profile_ != CrossPointSettings::TextProfileId::Japanese;
+      optionPopup_.show(chinese ? StrId::STR_PINYIN_LABEL : StrId::STR_FURIGANA_LABEL, FURIGANA_IDS,
+                        static_cast<int>(std::size(FURIGANA_IDS)), furiganaRow(SETTINGS.furigana), [this](int idx) {
+                          RenderLock lock;
+                          SETTINGS.furigana = FURIGANA_VALUES[idx];
+                          rebuildRowItems();  // Furigana Size shows only while furigana is on
+                        });
+      requestUpdate();
+      break;
+    }
+    case LayoutRow::FuriganaSize: {
+      char labels[ruby::SIZE_COUNT][8];
+      const char* options[ruby::SIZE_COUNT];
+      for (int i = 0; i < ruby::SIZE_COUNT; ++i) {
+        snprintf(labels[i], sizeof(labels[i]), tr(STR_PERCENT_VALUE_FORMAT), furiganaSizePercent(i));
+        options[i] = labels[i];
+      }
+      const bool chinese = profile_ != CrossPointSettings::TextProfileId::Japanese;
+      optionPopup_.showMessage(chinese ? tr(STR_PINYIN_SIZE) : tr(STR_FURIGANA_SIZE),
+                               chinese ? tr(STR_PINYIN_SIZE_HELP) : tr(STR_FURIGANA_SIZE_HELP), options,
+                               ruby::SIZE_COUNT, std::min<int>(SETTINGS.furiganaSize, ruby::SIZE_COUNT - 1),
+                               [](int idx) { SETTINGS.furiganaSize = static_cast<uint8_t>(idx); });
+      requestUpdate();
+      break;
+    }
+    case LayoutRow::WordMarks:
+      SETTINGS.lookupWordMarks = !SETTINGS.lookupWordMarks;
+      requestUpdate();
+      break;
     case LayoutRow::ParaIndentation: {
+      // Rows: Book, Off, then 1-5 spaces.
       std::vector<std::string> options;
-      options.reserve(6);
+      options.reserve(paragraph_indent::MAX_SPACES + 2);
+      options.push_back(tr(STR_INDENT_BOOK));
       options.push_back(tr(STR_STATE_OFF));
-      for (int spaces = 1; spaces <= 5; ++spaces) options.push_back(std::to_string(spaces));
-      optionPopup_.show(StrId::STR_PARAGRAPH_INDENTATION, options, SETTINGS.paragraphIndentSpaces, [](int idx) {
-        SETTINGS.paragraphIndentSpaces = static_cast<uint8_t>(idx);
+      for (int spaces = 1; spaces <= paragraph_indent::MAX_SPACES; ++spaces) options.push_back(std::to_string(spaces));
+      const uint8_t current = SETTINGS.paragraphIndentSpaces;
+      const int selected =
+          current == paragraph_indent::BOOK ? 0 : std::min<int>(current, paragraph_indent::MAX_SPACES) + 1;
+      optionPopup_.show(StrId::STR_PARAGRAPH_INDENTATION, options, selected, [](int idx) {
+        SETTINGS.paragraphIndentSpaces = idx == 0 ? paragraph_indent::BOOK : static_cast<uint8_t>(idx - 1);
         SETTINGS.saveToFile();
       });
       requestUpdate();
@@ -510,8 +586,13 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       if (!setting) break;
       const StrId title =
           profile_ == CrossPointSettings::TextProfileId::Japanese ? StrId::STR_TATEGAKI : StrId::STR_ZHIPAI;
+      // The Layout rows can change with the direction (verticalLayout()).
       optionPopup_.show(title, VERTICAL_TEXT_IDS, static_cast<int>(std::size(VERTICAL_TEXT_IDS)), *setting,
-                        [setting](int idx) { *setting = static_cast<uint8_t>(idx); });
+                        [this, setting](int idx) {
+                          RenderLock lock;
+                          *setting = static_cast<uint8_t>(idx);
+                          rebuildRowItems();
+                        });
       requestUpdate();
       break;
     }
@@ -539,6 +620,9 @@ bool TextSettingsActivity::layoutRowIsSwitch(const int row, bool& checked) const
     case LayoutRow::BookSideMargins:
       checked = SETTINGS.bookCssMargins != 0;
       return true;
+    case LayoutRow::WordMarks:
+      checked = SETTINGS.lookupWordMarks != 0;
+      return true;
     default:
       return false;
   }
@@ -550,10 +634,14 @@ bool TextSettingsActivity::styleRowIsSwitch(const int row, bool& checked) const 
       checked = SETTINGS.focusReadingEnabled != 0;
       return true;
     case StyleRow::Hyphenation:
+      if (hyphenationPackMissing_) return false;  // reads "Download" instead
       checked = SETTINGS.hyphenationEnabled != 0;
       return true;
     case StyleRow::EmbeddedStyle:
       checked = SETTINGS.embeddedStyle != 0;
+      return true;
+    case StyleRow::PublisherFonts:
+      checked = SETTINGS.publisherFonts != 0;
       return true;
     case StyleRow::AntiAliasing:
       checked = SETTINGS.textAntiAliasing != 0;
@@ -570,7 +658,8 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
       return I18N.get(LINE_SPACING_IDS[v < std::size(LINE_SPACING_IDS) ? v : CrossPointSettings::LINE_SPACING_120]);
     }
     case LayoutRow::ParaIndentation: {
-      const int spaces = std::clamp<int>(SETTINGS.paragraphIndentSpaces, 0, 5);
+      if (SETTINGS.paragraphIndentSpaces == paragraph_indent::BOOK) return tr(STR_INDENT_BOOK);
+      const int spaces = std::clamp<int>(SETTINGS.paragraphIndentSpaces, 0, paragraph_indent::MAX_SPACES);
       return spaces == 0 ? tr(STR_STATE_OFF) : std::to_string(spaces);
     }
     case LayoutRow::Alignment: {
@@ -591,8 +680,15 @@ std::string TextSettingsActivity::layoutValueText(int row) const {
       const uint8_t v = setting ? *setting : 0;
       return I18N.get(VERTICAL_TEXT_IDS[v < std::size(VERTICAL_TEXT_IDS) ? v : 0]);
     }
+    case LayoutRow::Furigana:
+      return I18N.get(FURIGANA_IDS[furiganaRow(SETTINGS.furigana)]);
+    case LayoutRow::FuriganaSize: {
+      char label[8];
+      snprintf(label, sizeof(label), tr(STR_PERCENT_VALUE_FORMAT), furiganaSizePercent(SETTINGS.furiganaSize));
+      return label;
+    }
 
-    // ParaSpacing and BookSideMargins draw switches -- see layoutRowIsSwitch().
+    // ParaSpacing, BookSideMargins and WordMarks draw switches -- see layoutRowIsSwitch().
     default:
       return "";
   }
@@ -604,10 +700,22 @@ void TextSettingsActivity::confirmStyleRow(int row) {
       SETTINGS.focusReadingEnabled = !SETTINGS.focusReadingEnabled;
       break;
     case StyleRow::Hyphenation:
+      if (hyphenationPackMissing_) {
+        // On, so the reader saves it to this book as it closes for the download.
+        SETTINGS.hyphenationEnabled = 1;
+        if (auto download = makeUniqueNoThrow<HyphenationPackDownloadActivity>(renderer, mappedInput, *hyphenationPack_,
+                                                                               bookPath_)) {
+          activityManager.replaceActivity(std::move(download));
+        }
+        return;
+      }
       SETTINGS.hyphenationEnabled = !SETTINGS.hyphenationEnabled;
       break;
     case StyleRow::EmbeddedStyle:
       SETTINGS.embeddedStyle = !SETTINGS.embeddedStyle;
+      break;
+    case StyleRow::PublisherFonts:
+      SETTINGS.publisherFonts = !SETTINGS.publisherFonts;
       break;
     case StyleRow::AntiAliasing:
       SETTINGS.textAntiAliasing = !SETTINGS.textAntiAliasing;
@@ -633,17 +741,36 @@ int TextSettingsActivity::visibleLayoutRows(LayoutRow* out) const {
     count++;
   };
   if (verticalTextSetting()) add(LayoutRow::VerticalText);
-  if (verticalText_) {
+  if (verticalLayout()) {
     for (const LayoutRow row : VERTICAL) add(row);
   } else {
     for (int i = 0; i < static_cast<int>(LayoutRow::VerticalText); i++) add(static_cast<LayoutRow>(i));
   }
+  if (cjkProfile()) {
+    add(LayoutRow::Furigana);
+    if (SETTINGS.furigana) add(LayoutRow::FuriganaSize);
+    add(LayoutRow::WordMarks);
+  }
   return count;
 }
 
-// Only from Settings: in a book, a change of direction would need the open chapter laid out again.
+bool TextSettingsActivity::cjkProfile() const {
+  return profile_ == CrossPointSettings::TextProfileId::Japanese ||
+         profile_ == CrossPointSettings::TextProfileId::TraditionalChinese ||
+         profile_ == CrossPointSettings::TextProfileId::SimplifiedChinese;
+}
+
+bool TextSettingsActivity::verticalLayout() const {
+  if (editStoredProfile_) return false;
+  const uint8_t* setting = verticalTextSetting();
+  if (!setting || *setting == initialVerticalMode_) return verticalText_;
+  return CrossPointSettings::verticalFor(*setting, bookRtl_);
+}
+
 uint8_t* TextSettingsActivity::verticalTextSetting() const {
-  if (!editStoredProfile_) return nullptr;
+  // In a book, only while the profile is the book's own: after a Book Language change it is the
+  // old one until the book reopens, and the book follows its new script's setting.
+  if (!editStoredProfile_ && textprofile::script(profile_) != bookScript_) return nullptr;
   if (profile_ == CrossPointSettings::TextProfileId::Japanese) return &SETTINGS.tategaki;
   if (profile_ == CrossPointSettings::TextProfileId::TraditionalChinese) return &SETTINGS.zhipai;
   if (profile_ == CrossPointSettings::TextProfileId::SimplifiedChinese) return &SETTINGS.zhipaiSimplified;
@@ -656,7 +783,26 @@ TextSettingsActivity::LayoutRow TextSettingsActivity::layoutRowAt(const int visi
   return visibleIndex >= 0 && visibleIndex < count ? rows[visibleIndex] : LayoutRow::Count;
 }
 
+int TextSettingsActivity::visibleStyleRows(StyleRow* out) const {
+  int count = 0;
+  const auto add = [&](const StyleRow row) {
+    if (out) out[count] = row;
+    count++;
+  };
+  if (!cjkBook_) {
+    add(StyleRow::FocusReading);
+    add(StyleRow::Hyphenation);
+  }
+  add(StyleRow::EmbeddedStyle);
+#if CROSSPOINT_VECTOR_FONTS
+  add(StyleRow::PublisherFonts);
+#endif
+  add(StyleRow::AntiAliasing);
+  return count;
+}
+
 TextSettingsActivity::StyleRow TextSettingsActivity::styleRowAt(const int visibleIndex) const {
-  if (!cjkBook_) return static_cast<StyleRow>(visibleIndex);
-  return visibleIndex == 0 ? StyleRow::EmbeddedStyle : StyleRow::AntiAliasing;
+  StyleRow rows[static_cast<int>(StyleRow::Count)];
+  const int count = visibleStyleRows(rows);
+  return visibleIndex >= 0 && visibleIndex < count ? rows[visibleIndex] : StyleRow::Count;
 }

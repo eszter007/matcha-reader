@@ -1,20 +1,22 @@
 #include "CoverLibraryActivity.h"
 
-#include <Bitmap.h>
 #include <Epub.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <HiddenItems.h>
 #include <I18n.h>
 #include <JpegToBmpConverter.h>
+#include <LibraryBuilder.h>
 #include <MangaPanel.h>
 #include <Memory.h>
 #include <PngToBmpConverter.h>
 #include <Xtc.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <iterator>
 #include <memory>
@@ -23,9 +25,8 @@
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
-#include "activities/home/EpubProgressUtil.h"
-#include "activities/home/XtcProgressUtil.h"
 #include "components/BookActionsMenu.h"
+#include "components/CoverCache.h"
 #include "components/HomeTabBar.h"
 #include "components/LibraryTabs.h"
 #include "components/UIScale.h"
@@ -33,6 +34,7 @@
 #include "components/icons/cover.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+#include "util/StringUtils.h"
 
 namespace {
 bool recentFileExists(const std::string& path) { return Storage.exists(path.c_str()); }
@@ -40,7 +42,6 @@ bool recentFileExists(const std::string& path) { return Storage.exists(path.c_st
 constexpr unsigned long LONG_PRESS_MS = 1000;
 constexpr int COVER_ASPECT_NUM = 2;
 constexpr int COVER_ASPECT_DEN = 3;
-constexpr int SHELF_THUMB_WIDTH = 36;
 constexpr int SHELF_THUMB_HEIGHT = 54;
 constexpr uint32_t THUMB_IDLE_MS = 2000;
 constexpr size_t INDEX_IO_CHUNK_SIZE = 4096;
@@ -66,10 +67,6 @@ bool writeExactChunked(HalFile& file, const void* input, const size_t length) {
   }
   return true;
 }
-
-// Diagnostic artifact written by HalSystem::checkPanic() to the SD root -- a .txt file the
-// library walk would otherwise list as a book.
-bool isCrashReportFile(const char* name) { return strcmp(name, "crash_report.txt") == 0; }
 
 }  // namespace
 
@@ -106,9 +103,12 @@ int CoverLibraryActivity::getVisibleRows(int cellHeight, int contentHeight) cons
   return std::max(1, (contentHeight + GRID_ROW_GAP) / (cellHeight + GRID_ROW_GAP));
 }
 
+// Where content starts under the header.
+static int contentTopFor(const ThemeMetrics& m) { return m.topPadding + m.headerHeight + UITheme::gapBelowHeader(); }
+
 int CoverLibraryActivity::gridContentHeight() const {
   const auto& m = UITheme::getInstance().getMetrics();
-  const int gridTop = m.topPadding + m.headerHeight + m.tabBarHeight + m.verticalSpacing;
+  const int gridTop = contentTopFor(m);
   return renderer.getScreenHeight() - gridTop - m.buttonHintsHeight - m.verticalSpacing;
 }
 
@@ -120,35 +120,6 @@ int CoverLibraryActivity::maxScrollRow(const int contentHeight, const int itemCo
   const int count = itemCount >= 0 ? itemCount : getContentItemCount();
   const int totalRows = (count + GRID_COLS - 1) / GRID_COLS;
   return std::max(0, totalRows - visibleRows);
-}
-
-int CoverLibraryActivity::shelvesVisibleItems(const int contentHeight) const {
-  const int rowHeight = UITheme::getInstance().getMetrics().listWithSubtitleRowHeight;
-  if (rowHeight <= 0) return 1;
-  return std::max(1, contentHeight / rowHeight);
-}
-
-int CoverLibraryActivity::shelvesScrollOffset(const int visibleItems) const {
-  const int maxOffset = std::max(0, static_cast<int>(shelves.size()) - visibleItems);
-  return std::clamp(shelvesScroll, 0, maxOffset);
-}
-
-// The Shelves tab is a list of full-width rows, NOT the cover grid: hit-testing it with
-// gridIndexAtPoint's three columns and tall cells mapped a tap to whichever cover cell it
-// happened to fall in, so it opened the wrong shelf or none at all.
-int CoverLibraryActivity::shelfRowAtPoint(const int x, const int y, const int contentTop,
-                                          const int contentHeight) const {
-  const int rowHeight = UITheme::getInstance().getMetrics().listWithSubtitleRowHeight;
-  const int shelfCount = static_cast<int>(shelves.size());
-  if (rowHeight <= 0 || shelfCount <= 0) return -1;
-  if (x < 0 || x >= renderer.getScreenWidth()) return -1;
-  const int localY = y - contentTop;
-  if (localY < 0) return -1;
-  const int visibleItems = shelvesVisibleItems(contentHeight);
-  const int row = localY / rowHeight;
-  if (row >= visibleItems) return -1;
-  const int index = shelvesScrollOffset(visibleItems) + row;
-  return index < shelfCount ? index : -1;
 }
 
 int CoverLibraryActivity::gridIndexAtPoint(const int x, const int y, const int contentTop, const int contentHeight,
@@ -177,9 +148,49 @@ int CoverLibraryActivity::gridIndexAtPoint(const int x, const int y, const int c
   return index < itemCount ? index : -1;
 }
 
-int CoverLibraryActivity::getContentItemCount() const {
-  if (selectedTab == 0) return static_cast<int>(recentBooks.size());
-  return static_cast<int>(shelves.size());
+int CoverLibraryActivity::getContentItemCount() const { return static_cast<int>(gridItems.size()); }
+
+void CoverLibraryActivity::buildGridItems() {
+  gridItems.clear();
+  gridItems.reserve(recentBooks.size());
+  for (int i = 0; i < static_cast<int>(recentBooks.size()); i++) {
+    const RecentBook& book = recentBooks[i];
+    if (!book.series.empty()) {
+      const auto stack = std::find_if(gridItems.begin(), gridItems.end(), [this, &book](const GridItem& item) {
+        return recentBooks[item.bookIdx].series == book.series;
+      });
+      if (stack != gridItems.end()) {
+        stack->seriesCount++;
+        // The stack shows its first volume; a book without a number never replaces one with it.
+        const float shown = recentBooks[stack->bookIdx].seriesIndex;
+        if (book.seriesIndex >= 0 && (shown < 0 || book.seriesIndex < shown)) stack->bookIdx = i;
+        continue;
+      }
+    }
+    gridItems.push_back(GridItem{i, 1});
+  }
+
+  // Each stack's next two volumes by series number, after the front one.
+  for (auto& item : gridItems) {
+    if (!item.isStack()) continue;
+    const RecentBook& front = recentBooks[item.bookIdx];
+    for (int i = 0; i < static_cast<int>(recentBooks.size()); i++) {
+      const RecentBook& book = recentBooks[i];
+      if (i == item.bookIdx || book.series != front.series) continue;
+      const auto before = [this](const int a, const int b) {
+        const float x = recentBooks[a].seriesIndex;
+        const float y = recentBooks[b].seriesIndex;
+        if ((x >= 0) != (y >= 0)) return x >= 0;
+        return x < y;
+      };
+      if (item.behindIdx[0] < 0 || before(i, item.behindIdx[0])) {
+        item.behindIdx[1] = item.behindIdx[0];
+        item.behindIdx[0] = i;
+      } else if (item.behindIdx[1] < 0 || before(i, item.behindIdx[1])) {
+        item.behindIdx[1] = i;
+      }
+    }
+  }
 }
 
 namespace {
@@ -198,6 +209,7 @@ void CoverLibraryActivity::loadRecentBooks() {
   } else {
     recentBooks = RECENT_BOOKS.getBooks();
   }
+  buildGridItems();
 }
 
 namespace {
@@ -207,7 +219,7 @@ namespace {
 // rebuilt from scratch on every switch between the two library screens.
 constexpr char LIBRARY_INDEX_PATH[] = "/.crosspoint/covers.idx";
 constexpr uint32_t LIBRARY_INDEX_MAGIC = 0x4C494258;  // "LIBX"
-constexpr uint8_t LIBRARY_INDEX_VERSION = 3;
+constexpr uint8_t LIBRARY_INDEX_VERSION = 4;
 constexpr size_t LIBRARY_INDEX_MAX_ENTRIES = 2048;  // guards a corrupt count against the heap
 }  // namespace
 
@@ -446,22 +458,26 @@ bool CoverLibraryActivity::stepLibraryScan() {
       scan_.thumbIndex++;
       return false;
     }
-    std::string cachePath = std::string("/.crosspoint/") + (isEpub ? "epub_" : "xtc_") +
-                            std::to_string(std::hash<std::string>{}(book.path));
-    std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbH) + ".bmp";
 
     // Index shortcut: a record whose size, modification stamp and cover height all still match
     // was verified by an earlier scan, so skip the file open entirely. Only books the index
     // does not vouch for pay for thumbHeightValid() -- that per-book open on every Library
     // visit is what made this pass expensive on a full card.
     uint32_t bookSize = 0, bookStamp = 0;
+    uint64_t keySize = 0;
+    uint32_t keyTime = 0;
     {
       HalFile bf;
       if (Storage.openFileForRead("LIB", book.path, bf)) {
         bookSize = static_cast<uint32_t>(bf.size());
         bookStamp = bf.modifiedStamp();
+        keySize = bf.fileSize64();
+        keyTime = bf.modificationTime();
       }
     }
+    // The book is already open for the index check, so the cache key reuses its size and date.
+    const std::string cachePath = keySize != 0 ? bookCachePath(book.path, keySize, keyTime) : bookCachePath(book.path);
+    std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbH) + ".bmp";
     const uint32_t bookHash = static_cast<uint32_t>(std::hash<std::string>{}(book.path));
     const LibraryIndexEntry* indexed = findIndexEntry(bookHash);
     // The index knows a thumb WAS produced; it cannot know the file is still there. Trusting the
@@ -550,8 +566,78 @@ bool CoverLibraryActivity::stepLibraryScan() {
     return false;
   }
 
+  // The series pass reads an OPF per book; let the last cover decode finish first so the two
+  // never compete for heap, and save the cover results before the long pass starts.
+  if (coverWorker_.busy()) return false;
+  if (!scan_.coverPassSaved) {
+    finishLibraryScan();
+    scan_.coverPassSaved = true;
+  }
+  if (!stepSeriesScan()) return false;
   scan_.active = false;
   return true;
+}
+
+bool CoverLibraryActivity::stepSeriesScan() {
+  std::string path;
+  {
+    RenderLock lock{RenderLock::Try{}};
+    if (!lock.held()) return false;
+    while (scan_.seriesIndex < recentBooks.size() && recentBooks[scan_.seriesIndex].seriesChecked) {
+      scan_.seriesIndex++;
+    }
+    if (scan_.seriesIndex >= recentBooks.size()) return true;
+    path = recentBooks[scan_.seriesIndex].path;
+  }
+
+  // Only EPUBs and manga folders name a series; every other book is settled without a read.
+  bool read = true;
+  std::string series;
+  float seriesIndex = -1.0f;
+  if (FsHelpers::hasEpubExtension(path)) {
+    Epub epub(path, "/.crosspoint");
+    Epub::SyncMetadata meta;
+    read = epub.loadSyncMetadata(meta);
+    series = std::move(meta.series);
+    if (meta.seriesIndex) seriesIndex = *meta.seriesIndex;
+  } else if (manga::MangaBook::isMangaFolder(path)) {
+    manga::MangaBook manga(path);
+    read = manga.loadMeta();
+    series = manga.getSeries();
+    if (const auto index = manga.getSeriesIndex()) seriesIndex = *index;
+  }
+  scan_.seriesIndex++;
+  // Not marked as checked: the read is tried again on the next Library visit.
+  if (!read) return false;
+  if (seriesIndex < 0) seriesIndex = -1.0f;
+
+  RenderLock lock{RenderLock::Try{}};
+  if (!lock.held()) {
+    scan_.seriesIndex--;
+    return false;
+  }
+  const auto live = std::find_if(recentBooks.begin(), recentBooks.end(),
+                                 [&path](const RecentBook& item) { return item.path == path; });
+  if (live == recentBooks.end()) return false;
+  live->seriesChecked = true;
+  scan_.seriesUnsaved++;
+  if (series.empty()) return false;
+  live->series = std::move(series);
+  live->seriesIndex = seriesIndex;
+  buildGridItems();
+  // Stacks just formed can shorten the grid under the cursor.
+  contentIndex = std::min(contentIndex, static_cast<int>(gridItems.size()));
+  lastRendered.valid = false;
+  lock.unlock();
+  requestUpdate();
+  return false;
+}
+
+bool CoverLibraryActivity::listedInActiveDir(const std::string& path) const {
+  // Clamped: deleting a book during the scan can shrink results below the folder's start.
+  const size_t start = std::min(scan_.dirResultsStart, scan_.results.size());
+  return std::any_of(scan_.results.begin() + static_cast<std::ptrdiff_t>(start), scan_.results.end(),
+                     [&path](const RecentBook& book) { return book.path == path; });
 }
 
 void CoverLibraryActivity::scanDirectoryEntry() {
@@ -565,6 +651,7 @@ void CoverLibraryActivity::scanDirectoryEntry() {
       return;
     }
     scan_.activeDir.rewindDirectory();
+    scan_.dirResultsStart = scan_.results.size();
   }
 
   auto file = scan_.activeDir.openNextFile();
@@ -576,9 +663,8 @@ void CoverLibraryActivity::scanDirectoryEntry() {
 
   file.getName(scan_.nameBuf.data(), scan_.nameBuf.size());
   const char* name = scan_.nameBuf.data();
-  if (name[0] == '.' || strcmp(name, "dict") == 0 ||
-      std::any_of(std::begin(FsHelpers::HIDDEN_ITEMS), std::end(FsHelpers::HIDDEN_ITEMS),
-                  [name](const char* item) { return strcmp(name, item) == 0; })) {
+  if (name[0] == '.' || std::any_of(std::begin(FsHelpers::HIDDEN_ITEMS), std::end(FsHelpers::HIDDEN_ITEMS),
+                                    [name](const char* item) { return strcmp(name, item) == 0; })) {
     return;
   }
 
@@ -587,10 +673,15 @@ void CoverLibraryActivity::scanDirectoryEntry() {
   fullPath += name;
 
   if (file.isDirectory()) {
+    // The same folders the list Library leaves out: fonts, dictionaries, plugins, sleep images.
+    if (library::isLibrarySkippedFolder(fullPath)) return;
     if (!Storage.exists((fullPath + "/panels.idx").c_str())) {
-      scan_.dirStack.push_back(std::move(fullPath));
+      // The list Library's depth cap: a damaged card can hold a folder that contains itself.
+      if (library::libraryFolderDepth(fullPath) <= library::LIBRARY_MAX_DEPTH)
+        scan_.dirStack.push_back(std::move(fullPath));
       return;
     }
+    if (listedInActiveDir(fullPath) || !library::fitsLibraryIndex(scan_.activeDirPath, name)) return;
     RecentBook book{fullPath, name, "", ""};
     const auto cached = std::find_if(recentBooks.begin(), recentBooks.end(),
                                      [&fullPath](const RecentBook& item) { return item.path == fullPath; });
@@ -599,14 +690,12 @@ void CoverLibraryActivity::scanDirectoryEntry() {
     return;
   }
 
+  // The list Library's rule for which files are books. A zero-length file is a dangling directory
+  // entry that cannot open, so it is left out as the list Library leaves it out.
   const std::string_view filename{name};
-  if ((!FsHelpers::hasEpubExtension(filename) && !FsHelpers::hasXtcExtension(filename) &&
-       !FsHelpers::hasTxtExtension(filename) && !FsHelpers::hasMarkdownExtension(filename) &&
-       !FsHelpers::hasMatchaExtension(filename)) ||
-      isCrashReportFile(name)) {
-    return;
-  }
+  if (!library::isLibraryBookFile(fullPath) || file.fileSize() == 0 || listedInActiveDir(fullPath)) return;
 
+  if (!library::fitsLibraryIndex(scan_.activeDirPath, name)) return;
   const auto dot = filename.find_last_of('.');
   RecentBook book{fullPath, std::string(dot == std::string_view::npos ? filename : filename.substr(0, dot)), "", ""};
   const auto cached = std::find_if(recentBooks.begin(), recentBooks.end(),
@@ -637,6 +726,7 @@ bool CoverLibraryActivity::applyLibraryScan() {
   }
 
   recentBooks = std::move(scan_.results);
+  buildGridItems();
   if (changed) {
     markAllProgressPending();
     if (shelvesLoaded) loadShelves();
@@ -644,7 +734,11 @@ bool CoverLibraryActivity::applyLibraryScan() {
     LOG_DBG("RBA", "Library scan applied: %u books", static_cast<unsigned>(recentBooks.size()));
   }
   lock.unlock();
-  if (changed) requestUpdate();
+  if (changed) {
+    // Saved at once, so leaving before the cover pass ends cannot reload the old folder list.
+    RecentBooksStore::saveBooksToPath(recentBooks, LIBRARY_CACHE_JSON);
+    requestUpdate();
+  }
   return true;
 }
 
@@ -691,13 +785,6 @@ void CoverLibraryActivity::warmOnePendingProgress() {
   // No requestUpdate: visible entries are still filled synchronously during their render.
 }
 
-Rect CoverLibraryActivity::tabBarRect() const {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  return Rect{0, static_cast<int16_t>(metrics.topPadding + metrics.headerHeight),
-              static_cast<int16_t>(renderer.getScreenWidth()),
-              static_cast<int16_t>(tabBandHeight(metrics, mappedInput.hasTouch()))};
-}
-
 void CoverLibraryActivity::loadShelves() {
   shelvesLoaded = true;
   shelves.clear();
@@ -726,8 +813,14 @@ void CoverLibraryActivity::loadShelves() {
     }
   }
 
-  std::sort(shelves.begin(), shelves.end(),
-            [](const ShelfInfo& a, const ShelfInfo& b) { return a.folderName < b.folderName; });
+  // Alphabetical regardless of case: plain byte order put every capitalised name first.
+  std::sort(shelves.begin(), shelves.end(), [](const ShelfInfo& a, const ShelfInfo& b) {
+    return std::lexicographical_compare(a.folderName.begin(), a.folderName.end(), b.folderName.begin(),
+                                        b.folderName.end(), [](const char x, const char y) {
+                                          return std::tolower(static_cast<unsigned char>(x)) <
+                                                 std::tolower(static_cast<unsigned char>(y));
+                                        });
+  });
 
   // The idle thumbnail pass creates this size. Merely resolving the path keeps shelf loading
   // free of SD reads and image decoding.
@@ -748,39 +841,81 @@ void CoverLibraryActivity::loadShelfBooks(const std::string& folderPath) {
     shelfBooks.push_back(ShelfBook{book.path, book.title, book.coverBmpPath});
   }
 
-  std::sort(shelfBooks.begin(), shelfBooks.end(),
-            [](const ShelfBook& a, const ShelfBook& b) { return a.title < b.title; });
+  std::sort(shelfBooks.begin(), shelfBooks.end(), [](const ShelfBook& a, const ShelfBook& b) {
+    return StringUtils::asciiCaseCmp(a.title.c_str(), b.title.c_str()) < 0;
+  });
 
   shelfBookProgress.resize(shelfBooks.size(), BookProgress{PROGRESS_PENDING});
 }
 
-int CoverLibraryActivity::readProgressPercent(const std::string& bookPath) const {
-  const int percent = readLocalProgressPercent(bookPath);
-  return std::max(percent, remoteBooks.percent(bookPath));
+void CoverLibraryActivity::loadSeriesBooks(const std::string& seriesName) {
+  lastRendered.valid = false;
+  shelfBooks.clear();
+  shelfBookProgress.clear();
+
+  std::vector<float> numbers;
+  for (const auto& book : recentBooks) {
+    if (book.series != seriesName) continue;
+    std::string label = book.title;
+    if (book.seriesIndex >= 0) {
+      char prefix[16];
+      const int whole = static_cast<int>(book.seriesIndex);
+      if (static_cast<float>(whole) == book.seriesIndex) {
+        snprintf(prefix, sizeof(prefix), "#%d ", whole);
+      } else {
+        snprintf(prefix, sizeof(prefix), "#%.1f ", static_cast<double>(book.seriesIndex));
+      }
+      label.insert(0, prefix);
+    }
+    shelfBooks.push_back(ShelfBook{book.path, std::move(label), book.coverBmpPath});
+    numbers.push_back(book.seriesIndex);
+  }
+
+  // Series order; books without a number go last, by title.
+  std::vector<size_t> order(shelfBooks.size());
+  for (size_t i = 0; i < order.size(); i++) order[i] = i;
+  std::stable_sort(order.begin(), order.end(), [&](const size_t a, const size_t b) {
+    const bool aNumbered = numbers[a] >= 0;
+    const bool bNumbered = numbers[b] >= 0;
+    if (aNumbered != bNumbered) return aNumbered;
+    if (aNumbered && numbers[a] != numbers[b]) return numbers[a] < numbers[b];
+    return shelfBooks[a].title < shelfBooks[b].title;
+  });
+  std::vector<ShelfBook> sorted;
+  sorted.reserve(shelfBooks.size());
+  std::transform(order.begin(), order.end(), std::back_inserter(sorted),
+                 [this](const size_t i) { return std::move(shelfBooks[i]); });
+  shelfBooks = std::move(sorted);
+
+  shelfBookProgress.resize(shelfBooks.size(), BookProgress{PROGRESS_PENDING});
 }
 
-int CoverLibraryActivity::readLocalProgressPercent(const std::string& bookPath) const {
-  std::string cachePath;
-  if (FsHelpers::hasReflowableBookExtension(bookPath)) {
-    cachePath = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(bookPath));
-  } else if (FsHelpers::hasXtcExtension(bookPath)) {
-    return XtcProgress::percentForBook(bookPath);
-  } else if (manga::MangaBook::isMangaFolder(bookPath)) {
-    return mangaProgressPercent(bookPath);
-  } else {
-    return -1;
-  }
+void CoverLibraryActivity::openSeries(const std::string& seriesName) {
+  LOG_DBG("RBA", "Opening series: %s", seriesName.c_str());
+  openShelfIndex = -1;
+  openSeriesName = seriesName;
+  shelfConfirmPressSeen = false;
+  shelfContentIndex = 0;
+  shelfScrollRow = 0;
+  loadSeriesBooks(seriesName);
+  requestUpdate();
+}
 
-  if (FsHelpers::hasReflowableBookExtension(bookPath)) {
-    const int pct = EpubProgress::percentFromCache(cachePath, "LIB");
-    return pct < 0 ? 0 : pct;
-  }
-  return -1;
+void CoverLibraryActivity::closeDetail() {
+  shelfHeaderFocus = false;
+  openShelfIndex = -1;
+  openSeriesName.clear();
+  tabFocus = -1;
+  shelfBooks.clear();
+  shelfBookProgress.clear();
+}
+
+int CoverLibraryActivity::readProgressPercent(const std::string& bookPath) const {
+  return badgePercent(bookPath, std::max(loadOwnBookProgress(bookPath), remoteBooks.percent(bookPath)));
 }
 
 void CoverLibraryActivity::onEnter() {
   Activity::onEnter();
-  tabBand_.begin();
   lastInputMs = millis();
 
   if (RECENT_BOOKS.pruneMissing()) {
@@ -789,8 +924,7 @@ void CoverLibraryActivity::onEnter() {
 
   loadRecentBooks();
   // A title or author beyond the built-in CJK subset (Chinese, a rare kanji) needs the SD companion
-  // for the grid and shelf labels. This list is the whole last card scan, so one pass covers both
-  // tabs.
+  // for the grid and shelf labels. This list is the whole last card scan, so one pass covers it.
   sdFontSystem.setUiCjkNeededForBooks(
       renderer, recentBooks, [](const auto& book) { return book.title.c_str(); },
       [](const auto& book) { return book.author.c_str(); });
@@ -800,13 +934,11 @@ void CoverLibraryActivity::onEnter() {
   prewarmBookText();
   startLibraryScan();
 
-  selectedTab = requestedTab == LibraryTabs::Shelves ? 1 : 0;
-  if (selectedTab == 1) loadShelves();
   contentIndex = 0;
   scrollRow = 0;
-  shelvesScroll = 0;
   openShelfIndex = -1;
-  // Button boards open on the Books/Shelves tab, drawn focused, so Down lands on the first book.
+  openSeriesName.clear();
+  // Button boards open on the header, drawn focused, so Down lands on the first book.
   // Starting hidden left index 0 invisible and the first Up wrapped to the last cover.
   selectorVisible = !mappedInput.hasTouch();
   requestUpdate();
@@ -817,6 +949,8 @@ void CoverLibraryActivity::onExit() {
   // sees the held lock, drops any partial thumbnail and exits before activity state is cleared.
   coverWorker_.stop();
   Activity::onExit();
+  // A series pass cut short keeps what it read, so the next visit does not read it again.
+  if (scan_.seriesUnsaved > 0) RecentBooksStore::saveBooksToPath(recentBooks, LIBRARY_CACHE_JSON);
   scan_ = LibraryScanState{};
   libraryIndex_.clear();
   recentBooks.clear();
@@ -824,58 +958,136 @@ void CoverLibraryActivity::onExit() {
   shelves.clear();
   shelfBooks.clear();
   shelfBookProgress.clear();
+  gridItems.clear();
+  openSeriesName.clear();
 }
 
-int CoverLibraryActivity::ringTopTabCount() const { return openShelfIndex >= 0 ? 0 : LibraryTabs::count(); }
+int CoverLibraryActivity::ringTopTabCount() const { return openSeriesName.empty() ? 1 : 0; }
 
 bool CoverLibraryActivity::ringHasContent() const {
-  return openShelfIndex >= 0 ? !shelfBooks.empty() : getContentItemCount() > 0;
+  return detailOpen() ? !shelfBooks.empty() : getContentItemCount() > 0;
+}
+
+void CoverLibraryActivity::openShelf(const int index) {
+  LOG_DBG("RBA", "Opening shelf: %s", shelves[index].folderPath.c_str());
+  openSeriesName.clear();
+  openShelfIndex = index;
+  shelfHeaderFocus = false;
+  shelfConfirmPressSeen = false;
+  shelfContentIndex = 0;
+  shelfScrollRow = 0;
+  loadShelfBooks(shelves[index].folderPath);
+  requestUpdate();
+}
+
+void CoverLibraryActivity::openShelfMenu() {
+  if (!shelvesLoaded) loadShelves();
+  std::vector<std::string> options;
+  options.reserve(shelves.size() + 1);
+  options.emplace_back(tr(STR_LIBRARY_ALL_BOOKS));
+  std::transform(shelves.begin(), shelves.end(), std::back_inserter(options),
+                 [](const auto& shelf) { return shelf.folderName; });
+  const int current = openShelfIndex >= 0 ? openShelfIndex + 1 : 0;
+  optionPopup.show(StrId::STR_TAB_SHELVES, std::move(options), current, [this](const int choice) {
+    if (choice == 0) {
+      if (detailOpen()) closeDetail();
+    } else if (choice - 1 != openShelfIndex) {
+      openShelf(choice - 1);
+    }
+    requestUpdate();
+  });
+  requestUpdate();
+}
+
+bool CoverLibraryActivity::handleHeaderTap() {
+  int x = 0;
+  int y = 0;
+  if (!mappedInput.wasScreenTapped(x, y)) return false;
+  const auto inside = [x, y](const Rect& r) {
+    return r.width > 0 && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+  };
+  if (inside(headerHits.title)) {
+    hideSelector();
+    openShelfMenu();
+    return true;
+  }
+  if (inside(headerHits.files)) {
+    LibraryTabs::activate(LibraryTabs::Files);
+    return true;
+  }
+  return false;
 }
 
 void CoverLibraryActivity::ringSelectTopTab(const int index) {
   // TabRing took this key before loop() could snapshot the press: a hold that follows must not
   // restore the snapshot of some earlier press.
   holdStartContentIndex_ = -1;
-  // OPDS and Files are the Library's other screens.
-  if (index >= TAB_COUNT) {
-    LibraryTabs::activate(index);
-    return;
-  }
-  selectedTab = index;
   contentIndex = 0;
   scrollRow = 0;
-  shelvesScroll = 0;
   selectorVisible = true;
-  if (selectedTab == 1 && !shelvesLoaded) loadShelves();
 }
 
 TabRing::Focus CoverLibraryActivity::ringFocus() const {
   if (tabFocus >= 0) return TabRing::Focus::BottomBar;
-  if (openShelfIndex >= 0) return TabRing::Focus::Content;
+  if (detailOpen())
+    return shelfHeaderFocus && openSeriesName.empty() ? TabRing::Focus::TopTabs : TabRing::Focus::Content;
   return contentIndex == 0 ? TabRing::Focus::TopTabs : TabRing::Focus::Content;
 }
 
 void CoverLibraryActivity::ringSetFocus(const TabRing::Focus focus, const bool atEnd) {
-  tabFocus = focus == TabRing::Focus::BottomBar ? static_cast<int>(HomeTab::Library) : -1;
+  tabFocus = focus == TabRing::Focus::BottomBar ? HomeTabBar::slotOf(HomeTab::Library) : -1;
   selectorVisible = true;
   if (focus == TabRing::Focus::BottomBar) return;
-  if (openShelfIndex >= 0) {
-    shelfContentIndex = atEnd && !shelfBooks.empty() ? static_cast<int>(shelfBooks.size()) - 1 : 0;
+  if (detailOpen()) {
+    shelfHeaderFocus = focus == TabRing::Focus::TopTabs && openSeriesName.empty();
+    if (!shelfHeaderFocus)
+      shelfContentIndex = atEnd && !shelfBooks.empty() ? static_cast<int>(shelfBooks.size()) - 1 : 0;
     return;
   }
   if (focus == TabRing::Focus::TopTabs) {
     contentIndex = 0;
     scrollRow = 0;
-    shelvesScroll = 0;
     return;
   }
   contentIndex = atEnd ? getContentItemCount() : 1;
+}
+
+void CoverLibraryActivity::prefetchCovers() {
+  // One cover per loop pass, once input has settled, so the next pages come from PSRAM when they
+  // are turned to. warm() is a no-op on boards without PSRAM.
+  constexpr uint32_t PREFETCH_IDLE_MS = 400;
+  constexpr int PREFETCH_AHEAD = 60;
+  if (!HalMemory::hasPsram() || millis() - lastInputMs < PREFETCH_IDLE_MS || RenderLock::peek()) return;
+  const int thumbH = gridCoverHeight_.load(std::memory_order_acquire);
+  if (thumbH <= 0) return;
+  if (prefetchRow_ != scrollRow) {
+    prefetchRow_ = scrollRow;
+    prefetchIndex_ = scrollRow * GRID_COLS;
+  }
+  const int end = std::min(static_cast<int>(gridItems.size()), scrollRow * GRID_COLS + PREFETCH_AHEAD);
+  if (prefetchIndex_ < 0 || prefetchIndex_ >= end) return;
+  const GridItem& item = gridItems[prefetchIndex_++];
+  if (item.bookIdx < 0 || item.bookIdx >= static_cast<int>(recentBooks.size())) return;
+  const std::string& cover = recentBooks[item.bookIdx].coverBmpPath;
+  // Generated thumbnails only: a raw manga page image is not drawn from the cache.
+  if (cover.find("[HEIGHT]") == std::string::npos && !UITheme::isGeneratedThumbPath(cover)) return;
+  CoverCache::warm(UITheme::getCoverThumbPath(cover, thumbH));
 }
 
 void CoverLibraryActivity::loop() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
   if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) confirmPressSeen_ = true;
   if (!confirmPressSeen_ && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return;
+  // Confirm on the title opens its menu, on the release: the menu would otherwise take the
+  // release as its own Confirm and close at once. The Files button is TabRing's.
+  if (tabFocus < 0 && ringFocus() == TabRing::Focus::TopTabs && ringHeaderButton() < 0) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) return;
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      openShelfMenu();
+      return;
+    }
+  }
+  if (handleHeaderTap()) return;
   if (TabRing::handleInput(*this, mappedInput, renderer) != TabRing::Result::None) {
     // TabRing took this key before the hold snapshot below was refreshed: a hold that follows
     // must not restore the snapshot of some earlier press.
@@ -888,20 +1100,18 @@ void CoverLibraryActivity::loop() {
     lastInputMs = millis();
     coverWorker_.requestCancel();
   }
+  prefetchCovers();
 
   const int pageItems =
       UITheme::getInstance().getNumberOfItemsPerPage(renderer, true, false, true, true, HomeTabBar::extraPageReserve());
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  const int contentTop = contentTopFor(metrics);
   const int contentHeight =
       renderer.getScreenHeight() - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing;
 
-  if (openShelfIndex >= 0) {
+  if (detailOpen()) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-      openShelfIndex = -1;
-      tabFocus = -1;
-      shelfBooks.clear();
-      shelfBookProgress.clear();
+      closeDetail();
       requestUpdate();
       return;
     }
@@ -915,8 +1125,7 @@ void CoverLibraryActivity::loop() {
       return;
     }
 
-    // Touch: same three gestures as the grid below. contentTop here is the loop-local one --
-    // the shelf detail view draws no tab bar, so its content starts higher than the tabbed views.
+    // Touch: same three gestures as the grid below, at the detail view's own contentTop.
     const int shelfCount = static_cast<int>(shelfBooks.size());
     int shelfTouchX = 0;
     int shelfTouchY = 0;
@@ -926,6 +1135,7 @@ void CoverLibraryActivity::loop() {
       if (hit >= 0) {
         haptic_feedback::touchAction(/*longPress=*/true);
         shelfContentIndex = hit;
+        shelfHeaderFocus = false;
         showBookActions(shelfBooks[hit].path, shelfBooks[hit].title,
                         hit < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[hit].percent : -1);
       }
@@ -936,6 +1146,7 @@ void CoverLibraryActivity::loop() {
       hideSelector();
       if (hit >= 0 && hit != shelfContentIndex) {
         shelfContentIndex = hit;
+        shelfHeaderFocus = false;
         requestUpdate();
       }
       return;
@@ -946,6 +1157,7 @@ void CoverLibraryActivity::loop() {
       if (hit >= 0) {
         haptic_feedback::touchAction();
         shelfContentIndex = hit;
+        shelfHeaderFocus = false;
         LOG_DBG("RBA", "Tapped shelf book: %s", shelfBooks[hit].path.c_str());
         onSelectBook(shelfBooks[hit].path);
       }
@@ -972,7 +1184,8 @@ void CoverLibraryActivity::loop() {
     // its release opens the focused book the instant the shelf appears (see shelfConfirmPressSeen).
     if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) shelfConfirmPressSeen = true;
 
-    if (tabFocus < 0 && shelfConfirmPressSeen && shelfContentIndex < static_cast<int>(shelfBooks.size())) {
+    if (tabFocus < 0 && !shelfHeaderFocus && shelfConfirmPressSeen &&
+        shelfContentIndex < static_cast<int>(shelfBooks.size())) {
       // Shelves are where manga folders are browsed; without this they had no route to stats.
       // Same menu and same release handling as the Books grid below.
       if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
@@ -1007,23 +1220,13 @@ void CoverLibraryActivity::loop() {
     return;
   }
 
-  bool hasChangedTab = false;
-
-  // Confirm on the tab band and on the bottom bar is TabRing's (above). A shelf opens on the press.
-  if (tabFocus < 0 && selectedTab == 1 && contentIndex > 0 &&
-      mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
-    const int itemIdx = contentIndex - 1;
-    if (itemIdx < static_cast<int>(shelves.size())) {
-      LOG_DBG("RBA", "Opening shelf: %s", shelves[itemIdx].folderPath.c_str());
-      openShelfIndex = itemIdx;
-      shelfConfirmPressSeen = false;
-      shelfContentIndex = 0;
-      shelfScrollRow = 0;
-      selectorVisible = true;  // opened with a key, so the shelf opens with its cursor shown
-      loadShelfBooks(shelves[itemIdx].folderPath);
-      requestUpdate();
-      return;
-    }
+  // Confirm on the header and on the bottom bar is TabRing's (above). A series stack opens on the
+  // press, into the same view as a shelf.
+  if (tabFocus < 0 && contentIndex > 0 && contentIndex <= static_cast<int>(gridItems.size()) &&
+      gridItems[contentIndex - 1].isStack() && mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+    selectorVisible = true;
+    openSeries(recentBooks[gridItems[contentIndex - 1].bookIdx].series);
+    return;
   }
 
   if (longPressFired) {
@@ -1033,8 +1236,9 @@ void CoverLibraryActivity::loop() {
     return;
   }
 
-  if (tabFocus < 0 && selectedTab == 0 && contentIndex > 0) {
-    const int itemIdx = contentIndex - 1;
+  if (tabFocus < 0 && contentIndex > 0 && contentIndex <= static_cast<int>(gridItems.size()) &&
+      !gridItems[contentIndex - 1].isStack()) {
+    const int itemIdx = gridItems[contentIndex - 1].bookIdx;
     if (itemIdx < static_cast<int>(recentBooks.size())) {
       // Fires while still held, so the gesture completes without waiting for release.
       // wasLongPressed(), not isPressed() + getHeldTime(): it also arms suppression of the release
@@ -1058,95 +1262,54 @@ void CoverLibraryActivity::loop() {
   }
 
   // Upstream's flat recents list (selectorIndex + handleListTouch) doesn't exist here: this
-  // screen is a tabbed cover GRID addressed by contentIndex/scrollRow. Back stays with the
-  // tab/shelf-aware handler below rather than always going home.
+  // screen is a cover GRID addressed by contentIndex/scrollRow. Back stays with the
+  // shelf-aware handler below rather than always going home.
   //
   // A swipe scrolls the viewport and leaves the selection alone, the way a phone does.
   // Moving the selector by GRID_COLS instead, as this used to, skipped two of every three
   // books: the covers between the old and new row could not be reached by swiping at all.
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
-    hideSelector();  // a swipe is a touch on either tab
-    // Each tab scrolls its own viewport: the cover grid by rows of GRID_COLS, the Shelves list by
-    // single rows. Neither moves the selection -- that is what the gesture means here.
+    hideSelector();
+    // Scrolls the grid by one row of GRID_COLS without moving the selection.
     const int step = swipe == MappedInputManager::SwipeDir::Up ? 1 : -1;
-    if (selectedTab == 0) {
-      const int maxRow = maxScrollRow(gridContentHeight());
-      const int moved = std::clamp(scrollRow + step, 0, maxRow);
-      if (moved != scrollRow) {
-        scrollRow = moved;
-        requestUpdate();
-      }
-    } else {
-      const int visibleItems = shelvesVisibleItems(gridContentHeight());
-      const int maxOffset = std::max(0, static_cast<int>(shelves.size()) - visibleItems);
-      const int moved = std::clamp(shelvesScroll + step, 0, maxOffset);
-      if (moved != shelvesScroll) {
-        shelvesScroll = moved;
-        requestUpdate();
-      }
+    const int maxRow = maxScrollRow(gridContentHeight());
+    const int moved = std::clamp(scrollRow + step, 0, maxRow);
+    if (moved != scrollRow) {
+      scrollRow = moved;
+      requestUpdate();
     }
     // Consumed either way: a swipe must not fall through and read as a tap on whatever it ended on.
     return;
   }
 
-  // --- Touch, main (tabbed) view ------------------------------------------------------------
-  // Without this the Library is button-only: covers, tabs and shelves have no tap target, which
-  // on a board with no front buttons leaves selecting a book to next/prev plus a remapped power
-  // click, and reaching the Shelves tab to holding next (#129).
+  // --- Touch, main view ------------------------------------------------------------
+  // Without this the Library is button-only: covers have no tap target, which on a board with no
+  // front buttons leaves selecting a book to next/prev plus a remapped power click (#129).
   {
     const auto& m = UITheme::getInstance().getMetrics();
-    const int tabBarY = m.topPadding + m.headerHeight;
-    // The tabbed views start BELOW the tab bar, unlike the loop-local contentTop above.
-    const int gridTop = tabBarY + m.tabBarHeight + m.verticalSpacing;
+    const int gridTop = contentTopFor(m);
     const int gridHeight = gridContentHeight();
     const int itemCount = getContentItemCount();
-
-    // Tab band: its tabs are FreeInkUI touch targets, so they are exactly where it drew them.
-    const int tab = tabBand_.tappedTab(mappedInput);
-    if (tab >= 0) {
-      hideSelector();
-      if (tab >= TAB_COUNT) {
-        // OPDS and Files are their own screens; the band they draw carries on from here.
-        LibraryTabs::activate(tab);
-        return;
-      }
-      if (tab != selectedTab) {
-        ringSelectTopTab(tab);
-        selectorVisible = false;  // a touch, so no key cursor
-        requestUpdate();
-      }
-      return;
-    }
-    // The band swallows the contact either way: a tap that lands in the gap between labels must
-    // not fall through to the grid below.
-    const Rect barRect = tabBarRect();
-    int tabX = 0;
-    int tabY = 0;
-    if (mappedInput.wasScreenTapped(tabX, tabY) && tabY >= barRect.y && tabY < barRect.y + barRect.height) {
-      hideSelector();
-      return;
-    }
 
     int gx = 0;
     int gy = 0;
     // Long press first: wasScreenLongPress suppresses the rest of the contact, so the lift
     // cannot also tap the screen this opens.
-    // Books is a cover grid, Shelves a row list -- each answers to its own geometry.
     const auto hitAtPoint = [&](const int px, const int py) {
-      return selectedTab == 0 ? gridIndexAtPoint(px, py, gridTop, gridHeight, scrollRow, itemCount)
-                              : shelfRowAtPoint(px, py, gridTop, gridHeight);
+      return gridIndexAtPoint(px, py, gridTop, gridHeight, scrollRow, itemCount);
     };
 
     if (mappedInput.wasScreenLongPress(gx, gy)) {
       const int hit = hitAtPoint(gx, gy);
       hideSelector();
-      // Stats are for books; a shelf has none.
-      if (hit >= 0 && selectedTab == 0 && hit < static_cast<int>(recentBooks.size())) {
+      // Stats are for books; a series stack has none.
+      if (hit >= 0 && hit < static_cast<int>(gridItems.size()) && !gridItems[hit].isStack()) {
         haptic_feedback::touchAction(/*longPress=*/true);
         contentIndex = hit + 1;
-        showBookActions(recentBooks[hit].path, recentBooks[hit].title,
-                        hit < static_cast<int>(bookProgress.size()) ? bookProgress[hit].percent : -1);
+        const int bookIdx = gridItems[hit].bookIdx;
+        showBookActions(recentBooks[bookIdx].path, recentBooks[bookIdx].title,
+                        bookIdx < static_cast<int>(bookProgress.size()) ? bookProgress[bookIdx].percent : -1);
       }
       return;
     }
@@ -1154,7 +1317,7 @@ void CoverLibraryActivity::loop() {
       const int hit = hitAtPoint(gx, gy);
       hideSelector();
       if (hit >= 0 && contentIndex != hit + 1) {
-        contentIndex = hit + 1;  // index 0 is the tab bar
+        contentIndex = hit + 1;  // index 0 is the header
         requestUpdate();
       }
       return;
@@ -1168,7 +1331,6 @@ void CoverLibraryActivity::loop() {
         tabFocus = -1;
         contentIndex = 0;
         scrollRow = 0;
-        shelvesScroll = 0;
         selectorVisible = true;
         requestUpdate();
       } else {
@@ -1183,28 +1345,23 @@ void CoverLibraryActivity::loop() {
       if (hit >= 0) {
         haptic_feedback::touchAction();
         contentIndex = hit + 1;
-        if (selectedTab == 0) {
-          if (hit < static_cast<int>(recentBooks.size())) {
-            LOG_DBG("RBA", "Tapped recent book: %s", recentBooks[hit].path.c_str());
-            onSelectBook(recentBooks[hit].path);
+        if (hit < static_cast<int>(gridItems.size())) {
+          const RecentBook& book = recentBooks[gridItems[hit].bookIdx];
+          if (gridItems[hit].isStack()) {
+            openSeries(book.series);
+          } else {
+            LOG_DBG("RBA", "Tapped recent book: %s", book.path.c_str());
+            onSelectBook(book.path);
           }
-        } else if (hit < static_cast<int>(shelves.size())) {
-          LOG_DBG("RBA", "Tapped shelf: %s", shelves[hit].folderPath.c_str());
-          openShelfIndex = hit;
-          shelfConfirmPressSeen = false;
-          shelfContentIndex = 0;
-          shelfScrollRow = 0;
-          loadShelfBooks(shelves[hit].folderPath);
-          requestUpdate();
         }
       }
       return;
     }
   }
 
-  // A press moves at once; a hold steps the Books/Shelves tab instead. The press has already
+  // A press moves at once; a hold steps the header instead. The press has already
   // moved one step when the hold is recognised, so the first repeat puts the cursor back where
-  // the press found it -- otherwise a hold begun on the tab row would leave it.
+  // the press found it -- otherwise a hold begun on the header would leave it.
   if (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
       mappedInput.wasPressed(MappedInputManager::Button::NavPrevious)) {
     holdStartContentIndex_ = contentIndex;
@@ -1236,34 +1393,16 @@ void CoverLibraryActivity::loop() {
     requestUpdate();
   });
 
-  // A hold steps between the two tabs this screen owns. OPDS and Files are deliberately not in
-  // it: reaching them means leaving for another screen, which is not something a key repeat
-  // should do by scrolling past. Confirm or Left/Right on the tab band is the way there.
-  buttonNavigator.onNextContinuous([this, &hasChangedTab, &restoreHoldStart] {
+  // A hold steps nothing here: it only undoes the press that started it.
+  buttonNavigator.onNextContinuous([this, &restoreHoldStart] {
     restoreHoldStart();
     if (tabFocus >= 0) return;  // a hold in the bottom bar steps nothing
-    hasChangedTab = true;
-    selectedTab = ButtonNavigator::nextIndex(selectedTab, TAB_COUNT);
-    requestUpdate();
   });
 
-  buttonNavigator.onPreviousContinuous([this, &hasChangedTab, &restoreHoldStart] {
+  buttonNavigator.onPreviousContinuous([this, &restoreHoldStart] {
     restoreHoldStart();
     if (tabFocus >= 0) return;  // a hold in the bottom bar steps nothing
-    hasChangedTab = true;
-    selectedTab = ButtonNavigator::previousIndex(selectedTab, TAB_COUNT);
-    requestUpdate();
   });
-
-  if (hasChangedTab) {
-    contentIndex = (contentIndex == 0) ? 0 : 1;
-    scrollRow = 0;
-    shelvesScroll = 0;
-    // Only the keys reach here -- a tab tap is handled in the touch block and returns -- so the
-    // cursor comes back on, wherever a touch left it.
-    selectorVisible = true;
-    if (selectedTab == 1 && !shelvesLoaded) loadShelves();
-  }
 
   // Background work, one slice per tick: re-scan the card (stale-while-revalidate), post one
   // cover job at a time, and fill pending progress percentages. The worker cancels as soon as
@@ -1277,7 +1416,11 @@ void CoverLibraryActivity::loop() {
     const uint32_t idleBeforeWorkMs = scan_.walkDone ? THUMB_IDLE_MS : 700;
     if (millis() - lastInputMs > idleBeforeWorkMs && !RenderLock::peek()) {
       const bool done = stepLibraryScan();
-      if (done) finishLibraryScan();
+      // The cover results were saved before the series pass; only new series data is left.
+      if (done && scan_.seriesUnsaved > 0) {
+        finishLibraryScan();
+        scan_.seriesUnsaved = 0;
+      }
     }
   } else if (millis() - lastInputMs > 700 && !mappedInput.anyButtonDownRaw()) {
     warmOnePendingProgress();
@@ -1293,18 +1436,19 @@ void CoverLibraryActivity::showBookActions(const std::string& path, const std::s
   const std::string openShelfFolder = openShelfIndex >= 0 && openShelfIndex < static_cast<int>(shelves.size())
                                           ? shelves[openShelfIndex].folderPath
                                           : std::string();
+  const std::string seriesName = openSeriesName;
   BookActionsMenu::show(optionPopup, *this, renderer, mappedInput, path, title, percent,
-                        [this, openShelfFolder, path](const bool deleted) {
+                        [this, openShelfFolder, seriesName, path](const bool deleted) {
                           // Either way the frame underneath is stale; a delete also drops a book
                           // out of the lists the grid is drawn from.
                           lastRendered.valid = false;
                           if (deleted) {
-                            loadRecentBooks();
                             // The scan cache still lists the book, and a running scan may already
                             // have collected it; drop it from both so it does not come back.
                             const auto samePath = [&path](const RecentBook& book) { return book.path == path; };
                             std::erase_if(recentBooks, samePath);
                             std::erase_if(scan_.results, samePath);
+                            buildGridItems();
                             RecentBooksStore::saveBooksToPath(recentBooks, LIBRARY_CACHE_JSON);
                             shelvesLoaded = false;
                             contentIndex = 0;
@@ -1315,14 +1459,39 @@ void CoverLibraryActivity::showBookActions(const std::string& path, const std::s
                           // An open shelf draws from its own list, filtered out of recentBooks, so
                           // it is rebuilt too -- otherwise a deleted book stayed on the shelf
                           // pointing at a file that no longer exists.
-                          if (!openShelfFolder.empty()) {
-                            loadShelfBooks(openShelfFolder);
+                          if (!openShelfFolder.empty() || !seriesName.empty()) {
+                            if (seriesName.empty()) {
+                              loadShelfBooks(openShelfFolder);
+                            } else {
+                              loadSeriesBooks(seriesName);
+                            }
                             const int count = static_cast<int>(shelfBooks.size());
                             if (shelfContentIndex >= count) shelfContentIndex = count > 0 ? count - 1 : 0;
                           }
                           requestUpdate();
                         });
   requestUpdate();
+}
+
+void CoverLibraryActivity::drawStackEdges(const int coverX, const int coverY, const int coverWidth,
+                                          const int coverHeight, const GridItem& item) {
+  // The next two volumes, each STACK_STEP further right and proportionally higher, drawn back to
+  // front with their own covers. The front cover is drawn last, in the bottom-left corner.
+  const int w = coverWidth - STACK_INSET;
+  const int h = stackCoverHeight(coverWidth, coverHeight);
+  const int rise = (coverHeight - h) / 2;
+  for (int step = 2; step >= 1; step--) {
+    const int x = coverX + step * STACK_STEP;
+    const int y = coverY + (coverHeight - h) - step * rise;
+    const int bookIdx = item.behindIdx[step - 1];
+    renderer.fillRect(x - STACK_GAP, y - STACK_GAP, w + 2 * STACK_GAP, h + 2 * STACK_GAP, false);
+    if (bookIdx >= 0 && !recentBooks[bookIdx].coverBmpPath.empty()) {
+      UITheme::drawCoverThumbFilled(renderer,
+                                    UITheme::getCoverThumbPath(recentBooks[bookIdx].coverBmpPath, coverHeight), x, y, w,
+                                    h, /*allowRawDecode=*/false);
+    }
+    renderer.drawRect(x, y, w, h, true);
+  }
 }
 
 void CoverLibraryActivity::drawGridSelectionBorder(const int cellX, const int cellY, const int cellWidth,
@@ -1339,13 +1508,12 @@ void CoverLibraryActivity::drawGridSelectionBorder(const int cellX, const int ce
                          Rect{coverX - COVER_PADDING, coverY - COVER_PADDING, coverWidth + 2 * COVER_PADDING,
                               coverHeight + 2 * COVER_PADDING},
                          on);
-  // The drop shadow lives in that same padding, so erasing the ring erases it too.
-  if (!on) UITheme::drawCoverShadow(renderer, coverX, coverY, coverWidth, coverHeight);
 }
 
 void CoverLibraryActivity::drawGridCell(const int cellX, const int cellY, const int cellWidth, const int cellHeight,
                                         const std::string& coverBmpPath, const std::string& title,
-                                        const int progressPercent, const bool selected, const bool drawTitle) {
+                                        const int progressPercent, const bool selected, const bool drawTitle,
+                                        const GridItem* stack) {
   const int coverWidth = cellWidth - 2 * COVER_PADDING;
   const int coverHeight = coverWidth * COVER_ASPECT_DEN / COVER_ASPECT_NUM;
   // Request the thumb at the size it is drawn at: a theme-sized thumb (300px, 400px in
@@ -1358,12 +1526,25 @@ void CoverLibraryActivity::drawGridCell(const int cellX, const int cellY, const 
   if (selected) {
     drawGridSelectionBorder(cellX, cellY, cellWidth, cellHeight, true);
   }
+  const int stackCount = stack ? stack->seriesCount : 0;
+  if (stack) drawStackEdges(coverX, coverY, coverWidth, coverHeight, *stack);
 
   const std::string coverPath =
       coverBmpPath.empty() ? std::string() : UITheme::getCoverThumbPath(coverBmpPath, thumbHeight);
-  // Cover art, fallback, shadow and badge all come from the shared painter, so a book looks the
-  // same here and on the Home cover grid.
-  UITheme::drawBookCover(renderer, Rect{coverX, coverY, coverWidth, coverHeight}, coverPath, title, progressPercent);
+  // Cover art, fallback and badge all come from the shared painter, so a book looks the
+  // same here and on the Home cover grid. A stack's badge is its book count.
+  char countBuf[8];
+  if (stackCount > 0) snprintf(countBuf, sizeof(countBuf), "%d", stackCount);
+  // A stack's front cover keeps the cover aspect, so the thumbnail fills it without a blank strip.
+  const int frontWidth = stackCount > 0 ? coverWidth - STACK_INSET : coverWidth;
+  const int frontHeight = stackCount > 0 ? stackCoverHeight(coverWidth, coverHeight) : coverHeight;
+  // Cover drawing leaves white pixels untouched, so clear the box over the volumes behind it.
+  // The gap reaches up and right only: left and below are the cell's own padding.
+  const int frontY = coverY + coverHeight - frontHeight;
+  if (stack) renderer.fillRect(coverX, frontY - STACK_GAP, frontWidth + STACK_GAP, frontHeight + STACK_GAP, false);
+  UITheme::drawBookCover(renderer, Rect{coverX, coverY + coverHeight - frontHeight, frontWidth, frontHeight}, coverPath,
+                         title, progressPercent, stackCount > 0 ? countBuf : nullptr,
+                         /*stackIcon=*/stackCount > 0);
 
   // Title below the cover, single line, ellipsis-truncated. The peek row skips this: its
   // title band lies under the button hints, so measuring/truncating it would be wasted work.
@@ -1403,7 +1584,7 @@ void CoverLibraryActivity::renderBooksTab(int contentTop, int contentHeight) {
   const int cellHeight = getCellHeight(cellWidth);
   const int rowStride = cellHeight + GRID_ROW_GAP;
   const int visibleRows = getVisibleRows(cellHeight, contentHeight);
-  const int bookCount = static_cast<int>(recentBooks.size());
+  const int bookCount = static_cast<int>(gridItems.size());
   const int totalRows = (bookCount + GRID_COLS - 1) / GRID_COLS;
   const int selectedItem = contentIndex - 1;
 
@@ -1428,14 +1609,24 @@ void CoverLibraryActivity::renderBooksTab(int contentTop, int contentHeight) {
   // Fill the visible window's progress badges synchronously (max 9 books, ~2 small reads each)
   // so the first paint is already correct -- the deferred background pass caused a SECOND full
   // e-ink refresh right after opening, which read as sluggishness.
-  fillPageProgressNow(bookProgress, &recentBooks, nullptr, firstIdx, lastIdx);
+  for (int idx = firstIdx; idx <= lastIdx; idx++) {
+    if (gridItems[idx].isStack()) continue;
+    const int bookIdx = gridItems[idx].bookIdx;
+    fillPageProgressNow(bookProgress, &recentBooks, nullptr, bookIdx, bookIdx);
+  }
+
+  // A stack is labelled with its series name.
+  const auto cellLabel = [this](const GridItem& item) -> const std::string& {
+    const RecentBook& book = recentBooks[item.bookIdx];
+    return item.isStack() ? book.series : book.title;
+  };
 
   // Prewarm titles for the full rows only (the peek row's titles are never drawn).
   if (renderer.getFontCacheManager()) {
     std::string prewarmBuf;
     prewarmBuf.reserve(256);
     for (int idx = firstIdx; idx <= titledLastIdx; idx++) {
-      prewarmBuf += recentBooks[idx].title;
+      prewarmBuf += cellLabel(gridItems[idx]);
       prewarmBuf += ' ';
     }
     renderer.prewarmText(SMALL_FONT_ID, prewarmBuf.c_str(), 1 << EpdFontFamily::REGULAR);
@@ -1447,132 +1638,16 @@ void CoverLibraryActivity::renderBooksTab(int contentTop, int contentHeight) {
     const int row = local / GRID_COLS;
     const int cellX = metrics.contentSidePadding + col * cellWidth;
     const int cellY = contentTop + row * rowStride;
-    const int pct = idx < static_cast<int>(bookProgress.size()) ? bookProgress[idx].percent : -1;
-    drawGridCell(cellX, cellY, cellWidth, cellHeight, recentBooks[idx].coverBmpPath, recentBooks[idx].title, pct,
-                 contentCursorShown() && idx == selectedItem, /*drawTitle=*/idx <= titledLastIdx);
+    const GridItem& item = gridItems[idx];
+    const int pct = item.bookIdx < static_cast<int>(bookProgress.size()) ? bookProgress[item.bookIdx].percent : -1;
+    drawGridCell(cellX, cellY, cellWidth, cellHeight, recentBooks[item.bookIdx].coverBmpPath, cellLabel(item), pct,
+                 contentCursorShown() && idx == selectedItem, /*drawTitle=*/idx <= titledLastIdx,
+                 item.isStack() ? &item : nullptr);
   }
 
   // Release the page slots claimed by the prewarm above -- see the matching comment in
   // LyraTheme::drawRecentBookCover for why this is required (FontDecompressor's page-slot pool
   // is small and shared globally; an unreleased prewarm permanently starves every other screen).
-  if (auto* fcm = renderer.getFontCacheManager()) {
-    fcm->clearCache();
-  }
-}
-
-void CoverLibraryActivity::drawShelfRow(const int shelfIdx, const int itemY, const bool selected) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const auto pageWidth = renderer.getScreenWidth();
-  const int rowHeight = metrics.listWithSubtitleRowHeight;
-  const int chevronMargin = 15;
-  const auto& shelf = shelves[shelfIdx];
-
-  if (selected) {
-    renderer.fillRoundedRect(metrics.contentSidePadding - 6, itemY - 4, pageWidth - 2 * metrics.contentSidePadding + 12,
-                             rowHeight + 8, SELECTION_RADIUS, Color::LightGray);
-  }
-
-  int thumbX = metrics.contentSidePadding + 4;
-  int thumbY = itemY + (rowHeight - SHELF_THUMB_HEIGHT) / 2;
-
-  bool hasThumb = false;
-  // The shelf-height thumbnail (generated in loadShelves) renders 1:1, avoiding
-  // the bitmap downscaler that produces all-black at heavy reductions.
-  // hasCompleteBmp(), not just parseHeaders(): an intact header over a truncated payload would
-  // otherwise reach drawBitmap and fail mid-row after the slot is already part-drawn.
-  if (!shelf.shelfThumbPath.empty() && FsHelpers::hasCompleteBmp("LIB", shelf.shelfThumbPath)) {
-    HalFile file;
-    if (Storage.openFileForRead("LIB", shelf.shelfThumbPath, file)) {
-      Bitmap bitmap(file);
-      if (bitmap.parseHeaders() == BmpReaderError::Ok) {
-        // Center the (already small) thumb in the slot; no scaling needed.
-        const int bw = bitmap.getWidth();
-        const int bh = bitmap.getHeight();
-        const int dx = thumbX + (SHELF_THUMB_WIDTH - bw) / 2;
-        const int dy = thumbY + (SHELF_THUMB_HEIGHT - bh) / 2;
-        hasThumb = renderer.drawBitmap(bitmap, dx, dy, bw, bh);
-      }
-      file.close();
-    }
-  }
-
-  if (!hasThumb) {
-    renderer.drawRect(thumbX, thumbY, SHELF_THUMB_WIDTH, SHELF_THUMB_HEIGHT, true);
-  }
-
-  const int textX = thumbX + SHELF_THUMB_WIDTH + 12;
-  const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
-  const int nameY = itemY + rowHeight / 2 - smallLH;
-
-  renderer.drawText(UI_10_FONT_ID, textX, nameY, shelf.folderName.c_str(), true, EpdFontFamily::BOLD);
-
-  char countBuf[32];
-  if (shelf.bookCount == 1) {
-    snprintf(countBuf, sizeof(countBuf), "%s", tr(STR_SHELF_BOOK_COUNT_1));
-  } else {
-    snprintf(countBuf, sizeof(countBuf), tr(STR_SHELF_BOOK_COUNT_N), shelf.bookCount);
-  }
-  renderer.drawText(SMALL_FONT_ID, textX, nameY + smallLH + 1, countBuf, true);
-
-  const int chevronSize = 6;
-  const int chevronX = pageWidth - metrics.contentSidePadding - chevronMargin;
-  const int chevronY = itemY + rowHeight / 2;
-  renderer.drawLine(chevronX, chevronY - chevronSize, chevronX + chevronSize, chevronY, true);
-  renderer.drawLine(chevronX + chevronSize, chevronY, chevronX, chevronY + chevronSize, true);
-  renderer.drawLine(chevronX + 1, chevronY - chevronSize, chevronX + chevronSize + 1, chevronY, true);
-  renderer.drawLine(chevronX + chevronSize + 1, chevronY, chevronX + 1, chevronY + chevronSize, true);
-}
-
-void CoverLibraryActivity::renderShelvesTab(int contentTop, int contentHeight) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const auto pageWidth = renderer.getScreenWidth();
-
-  if (shelves.empty()) {
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, contentTop + 20, tr(STR_NO_SHELVES));
-    return;
-  }
-
-  const int rowHeight = metrics.listWithSubtitleRowHeight;
-  const int visibleItems = shelvesVisibleItems(contentHeight);
-  const int selectedItem = contentIndex - 1;
-  const int shelfCount = static_cast<int>(shelves.size());
-
-  // Only the key cursor drags the list with it; after a swipe the offset is the user's. Same
-  // split as renderBooksTab's, and for the same reason -- see the comment there.
-  if (selectorVisible && selectedItem >= 0) {
-    if (selectedItem < shelvesScroll) shelvesScroll = selectedItem;
-    if (selectedItem >= shelvesScroll + visibleItems) shelvesScroll = selectedItem - visibleItems + 1;
-  }
-  const int scrollOffset = shelvesScrollOffset(visibleItems);
-
-  // Prewarm the font cache with all visible folder names before drawing. Folder names are drawn
-  // unconditionally on every render (unlike cover-fallback titles below), so without this, non-Latin
-  // names (e.g. Japanese folders) hit FontDecompressor's slow single-slot fallback on every navigation
-  // step -- one full ~64KB group decompression per name that lands in a different glyph group.
-  if (renderer.getFontCacheManager()) {
-    std::string prewarmBuf;
-    prewarmBuf.reserve(256);
-    for (int i = scrollOffset; i < std::min(scrollOffset + visibleItems, shelfCount); i++) {
-      prewarmBuf += shelves[i].folderName;
-      prewarmBuf += ' ';
-    }
-    renderer.prewarmText(UI_10_FONT_ID, prewarmBuf.c_str(), 1 << EpdFontFamily::BOLD);
-  }
-
-  for (int i = scrollOffset; i < std::min(scrollOffset + visibleItems, shelfCount); i++) {
-    const int itemY = contentTop + (i - scrollOffset) * rowHeight;
-    drawShelfRow(i, itemY, contentCursorShown() && i == selectedItem);
-  }
-
-  if (shelfCount > visibleItems) {
-    const int barX = pageWidth - metrics.scrollBarRightOffset - metrics.scrollBarWidth;
-    const int thumbBarH = std::max(10, contentHeight * visibleItems / shelfCount);
-    const int thumbBarY = contentTop + (contentHeight - thumbBarH) * scrollOffset / (shelfCount - visibleItems);
-    renderer.fillRect(barX, thumbBarY, metrics.scrollBarWidth, thumbBarH, true);
-  }
-
-  // Release the page slots claimed by the prewarm above -- see the matching comment in
-  // LyraTheme::drawRecentBookCover for why this is required.
   if (auto* fcm = renderer.getFontCacheManager()) {
     fcm->clearCache();
   }
@@ -1631,7 +1706,8 @@ void CoverLibraryActivity::renderShelfBooksView(int contentTop, int contentHeigh
     const int cellY = contentTop + row * rowStride;
     const int pct = idx < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[idx].percent : -1;
     drawGridCell(cellX, cellY, cellWidth, cellHeight, shelfBooks[idx].coverBmpPath, shelfBooks[idx].title, pct,
-                 contentCursorShown() && idx == shelfContentIndex, /*drawTitle=*/idx <= titledLastIdx);
+                 contentCursorShown() && !shelfHeaderFocus && idx == shelfContentIndex,
+                 /*drawTitle=*/idx <= titledLastIdx);
   }
 
   // Release the page slots claimed by the prewarm above -- see the matching comment in
@@ -1646,16 +1722,17 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
   // This path only ever moves a selection border. With the cursor hidden there is no border to
   // move, and taking it after a touch would paint one back onto a screen that must not show it.
   if (!selectorVisible) return false;
-  if (openShelfIndex != lastRendered.openShelf || selectedTab != lastRendered.tab) return false;
+  if (openShelfIndex != lastRendered.openShelf || openSeriesName != lastRendered.openSeries) {
+    return false;
+  }
   // A cursor entering or leaving the bottom bar repaints the bar too, which this path does not.
   if (tabFocus != lastRendered.tabFocus) return false;
 
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
-  auto* fcm = renderer.getFontCacheManager();
 
-  if (openShelfIndex >= 0) {
+  if (detailOpen()) {
     // Shelf-books grid: pure cell-to-cell move within the rendered scroll window.
     const int oldIdx = lastRendered.shelfContentIndex;
     const int newIdx = shelfContentIndex;
@@ -1663,7 +1740,7 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
     if (oldIdx == newIdx || oldIdx < 0 || newIdx < 0) return false;
     if (newIdx >= static_cast<int>(shelfBooks.size()) || oldIdx >= static_cast<int>(shelfBooks.size())) return false;
 
-    const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+    const int contentTop = contentTopFor(metrics);
     const int contentHeight = pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing;
     const int gridWidth = pageWidth - 2 * metrics.contentSidePadding;
     const int cellWidth = gridWidth / GRID_COLS;
@@ -1686,65 +1763,34 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
     return true;
   }
 
-  // Main view: index 0 is the tab bar -- entering/leaving it changes the tab bar highlight, so
+  // Main view: index 0 is the header -- entering/leaving it changes the header highlight, so
   // only moves between two real items qualify.
   const int oldIdx = lastRendered.contentIndex;
   const int newIdx = contentIndex;
   if (oldIdx == newIdx || oldIdx < 1 || newIdx < 1) return false;
 
-  const int tabBarY = metrics.topPadding + metrics.headerHeight;
-  const int contentTop = tabBarY + metrics.tabBarHeight + metrics.verticalSpacing;
+  const int contentTop = contentTopFor(metrics);
   const int contentHeight = pageHeight - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing;
 
-  if (selectedTab == 0) {
-    if (newIdx > static_cast<int>(recentBooks.size()) || oldIdx > static_cast<int>(recentBooks.size())) return false;
-    const int gridWidth = pageWidth - 2 * metrics.contentSidePadding;
-    const int cellWidth = gridWidth / GRID_COLS;
-    const int cellHeight = getCellHeight(cellWidth);
-    const int rowStride = cellHeight + GRID_ROW_GAP;
-    const int visibleRows = getVisibleRows(cellHeight, contentHeight);
-    // The move must not scroll (renderBooksTab would adjust scrollRow).
-    const int newRow = (newIdx - 1) / GRID_COLS;
-    if (newRow < scrollRow || newRow >= scrollRow + visibleRows) return false;
-    if (scrollRow != lastRendered.scrollRow) return false;
+  if (newIdx > static_cast<int>(gridItems.size()) || oldIdx > static_cast<int>(gridItems.size())) return false;
+  const int gridWidth = pageWidth - 2 * metrics.contentSidePadding;
+  const int cellWidth = gridWidth / GRID_COLS;
+  const int cellHeight = getCellHeight(cellWidth);
+  const int rowStride = cellHeight + GRID_ROW_GAP;
+  const int visibleRows = getVisibleRows(cellHeight, contentHeight);
+  // The move must not scroll (renderBooksTab would adjust scrollRow).
+  const int newRow = (newIdx - 1) / GRID_COLS;
+  if (newRow < scrollRow || newRow >= scrollRow + visibleRows) return false;
+  if (scrollRow != lastRendered.scrollRow) return false;
 
-    // The border ring never overlaps cell content, so the move is just erase + draw.
-    for (const int idx : {oldIdx - 1, newIdx - 1}) {
-      const int row = idx / GRID_COLS;
-      const int col = idx % GRID_COLS;
-      const int cellX = metrics.contentSidePadding + col * cellWidth;
-      const int cellY = contentTop + (row - scrollRow) * rowStride;
-      drawGridSelectionBorder(cellX, cellY, cellWidth, cellHeight, idx == newIdx - 1);
-    }
-    return true;
-  }
-
-  // Shelves list rows.
-  if (newIdx > static_cast<int>(shelves.size()) || oldIdx > static_cast<int>(shelves.size())) return false;
-  const int rowHeight = metrics.listWithSubtitleRowHeight;
-  const int visibleItems = shelvesVisibleItems(contentHeight);
-  const int scrollOffset = shelvesScrollOffset(visibleItems);
-  // The list scrolls on its own now (a swipe moves shelvesScroll), so the rows are wherever that
-  // offset put them -- not at a position derived from the selection. Bail unless the frame on
-  // screen was drawn at this offset and the move stays inside it; renderShelvesTab would scroll.
-  if (shelvesScroll != lastRendered.shelvesScroll) return false;
-  const auto offScreen = [scrollOffset, visibleItems](const int idx) {
-    return idx < scrollOffset || idx >= scrollOffset + visibleItems;
-  };
-  if (offScreen(oldIdx - 1) || offScreen(newIdx - 1)) return false;
-
-  if (fcm) {
-    renderer.prewarmText(UI_10_FONT_ID, (shelves[oldIdx - 1].folderName + ' ' + shelves[newIdx - 1].folderName).c_str(),
-                         1 << EpdFontFamily::BOLD);
-  }
+  // The border ring never overlaps cell content, so the move is just erase + draw.
   for (const int idx : {oldIdx - 1, newIdx - 1}) {
-    const int itemY = contentTop + (idx - scrollOffset) * rowHeight;
-    // Clear the full row footprint including the selection highlight's -6/-4 overhang.
-    renderer.fillRect(metrics.contentSidePadding - 6, itemY - 4, pageWidth - 2 * metrics.contentSidePadding + 12,
-                      rowHeight + 8, false);
-    drawShelfRow(idx, itemY, idx == newIdx - 1);
+    const int row = idx / GRID_COLS;
+    const int col = idx % GRID_COLS;
+    const int cellX = metrics.contentSidePadding + col * cellWidth;
+    const int cellY = contentTop + (row - scrollRow) * rowStride;
+    drawGridSelectionBorder(cellX, cellY, cellWidth, cellHeight, idx == newIdx - 1);
   }
-  if (fcm) fcm->clearCache();
   return true;
 }
 
@@ -1757,7 +1803,7 @@ void CoverLibraryActivity::render(RenderLock&&) {
   // and re-reading every visible cover off the SD card for each step.
   if (lastRendered.valid && HomeTabBar::enabled() && lastRendered.tabFocus >= 0 && tabFocus >= 0 &&
       lastRendered.tabFocus != tabFocus && lastRendered.openShelf == openShelfIndex &&
-      lastRendered.tab == selectedTab && lastRendered.contentIndex == contentIndex) {
+      lastRendered.openSeries == openSeriesName && lastRendered.contentIndex == contentIndex) {
     HomeTabBar::draw(renderer, HomeTab::Library, tabFocus);
     lastRendered.tabFocus = tabFocus;
     renderer.displayBuffer();
@@ -1776,11 +1822,19 @@ void CoverLibraryActivity::render(RenderLock&&) {
   const auto pageHeight = renderer.getScreenHeight();
   const auto& metrics = UITheme::getInstance().getMetrics();
 
-  if (openShelfIndex >= 0 && openShelfIndex < static_cast<int>(shelves.size())) {
-    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
-                   shelves[openShelfIndex].folderName.c_str());
+  const bool shelfOpen = openShelfIndex >= 0 && openShelfIndex < static_cast<int>(shelves.size());
+  if (shelfOpen || !openSeriesName.empty()) {
+    if (shelfOpen) {
+      GUI.drawMenuHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
+                         shelves[openShelfIndex].folderName.c_str(), HomeTabBar::showsBackButton(true),
+                         shelfHeaderFocus && tabFocus < 0 && selectorVisible && ringHeaderButton() < 0, &headerHits,
+                         shelfHeaderFocus && tabFocus < 0 && selectorVisible && ringHeaderButton() == 0);
+    } else {
+      headerHits = BaseTheme::MenuHeaderHits();
+      GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, openSeriesName.c_str());
+    }
 
-    const int contentTop = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+    const int contentTop = contentTopFor(metrics);
     const int contentHeight = pageHeight - contentTop - HomeTabBar::bottomInset() - metrics.verticalSpacing;
 
     renderShelfBooksView(contentTop, contentHeight);
@@ -1797,28 +1851,14 @@ void CoverLibraryActivity::render(RenderLock&&) {
     return;
   }
 
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_MENU_RECENT_BOOKS),
-                 nullptr, HomeTabBar::showsBackButton(true), UiTabBand::drawsTopRule() ? 0 : -1);
-
-  const int tabBarY = metrics.topPadding + metrics.headerHeight;
-  {
-    freeink::ui::TabItem tabs[LibraryTabs::MAX_TABS];
-    const int tabCount = LibraryTabs::bandItems(tabs, selectedTab);
-    // The band is drawn focused while the cursor's place is the tabs, whether or not a key
-    // cursor is showing: on a touch board selectorVisible is off, and the active pill would
-    // otherwise be grey here but solid on the Library's other views (Files, OPDS).
-    tabBand_.render(tabs, tabCount, LibraryTabs::bandOptions(contentIndex == 0 && tabFocus < 0, mappedInput.hasTouch()),
-                    tabBarY);
-  }
-
-  const int contentTop = tabBarY + metrics.tabBarHeight + metrics.verticalSpacing;
+  GUI.drawMenuHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_LIBRARY_ALL_BOOKS),
+                     HomeTabBar::showsBackButton(true),
+                     contentIndex == 0 && tabFocus < 0 && selectorVisible && ringHeaderButton() < 0, &headerHits,
+                     contentIndex == 0 && tabFocus < 0 && selectorVisible && ringHeaderButton() == 0);
+  const int contentTop = contentTopFor(metrics);
   const int contentHeight = pageHeight - contentTop - HomeTabBar::bottomInset() - metrics.verticalSpacing;
 
-  if (selectedTab == 0) {
-    renderBooksTab(contentTop, contentHeight);
-  } else {
-    renderShelvesTab(contentTop, contentHeight);
-  }
+  renderBooksTab(contentTop, contentHeight);
 
   if (HomeTabBar::enabled()) {
     HomeTabBar::draw(renderer, HomeTab::Library, tabFocus);

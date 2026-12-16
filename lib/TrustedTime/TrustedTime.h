@@ -20,8 +20,21 @@
 namespace trustedtime {
 
 // Restore the persisted floor into the system clock. Call once at boot,
-// before anything reads time().
-void init();
+// before anything reads time(). clockWasLost: the clock had stopped (power
+// loss) and no RTC set it, so until SNTP answers it is only an estimate.
+void init(bool clockWasLost = false);
+
+// True while the clock is an estimate: lost on power-off, not yet synced.
+// Survives deep sleep (kept in NVS).
+bool clockEstimated();
+
+// After SNTP corrected an estimated clock: the seconds it moved, and the
+// estimate period (its start epoch) they apply to. False when none is pending.
+bool clockCorrection(int64_t& deltaSecs, int64_t& period);
+// The period the clock is estimated in now, 0 when it is not.
+int64_t estimatePeriod();
+// Forget a correction once the sessions it applies to are written.
+void clearClockCorrection();
 
 // Seed the system clock from a battery-backed RTC epoch. Call at boot, before
 // init(), so init()'s floor restore can veto a lagging RTC. Deep sleep keeps
@@ -30,7 +43,8 @@ void init();
 // 2025-2100 window, runs more than a year ahead of the persisted floor (a chip
 // reading that far ahead is faulty, and the floor never lowers again), or
 // predates the trusted floor.
-void adopt(int64_t epoch);
+// True when it set the clock.
+bool adopt(int64_t epoch);
 
 // Persist the floor when the clock advanced past it. Cheap (one NVS read,
 // a write only when it moved). Call at sleep entry and after a time sync.

@@ -3,12 +3,16 @@
 #include <ArduinoJson.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
+#include <Epub/ParagraphIndent.h>
 #include <Epub/ReaderRenderSpec.h>
 #include <PersistableStore.h>
+#include <SdCardFontRegistry.h>
+#include <VectorFontSupport.h>
 
 #include <cstdint>
 
 #include "util/HomeButtonInput.h"
+#include "util/PowerButtonInput.h"
 #include "util/SideButtonActions.h"
 
 class CrossPointSettings : public PersistableStore<CrossPointSettings> {
@@ -35,6 +39,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     COVER_TRANSPARENT = 9,
     SLEEP_SCREEN_MODE_COUNT
   };
+  enum MINING_CARDS { MINING_SENTENCE_CARDS = 0, MINING_WORD_CARDS = 1, MINING_CARDS_COUNT };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };
   enum SLEEP_SCREEN_COVER_FILTER {
     NO_FILTER = 0,
@@ -71,6 +76,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
 
   // Auto follows the timezone's baked DST rule; On/Off override it — the
   // escape hatch for a zone whose law changed before the firmware caught up.
+  // Stored values: 0 and 1 were the old off/on switch.
+  enum FURIGANA_MODE { FURIGANA_OFF = 0, FURIGANA_ALL = 1, FURIGANA_BOOK = 2, FURIGANA_MODE_COUNT };
   enum CLOCK_DST_MODE { CLOCK_DST_AUTO = 0, CLOCK_DST_ON = 1, CLOCK_DST_OFF = 2, CLOCK_DST_MODE_COUNT };
 
   enum ORIENTATION {
@@ -213,6 +220,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     PWR_READER_MENU = 11,
     PWR_SYNC_STATS_CLOCK = 12,
     PWR_SYNC_CLOCK = 13,
+    // Upstream's 10: the X4 Pro double-click default, appended like the entries above.
+    PWR_FRONTLIGHT = 14,
     SHORT_PWRBTN_COUNT
   };
 
@@ -322,6 +331,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Insights and the Stats sleep screen: 1 counts every device's reading on the sync account, 0 this
   // device's own. Display only: uploads always send this device's own days.
   uint8_t insightsAllDevices = 1;
+  // When a reading day starts for Insights and the stats sync: midnight, or statsDayStartQuarter.
+  // Minutes read before that time count towards the previous day.
+  enum STATS_DAY_START { DAY_START_MIDNIGHT = 0, DAY_START_CUSTOM = 1 };
+  static constexpr uint8_t QUARTER_HOURS_PER_DAY = 96;
+  uint8_t statsDayStartMode = DAY_START_MIDNIGHT;
+  uint8_t statsDayStartQuarter = 0;  // quarter-hours after midnight: 16 = 04:00
   // Sleep screen cover mode settings
   uint8_t sleepScreenCoverMode = FIT;
   // Sleep screen cover filter
@@ -339,6 +354,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Time left in the status bar, from the reading speed in this book (ReadingPace).
   enum STATUS_BAR_TIME_LEFT : uint8_t { TIME_LEFT_CHAPTER = 0, TIME_LEFT_BOOK = 1, TIME_LEFT_HIDE = 2 };
   uint8_t statusBarTimeLeft = TIME_LEFT_HIDE;
+  // Characters read out of the chapter's or the book's total, in the status bar.
+  enum STATUS_BAR_CHAR_COUNT : uint8_t { CHAR_COUNT_CHAPTER = 0, CHAR_COUNT_BOOK = 1, CHAR_COUNT_HIDE = 2 };
+  uint8_t statusBarCharCount = CHAR_COUNT_HIDE;
   // LEGACY, kept for migration only: quarter-hour UTC offset biased by 48
   // (48 = UTC+0). Superseded by clockTimezone; read once by
   // timezones::activeIndex() when clockTimezone is unset.
@@ -357,7 +375,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t clockHasBeenSynced = 0;
   // Text rendering settings
   uint8_t extraParagraphSpacing = 1;
-  uint8_t paragraphIndentSpaces = 2;
+  uint8_t paragraphIndentSpaces = paragraph_indent::BOOK;
   static constexpr uint8_t WORD_SPACING_MIN = 50;
   static constexpr uint8_t WORD_SPACING_MAX = 200;
   static constexpr uint8_t WORD_SPACING_STEP = 25;
@@ -368,9 +386,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t textAntiAliasing = 1;
   // Short power button click behaviour
   uint8_t shortPwrBtn = IGNORE;
-  // X4 Pro: double-click power toggles the frontlight. Disabling frees the
-  // power button for shortPwrBtn actions without the double-click wait.
-  uint8_t doubleClickPwrLight = 1;
+  // Power double click (see hasPowerDoubleClick()); Ignore disables the
+  // single-click delay.
+  uint8_t doublePwrBtn = defaultDoublePwrBtn();
   // Power + Side Up, a SIDE_BUTTON_ACTION. Sleep, Refresh and the syncs work on any screen; the
   // rest only in a book. Default is never offered: the combination has no built-in role.
   uint8_t powerUpAction = SIDE_BTN_NONE;
@@ -399,9 +417,14 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // copy could never be changed once that book had prefs saved.
   uint8_t reversePageTurn = 0;
   // Whether Japanese (tategaki), Traditional Chinese (zhipai) and Simplified Chinese (zhipaiSimplified)
-  // books open in vertical columns. The per-book
-  // vertical toggle overrides both. AUTOMATIC follows the book's declared page order.
+  // books open in vertical columns. A book's own choice overrides them. AUTOMATIC follows the book's declared page
+  // order.
   enum VERTICAL_MODE : uint8_t { VERTICAL_AUTOMATIC = 0, VERTICAL_ON = 1, VERTICAL_OFF = 2, VERTICAL_MODE_COUNT };
+  // Whether a book with no choice of its own opens vertically under `mode`. rtl: the book
+  // declares right-to-left page order.
+  static constexpr bool verticalFor(const uint8_t mode, const bool rtl) {
+    return mode == VERTICAL_ON || (mode != VERTICAL_OFF && rtl);
+  }
   uint8_t tategaki = VERTICAL_AUTOMATIC;
   uint8_t zhipai = VERTICAL_AUTOMATIC;
   uint8_t zhipaiSimplified = VERTICAL_AUTOMATIC;
@@ -432,6 +455,19 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // available size (and persists the snap) whenever the family changes.
   uint8_t fontPointSize = DEFAULT_FONT_POINT_SIZE;
   uint8_t lineSpacing = LINE_SPACING_120;
+  // Draw a book in its own embedded fonts (@font-face) where it ships them; vector-font boards
+  // only. Per text profile like the font itself.
+  uint8_t publisherFonts = 0;
+  // Japanese/Chinese word lookup: a line under (horizontal) or beside (vertical) every word the
+  // dictionary knows, while picking a word. Per text profile; the Latin value is never used.
+  uint8_t lookupWordMarks = 0;
+  // Japanese and Chinese: ruby (furigana, pinyin or zhuyin) over the text. FURIGANA_BOOK hides
+  // the ruby the Matcha tools generated. A book's own on/off choice overrides it. Per text profile;
+  // the Latin value is never used.
+  uint8_t furigana = FURIGANA_ALL;
+  // Furigana size: 0..3 = 40/50/60/70 % of the text (ruby::SIZE_SCALES), 50 % by default. A book's
+  // own choice overrides it, as for furigana. Per text profile; the Latin value is never used.
+  uint8_t furiganaSize = 1;
   // Text profiles: books in each script keep their own font, size and spacing. The live fields
   // (fontFamily, sdFontFamilyName, fontPointSize, lineSpacing, characterSpacing, wordSpacing) hold
   // the Latin profile; a book in another script swaps its profile in while it is open
@@ -445,6 +481,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     uint8_t wordSpacing = 100;
     uint8_t fontFamily = NOTOSERIF;
     char sdFontFamilyName[32] = "";
+    uint8_t publisherFonts = 0;   // see CrossPointSettings::publisherFonts
+    uint8_t lookupWordMarks = 0;  // see CrossPointSettings::lookupWordMarks
+    uint8_t furigana = 1;         // see CrossPointSettings::furigana
+    uint8_t furiganaSize = 1;     // see CrossPointSettings::furiganaSize
     bool operator==(const TextProfile&) const = default;
   };
   TextProfile liveTextProfile() const;
@@ -489,7 +529,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // SettingsList.h, so it stays out of the on-device Settings screen.
   char opdsDownloadFolder[64] = "";
   // On-disk filename format for OPDS downloads (0=Author-Title default, 1=Title-Author,
-  // 2=Title). See OpdsFilenameFormat. Persisted via a category-less SettingInfo::Enum,
+  // 2=Title, 3=server file name). See OpdsFilenameFormat. Persisted via a category-less SettingInfo::Enum,
   // edited from the OPDS server list; hidden from the on-device Settings screen.
   uint8_t opdsFilenameFormat = 0;
   // Hide battery percentage
@@ -505,10 +545,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t uiTheme = BoardConfig::hasTouch() ? COVER_GRID : LYRA;
   // Sunlight fading compensation
   uint8_t fadingFix = 0;
-  // Power button return from footnotes (1 = enabled, 0 = disabled). Read by
-  // EpubReaderActivity::loop, and only meaningful while shortPwrBtn == FOOTNOTES -- which is also
-  // the only time either settings UI offers it.
-  uint8_t pwrBtnFootnoteBack = 1;
+  // The fading fix compensates the X4/X3 grayscale waveforms; other boards never get it.
+  static bool fadingFixSupported() {
+    const auto board = BoardConfig::ACTIVE.board;
+    return board == BoardConfig::Board::XteinkX4 || board == BoardConfig::Board::XteinkX3 ||
+           board == BoardConfig::Board::XteinkX3Uc8279;
+  }
   // Use book's embedded CSS styles for EPUB rendering (1 = enabled, 0 = disabled)
   uint8_t embeddedStyle = 1;
   // Focus Reading - emphasizes the first part of words with bold
@@ -516,8 +558,14 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
-  // Fallback dictionary folder under /dictionaries (empty = no fallback)
-  char dictionaryName[32] = "";
+  // SD card font family to use for the whole UI (menus, home);
+  // empty = the built-in UI font. Bound to the UI font slots at boot and on
+  // change. Independent of the reader font above.
+  char uiFontFamilyName[SdCardFontRegistry::FAMILY_NAME_CAPACITY] = "";
+  // Fallback dictionary folder under /dictionaries (empty = no fallback).
+  // Sized to DictionaryRegistry::MAX_NAME_BYTES (checked in SettingsList.h):
+  // a UTF-8 folder name can take 2 or 3 bytes per character.
+  char dictionaryName[128] = "";
   // Master switch for all SD-card plugin discovery/execution. New installs keep
   // this disabled; settings migration enables it when pre-existing plugin files
   // are found so a firmware update never silently disables an existing setup.
@@ -526,11 +574,15 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t pluginHubPromptHidden = 0;
   // Show hidden files/directories (starting with '.') in the file browser (0 = hidden, 1 = show)
   uint8_t showHiddenFiles = 0;
+  // Show each file's extension at the end of its row in the file browser (0 = hide, 1 = show)
+  uint8_t showFileExtensions = 1;
   // Show the title and author read from inside each book rather than its
   // filename. Users can disable this to make index rebuilds skip EPUB parsing.
   uint8_t libraryUseMetadata = 1;
   // Cover grid by default: it is the reason this fork keeps its own library screen.
   uint8_t libraryView = LIBRARY_VIEW_COVERS;
+  // Library Recent tab lists only opened books, without the by-arrival list below them (0 = off, 1 = on)
+  uint8_t libraryRecentOpenedOnly = 0;
   // Remove a book from the Recent Books list when its End-of-Book screen is reached (0 = off, 1 = on)
   uint8_t removeReadBooksFromRecents = 0;
   // Move epub to /Read/ folder on SD card when finished (0 = disabled, 1 = enabled)
@@ -556,6 +608,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     WORD_LOOKUP_FONT_SIZE_COUNT
   };
   uint8_t wordLookupFontSize = WORD_LOOKUP_FONT_SMALL;
+  // Page translation's target language: an index into gemini::TARGET_LANGUAGES (0 = English).
+  uint8_t translationTarget = 0;
+  // Sentence mining: a word is saved once per sentence, or once in all (MINING_CARDS).
+  uint8_t miningCards = MINING_SENTENCE_CARDS;
+  // Append every successful dictionary lookup to /vocabulary.jsonl (default off).
+  uint8_t vocabularyHistoryEnabled = 0;
   // Reader menu open gesture (SHOW_READER_MENU: off / center tap / bottom-edge
   // up-swipe). Only surfaced on home-key boards, where Home is the capacitive
   // key and the bottom edge is free; elsewhere it stays at the Tap default.
@@ -568,6 +626,19 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Restore the saved on/off state after a normal boot or wake. Brightness and
   // warmth are always remembered even when this is disabled.
   uint8_t frontlightRestoreOnWake = 1;
+  // Night light schedule (util/NightLight.h): when the light comes on with its night levels.
+  enum NIGHT_LIGHT_MODE : uint8_t {
+    NIGHT_LIGHT_OFF = 0,
+    NIGHT_LIGHT_CUSTOM = 1,  // nightLightStart..nightLightEnd
+    NIGHT_LIGHT_SUN = 2,     // sunset to sunrise in the clock's time zone
+    NIGHT_LIGHT_MODE_COUNT
+  };
+  uint8_t nightLightMode = NIGHT_LIGHT_OFF;
+  uint8_t nightLightStart = 40;  // half-hours after midnight: 20:00
+  uint8_t nightLightEnd = 12;    // 06:00
+  uint8_t nightLightBrightness = 30;
+  uint8_t nightLightWarmth = 100;
+  uint8_t nightLightSwitch = 0;  // also turn the light on at night start and off at its end
   // What the slide switch controls (boards with one): frontlight on/off or
   // night mode. The switch's position is applied at boot and on each change.
   enum SLIDE_SWITCH_ACTION : uint8_t {
@@ -599,8 +670,20 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   SdFontIdResolver sdFontIdResolver = nullptr;
   void* sdFontResolverCtx = nullptr;
 
+  // Every board offers a power double-click action except those whose power
+  // button is also Confirm.
+  static bool hasPowerDoubleClick() {
+    return BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalConfirmPowerHold;
+  }
+  // Frontlight toggle where it shipped enabled; off elsewhere, so a single
+  // click has no double-click wait unless the user picks an action.
+  static uint8_t defaultDoublePwrBtn() {
+    return (BoardConfig::isX4Pro() || BoardConfig::isEegoA4()) ? PWR_FRONTLIGHT : IGNORE;
+  }
   uint16_t getPowerButtonDuration() const {
-    return (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP) ? 10 : 400;
+    if (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP) return 10;
+    // EEGO A4: the hold must last 400 ms longer.
+    return PowerButtonInput::LONG_PRESS_MS + (BoardConfig::isEegoA4() ? 400 : 0);
   }
   int getReaderFontId() const;
   /// Built-in Noto Serif at the current reader size, used when a selected CJK-only
@@ -639,6 +722,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     uint8_t progressBarHeightPx = 0;          // (thickness+1)*2; 0 when the bar is hidden
     uint8_t xtcMode = XTC_STATUS_BAR_HIDE;    // XTC_STATUS_BAR_MODE
     uint8_t timeLeftMode = TIME_LEFT_HIDE;    // STATUS_BAR_TIME_LEFT
+    uint8_t charCountMode = CHAR_COUNT_HIDE;  // STATUS_BAR_CHAR_COUNT
 
     bool showsProgressBar() const { return progressBarMode != HIDE_PROGRESS; }
     bool showsTitle() const { return titleMode != HIDE_TITLE; }
@@ -646,8 +730,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     // Visibility of the text lane. Whether a clock can be read is the caller's
     // concern: pass halClock.hasTime(), or true for layout reservation.
     bool textLaneVisible(bool clockAvailable) const {
-      return showChapterPageCount || showBookProgressPercent || timeLeftMode != TIME_LEFT_HIDE || showsTitle() ||
-             showBattery || (showsClock() && clockAvailable);
+      return showChapterPageCount || showBookProgressPercent || timeLeftMode != TIME_LEFT_HIDE ||
+             charCountMode != CHAR_COUNT_HIDE || showsTitle() || showBattery || (showsClock() && clockAvailable);
     }
   };
   StatusBarSpec statusBarSpec() const;

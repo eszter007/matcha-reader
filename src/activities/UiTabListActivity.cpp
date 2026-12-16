@@ -67,7 +67,7 @@ TabRing::Focus UiTabListActivity::ringFocus() const {
 }
 
 void UiTabListActivity::ringSetFocus(const TabRing::Focus focus, const bool atEnd) {
-  tabFocus = focus == TabRing::Focus::BottomBar ? static_cast<int>(tabBarTab()) : -1;
+  tabFocus = focus == TabRing::Focus::BottomBar ? HomeTabBar::slotOf(tabBarTab()) : -1;
   if (focus == TabRing::Focus::TopTabs) moveRingTo(0);
   if (focus == TabRing::Focus::Content) moveRingTo(atEnd ? listCount() : 1);
 }
@@ -131,7 +131,7 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   }
   UiTabBand::Options options;
   options.action = ACTION_TAB;
-  options.focused = ringFocus() == TabRing::Focus::TopTabs;
+  options.focused = ringFocus() == TabRing::Focus::TopTabs && !tabFocusElsewhere();
   options.hasTouch = mappedInput.hasTouch();
   options.pillMaxPad = tabPillMaxPad;
   UiTabBand::build(screen, renderer, tabs, count, options);

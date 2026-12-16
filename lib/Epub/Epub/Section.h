@@ -11,6 +11,7 @@
 
 #include "Epub.h"
 #include "FootnoteEntry.h"
+#include "PageCountEstimate.h"
 #include "ReaderRenderSpec.h"
 
 class Page;
@@ -54,14 +55,10 @@ class Section {
     // HTML byte progress, for estimating the section's total page count while it's still building.
     uint32_t bytesConsumed = 0;
     uint32_t totalBytes = 0;
-    // Exponentially-smoothed page-count estimate (0 = not yet seeded) and the bytesConsumed at its
-    // last update. The raw byte-ratio estimate jitters as the build crosses dense/sparse regions;
-    // the EMA is stepped once per build advance (not per redraw) to damp that wobble.
-    float smoothedEstimate = 0;
-    uint32_t smoothedAtConsumed = 0;
+    PageCountEstimate estimate;
     // Held for the whole build, not per tick. Laying out pages is not "idle" just because no
     // button was pressed: the main loop drops the CPU to LOW_POWER_FREQ after
-    // IDLE_POWER_SAVING_MS of no input (10 MHz against 160 on the C3). A per-tick lock let the
+    // IDLE_POWER_SAVING_MS of no input (10 MHz, or 80 with a USB host, against 160 on the C3). A per-tick lock let the
     // throttle re-engage in the gaps between ticks -- measured as six drop/restore cycles inside
     // one 4.6s chapter build, each spending ~62ms at a sixteenth of the clock. Living in
     // BuildContext ties it to exactly the span that must stay at full speed.
@@ -97,6 +94,10 @@ class Section {
  public:
   uint16_t pageCount = 0;
   int currentPage = 0;
+  // Chapter text totals, 0 until the chapter is laid out to its end: every visible codepoint
+  // (the unit of the page offsets), and the same without furigana and whitespace.
+  uint32_t visibleChars = 0;
+  uint32_t readableChars = 0;
 
   // Constructor and destructor are out-of-line: BuildContext holds a unique_ptr to the
   // forward-declared ChapterHtmlSlimParser, whose full definition is only visible in the .cpp.

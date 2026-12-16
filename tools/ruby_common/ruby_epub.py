@@ -19,6 +19,8 @@ GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_M
 SKIP_BLOCK = re.compile(r"(<(ruby|rt|rp|script|style|head|title)\b.*?</\2\s*>)", re.S | re.I)
 # A tag ends at the first ">" outside a quoted attribute value: title="甲 > 乙" is one tag.
 TAG_OR_TEXT = re.compile(r"""(<(?:[^>"']|"[^"]*"|'[^']*')*>)""")
+# Opens the <ruby> these tools add. The class lets the reader hide it and keep the book's own.
+RUBY_OPEN = '<ruby class="mr-gen">'
 _SENTENCE_END = "。！？!?…\n"
 
 

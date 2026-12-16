@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 
@@ -11,10 +12,32 @@ struct BmpHeader;
 
 // Helper functions
 uint8_t quantize(int gray, int x, int y);
+
+// How light the panel's four image gray levels look (black, dark, light, white;
+// 0 = black, 255 = white), from the display driver. Panel-level dithering
+// quantizes to these, splitting at the midpoints. Even spacing until set.
+inline uint8_t g_panelGrayLevels[4] = {0, 85, 170, 255};
+// "" for even spacing, else "_lv" + the four levels in hex: part of cached
+// image names, so a panel with different levels converts its own copies.
+inline char g_panelGrayLevelsTag[12] = "";
+inline void setPanelGrayLevels(const uint8_t levels[4]) {
+  memcpy(g_panelGrayLevels, levels, sizeof(g_panelGrayLevels));
+  if (levels[0] == 0 && levels[1] == 85 && levels[2] == 170 && levels[3] == 255)
+    g_panelGrayLevelsTag[0] = '\0';
+  else
+    snprintf(g_panelGrayLevelsTag, sizeof(g_panelGrayLevelsTag), "_lv%02x%02x%02x%02x", levels[0], levels[1], levels[2],
+             levels[3]);
+}
+inline const char* panelGrayLevelsTag() { return g_panelGrayLevelsTag; }
+inline uint8_t quantizePanelLevel(const int value, int& levelValue) {
+  const uint8_t* levels = g_panelGrayLevels;
+  uint8_t level = 0;
+  while (level < 3 && value * 2 >= levels[level] + levels[level + 1]) ++level;
+  levelValue = levels[level];
+  return level;
+}
 uint8_t quantizeSimple(int gray);
 uint8_t quantize1bit(int gray, int x, int y);
-// Tone curve applied before 1-bit thumbnail dithering (lifts midtones, keeps black and white).
-int liftThumbMidtones(int gray);
 int adjustPixel(int gray);
 
 struct GrayPlanePixel {
@@ -28,19 +51,22 @@ constexpr GrayPlanePixel grayPlanePixel(uint8_t level, bool msb, bool absolute) 
   return {msb ? (level == 1 || level == 2) : level == 1, false};
 }
 
+// Written to bfReserved1 of every 1-bit BMP. Cover thumbnails without it were dithered by an older
+// method and are made again. Raise it when thumbnail dithering changes.
+constexpr uint16_t THUMB_BMP_FORMAT = 2;
+
 enum class BmpRowOrder { BottomUp, TopDown };
 
 // Populates a 1-bit BMP header in the provided memory.
 void createBmpHeader(BmpHeader* bmpHeader, int width, int height, BmpRowOrder rowOrder);
 
-// 1-bit Atkinson dithering - better quality than noise dithering for thumbnails
-// Error distribution pattern (same as 2-bit but quantizes to 2 levels):
-//     X  1/8 1/8
-// 1/8 1/8 1/8
-//     1/8
-class Atkinson1BitDitherer {
+// 1-bit Floyd-Steinberg dithering for cover thumbnails. Passes on the whole error, so pale and
+// photographic covers keep their midtones instead of breaking into clumps.
+//      X   7/16
+// 3/16 5/16 1/16
+class FloydSteinberg1BitDitherer {
  public:
-  explicit Atkinson1BitDitherer(int width) {
+  explicit FloydSteinberg1BitDitherer(int width) {
     if (width <= 0) return;
     const size_t candidateRowSize = static_cast<size_t>(width) + 4;
     if (candidateRowSize > SIZE_MAX / (3 * sizeof(int16_t))) return;
@@ -56,16 +82,16 @@ class Atkinson1BitDitherer {
   bool isValid() const { return errorRows != nullptr; }
 
   // EXPLICITLY DELETE THE COPY CONSTRUCTOR
-  Atkinson1BitDitherer(const Atkinson1BitDitherer& other) = delete;
+  FloydSteinberg1BitDitherer(const FloydSteinberg1BitDitherer& other) = delete;
 
   // EXPLICITLY DELETE THE COPY ASSIGNMENT OPERATOR
-  Atkinson1BitDitherer& operator=(const Atkinson1BitDitherer& other) = delete;
+  FloydSteinberg1BitDitherer& operator=(const FloydSteinberg1BitDitherer& other) = delete;
 
   uint8_t processPixel(int gray, int x) {
-    if (!isValid()) return adjustPixel(liftThumbMidtones(gray)) < 128 ? 0 : 1;
+    if (!isValid()) return adjustPixel(gray) < 128 ? 0 : 1;
 
     // Apply brightness/contrast/gamma adjustments
-    gray = adjustPixel(liftThumbMidtones(gray));
+    gray = adjustPixel(gray);
 
     // Add accumulated error
     int adjusted = gray + errorRow0[x + 2];
@@ -83,16 +109,11 @@ class Atkinson1BitDitherer {
       quantizedValue = 255;
     }
 
-    // Calculate error (only distribute 6/8 = 75%)
-    int error = (adjusted - quantizedValue) >> 3;  // error/8
-
-    // Distribute 1/8 to each of 6 neighbors
-    errorRow0[x + 3] += error;  // Right
-    errorRow0[x + 4] += error;  // Right+1
-    errorRow1[x + 1] += error;  // Bottom-left
-    errorRow1[x + 2] += error;  // Bottom
-    errorRow1[x + 3] += error;  // Bottom-right
-    errorRow2[x + 2] += error;  // Two rows down
+    const int error = adjusted - quantizedValue;
+    errorRow0[x + 3] += (error * 7) / 16;  // Right
+    errorRow1[x + 1] += (error * 3) / 16;  // Bottom-left
+    errorRow1[x + 2] += (error * 5) / 16;  // Bottom
+    errorRow1[x + 3] += error / 16;        // Bottom-right
 
     return quantized;
   }
@@ -163,19 +184,7 @@ class AtkinsonDitherer {
     uint8_t quantized;
     int quantizedValue;
     if (originalThresholds) {
-      if (adjusted < 43) {
-        quantized = 0;
-        quantizedValue = 0;
-      } else if (adjusted < 128) {
-        quantized = 1;
-        quantizedValue = 85;
-      } else if (adjusted < 213) {
-        quantized = 2;
-        quantizedValue = 170;
-      } else {
-        quantized = 3;
-        quantizedValue = 255;
-      }
+      quantized = quantizePanelLevel(adjusted, quantizedValue);
     } else {  // Legacy panel tuning; slightly darker midtones.
       if (adjusted < 30) {
         quantized = 0;
@@ -194,16 +203,11 @@ class AtkinsonDitherer {
 
     if (!isValid()) return quantized;
 
-    // Calculate error (only distribute 6/8 = 75%)
-    int error = (adjusted - quantizedValue) >> 3;  // error/8
-
-    // Distribute 1/8 to each of 6 neighbors
-    errorRow0[x + 3] += error;  // Right
-    errorRow0[x + 4] += error;  // Right+1
-    errorRow1[x + 1] += error;  // Bottom-left
-    errorRow1[x + 2] += error;  // Bottom
-    errorRow1[x + 3] += error;  // Bottom-right
-    errorRow2[x + 2] += error;  // Two rows down
+    const int error = adjusted - quantizedValue;
+    errorRow0[x + 3] += (error * 7) / 16;  // Right
+    errorRow1[x + 1] += (error * 3) / 16;  // Bottom-left
+    errorRow1[x + 2] += (error * 5) / 16;  // Bottom
+    errorRow1[x + 3] += error / 16;        // Bottom-right
 
     return quantized;
   }
@@ -278,19 +282,7 @@ class FloydSteinbergDitherer {
     uint8_t quantized;
     int quantizedValue;
     if (originalThresholds) {
-      if (adjusted < 43) {
-        quantized = 0;
-        quantizedValue = 0;
-      } else if (adjusted < 128) {
-        quantized = 1;
-        quantizedValue = 85;
-      } else if (adjusted < 213) {
-        quantized = 2;
-        quantizedValue = 170;
-      } else {
-        quantized = 3;
-        quantizedValue = 255;
-      }
+      quantized = quantizePanelLevel(adjusted, quantizedValue);
     } else {  // Legacy panel tuning; slightly darker midtones.
       if (adjusted < 30) {
         quantized = 0;

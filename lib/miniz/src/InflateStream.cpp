@@ -24,6 +24,8 @@ void logAllocationFailure(const char* allocation, size_t bytes) {
 
 InflateStream::~InflateStream() { deinit(); }
 
+size_t InflateStream::stateBytes() { return sizeof(tinfl_decompressor); }
+
 bool InflateStream::init(const bool streaming) {
   // Every consumer constructs a fresh stream per operation, so acquire storage
   // from scratch each init (releasing any prior backing first).
@@ -65,7 +67,7 @@ bool InflateStream::init(const bool streaming) {
   fill = nullptr;
   fillCtx = nullptr;
   inputExhausted = false;
-  zlibWrapped = false;
+  framingFlags = 0;
   finished = false;
   oneShotStart = nullptr;
   return true;
@@ -92,6 +94,10 @@ void InflateStream::setSource(const uint8_t* src, const size_t len) {
 void InflateStream::setFill(const FillFn fn, void* ctx) {
   fill = fn;
   fillCtx = ctx;
+}
+
+void InflateStream::setZlibWrapped(const Adler32 checksum) {
+  framingFlags = TINFL_FLAG_PARSE_ZLIB_HEADER | (checksum == Adler32::Skip ? TINFL_FLAG_SKIP_ADLER32 : 0);
 }
 
 InflateStream::Status InflateStream::readAtMost(uint8_t* dest, const size_t maxLen, size_t* produced) {
@@ -123,8 +129,7 @@ InflateStream::Status InflateStream::readAtMost(uint8_t* dest, const size_t maxL
       if (inAvail == 0) inputExhausted = true;
     }
 
-    const mz_uint32 flags = (zlibWrapped ? TINFL_FLAG_PARSE_ZLIB_HEADER : 0) |
-                            (inputExhausted ? 0 : TINFL_FLAG_HAS_MORE_INPUT) |
+    const mz_uint32 flags = framingFlags | (inputExhausted ? 0 : TINFL_FLAG_HAS_MORE_INPUT) |
                             (streaming ? 0 : TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
 
     size_t inBytes = inAvail;

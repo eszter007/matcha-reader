@@ -22,14 +22,15 @@
 #include "ReaderUtils.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
+#include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/ClockSyncActivity.h"
-#include "clippings/ClippingSync.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"  // list icons for the compare rows
 #include "fontIds.h"
 #include "network/WifiPowerSaveGuard.h"
 #include "stats/StatsSync.h"
+#include "sync/SyncEngine.h"
 #include "util/BookProgress.h"
 #include "util/PluginEvents.h"
 #include "util/PluginHttp.h"
@@ -125,7 +126,11 @@ void KOReaderSyncActivity::saveProgressAndReturn(int spineIndex, int page) {
   if (remotePosition.hasVisibleTextOffset && remotePosition.spineIndex == spineIndex) {
     offset = remotePosition.visibleTextOffset;
   }
-  if (!EpubReaderUtils::saveProgress(*epub, spineIndex, page, 0, -1, -1, 0xFF, offset)) {
+  // Keep the book's own vertical-text and furigana choices, stored beside the position.
+  int8_t vertical = -1;
+  int8_t furigana = -1;
+  ProgressFile::readBookChoices(epub->getCachePath(), vertical, furigana);
+  if (!EpubReaderUtils::saveProgress(*epub, spineIndex, page, 0, vertical, furigana, 0xFF, offset)) {
     {
       RenderLock lock(*this);
       state = SYNC_FAILED;
@@ -148,7 +153,7 @@ bool KOReaderSyncActivity::smartSyncEnabled() const {
   return KOREADER_STORE.getSyncBehavior() == KOReaderSyncBehavior::SMART;
 }
 
-void KOReaderSyncActivity::markAutoReturn() { autoReturnAt = millis() + AUTO_RETURN_DELAY_MS; }
+void KOReaderSyncActivity::markAutoReturn() { autoReturnFrom = millis(); }
 
 void KOReaderSyncActivity::completeAlreadySynced() {
   {
@@ -220,19 +225,21 @@ void KOReaderSyncActivity::performSync() {
 
   LOG_DBG("KOSync", "Document hash (%s): %s", matchMethodName(primaryMethod), documentHash.c_str());
 
-  if (KOREADER_STORE.getSyncClippings() && !paged) {
+  // Clippings and bookmarks belong to EPUBs.
+  if (!paged && syncEngine::hasExtensions()) {
     {
       RenderLock lock(*this);
-      statusMessage = tr(STR_SYNCING_CLIPPINGS);
+      statusMessage = KOREADER_STORE.getSyncClippings() ? tr(STR_SYNCING_CLIPPINGS) : tr(STR_FETCH_PROGRESS);
     }
     requestUpdateAndWait();
     bool clippingsSynced;
     {
 #if defined(CONFIG_IDF_TARGET_ESP32C3) && CONFIG_IDF_TARGET_ESP32C3
+      // The loan frees the framebuffer to the heap for the sync buffer and TLS.
       RenderLock lock;
       GfxRenderer::FrameBufferLoan loan(renderer);
 #endif
-      clippingsSynced = clippingSync::run(epubPath, documentHash);
+      clippingsSynced = syncEngine::syncExtensions(epubPath, documentHash);
     }
     if (!clippingsSynced) {
       {
@@ -669,7 +676,7 @@ void KOReaderSyncActivity::buildResultScreen(UiScreen& screen) {
   // to line up with the list rows below (see labelIndent).
   screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
                                                 static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
 
   if (state == SHOWING_RESULT) {
     // Chapter names (remote requires the lazily-loaded Epub; local was
@@ -885,7 +892,7 @@ void KOReaderSyncActivity::render(RenderLock&&) {
 
 void KOReaderSyncActivity::loop() {
   if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
-    if (autoReturnAt != 0 && millis() >= autoReturnAt) {
+    if ((state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) && successScreenExpired(autoReturnFrom)) {
       returnToReader();
       return;
     }

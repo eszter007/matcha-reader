@@ -16,8 +16,10 @@ class EndOfBookOptions {
  public:
   enum class Action { None, Redraw, OpenBook, GoHome, LastPage };
 
-  // Height the reader generates the cover thumbnail at; the ticket scales it down to fit.
+  // Largest cover on the ticket. The thumbnail is made at the height the ticket draws it.
   static constexpr int COVER_HEIGHT = 300;
+  // Makes the cover thumbnail at the given height; returns its path, or empty when there is none.
+  using CoverFn = std::string (*)(void* ctx, int height);
 
   explicit EndOfBookOptions(GfxRenderer& renderer);
 
@@ -25,9 +27,9 @@ class EndOfBookOptions {
   // reader's render() (the render task, serialized by RenderLock) — the loaded flag is the
   // release/acquire publication point that lets the main task read the result safely.
   // Also marks the book finished, so the milestone counts it. bookLanguage may be null;
-  // coverThumbPath empty when the book has no cover thumbnail.
+  // prepareCover may be null when the book type has no cover thumbnail.
   void loadOnce(const std::string& currentBookPath, const std::string& bookTitle, const char* bookLanguage,
-                const std::string& coverThumbPath);
+                CoverFn prepareCover, void* coverCtx);
 
   // True when the end screen is showing and should own the reader's input.
   bool menuActive() const;
@@ -75,6 +77,9 @@ class EndOfBookOptions {
   void drawTicket(const Rect& safe, int bottom) const;
   void drawStub(int x, int y, int w, int h) const;
   int stubHeight() const;
+  int maxCoverHeight(const Rect& safe, int bottom) const;
+  // Height the ticket draws the cover at on this screen.
+  int coverHeight() const;
   void drawButtons(int x, int y, int w, int h, int selected) const;
 
   // 0 = Continue (when there is a next book), the last index = Home.

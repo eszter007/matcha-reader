@@ -25,12 +25,13 @@ void encodeUtf8(uint32_t cp, std::string& out) {
 
 }  // namespace
 
-std::string PageTextExtractor::fromVerticalPage(const VerticalPage& page) {
+std::string PageTextExtractor::fromVerticalPage(const VerticalPage& page, const int fontStyle) {
   std::string text;
   text.reserve(page.glyphs.size() * 3);
 
   uint32_t prevParagraph = UINT32_MAX;
   for (const auto& g : page.glyphs) {
+    if (fontStyle >= 0 && (g.style & 0x03) != fontStyle) continue;
     if (g.paragraphIndex != prevParagraph) {
       if (prevParagraph != UINT32_MAX) {
         text.push_back('\n');

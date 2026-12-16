@@ -15,7 +15,8 @@ inline constexpr size_t CLIPPING_CHAPTER_TITLE_MAX = 48;
 // record. Match the reader's bounded selection-text budget so previews retain
 // a complete multi-paragraph selection without growing the saved-item index.
 inline constexpr size_t CLIPPING_TEXT_MAX = 4U * 1024U;
-#if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3
+// The S3 test stays: an S3 build without PSRAM must not drop to 256 and lose saved clippings.
+#if defined(BOARD_HAS_PSRAM) || (defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3)
 inline constexpr uint16_t CLIPPING_MAX_PER_BOOK = 1024;
 #else
 inline constexpr uint16_t CLIPPING_MAX_PER_BOOK = 256;
@@ -83,7 +84,12 @@ class ClippingStore {
   static ClippingStore instance;
 
   // Allocate only populated blocks; growing the index never duplicates existing records.
+#ifdef BOARD_HAS_PSRAM
+  // Over 4 KB per block, so malloc places the index in PSRAM, not internal RAM.
+  static constexpr size_t CLIPPINGS_PER_BLOCK = 32;
+#else
   static constexpr size_t CLIPPINGS_PER_BLOCK = 16;
+#endif
   std::array<std::unique_ptr<Clipping[]>, (CLIPPING_MAX_PER_BOOK + CLIPPINGS_PER_BLOCK - 1) / CLIPPINGS_PER_BLOCK>
       clippingBlocks;
   Clipping& clippingRef(size_t index) {

@@ -4,19 +4,19 @@
 #include <HalMemory.h>
 #include <Logging.h>
 #include <SecureHttpClient.h>
-#include <base64.h>
+#include <strings.h>
 
 #include <string>
 
 #include "CrossPointPosition.h"
 #include "KOReaderCredentialStore.h"
+#include "KOReaderXPath.h"
 
 int KOReaderSyncClient::lastHttpCode = 0;
 
 namespace {
 // Device identifier for CrossPoint reader
 constexpr char DEVICE_NAME[] = "CrossPoint";
-constexpr char DEVICE_ID[] = "crosspoint-reader";
 
 // wolfSSL uses the default allocator, which can use PSRAM on supported builds.
 // Keep a free-space floor and room for a full TLS record when the server does
@@ -31,9 +31,12 @@ void applyAuthHeaders(freeink::SecureHttpClient& http) {
   http.addHeader("Accept", "application/vnd.koreader.v1+json");
   http.addHeader("x-auth-user", KOREADER_STORE.getUsername());
   http.addHeader("x-auth-key", KOREADER_STORE.getMd5Password());
-  const std::string credentials = KOREADER_STORE.getUsername() + ":" + KOREADER_STORE.getPassword();
-  const String encoded = base64::encode(credentials.c_str());
-  http.addHeader("Authorization", std::string("Basic ") + encoded.c_str());
+  // addHeader() appends: a configured Authorization header replaces Basic auth instead of
+  // being sent next to it.
+  for (const auto& header : KOREADER_STORE.getCustomHeaders()) {
+    if (strcasecmp(header.name.c_str(), "Authorization") == 0) return;
+  }
+  http.addHeader("Authorization", KOREADER_STORE.getBasicAuthorization());
 }
 
 // Caller-configured headers (e.g. a Cloudflare Access service token) applied
@@ -182,6 +185,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
 
     outProgress.document = documentHash;
     outProgress.progress = doc["progress"].as<std::string>();
+    normalizeEpubBodies(outProgress.progress);
     outProgress.percentage = doc["percentage"].as<float>();
     outProgress.device = doc["device"].as<std::string>();
     outProgress.deviceId = doc["device_id"].as<std::string>();
@@ -200,6 +204,7 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
         const uint16_t para = pos["para"].as<uint16_t>();
         if (para > 0) rich.paragraphIndex = para;
         rich.xpath = pos["xpath"].as<const char*>() ? pos["xpath"].as<const char*>() : "";
+        normalizeEpubBodies(rich.xpath);
         LOG_DBG("KOSync", "Got rich position: spine=%u page=%u/%u para=%u", rich.spineIndex, rich.pageNumber,
                 rich.totalPages, para);
         outProgress.position = std::move(rich);

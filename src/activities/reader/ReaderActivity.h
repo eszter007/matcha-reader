@@ -27,6 +27,8 @@ class ReaderActivity : public Activity {
   std::atomic<bool> paceForwardPending{false};
   uint32_t paceAnchorMs = 0;
   int paceAnchorBp = 0;
+  int32_t paceAnchorChars = -1;
+  int paceAnchorFile = -1;
   bool paceHasAnchor = false;
   std::atomic<bool> pageRendered{false};
   bool bookRemembered = false;
@@ -45,6 +47,12 @@ class ReaderActivity : public Activity {
   // A cover thumbnail of this height for the end-of-book ticket, generated if missing. Empty when
   // the format has none, or it could not be made now; the ticket then shows the cat instead.
   virtual std::string prepareEndOfBookCover(int height) { return ""; }
+  // False for a reader that draws no book text (manga): the reader font is released while the book
+  // is open and restored when it closes or fails to load.
+  virtual bool usesReaderFonts() const { return true; }
+  void restoreReaderFonts();
+  // The file that identifies the book for the reading session's document id.
+  virtual std::string sessionDocumentPath() const { return bookPath; }
   virtual void onReaderEnter() = 0;
   virtual void onReaderExit() = 0;
   virtual void readerLoop() = 0;
@@ -55,6 +63,9 @@ class ReaderActivity : public Activity {
   virtual bool writeSyncedPosition() { return false; }
   // Where that position falls in this book, in percent; -1 when there is none.
   virtual int syncedPositionPercent() { return -1; }
+  // Once per open, after the first page: offers a download the book's hyphenation needs. True when
+  // it showed a question.
+  virtual bool offerHyphenationPack() { return false; }
   // Called when loadBook() failed. Return true to keep the activity alive
   // (e.g. showing a dialog); false finishes it (the default).
   virtual bool handleLoadFailure() { return false; }
@@ -74,6 +85,13 @@ class ReaderActivity : public Activity {
   // False while getProgressBasisPoints() is only a page-count stand-in; the reading speed then
   // takes no sample rather than a skewed one.
   virtual bool hasTextProgress() const { return true; }
+  // Characters before the page on screen within its file, and the file; -1 where unknown. Within
+  // one file only: other files' counts may still be estimates that the background count replaces,
+  // so a book-wide position can jump between two pages.
+  virtual int32_t charsReadInFile(int& file) const {
+    file = -1;
+    return -1;
+  }
 
   // Entry points for a Bluetooth remote. A reader without them ignores the remote's turns.
   virtual bool pageTurn(bool /*isForward*/) { return false; }
@@ -119,4 +137,5 @@ class ReaderActivity : public Activity {
   unsigned long readingSessionStartMs = 0;
   int enterPercent = -1;  // the book's saved progress when it was opened
   bool syncedPositionOffered = false;
+  bool hyphenationPackOffered = false;
 };

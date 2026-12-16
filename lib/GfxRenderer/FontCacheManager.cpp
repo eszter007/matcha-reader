@@ -1,8 +1,10 @@
 #include "FontCacheManager.h"
 
+#include <ComplexShaper.h>
 #include <FontDecompressor.h>
 #include <Logging.h>
 #include <SdCardFont.h>
+#include <ShapingTokens.h>
 #include <TtfEpdFont.h>
 #include <Utf8.h>
 
@@ -91,6 +93,8 @@ void FontCacheManager::releaseAllFontMemory() {
     font->clearPersistentCache();
   }
   if (auto* fallback = unregisteredFallback()) fallback->clearPersistentCache();
+  // Shaping state is shared by every font (faces, run cache, glyph buffer).
+  ComplexShaper::releaseAll();
 #if CROSSPOINT_VECTOR_FONTS
   // TTF faces too: byte arenas, glyph tables and the lazy bold/italic FreeType faces all
   // rebuild on demand, so the emergency path surrenders them like the .cpfont caches.
@@ -121,24 +125,23 @@ void appendUtf8(std::string& out, const uint32_t cp) {
 }
 }  // namespace
 
-void FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask, bool accumulate) {
+bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask, bool accumulate) {
   // TTF (vector) font prewarm path. This is the single dispatch every draw path
   // funnels through (reader endScanAndPrewarm, the settings preview, UI text),
-  // so building here covers them all. accumulate=false means "this is the whole
-  // glyph set for this render" → replace; accumulate=true → add incrementally.
+  // so building here covers them all. For TTF, build() maintains an accumulating
+  // cache across render scopes, flushing only on capacity exhaustion or degradation;
+  // addCoverage() faults incremental codepoints without evicting nearer pages.
 #if CROSSPOINT_VECTOR_FONTS
   auto tit = ttfFonts_.find(fontId);
   if (tit != ttfFonts_.end() && tit->second) {
+    bool ok = true;
     for (uint8_t i = 0; i < 4; ++i) {
       if (styleMask & (1 << i)) {
-        if (accumulate) {
-          tit->second->addCoverage(utf8Text, i);
-        } else {
-          tit->second->build(utf8Text, i);
-        }
+        const bool stepOk = accumulate ? tit->second->addCoverage(utf8Text, i) : tit->second->build(utf8Text, i);
+        ok = ok && stepOk;
       }
     }
-    return;
+    return ok;
   }
 #endif
 
@@ -161,11 +164,11 @@ void FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
         if (!missing.empty()) fallbackSdFont_->prewarm(missing.c_str(), styleMask);
       }
     }
-    return;
+    return true;
   }
 
   // Standard compressed font prewarm path: loop over all requested styles
-  if (!fontDecompressor_ || fontMap_.count(fontId) == 0) return;
+  if (!fontDecompressor_ || fontMap_.count(fontId) == 0) return true;
 
   const auto& family = fontMap_.at(fontId);
   for (uint8_t i = 0; i < 4; i++) {
@@ -193,18 +196,22 @@ void FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
     std::string missing;
     const auto* p = reinterpret_cast<const unsigned char*>(utf8Text);
     uint32_t cp;
+    EpdGlyph scratch;
     while ((cp = utf8NextCodepoint(&p)) != 0) {
-      if (!family.getGlyphResident(cp)) appendUtf8(missing, cp);
+      if (!family.getGlyphResident(cp, scratch)) appendUtf8(missing, cp);
     }
     if (!missing.empty()) fallbackSdFont_->prewarm(missing.c_str(), styleMask);
   }
+  return true;
 }
 
-void FontCacheManager::logStats(const char* label) {
-  if (fontDecompressor_) fontDecompressor_->logStats(label);
-  for (auto& [id, font] : sdCardFonts_) {
-    font->logStats(label);
-  }
+int FontCacheManager::getIdleLookaheadPages(const int fontId) const {
+#if CROSSPOINT_VECTOR_FONTS
+  return ttfFonts_.count(fontId) > 0 ? 5 : 1;
+#else
+  (void)fontId;
+  return 1;
+#endif
 }
 
 void FontCacheManager::resetStats() {
@@ -253,6 +260,7 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
   while (*cursor) {
     const uint32_t codepoint = utf8NextCodepoint(&cursor);
     if (codepoint == 0) break;
+    if (shaping::isPositionToken(codepoint)) continue;  // modifies the next glyph; has no glyph of its own
 
     const uint32_t packed = (static_cast<uint32_t>(fontSlot) << SCAN_FONT_SHIFT) |
                             (static_cast<uint32_t>(resolvedStyle) << SCAN_STYLE_SHIFT) | codepoint;
@@ -281,19 +289,22 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
 
 // --- PrewarmScope implementation ---
 
-FontCacheManager::PrewarmScope::PrewarmScope(FontCacheManager& manager) : manager_(&manager) {
+FontCacheManager::PrewarmScope::PrewarmScope(FontCacheManager& manager, const bool accumulate)
+    : manager_(&manager), accumulate_(accumulate) {
   manager_->scanMode_ = ScanMode::Scanning;
-  manager_->clearCache();
-  manager_->resetStats();
+  if (!accumulate_) {
+    manager_->clearCache();
+    manager_->resetStats();
+  }
   manager_->scanCodepointCount_ = 0;
   manager_->scanFontCount_ = 0;
   manager_->scanOverflowWarned_ = false;
   memset(manager_->scanGroupCounts_, 0, sizeof(manager_->scanGroupCounts_));
 }
 
-void FontCacheManager::PrewarmScope::endScanAndPrewarm() {
+bool FontCacheManager::PrewarmScope::endScanAndPrewarm() {
   manager_->scanMode_ = ScanMode::None;
-  if (manager_->scanCodepointCount_ == 0) return;
+  if (manager_->scanCodepointCount_ == 0) return true;
 
   std::sort(manager_->scanCodepoints_, manager_->scanCodepoints_ + manager_->scanCodepointCount_);
 
@@ -305,6 +316,7 @@ void FontCacheManager::PrewarmScope::endScanAndPrewarm() {
   // Each packed entry provides four bytes, enough for one UTF-8 codepoint.
   // Encoding high groups first means a terminator can overwrite only a group
   // that has already been prewarmed; unread lower groups remain intact.
+  bool ok = true;
   for (int group = SCAN_GROUP_COUNT - 1; group >= 0; group--) {
     const uint16_t groupCount = manager_->scanGroupCounts_[group];
     if (groupCount == 0) continue;
@@ -321,24 +333,42 @@ void FontCacheManager::PrewarmScope::endScanAndPrewarm() {
     const uint8_t fontSlot = static_cast<uint8_t>(group) / 4;
     const uint8_t style = static_cast<uint8_t>(group) & 0x03;
     // This group is the complete glyph set for one font/style in this render.
-    manager_->prewarmCache(manager_->scanFontIds_[fontSlot], utf8Text, 1 << style, /*accumulate=*/false);
+    const bool stepOk = manager_->prewarmCache(manager_->scanFontIds_[fontSlot], utf8Text, 1 << style, accumulate_);
+    ok = ok && stepOk;
   }
 
   manager_->scanCodepointCount_ = 0;
   manager_->scanFontCount_ = 0;
   memset(manager_->scanGroupCounts_, 0, sizeof(manager_->scanGroupCounts_));
+  return ok;
+}
+
+void FontCacheManager::PrewarmScope::endScanAndVisit(const ScanVisitor visit, void* ctx) {
+  manager_->scanMode_ = ScanMode::None;
+  for (uint16_t i = 0; i < manager_->scanCodepointCount_; i++) {
+    const uint32_t packed = manager_->scanCodepoints_[i];
+    const uint8_t fontSlot = static_cast<uint8_t>(packed >> SCAN_FONT_SHIFT);
+    const uint8_t style = static_cast<uint8_t>((packed >> SCAN_STYLE_SHIFT) & 0x03);
+    visit(ctx, manager_->scanFontIds_[fontSlot], style, packed & SCAN_CODEPOINT_MASK);
+  }
+  manager_->scanCodepointCount_ = 0;
+  manager_->scanFontCount_ = 0;
+  memset(manager_->scanGroupCounts_, 0, sizeof(manager_->scanGroupCounts_));
+  active_ = false;
 }
 
 FontCacheManager::PrewarmScope::~PrewarmScope() {
   if (active_) {
     endScanAndPrewarm();  // no-op if already called
-    manager_->clearCache();
+    if (!accumulate_) manager_->clearCache();
   }
 }
 
 FontCacheManager::PrewarmScope::PrewarmScope(PrewarmScope&& other) noexcept
-    : manager_(other.manager_), active_(other.active_) {
+    : manager_(other.manager_), active_(other.active_), accumulate_(other.accumulate_) {
   other.active_ = false;
 }
 
-FontCacheManager::PrewarmScope FontCacheManager::createPrewarmScope() { return PrewarmScope(*this); }
+FontCacheManager::PrewarmScope FontCacheManager::createPrewarmScope(const bool accumulate) {
+  return PrewarmScope(*this, accumulate);
+}

@@ -3,6 +3,7 @@
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
+#include <I18n.h>
 #include <MangaPanel.h>
 #include <Memory.h>
 
@@ -20,6 +21,7 @@
 #include "XtcReaderActivity.h"
 #include "activities/util/BmpViewerActivity.h"
 #include "components/SyncedPositionPrompt.h"
+#include "fontIds.h"
 #include "util/BookProgress.h"
 #include "util/PluginEvents.h"
 #include "util/RemoteProgress.h"
@@ -71,12 +73,21 @@ void ReaderActivity::markPageRendered() {
     paceHasAnchor = false;
     return;
   }
+  int file = -1;
+  const int32_t chars = charsReadInFile(file);
   if (forwardTurn && paceHasAnchor) {
     const uint32_t seconds = (now - paceAnchorMs) / 1000;
-    if (seconds >= 2 && seconds <= 1800) readingPace.addPage(seconds, progressBp - paceAnchorBp);
+    // A turn into the next file has no measurable span: its page counts toward the progress speed
+    // only.
+    const bool sameFile = file >= 0 && file == paceAnchorFile;
+    const int32_t charsDelta =
+        sameFile && chars >= 0 && paceAnchorChars >= 0 && chars >= paceAnchorChars ? chars - paceAnchorChars : -1;
+    if (seconds >= 2 && seconds <= 1800) readingPace.addPage(seconds, progressBp - paceAnchorBp, charsDelta);
   }
   paceAnchorMs = now;
   paceAnchorBp = progressBp;
+  paceAnchorChars = chars;
+  paceAnchorFile = file;
   paceHasAnchor = true;
 }
 
@@ -99,8 +110,18 @@ void ReaderActivity::onEnter() {
     APP_STATE.saveToFile();
   }
 
-  sdFontSystem.ensureLoaded(renderer);
+  if (usesReaderFonts()) {
+    RenderLock lock;
+    sdFontSystem.ensureLoaded(renderer);
+  } else {
+    // No book text: the reader font leaves RAM while the book is open, and so does the CJK
+    // companion, since releasing resident fonts does not decide what comes back.
+    RenderLock lock;
+    sdFontSystem.releaseAllResidentFonts(renderer);
+    sdFontSystem.setCjkFallbackNeeded(renderer, CjkScript::None);
+  }
   if (!loadBook()) {
+    restoreReaderFonts();
     if (!handleLoadFailure()) finish();
     return;
   }
@@ -138,9 +159,13 @@ void ReaderActivity::onExit() {
   // Before onReaderExit(): it releases the book (and may move a finished one), after which
   // neither the session's document id nor the exit percentage can be computed.
   flushReaderSession();
+  // The first page can finish rendering after the last reader loop. Recorded here, while the book
+  // is still loaded: after onReaderExit() its title, author and cover read as empty.
+  rememberBookOnceRendered();
   const ScreenshotInfo exitInfo = hasBook() ? getScreenshotInfo() : ScreenshotInfo{};
   const bool hadBook = hasBook();
   onReaderExit();
+  restoreReaderFonts();
   // Read from the saved progress, as on entry, so a book opened without moving compares equal.
   if (hadBook) remoteProgress::readHere(bookPath, enterPercent, loadOwnBookProgress(bookPath));
 
@@ -171,8 +196,15 @@ void ReaderActivity::onExit() {
 
 void ReaderActivity::prepareForSleep() { flushReaderSession(); }
 
+// Home and the next reader need the user's font again after a reader that released it.
+void ReaderActivity::restoreReaderFonts() {
+  if (usesReaderFonts()) return;
+  RenderLock lock;
+  sdFontSystem.ensureLoaded(renderer);
+}
+
 void ReaderActivity::flushReaderSession() {
-  sessionReporter.flush(bookPath, bookPath);
+  sessionReporter.flush(bookPath, sessionDocumentPath());
   const std::string pacePath = paceFilePath();
   if (!pacePath.empty()) readingPace.save(pacePath);
 }
@@ -197,6 +229,10 @@ void ReaderActivity::loop() {
         })) {
       return;
     }
+  }
+  if (!hyphenationPackOffered && pageRendered.load(std::memory_order_acquire) && !isAtEndOfBook()) {
+    hyphenationPackOffered = true;
+    if (offerHyphenationPack()) return;
   }
   readerLoop();
 }
@@ -271,13 +307,19 @@ bool ReaderActivity::renderEndOfBook(const char* logTag) {
     if (!endOfBookOptions->menuActive()) {
       // The stamp counts the read up to this screen, so its last minutes go in first.
       ReaderUtils::flushReadingStats(readingSessionStartMs, true, bookPath.c_str(), getBookLanguage(), true);
-      endOfBookOptions->loadOnce(bookPath, getBookTitle(), getBookLanguage(),
-                                 prepareEndOfBookCover(EndOfBookOptions::COVER_HEIGHT));
+      endOfBookOptions->loadOnce(
+          bookPath, getBookTitle(), getBookLanguage(),
+          [](void* ctx, const int height) { return static_cast<ReaderActivity*>(ctx)->prepareEndOfBookCover(height); },
+          this);
     }
     // Release-publish AFTER loadOnce() so the main task's acquire load can't
     // observe an object whose names/selector are still being populated.
     endOfBookOptionsReady.store(true, std::memory_order_release);
     endOfBookOptions->render(renderer, mappedInput);
+  } else {
+    // No memory for the suggestions: still say where the reader is.
+    renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() * 3 / 8, tr(STR_END_OF_BOOK), true,
+                              EpdFontFamily::BOLD);
   }
   renderer.displayBuffer();
   // Credits the last page's dwell and brings the session's progress to the end of the book.

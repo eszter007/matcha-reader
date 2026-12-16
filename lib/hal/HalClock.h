@@ -39,10 +39,6 @@ class HalClock {
   // Returns false if RTC is not available.
   bool localTime(struct tm& out) const;
 
-  // Get current local hour (0-23) and minute (0-59).
-  // Returns false if RTC is not available.
-  bool getTime(uint8_t& hour, uint8_t& minute) const;
-
   // Format the local time into a caller-provided buffer.
   // 24h mode produces "HH:MM" (needs >=6 bytes); 12h mode produces "H:MM AM"/"HH:MM PM" (needs >=9 bytes).
   // Returns false if RTC is not available.
@@ -55,7 +51,10 @@ class HalClock {
   //
   // Debouncing (skip if already synced once) is enforced by the caller, not here,
   // so the HAL stays free of any app-layer settings dependency.
-  bool syncFromNTP();
+  //
+  // `shouldAbort`, when given, is polled while waiting for the answer; true stops the wait and the
+  // sync reports failure.
+  bool syncFromNTP(bool (*shouldAbort)(void* ctx) = nullptr, void* ctx = nullptr);
 
   // --- System-time keeping for devices WITHOUT the DS3231 (X4) ---
   // The ESP32's internal RTC timer keeps time(nullptr) ticking across deep sleep and software
@@ -68,7 +67,8 @@ class HalClock {
   // True when time(nullptr) is at least the firmware build date (i.e. was ever set).
   static bool systemTimeValid();
   // Boot: seed the system clock from the SD stash / build date when it is unset.
-  void restoreSystemTime() const;
+  // True when the clock had been lost and was seeded from the stash or build date.
+  bool restoreSystemTime() const;
   // Periodic (and after NTP sync): stash the current epoch to SD when valid.
   void persistSystemTime() const;
 

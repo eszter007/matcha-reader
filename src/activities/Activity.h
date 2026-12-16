@@ -34,6 +34,9 @@ class Activity {
   virtual void onExit();
   // Last chance to queue activity-owned state before sleep events are drained.
   virtual void prepareForSleep() {}
+  // Called on the loop task before the activity is replaced, without the render lock: stop
+  // long render-task work so the replacement does not wait for it.
+  virtual void onLeaving() {}
   virtual void loop() {}
 
   virtual void render(RenderLock&&) {}
@@ -60,6 +63,10 @@ class Activity {
   // The Sync Insights & Clock shortcut over this book: starts its progress sync with the clock and
   // Insights added. False when the screen has no book position to sync.
   virtual bool startShortcutSync() { return false; }
+  // A dictionary panel or word selection over a page: closes itself and the panels it was opened
+  // from. They draw on the page left in the framebuffer, with the book's fonts, so they cannot
+  // stay under a screen that takes either. False for every other screen.
+  virtual bool closeOverPage() { return false; }
   // Whether this screen keeps the font decompressor's 24KB glyph slab while it is in front. The
   // slab speeds up redraws of small screens; a screen that needs contiguous heap more (a book page,
   // Word Lookup) answers false. Applied by the render task before each render.
@@ -77,6 +84,9 @@ class Activity {
 
   // Finish this activity and return to the previous one on the stack (if any)
   static void finish();
+
+  // Finish with a cancelled result: the caller closes too (a panel's "back to the book").
+  void finishCancelled();
 
   // Convenience method to facilitate API transition to ActivityManager
   // TODO: remove this in near future

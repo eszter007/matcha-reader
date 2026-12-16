@@ -1,6 +1,7 @@
 #include "HomeCoverCache.h"
 
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <Logging.h>
 
 #include <algorithm>
@@ -38,9 +39,13 @@ void HomeCoverCache::invalidate(size_t index) {
 
 void HomeCoverCache::prepare() {
   const int orientation = static_cast<int>(renderer.getOrientation());
-  if (coverCacheOrientation != orientation) {
+  // Night mode stores images pre-inverted, so a snapshot from the other
+  // polarity would paste back as a negative.
+  const bool inverted = display.isInverted();
+  if (coverCacheOrientation != orientation || coverCacheInverted != inverted) {
     invalidate();
     coverCacheOrientation = orientation;
+    coverCacheInverted = inverted;
   }
 }
 
@@ -55,8 +60,8 @@ bool HomeCoverCache::paint(fui::Rect rect, size_t index, const std::string& path
     return true;
   }
   cached.valid = false;
-  // The Library grid's painter: cover art or the book icon over its title, the outline, the drop
-  // shadow and the progress badge. Drawn here so the PSRAM snapshot below captures all of it.
+  // The Library grid's painter: cover art or the book icon over its title, the outline
+  // and the progress badge. Drawn here so the PSRAM snapshot below captures all of it.
   UITheme::drawBookCover(renderer, Rect{rect.x, rect.y, rect.width, rect.height}, path, title, progressPercent);
   if (coverCache) {
     const size_t needed = renderer.getRegionByteSize(rect.x, rect.y, rect.width, rect.height);

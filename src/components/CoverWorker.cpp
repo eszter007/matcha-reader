@@ -1,6 +1,7 @@
 #include "CoverWorker.h"
 
 #include <Bitmap.h>
+#include <BitmapHelpers.h>
 #include <ContentCacheReclaim.h>
 #include <Epub.h>
 #include <FsHelpers.h>
@@ -8,6 +9,8 @@
 #include <Logging.h>
 #include <MangaPanel.h>
 #include <Xtc.h>
+
+#include "CoverCache.h"
 
 namespace {
 // Cover art is 2:3. Thumbs are checked against both dimensions, not just the height.
@@ -45,6 +48,7 @@ bool CoverWorker::thumbHeightValid(const std::string& thumbPath, const int h) {
   // per-pixel path (~250ms per cover, and clicks are dropped during such a render). Checking
   // only the height let those survive forever.
   const int expectedW = (h * COVER_ASPECT_NUM) / COVER_ASPECT_DEN;
+  if (!FsHelpers::hasCurrentThumbBmp("LIB", thumbPath, THUMB_BMP_FORMAT)) return false;
   HalFile f;
   if (!Storage.openFileForRead("LIB", thumbPath, f)) return false;
   Bitmap bmp(f);
@@ -117,6 +121,7 @@ void CoverWorker::runJob() {
       if (targetHeight <= 0 || shouldCancel(this)) continue;
       if (thumbHeightValid(mangaBook.getThumbBmpPath(targetHeight), targetHeight)) continue;
       Storage.remove(mangaBook.getThumbBmpPath(targetHeight).c_str());
+      CoverCache::invalidate(mangaBook.getThumbBmpPath(targetHeight));
       mangaBook.generateThumbBmp(targetHeight, &shouldCancel, this);
     }
     result.hasGridThumb = thumbHeightValid(mangaBook.getThumbBmpPath(job_.gridHeight), job_.gridHeight);
@@ -130,6 +135,8 @@ void CoverWorker::runJob() {
       if (targetHeight <= 0) continue;
       if (!loaded || shouldCancel(this)) break;
       if (thumbHeightValid(epub.getThumbBmpPath(targetHeight), targetHeight)) continue;
+      Storage.remove(epub.getThumbBmpPath(targetHeight).c_str());
+      CoverCache::invalidate(epub.getThumbBmpPath(targetHeight));
       epub.generateThumbBmp(targetHeight, &shouldCancel, this);
     }
     result.hasGridThumb = loaded && thumbHeightValid(epub.getThumbBmpPath(job_.gridHeight), job_.gridHeight);
@@ -165,6 +172,8 @@ void CoverWorker::runJob() {
       if (targetHeight <= 0) continue;
       if (!loaded || shouldCancel(this)) break;
       if (thumbHeightValid(xtc.getThumbBmpPath(targetHeight), targetHeight)) continue;
+      Storage.remove(xtc.getThumbBmpPath(targetHeight).c_str());
+      CoverCache::invalidate(xtc.getThumbBmpPath(targetHeight));
       xtc.generateThumbBmp(targetHeight, &shouldCancel, this);
     }
     result.hasGridThumb = loaded && thumbHeightValid(xtc.getThumbBmpPath(job_.gridHeight), job_.gridHeight);

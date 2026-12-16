@@ -2,6 +2,7 @@
 #include <I18n.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <span>
 #include <string>
@@ -20,6 +21,7 @@ enum class SettingAction {
   ClockSettings,
   KOReaderSync,
   SyncStats,
+  StatsDayStart,
   OPDSBrowser,
   Network,
   Bluetooth,
@@ -32,17 +34,29 @@ enum class SettingAction {
   TextSettings,
   Plugins,
   KeyboardLayouts,
+  UiFont,
   HomeButton,
+  ControlsPower,
+  ControlsFront,
+  ControlsSide,
+  ControlsTouch,
   LibrarySettings,
   SleepSettings,
+  LightSchedule,
   ShortcutsSettings,
   DictionarySettings,
+  InstallDictionary,
+  TranslationSettings,
+  HyphenationLanguages,
   About,
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
-  StrId nameId;
-  SettingType type;
+  StrId nameId{};
+  SettingType type{};
   uint8_t CrossPointSettings::* valuePtr = nullptr;
   std::vector<StrId> enumValues;
   std::span<const StrId> staticEnumValues;
@@ -100,10 +114,11 @@ struct SettingInfo {
     if (order.empty()) return slot;
     return slot < order.size() ? order[slot] : order[0];
   }
-  uint8_t slotFromStored(const uint8_t stored) const {
-    if (enumOrder.empty()) return stored;
-    const auto it = std::find(enumOrder.begin(), enumOrder.end(), stored);
-    return it != enumOrder.end() ? static_cast<uint8_t>(it - enumOrder.begin()) : 0;
+  uint8_t slotFromStored(const uint8_t stored) const { return slotFromStored(enumOrder, stored); }
+  static uint8_t slotFromStored(const std::vector<uint8_t>& order, const uint8_t stored) {
+    if (order.empty()) return stored;
+    const auto it = std::find(order.begin(), order.end(), stored);
+    return it != order.end() ? static_cast<uint8_t>(it - order.begin()) : 0;
   }
   // The labels in menu order. Returned by value: the popup wants a contiguous array and the
   // reordered view does not exist anywhere else. At most SIDE_BUTTON_ACTION_COUNT entries.
@@ -217,22 +232,6 @@ struct SettingInfo {
     s.stringGetter = std::move(getter);
     s.stringSetter = std::move(setter);
     s.key = key;
-    s.category = category;
-    return s;
-  }
-
-  // For a toggle backed by state outside CrossPointSettings (e.g. a per-book override that
-  // lives on the reader activity, not the settings singleton). Reuses the existing uint8_t
-  // valueGetter/valueSetter fields -- no struct layout change -- so the TOGGLE branches in
-  // SettingsActivity that already check valueGetter/valueSetter (mirroring the DynamicEnum
-  // path) work unmodified.
-  static SettingInfo DynamicToggle(StrId nameId, std::function<bool()> getter, std::function<void(bool)> setter,
-                                   StrId category = StrId::STR_NONE_OPT) {
-    SettingInfo s;
-    s.nameId = nameId;
-    s.type = SettingType::TOGGLE;
-    s.valueGetter = [g = std::move(getter)]() -> uint8_t { return g() ? 1 : 0; };
-    s.valueSetter = [st = std::move(setter)](const uint8_t v) { st(v != 0); };
     s.category = category;
     return s;
   }

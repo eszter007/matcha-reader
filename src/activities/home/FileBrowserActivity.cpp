@@ -9,7 +9,6 @@
 #include <Utf8.h>
 
 #include <algorithm>
-#include <functional>
 #include <iterator>  // std::back_inserter, in the recency sort
 
 #include "ClippingStore.h"
@@ -32,36 +31,6 @@ namespace fui = freeink::ui;
 namespace {
 constexpr unsigned long GO_HOME_MS = 1000;
 constexpr size_t NAME_BUFFER_SIZE = 500;
-
-std::string getBookCachePath(const std::string& path) {
-  const char* prefix = nullptr;
-  if (FsHelpers::hasReflowableBookExtension(path)) {
-    prefix = "epub_";
-  } else if (FsHelpers::hasXtcExtension(path)) {
-    prefix = "xtc_";
-  } else {
-    return "";
-  }
-  return std::string("/.crosspoint/") + prefix + std::to_string(std::hash<std::string>{}(path));
-}
-
-bool moveStatePath(const std::string& oldPath, const std::string& newPath, bool& moved) {
-  moved = false;
-  if (oldPath.empty() || !Storage.exists(oldPath.c_str())) return true;
-  if (Storage.exists(newPath.c_str())) {
-    LOG_ERR("FileBrowser", "Rename state target already exists: %s", newPath.c_str());
-    return false;
-  }
-  moved = Storage.rename(oldPath.c_str(), newPath.c_str());
-  if (!moved) LOG_ERR("FileBrowser", "Failed to move rename state: %s -> %s", oldPath.c_str(), newPath.c_str());
-  return moved;
-}
-
-void rollBackStatePath(const std::string& oldPath, const std::string& newPath, const bool moved) {
-  if (moved && !Storage.rename(newPath.c_str(), oldPath.c_str())) {
-    LOG_ERR("FileBrowser", "Failed to roll back rename state: %s -> %s", newPath.c_str(), oldPath.c_str());
-  }
-}
 }  // namespace
 
 std::string getFileExtension(const std::string& filename);
@@ -90,9 +59,10 @@ void formatFileExtension(const std::string& filename, char* buffer, const size_t
 }
 
 FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                         std::string initialPath, const Mode mode)
+                                         std::string initialPath, const Mode mode, const bool fromLibrary)
     : UiListActivity("FileBrowser", renderer, mappedInput, /*wantsTouchLongPress=*/true),
       mode(mode),
+      fromLibrary(fromLibrary),
       basepath(initialPath.empty() ? "/" : std::move(initialPath)) {}
 
 void FileBrowserActivity::loadFiles() {
@@ -211,9 +181,13 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
   const std::string& entry = self->files[index];
   formatFileName(entry, self->rowNameBuf, sizeof(self->rowNameBuf));
   item.label = self->rowNameBuf;
-  formatFileExtension(entry, self->rowExtBuf, sizeof(self->rowExtBuf));
-  if (self->rowExtBuf[0] != '\0') {
-    item.value = self->rowExtBuf;
+  // With extensions hidden the row has no value column, so the name gets the full width. A name that is only an
+  // extension (".epub", " .epub") keeps it, or the row would have no visible text.
+  if (SETTINGS.showFileExtensions || self->rowNameBuf[strspn(self->rowNameBuf, " ")] == '\0') {
+    formatFileExtension(entry, self->rowExtBuf, sizeof(self->rowExtBuf));
+    if (self->rowExtBuf[0] != '\0') {
+      item.value = self->rowExtBuf;
+    }
   }
   item.icon = listIconFor(UITheme::getFileIcon(entry));
   item.actionValue = static_cast<int16_t>(index);
@@ -256,9 +230,7 @@ void FileBrowserActivity::prewarmRowGlyphs(const int start) {
 }
 
 void FileBrowserActivity::onEnter() {
-  // Entered as the Library's Files tab: the cursor carries on from the band the previous screen
-  // left it on, so Confirm keeps stepping the same ring instead of opening the first row.
-  topBandFocused = showsLibraryTabs();
+  topBandFocused = false;
   UiListActivity::onEnter();
 
   fileNameBuffer = makeUniqueNoThrow<char[]>(NAME_BUFFER_SIZE);
@@ -418,12 +390,14 @@ void FileBrowserActivity::activateSelected() {
   // buildScreen() runs on the render task and reads basepath plus `files`
   // through the row provider; mutate only under the render lock.
   RenderLock lock(*this);
-  if (basepath.back() != '/') basepath += "/";
+  // A file open can fail and leave this screen up, so only a directory change edits basepath.
+  std::string dir = basepath;
+  if (dir.back() != '/') dir += "/";
 
   if (isDirectory) {
     // A manga book IS a directory (page images + panels.idx), so it must open as a book rather
     // than be navigated into. Upstream has no manga and navigates every directory.
-    const std::string dirPath = basepath + entry.substr(0, entry.length() - 1);
+    const std::string dirPath = dir + entry.substr(0, entry.length() - 1);
     if (manga::MangaBook::isMangaFolder(dirPath)) {
       lock.unlock();  // onSelectBook launches an activity; don't hold the lock across it
       onSelectBook(dirPath);
@@ -436,7 +410,7 @@ void FileBrowserActivity::activateSelected() {
     lock.unlock();
     requestUpdate();
   } else {
-    const std::string fullPath = basepath + entry;
+    const std::string fullPath = dir + entry;
     lock.unlock();  // onSelectBook launches an activity; don't hold the lock across it
     onSelectBook(fullPath);
   }
@@ -448,9 +422,16 @@ void FileBrowserActivity::showEntryActions() {
     return;
   }
 
+  const std::string& entry = files[nav.selected];
+  const bool isDirectory = entry.back() == '/';
+  const int nameLength = static_cast<int>(isDirectory ? entry.size() - 1 : entry.size());
+  snprintf(fileNameBuffer.get(), NAME_BUFFER_SIZE, "%.*s", nameLength, entry.c_str());
+  utf8ComposeNfcInPlace(fileNameBuffer.get());
+
   // Folders rename too: renamePathWithState() carries the reading state of every book inside.
-  static constexpr StrId FILE_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE, StrId::STR_RENAME};
-  optionPopup.show(StrId::STR_FILENAME, FILE_OPTIONS, 3, 0, [this](const int index) {
+  const char* fileActionOptions[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_RENAME)};
+  RenderLock lock(*this);
+  optionPopup.show("", fileNameBuffer.get(), fileActionOptions, 3, /*currentIndex=*/0, [this](const int index) {
     if (index == 0) {
       activateSelected();
     } else if (index == 1) {
@@ -459,6 +440,7 @@ void FileBrowserActivity::showEntryActions() {
       startRename();
     }
   });
+  lock.unlock();
   requestUpdate();
 }
 
@@ -552,6 +534,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
   // reading state cannot be preserved on one path and dropped on the other. It carries every
   // book under a folder, and puts everything back if any part fails.
   if (!renamestate::renamePathWithState(oldPath, newPath, "FileBrowser")) return;
+  sleepImageChanged(newPath.c_str());
   if (APP_STATE.openEpubPath == oldPath) {
     APP_STATE.openEpubPath = newPath;
     if (!APP_STATE.saveToFile()) LOG_ERR("FileBrowser", "Failed to save renamed open-book path");
@@ -637,8 +620,8 @@ bool FileBrowserActivity::handleButtons() {
         res.isCancelled = true;
         setResult(std::move(res));
         finish();
-      } else if (showsLibraryTabs()) {
-        // This view is the Library's Files tab, so its root belongs to the Library, not Home.
+      } else if (isLibraryFiles()) {
+        // Opened from the Library, so its root returns there, not Home.
         LibraryTabs::activate(LibraryTabs::Books);
       } else {
         onGoHome();
@@ -667,15 +650,12 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Content below the GUI.drawHeader band, above the button hints -- or above the tab bar that
   // replaces them in the Cover Grid theme, so the last row clears it instead of hiding behind it.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(HomeTabBar::bottomInset()), 0});
-  // The Library's own band, with Files marked: this screen is that tab, so leaving it for Books
-  // or Shelves is a tab switch rather than a trip back through Home.
-  if (showsLibraryTabs()) {
-    LibraryTabs::buildBand(screen, renderer, LibraryTabs::Files, topBandFocused, mappedInput.hasTouch(), ACTION_TAB);
-  } else {
-    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
-  }
+  screen.setContentMarginFromScreen(
+      fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
+                  static_cast<int16_t>(hasTabBar() ? HomeTabBar::bottomInset()
+                                                   : UITheme::getInstance().getMetrics().buttonHintsHeight),
+                  0});
+  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
 
   // Full path band at the bottom: separator on top, left-truncated so the
   // deepest directory stays visible.
@@ -754,7 +734,7 @@ void FileBrowserActivity::drawChrome() {
   // indicator; the rest of the screen renders through the app.
   // Back still means "up a folder" below the root; at the root the tab bar covers it.
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str(), nullptr,
-                 HomeTabBar::showsBackButton(hasTabBar() && basepath == "/"));
+                 HomeTabBar::showsBackButton(hasTabBar() && basepath == "/" && !isLibraryFiles()));
 }
 
 void FileBrowserActivity::drawFooter() {
@@ -762,7 +742,9 @@ void FileBrowserActivity::drawFooter() {
     UiListActivity::drawFooter();
     return;
   }
-  const char* backLabel = (basepath == "/") ? (mode == Mode::PickFirmware ? tr(STR_BACK) : tr(STR_HOME)) : tr(STR_BACK);
+  // Home only where Back really goes Home: the card root of a browse not opened from the Library.
+  const bool backGoesHome = basepath == "/" && mode == Mode::Books && !fromLibrary;
+  const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   // In PickFirmware mode, Confirm on a .bin returns the path to the caller (not "open"); show
   // STR_SELECT instead. Directories in the same picker still descend, so keep STR_OPEN there.
   const bool selectingFirmwareFile = mode == Mode::PickFirmware && !files.empty() && nav.selected >= 0 &&

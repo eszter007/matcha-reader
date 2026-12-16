@@ -1,4 +1,5 @@
 #pragma once
+#include <DictIndex.h>
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
@@ -9,8 +10,12 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <string>
+#include <vector>
 
+#include "BookCharCounts.h"
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
@@ -22,11 +27,29 @@
 #include "WordSelectionScan.h"
 #include "components/OptionPopup.h"
 #include "util/CjkScript.h"
+#include "util/Dictionary.h"
+#include "util/RecentPages.h"
+#include "util/SentenceMining.h"
 
 class EpubReaderActivity final : public ReaderActivity {
+#ifdef BOARD_HAS_PSRAM
+  // Reused for this reader's lifetime; never consumes internal RAM.
+  HalMemory::PsramBuffer grayPlanes;
+  size_t grayPlaneCapacity = 0;
+  // Two planes of planeBytes each in grayPlanes; false when PSRAM cannot hold them.
+  bool ensureGrayPlanes(size_t planeBytes);
+#endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section = nullptr;
   std::unique_ptr<VerticalSection> verticalSection = nullptr;
+  // Position in the active layout (vertical or horizontal); `fallback` when no chapter is loaded.
+  int shownPage(int fallback) const;
+  // Pages laid out so far; while a horizontal chapter builds, only up to its build watermark.
+  int builtPageCount(int fallback) const;
+  // The chapter's page total: estimated while the chapter builds, exact otherwise.
+  int chapterPageTotal(int fallback) const;
+  // Content offset of a page of the current chapter in the active layout; nullopt past the built pages.
+  std::optional<uint32_t> visibleOffsetForPage(int page) const;
   // Spine index whose vertical section last failed to build (e.g. transient low-heap allocation
   // failure). Prevents an immediate automatic retry loop: without this, verticalSection.reset()
   // on failure leaves `!verticalSection` true, so the very next render() call retries the same
@@ -126,12 +149,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // which recovers a transiently corrupt cache; capped so a persistently bad page can't spin forever.
   uint8_t pageLoadRetryCount = 0;
   static constexpr uint8_t MAX_PAGE_LOAD_RETRIES = 3;
-  bool skipNextButtonCheck = false;  // Skip button processing for one frame after subactivity exit
   bool automaticPageTurnActive = false;
   bool showBookmarkMessage = false;
-  // "No dictionary set" popup, shown when a lookup is triggered without a configured dictionary.
-  bool showDictionaryMessage = false;
-  unsigned long dictionaryMessageTime = 0UL;
   bool ignoreNextConfirmRelease = false;
   bool showFontDamagedMessage = false;
   unsigned long fontDamagedMessageTime = 0UL;
@@ -139,12 +158,15 @@ class EpubReaderActivity final : public ReaderActivity {
   StrId clippingMessage = StrId::STR_CLIPPING_SAVED;
   unsigned long clippingMessageTime = 0UL;
   bool currentPageBookmarked = false;
-  // Idle-time glyph prewarm: after a page settles, scan the LIKELY next page
-  // (scan mode draws nothing) and load its missing glyphs from SD during idle,
-  // so the next turn's in-render prewarm is a cache hit instead of ~100 ms of
-  // SD reads on the page-turn critical path. One attempt per position.
+  // Idle-time glyph prewarm: after a page settles, scan the pages after it (scan
+  // mode draws nothing) and load their missing glyphs during idle, so the next
+  // turn's in-render prewarm is a cache hit instead of ~100 ms of SD reads on the
+  // page-turn critical path. idlePrewarmOffset counts the pages warmed ahead of
+  // this position (FontCacheManager::getIdleLookaheadPages caps it).
   int idlePrewarmSpine = -1;
   int idlePrewarmPage = -1;
+  int idlePrewarmOffset = 0;
+  bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
   bool bookmarkRemoved = false;  // true when last toggle removed (controls popup text)
   std::vector<BookmarkEntry> cachedBookmarks;
@@ -153,8 +175,11 @@ class EpubReaderActivity final : public ReaderActivity {
   bool recentsEntryRemoved = false;
   // Per-book vertical text override: -1 = auto (detect from language), 0 = off, 1 = on
   int8_t verticalOverride = -1;
-  // Per-book furigana override: -1 = auto (on by default), 0 = off, 1 = on
+  // Per-book furigana override: -1 = follow the text profile, 0 = off, 1 = on
   int8_t furiganaOverride = -1;
+  // Per-book Furigana Size override: -1 = follow the text profile, else the size index. Stored with
+  // furiganaOverride (EpubReaderUtils::packFurigana).
+  int8_t furiganaSizeOverride = -1;
   // Per-book language (cjk::LanguageChoice): LANG_AUTO follows the tag, else the user's pick for a
   // mis-tagged book. Kept with the sniff result in the book's language.bin.
   uint8_t languageOverride = 0;
@@ -184,6 +209,9 @@ class EpubReaderActivity final : public ReaderActivity {
   int focusedTool = 0;  // the open panel's tool: 0=Contents, 1=Text, 2=Page, 4=More
   // Dock button cursor, a ReaderToolbarUi::kFocus* value: chapter steps, bookmark, then the tools.
   int toolbarControl = ReaderToolbarUi::kFocusFirstTool;
+  // Whether the dock shows Translate: a Gemini key is set. Checked when the dock opens.
+  bool translateAvailable_ = false;
+  bool toolShown(const int tool) const { return tool != ReaderToolbarUi::kTranslateTool || translateAvailable_; }
   int panelIndex = 0;  // selected row within the active panel
   // Panel list navigation: a tap steps one row, a hold jumps PANEL_HOLD_STEP rows in one go
   // (a contents list runs to hundreds of chapters). One jump per hold, not a repeat -- every
@@ -338,12 +366,19 @@ class EpubReaderActivity final : public ReaderActivity {
   // Set when the lazy extension start failed, so loop() doesn't retry (and log) every
   // tick; the blocking extension in render() remains the fallback past the watermark.
   bool partialRebuildStartFailed = false;
+  // Lazy restarts still allowed in this section after a heap stall suspended its build. Each
+  // waits until the heap is back above the build floors.
+  uint8_t stallRestartsLeft = 0;
+  static constexpr uint8_t MAX_STALL_RESTARTS = 2;
 
   // Last position persisted by render()'s saveProgress, used to skip redundant
   // writeAtomic calls on no-op re-renders (menu/bookmark/screenshot).
   int lastSavedSpineIndex = -1;
   int lastSavedPage = -1;
   int lastSavedPageCount = -1;
+  // Chapter title shown in the status bar, cached per spine item.
+  mutable int statusTitleSpine = -1;
+  mutable std::string statusTitle;
 
   void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
                       int orientedMarginBottom, int orientedMarginLeft, bool glyphsAlreadyWarm = false,
@@ -357,6 +392,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // false when the heap was too tight to prewarm -- rendering still works via the slower
   // per-glyph on-demand path.
   bool prewarmVerticalPageGlyphs(const VerticalPage& vpage);
+  // Glyphs of the page the book closes on, kept in its cache for a faster reopen.
+  void savePageGlyphSnapshot();
+  void restorePageGlyphSnapshot();
   // True only while a mid-build early render is running (the build is paused mid-layout and
   // resumes the moment it returns). Selects the conservative prewarm heap floor there, and the
   // reading floor everywhere else -- see prewarmVerticalPageGlyphs().
@@ -464,9 +502,48 @@ class EpubReaderActivity final : public ReaderActivity {
   // Set by tickVerticalBuild() when the build finished: the next render() positions the page in the
   // finished section instead of loading it. Loop and render task share it under the RenderLock.
   bool verticalBuildFinished_ = false;
+  // Overlay work the loop task handed to the render task because the render lock was taken (the
+  // render task holds it through a whole refresh). Taken once by the next render().
+  enum class OwedOverlayOp : uint8_t { None, PaintFirstOpen, PaintOver, Close };
+  std::atomic<uint8_t> owedOverlayOp_{static_cast<uint8_t>(OwedOverlayOp::None)};
+  // A first-open paint wins over a repaint: the snapshot must be taken of the bare page.
+  void oweOverlayPaint(bool firstOpen);
+  void oweOverlayClose() { owedOverlayOp_.store(static_cast<uint8_t>(OwedOverlayOp::Close)); }
+  OwedOverlayOp takeOwedOverlayOp() {
+    return static_cast<OwedOverlayOp>(owedOverlayOp_.exchange(static_cast<uint8_t>(OwedOverlayOp::None)));
+  }
+  // A close the render task was asked to do: from then on the page is drawn without the chrome and
+  // input goes to the page. overlay and toolbarUi stay as they are until the loop task, which owns
+  // them, applies the close (applyPendingOverlayClose()).
+  std::atomic<bool> overlayClosePending_{false};
+  // Input reached the page while the close was owed: render the page instead of the snapshot.
+  std::atomic<bool> closeSnapshotStale_{false};
+  // Set once the setup in openOverlay() is complete; the render task draws no chrome before that.
+  std::atomic<bool> overlayReady_{true};
+  // What the render task draws: an overlay that is set up and not being closed.
+  // overlayReady_ is read first (acquire): it orders the reads of overlay and toolbarUi after it.
+  bool overlayDrawn() const {
+    return overlayReady_.load(std::memory_order_acquire) && !overlayClosePending_ && overlay != Overlay::None;
+  }
+  // The snapshot-and-chrome paint over the page in the framebuffer, with one fast refresh.
+  void paintOverlayOnPage(bool firstOpen);
+  // Restores the page under the chrome with the render lock held. True when the page is back on
+  // screen; false when the caller must render the page.
+  bool restorePageUnderOverlay();
+  // Loop task: drops overlay and toolbarUi once no render can be drawing them.
+  void applyPendingOverlayClose();
+  // Drops the vertical section, and with it a finish that render() has not placed yet. The only way
+  // the verticalSection member may be dropped.
+  void dropVerticalSection() {
+    verticalSection.reset();
+    verticalBuildFinished_ = false;
+  }
   // The page the last forward turn during a vertical build asked for, until the build shows it;
-  // -1 when none. Loop task only (turns, ticks, and the early render run inside a tick).
+  // -1 when none. Under buildTurnMutex_ while a build runs.
   int midBuildTurnTarget_ = -1;
+  // Orders a turn during a build (loop task) against the early render and the anchor's page
+  // renumbering (render task, or loop task inside a tick). Held only for a few stores.
+  std::mutex buildTurnMutex_;
   // Background-build accounting, logged when it finishes: ticks, time inside slices, wall time.
   uint32_t verticalTickCount_ = 0;
   uint32_t verticalTickBusyMs_ = 0;
@@ -478,10 +555,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // would misread every press as "past the last page" and jump to the next spine (observed:
   // a press during the build teleported the reader to the end of the book).
   std::atomic<bool> verticalBuildInProgress_{false};
-  // Totals the early-rendered page's status bar showed; see refreshEarlyPageStatusBar().
-  int earlyShownChapterPages_ = 0;
-  int earlyShownBookPages_ = 0;
-  void refreshEarlyPageStatusBar();
+  // The kept early page must be drawn again when its build ends; see repaintEarlyPageIfNeeded().
+  bool earlyPageNeedsRepaint_ = false;
+  void repaintEarlyPageIfNeeded();
   // True when the page currently on the panel drew images. Overlays opened on top
   // of it need a HALF pass to scrub the charge a FAST diff leaves behind.
   bool shownPageHasImages_ = false;
@@ -489,8 +565,20 @@ class EpubReaderActivity final : public ReaderActivity {
   // Written on the render task, read by pageTurn() on the loop() task.
   std::atomic<int> earlyDisplayedPage_{-1};
   bool earlyPageActuallyDisplayed_ = false;
+  uint32_t earlyPageLoanCount_ = 0;  // renderer.frameBufferLoanCount() when the early page was drawn
+  // Anchored relayout after a size change (see render()): the preview page's identity, and the
+  // real index of that page once the full build reaches it.
+  bool anchorPreviewBuild_ = false;
+  std::atomic<bool> anchorPreviewShown_{false};
+  std::atomic<int> anchorRealPage_{-1};
+  int anchorSeedPage_ = -1;  // the estimated index the preview was drawn at
+  uint32_t anchorPreviewStart_ = 0;
+  size_t anchorPreviewGlyphs_ = 0;
+  static void anchorPageThunk(void* ctx, int pageIndex);
   void silentIndexNextChapterIfNeeded(uint16_t viewportWidth, uint16_t viewportHeight);
-  bool saveProgress(int spineIndex, int currentPage, int pageCount, int8_t vertOverride, int8_t furiOverride);
+  // fallbackOffset: the content offset to record when the page has no layout to read one from.
+  bool saveProgress(int spineIndex, int currentPage, int pageCount, int8_t vertOverride, int8_t furiOverride,
+                    std::optional<uint32_t> fallbackOffset = std::nullopt);
   // Pages laid out per incremental-build pump: on the render path (catching up to the page
   // being shown) and per loop() tick (background build of a large chapter). Kept small so a
   // background build chunk never noticeably delays input or a pending render.
@@ -520,6 +608,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // Gate for a background build tick: true when the heap can take parse allocations.
   // Updates buildHeapPaused as a side effect.
   bool buildTickHeapGate();
+  // True when the heap is below the floors a background build tick needs.
+  static bool buildHeapBelowFloors();
   // Frees what reloads on demand (font caches, so the prewarmed-page claims go too). The one way
   // the reader trades caches for heap, in either layout.
   void releaseReloadableMemory();
@@ -580,10 +670,13 @@ class EpubReaderActivity final : public ReaderActivity {
   // Reopening a partial does NOT immediately restart its extension build (a whole-chapter
   // re-layout from page 0 -- minutes of background CPU + SD writes on a giant spine, wasted
   // when the reader never crosses the watermark that session). Instead loop() starts it once
-  // the reader is within this many pages of the watermark: at ~30s per page read and ~100-300ms
-  // per page rebuilt, this margin gives the rebuild ample runway to catch up (and finalize)
-  // before the reader arrives.
-  static constexpr int PARTIAL_REBUILD_START_MARGIN = BUILD_WINDOW_AHEAD;
+  // the reader is within partialRebuildStartMargin() pages of the watermark. The rebuild lays
+  // out every partial page again at ~100-150 ms each in the background, so the margin grows with
+  // the partial: a quarter of it keeps the rebuild ahead of a reader turning a page a second.
+  static constexpr int MIN_PARTIAL_REBUILD_START_MARGIN = BUILD_WINDOW_AHEAD;
+  static constexpr int partialRebuildStartMargin(const int partialPages) {
+    return partialPages / 4 > MIN_PARTIAL_REBUILD_START_MARGIN ? partialPages / 4 : MIN_PARTIAL_REBUILD_START_MARGIN;
+  }
   // Show the indexing popup when an initial build must lay out more than this many pages up front
   // (a deep resume/jump into a not-yet-built section), so it isn't a silent wait. Kept independent
   // of the small look-ahead window so ordinary landings stay popup-free.
@@ -602,6 +695,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool buildPopupPending = false;
   // Draw the indexing popup mid-build (parser image-probe callback and deadline backstop).
   void showBuildPopup();
+  // Uncompressed size of the current spine item, for the popup size gate.
+  size_t currentSpineBytes() const;
   // Map the cached content position into the rebuilt section (used after a
   // settings change re-paginates a chapter). Returns true if currentPage moved.
   // No-op while the section is still building or when the pagination is unchanged (plain resume).
@@ -611,10 +706,42 @@ class EpubReaderActivity final : public ReaderActivity {
   // a background section build finishes.
   void clearDeferredReposition();
   void rememberCurrentContentOffset();
+  // Where the last explicit jump (chapter, percent, bookmark, clipping, chapter skip) started.
+  // Jump Back returns there and records the page it leaves, so a second Jump Back undoes it.
+  struct JumpOrigin {
+    int spineIndex = 0;
+    int page = 0;
+    int totalPages = 0;
+    int bookPercent = 0;
+    std::optional<uint32_t> visibleTextOffset;
+  };
+  std::optional<JumpOrigin> jumpOrigin;
+  void rememberJumpOrigin();
+  void jumpBack();
+  // Jump Back's menu value ("42%"); empty without an origin.
+  void formatJumpBackTarget(char* buf, size_t size) const;
+  // Kept in jump.bin across sleep and reopening, consumed on load like links.bin.
+  void saveJumpOrigin() const;
+  void loadJumpOrigin();
+  // Recent Pages: written by saveProgress() on the render task, read on the loop task.
+  RecentPages recentPages;
+  mutable std::mutex recentPagesMutex;
+  // The place picked in the Recent Pages popup, for onReaderMenuConfirm(); 0 is the newest.
+  int pendingRecentPageIndex = -1;
+  void noteRecentPage(int spineIndex, int page, int pageCount, uint8_t percent, std::optional<uint32_t> offset);
+  // Places before the page on screen, as "Chapter · Page 3 · 21:14"; empty when there are none.
+  std::vector<std::string> recentPageLabels() const;
+  bool hasRecentPages() const;
+  void goToRecentPage(int index);
+  // Kept in recent.bin; rewritten when the book closes.
+  void saveRecentPages() const;
+  void loadRecentPages();
   // Jump to a percentage of the book (0-100), mapping it to spine and page.
   void jumpToPercent(int percent) override;
   bool writeSyncedPosition() override;
   int syncedPositionPercent() override;
+  bool offerHyphenationPack() override;
+  void offerDictionaryDownload();
   // The book position an Insights-synced position maps to, and its percent here; false when the book has
   // none, or has been read past it here (then it is dismissed).
   bool mapSyncedPosition(CrossPointPosition& out, int& percent);
@@ -623,6 +750,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // released the section.
   ChapterPosition chapterPosition() const;
   int bookPercentFor(const ChapterPosition& position) const;
+  // Book percentage of a page in a chapter, on the status bar's page model; -1 without one.
+  int bookPercentForPage(int spineIndex, int page, int pageCount) const;
+  static int bookmarkPercent(const void* ctx, const BookmarkEntry& bookmark);
   // Opens the reader menu for the current position (short-press Confirm)
   void openReaderMenu();
   // Toolbar reader menu (see Overlay above).
@@ -634,6 +764,12 @@ class EpubReaderActivity final : public ReaderActivity {
   void renderOverlay();
   std::string currentChapterTitle() const;
   int currentTocIndex() const;
+  // What a lookup screen needs from the book: the card's book fields, and where the word is for
+  // vocabulary history. `pageIndex` is 0-based in the current chapter.
+  sentencemining::BookContext lookupContext(std::string nextPageText, std::string language, int pageIndex);
+  // The book's series, read once for vocabulary history; for the Epub it was read from.
+  std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
+  const Epub* vocabularyMetadataBook = nullptr;
   // The open control panel's controls, in the order shown. Text: size, font, Focus Reading or
   // Furigana, more settings; Page: spacing, margins, alignment, orientation, writing. Alignment and
   // Focus Reading are for non-CJK books; Writing and Furigana for books that can be read vertically.
@@ -646,10 +782,11 @@ class EpubReaderActivity final : public ReaderActivity {
     Orientation,
     Writing,
     Furigana,
+    FuriganaSize,
     FocusReading,
     MoreSettings
   };
-  static constexpr int kMaxTextControls = 10;
+  static constexpr int kMaxTextControls = 11;
   int textControls(TextControl* out) const;
   // The open panel's rows, kept here rather than on the render task's stack.
   ReaderToolbarUi::TextRow panelRows_[kMaxTextControls];
@@ -657,14 +794,21 @@ class EpubReaderActivity final : public ReaderActivity {
   // A Text or Page change applied live but not yet written to the SD card: written once the
   // panel closes, not on every step.
   bool textSettingsDirty = false;
+  // Relayouts requested by the loop task vs. those render() has taken up. The settings document is
+  // not written while one is owed or its vertical build runs: both would hold the heap at once.
+  std::atomic<uint32_t> relayoutsRequested_{0};
+  std::atomic<uint32_t> relayoutsTaken_{0};
+  bool canSaveTextSettings() const;
   void saveTextSettingsIfDirty();
   // option >= 0: the tapped option cell (a stepper's 0 = smaller, 1 = larger); otherwise step
   // the value by `step` (a tap on the row's label, or a button on a Text toggle).
   void changeTextControl(TextControl control, int option, int step);
-  // Page panel on button boards: Left/Right edit this draft and only the panel redraws. It is
-  // applied in one re-layout when the toolbar closes (Confirm on a Page row, Back, or leaving).
+  // Page panel on button boards (Left/Right) and the Size stepper's taps edit this draft and only
+  // the panel redraws. It is applied in one re-layout when the toolbar closes (Confirm on a Page
+  // row, Back, or leaving).
   struct PageDraft {
     bool active = false;
+    uint8_t fontPointSize = 0;
     uint8_t lineSpacing = 0;
     uint8_t screenMargin = 0;
     uint8_t paragraphAlignment = 0;
@@ -675,6 +819,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void stepPageDraft(TextControl control, int step);
   void applyPageDraft();
   void showSizePopup();
+  void showFuriganaSizePopup();
+  char furiganaSizeLabel_[8] = {};  // the Furigana Size row's value
   void showFontPopup();
   void openTextSettingsFromPanel();
   // The text on the page on screen, empty for an image-only page.
@@ -702,7 +848,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void onLookupPanelResult(const ActivityResult& result);
   int clippingAtPoint(const Page& page, int x, int y) const;
   // True when (x, y) is on or near a word of the page on screen; a margin is not.
-  bool textAtPoint(int x, int y);
+  // reach: how far around text still counts, in half lines (1 = the usual half line).
+  // unknown: set when the page could not be checked in time (it is still drawing); returns false then.
+  bool textAtPoint(int x, int y, int reach = 1, bool* unknown = nullptr);
   // The horizontal page's text lines as the render task drew them, so textAtPoint() can answer on
   // the loop task without the render lock, which the render task holds for the whole e-ink refresh.
   // 64 lines x 8 bytes live in the activity; a page with more falls back to the locked scan.
@@ -760,6 +908,20 @@ class EpubReaderActivity final : public ReaderActivity {
   int prescanPage_ = -1;
   unsigned long prescanStartMs_ = 0;
   void stepLookupPrescan();
+  // Builds the index of each dictionary this book looks words up in, a slice at a time while the
+  // reader rests on a page, so the first lookup does not wait for it.
+  std::unique_ptr<Dictionary::IndexBuilder> dictIndexer_;
+  std::vector<std::string> dictIndexFolders_;
+  size_t dictIndexNext_ = 0;
+  bool dictIndexListed_ = false;
+  void stepDictionaryIndexing();
+  // The StarDict folders a lookup in this book asks, in order.
+  void lookupDictionaryFolders(std::vector<std::string>& out) const;
+  // Builds a missing or stale .spx sidecar for the Japanese/Chinese dictionaries while the reader
+  // rests on a page; the prescan waits for it, since it is slow without one.
+  std::unique_ptr<DictIndex::SpxBuilder> spxBuilder_;
+  bool spxChecked_ = false;
+  void stepSpxBuild();
   // Footnotes and translation float over the page. Picked from the reader menu, the framebuffer
   // still holds the menu, so they wait for render() to put the page back first: render() sets
   // panelPageReady once the page is drawn, and the next readerLoop() opens the panel.
@@ -827,17 +989,56 @@ class EpubReaderActivity final : public ReaderActivity {
     int count;
   };
   SectionPageSpan sectionPageSpan() const;
+  // Page of the ToC chapter (1-based), its page count, and book progress in percent, as the
+  // status bar and the toolbar show them.
+  struct ChapterPageInfo {
+    int page;
+    int count;
+    float bookPercent;
+  };
+  ChapterPageInfo chapterPageInfo() const;
   // The status bar's span when a lookup dropped the vertical build; see lookupPage_.
   SectionPageSpan lookupSpan_{1, 1};
   int pageBasedPercent(int spineIndex, int sectionPage) const;  // sectionPage is 1-based
+  // 1-based page in the whole book, 0 while the page model is unavailable. sectionPage is 1-based.
+  int bookPageFor(int spineIndex, int sectionPage) const;
   mutable int chapterSpanSpine = -1;
   mutable int chapterSpanLivePages = -1;
+  // Also keyed on the estimate: inside a build slice the watermark stays put while pages are laid out.
+  mutable int chapterSpanLiveTotal = -1;
   mutable bool chapterSpanVertical = false;
   // Part of the memo key: a span computed while a build held the card skipped the per-spine
   // probes, so it must be recomputed once the build releases it, even if nothing else changed.
   mutable bool chapterSpanBuildActive = false;
   mutable int chapterPagesBefore = 0;
   mutable int chapterPagesTotal = 0;
+  // Counted characters per spine file from its cached layout, 0 = not known. Filled only
+  // while the status bar shows the character count.
+  mutable std::vector<uint32_t> spineCharsReal;
+  // Every spine file's character count, kept across sessions and layout settings (chars.bin).
+  BookCharCounts storedChars;
+  // Set by the loop task when storedChars changed; the next status bar draw recomputes the totals.
+  mutable std::atomic<bool> storedCharsChanged{false};
+  // Where the idle character count goes on, and the files it could not read this session.
+  int charScanNext = 0;
+  int charScanErrors = 0;
+  bool storedCharsLoadFailed = false;  // no heap for the table this session: not retried
+  int charScanUnsaved = 0;
+  void stepCharScan();
+  // Characters in the files ahead of the one on screen and in all files, for the ToC chapter and
+  // for the book. A file with no known count is scaled from its size, which marks it estimated.
+  struct CharTotals {
+    uint32_t chapterBefore = 0;
+    uint32_t chapterTotal = 0;
+    uint32_t bookBefore = 0;
+    uint32_t bookTotal = 0;
+    bool chapterEstimated = false;
+    bool bookEstimated = false;
+    bool valid = false;
+  };
+  mutable CharTotals charTotals;
+  mutable bool chapterSpanChars = false;  // part of the memo key: the count was wanted
+  CharCount statusBarCharCount(uint8_t mode) const;
   mutable float chapterEndProgress = 1.0f;            // book progress (0-1) where the ToC chapter on screen ends
   mutable std::vector<uint16_t> spinePagesReal;       // 0 = not indexed yet
   mutable std::vector<uint16_t> spinePagesEffective;  // real or byte-estimated, never 0
@@ -857,8 +1058,11 @@ class EpubReaderActivity final : public ReaderActivity {
   // built without them silently fails every parameter check and rebuilds the chapter. Build
   // every horizontal spec through here rather than repeating the fixups at each call site.
   ReaderRenderSpec readerSpec(uint16_t viewportWidth, uint16_t viewportHeight) const;
+  void syncBookFonts();
   void restoreSavedPosition();
   bool useVerticalText() const;
+  // What the Tategaki/Zhipai setting picks for this book when it has no choice of its own.
+  bool globalVerticalText() const;
   // True when page turning should be reversed for this book: the toggle is on AND this book
   // actually reads right-to-left (vertical text). A horizontal Latin book is never reversed, even
   // with the toggle left on from a Japanese one.
@@ -873,6 +1077,8 @@ class EpubReaderActivity final : public ReaderActivity {
   uint8_t readerBottomReserve(bool verticalMode) const;
 
   bool useFurigana() const;
+  // The Furigana Size index in effect: the book's override, else the text profile's.
+  uint8_t furiganaSize() const;
   bool isJapaneseBook() const;
   bool isChineseBook() const;
   // Japanese or Chinese: contiguous CJK text that uses the scan-based word lookup, the vertical
@@ -894,6 +1100,17 @@ class EpubReaderActivity final : public ReaderActivity {
   bool showVerticalToggle() const;
   bool hideGenericLookup() const;
   void applyVerticalFuriganaOverride(int8_t verticalOverrideIn, int8_t furiganaOverrideIn);
+  // The vertical-text setting of the book's script (Tategaki or Zhipai), what a book with no
+  // choice of its own follows.
+  uint8_t profileVerticalMode() const;
+  // Around Text Settings: a vertical text or furigana value changed there applies to this book
+  // too, so the book's own choice for that value is dropped.
+  void rememberTextProfile();
+  void followTextProfileChanges();
+  uint8_t verticalModeBefore_ = 0;
+  uint8_t furiganaBefore_ = 1;
+  uint8_t furiganaSizeBefore_ = 1;
+  bool textProfileVisitOpen_ = false;
   // The language the book is read as: the override, else the EPUB tag when it names a CJK
   // language, else what the content sniff found, else the tag as written (possibly empty).
   std::string effectiveLanguage() const;
@@ -907,7 +1124,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // per-book setting changed).
   void dropSectionsKeepingPosition();
 
-  void drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
+  bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   // The orientation the current layout was built for. The control center's
   // orientation tile can move SETTINGS.orientation while this reader sits on
   // the activity stack, and Pop restores it without onEnter(), so the drift has
@@ -944,6 +1161,7 @@ class EpubReaderActivity final : public ReaderActivity {
   }
   void onReaderEnter() override;
   void onReaderExit() override;
+  void onLeaving() override;
   void readerLoop() override;
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
@@ -954,6 +1172,12 @@ class EpubReaderActivity final : public ReaderActivity {
   void beginLoanTimeSync();
   int getProgressBasisPoints() const override;
   bool hasTextProgress() const override { return textProgress() >= 0.0f; }
+  int32_t charsReadInFile(int& file) const override;
+  // Character counts feed the status bar's count and its time left (the reading speed).
+  static bool wantCharCounts() {
+    return SETTINGS.statusBarCharCount != CrossPointSettings::CHAR_COUNT_HIDE ||
+           SETTINGS.statusBarTimeLeft != CrossPointSettings::TIME_LEFT_HIDE;
+  }
   // Book progress (0-1) at the top of the page on screen, by share of text; -1 while unknown.
   float textProgress() const;
 
@@ -964,6 +1188,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Defined out of line: it settles a pending overlay refresh and drops the overlay's page
   // snapshot, so the activity cannot be destroyed with the framebuffer half-painted.
   ~EpubReaderActivity() override;
+  void prepareForSleep() override;
   void render(RenderLock&& lock) override;
   // Full CPU speed + fast loop ticks while a section build runs: at the low-power
   // frequency a giant chapter's background rebuild stretches from ~40s to many
@@ -987,6 +1212,9 @@ class EpubReaderActivity final : public ReaderActivity {
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }
   bool remoteShortcut(bool readerMenu) override;
+  // Auto page turn is reading without input, so it must not trip the sleep timeout. An open toolbar
+  // panel pauses it.
+  bool preventAutoSleep() override { return automaticPageTurnActive && overlay == Overlay::None; }
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;
 };

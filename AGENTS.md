@@ -27,6 +27,7 @@ Use the table to find guidance for the decisions being changed. Read relevant se
 | Routine builds or host setup | [existing environment](.agents/rules/environment.md#build-in-an-existing-environment) |
 | Personal build flags or ports | [local overrides](.agents/rules/environment.md#platformiolocalini-personal-overrides) |
 | Allocation size/failure, buffer or cache lifetime, hot-path containers, or hardware limits | [hardware-resources.md](.agents/rules/hardware-resources.md); use `heap-discipline` for allocation decisions |
+| Optional features in shared code, new struct fields or template code, device-specific code, or SDK bumps | [flash size](.agents/rules/hardware-resources.md#flash-size-unused-features-must-cost-nothing) |
 | Hardware/storage access, rendering contracts, input ownership, or SDK boundaries | [HAL contracts](.agents/rules/architecture-hal.md#hardware-abstraction-layer-hal) and relevant sections of `hal-and-abstractions` |
 | Build flags, dependencies, or board profiles | [build environment and flags](.agents/rules/architecture-hal.md#build-environment) |
 | C or C++ implementation | [coding conventions](.agents/rules/coding-standards.md#naming-conventions); consult the relevant pitfall/allocation section and use `control-flow-clarity` for state modeling |
@@ -46,19 +47,23 @@ Use the table to find guidance for the decisions being changed. Read relevant se
 
 Repository-local skills live under `.agents/skills/`. Their descriptions identify specific procedures to use when needed; a keyword match alone does not require loading a skill.
 
-## Human ownership
+## Ownership
 
 A PR is a long-term maintenance commitment. Working code is not enough: prefer the simplest design that meets the real requirement, fits `SCOPE.md`, and can be understood and maintained by its human owner.
 
-Fully autonomous end-to-end agents are forbidden. Review subagents inspect code,
-diffs, history, and recorded checks only. The main agent owns verification:
-reviewers may not write files (including temporary diagnostics), run tests/builds,
-commit, publish, deploy, or flash.
+Review subagents inspect code, diffs, history, and recorded checks only. The main
+agent owns verification: reviewers may not write files (including temporary
+diagnostics), run tests/builds, commit, publish, deploy, or flash.
 
-The human must write PR descriptions; agents may give concise factual notes and test
-results, never ready-to-paste PR prose. Creating/amending local commits requires
-explicit human approval. Push only on an explicit human instruction to push;
-edit/commit approval does not authorize it. Never open or close a PR.
+The agent may commit, push the feature branch to the user's fork, open a PR against
+`develop`, and merge or close its own PRs. Firmware/build changes are committed only
+after a complete handoff. The PR description follows
+[the PR template](.github/PULL_REQUEST_TEMPLATE.md): concise and factual. Changes
+reach `develop` and `master` through PRs, not direct pushes.
+
+Hardware testing must happen before a PR is opened. The agent may do it and own it on
+a connected device, or the human does. Whoever runs it reports what was run, what was
+seen, and what was not covered.
 
 Repository-facing prose: use plain English for non-native readers and standard
 technical terms when clearest. Code comments must be short and useful after merge; follow the
@@ -66,7 +71,7 @@ technical terms when clearest. Code comments must be short and useful after merg
 
 ## Mandatory firmware handoff
 
-For every logical change that can affect shipped firmware or its build—including C/C++, build configuration, partitions, code-generation sources, translations, and release scripts—the main agent must complete [firmware-handoff](.agents/skills/firmware-handoff/SKILL.md) before declaring the work ready or making an approved local commit. That skill owns the required checks, four independent reviews, bounded follow-up, and explicit human acceptance of behavior, architecture, and maintenance ownership.
+For every logical change that can affect shipped firmware or its build—including C/C++, build configuration, partitions, code-generation sources, translations, and release scripts—the main agent must complete [firmware-handoff](.agents/skills/firmware-handoff/SKILL.md) before declaring the work ready or committing. That skill owns the required checks, four independent reviews, bounded follow-up, and the plain-English handoff.
 
 Pure tests, diagnostics, documentation, and host-only Python scripts use a lighter review unless they alter firmware output or its build.
 
@@ -76,15 +81,13 @@ This concise handoff checklist is a hard requirement:
 - [ ] Read-only reviews completed for correctness, architecture, embedded constraints, and i18n/user documentation.
 - [ ] The main agent verified, deduplicated, and fixed findings, then reran affected reviews after material fixes.
 - [ ] The main agent explained the behavior and architecture in plain English to someone unfamiliar with the codebase.
-- [ ] The human was told to review the diff and explicitly confirmed understanding of the behavior and architecture and ownership of maintenance.
-- [ ] The agent gave a concrete hardware test plan and reminded the human that hardware testing is required before a PR can be opened.
-- [ ] The agent did not claim hardware verification and did not write a PR description.
+- [ ] Hardware testing was done before the PR was opened, by the agent on a connected device or by the human. The agent reported what it ran, what it saw, and what it did not cover.
 
 1. Stack Safety: Limit local function variables to < 256 bytes. The ESP32-C3 default stack is small; use std::unique_ptr or static pools for larger buffers.
 2. Heap Fragmentation: Avoid repeated new/delete in loops. Allocate buffers once during onEnter() and reuse them.
 3. Flash Persistence: Large constant data (UI strings, lookup tables) MUST be marked static const to stay in Flash (Instruction Bus), freeing DRAM.
 4. String Policy: Prohibit std::string and Arduino String in hot paths. Use std::string_view for read-only access and snprintf with fixed char[] buffers for construction.
-5. UI Strings: All user-facing text must use the `tr()` macro (e.g., `tr(STR_LOADING)`) for i18n support. Never hardcode UI strings directly. For the avoidance of doubt, logging messages (LOG_DBG/LOG_ERR) can be hardcoded, but user-facing text must use `tr()`.
+5. UI Strings: All user-facing text must use the `tr()` macro (e.g., `tr(STR_LOADING)`) for i18n support. Never hardcode UI strings directly. For the avoidance of doubt, logging messages (LOG_DBG/LOG_ERR) can be hardcoded, but user-facing text must use `tr()`. A message with a count (forms separated by `|`, such as `STR_DAYS_READ_IN_MONTH_FORMAT`) uses `I18N.formatCount()` instead (`I18N.formatCountOf()` for a position such as "3/12 books"); see `docs/i18n.md`, Count messages.
 6. `constexpr` First: Compile-time constants and lookup tables must be `constexpr`, not just `static const`. This moves computation to compile time, enables dead-branch elimination, and guarantees flash placement. Use `static constexpr` for class-level constants.
 7. `std::vector` Pre-allocation: Always call `.reserve(N)` before any `push_back()` loop. Each growth event allocates a new block (2×), copies all elements, then frees the old one — three heap operations that fragment DRAM. When the final size is unknown, estimate conservatively.
 8. SD Persistence Throttling: Settings, state, credentials, and other `PersistableStore` JSON files live on SD under `/.crosspoint/` through `HalStorage`; SPIFFS is not mounted. Guard redundant writes and debounce progress saves to avoid serialization, SD I/O, and `storageMutex` cost.
@@ -126,7 +129,7 @@ This concise handoff checklist is a hard requirement:
 
 ### Build Environment
 
-* **Standard**: C++20 (`-std=c++2a`). No Exceptions, No RTTI.
+* **Standard**: C++23 (`-std=gnu++2b`). No Exceptions, No RTTI.
 * **Logging**: ALWAYS use `LOG_INF`, `LOG_DBG`, or `LOG_ERR` from `Logging.h`. Raw Serial output is deprecated.
 * **Environments** (in `platformio.ini`):
   * `default`: Development (LOG_LEVEL=2, serial enabled)
@@ -755,8 +758,8 @@ upstream    https://github.com/crosspoint-reader/crosspoint-reader.git (fetch/pu
 ### Git Operation Rules
 
 1. Integration branches and PR comparisons target `develop`, not `master` or the remote's symbolic HEAD.
-2. Never push to any remote or open/close a PR without explicit user approval. Complete local work and any requested local commit, then stop.
-3. If the user explicitly approves a push, inspect remotes again and use `fork` for the feature branch unless the user specifies otherwise.
+2. The agent may commit, push feature branches, and open, merge, or close its PRs against `develop`. Changes reach `develop` and `master` through PRs, not direct pushes.
+3. Before pushing, inspect remotes again and push the feature branch to the user's fork (`fork`, or `origin` when that is the fork) unless the user specifies otherwise.
 4. Never add Claude, Codex, or assistant self-attribution as a commit co-author or generated-by trailer.
 5. When a change supersedes or adapts another person's PR, verify the original human author from Git/GitHub and add that person as `Co-Authored-By`; skip bot authors.
 
@@ -804,21 +807,16 @@ Tested in all 4 orientations with 5MB+ files.
 
 **DO commit when**:
 
-- User explicitly requests: "commit these changes"
-- Feature is complete and tested on device
+- Feature is complete and its checks pass
 - Bug fix is verified working
 - Refactoring preserves all functionality
 - All tests pass (`pio run` succeeds)
 
 **DO NOT commit when**:
 
-- Changes are untested on actual hardware
 - Build fails or has warnings
 - Experimenting or debugging in progress
-- User hasn't explicitly requested commit
 - Files excluded by `.gitignore` would be included — always run `git status` and cross-check against `.gitignore` before staging (e.g., `*.generated.h`, `.pio/`, `compile_commands.json`, `platformio.local.ini`)
-
-**Rule**: **If uncertain, ASK before committing.**
 
 ---
 
@@ -946,7 +944,7 @@ build_flags =
 4. ✅ **CI**: Fix GitHub Actions failures before review
 5. ✅ **Code review**: Ensure orientation-aware logic is correct in all 4 modes by inspecting switch/case coverage
 
-**Human tester scope** (flag these for the user):
+**Hardware scope** (the agent on a connected device, or the human; report what was not covered):
 6. 🔲 **Device**: Test on hardware
 7. 🔲 **Orientations**: Verify all 4 modes (Portrait/Inverted/Landscape CW/CCW)
 8. 🔲 **Heap**: `ESP.getFreeHeap()` > 50KB, no leaks

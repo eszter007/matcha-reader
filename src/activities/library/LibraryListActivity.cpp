@@ -21,11 +21,11 @@
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/HomeTabBar.h"
+#include "components/LibraryTabs.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "components/icons/headerIcons.h"
 #include "components/icons/listIcons.h"
-#include "components/icons/search32.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 
@@ -45,7 +45,9 @@ constexpr unsigned long LONG_PRESS_MS = 1000;
 constexpr int RECENT_TAB = 0;
 constexpr int TITLE_TAB = 1;
 constexpr int AUTHOR_TAB = 2;
-constexpr int TAB_SLOTS = AUTHOR_TAB + 1;
+// Files is the SD browser: selecting it switches activity (LibraryTabs::activate).
+constexpr int FILES_TAB = AUTHOR_TAB + 1;
+constexpr int TAB_SLOTS = FILES_TAB + 1;
 
 constexpr bool isDescending(const library::SortOrder order) {
   return order == library::SortOrder::RecentDesc || order == library::SortOrder::TitleDesc ||
@@ -70,16 +72,21 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
 const char* tabLabelFor(const int tab) {
   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
+  if (tab == FILES_TAB) return tr(STR_TAB_FILES);
   return tr(STR_LIBRARY_TAB_RECENT);
 }
 
 }  // namespace
 
-LibraryListActivity::LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+LibraryListActivity::LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const int initialTab)
     : UiTabListActivity("Library", renderer, mappedInput, true) {
-  // Three short tab labels: a full-slot pill would stretch across a third of
-  // the screen, so cap it at the label plus padding (slots stay put).
+  // Short tab labels: a full-slot pill would stretch across its whole slot, so
+  // cap it at the label plus padding (slots stay put).
   tabPillMaxPad = 16;
+  if (initialTab > RECENT_TAB && initialTab < FILES_TAB) {
+    activeTabIndex = initialTab;
+    sortOrder = orderForTab(initialTab, descendingTabs);
+  }
 }
 
 void LibraryListActivity::onEnter() {
@@ -91,6 +98,7 @@ void LibraryListActivity::onEnter() {
   RenderLock lock(*this);
   UiTabListActivity::onEnter();
   app.on(ACTION_SEARCH, &LibraryListActivity::searchActionTrampoline, this);
+  app.on(ACTION_FILES, &LibraryListActivity::filesActionTrampoline, this);
   app.on(ACTION_REBUILD, &LibraryListActivity::rebuildActionTrampoline, this);
   app.on(ACTION_BACK, &LibraryListActivity::backActionTrampoline, this);
 
@@ -157,8 +165,23 @@ int LibraryListActivity::selectedEntry() const {
 // list the reader narrowed down on purpose, and the ascending toggle asks for
 // oldest-first, which pinned fresh reads would contradict.
 int LibraryListActivity::pinnedCount() const {
+  if (openedOnly()) return pinnedTotal;
   if (activeTabIndex != RECENT_TAB || !query.empty() || !isDescending(sortOrder)) return 0;
   return pinnedTotal;
+}
+
+// With the setting on, the unfiltered Recent tab is the store alone, in either
+// direction. Search still covers the whole index.
+bool LibraryListActivity::openedOnly() const {
+  return SETTINGS.libraryRecentOpenedOnly != 0 && activeTabIndex == RECENT_TAB && query.empty();
+}
+
+// Store book behind a pinned entry; the ascending toggle reads the store backwards.
+const RecentBook* LibraryListActivity::storeBook(const int entry) const {
+  const auto& books = RECENT_BOOKS.getBooks();
+  const int count = std::min(static_cast<int>(books.size()), static_cast<int>(pinnedTotal));
+  if (entry < 0 || entry >= count) return nullptr;
+  return &books[static_cast<size_t>(isDescending(sortOrder) ? entry : count - 1 - entry)];
 }
 
 void LibraryListActivity::resolvePinned() {
@@ -203,9 +226,9 @@ void LibraryListActivity::refreshOverlap() {
 void LibraryListActivity::openSelectedBook() {
   std::string path;
   if (selectedEntry() < pinnedCount()) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    if (selectedEntry() >= static_cast<int>(books.size())) return;
-    path = books[static_cast<size_t>(selectedEntry())].path;
+    const RecentBook* book = storeBook(selectedEntry());
+    if (!book) return;
+    path = book->path;
   } else {
     if (!index.isOpen()) return;
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(selectedEntry())));
@@ -266,10 +289,10 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
   std::string title;
   const bool isStoreRow = entry < pinnedCount();
   if (isStoreRow) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    if (entry >= static_cast<int>(books.size())) return;
-    path = books[static_cast<size_t>(entry)].path;
-    title = books[static_cast<size_t>(entry)].title;
+    const RecentBook* book = storeBook(entry);
+    if (!book) return;
+    path = book->path;
+    title = book->title;
   } else {
     if (!index.isOpen()) return;
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
@@ -319,8 +342,8 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 void LibraryListActivity::swipeDelete(const int entry) {
   activeNav().selected = entry + 1;
   if (isRecentSort(sortOrder) && entry < pinnedCount()) {
-    const auto& book = RECENT_BOOKS.getBooks()[static_cast<size_t>(entry)];
-    promptDeleteBookByPath(book.path, book.title);
+    const RecentBook* book = storeBook(entry);
+    if (book) promptDeleteBookByPath(book->path, book->title);
   } else {
     promptDeleteBook(entry);
   }
@@ -421,7 +444,7 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
       if (!result.isCancelled) {
         LOG_DBG("LIB", "deleting %s", path.c_str());
         if (!removeBookFile(path)) LOG_ERR("LIB", "cannot delete %s", path.c_str());
-        if (RECENT_BOOKS.removeByPath(path)) RECENT_BOOKS.saveToFile();
+        RECENT_BOOKS.removeByPath(path);  // saves on removal
         GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
         rebuildIndex();
       }
@@ -468,7 +491,8 @@ void LibraryListActivity::openSearch() {
 }
 
 void LibraryListActivity::stepTab(const int direction) {
-  const int next = (activeTab() + (direction > 0 ? 1 : TAB_SLOTS - 1)) % TAB_SLOTS;
+  const int count = tabCount();
+  const int next = (activeTab() + (direction > 0 ? 1 : count - 1)) % count;
   selectTab(next, false);
 }
 
@@ -482,6 +506,10 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   closeSwipeDelete();
 #endif
   if (index < 0 || index >= TAB_SLOTS) return;
+  if (index == FILES_TAB) {
+    LibraryTabs::activate(LibraryTabs::filesTab());
+    return;
+  }
   if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
   sortOrder = orderForTab(index, descendingTabs);
   // The filter and the overlap rows hold positions in the old order, so they
@@ -499,7 +527,8 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
 
 void LibraryListActivity::toggleSortDirection() { selectTab(activeTab(), true); }
 
-int LibraryListActivity::tabCount() const { return TAB_SLOTS; }
+// Files is the header's folder button, not a tab.
+int LibraryListActivity::tabCount() const { return FILES_TAB; }
 
 int LibraryListActivity::activeTab() const { return activeTabIndex; }
 
@@ -512,6 +541,7 @@ fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
 
 int LibraryListActivity::bookRowCount() const {
   if (!query.empty()) return static_cast<int>(filteredCount);
+  if (openedOnly()) return pinnedTotal;
   // Pinned books already in the index are skipped below the pins, not doubled;
   // pinned books the index missed still show, so the difference stays split.
   const int pinned = pinnedCount();
@@ -700,8 +730,14 @@ void LibraryListActivity::backActionTrampoline(const fui::ActionEvent&, void* us
   static_cast<LibraryListActivity*>(user)->handleBackAction();
 }
 
+void LibraryListActivity::ringActivateHeaderButton(int /*index*/) { LibraryTabs::activate(LibraryTabs::filesTab()); }
+
 void LibraryListActivity::rebuildActionTrampoline(const fui::ActionEvent&, void* user) {
   static_cast<LibraryListActivity*>(user)->promptRebuildIndex();
+}
+
+void LibraryListActivity::filesActionTrampoline(const fui::ActionEvent&, void* /*user*/) {
+  LibraryTabs::activate(LibraryTabs::filesTab());
 }
 
 // Title and author for one entry, read straight from the index. Only ever
@@ -712,12 +748,11 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
   author.clear();
   if (fileName) fileName->clear();
   if (entry < pinnedCount()) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    if (entry < 0 || entry >= static_cast<int>(books.size())) return false;
-    const auto& book = books[static_cast<size_t>(entry)];
-    title = book.title;
-    author = book.author;
-    if (fileName) *fileName = book.path;
+    const RecentBook* book = storeBook(entry);
+    if (!book) return false;
+    title = book->title;
+    author = book->author;
+    if (fileName) *fileName = book->path;
     return true;
   }
   const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
@@ -738,6 +773,22 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
 
 bool LibraryListActivity::handleCustomInput() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
+
+  // Button boards: Left/Right step the tabs. TabRing takes Right past the last tab to the
+  // header's Files button; on the first tab Left keeps opening search.
+  if (tabsFocused() && !degraded && !mappedInput.hasTouch() && ringHeaderButton() < 0) {
+    using Button = MappedInputManager::Button;
+    if (mappedInput.wasPressed(Button::ScreenRight) && activeTab() < tabCount() - 1) {
+      navigationStartedOnTabs = false;
+      stepTab(1);
+      return true;
+    }
+    if (mappedInput.wasPressed(Button::ScreenLeft) && activeTab() > 0) {
+      navigationStartedOnTabs = false;  // the release must not open search
+      stepTab(-1);
+      return true;
+    }
+  }
 
   if (lockNextConfirmRelease && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     lockNextConfirmRelease = false;
@@ -793,7 +844,7 @@ void LibraryListActivity::navigateButtons() {
   const int count = listCount();
   if (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
       mappedInput.wasPressed(MappedInputManager::Button::NavPrevious)) {
-    navigationStartedOnTabs = tabsFocused();
+    navigationStartedOnTabs = tabsFocused() && ringHeaderButton() < 0;
   }
   // One ring, through TabRing: tabs, rows, bottom bar. Previous on the tabs is the exception:
   // it opens search on release (below), so it does not walk the ring from there.
@@ -806,7 +857,8 @@ void LibraryListActivity::navigateButtons() {
     const auto focus = ringFocus();
     if (focus == TabRing::Focus::BottomBar) return TabRing::step(*this, -1);
     if (focus == TabRing::Focus::TopTabs) {
-      if (degraded) TabRing::step(*this, -1);
+      // From the header button back to the tabs; on the tabs Previous opens search (below).
+      if (degraded || ringHeaderButton() >= 0) TabRing::step(*this, -1);
       return;
     }
     if (ringPos() <= 1) return TabRing::leaveContent(*this, -1);
@@ -820,6 +872,7 @@ void LibraryListActivity::navigateButtons() {
   // Settings keeps) and page-jumps once the selection is down in the rows,
   // where fast travel through a long shelf is what a hold means.
   buttonNavigator.onNextContinuous([this, count] {
+    if (ringHeaderButton() >= 0) return;  // a hold that reached the Files button stops there
     if (navigationStartedOnTabs) {
       // Back onto the tabs first: the press may have carried the cursor into the rows or, on an
       // empty list, into the bottom bar.
@@ -850,7 +903,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch | fui::InputLongPress;
   props.labelText = screen.theme().bodyText;
-  props.labelText.maxLines = 1;
+  props.labelText.maxLines = 2;
   // Breathing room between rows; the dense theme default packs the two-line
   // rows edge-to-edge.
   props.rowGap = std::max<int16_t>(screen.theme().listRowGap, 6);
@@ -975,8 +1028,8 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
     header.styles.normal.border = fui::Paint::solid(fui::Color::Black);
     header.styles.normal.borderWidth = theme.headerUnderline;
   }
-  header.trailingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
-  header.borderEdges = fui::EdgeBottom;
+  // Cover Grid draws no rule under any header (see BaseTheme::drawHeader); the tab band follows.
+  header.borderEdges = UITheme::hasCoverGridHome() ? fui::EdgesNone : fui::EdgeBottom;
   // Same battery/clock band as every GUI.drawHeader screen; the header
   // heights are unified across themes, so the buttons derive from the band.
   GUI.applyHeaderStatus(renderer, header);
@@ -986,25 +1039,40 @@ void LibraryListActivity::buildHeader(UiScreen& screen) {
     header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
     header.leadingAction = ACTION_BACK;
   }
-  if (!degraded) {
-    // Keep both touch actions together on the right; button boards reach
-    // rebuild through the row options menu.
-    header.trailingIcon = fui::bitmapFromIcon(icon_search_32);
-    header.trailingAction = ACTION_SEARCH;
-    if (mappedInput.hasTouch()) {
-      header.trailingAdjacentIcon = fui::bitmapFromIcon(icon_refresh_cw_32);
-      header.trailingAdjacentAction = ACTION_REBUILD;
-    }
-    // Vertical placement comes from applyHeaderStatus: buttons center on the
-    // unified band.
-  }
   const auto frameRect = screen.frame().screen();
   // Header and tabs share a screen-relative boundary, independent of bezel insets.
   const fui::Rect band = BaseTheme::headerBand(renderer,
                                                fui::Rect{frameRect.x, static_cast<int16_t>(metrics.topPadding),
                                                          frameRect.width, static_cast<int16_t>(metrics.headerHeight)},
                                                header);
+  // Right to left: files, search, and on touch rebuild (button boards reach it through the row options
+  // menu). Drawn here and not by fui::header, whose trailing slots cannot follow Cover Grid's narrower
+  // margin. Vertical placement comes from applyHeaderStatus.
+  const struct {
+    const freeink::Icon& icon;
+    fui::ActionId action;
+  } buttons[] = {{BaseTheme::menuFolderIcon(), ACTION_FILES},
+                 {BaseTheme::menuSearchIcon(), ACTION_SEARCH},
+                 {BaseTheme::menuRefreshIcon(), ACTION_REBUILD}};
+  const int buttonCount = degraded ? 0 : mappedInput.hasTouch() ? 3 : 2;
+  fui::Rect button = BaseTheme::headerTrailingRect(band, header);
+  button.x = static_cast<int16_t>(button.x + UITheme::sideMarginTrim());
+  const int16_t step = static_cast<int16_t>(button.width + 4);
+  // A centred title keeps the band's middle; only a left-aligned one can run into the buttons.
+  if (header.titleText.align == fui::TextAlign::Left) {
+    header.rightReserve = static_cast<int16_t>(buttonCount * step);
+  }
+  if (ringHeaderButton() == 0) {
+    // The fill goes under the header.
+    header.styles.normal.background = fui::Paint::none();
+    BaseTheme::drawHeaderFocus(renderer, Rect{button.x, button.y, button.width, button.height});
+  }
   fui::header(screen.frame(), band, header);
+  for (int i = 0; i < buttonCount; ++i) {
+    fui::drawBitmap(screen.frame().target(), button, fui::bitmapFromIcon(buttons[i].icon), fui::BitmapMode::Center);
+    screen.frame().hit(button, buttons[i].action);
+    button.x = static_cast<int16_t>(button.x - step);
+  }
 }
 
 void LibraryListActivity::buildScreen(UiScreen& screen) {
@@ -1022,6 +1090,8 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
     const char* message = tr(STR_LIBRARY_NO_RESULTS);
     if (filterFailed) {
       message = tr(STR_LIBRARY_SEARCH_UNAVAILABLE);
+    } else if (openedOnly() && index.bookCount() > 0) {
+      message = tr(STR_LIBRARY_NO_OPENED);
     } else if (query.empty()) {
       message = tr(STR_LIBRARY_EMPTY);
     }
@@ -1041,9 +1111,10 @@ void LibraryListActivity::drawPositionReadout() const {
   const int count = listCount();
   if (count <= 0) return;
 
-  char buf[32];
-  const char* positionFormat = groupsCollapsed ? tr(STR_LIBRARY_GROUP_POSITION) : tr(STR_LIBRARY_POSITION);
-  snprintf(buf, sizeof(buf), positionFormat, selectedEntry() + 1, count);
+  char buf[48];
+  I18N.formatCountOf(buf, sizeof(buf),
+                     groupsCollapsed ? StrId::STR_LIBRARY_GROUP_POSITION : StrId::STR_LIBRARY_POSITION,
+                     selectedEntry() + 1, count);
   const int width = renderer.getTextWidth(SMALL_FONT_ID, buf);
   // Bottom-right, above the tab bar and clear of the bezel and rounded corner.
   const Rect area = UITheme::getContentArea(renderer);

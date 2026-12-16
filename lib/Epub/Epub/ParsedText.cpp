@@ -1,9 +1,11 @@
 #include "ParsedText.h"
 
 #include <BidiUtils.h>
+#include <ComplexShaper.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <TextScan.h>
 #include <Utf8.h>
 
 #include <algorithm>
@@ -15,6 +17,7 @@
 #include <vector>
 
 #include "CjkBreaks.h"
+#include "RubyText.h"
 #include "TokenBoundary.h"
 #include "hyphenation/HyphenationCommon.h"
 #include "hyphenation/Hyphenator.h"
@@ -32,14 +35,6 @@ constexpr size_t RTL_PARAGRAPH_PROBE_WORDS = 3;
 // before giving up. 64 is a hedge for pathological cases like long numeric tokens.
 constexpr int RTL_PER_WORD_PROBE_DEPTH = 64;
 constexpr size_t MIN_JUSTIFY_GAPS = 1;
-
-// Byte-level pre-check: Hebrew UTF-8 lead bytes 0xD6-0xD7, Arabic/Syriac 0xD8-0xDB.
-bool mayContainRtlBytes(const char* str) {
-  for (const auto* p = reinterpret_cast<const unsigned char*>(str); *p; ++p) {
-    if (*p >= 0xD6 && *p <= 0xDB) return true;
-  }
-  return false;
-}
 
 // Returns the first rendered codepoint of a word (skipping leading soft hyphens).
 uint32_t firstCodepoint(const std::string_view word) {
@@ -122,16 +117,17 @@ std::vector<size_t> explicitHyphenBreakByteOffsets(const std::string& text, cons
     if (cp == 0) break;
 
     if (TokenBoundary::allowsBreakAfterExplicitHyphen(cp)) {
+      uint32_t nextCp = 0;
       while (ptr < end) {
         const auto* const nextStart = ptr;
-        const uint32_t nextCp = utf8NextCodepoint(&ptr);
+        nextCp = utf8NextCodepoint(&ptr);
         if (!TokenBoundary::allowsBreakAfterExplicitHyphen(nextCp)) {
           ptr = nextStart;
           break;
         }
       }
 
-      if (hasLeadingContent && ptr < end) {
+      if (hasLeadingContent && ptr < end && !CjkBreaks::isNoBreakBeforeCjkPunctuation(nextCp)) {
         breakOffsets.push_back(static_cast<size_t>(ptr - start));
       }
       hasLeadingContent = true;
@@ -213,6 +209,13 @@ uint16_t measureWordWidth(const GfxRenderer& renderer, const int fontId, const s
 
 bool endsWithBreakableHyphen(const std::string_view token) {
   return !token.empty() && TokenBoundary::allowsBreakAfterExplicitHyphen(lastCodepoint(token));
+}
+
+// True when a glued boundary after a hyphen/dash allows a line break before `nextToken`.
+// Closing punctuation (e.g., '.' after a closing em dash) must stay attached to the dash.
+bool allowsBreakAfterPreviousHyphen(const std::string_view prevToken, const std::string_view nextToken) {
+  return endsWithBreakableHyphen(prevToken) && !nextToken.empty() &&
+         !CjkBreaks::isNoBreakBeforeCjkPunctuation(firstCodepoint(nextToken));
 }
 
 // wordFocusBoundary is uint8_t, so 256 bytes cover every representable prefix plus the NUL.
@@ -507,8 +510,10 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   if (underline) {
     baseStyle = static_cast<EpdFontFamily::Style>(baseStyle | EpdFontFamily::UNDERLINE);
   }
-  const bool wordStartsRtl = !hasRtlWord && mayContainRtlBytes(word.c_str()) &&
-                             BidiUtils::startsWithRtl(word.c_str(), RTL_PER_WORD_PROBE_DEPTH);
+  const Utf8TextScan scan = utf8ScanText(word.c_str());
+  hasComplexWord = hasComplexWord || scan.complexScript;
+  const bool wordStartsRtl =
+      !hasRtlWord && scan.rtl && BidiUtils::startsWithRtl(word.c_str(), RTL_PER_WORD_PROBE_DEPTH);
 
   // All token pushes funnel through here: the arena append is the only
   // fallible step, and a failed append drops the token without touching the
@@ -542,7 +547,7 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   // previous one in the source) may be turned into a gap-less break opportunity. When real
   // whitespace separated the two words, that space is content and must be rendered: Korean
   // is a space-delimited script written in Hangul, which utf8IsCjkBreakable() covers.
-  if (attachToPrevious && !words.empty() && endsWithBreakableHyphen(wordStore.view(words.back()))) {
+  if (attachToPrevious && !words.empty() && allowsBreakAfterPreviousHyphen(wordStore.view(words.back()), word)) {
     effectiveAttachToPrevious = true;
     effectiveNoSpaceBefore = true;
   } else if (attachToPrevious && !words.empty() &&
@@ -616,7 +621,8 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   }
 
   // Already-bold text should stay fully bold; focus splitting would make its suffix regular later.
-  if (!this->focusReadingEnabled || (baseStyle & EpdFontFamily::BOLD) != 0) {
+  // Complex-script words never take a focus split: each half would shape on its own.
+  if (!this->focusReadingEnabled || (baseStyle & EpdFontFamily::BOLD) != 0 || scan.complexScript) {
     if (auto breakOffsets = explicitHyphenBreakByteOffsets(word, effectiveAttachToPrevious); !breakOffsets.empty()) {
       ensureTokenCapacity(breakOffsets.size() + 1);
       bool firstToken = true;
@@ -728,7 +734,7 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
       // character, continues=true + noSpaceBefore=true records a breakable attachment: it may wrap,
       // but when it stays on the line it receives kerning only, never a space or justification.
       const bool breakAfterPrev =
-          !isFirstSegment && !words.empty() && endsWithBreakableHyphen(wordStore.view(words.back()));
+          !isFirstSegment && !words.empty() && allowsBreakAfterPreviousHyphen(wordStore.view(words.back()), segment);
       processSegment(segment, inWordSegment, isFirstSegment ? effectiveAttachToPrevious : true,
                      isFirstSegment ? effectiveNoSpaceBefore : breakAfterPrev, visibleTextOffset + segmentStartCpIndex);
 
@@ -745,7 +751,7 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   size_t segmentLen = end - segmentStart;
   std::string_view segment(reinterpret_cast<const char*>(segmentStart), segmentLen);
   const bool breakAfterPrev =
-      !isFirstSegment && !words.empty() && endsWithBreakableHyphen(wordStore.view(words.back()));
+      !isFirstSegment && !words.empty() && allowsBreakAfterPreviousHyphen(wordStore.view(words.back()), segment);
   processSegment(segment, inWordSegment, isFirstSegment ? effectiveAttachToPrevious : true,
                  isFirstSegment ? effectiveNoSpaceBefore : breakAfterPrev, visibleTextOffset + segmentStartCpIndex);
   if (wordStartsRtl) {
@@ -804,8 +810,13 @@ int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer
     return 0;
   }
   if (blockStyle.textIndentDefined && blockStyle.textIndent < 0) return blockStyle.textIndent;
-  if (paragraphIndentSpaces == 0) return 0;
-  return scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent) * paragraphIndentSpaces;
+  uint8_t spaces = paragraphIndentSpaces;
+  if (spaces == paragraph_indent::BOOK || spaces == paragraph_indent::BOOK_OR_SPACES) {
+    if (blockStyle.textIndentDefined) return blockStyle.textIndent;
+    spaces = spaces == paragraph_indent::BOOK_OR_SPACES ? paragraph_indent::BOOK_FALLBACK_SPACES : 0;
+  }
+  if (spaces == 0) return 0;
+  return scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent) * spaces;
 }
 
 int ParsedText::resolveLineIndent(const size_t lineIndex, const GfxRenderer& renderer, const int fontId) const {
@@ -876,6 +887,11 @@ bool ParsedText::prepareDropCap(const GfxRenderer& renderer, const int fontId, c
 
   const auto* ptr = reinterpret_cast<const unsigned char*>(wordStore.cstr(words[idx]));
   const auto* const start = ptr;
+  // Text that must be shaped keeps its first letter: a drop cap draws one codepoint, which would
+  // split the cluster it belongs to.
+  if (ComplexShaper::startsComplexScript(start)) {
+    return false;
+  }
   const uint32_t cp = utf8NextCodepoint(&ptr);
   if (cp == 0 || !isDropCapLetter(cp)) {
     return false;
@@ -1045,6 +1061,9 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int ba
   if (words.empty()) {
     return;
   }
+  // Measuring words and flattening lines both shape complex-script runs; the
+  // memo makes the second pass reuse the first.
+  const GfxRenderer::ShapingMemoScope shapingMemo(hasComplexWord);
   // Stamped here rather than at construction: the parser replaces blockStyle as CSS resolves.
   blockStyle.characterSpacing = characterSpacing;
   // Folded into letterSpacing, which is the byte measurement and drawing both hand the renderer
@@ -1214,8 +1233,8 @@ int ParsedText::calculateRubyExtraStartOffset(const size_t wordIdx, const size_t
     groupActualWidth += measureWordWidth(renderer, fontId, wordAt(wordIdx + k), getWordStyleAt(wordIdx + k),
                                          blockStyle.letterSpacing, false, wordSpacingPercent);
   }
-  const int rubyWidth =
-      renderer.getTextAdvanceX(fontId, rubyTexts[wordIdx].c_str(), EpdFontFamily::SUP, blockStyle.letterSpacing);
+  const int rubyWidth = ruby::advance(renderer, fontId, rubyTexts[wordIdx].c_str(), blockStyle.letterSpacing,
+                                      ruby::horizontalScale(renderer, fontId));
   if (rubyWidth <= groupActualWidth) {
     return 0;
   }
@@ -1254,8 +1273,8 @@ int ParsedText::calculateRubyExtraEndOffset(const size_t lineStartIdx, const siz
     groupActualWidth += measureWordWidth(renderer, fontId, wordAt(k), getWordStyleAt(k), blockStyle.letterSpacing,
                                          false, wordSpacingPercent);
   }
-  const int rubyWidth =
-      renderer.getTextAdvanceX(fontId, rubyTexts[leaderIdx].c_str(), EpdFontFamily::SUP, blockStyle.letterSpacing);
+  const int rubyWidth = ruby::advance(renderer, fontId, rubyTexts[leaderIdx].c_str(), blockStyle.letterSpacing,
+                                      ruby::horizontalScale(renderer, fontId));
   if (rubyWidth <= groupActualWidth) {
     return 0;
   }
@@ -1281,6 +1300,7 @@ std::vector<uint16_t> ParsedText::calculateWordWidths(const GfxRenderer& rendere
 
   // Adjust widths for ruby groups to comply with JLReq standards
   if (!rubyTexts.empty()) {
+    const uint16_t rubyScale = ruby::horizontalScale(renderer, fontId);
     struct RubyGroupInfo {
       size_t start;
       size_t count;
@@ -1304,8 +1324,7 @@ std::vector<uint16_t> ParsedText::calculateWordWidths(const GfxRenderer& rendere
           g.baseWidth += wordWidths[i + g.count];
           g.count++;
         }
-        g.rubyWidth =
-            renderer.getTextAdvanceX(fontId, rubyTexts[i].c_str(), EpdFontFamily::SUP, blockStyle.letterSpacing);
+        g.rubyWidth = ruby::advance(renderer, fontId, rubyTexts[i].c_str(), blockStyle.letterSpacing, rubyScale);
 
         const int delta = g.rubyWidth - g.baseWidth;
         if (delta > 0) {
@@ -1321,8 +1340,8 @@ std::vector<uint16_t> ParsedText::calculateWordWidths(const GfxRenderer& rendere
         utf8EncodeCodepoint(firstCodepoint(rubyTexts[i]), firstChar);
         utf8EncodeCodepoint(lastCodepoint(rubyTexts[i]), lastChar);
 
-        g.firstCharWidth = renderer.getTextAdvanceX(fontId, firstChar, EpdFontFamily::SUP, blockStyle.letterSpacing);
-        g.lastCharWidth = renderer.getTextAdvanceX(fontId, lastChar, EpdFontFamily::SUP, blockStyle.letterSpacing);
+        g.firstCharWidth = ruby::advance(renderer, fontId, firstChar, blockStyle.letterSpacing, rubyScale);
+        g.lastCharWidth = ruby::advance(renderer, fontId, lastChar, blockStyle.letterSpacing, rubyScale);
 
         groups.push_back(g);
         i += g.count - 1;
@@ -2131,8 +2150,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     while (spanIndex < lineLinkIdsSeen.size() && lineLinkIdsSeen[spanIndex] != linkId) spanIndex++;
     int width = willReorder ? reorderedWidthsScratch[i] : wordWidths[lastBreakAt + i];
     const int right = lineXPos[i] + width;
-    const int topLift =
-        (lineWordStyles[i] & EpdFontFamily::SUP) != 0 ? renderer.getFontAscenderSize(fontId) * 2 / 5 : 0;
+    const int topLift = EpdFontFamily::isSup(lineWordStyles[i]) ? renderer.getFontAscenderSize(fontId) * 2 / 5 : 0;
 
     if (spanIndex == lineLinkIdsSeen.size()) {
       lineLinks.emplace_back();
@@ -2153,6 +2171,30 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
     }
   }
 
+  // Complex-script words keep the form they were measured in (shaped, via
+  // this layout's shaping memo) in the page cache, so page turns draw exactly
+  // that without shaping. Empty when the line has none. A form that does not
+  // fill the word's measured width (this pass shaped differently, e.g. the
+  // memo was full and memory ran short; ruby or an inline font-size changed
+  // the slot) is dropped, and the word resolves when drawn.
+  std::vector<std::string> lineDisplay;
+  for (size_t i = 0; hasComplexWord && i < lineWordCount; i++) {
+    if (!ComplexShaper::containsComplexScript(lineWords[i].c_str())) continue;
+    if (lineDisplay.empty()) lineDisplay.resize(lineWordCount);
+    std::string& form = lineDisplay[i];
+    // The font and style layout measured the word in.
+    const size_t logical = lastBreakAt + (willReorder ? visualOrderScratch[i] : i);
+    const int wordFont = effectiveWordFont(logical, fontId);
+    const EpdFontFamily::Style wordStyle = getWordStyleAt(logical);
+    if (!renderer.resolveForDisplay(wordFont, lineWords[i].c_str(), wordStyle, form)) continue;
+    const int measured = willReorder ? reorderedWidthsScratch[i] : wordWidths[lastBreakAt + i];
+    const int formWidth = renderer.getTextAdvanceX(
+        wordFont, GfxRenderer::LaidOutText{lineWords[i].c_str(), form.c_str()}, wordStyle, blockStyle.characterSpacing);
+    if (formWidth != measured) {
+      LOG_DBG("PTX", "Display form measures %d px, layout %d px: resolved when drawn", formWidth, measured);
+      form.clear();
+    }
+  }
   // Fast path: no word on this line carries focus emphasis, so pass empty boundary/suffixX
   // vectors. TextBlock pays zero per-word RAM cost for these annotations when they are empty.
   bool lineHasFocusSplit = false;
@@ -2184,9 +2226,9 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
 
   if (!lineHasFocusSplit) {
     // TextBlock flattens the vectors into its arena; they stay owned here and die at return.
-    auto block = makeUniqueNoThrow<TextBlock>(lineWords, lineXPos, lineWordStyles, std::vector<uint8_t>{},
-                                              std::vector<uint16_t>{}, blockStyle, std::move(lineRubyTexts),
-                                              lineWordFonts, std::move(lineLinks), sourceRanges, paragraphStartWord);
+    auto block = makeUniqueNoThrow<TextBlock>(
+        lineWords, lineXPos, lineWordStyles, std::vector<uint8_t>{}, std::vector<uint16_t>{}, blockStyle,
+        std::move(lineRubyTexts), lineWordFonts, std::move(lineLinks), sourceRanges, paragraphStartWord, lineDisplay);
     if (!block || !block->valid()) {
       LOG_ERR("PTX", "Dropping line: TextBlock or arena allocation failed");
       // Latch through the same flag as addWord() OOM: the caller releases the
@@ -2210,10 +2252,10 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   for (size_t i = 0; i < lineWordCount; i++) {
     const uint8_t boundary = focusBoundaryAt(i);
     const int32_t slot = !lineWordFonts.empty() ? lineWordFonts[i] : 0;
-    const int wordFont = (slot != 0 && !TextBlock::isWordScaleTag(slot)) ? slot : fontId;
+    const int slotFont = TextBlock::fontOfSlot(slot);
+    const int wordFont = slotFont != 0 ? slotFont : fontId;
     // An x INSIDE the word, so it scales with the word it indexes into.
-    const uint16_t wordScale =
-        TextBlock::isWordScaleTag(slot) ? static_cast<uint16_t>(-slot) : TextBlock::WORD_SCALE_ONE;
+    const uint16_t wordScale = TextBlock::scaleOfSlot(slot);
     outBoundaries.push_back(boundary);
     const auto style = static_cast<EpdFontFamily::Style>(lineWordStyles[i] & ~TextBlock::DISCRETIONARY_HYPHEN_FLAG);
     const bool rtl = BidiUtils::startsWithRtl(lineWords[i].c_str());
@@ -2228,7 +2270,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
 
   auto block = makeUniqueNoThrow<TextBlock>(lineWords, lineXPos, lineWordStyles, outBoundaries, outSplitX, blockStyle,
                                             std::move(lineRubyTexts), lineWordFonts, std::move(lineLinks), sourceRanges,
-                                            paragraphStartWord);
+                                            paragraphStartWord, lineDisplay);
   if (!block || !block->valid()) {
     LOG_ERR("PTX", "Dropping line: TextBlock or arena allocation failed");
     droppedWords = true;  // see the non-focus branch above

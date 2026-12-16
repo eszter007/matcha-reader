@@ -22,8 +22,8 @@
 //
 // Rows render through fui::list on the UiTabListActivity ring (0 = the sort
 // strip, 1..N = the books), which is what brings touch to rows and tabs. Titles
-// are truncated to one line by the widget — more books on the screen, even if
-// half a name is hidden.
+// wrap to two lines and are ellipsized beyond that; only rows with a long
+// title grow taller.
 //
 // Only the visible window of rows is materialized per render (strings and
 // ListItems for at most one page). The ordinary shelf therefore keeps one page
@@ -31,7 +31,8 @@
 // indexed book so an allocation failure remains recoverable on the C3.
 class LibraryListActivity final : public UiTabListActivity {
  public:
-  LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  // initialTab: Recent, Title or Author (the Files tab is the file browser).
+  LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, int initialTab = 0);
 
   void onEnter() override;
   void onExit() override;
@@ -50,6 +51,12 @@ class LibraryListActivity final : public UiTabListActivity {
   int activeTab() const override;
   const char* tabLabel(int index) const override;
   freeink::ui::TabIndicator tabIndicator(int index) const override;
+  bool tabFocusElsewhere() const override { return ringHeaderButton() >= 0; }
+  // Button boards reach the header's Files button after the tabs; touch boards tap it.
+  int ringHeaderButtonCount() const override { return mappedInput.hasTouch() || degraded ? 0 : 1; }
+  int ringHeaderButton() const override { return tabsFocused() ? headerButton : -1; }
+  void ringSetHeaderButton(int index) override { headerButton = index; }
+  void ringActivateHeaderButton(int index) override;
   void onTabAction(int index) override;
   void stepTab(int direction) override;
   bool handleCustomInput() override;
@@ -66,8 +73,9 @@ class LibraryListActivity final : public UiTabListActivity {
  private:
   // The screen's own actions, after the base's ACTION_ROW / ACTION_TAB.
   static constexpr freeink::ui::ActionId ACTION_SEARCH = ACTION_TAB_USER;
-  static constexpr freeink::ui::ActionId ACTION_REBUILD = ACTION_SEARCH + 1;
-  static constexpr freeink::ui::ActionId ACTION_BACK = ACTION_REBUILD + 1;
+  static constexpr freeink::ui::ActionId ACTION_FILES = ACTION_SEARCH + 1;
+  static constexpr freeink::ui::ActionId ACTION_BACK = ACTION_FILES + 1;
+  static constexpr freeink::ui::ActionId ACTION_REBUILD = ACTION_BACK + 1;
 
   // Walk the card and write a fresh index. Blocking, with a popup: at ~70 books
   // it is well under a second, and it only runs when the index is missing or the
@@ -101,7 +109,10 @@ class LibraryListActivity final : public UiTabListActivity {
   // Staged back-out shared by Button::Back and the header back arrow.
   void handleBackAction();
   static void searchActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  static void filesActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
   static void rebuildActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  // Button boards: the header's Files button is a key stop to the right of the tabs.
+  int headerButton = -1;  // the header button under the cursor, -1 for the tabs
   static void backActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
 
   // Data
@@ -140,6 +151,9 @@ class LibraryListActivity final : public UiTabListActivity {
   // read order; the modification-time list follows with those books skipped.
   // Entries below pinnedCount() are store rows; the rest go through rowFor().
   int pinnedCount() const;
+  // Setting: the Recent tab lists opened books only.
+  bool openedOnly() const;
+  const RecentBook* storeBook(int entry) const;
   // Re-match the store against the index (chunked scan). Call whenever the
   // index or the store changes.
   void resolvePinned();

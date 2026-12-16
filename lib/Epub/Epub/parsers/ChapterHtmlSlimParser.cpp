@@ -1,5 +1,6 @@
 #include "ChapterHtmlSlimParser.h"
 
+#include <ComplexShaper.h>
 #include <FsHelpers.h>
 #include <GaijiText.h>
 #include <GfxRenderer.h>
@@ -22,9 +23,9 @@
 #include "../../../../src/fontIds.h"
 #include "../../../../src/util/InflectionRules.h"
 #include "Epub.h"
-#include "Epub/AsciiTextTransform.h"
 #include "Epub/Page.h"
 #include "Epub/ReaderFontScale.h"
+#include "Epub/TextTransform.h"
 #include "Epub/VisibleTextUtils.h"
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/ImageDimsProbe.h"
@@ -95,19 +96,6 @@ const char* emphasisMarkUtf8(const CssTextEmphasis e) {
   }
 }
 
-// In-place uppercase for the small-caps approximation: ASCII a-z plus the
-// two-byte Latin-1 range (à..þ -> À..Þ, skipping ÷ and ß). We cannot render
-// true small capitals (no per-word font size), so full caps conveys the style.
-void smallCapsTransform(char* s) {
-  for (unsigned char* p = reinterpret_cast<unsigned char*>(s); *p; p++) {
-    if (*p >= 'a' && *p <= 'z') {
-      *p -= 0x20;
-    } else if (*p == 0xC3 && p[1] >= 0xA0 && p[1] <= 0xBE && p[1] != 0xB7) {
-      p[1] -= 0x20;
-      p++;
-    }
-  }
-}
 constexpr const char* BOLD_TAGS[] = {"b", "strong"};
 constexpr const char* ITALIC_TAGS[] = {"i", "em"};
 constexpr const char* UNDERLINE_TAGS[] = {"u", "ins"};
@@ -237,6 +225,13 @@ void ChapterHtmlSlimParser::applyTextTransformToEntry(StyleStackEntry& entry, co
   }
 }
 
+void ChapterHtmlSlimParser::applyFontVariantToEntry(StyleStackEntry& entry, const CssStyle& css) {
+  if (css.hasFontVariant()) {
+    entry.hasSmallCaps = true;
+    entry.smallCaps = css.fontVariant == CssFontVariant::SmallCaps;
+  }
+}
+
 void ChapterHtmlSlimParser::applyVerticalAlignToEntry(StyleStackEntry& entry, const CssStyle& css) {
   if (!css.hasVerticalAlign()) return;
   if (css.verticalAlign == CssVerticalAlign::Super) {
@@ -291,6 +286,7 @@ void ChapterHtmlSlimParser::pushDecorationStyleEntry(const CssTextDecoration def
   }
   applyDirectionToEntry(entry, cssStyle);
   applyTextTransformToEntry(entry, cssStyle);
+  applyFontVariantToEntry(entry, cssStyle);
   inlineStyleStack.push_back(entry);
   updateEffectiveInlineStyle();
 }
@@ -298,8 +294,8 @@ void ChapterHtmlSlimParser::pushDecorationStyleEntry(const CssTextDecoration def
 // A block's font-size on an SD-card reader font: that font is resident at one size, so the block
 // cannot switch font (cssBlockFontId). Scale its words' bitmaps instead, as an inline <span>
 // font-size does, so a heading is not stuck at body size. Popped with the element.
-void ChapterHtmlSlimParser::pushBlockFontScaleEntry(const CssStyle& cssStyle) {
-  const int32_t tag = cssBlockFontScaleTag(cssStyle, fontId);
+void ChapterHtmlSlimParser::pushBlockFontScaleEntry(const CssStyle& cssStyle, const int baseFontId) {
+  const int32_t tag = cssBlockFontScaleTag(cssStyle, baseFontId);
   if (tag == 0) return;
   StyleStackEntry entry;
   entry.depth = depth;
@@ -307,6 +303,14 @@ void ChapterHtmlSlimParser::pushBlockFontScaleEntry(const CssStyle& cssStyle) {
   entry.fontIdOverride = tag;
   entry.fontScale = cssFontSizeScale(cssStyle);
   inlineStyleStack.push_back(entry);
+}
+
+// The font a block's font-size is measured against: the publisher font it names or inherits
+// (resident at one size, so sizes scale its glyphs), else the reader font.
+int ChapterHtmlSlimParser::blockBaseFontId(const CssStyle& cssStyle) const {
+  (void)cssStyle;  // its own family, if any, is already the innermost scope
+  const int family = inheritedFamilyFontId();
+  return family != 0 ? family : fontId;
 }
 
 // Update effective bold/italic/decorations based on block style and inline style stack
@@ -524,14 +528,13 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
     fontStyle = static_cast<EpdFontFamily::Style>(fontStyle | EpdFontFamily::SUP);
   } else if (effectiveSub) {
     fontStyle = static_cast<EpdFontFamily::Style>(fontStyle | EpdFontFamily::SUB);
+  } else if (effectiveSmallCaps) {
+    fontStyle = static_cast<EpdFontFamily::Style>(fontStyle | EpdFontFamily::SMALL_CAPS);
   }
 
   // flush the buffer
   partWordBuffer[partWordBufferIndex] = '\0';
-  applyAsciiTextTransform(partWordBuffer, effectiveTextTransform, !nextWordContinues);
-  if (effectiveSmallCaps) {
-    smallCapsTransform(partWordBuffer);
-  }
+  partWordBufferIndex = applyTextTransform(partWordBuffer, effectiveTextTransform, !nextWordContinues);
   // Per-word font from an inline font-size. Sup/sub already draw at 50% scale, so a size on
   // the same run would shrink twice -- the vertical shift wins. An override equal to the
   // line's own font is stored as 0 to keep the block on the no-override fast path.
@@ -633,6 +636,21 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
   partWordBufferIndex = 0;
   nextWordContinues = false;
   listItemBulletOnly = false;
+
+  // A long run without spaces (CJK: a word per character) arrives in one callback; without a
+  // check here its whole block would be laid out at once, which allocates per word.
+  softFlushIfLong("run");
+}
+
+void ChapterHtmlSlimParser::softFlushIfLong(const char* reason) {
+  // Keep token growth bounded: CSS-heavy spans can fragment text into many tiny
+  // words, so flush earlier when embedded CSS is active. We still keep the
+  // "exclude last line" behavior to preserve paragraph flow across chunks.
+  if (!currentTextBlock || inRuby) return;
+  const size_t words = currentTextBlock->size();
+  if (words <= (embeddedStyle ? TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS : TEXT_BLOCK_SOFT_FLUSH_WORDS)) return;
+  LOG_DBG("EHP", "Text %s soft flush (%u words)", reason, static_cast<unsigned>(words));
+  makePages(/*includeLastLine=*/false);
 }
 
 // start a new text block if needed
@@ -1051,6 +1069,8 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
   if (currentTextBlock) {
     // already have a text block running and it is empty - just reuse it
     if (currentTextBlock->isEmpty()) {
+      // The reused block may have been created on the other side of a heading boundary.
+      currentTextBlock->setHyphenationEnabled(blockHyphenationEnabled());
       // The stack accumulates horizontal margins and text properties from ancestors.
       // Vertical margins are per-element and not inherited through the stack, but
       // container elements deposit their vertical margins on the empty block when they
@@ -1098,12 +1118,12 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
   // block is flushed so the chapter starts on a fresh page.
   flushPendingAnchor();
   currentTextBlock =
-      makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, blockStyle, paragraphIndentSpaces);
+      makeUniqueNoThrow<ParsedText>(blockHyphenationEnabled(), focusReadingEnabled, blockStyle, paragraphIndentSpaces);
   if (!currentTextBlock) {
     // Evict rebuildable caches and retry once before failing the build.
     freeink::MemoryManager::instance().ensureFree(4 * 1024);
-    currentTextBlock =
-        makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, blockStyle, paragraphIndentSpaces);
+    currentTextBlock = makeUniqueNoThrow<ParsedText>(blockHyphenationEnabled(), focusReadingEnabled, blockStyle,
+                                                     paragraphIndentSpaces);
   }
   if (!currentTextBlock) {
     LOG_ERR("EHP", "OOM: ParsedText");
@@ -1422,7 +1442,8 @@ void ChapterHtmlSlimParser::finishTableRow() {
       if (lineIndex < tableCellLines[column].size()) {
         rowLineHeight = std::max<int16_t>(
             rowLineHeight, static_cast<int16_t>(lineHeight + tableCellLines[column][lineIndex]->getRubyShift(
-                                                                 renderer.getFontAscenderSize(fontId))));
+                                                                 renderer.getFontAscenderSize(fontId),
+                                                                 ruby::horizontalScale(renderer, fontId))));
       }
     }
 
@@ -1615,6 +1636,11 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
   // headings, captions and small print keep their intended relationship to the body text.
   if (strcasecmp(name, "body") == 0 || strcasecmp(name, "html") == 0) {
     cssStyle.defined.fontSize = 0;
+  }
+
+  if (cssStyle.hasFontFamily() && self->fontFamilyScopeCount < MAX_FONT_FAMILY_SCOPES) {
+    self->fontFamilyScopes[self->fontFamilyScopeCount++] = {static_cast<uint16_t>(self->cssPath.depth()),
+                                                            bookfonts::fontIdForFamily(cssStyle.fontFamilyKey)};
   }
 
   // white-space is inherited: open a scope when this element sets it (or is a <pre>).
@@ -1888,11 +1914,43 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
               // ImageBlock's lazy extractor). This is what keeps first-open of an
               // image-heavy chapter from stalling for seconds per image.
               ImageDimensions dims = {0, 0};
-              ImageDimsProbe headerProbe;
-              self->epub->readItemContentsToStream(resolvedPath, headerProbe, 1024, /*allowEarlyStop=*/true);
-              bool gotDimensions = headerProbe.getDimensions(dims);
+              bool gotDimensions = false;
+              // A standalone page (e.g. a dictionary entry) has no book: its images are plain files next
+              // to it, used in place, never extracted or removed.
+              const bool standalone = self->epub == nullptr;
+              if (standalone) {
+                cachedImagePath = resolvedPath;
+                // From the header: a PNG decoder needs a 43 KB block just to read the size.
+                bool opened = false;
+                // normalisePath() drops the leading slash of an absolute card path.
+                const std::string filePath = resolvedPath[0] == '/' ? resolvedPath : "/" + resolvedPath;
+                {
+                  HalFile file;
+                  opened = Storage.openFileForRead("EHP", filePath, file);
+                  if (opened) {
+                    ImageDimsProbe probe;
+                    uint8_t chunk[128];
+                    size_t total = 0;
+                    int n;
+                    while (total < 64 * 1024 && !probe.getDimensions(dims) &&
+                           (n = file.read(chunk, sizeof(chunk))) > 0) {
+                      probe.write(chunk, static_cast<size_t>(n));
+                      total += static_cast<size_t>(n);
+                    }
+                    gotDimensions = probe.getDimensions(dims);
+                  }
+                }
+                if (opened && !gotDimensions) {  // a format the header probe does not read (BMP)
+                  ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(filePath);
+                  gotDimensions = decoder && decoder->getDimensions(filePath, dims);
+                }
+              } else {
+                ImageDimsProbe headerProbe;
+                self->epub->readItemContentsToStream(resolvedPath, headerProbe, 1024, /*allowEarlyStop=*/true);
+                gotDimensions = headerProbe.getDimensions(dims);
+              }
 
-              if (!gotDimensions) {
+              if (!gotDimensions && !standalone) {
                 // Retry with framebuffer scratch when the heap cannot fit the inflate window.
                 GfxRenderer::FrameBufferLoan probeLoan(self->renderer);
                 ImageDimsProbe retryProbe;
@@ -1900,7 +1958,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 gotDimensions = retryProbe.getDimensions(dims);
               }
 
-              if (!gotDimensions) {
+              if (!gotDimensions && !standalone) {
                 // No header within the stream (rare) — fall back to extracting the
                 // whole image and probing the file. That can take seconds, so
                 // surface the indexing popup first (single-shot per parser).
@@ -1963,7 +2021,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
               // the reserved box. Costs a too-generous reservation on the failure path, which is
               // strictly better than losing the image. Falls through to the old behaviour when
               // there is no href to recover from, which is the only genuinely unrecoverable case.
-              if (!gotDimensions && !resolvedPath.empty()) {
+              if (!gotDimensions && !resolvedPath.empty() && !standalone) {
                 // Never leave a partial behind: render() skips lazy extraction when the file
                 // already exists, and would then decode a truncated image.
                 Storage.remove(cachedImagePath.c_str());
@@ -2197,7 +2255,10 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 // again, check render()'s rotated branch before touching this one.
                 const bool viewportIsPortrait = self->viewportHeight > self->viewportWidth;
                 const bool imageIsLandscape = dims.width > dims.height;
-                const bool rotateImage = dims.width > 0 && dims.height > 0 && (viewportIsPortrait == imageIsLandscape);
+                // A standalone page (no book) keeps its pictures upright: its viewport is a box on
+                // the screen, so the rotated frame's margin would shrink them to a stamp.
+                const bool rotateImage = self->epub != nullptr && dims.width > 0 && dims.height > 0 &&
+                                         (viewportIsPortrait == imageIsLandscape);
 
                 // Apply top margin from container block. Clamp it so the image never
                 // overflows the page bottom: a full-viewport-height image leaves no room
@@ -2249,12 +2310,16 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 }
                 if (!imageBlock) {
                   LOG_ERR("EHP", "Failed to create ImageBlock");
+                  self->layoutOom = true;
+                  self->depth += 1;
                   return;
                 }
                 auto pageImage = makeUniqueNoThrow<PageImage>(std::move(imageBlock), static_cast<int16_t>(xPos),
                                                               static_cast<int16_t>(yPos));
                 if (!pageImage) {
                   LOG_ERR("EHP", "Failed to create PageImage");
+                  self->layoutOom = true;
+                  self->depth += 1;
                   return;
                 }
                 self->currentPage->elements.push_back(std::move(pageImage));
@@ -2286,7 +2351,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
                 return;
               } else {
                 LOG_ERR("EHP", "Failed to get image dimensions");
-                Storage.remove(cachedImagePath.c_str());
+                // A card's image is used in place: it is the deck's own file, not an extracted copy.
+                if (!standalone) Storage.remove(cachedImagePath.c_str());
               }
             }
           }  // isFormatSupported
@@ -2325,6 +2391,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->nextWordContinues = true;
     }
     self->inRuby = true;
+    self->rubyDropped = self->generatedRubyHidden && ruby::hasGeneratedClass(atts);
     self->rubyStartWordIndex = self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0;
     self->rubyElemBase.clear();
     self->rubyElemRuby.clear();
@@ -2426,6 +2493,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       }
       applyDirectionToEntry(entry, cssStyle);
       applyTextTransformToEntry(entry, cssStyle);
+      applyFontVariantToEntry(entry, cssStyle);
       self->inlineStyleStack.push_back(entry);
       self->updateEffectiveInlineStyle();
 
@@ -2438,11 +2506,17 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
   // CSS em inside a block resolves against that block's OWN font size, so an element with a
   // font-size gets its margins/padding/indent measured in the larger em too.
   const int blockFontId = cssBlockFontId(cssStyle, self->fontId);
+  const int blockBaseFontId = self->blockBaseFontId(cssStyle);
+  // A block in an inherited publisher font that sets no font of its own is drawn in that font.
+  const auto withFamily = [&](BlockStyle style) {
+    if (style.fontId == 0 && blockBaseFontId != self->fontId) style.fontId = blockBaseFontId;
+    return style;
+  };
   const float emSize =
       static_cast<float>(self->renderer.getFontAscenderSize(blockFontId != 0 ? blockFontId : self->fontId));
   const auto userAlignmentBlockStyle =
-      BlockStyle::fromCssStyle(cssStyle, emSize, static_cast<CssTextAlign>(self->paragraphAlignment),
-                               self->viewportWidth, self->honorBookInsets, self->fontId);
+      withFamily(BlockStyle::fromCssStyle(cssStyle, emSize, static_cast<CssTextAlign>(self->paragraphAlignment),
+                                          self->viewportWidth, self->honorBookInsets, blockBaseFontId));
 
   // Defer every block border until its content is placed. This keeps top/bottom pairs together
   // across page breaks and lets bottom-only heading/worksheet rules render at all.
@@ -2496,19 +2570,20 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     const auto headingAlignment = self->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None)
                                       ? CssTextAlign::Left
                                       : static_cast<CssTextAlign>(self->paragraphAlignment);
-    auto headerBlockStyle = BlockStyle::fromCssStyle(cssStyle, emSize, headingAlignment, self->viewportWidth,
-                                                     self->honorBookInsets, self->fontId);
+    auto headerBlockStyle = withFamily(BlockStyle::fromCssStyle(cssStyle, emSize, headingAlignment, self->viewportWidth,
+                                                                self->honorBookInsets, blockBaseFontId));
     headerBlockStyle.textAlignDefined = true;
     if (self->embeddedStyle && cssStyle.hasTextAlign()) {
       headerBlockStyle.alignment = cssStyle.textAlign;
     }
+    self->headingDepth = std::min(self->headingDepth, self->depth);
     auto accumulated =
         self->blockStyleStack.back().getCombinedBlockStyle(headerBlockStyle, BlockStyle::CombineAxis::Horizontal);
     self->fitStyleInsideBox(accumulated);
     self->blockStyleStack.push_back(accumulated);
     self->startNewTextBlock(accumulated.withoutBottom());
     self->currentBlockIsHeading = true;
-    self->pushBlockFontScaleEntry(cssStyle);
+    self->pushBlockFontScaleEntry(cssStyle, blockBaseFontId);
     // AFTER startNewTextBlock: that call flushes the PREVIOUS block, which must stay on the page
     // it was already on. The break is spent by the first block laid out from here on.
     if (cssStyle.pageBreakBefore() == CssPageBreak::Always && !self->forcedBreakTaken) self->pendingForcedBreak = true;
@@ -2559,7 +2634,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       // On the block itself, never on the style stack: a drop cap belongs to this one
       // paragraph, and the stack is what every nested and sibling block inherits from.
       self->applyDropCap(name, classAttr);
-      self->pushBlockFontScaleEntry(cssStyle);
+      self->pushBlockFontScaleEntry(cssStyle, blockBaseFontId);
       // See the header branch above: raised only once the previous block has been flushed.
       if (cssStyle.pageBreakBefore() == CssPageBreak::Always && !self->forcedBreakTaken) {
         self->pendingForcedBreak = true;
@@ -2651,6 +2726,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     applyTextDecorationToEntry(entry, cssStyle);
     applyDirectionToEntry(entry, cssStyle);
     applyTextTransformToEntry(entry, cssStyle);
+    applyFontVariantToEntry(entry, cssStyle);
     self->inlineStyleStack.push_back(entry);
     self->updateEffectiveInlineStyle();
   } else if (matches(name, ITALIC_TAGS, std::size(ITALIC_TAGS))) {
@@ -2672,6 +2748,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     applyTextDecorationToEntry(entry, cssStyle);
     applyDirectionToEntry(entry, cssStyle);
     applyTextTransformToEntry(entry, cssStyle);
+    applyFontVariantToEntry(entry, cssStyle);
     self->inlineStyleStack.push_back(entry);
     self->updateEffectiveInlineStyle();
   } else if (strcmp(name, "sup") == 0 || strcmp(name, "sub") == 0) {
@@ -2701,6 +2778,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     applyTextDecorationToEntry(entry, cssStyle);
     applyDirectionToEntry(entry, cssStyle);
     applyTextTransformToEntry(entry, cssStyle);
+    applyFontVariantToEntry(entry, cssStyle);
     self->inlineStyleStack.push_back(entry);
     self->updateEffectiveInlineStyle();
   } else if (strcmp(name, "span") == 0 || !isHeaderOrBlock(name)) {
@@ -2708,7 +2786,11 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     const bool inheritedTableTextAlign = self->tableDepth >= 1 && cssStyle.hasTextAlign();
     if (cssStyle.hasFontWeight() || cssStyle.hasFontStyle() || cssStyle.hasTextDecoration() ||
         cssStyle.hasDirection() || cssStyle.hasVerticalAlign() || cssStyle.hasTextEmphasis() ||
-        cssStyle.hasFontVariant() || cssStyle.hasTextTransform() || cssStyle.hasFontSize() || inheritedTableTextAlign) {
+        cssStyle.hasFontVariant() || cssStyle.hasTextTransform() || cssStyle.hasFontSize() ||
+        (cssStyle.hasFontFamily() && bookfonts::isBookFont(self->inheritedFamilyFontId())) ||
+        (cssStyle.hasFontFamily() && self->currentTextBlock &&
+         bookfonts::isBookFont(self->currentTextBlock->getBlockStyle().fontId)) ||
+        inheritedTableTextAlign) {
       // Before the flush below, which would make an empty block look non-empty.
       self->applyInlineDropCap(cssStyle);
       // Flush buffer before style change so preceding text gets current style
@@ -2739,10 +2821,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
         entry.hasEmphasis = true;
         entry.emphasis = cssStyle.textEmphasis;
       }
-      if (cssStyle.hasFontVariant()) {
-        entry.hasSmallCaps = true;
-        entry.smallCaps = cssStyle.fontVariant == CssFontVariant::SmallCaps;
-      }
+      applyFontVariantToEntry(entry, cssStyle);
       if (cssStyle.hasFontSize() && cssFontSizeScale(cssStyle) > 0.0f) {
         entry.hasFontId = true;
         // em and % compound through the nearest sized inline ancestor (0.8em inside 0.8em is
@@ -2759,13 +2838,41 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
           }
         }
         entry.fontScale = parentScale * cssFontSizeScale(cssStyle);
-        entry.fontIdOverride = fontIdForScale(entry.fontScale, self->fontId);
+        // A publisher font is resident at one size: its spans scale it, as the block's size does.
+        const uint8_t familySlot = bookfonts::slotForFontId(self->inheritedFamilyFontId());
+        const int32_t scaleTag = fontScaleTagForScale(entry.fontScale);
+        entry.fontIdOverride =
+            familySlot != 0 ? (scaleTag != 0 ? TextBlock::familyScaleTag(familySlot, static_cast<uint16_t>(-scaleTag))
+                                             : self->inheritedFamilyFontId())
+                            : fontIdForScale(entry.fontScale, self->fontId);
         if (entry.fontIdOverride == 0) {
           // No resident size can serve the ask: the reader font is a single-size SD-card font
           // with no ladder, or the nearest step IS the base. Scale the block font's bitmap
           // instead, so `<small>` really is small rather than silently rendering at body size.
           entry.fontIdOverride = fontScaleTagForScale(entry.fontScale);
         }
+      }
+      // <html>/<body> name the book's font through the family scopes, which blocks inherit; as a
+      // word font it would also override the font a heading inside sets for itself.
+      if (cssStyle.hasFontFamily() && !entry.setsParagraphDirection) {
+        // A publisher font keeps the span's size (its own or an inherited one) as a scale of it.
+        const int familyFontId = self->inheritedFamilyFontId();
+        float sizeScale = entry.hasFontId ? entry.fontScale : 1.0f;
+        if (!entry.hasFontId) {
+          for (auto it = self->inlineStyleStack.rbegin(); it != self->inlineStyleStack.rend(); ++it) {
+            if (it->hasFontId) {
+              sizeScale = it->fontScale;
+              break;
+            }
+          }
+        }
+        const uint8_t familySlot = bookfonts::slotForFontId(familyFontId);
+        const int32_t scaleTag = familySlot != 0 ? fontScaleTagForScale(sizeScale) : 0;
+        entry.hasFontId = true;
+        entry.fontIdOverride = scaleTag != 0 ? TextBlock::familyScaleTag(familySlot, static_cast<uint16_t>(-scaleTag))
+                               : familyFontId != 0 ? familyFontId
+                                                   : self->fontId;
+        entry.fontScale = scaleTag != 0 ? sizeScale : 1.0f;
       }
       self->inlineStyleStack.push_back(entry);
       self->updateEffectiveInlineStyle();
@@ -2789,8 +2896,9 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     const unsigned char* ptr = reinterpret_cast<const unsigned char*>(s);
     const unsigned char* end = ptr + len;
     while (ptr < end) {
-      utf8NextCodepoint(&ptr);
+      const uint32_t cp = utf8NextCodepoint(&ptr);
       self->visibleTextOffset++;
+      if (!self->collectingRubyText && VisibleTextUtils::isReadableCodepoint(cp)) self->readableTextChars++;
     }
   }
 
@@ -2836,32 +2944,21 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     self->wordsExtractedInBlock = 0;
   }
 
-  // Collect footnote link display text (for the number label)
-  // Skip whitespace and brackets to normalize noterefs like "[1]" → "1"
+  // Collect footnote link display text (for the number label). The text can arrive in several
+  // pieces ("Chapter " then "II"), so whitespace runs fold to one space here and the ends are
+  // trimmed when the link closes: "[ 12 ]" -> "12", "Chapter II" stays "Chapter II".
   if (self->insideFootnoteLink) {
-    int start = 0;
-    int end = len - 1;
-
-    // Example input and output texts:
-    // "     [  12  ]   " => "12"
-    // "   turn to 256  " => "turn to 256"
-
-    // Ignore leading whitespaces and left square brackets
-    while (start < len && (isWhitespace(s[start]) || (s[start] == '['))) {
-      ++start;
+    auto& linkTextLen = self->currentFootnoteLinkTextLen;
+    char* const linkText = self->currentFootnote.number;
+    for (int i = 0; i < len && linkTextLen < sizeof(self->currentFootnote.number) - 1; ++i) {
+      const char c = s[i];
+      if (isWhitespace(c)) {
+        if (linkTextLen > 0 && linkText[linkTextLen - 1] != ' ') linkText[linkTextLen++] = ' ';
+      } else if (!(c == '[' && linkTextLen == 0)) {
+        linkText[linkTextLen++] = c;
+      }
     }
-
-    // Ignore trailing whitespaces and right square brackets
-    while (end >= start && (isWhitespace(s[end]) || (s[end] == ']'))) {
-      --end;
-    }
-
-    // Extract footnote link text
-    for (int i = start; (self->currentFootnoteLinkTextLen < sizeof(self->currentFootnote.number) - 1) && (i <= end);
-         ++i) {
-      self->currentFootnote.number[self->currentFootnoteLinkTextLen++] = s[i];
-    }
-    self->currentFootnote.number[self->currentFootnoteLinkTextLen] = '\0';
+    linkText[linkTextLen] = '\0';
   }
 
   uint32_t nextCodepointOffset = callbackVisibleOffset;
@@ -3020,16 +3117,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     return;
   }
 
-  // Keep token growth bounded: CSS-heavy spans can fragment text into many tiny
-  // words, so flush earlier when embedded CSS is active. We still keep the
-  // "exclude last line" behavior to preserve paragraph flow across chunks.
-  const size_t blockWordCount = self->currentTextBlock->size();
-  const size_t softFlushThreshold =
-      self->embeddedStyle ? TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS : TEXT_BLOCK_SOFT_FLUSH_WORDS;
-  if (blockWordCount > softFlushThreshold && !self->inRuby) {
-    LOG_DBG("EHP", "Text block soft flush (%u words)", static_cast<unsigned>(blockWordCount));
-    self->makePages(/*includeLastLine=*/false);
-  }
+  self->softFlushIfLong("block");
 }
 
 void XMLCALL ChapterHtmlSlimParser::defaultHandlerExpand(void* userData, const XML_Char* s, const int len) {
@@ -3054,6 +3142,11 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     self->nonVisibleTextDepth--;
   }
 
+  if (self->fontFamilyScopeCount > 0 &&
+      self->fontFamilyScopes[self->fontFamilyScopeCount - 1].pathDepth == self->cssPath.depth()) {
+    self->fontFamilyScopeCount--;
+  }
+
   if (self->whitespaceScopeCount > 0 &&
       self->whitespaceScopes[self->whitespaceScopeCount - 1].pathDepth == self->cssPath.depth()) {
     self->whitespaceScopeCount--;
@@ -3076,7 +3169,9 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       std::string cleanRuby = trimAndNormalize(self->rubyTextBuffer);
       if (!cleanRuby.empty()) {
         if (baseWordCount > 0) {
-          self->currentTextBlock->setRubyGroupAt(self->rubyStartWordIndex, baseWordCount, cleanRuby);
+          if (!self->rubyDropped) {
+            self->currentTextBlock->setRubyGroupAt(self->rubyStartWordIndex, baseWordCount, cleanRuby);
+          }
           // Harvest for the per-book furigana glossary: the base is every word this <rt>
           // was just attached to (a group ruby can span several).
           std::string base;
@@ -3090,7 +3185,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
             self->rubyElemRunCount++;
           }
           self->rubyStartWordIndex = currentWordCount;
-        } else if (self->rubyStartWordIndex > 0) {
+        } else if (self->rubyStartWordIndex > 0 && !self->rubyDropped) {
           int leaderIdx = self->rubyStartWordIndex - 1;
           while (leaderIdx >= 0 &&
                  (self->currentTextBlock->getWordStyleAt(leaderIdx) & EpdFontFamily::RUBY_CONTINUE) != 0) {
@@ -3122,6 +3217,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     self->rubyElemRuby.clear();
     self->rubyElemRunCount = 0;
     self->inRuby = false;
+    self->rubyDropped = false;
     self->rubyStartWordIndex = -1;
     self->rubyTextBuffer.clear();
     // Inline close: text following </ruby> joins the annotated base with no space.
@@ -3206,6 +3302,12 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
 
   // Closing a footnote link — create entry from collected text and href
   if (self->insideFootnoteLink && self->depth == self->footnoteLinkDepth) {
+    {
+      auto& linkTextLen = self->currentFootnoteLinkTextLen;
+      char* const linkText = self->currentFootnote.number;
+      while (linkTextLen > 0 && (linkText[linkTextLen - 1] == ' ' || linkText[linkTextLen - 1] == ']')) --linkTextLen;
+      linkText[linkTextLen] = '\0';
+    }
     if (self->currentFootnote.number[0] != '\0' && !self->currentFootnote.href.empty()) {
       FootnoteEntry entry;
       strncpy(entry.number, self->currentFootnote.number, sizeof(entry.number) - 1);
@@ -3268,6 +3370,11 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   // Leaving bold tag
   if (self->boldUntilDepth == self->depth) {
     self->boldUntilDepth = INT_MAX;
+  }
+
+  // Leaving heading: the block opened after it hyphenates again
+  if (self->headingDepth == self->depth) {
+    self->headingDepth = INT_MAX;
   }
 
   // Leaving italic tag
@@ -3410,12 +3517,12 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
     return ParseStatus::Error;
   }
 
-  const size_t len = parseFile_.read(buf, PARSE_BUFFER_SIZE);
-
-  if (len == 0 && parseFile_.available() > 0) {
+  const int got = parseFile_.read(buf, PARSE_BUFFER_SIZE);
+  if (got < 0 || (got == 0 && parseFile_.available() > 0)) {
     LOG_ERR("EHP", "File read error");
     return ParseStatus::Error;
   }
+  const size_t len = static_cast<size_t>(got);
 
   if (firstParseChunk_) {
     firstParseChunk_ = false;
@@ -3539,7 +3646,9 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   // reason (VerticalSection::streamParseAndLayout keeps a second, narrower column-gap table).
   // TextBlock::render() drops its matching shift on the same condition.
   const int lineFontId = line->getBlockStyle().resolveFontId(fontId);
-  const int rubyExtra = furiganaEnabled ? line->getRubyShift(renderer.getFontAscenderSize(lineFontId)) : 0;
+  const int rubyExtra = furiganaEnabled ? line->getRubyShift(renderer.getFontAscenderSize(lineFontId),
+                                                             ruby::horizontalScale(renderer, lineFontId))
+                                        : 0;
   // A word enlarged by an inline font-size (span) needs the line's advance to cover its taller
   // glyphs, or it collides with the next line. Only lines that actually carry per-word fonts
   // pay the scan; the base font for the leading stays the block's own.
@@ -3567,16 +3676,11 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
         everyWordSized = false;
         continue;
       }
-      int h = 0;
-      int ink = 0;
-      if (TextBlock::isWordScaleTag(wf)) {
-        const auto scale = static_cast<uint16_t>(-wf);
-        h = std::max(1, (renderer.getLineHeight(lineFontId, lineCompression) * scale + 128) / 256);
-        ink = (renderer.getFontInkHeight(lineFontId) * scale + 128) / 256;
-      } else {
-        h = renderer.getLineHeight(wf, lineCompression);
-        ink = renderer.getFontInkHeight(wf);
-      }
+      const int slotFont = TextBlock::fontOfSlot(wf);
+      const int font = slotFont != 0 ? slotFont : lineFontId;
+      const uint16_t scale = TextBlock::scaleOfSlot(wf);
+      const int h = std::max(1, (renderer.getLineHeight(font, lineCompression) * scale + 128) / 256);
+      const int ink = (renderer.getFontInkHeight(font) * scale + 128) / 256;
       wordsTallest = std::max(wordsTallest, h);
       wordsInk = std::max(wordsInk, ink);
     }
@@ -3660,7 +3764,8 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
 
   // Apply horizontal left inset (margin + padding) as x position offset
   const int16_t xOffset = line->getBlockStyle().leftInset();
-  const int rubyShift = line->getRubyShift(renderer.getFontAscenderSize(fontId));
+  const int rubyShift =
+      line->getRubyShift(renderer.getFontAscenderSize(fontId), ruby::horizontalScale(renderer, fontId));
   const int baseLineHeight = renderer.getLineHeight(fontId, lineCompression);
   for (const auto& link : line->takeLinkSpans()) {
     if (!currentPage->addLink(link.href, static_cast<int16_t>(xOffset + link.x),

@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,7 +22,16 @@ class RenderLock;  // forward declaration
 
 // LIBRARY covers both views: the cover grid and upstream's indexed list, chosen by
 // SETTINGS.libraryView. READING_STATS is this fork's own entry.
-enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, OPDS_BROWSER, FILE_TRANSFER, READING_STATS, SETTINGS_MENU };
+enum class HomeMenuItem {
+  NONE,
+  FILE_BROWSER,
+  LIBRARY,
+  PLUGINS,
+  OPDS_BROWSER,
+  FILE_TRANSFER,
+  READING_STATS,
+  SETTINGS_MENU
+};
 
 /**
  * ActivityManager
@@ -57,6 +67,9 @@ class ActivityManager {
   // build needs. Empty when none is pending.
   std::string pendingReaderPath;
   bool pendingReaderFastRefresh = false;
+  // Set on leaving a reader until a menu screen takes the scrub. See noteReaderResidue().
+  bool readerResidueOwed = false;
+  void noteReaderResidue(const Activity& next);
 
   // Task to render and display the activity
   TaskHandle_t renderTaskHandle = nullptr;
@@ -109,15 +122,16 @@ class ActivityManager {
   void goToUsbDrive();
   // openSection jumps straight into one group (End = the section list).
   void goToSettings(SettingsSection openSection = SettingsSection::End);
-  void goToFileBrowser(std::string path = {});
-  // initialTab selects the cover library's tab (LibraryTabs::Books / Shelves); the indexed list
-  // view has its own tabs and ignores it.
+  // fromLibrary: Back at the card root returns to the Library instead of Home.
+  void goToFileBrowser(std::string path = {}, bool fromLibrary = false);
+  // initialTab selects the library's tab: Books / Shelves in the cover library, Recent / Title /
+  // Author in the list view (LibraryTabs).
   void goToLibrary(int initialTab = 0);
   void goToBrowser();
   // The server list as the Library's OPDS tab: picking a server opens the browser, so moving
   // across the tabs never starts Wi-Fi.
   void goToOpdsServers();
-  void goToPlugins(bool showOpds);
+  void goToPlugins();
   void goToReader(std::string path, bool allowFastInitialRefresh = false);
   void goToSleep(bool fromTimeout = false);
   void goToBoot();
@@ -160,6 +174,9 @@ class ActivityManager {
   // that draws outside it (the reader's panels) calls it itself.
   void syncGlyphSlab();
   bool startShortcutSync();
+  // Closes a dictionary panel over a page (Activity::closeOverPage). True while one is closing
+  // or any other screen change is under way: the caller waits and asks again.
+  bool closePanelsOverPage();
   bool skipLoopDelay() const;
   ScreenshotInfo getScreenshotInfo() const;
   void prepareForSleep();

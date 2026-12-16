@@ -13,24 +13,21 @@
 #include "RecentBooksStore.h"
 #include "activities/Activity.h"
 #include "components/CoverWorker.h"
+#include "components/LibraryTabs.h"
 #include "components/OptionPopup.h"
 #include "components/TabRing.h"
 #include "components/UITheme.h"  // TabInfo, Rect
-#include "components/UiTabBand.h"
 #include "util/ButtonNavigator.h"
 #include "util/RemoteProgress.h"
 
 class CoverLibraryActivity final : public Activity, public TabRing::Host {
  private:
   ButtonNavigator buttonNavigator;
-  // The Library's tab band, the same FreeInkUI band the list screens build.
-  UiTabBand::Host tabBand_;
   // Long-press menu on a cover (stats / read / unread / delete), shared with the Home grid.
   OptionPopup optionPopup;
   // Bottom tab bar cursor for button boards; -1 when nothing in the band is focused.
   int tabFocus = -1;
 
-  int selectedTab = 0;
   // Tab to open on, from the tab band of whichever screen switched here.
   int requestedTab = 0;
   int contentIndex = 0;
@@ -38,14 +35,20 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   // hold has restored them.
   int holdStartContentIndex_ = -1;
   int holdStartTabFocus_ = -1;
-  // A Confirm release acts on the tab band only when its press began on this screen: the release
-  // of the click that opened the Library must not step a tab.
+  // A Confirm release acts on the header only when its press began on this screen: the release
+  // of the click that opened the Library must not act on it.
   bool confirmPressSeen_ = false;
 
-  // TabRing::Host. The top tabs are the Library's (Books, Shelves, and in Cover Grid OPDS and
-  // Files, which are other screens); an open shelf has no tabs, only its grid and the bar.
+  // TabRing::Host. The header is the one top stop; an open shelf has none, only its grid and the
+  // bar.
   int ringTopTabCount() const override;
-  int ringActiveTopTab() const override { return selectedTab; }
+  int ringActiveTopTab() const override { return 0; }
+  // The Files button follows the title (the one top stop) in the header.
+  // A series view draws a plain header; the Library and an open shelf have the title menu.
+  int ringHeaderButtonCount() const override { return openSeriesName.empty() ? 1 : 0; }
+  int ringHeaderButton() const override { return ringFocus() == TabRing::Focus::TopTabs ? headerButton : -1; }
+  void ringSetHeaderButton(int index) override { headerButton = index; }
+  void ringActivateHeaderButton(int /*index*/) override { LibraryTabs::activate(LibraryTabs::Files); }
   void ringSelectTopTab(int index) override;
   HomeTab ringBottomTab() const override { return HomeTab::Library; }
   // As on every list with tabs (UiTabListActivity): Left/Right step the tabs only beside the
@@ -56,8 +59,7 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   void ringSetFocus(TabRing::Focus focus, bool atEnd) override;
   int& ringBarSlot() override { return tabFocus; }
   void ringChanged() override { requestUpdate(); }
-  int scrollRow = 0;      // Books tab: first visible grid row
-  int shelvesScroll = 0;  // Shelves tab: first visible list row
+  int scrollRow = 0;  // first visible grid row
 
   bool longPressFired = false;
   // A shelf opens on the Confirm PRESS, so the release of that same physical click arrives with
@@ -67,7 +69,7 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   // EpubReaderWordLookupActivity::confirmPressSeen, which is entered mid-press the same way.
   bool shelfConfirmPressSeen = false;
 
-  // Books tab
+  // Books grid
   std::vector<RecentBook> recentBooks;
 
   struct BookProgress {
@@ -75,7 +77,19 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   };
   std::vector<BookProgress> bookProgress;
 
-  // Shelves tab
+  // Grid cells, in recentBooks order. A series with two or more books on the card is one
+  // stacked cell standing for all of them; bookIdx is then its lowest-numbered volume.
+  struct GridItem {
+    int bookIdx = 0;
+    uint16_t seriesCount = 1;
+    // The next two volumes, whose covers show on the sheets behind the front one; -1 for none.
+    int behindIdx[2] = {-1, -1};
+    bool isStack() const { return seriesCount > 1; }
+  };
+  std::vector<GridItem> gridItems;
+  void buildGridItems();
+
+  // Shelves (the header menu's entries)
   struct ShelfInfo {
     std::string folderPath;
     std::string folderName;
@@ -96,10 +110,15 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   std::vector<ShelfBook> shelfBooks;
   std::vector<BookProgress> shelfBookProgress;
   int openShelfIndex = -1;
+  // Series opened from a stack in the Books grid; shown in the same detail view as a shelf.
+  std::string openSeriesName;
+  bool detailOpen() const { return openShelfIndex >= 0 || !openSeriesName.empty(); }
+  // In an open shelf the cursor is on its header (title or Files button), not on a book.
+  bool shelfHeaderFocus = false;
+  void closeDetail();
   int shelfContentIndex = 0;
   int shelfScrollRow = 0;
 
-  static constexpr int TAB_COUNT = 2;
   static constexpr int GRID_COLS = 3;
   static constexpr int GRID_ROW_GAP = 16;
   static constexpr int COVER_PADDING = 4;
@@ -108,18 +127,18 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
 
   int getVisibleRows(int cellHeight, int contentHeight) const;
   int getCellHeight(int cellWidth) const;
-  // The grid's viewport height, below the tab bar and above the button hints.
+  // The grid's viewport height, below the header and above the button hints.
   [[nodiscard]] int gridContentHeight() const;
   // Highest scrollRow that still fills the viewport, for the swipe that scrolls it.
-  // itemCount defaults to the tabbed view's; the shelf detail view passes its own,
+  // itemCount defaults to the Books grid's; the shelf detail view passes its own,
   // since it scrolls its own grid of shelfBooks rather than the Library's.
   [[nodiscard]] int maxScrollRow(int contentHeight, int itemCount = -1) const;
   // Absolute grid item index under a screen point, or -1 for a miss. Derives the cell grid the
-  // same way renderBooksTab()/renderShelvesTab()/renderShelfBooksView() do, so the hit targets
+  // same way renderBooksTab()/renderShelfBooksView() do, so the hit targets
   // are exactly the drawn cells. Deliberately stops at visibleRows: those renderers draw one
   // EXTRA "peek" row as a more-below hint, and it sits half-behind the button hints -- letting a
-  // tap land there would open a book the reader cannot actually see. contentTop differs between
-  // the tabbed views and the shelf detail view (no tab bar), so the caller passes it in.
+  // tap land there would open a book the reader cannot actually see. The caller passes contentTop
+  // in, since the Books grid and the shelf detail view each compute their own.
   int gridIndexAtPoint(int x, int y, int contentTop, int contentHeight, int scrollRowIn, int itemCount) const;
   // Cover height of one grid cell, published by the render task and read by the scan task.
   // The scan also derives the same geometry before the first render, so it never generates a
@@ -135,7 +154,7 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   bool selectorVisible = false;
   // Clearing the flag is not enough: the frame still showing the selector has to be replaced,
   // and a touch that changes nothing else (a swipe against the end stop, a tap on the current
-  // cover, a tap on the active tab) requests no redraw of its own.
+  // cover) requests no redraw of its own.
   // The content highlight is drawn only while the content holds the cursor: with it in the
   // bottom bar, a second highlight on the last cover would read as two selections.
   bool contentCursorShown() const { return selectorVisible && tabFocus < 0; }
@@ -144,31 +163,40 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
     selectorVisible = false;
     requestUpdate();
   }
-  // Where the tab band sits, so a touch on it never falls through to the grid.
-  [[nodiscard]] Rect tabBarRect() const;
-  // Same idea for the Shelves list, which is rows rather than the cover grid: the renderer and
-  // the hit test below share this geometry instead of each deriving its own.
-  [[nodiscard]] int shelvesVisibleItems(int contentHeight) const;
-  [[nodiscard]] int shelvesScrollOffset(int visibleItems) const;
-  // Shelf index under a screen point in the Shelves list, or -1 for a miss.
-  [[nodiscard]] int shelfRowAtPoint(int x, int y, int contentTop, int contentHeight) const;
   void loadShelves();
   void loadShelfBooks(const std::string& folderPath);
-  // The furthest of this device's progress and the progress elsewhere (remoteProgress).
+  void loadSeriesBooks(const std::string& seriesName);
+  void openSeries(const std::string& seriesName);
+  // The header title's menu: all books, each shelf, then Files.
+  void openShelfMenu();
+  void openShelf(int index);
+  // A tap on the header's title or Files button; true when it took the tap.
+  bool handleHeaderTap();
+  BaseTheme::MenuHeaderHits headerHits;
+  // The header button under the cursor; -1 for the title.
+  int headerButton = -1;
+  // The badge percent: the furthest of this device's progress and the progress elsewhere.
   int readProgressPercent(const std::string& bookPath) const;
-  int readLocalProgressPercent(const std::string& bookPath) const;
   void fillPageProgressNow(std::vector<BookProgress>& progress, const std::vector<RecentBook>* books,
                            const std::vector<ShelfBook>* sBooks, int firstIdx, int lastIdx);
 
   int getContentItemCount() const;
   void renderBooksTab(int contentTop, int contentHeight);
-  void renderShelvesTab(int contentTop, int contentHeight);
   void renderShelfBooksView(int contentTop, int contentHeight);
 
   // Shared cell/row painters, used by both the full renders above and the partial fast path.
   void drawGridCell(int cellX, int cellY, int cellWidth, int cellHeight, const std::string& coverBmpPath,
-                    const std::string& title, int progressPercent, bool selected, bool drawTitle = true);
-  void drawShelfRow(int shelfIdx, int itemY, bool selected);
+                    const std::string& title, int progressPercent, bool selected, bool drawTitle = true,
+                    const GridItem* stack = nullptr);
+  // The two volumes behind a series stack's front cover, inside the cover box.
+  static constexpr int STACK_STEP = 3;
+  // White gap around each volume of a stack, so the layers stay apart on dark covers.
+  static constexpr int STACK_GAP = 2;
+  static constexpr int STACK_INSET = 2 * STACK_STEP;
+  static int stackCoverHeight(const int coverWidth, const int coverHeight) {
+    return (coverWidth - STACK_INSET) * coverHeight / coverWidth;
+  }
+  void drawStackEdges(int coverX, int coverY, int coverWidth, int coverHeight, const GridItem& item);
 
   // Grid selection indicator: a 2px border ring just OUTSIDE the cover box, entirely within the
   // cell's padding margin. Because it never overlaps the cover, moving the selection is two of
@@ -176,10 +204,10 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   void drawGridSelectionBorder(int cellX, int cellY, int cellWidth, int cellHeight, bool on);
 
   // Selection-only fast path: when the previous full render is still in the framebuffer and ONLY
-  // the selection moved within the same scroll window, repaint the two affected cells/rows over
-  // the existing frame instead of re-rendering the whole screen (covers, header, tabs). This is
+  // the selection moved within the same scroll window, repaint the two affected cells over
+  // the existing frame instead of re-rendering the whole screen (covers, header). This is
   // the difference between ~585ms and tens of ms per cursor move. Returns false when a full
-  // render is required (scroll, tab switch, data reload, first render).
+  // render is required (scroll, data reload, first render).
   bool tryPartialSelectionRedraw();
 
   // What the framebuffer currently shows; compared by tryPartialSelectionRedraw() and refreshed
@@ -188,25 +216,22 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   struct RenderedState {
     bool valid = false;
     int openShelf = -1;
-    int tab = -1;
+    std::string openSeries;
     int contentIndex = -1;
     int scrollRow = -1;
-    int shelvesScroll = -1;
     int shelfContentIndex = -1;
     int shelfScrollRow = -1;
     int tabFocus = -1;
   };
   RenderedState lastRendered;
   // The one place that snapshots what the frame on screen shows. Both render paths call it, so a
-  // new piece of view state cannot be added to the renderer and forgotten here -- which is exactly
-  // how the partial redraw came to read the Shelves list at an offset it was no longer drawn at.
+  // new piece of view state cannot be added to the renderer and forgotten here.
   void rememberRendered() {
     lastRendered.valid = true;
     lastRendered.openShelf = openShelfIndex;
-    lastRendered.tab = selectedTab;
+    lastRendered.openSeries = openSeriesName;
     lastRendered.contentIndex = contentIndex;
     lastRendered.scrollRow = scrollRow;
-    lastRendered.shelvesScroll = shelvesScroll;
     lastRendered.shelfContentIndex = shelfContentIndex;
     lastRendered.shelfScrollRow = shelfScrollRow;
     lastRendered.tabFocus = tabFocus;
@@ -224,9 +249,15 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
     std::string activeDirPath;
     std::array<char, 500> nameBuf{};
     std::vector<RecentBook> results;
-    size_t thumbIndex = 0;  // cover-thumb pass cursor over the live catalog
+    size_t dirResultsStart = 0;  // first result from activeDir: a damaged card can list an entry twice
+    size_t thumbIndex = 0;       // cover-thumb pass cursor over the live catalog
+    size_t seriesIndex = 0;      // series-metadata pass cursor, after the cover pass
+    bool coverPassSaved = false;
+    uint16_t seriesUnsaved = 0;  // series results not yet in library_cache.json
   };
   LibraryScanState scan_;
+  // Whether the current directory already produced a book at `path`.
+  bool listedInActiveDir(const std::string& path) const;
 
   // Library index (/.crosspoint/library.idx): one record per book seen by a previous scan.
   // Without it every Library visit re-examined each book on the card -- a file open per EPUB
@@ -273,9 +304,14 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   void prewarmBookText();
   void startLibraryScan();
   bool stepLibraryScan();  // one slice; returns true when the whole pass is done
+  bool stepSeriesScan();   // one book of the series pass; returns true when it is done
   bool applyLibraryScan();
   void finishLibraryScan();
   uint32_t lastInputMs = 0;  // idle gate for the heavy thumb/indexing slices
+  // Idle prefetch of the covers below the visible rows into the PSRAM cover cache.
+  int prefetchRow_ = -1;
+  int prefetchIndex_ = 0;
+  void prefetchCovers();
   void scanDirectoryEntry();
   // Progress percentages fill progressively from loop() (PROGRESS_PENDING sentinel) instead of
   // ~5 file reads per book up front.
@@ -288,7 +324,7 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
 
  public:
   explicit CoverLibraryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const int initialTab = 0)
-      : Activity("RecentBooks", renderer, mappedInput), tabBand_(renderer), requestedTab(initialTab) {}
+      : Activity("RecentBooks", renderer, mappedInput), requestedTab(initialTab) {}
   void onEnter() override;
   void onExit() override;
   void loop() override;

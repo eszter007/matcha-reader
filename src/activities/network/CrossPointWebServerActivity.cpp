@@ -1,5 +1,6 @@
 #include "CrossPointWebServerActivity.h"
 
+#include <BlockCache.h>
 #include <DNSServer.h>
 #include <DictIndex.h>
 #include <ESPmDNS.h>
@@ -11,6 +12,7 @@
 #include <WiFi.h>
 
 #include <cstddef>
+#include <cstdio>
 
 #include "MappedInputManager.h"
 #include "NetworkModeSelectionActivity.h"
@@ -28,9 +30,12 @@
 
 namespace {
 // AP Mode configuration
-constexpr const char* AP_SSID = "CrossPoint-Reader";
+constexpr const char* AP_SSID = "Matcha-Reader";
 constexpr const char* AP_PASSWORD = nullptr;  // Open network for ease of use
-constexpr const char* AP_HOSTNAME = "crosspoint";
+constexpr const char* AP_HOSTNAME = "matcha";
+// Longest case is a translated "or http://" prefix (20 bytes) plus an IP or <hostname>.local/;
+// snprintf truncates rather than overruns.
+constexpr size_t URL_BUF_LEN = 48;
 constexpr uint8_t AP_CHANNEL = 1;
 constexpr uint8_t AP_MAX_CONNECTIONS = 4;
 constexpr int QR_CODE_WIDTH = 198;
@@ -47,13 +52,18 @@ void stopDnsServer() {
   dnsServer.reset();
 }
 
-void restartMdns(const char* hostname, const char* tag) {
+// False when the responder did not come up; the screen then offers only the IP address.
+// mdns_init() allocates a task and its stack, so low heap can make it fail.
+bool restartMdns(const char* hostname, const char* tag) {
   MDNS.end();
-  if (MDNS.begin(hostname)) {
-    LOG_DBG(tag, "mDNS started: http://%s.local/", hostname);
-  } else {
-    LOG_DBG(tag, "WARNING: mDNS failed to start");
+  if (!MDNS.begin(hostname)) {
+    // begin() can fail after mdns_init() succeeded; free the half-started responder's task.
+    MDNS.end();
+    LOG_ERR(tag, "mDNS failed to start; only the IP address will be reachable");
+    return false;
   }
+  LOG_DBG(tag, "mDNS started: http://%s.local/", hostname);
+  return true;
 }
 
 // 0..4 bars from RSSI (dBm), with 3 dBm hysteresis on currentBars to suppress flicker.
@@ -135,6 +145,7 @@ void CrossPointWebServerActivity::onExit() {
   state = WebServerActivityState::SHUTTING_DOWN;
   stopDnsServer();
   MDNS.end();
+  mdnsActive = false;
   // Close the sockets while the network stack is still up: touch boards turn
   // WiFi off below without rebooting, and the destructor runs after that.
   webServer.reset();
@@ -173,12 +184,25 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
     modeName = "Connect to Calibre";
   } else if (mode == NetworkMode::CREATE_HOTSPOT) {
     modeName = "Create Hotspot";
+  } else if (mode == NetworkMode::OPDS_BROWSER) {
+    modeName = "OPDS Browser";
 #if FREEINK_CAP_USB_MSC
   } else if (mode == NetworkMode::USB_DRIVE) {
     modeName = "USB Drive";
 #endif
   }
   LOG_DBG("WEBACT", "Network mode selected: %s", modeName);
+
+  // The OPDS browser joins Wi-Fi itself. Wi-Fi is still on if the user backed
+  // out of Join Network; turn it off so onExit does not restart to Home.
+  if (mode == NetworkMode::OPDS_BROWSER) {
+    if (WiFi.getMode() != WIFI_MODE_NULL) {
+      WiFi.disconnect(false);
+      WiFi.mode(WIFI_OFF);
+    }
+    activityManager.goToBrowser();
+    return;
+  }
 
 #if FREEINK_CAP_USB_MSC
   if (mode == NetworkMode::USB_DRIVE) {
@@ -241,7 +265,7 @@ void CrossPointWebServerActivity::onWifiSelectionComplete(const bool connected) 
     isApMode = false;
 
     // Start mDNS for hostname resolution
-    restartMdns(AP_HOSTNAME, "WEBACT");
+    mdnsActive = restartMdns(AP_HOSTNAME, "WEBACT");
 
     // Start the web server
     startWebServer();
@@ -290,7 +314,7 @@ void CrossPointWebServerActivity::startAccessPoint() {
   LOG_DBG("WEBACT", "IP: %s", connectedIP.c_str());
 
   // Start mDNS for hostname resolution
-  restartMdns(AP_HOSTNAME, "WEBACT");
+  mdnsActive = restartMdns(AP_HOSTNAME, "WEBACT");
 
   // Start DNS server for captive portal behavior
   // This redirects all DNS queries to our IP, making any domain typed resolve to us
@@ -332,6 +356,7 @@ void CrossPointWebServerActivity::startWebServer() {
   // replaces a dictionary through this very server would otherwise keep the old paths and open
   // handles for the rest of the session.
   DictIndex::releaseCaches();
+  BlockCache::clear();  // dictionary files may be replaced while this screen is open
   LOG_DBG("WEBACT", "Free heap before server alloc: %d bytes", ESP.getFreeHeap());
 
   // Create the web server instance
@@ -353,7 +378,7 @@ void CrossPointWebServerActivity::startWebServer() {
                      mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture();
     return leaveRequested;
   });
-  webServer->begin();
+  webServer->begin(renderer);
 
   if (webServer->isRunning()) {
     state = WebServerActivityState::SERVER_RUNNING;
@@ -378,11 +403,24 @@ void CrossPointWebServerActivity::startWebServer() {
   }
 }
 
-void CrossPointWebServerActivity::loop() {
-  if (HomeTabBar::route(mappedInput, renderer, HomeTab::Transfer, tabFocus) != HomeTabBar::Input::None) {
+bool CrossPointWebServerActivity::routeTabBar() {
+  const auto result = HomeTabBar::route(mappedInput, renderer, HomeTab::Transfer, tabFocus);
+  if (result == HomeTabBar::Input::None) return false;
+  if (result != HomeTabBar::Input::Consumed) {
     requestUpdate();
-    return;
+    return true;
   }
+  // A finger on the bar or a tab switch: nothing to draw, except clearing the button cursor the
+  // touch just hid. Dropping the focus makes that a single redraw while the finger rests.
+  if (tabFocus >= 0) {
+    tabFocus = -1;
+    requestUpdate();
+  }
+  return true;
+}
+
+void CrossPointWebServerActivity::loop() {
+  if (routeTabBar()) return;
   // Handle different states
   if (state == WebServerActivityState::SERVER_RUNNING) {
     // Handle DNS requests for captive portal (AP mode only)
@@ -465,12 +503,12 @@ void CrossPointWebServerActivity::loop() {
           yield();
           // Pump input inside this blocking loop so exit events remain responsive.
           mappedInput.update(true);
-          // Home remains available now; other configured actions are deferred
-          // to the next main-loop pass.
+          // Back, Home and the tab bar are handled here: the next update() clears this frame's edges.
           if (mappedInput.wasReleased(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture()) {
             onGoHome();
             return;
           }
+          if (routeTabBar()) return;
         }
       }
       lastHandleClientTime = millis();
@@ -513,11 +551,6 @@ void CrossPointWebServerActivity::renderServerRunning() const {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
 
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
-                 isApMode ? tr(STR_HOTSPOT_MODE) : tr(STR_FILE_TRANSFER), nullptr, HomeTabBar::showsBackButton(true));
-  GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
-                    connectedSSID.c_str());
-
   if (!isApMode) {
     renderWifiIndicator(metrics.topPadding + metrics.headerHeight);
   }
@@ -547,18 +580,26 @@ void CrossPointWebServerActivity::renderServerRunning() const {
                       EpdFontFamily::BOLD);
     startY += height10 + metrics.verticalSpacing * 2;
 
-    std::string hostnameUrl = std::string("http://") + AP_HOSTNAME + ".local/";
-    std::string ipUrl = tr(STR_OR_HTTP_PREFIX) + connectedIP + "/";
+    // Without a responder the .local name resolves nowhere, so lead with the IP instead.
+    char primaryUrl[URL_BUF_LEN];
+    if (mdnsActive) {
+      snprintf(primaryUrl, sizeof(primaryUrl), "http://%s.local/", AP_HOSTNAME);
+    } else {
+      snprintf(primaryUrl, sizeof(primaryUrl), "http://%s/", connectedIP.c_str());
+    }
 
     // Show QR code for URL
     const Rect qrBoundsUrl(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
-    QrUtils::drawQrCode(renderer, qrBoundsUrl, hostnameUrl);
+    QrUtils::drawQrCode(renderer, qrBoundsUrl, primaryUrl);
 
-    // Show IP address as fallback
     renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
-                      hostnameUrl.c_str());
-    renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 100,
-                      ipUrl.c_str());
+                      primaryUrl);
+    if (mdnsActive) {
+      char ipUrl[URL_BUF_LEN];
+      snprintf(ipUrl, sizeof(ipUrl), "%s%s/", tr(STR_OR_HTTP_PREFIX), connectedIP.c_str());
+      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing,
+                        startY + 100, ipUrl);
+    }
   } else {
     startY += metrics.verticalSpacing * 2;
 
@@ -570,18 +611,22 @@ void CrossPointWebServerActivity::renderServerRunning() const {
     startY += height10 + metrics.verticalSpacing * 2;
 
     // Show QR code for URL
-    std::string webInfo = "http://" + connectedIP + "/";
+    char webInfo[URL_BUF_LEN];
+    snprintf(webInfo, sizeof(webInfo), "http://%s/", connectedIP.c_str());
     const Rect qrBounds((pageWidth - QR_CODE_WIDTH) / 2, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
     QrUtils::drawQrCode(renderer, qrBounds, webInfo);
     startY += QR_CODE_HEIGHT + metrics.verticalSpacing * 2;
 
     // Show web server URL prominently
-    renderer.drawCenteredText(UI_10_FONT_ID, startY, webInfo.c_str(), true);
+    renderer.drawCenteredText(UI_10_FONT_ID, startY, webInfo, true);
     startY += height10 + 5;
 
-    // Also show hostname URL
-    std::string hostnameUrl = std::string(tr(STR_OR_HTTP_PREFIX)) + AP_HOSTNAME + ".local/";
-    renderer.drawCenteredText(SMALL_FONT_ID, startY, hostnameUrl.c_str(), true);
+    // Also show the hostname URL, but only when the responder claimed it.
+    if (mdnsActive) {
+      char hostnameUrl[URL_BUF_LEN];
+      snprintf(hostnameUrl, sizeof(hostnameUrl), "%s%s.local/", tr(STR_OR_HTTP_PREFIX), AP_HOSTNAME);
+      renderer.drawCenteredText(SMALL_FONT_ID, startY, hostnameUrl, true);
+    }
   }
 
   if (HomeTabBar::enabled()) {

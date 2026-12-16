@@ -7,13 +7,16 @@
 #include <string>
 #include <vector>
 
+#include "components/CharCount.h"
 #include "fontIds.h"
 
 class Bitmap;
 class GfxRenderer;
 struct RecentBook;
 namespace freeink {
+struct Icon;
 namespace ui {
+class DrawTarget;
 struct HeaderProps;
 struct Rect;
 struct BitmapRef;
@@ -67,11 +70,11 @@ struct ThemeMetrics {
   int headerUnderlineSize;  // bottom rule thickness (Lyra), 0 = none
   int headerTitleAlign;     // 0 = left, 1 = center, 2 = right (fui::TextAlign order)
   int headerBatterySide;    // 0 = right edge, 1 = left edge
-  // Header clock opt-out for themes whose title layout can't spare the left
-  // reserve (RoundedRaff); the user setting still governs the themes that can.
+  // Header status positioning is shared across built-in themes.
+  // These legacy metrics no longer determine clock visibility or placement.
   bool headerShowsClock = true;
-  // Clock slot: centered on the band, or on the left after the back arrow.
-  bool headerClockCentered = true;
+  // Ignored: the clock stays in the top-left corner until a user setting exists.
+  bool headerClockCentered = false;
   int menuRowHeight;
   int menuSpacing;
 
@@ -259,12 +262,19 @@ class BaseTheme {
   // Draws a pre-dithered cover thumb 1:1, centered and clipped to fill the
   // slot. Rescaling a dithered bitmap aliases badly, so overflow is cropped.
   static bool drawCoverThumbFill(const GfxRenderer& renderer, const Bitmap& bitmap, Rect slot, int xOffset = 0);
+  static constexpr int PROGRESS_LABEL_GAP = 15;
   static void drawProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total);
   void drawBatteryLeft(const GfxRenderer& renderer, Rect rect,
                        bool showPercentage = true) const;  // Left aligned (reader mode)
   virtual void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const;
   virtual void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                const char* btn4) const;
+  // The hint row is a picture of four front buttons under the screen. Touch
+  // boards drive the UI by tapping, and boards with only a side rocker never had
+  // that row, so on both the labels name controls the user cannot see. Every
+  // theme's drawButtonHints() returns early on this, and UITheme::getMetrics()
+  // reclaims the reserved strip.
+  static bool buttonHintsHidden();
   // Shared by every theme's drawButtonHints(): centres a hint label in its box,
   // wrapping to two lines rather than overflowing when it's too wide to fit.
   static void drawHintLabel(const GfxRenderer& renderer, int fontId, const char* label, int x, int boxWidth, int boxTop,
@@ -292,6 +302,31 @@ class BaseTheme {
   // the scroll state, so there the rule appears only once something has scrolled under it.
   virtual void drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle = nullptr,
                           bool backButton = true, int underline = -1) const;
+  // The Library's header: the title opens a menu, so a chevron follows it, and a Files button sits
+  // at the right edge unless filesButton is false. This frame registers no hit rects; `hits`
+  // receives the tap targets (files stays empty without the button). titleFocused draws the key
+  // cursor around the title.
+  struct MenuHeaderHits {
+    Rect title;
+    Rect files;
+  };
+  static void drawMenuHeader(const GfxRenderer& renderer, Rect rect, const char* title, bool backButton,
+                             bool titleFocused, MenuHeaderHits* hits, bool filesFocused = false,
+                             bool filesButton = true, const char* titleSuffix = nullptr);
+  // The pieces of that header for screens that build their own FreeInkUI header: the Files icon
+  // for the trailing slot, and the chevron drawn after a left-aligned title, which returns the
+  // title's tap target.
+  static const freeink::Icon& menuFolderIcon();
+  static const freeink::Icon& menuSearchIcon();
+  static const freeink::Icon& menuRefreshIcon();
+  // draw=false only measures, so a focus fill can go down before the header.
+  static freeink::ui::Rect drawTitleMenu(freeink::ui::DrawTarget& target, freeink::ui::Rect band,
+                                         const freeink::ui::HeaderProps& props, bool draw = true,
+                                         const char* titleSuffix = nullptr);
+  // The key focus on a header control: a light grey fill under it, the same as a selected row.
+  static void drawHeaderFocus(const GfxRenderer& renderer, Rect box);
+  // Where the header draws its icon-only trailing button.
+  static freeink::ui::Rect headerTrailingRect(freeink::ui::Rect band, const freeink::ui::HeaderProps& props);
   // Fill the battery/clock status chrome (settings + theme metrics) into
   // header props, so FUI-native screens drawing their own interactive header
   // carry the same band as drawHeader. Status text is styled with the
@@ -299,6 +334,13 @@ class BaseTheme {
   // drawHeader). The label strings point at internal static buffers refreshed
   // per call (headers draw on the single render task).
   static void applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props);
+
+ private:
+  static void drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
+                             bool backButton, int underline, bool titleFocused, MenuHeaderHits* menu,
+                             bool filesFocused = false, bool filesButton = true, const char* titleSuffix = nullptr);
+
+ public:
   // The header band every screen draws in: the caller's full-width rect inset
   // by the board's side insets, its top edge lowered by the board's
   // headerOffsetY (bottom edge fixed, so content below keeps its boundary).
@@ -307,8 +349,11 @@ class BaseTheme {
   // applyHeaderStatus.
   static freeink::ui::Rect headerBand(const GfxRenderer& renderer, freeink::ui::Rect rect,
                                       freeink::ui::HeaderProps& props);
-  // Edge inset drawHeader uses for the clock/battery status line (detached
-  // layouts hug the corner with a legacy 12px inset instead of the padding).
+  // Shared clock/battery positioning copied from Lyra (all themes),
+  // without changing the header or content height.
+  static constexpr int HEADER_STATUS_TOP = 10;
+  static constexpr int HEADER_STATUS_HEIGHT = 20;
+  static constexpr int HEADER_STATUS_EDGE_INSET = 22;
   static int headerStatusInset();
   virtual void drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label,
                              const char* rightLabel = nullptr) const;
@@ -346,19 +391,29 @@ class BaseTheme {
   static constexpr int SELECTION_ACTION_SLOT_GAP_PX = 2;
   static constexpr int SELECTION_ACTION_EDGE_PX = 16;
   static constexpr int SELECTION_ACTION_RADIUS_PX = 12;
-  // Each slot's width: its label or its icon, whichever is wider.
+  // The actions in slot order: Define, Translate, Clip, Save.
+  static constexpr uint8_t SELECTION_ACTION_TRANSLATE = 1;
+  // The actions a bar shows, left to right, as indices into that order.
+  struct SelectionActions {
+    std::array<uint8_t, SELECTION_ACTION_COUNT> kinds{};
+    int count = 0;
+  };
+  // All four, or without Translate (no Gemini key).
+  static SelectionActions selectionActions(bool translate);
+  // Each shown slot's width: its label or its icon, whichever is wider. Slots past count are 0.
   using SelectionActionWidths = std::array<int, SELECTION_ACTION_COUNT>;
-  static SelectionActionWidths selectionActionWidths(const GfxRenderer& renderer);
+  static SelectionActionWidths selectionActionWidths(const GfxRenderer& renderer, const SelectionActions& actions);
   // Outline of the card and its pointer.
   static constexpr int SELECTION_ACTION_LINE_PX = 2;
   // anchorX < 0 draws no pointer.
-  static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, int anchorX = -1, bool pointUp = false);
+  static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, const SelectionActions& actions,
+                                   int anchorX = -1, bool pointUp = false);
   virtual Rect drawPopup(const GfxRenderer& renderer, const char* message) const;
   virtual void fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const;
   static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage, const int pageCount,
                             std::string title, const int paddingBottom = 0, const int textYOffset = 0,
                             const bool fillMargin = true, const bool isPageBookmarked = false,
-                            const bool pageCountEstimated = false, int timeLeftSeconds = -1);
+                            const bool pageCountEstimated = false, int timeLeftSeconds = -1, CharCount chars = {});
   static void drawHelpText(const GfxRenderer& renderer, Rect rect, const char* label);
   virtual void drawTextField(const GfxRenderer& renderer, Rect rect, const int textWidth, bool cursorMode = false,
                              int contentStartX = 0, int contentWidth = 0) const;

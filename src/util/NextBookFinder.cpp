@@ -16,6 +16,7 @@ constexpr size_t NAME_BUFFER_SIZE = 500;
 
 bool isSupportedBookFile(const std::string_view name) {
   // Formats ReaderActivity can open (bmp is a viewer, not a book, so it is excluded)
+  if (FsHelpers::isDeviceTextFile(name)) return false;
   return FsHelpers::hasReflowableBookExtension(name) || FsHelpers::hasXtcExtension(name) ||
          FsHelpers::hasMatchaExtension(name);
 }
@@ -62,8 +63,8 @@ std::vector<std::string> NextBookFinder::findNextBooks(const std::string& curren
     if (file.isDirectory()) {
       const std::string fullPath = folder == "/" ? "/" + std::string{nameView} : folder + "/" + std::string{nameView};
       if (!manga::MangaBook::isMangaFolder(fullPath)) continue;
-    } else if (!isSupportedBookFile(nameView)) {
-      continue;
+    } else if (!isSupportedBookFile(nameView) || file.fileSize() == 0) {
+      continue;  // a zero-length file cannot open
     }
     std::string name{nameView};
     // Keep only files ordering strictly after the current one; equal names (the book

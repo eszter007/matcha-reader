@@ -17,10 +17,16 @@
 namespace fui = freeink::ui;
 namespace {
 constexpr fui::ActionId SELECT = 1;
-// Grid cell padding around each cover; also feeds the screen's horizontal
-// inset so the cover columns land on the header chrome's inset line.
+// Padding around the featured cover and above and below each grid cover.
 constexpr int16_t COVER_CELL_INSET = 6;
+// Outer covers sit this far inside contentSidePadding, as in the Library grid.
+constexpr int16_t COVER_SIDE_INSET = 4;
+// Between cover columns: the focus ring and 2px of air.
+constexpr int16_t COVER_COLUMN_GAP = 2 + UITheme::FOCUS_RING_WIDTH;
 constexpr int COVER_ROW_EXTRA_HEIGHT = 8;
+// The slot height from the last Home visit, so the first draw of the next one
+// already has the cover paths instead of drawing twice.
+int rememberedThumbHeight = 0;
 }  // namespace
 
 CoverGridHomeUi::CoverGridHomeUi(GfxRenderer& renderer)
@@ -34,12 +40,13 @@ void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, bool opds, bo
   resetUi();
   app.on(SELECT, &CoverGridHomeUi::onAction, this);
   app.setScreen(&CoverGridHomeUi::screenFn, this);
+  thumbHeight = rememberedThumbHeight;
   refreshCoverPaths();
   // One small read per visible book so every cover can carry its badge, the same bounded cost
   // the Library grid pays for its own page (<= MAX_BOOKS entries).
   bookProgress.fill(-1);
   for (size_t i = 0; i < books->size() && i < bookProgress.size(); ++i) {
-    bookProgress[i] = loadBookProgress((*books)[i].path);
+    bookProgress[i] = loadBadgeProgress((*books)[i].path);
   }
   progress = hasContinueReading && !books->empty() ? bookProgress[0] : -1;
   if (progress >= 0) snprintf(progressText, sizeof(progressText), "%d%%", progress);
@@ -62,7 +69,7 @@ void CoverGridHomeUi::refreshCoverPath(size_t index) {
 void CoverGridHomeUi::refreshProgress(const size_t index) {
   if (!books || index >= books->size() || index >= bookProgress.size()) return;
   invalidateFrame();
-  bookProgress[index] = loadBookProgress((*books)[index].path);
+  bookProgress[index] = loadBadgeProgress((*books)[index].path);
   // The featured card shows the same number as a percentage under the title.
   if (index == 0 && hasContinueReading) {
     progress = bookProgress[0];
@@ -82,6 +89,7 @@ void CoverGridHomeUi::noteThumbHeight(int slotHeight) {
   const int height = std::max(1, slotHeight);
   if (thumbHeight != height) {
     thumbHeight = height;
+    rememberedThumbHeight = height;
     thumbHeightChanged = true;
     refreshCoverPaths();
   }
@@ -140,12 +148,10 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
   screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(safe.y), right,
                                                 static_cast<int16_t>(renderer.getScreenHeight() - safe.y - safe.height),
                                                 left});
-  // Horizontal inset sized so the outer cover columns (content x plus the
-  // grid's cell inset) sit on the theme's side-padding line: the heading and
-  // tabs then align with the clock and battery, which tuck a few px further
-  // in (headerStatusInset's optical bias).
-  const int16_t hInset = std::max<int16_t>(
-      0, static_cast<int16_t>(UITheme::getInstance().getMetrics().headerSidePadding - COVER_CELL_INSET - left));
+  // Sized so the outer covers share the Library grid's side margin.
+  const int16_t hInset =
+      std::max<int16_t>(0, static_cast<int16_t>(UITheme::getInstance().getMetrics().contentSidePadding +
+                                                COVER_SIDE_INSET - COVER_CELL_INSET - left));
   // Drop the status band, hero, and grid down: touch boards get a full step
   // (no button-hint band to fit), button boards a modest nudge. The tabs stay
   // put (bottom-anchored below).
@@ -173,8 +179,12 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
   // applies when the rows would be too short for the hero's text lines.
   const fui::Rect body = screen.body();
   const int rowGap = std::max<int>(4, body.width / 100);
-  grid.gap = grid.rowGap = rowGap;
-  const int coverRowHeight = std::max(1, (body.height - theme.spaceSm - 2 * rowGap) / 3 + COVER_ROW_EXTRA_HEIGHT);
+  grid.rowGap = rowGap;
+  // The extra height lets the rows use the slack above the tabs, but the last covers stay clear of them.
+  const int rowsBottom = HomeTabBar::top(renderer) - theme.spaceSm + COVER_CELL_INSET;
+  const int coverRowHeight =
+      std::max(1, std::min((body.height - theme.spaceSm - 2 * rowGap) / 3 + COVER_ROW_EXTRA_HEIGHT,
+                           (rowsBottom - body.y - theme.spaceSm - rowGap) / 3));
   const int16_t featuredHeight = std::min<int>(
       body.height, std::max<int>(coverRowHeight, screen.target().lineHeight(theme.bodyText.font) * (landscape ? 1 : 2) +
                                                      screen.target().lineHeight(theme.smallText.font) * 2 + 32));
@@ -187,7 +197,7 @@ void CoverGridHomeUi::draw(UiScreen& screen) {
 void CoverGridHomeUi::drawHeaderBand() {
   // The stock full-width band at the theme's topPadding, exactly like every
   // pushed screen's header: the battery/clock hold one position across the
-  // whole UI, and the grid is widened to meet them (see the hInset above).
+  // whole UI.
   const ThemeMetrics& metrics = UITheme::getInstance().getMetrics();
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.batteryBarHeight}, nullptr);
 }
@@ -214,14 +224,8 @@ void CoverGridHomeUi::drawEmpty(UiScreen& screen) {
 
 void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int coverRowHeight) {
   const auto& theme = screen.theme();
-  const auto& book = books->front();
-  card.title = book.title.c_str();
-  card.author = book.author.empty() ? nullptr : book.author.c_str();
-  card.meta = nullptr;
-  card.progressLabel = progress >= 0 ? progressText : nullptr;
-  card.centerTextOnCover = true;
-  card.progress = std::max(0, progress);
-  card.progressMax = progress >= 0 ? 100 : 0;
+  // The card draws the cover and takes the tap; drawDetails() draws the text and progress beside it.
+  card.progressMax = 0;
   card.action = SELECT;
   // Focus outlines the whole card, the way Lyra boxes its continue-reading tile -- cover,
   // heading and progress together, since the card is one target. Only where a cursor exists:
@@ -240,23 +244,15 @@ void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int co
   card.styles.selected.foreground = fui::Paint::solid(fui::Color::Black);
   card.styles.selected.radius = 0;
   card.styles.active = card.styles.selected;
-  card.titleText = theme.bodyText;
-  card.titleText.maxLines = renderer.getScreenWidth() > renderer.getScreenHeight() ? 1 : 2;
-  card.authorText = theme.smallText;
-  card.progressText = theme.smallText;
-  card.progressHeight = 6;
   card.padding = fui::Insets{6, 6, 6, 6};
-  card.gap = theme.spaceLg + theme.spaceSm;
-  // Fit the shared 2:3 cover box within both the row and a grid column. No
-  // gap reserve: the cell insets already keep adjacent covers apart, and the
+  card.gap = 24;
+  // Fit the shared 2:3 cover box within both the row and a grid column; the
   // SpaceBetween layout absorbs whatever slack remains.
-  const int maxCoverWidth = rect.width / GRID_COLUMNS - 2 * COVER_CELL_INSET;
+  const int maxCoverWidth = (rect.width - 2 * COVER_CELL_INSET - (GRID_COLUMNS - 1) * COVER_COLUMN_GAP) / GRID_COLUMNS;
   card.coverSize.height = std::max(1, std::min(std::min<int>(rect.height, coverRowHeight) - 12, maxCoverWidth * 3 / 2));
   card.coverSize.width = std::max(1, card.coverSize.height * 2 / 3);
   noteThumbHeight(card.coverSize.height);
   gridBounds = layoutGrid(screen.body());
-  rect.x = gridBounds.x;
-  rect.width = gridBounds.width;
   card.coverPainterUserData = this;
   card.coverPainter = [](fui::DrawTarget& target, fui::Rect cover, const fui::BookCardProps&, void* user) {
     return static_cast<CoverGridHomeUi*>(user)->paintFramedCover(target, cover, 0);
@@ -264,6 +260,7 @@ void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int co
   heroCardRect = rect;
   selectedCoverRect = fui::Rect{};
   fui::bookCard(screen.frame(), rect, card);
+  drawDetails(screen, rect);
   // The featured card's ring frames the whole card, not just its cover.
   if (selectedCoverRect.width > 0) {
     selectedCoverRect = heroCardRect;
@@ -271,15 +268,65 @@ void CoverGridHomeUi::drawCurrent(UiScreen& screen, fui::Rect rect, const int co
   }
 }
 
+// Title, author, progress bar and percentage as one block, centred beside the featured cover.
+void CoverGridHomeUi::drawDetails(UiScreen& screen, const fui::Rect rect) {
+  auto& target = screen.target();
+  const auto& book = books->front();
+  const int x = heroCoverRect.right() + card.gap;
+  const int width = rect.right() - card.padding.right - x;
+  if (width <= 0) return;
+  const auto row = [x](const int y, const int w, const int h) {
+    return fui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(w),
+                     static_cast<int16_t>(h)};
+  };
+
+  auto title = screen.theme().bodyText;
+  title.bold = true;
+  const auto& small = screen.theme().smallText;  // author and percentage
+
+  // Landscape rows are too short for the full gaps.
+  const bool landscape = renderer.getScreenWidth() > renderer.getScreenHeight();
+  const int authorGap = landscape ? 2 : 8;
+  const int barGap = landscape ? 12 : 30;
+  const int percentGap = landscape ? 4 : 12;
+  constexpr int BAR_HEIGHT = 5;
+  title.maxLines = landscape ? 1 : 2;
+  const int titleHeight =
+      fui::measureWrappedText(target, book.title.c_str(), title, static_cast<int16_t>(width)).height;
+  const int authorHeight = book.author.empty() ? 0 : target.lineHeight(small.font);
+  const int percentHeight = target.lineHeight(small.font);
+  int blockHeight = titleHeight;
+  if (authorHeight > 0) blockHeight += authorGap + authorHeight;
+  if (progress >= 0) blockHeight += barGap + BAR_HEIGHT + percentGap + percentHeight;
+
+  int y = heroCoverRect.y + std::max(0, (heroCoverRect.height - blockHeight) / 2);
+  target.text(row(y, width, titleHeight), book.title.c_str(), title);
+  y += titleHeight;
+  if (authorHeight > 0) {
+    target.text(row(y + authorGap, width, authorHeight), book.author.c_str(), small);
+    y += authorGap + authorHeight;
+  }
+  if (progress < 0) return;
+  y += barGap;
+  const auto black = fui::Paint::solid(fui::Color::Black);
+  target.fill(row(y + BAR_HEIGHT / 2, width, 1), black);
+  if (progress > 0) {
+    target.fill(row(y, std::max(BAR_HEIGHT, width * std::min(progress, 100) / 100), BAR_HEIGHT), black, BAR_HEIGHT / 2);
+  }
+  target.text(row(y + BAR_HEIGHT + percentGap, width, percentHeight), progressText, small);
+}
+
 fui::Rect CoverGridHomeUi::layoutGrid(fui::Rect rect) {
   // Exactly the hero's box: the three-equal-rows split in draw() already
   // guarantees it fits, and sharing the size keeps one cached thumb per book.
-  grid.cellInset = fui::Insets{COVER_CELL_INSET, COVER_CELL_INSET, COVER_CELL_INSET, COVER_CELL_INSET};
+  grid.cellInset = fui::Insets{COVER_CELL_INSET, 0, COVER_CELL_INSET, 0};
+  grid.gap = COVER_COLUMN_GAP;
   grid.coverSize = card.coverSize;
   grid.rowHeight = grid.coverSize.height + 12;
-  // Full content width: the SpaceBetween column layout pins the outer covers
-  // to the rect edges, so the grid reaches the chrome's inset line instead of
-  // centering at its natural width.
+  // The SpaceBetween column layout pins the outer covers to the rect edges, so the rect starts
+  // where the featured cover does.
+  rect.x = static_cast<int16_t>(rect.x + COVER_CELL_INSET);
+  rect.width = static_cast<int16_t>(rect.width - 2 * COVER_CELL_INSET);
   rect.height = GRID_ROWS * grid.rowHeight + (GRID_ROWS - 1) * grid.rowGap;
   return rect;
 }
@@ -342,12 +389,6 @@ bool CoverGridHomeUi::tryMoveSelection(const int from, const int to) {
                 static_cast<int16_t>(r.width + 2 * GAP), static_cast<int16_t>(r.height + 2 * GAP)};
   };
   UITheme::drawFocusRing(renderer, ringBox(from), false);
-  // The erase above paints the band white, and for a grid cover that band contains the drop
-  // shadow -- put it back, or the cover the cursor just left loses it.
-  if (from != 0) {
-    const auto& r = coverRects[from];
-    UITheme::drawCoverShadow(renderer, r.x, r.y, r.width, r.height);
-  }
   UITheme::drawFocusRing(renderer, ringBox(to));
   selected = to;
   return true;
@@ -367,11 +408,11 @@ void CoverGridHomeUi::drawTabs() {
   // Home is the tab we are in. A button board's cursor lands in the band as selected >= books,
   // and that slot gets the focus wash; on touch boards selected never leaves the covers.
   const int focused = selected - static_cast<int>(books->size());
-  HomeTabBar::draw(renderer, HomeTab::Home, focused >= 0 && focused < HomeTabBar::COUNT ? focused : -1);
+  HomeTabBar::draw(renderer, HomeTab::Home, focused >= 0 && focused < HomeTabBar::count() ? focused : -1);
 }
 
 bool CoverGridHomeUi::paintFramedCover(fui::DrawTarget& target, fui::Rect rect, size_t index) {
-  (void)target;  // the shared painter draws straight to the renderer, outline and shadow included
+  (void)target;  // the shared painter draws straight to the renderer, outline included
   // The false spine draws inside the cover paint (HomeCoverCache), glued to
   // the art's left edge, so it stays aligned whatever each cover's margin is.
   if (index == 0) heroCoverRect = rect;

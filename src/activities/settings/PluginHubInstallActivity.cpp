@@ -137,8 +137,7 @@ void PluginHubInstallActivity::downloadFinished(const bool cancelled) {
     finish();
     return;
   }
-  state = State::DONE;
-  requestUpdate();
+  showDone();
 }
 
 bool PluginHubInstallActivity::handleCustomInput() {
@@ -147,7 +146,8 @@ bool PluginHubInstallActivity::handleCustomInput() {
 
   int x = 0, y = 0;
   if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-      mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+      mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
+      doneExpired()) {
     finish();
   }
   return true;

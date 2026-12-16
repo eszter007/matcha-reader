@@ -19,7 +19,9 @@
 #include "components/icons/customListIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/panelIcons.h"
+#include "components/icons/settingsTablerIcons.h"
 #include "fontIds.h"
+#include "util/NightLight.h"
 #include "util/SlideSwitch.h"
 
 namespace fui = freeink::ui;
@@ -32,18 +34,23 @@ constexpr fui::ActionId ACTION_BRIGHTNESS_STEP = 4;
 constexpr fui::ActionId ACTION_WARMTH_STEP = 5;
 
 // iOS-style geometry. The panel is a card hanging from the top of the screen:
-// a grabber, full-width slider pills, then a 2-column tile grid. The chrome
+// full-width slider pills, then a row of quick buttons. The chrome
 // itself is fui::sheet / fui::sliderRow / fui::tileGrid; these constants only
 // size the bands, and computePanelBottom() mirrors them.
 constexpr int16_t kPanelSideMargin = 16;
-constexpr int16_t kGrabberHeight = 5;     // fui::SheetProps default, mirrored here
-constexpr int16_t kSliderRowHeight = 56;  // the pill itself (finger-sized)
+constexpr int16_t kSliderRowHeight = 48;  // the pill itself (finger-sized)
 constexpr int16_t kRowIconSize = 32;      // leading icon naming each slider
-// Round quick-setting button: finger-sized circle with a caption under it.
-constexpr int16_t kQuickCircle = 56;
+constexpr int16_t kRowIconBlank = 3;      // blank columns at the icon's left, so its ink starts at the margin
+// Quick-setting button: a finger-sized rounded square.
+constexpr int16_t kQuickCircle = 48;
 constexpr int16_t kQuickIcon = 32;
-constexpr int16_t kQuickLabelGap = 4;
-constexpr int kQuickLabelLines = 2;
+constexpr int16_t kQuickCornerRadius = 12;
+// Spacing on an 8 px grid: one gap between rows, controls and the edges around them.
+constexpr int16_t kGap = 16;
+constexpr int16_t kBatteryGap = 8;                    // below the battery line
+constexpr int16_t kTopInset = 16;                     // above the battery line
+constexpr int16_t kRowLeading = kRowIconSize + kGap;  // slider icon column
+constexpr int16_t kQuickRowGap = 32;                  // sets the quick buttons apart from the sliders
 // One percent per press, on the -/+ buttons and on the physical Left/Right keys
 // alike (both repeat while held), so a level can be set exactly.
 constexpr int BRIGHTNESS_STEP = 1;
@@ -73,6 +80,9 @@ void FrontlightPanelActivity::onEnter() {
   warmth = Frontlight.warmth();
   lightOn = Frontlight.isOn();
   lightOnChanged = false;
+  levelsChanged = Frontlight.brightness() < MIN_BRIGHTNESS;
+  editingNightLevels = nightlight::nightActive();
+  nightlight::holdLevels(true);
 
   // Seed the touch tile's restore mode from the live setting, so toggling off
   // and back on within this session returns to the mode the user had.
@@ -91,23 +101,18 @@ void FrontlightPanelActivity::onEnter() {
 }
 
 void FrontlightPanelActivity::persistLightSettings() {
-  // brightness/warmth are always restored unconditionally on boot (see
-  // main.cpp), so they never diverge from SETTINGS at onEnter() — comparing
-  // against SETTINGS here only fires on a genuine user change. lightOn has
-  // no such guarantee (see lightOnChanged's declaration), so it's gated on
-  // the user actually having touched it this session instead.
-  const bool changed = SETTINGS.frontlightBrightness != brightness || SETTINGS.frontlightWarmth != warmth ||
-                       (lightOnChanged && SETTINGS.frontlightOn != (lightOn ? 1 : 0));
-  if (changed) {
-    SETTINGS.frontlightBrightness = brightness;
-    SETTINGS.frontlightWarmth = warmth;
-    if (lightOnChanged) SETTINGS.frontlightOn = lightOn ? 1 : 0;
-    SETTINGS.saveToFile();
-  }
+  // Both are gated on the user having touched them this session (see the declarations):
+  // the levels go to the night or the daytime pair, whichever the light is showing now.
+  const bool lightOnSaved = lightOnChanged && SETTINGS.frontlightOn != (lightOn ? 1 : 0);
+  if (!levelsChanged && !lightOnSaved) return;
+  if (levelsChanged) nightlight::saveLevels(brightness, warmth, editingNightLevels);
+  if (lightOnSaved) SETTINGS.frontlightOn = lightOn ? 1 : 0;
+  SETTINGS.saveToFile();
 }
 
 void FrontlightPanelActivity::onExit() {
   persistLightSettings();
+  nightlight::holdLevels(false);
   Activity::onExit();
 }
 
@@ -115,6 +120,7 @@ void FrontlightPanelActivity::onBrightnessEvent(const fui::ActionEvent& event, v
   auto* self = static_cast<FrontlightPanelActivity*>(user);
   if (event.dragPermille < 0) return;
   self->brightness = std::max(MIN_BRIGHTNESS, percentFromPermille(event.dragPermille));
+  self->levelsChanged = true;
   Frontlight.setBrightness(self->brightness);
   if (!self->lightOn && !slideSwitchOwnsLight()) {
     self->lightOn = true;
@@ -127,6 +133,7 @@ void FrontlightPanelActivity::onWarmthEvent(const fui::ActionEvent& event, void*
   auto* self = static_cast<FrontlightPanelActivity*>(user);
   if (event.dragPermille < 0) return;
   self->warmth = percentFromPermille(event.dragPermille);
+  self->levelsChanged = true;
   Frontlight.setWarmth(self->warmth);
 }
 
@@ -214,6 +221,7 @@ void FrontlightPanelActivity::adjustBrightness(const int delta) {
   if (next > 100) next = 100;
   if (next == brightness) return;
   brightness = static_cast<uint8_t>(next);
+  levelsChanged = true;
   Frontlight.setBrightness(brightness);
   if (!lightOn && !slideSwitchOwnsLight()) {
     lightOn = true;
@@ -229,6 +237,7 @@ void FrontlightPanelActivity::adjustWarmth(const int delta) {
   if (next > 100) next = 100;
   if (next == warmth) return;
   warmth = static_cast<uint8_t>(next);
+  levelsChanged = true;
   Frontlight.setWarmth(warmth);
   requestUpdate();
 }
@@ -317,24 +326,21 @@ int FrontlightPanelActivity::computePanelBottom() const {
   const int16_t lineHeight = uiTarget.lineHeight(tokens.smallText.font);
   // Slim battery band + the air around it (mirrors buildPanelScreen).
   const int y0 = std::max<int>(metrics.batteryHeight, lineHeight);
-  int y = tokens.spaceMd + y0 + tokens.spaceMd;
+  int y = kTopInset + y0 + kBatteryGap;
+  int rows = 0;
   if (Frontlight.present()) {
-    // addSliderRow() cancels the caption line, so a row is the control band plus the takeTop gap
-    // and the spaceMd of air it adds after itself.
-    y += kSliderRowHeight + 2 * tokens.spaceMd;  // brightness
-    if (Frontlight.hasColorTemperature()) {
-      y += kSliderRowHeight + 2 * tokens.spaceMd;  // warmth
-    }
-    y += tokens.spaceSm;
+    rows += Frontlight.hasColorTemperature() ? 2 : 1;
+    y += rows * kSliderRowHeight;
   }
   // The quick buttons are touch targets, so a buttons-only board gets none and the sheet is
   // exactly the frontlight controls. Mirrors the band buildPanelScreen() reserves.
   if (mappedInput.hasTouch()) {
-    y += tokens.spaceSm + kQuickCircle + kQuickLabelGap + kQuickLabelLines * uiTarget.lineHeight(tokens.smallText.font);
+    // cppcheck-suppress knownConditionTrueFalse ; rows is 0 on boards without a frontlight
+    y += kQuickCircle + (rows > 0 ? kQuickRowGap - kGap : 0);
+    ++rows;
   }
-  // The sheet's grabber band: content margin + grabber + air to the edge.
-  // buildPanelScreen() feeds the same theme spacings into SheetProps.
-  y += tokens.spaceLg + kGrabberHeight + tokens.spaceLg + tokens.spaceMd;
+  // One gap between rows; the last row gets the wider kQuickRowGap below it.
+  y += rows * kGap + (kQuickRowGap - kGap);
   return y;
 }
 
@@ -356,6 +362,8 @@ void FrontlightPanelActivity::addSliderRow(UiScreen& screen, const uint8_t* icon
   // captionGap with the theme's spacing, so the row is themed and placed here and handed to the
   // component directly -- which also leaves room at the left for the icon.
   rowProps.label = nullptr;
+  rowProps.decrementIcon = fui::bitmapFromIcon(icon_tabler_minus_20);
+  rowProps.incrementIcon = fui::bitmapFromIcon(icon_tabler_plus_20);
   rowProps.value = nullptr;
   rowProps.sliderValue = value;
   rowProps.sliderAction = sliderAction;
@@ -366,11 +374,11 @@ void FrontlightPanelActivity::addSliderRow(UiScreen& screen, const uint8_t* icon
   rowProps.labelText = theme.smallText;
   rowProps.buttonText = theme.titleText;
   rowProps.buttonText.bold = true;
-  rowProps.gap = theme.spaceMd;
-  // Round step buttons and a full stadium capsule, whatever the theme's corner radius: at this
+  rowProps.gap = kGap;
+  // Rounded-square step buttons and a full stadium capsule, whatever the theme's corner radius: at this
   // height Lyra's 6 and Classic's 0 turn both into squared-off bars. Half the band height,
   // because 255 is RADIUS_INHERIT -- asking for it hands the shape back to the theme.
-  rowProps.buttonRadius = static_cast<uint8_t>(kSliderRowHeight / 2);
+  rowProps.buttonRadius = static_cast<uint8_t>(kQuickCornerRadius);
   rowProps.capsuleRadius = static_cast<uint8_t>(kSliderRowHeight / 2);
   // Cancels the caption line sliderRow() reserves whether or not there is a label to put in it.
   rowProps.captionGap = static_cast<int16_t>(-screen.target().lineHeight(rowProps.labelText.font));
@@ -384,30 +392,26 @@ void FrontlightPanelActivity::addSliderRow(UiScreen& screen, const uint8_t* icon
     rowProps.toggleIcon = fui::BitmapRef{};
   }
 
-  fui::Rect band = screen.takeTop(fui::sliderRowHeight(screen.target(), rowProps, kSliderRowHeight), theme.spaceMd);
-  renderer.drawIcon(icon, band.x, band.y + (band.height - kRowIconSize) / 2, kRowIconSize);
-  const int16_t leading = static_cast<int16_t>(kRowIconSize + theme.spaceMd);
-  band.x = static_cast<int16_t>(band.x + leading);
-  band.width = static_cast<int16_t>(band.width - leading);
+  fui::Rect band = screen.takeTop(fui::sliderRowHeight(screen.target(), rowProps, kSliderRowHeight), 0);
+  renderer.drawIcon(icon, band.x - kRowIconBlank, band.y + (band.height - kRowIconSize) / 2, kRowIconSize);
+  band.x = static_cast<int16_t>(band.x + kRowLeading);
+  band.width = static_cast<int16_t>(band.width - kRowLeading);
   fui::sliderRow(screen.frame(), band, rowProps);
-  // The wrapper's own trailing gap is one spaceMd; double it so the rows
-  // breathe -- a control band this tall reads cramped at the list cadence.
-  screen.spacer(screen.theme().spaceMd);
+  screen.spacer(kGap);
 }
 
 void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
   const auto& theme = screen.theme();
 
-  // Sheet chrome first: the card body, the 2px rule along its bottom edge, and
-  // the grabber on the edge the sheet is dragged from. Screen::sheet() also
+  // Sheet chrome first: the card body and the 2px rule along its bottom edge. Screen::sheet() also
   // clamps the content area to the sheet, so every band below lays out inside
-  // it. (No header: the panel is a floating card, and its own grabber says
-  // what it is.)
+  // it. (No header: the panel is a floating card.)
   fui::SheetProps sheetProps;
-  // A roomy band above the bottom rule: the grabber gets a full spaceLg of
-  // air on both sides so the last row of content never crowds the sheet edge.
-  sheetProps.grabberMargin = theme.spaceLg;
-  sheetProps.grabberInset = static_cast<int16_t>(theme.spaceLg + theme.spaceMd);
+  // No grabber: just air between the last row and the bottom rule.
+  sheetProps.grabberWidth = 0;
+  sheetProps.grabberHeight = 0;
+  sheetProps.grabberMargin = 0;
+  sheetProps.grabberInset = theme.spaceLg;
   screen.sheet(sheetProps, static_cast<int16_t>(panelBottom));
   screen.insetContent(fui::Insets{0, kPanelSideMargin, 0, kPanelSideMargin});
 
@@ -416,13 +420,14 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
   // untitled Home header.
   {
     const auto& metrics = UITheme::getInstance().getMetrics();
-    screen.spacer(theme.spaceMd);
+    screen.spacer(kTopInset);
     const int16_t bandH = std::max<int16_t>(static_cast<int16_t>(metrics.batteryHeight),
                                             screen.target().lineHeight(theme.smallText.font));
-    screen.takeTop(bandH, theme.spaceMd);
+    screen.takeTop(bandH, kBatteryGap);
+    // Home's header sits 8 px from the top; this panel's top inset is wider, so move it down to match.
+    const int headerY = metrics.topPadding + kTopInset - 8;
     UITheme::getInstance().getTheme().BaseTheme::drawHeader(
-        renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.homeTopPadding - metrics.topPadding},
-        nullptr);
+        renderer, Rect{0, headerY, renderer.getScreenWidth(), metrics.homeTopPadding - metrics.topPadding}, nullptr);
   }
 
   if (Frontlight.present()) {
@@ -433,79 +438,70 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
     if (Frontlight.hasColorTemperature()) {
       addSliderRow(screen, PanelWarmthIcon, warmth, ACTION_WARMTH, ACTION_WARMTH_STEP, /*showToggle=*/false);
     }
-    screen.spacer(theme.spaceSm);
   }
 
-  // Quick-setting buttons. Reserve the band here; the circles and captions draw as chrome in
+  // Quick-setting buttons. Reserve the band here; the buttons draw as chrome in
   // render(), where the renderer's icon and circle primitives are to hand. Touch boards only --
   // they are touch targets.
   quickRowRect = fui::Rect{};
   if (mappedInput.hasTouch()) {
-    const int16_t rowHeight = static_cast<int16_t>(kQuickCircle + kQuickLabelGap +
-                                                   kQuickLabelLines * screen.target().lineHeight(theme.smallText.font));
-    quickRowRect = screen.takeTop(rowHeight, theme.spaceSm);
+    // The slider rows end with one kGap already.
+    if (Frontlight.present()) screen.spacer(kQuickRowGap - kGap);
+    quickRowRect = screen.takeTop(kQuickCircle, 0);
   }
 }
+
+namespace {
+// An orientation as the reader toolbar draws it: a tall or wide page, with a bar along the edge
+// that is its top. The Rotate button shows the current one, as every button shows its state.
+void drawOrientationPicture(const GfxRenderer& renderer, const int orientation, const int cx, const int cy) {
+  const bool landscape = orientation % 2 == 1;
+  const bool turned = orientation >= 2;
+  const int w = landscape ? 30 : 22;
+  const int h = landscape ? 22 : 30;
+  const int x = cx - w / 2;
+  const int y = cy - h / 2;
+  renderer.drawRoundedRect(x, y, w, h, /*lineWidth=*/2, /*cornerRadius=*/3, true);
+  renderer.fillRect(x + 5, turned ? y + h - 8 : y + 5, w - 10, 3);
+}
+}  // namespace
 
 void FrontlightPanelActivity::drawQuickRow() {
   if (quickRowRect.width <= 0) return;
   const bool touchOn = SETTINGS.touchReaderControls != CrossPointSettings::TOUCH_READER_OFF;
-  // The orientation button shows and names the mode it would GIVE you, not the one you are in:
-  // four modes cycle, so a readout sitting among four buttons that all promise an action is the
-  // one thing in the row that would have to be read differently.
-  const int nextOrientation = (SETTINGS.orientation + 1) % 4;
-  const bool nextIsLandscape = nextOrientation % 2 == 1;
-  // Every glyph names the action, not the state: tap the moon to go dark, the sun to come back.
+  // A button whose setting is on is filled black, as on CrossPoint. A toggle's icon shows its
+  // current state, e.g. Bluetooth off when it is off.
+  const bool darkOn = SETTINGS.screenInverted != 0;
   const bool bluetoothOn = SETTINGS.ble.enabled != 0;
-  const uint8_t* icons[kQuickMax] = {SETTINGS.screenInverted ? PanelSunIcon : PanelMoonIcon,
+  const uint8_t* icons[kQuickMax] = {darkOn ? PanelMoonIcon : PanelSunIcon,
                                      PanelRefreshIcon,
-                                     nextIsLandscape ? PanelLandscapeIcon : PanelPortraitIcon,
-                                     touchOn ? PanelTouchOffIcon : PanelTouchOnIcon,
-                                     lightOn ? PanelBulbOffIcon : PanelBulbIcon,
-                                     bluetoothOn ? PanelBluetoothOffIcon : PanelBluetoothIcon};
-  static constexpr StrId kOrientNames[4] = {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW,
-                                            StrId::STR_ORIENTATION_INVERTED, StrId::STR_LANDSCAPE_CCW};
-  // Every caption names what the tap DOES, like the glyph above it, and all five say it the same
-  // way -- mixing an action ("Dark Mode") with a readout ("Portrait") in one row makes the reader
-  // work out which is which. "Touch Off" was the worst of it: with touch currently on it reads
-  // just as easily as the status "touch: off", the exact opposite of the truth, so those two
-  // carry a verb instead.
-  char touchLabel[64];
-  snprintf(touchLabel, sizeof(touchLabel), "%s %s", I18N.get(touchOn ? StrId::STR_TURN_OFF : StrId::STR_TURN_ON),
-           tr(STR_TOUCH_TOGGLE));
-  char lightLabel[64];
-  snprintf(lightLabel, sizeof(lightLabel), "%s %s", I18N.get(lightOn ? StrId::STR_TURN_OFF : StrId::STR_TURN_ON),
-           tr(STR_LIGHT));
-  const char* labels[kQuickMax] = {I18N.get(SETTINGS.screenInverted ? StrId::STR_LIGHT_MODE : StrId::STR_DARK_MODE),
-                                   tr(STR_FORCE_REFRESH), I18N.get(kOrientNames[nextOrientation]), touchLabel,
-                                   lightLabel,
-                                   // "Turn On Bluetooth" does not fit a sixth of the panel; the icon shows the action.
-                                   tr(STR_BLUETOOTH)};
+                                     nullptr,  // the orientation picture, drawn below
+                                     touchOn ? PanelTouchOnIcon : PanelTouchOffIcon,
+                                     lightOn ? PanelBulbIcon : PanelBulbOffIcon,
+                                     bluetoothOn ? PanelBluetoothIcon : PanelBluetoothOffIcon};
+  const bool active[kQuickMax] = {darkOn, false, false, touchOn, lightOn, bluetoothOn};
   const int count = quickCount();
 
-  const int slot = quickRowRect.width / count;
-  const int lineHeight = renderer.getLineHeight(SMALL_FONT_ID);
+  // First and last buttons line up with the row edges; the rest share the space between.
+  const int step = count > 1 ? (quickRowRect.width - kQuickCircle) / (count - 1) : 0;
   for (int i = 0; i < count; ++i) {
-    const int cx = quickRowRect.x + i * slot + slot / 2;
-    const int circleX = cx - kQuickCircle / 2;
-    renderer.drawRoundedRect(circleX, quickRowRect.y, kQuickCircle, kQuickCircle, /*lineWidth=*/2, kQuickCircle / 2,
-                             true);
-    renderer.drawIcon(icons[i], cx - kQuickIcon / 2, quickRowRect.y + (kQuickCircle - kQuickIcon) / 2, kQuickIcon);
-    // Two lines: "Night Mode" and "Refresh Screen" do not fit a fifth of the panel on one, and
-    // truncating them to "Night M..." says less than the icon above already does.
-    // A one-word caption ("Bluetooth") is never split mid-word; it may be wider than its slot.
-    const auto lines = std::strchr(labels[i], ' ') == nullptr
-                           ? std::vector<std::string>{labels[i]}
-                           : renderer.wrappedText(SMALL_FONT_ID, labels[i], slot - 4, kQuickLabelLines);
-    int labelY = quickRowRect.y + kQuickCircle + kQuickLabelGap;
-    for (const auto& line : lines) {
-      const int labelWidth = renderer.getTextWidth(SMALL_FONT_ID, line.c_str());
-      // The last caption, if wider than its slot, ends at the row's edge instead of reaching into its
-      // neighbour.
-      const bool alignRight = i == count - 1 && labelWidth > slot - 4;
-      const int labelX = alignRight ? quickRowRect.x + quickRowRect.width - labelWidth : cx - labelWidth / 2;
-      renderer.drawText(SMALL_FONT_ID, labelX, labelY, line.c_str(), true);
-      labelY += lineHeight;
+    const int bx = quickRowRect.x + i * step;
+    const int cx = bx + kQuickCircle / 2;
+    const int iconX = cx - kQuickIcon / 2;
+    const int iconY = quickRowRect.y + (kQuickCircle - kQuickIcon) / 2;
+    if (active[i]) {
+      renderer.fillRoundedRect(bx, quickRowRect.y, kQuickCircle, kQuickCircle, kQuickCornerRadius, Color::Black);
+      // drawIcon only draws ink: draw it on a white square, then invert that square.
+      renderer.invertRect(iconX, iconY, kQuickIcon, kQuickIcon);
+      renderer.drawIcon(icons[i], iconX, iconY, kQuickIcon);
+      renderer.invertRect(iconX, iconY, kQuickIcon, kQuickIcon);
+      continue;
+    }
+    renderer.drawRoundedRect(bx, quickRowRect.y, kQuickCircle, kQuickCircle, /*lineWidth=*/2, kQuickCornerRadius, true);
+    if (icons[i]) {
+      renderer.drawIcon(icons[i], iconX, iconY, kQuickIcon);
+    } else {
+      drawOrientationPicture(renderer, SETTINGS.orientation, cx, quickRowRect.y + kQuickCircle / 2);
     }
   }
 }
@@ -514,9 +510,10 @@ int FrontlightPanelActivity::quickButtonAt(const int x, const int y) const {
   if (quickRowRect.width <= 0) return -1;
   if (y < quickRowRect.y || y >= quickRowRect.y + quickRowRect.height) return -1;
   const int count = quickCount();
-  const int slot = quickRowRect.width / count;
-  if (slot <= 0 || x < quickRowRect.x) return -1;
-  const int idx = (x - quickRowRect.x) / slot;
+  const int step = count > 1 ? (quickRowRect.width - kQuickCircle) / (count - 1) : quickRowRect.width;
+  if (step <= 0 || x < quickRowRect.x) return -1;
+  // Each button owns the band from halfway to its left neighbour to halfway to its right one.
+  const int idx = (x - quickRowRect.x - kQuickCircle / 2 + step / 2) / step;
   return idx >= 0 && idx < count ? idx : -1;
 }
 
@@ -531,7 +528,7 @@ void FrontlightPanelActivity::runQuickButton(const int idx) {
 void FrontlightPanelActivity::render(RenderLock&&) {
   panelBottom = computePanelBottom();
 
-  // fui::sheet draws the card body, its bottom rule, and the grabber during
+  // fui::sheet draws the card body and its bottom rule during
   // renderUi(); the battery band at the card's top is part of the screen build.
   renderUi();
   drawQuickRow();

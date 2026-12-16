@@ -1,5 +1,6 @@
 #include "EndOfBookOptions.h"
 
+#include <BoardConfig.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -84,6 +85,7 @@ constexpr float STUB_ANGLE = -5.0f;
 constexpr float STAMP_ANGLE = 14.0f;
 constexpr int BUTTON_H = 80;
 constexpr int MIN_TOP_W = 280;
+constexpr int TEAR_GAP = 16;  // the halves part a little at the tear
 
 enum class Shape { Top, Stub, Disc };
 
@@ -117,6 +119,15 @@ bool inShape(const Shape shape, const int w, const int h, const int x, const int
   if (y >= h - CORNER && x < CORNER && outsideCorner(x, y, CORNER, h - 1 - CORNER)) return false;
   if (y >= h - CORNER && x >= w - CORNER && outsideCorner(x, y, w - 1 - CORNER, h - 1 - CORNER)) return false;
   return true;
+}
+
+// True where the shape holds every pixel within 1 of (x, y): the 3x3 samples around a turned
+// pixel's source then need no shape test. Top and stub edges dip at most TEAR (tearAt).
+bool inShapeCore(const Shape shape, const int w, const int h, const int x, const int y) {
+  if (x < 1 || x > w - 2) return false;
+  if (shape == Shape::Top) return y >= CORNER + 1 && y <= h - 2 - TEAR;
+  if (shape == Shape::Stub) return y >= TEAR + 1 && y <= h - 2 - CORNER;
+  return false;
 }
 
 // Paper whose neighbourhood leaves the shape: the piece's outline.
@@ -192,10 +203,12 @@ Turn turnFor(const float degrees) {
 
 // Writes a captured piece back turned about its centre, which lands at (cx, cy). Each screen pixel
 // samples the piece 3x3: inside the shape for a majority it becomes paper, and ink once a third of
-// the paper samples are ink, so 1 px strokes survive the turn. Only the turned piece's bounding box
-// is visited, and the source position steps along each row by addition.
+// the paper samples are ink, so 1 px strokes survive the turn. Inside `photo` (piece coordinates)
+// the centre sample decides instead: the third-ink rule would fill in a dithered cover's white dots.
+// Only the turned piece's bounding box is visited, and the source position steps along each row by
+// addition.
 void writeTilted(const GfxRenderer& renderer, const Capture& piece, const Shape shape, const Turn t, const int cx,
-                 const int cy) {
+                 const int cy, const Rect photo = Rect{}) {
   const int w = piece.w;
   const int h = piece.h;
   const int32_t ac = std::abs(t.c);
@@ -221,16 +234,28 @@ void writeTilted(const GfxRenderer& renderer, const Capture& piece, const Shape 
       const int ux = u >> 16;
       const int uy = v >> 16;
       if (ux < -1 || uy < -1 || ux > w || uy > h) continue;
+      // The photo lies inside the shape with a 1 px margin, so all nine samples would be paper.
+      if (ux >= photo.x && ux < photo.x + photo.width && uy >= photo.y && uy < photo.y + photo.height) {
+        renderer.drawPixel(cx + dx, cy + dy, piece.at(ux, uy));
+        continue;
+      }
       int paper = 0;
       int ink = 0;
-      for (int k = 0; k < 9; k++) {
-        const int sx = (u + du[k]) >> 16;
-        const int sy = (v + dv[k]) >> 16;
-        if (!inShape(shape, w, h, sx, sy)) continue;
-        paper++;
-        if (piece.at(sx, sy)) ink++;
+      if (inShapeCore(shape, w, h, ux, uy)) {
+        paper = 9;
+        for (int k = 0; k < 9; k++) {
+          if (piece.at((u + du[k]) >> 16, (v + dv[k]) >> 16)) ink++;
+        }
+      } else {
+        for (int k = 0; k < 9; k++) {
+          const int sx = (u + du[k]) >> 16;
+          const int sy = (v + dv[k]) >> 16;
+          if (!inShape(shape, w, h, sx, sy)) continue;
+          paper++;
+          if (piece.at(sx, sy)) ink++;
+        }
+        if (paper < 5) continue;
       }
-      if (paper < 5) continue;
       renderer.drawPixel(cx + dx, cy + dy, ink * 3 >= paper);
     }
   }
@@ -412,19 +437,20 @@ void EndOfBookOptions::loadSummary(const std::string& bookPath, const char* book
 }
 
 void EndOfBookOptions::loadOnce(const std::string& currentBookPath, const std::string& bookTitle,
-                                const char* bookLanguage, const std::string& coverThumbPath) {
+                                const char* bookLanguage, CoverFn prepareCover, void* coverCtx) {
   if (isLoaded.load(std::memory_order_acquire)) {
     return;
   }
   loadSummary(currentBookPath, bookLanguage);
   folder = FsHelpers::extractFolderPath(currentBookPath);
-  coverPath = coverThumbPath;
   if (!bookTitle.empty()) {
     title = bookTitle;
   } else {
     const auto slash = currentBookPath.find_last_of('/');
     title = displayName(slash == std::string::npos ? currentBookPath : currentBookPath.substr(slash + 1));
   }
+  // After the title and the stats: the cover's size depends on both.
+  if (prepareCover) coverPath = prepareCover(coverCtx, coverHeight());
   const std::vector<std::string> next = NextBookFinder::findNextBooks(currentBookPath, 1);
   if (!next.empty()) {
     nextName = next.front();
@@ -498,6 +524,24 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
   return Action::None;
 }
 
+int EndOfBookOptions::maxCoverHeight(const Rect& safe, const int bottom) const {
+  const int lineH = renderer.getLineHeight(UI_12_FONT_ID);
+  const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, title.c_str(), MIN_TOP_W - 24, 2, EpdFontFamily::BOLD);
+  const int titleH = lineH * static_cast<int>(std::max<size_t>(1, titleLines.size()));
+  const int topChrome = 12 + 8 + titleH + 10 + TEAR;
+  return bottom - safe.y - 8 - topChrome - TEAR_GAP - stubHeight() - 28;
+}
+
+int EndOfBookOptions::coverHeight() const {
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  const int bottom = safe.y + safe.height - BUTTON_H - 10 - 12;
+  // Thumbnails are 2:3. Same limits as drawTicket(), so the cover is drawn 1:1.
+  int h = std::min(maxCoverHeight(safe, bottom), COVER_HEIGHT);
+  const int maxCoverW = safe.width - 90;
+  if (h * 2 / 3 > maxCoverW) h = maxCoverW * 3 / 2;
+  return std::max(1, h);
+}
+
 int EndOfBookOptions::stubHeight() const {
   const int small = renderer.getLineHeight(SMALL_FONT_ID);
   int h = TEAR + 10 + (summary.booksFinished > 0 ? small + 8 : 0) + renderer.getLineHeight(UI_12_FONT_ID) + small + 14;
@@ -529,6 +573,7 @@ void EndOfBookOptions::drawStub(const int x, const int y, const int w, const int
 
   struct Cell {
     char value[16];
+    char labelBuf[48];  // a count's label agrees with its number
     const char* label;
   };
   Cell cells[3];
@@ -538,10 +583,16 @@ void EndOfBookOptions::drawStub(const int x, const int y, const int w, const int
   // Time and days always show, so the stub keeps its shape after a short read. A book finished the
   // day it was started still took a day. Lookups join them when there are any; two cells centre.
   snprintf(cells[count].value, sizeof(cells[0].value), "%d", std::max(summary.daysToFinish, 1));
-  cells[count++].label = tr(STR_EOB_DAYS_TO_FINISH);
+  I18N.formatCount(cells[count].labelBuf, sizeof(cells[0].labelBuf), StrId::STR_EOB_DAYS_TO_FINISH,
+                   std::max(summary.daysToFinish, 1));
+  cells[count].label = cells[count].labelBuf;
+  count++;
   if (summary.lookups > 0) {
     snprintf(cells[count].value, sizeof(cells[0].value), "%lu", static_cast<unsigned long>(summary.lookups));
-    cells[count++].label = tr(STR_EOB_LOOKUPS);
+    I18N.formatCount(cells[count].labelBuf, sizeof(cells[0].labelBuf), StrId::STR_EOB_LOOKUPS,
+                     static_cast<int>(std::min<unsigned long>(summary.lookups, INT32_MAX)));
+    cells[count].label = cells[count].labelBuf;
+    count++;
   }
   const int valueY = y + TEAR + 10 + (summary.booksFinished > 0 ? renderer.getLineHeight(SMALL_FONT_ID) + 8 : 0);
   const int valueH = renderer.getLineHeight(UI_12_FONT_ID);
@@ -559,7 +610,8 @@ void EndOfBookOptions::drawStub(const int x, const int y, const int w, const int
   const int ruleY = valueY + valueH + renderer.getLineHeight(SMALL_FONT_ID) + 10;
   renderer.drawLine(x + pad, ruleY, x + w - pad, ruleY, true);
   char line[64];
-  snprintf(line, sizeof(line), "%lu %s", static_cast<unsigned long>(summary.sentences), tr(STR_STAT_SENTENCES_SAVED));
+  I18N.formatCount(line, sizeof(line), StrId::STR_EOB_SENTENCES_SAVED,
+                   static_cast<int>(std::min<unsigned long>(summary.sentences, INT32_MAX)));
   renderer.drawText(UI_10_FONT_ID, x + pad, ruleY + 8, line, true);
 }
 
@@ -578,9 +630,7 @@ void EndOfBookOptions::drawTicket(const Rect& safe, const int bottom) const {
   // Wrapped to the narrowest the top half gets, so the lines fit whatever the cover's width.
   const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, title.c_str(), MIN_TOP_W - 24, 2, EpdFontFamily::BOLD);
   const int titleH = lineH * static_cast<int>(std::max<size_t>(1, titleLines.size()));
-  const int topChrome = 12 + 8 + titleH + 10 + TEAR;
-  constexpr int TEAR_GAP = 16;  // the halves part a little at the tear
-  const int maxCoverH = bottom - safe.y - 8 - topChrome - TEAR_GAP - stubH - 28;
+  const int maxCoverH = maxCoverHeight(safe, bottom);
   if (hasCover) {
     coverH = std::min(maxCoverH, COVER_HEIGHT);
     coverW = srcW * coverH / srcH;
@@ -645,7 +695,11 @@ void EndOfBookOptions::drawTicket(const Rect& safe, const int bottom) const {
 
   const int topCx = topX + topW / 2;
   const int topCy = topY + topH / 2;
-  if (topCaptured) writeTilted(renderer, top, Shape::Top, turnFor(TOP_ANGLE), topCx, topCy);
+  if (topCaptured) {
+    // Inset by the cover's 1 px outline, which keeps the stroke rule.
+    const Rect photo = hasCover ? Rect{coverX - topX + 1, coverY - topY + 1, coverW - 2, coverH - 2} : Rect{};
+    writeTilted(renderer, top, Shape::Top, turnFor(TOP_ANGLE), topCx, topCy, photo);
+  }
   top.ink.reset();  // freed before the stamp's rotation buffer, the largest block on this screen
   if (stubCaptured) {
     writeTilted(renderer, stub, Shape::Stub, turnFor(STUB_ANGLE), stubX + stubW / 2, stubY + stubH / 2);
@@ -667,15 +721,17 @@ void EndOfBookOptions::drawTicket(const Rect& safe, const int bottom) const {
 void EndOfBookOptions::drawButtons(const int x, const int y, const int w, const int h, const int selected) const {
   constexpr int RADIUS = 10;
   constexpr int ICON = 32;
-  // A touch board fills no button until one is pressed (see buttonCursorShown).
+  // A touch board marks the cursor with a thick outline, so the button never turns black.
   const bool cursorShown = MappedInputManager::buttonCursorShown();
-  const bool homeSelected = cursorShown && isHomeIndex(selected);
+  const bool outlineCursor = BoardConfig::hasTouch();
+  const bool homeSelected = cursorShown && !outlineCursor && isHomeIndex(selected);
+  const int homeBorder = cursorShown && outlineCursor && isHomeIndex(selected) ? 5 : 2;
   const int homeW = nextName.empty() ? w : h;  // a square beside Continue
   homeRect = {x, y, homeW, h};
   if (homeSelected) {
     renderer.fillRoundedRect(x, y, homeW, h, RADIUS, Color::Black);
   } else {
-    renderer.drawRoundedRect(x, y, homeW, h, 2, RADIUS, true);
+    renderer.drawRoundedRect(x, y, homeW, h, homeBorder, RADIUS, true);
   }
   int iconX = x + (homeW - ICON) / 2;
   if (nextName.empty()) {
@@ -698,11 +754,12 @@ void EndOfBookOptions::drawButtons(const int x, const int y, const int w, const 
   const int cx = x + homeW + 12;
   const int cw = w - homeW - 12;
   continueRect = {cx, y, cw, h};
-  const bool sel = cursorShown && !isHomeIndex(selected);
+  const bool continueCursor = cursorShown && !isHomeIndex(selected);
+  const bool sel = continueCursor && !outlineCursor;
   if (sel) {
     renderer.fillRoundedRect(cx, y, cw, h, RADIUS, Color::Black);
   } else {
-    renderer.drawRoundedRect(cx, y, cw, h, 2, RADIUS, true);
+    renderer.drawRoundedRect(cx, y, cw, h, continueCursor ? 5 : 2, RADIUS, true);
   }
   int textX = cx + 16;
   if (!nextCoverTemplate.empty()) {

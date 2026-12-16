@@ -1,9 +1,12 @@
 #include "DictIndex.h"
 
+#include <BlockCache.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <ResidentFiles.h>
+#include <Utf8.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -12,6 +15,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "DictFolder.h"
 
 namespace {
 // Headroom to leave behind an allocation of `bytes`. Scaled, not flat: an 8KB reserve added to a
@@ -22,7 +27,7 @@ namespace {
 constexpr uint32_t DICT_ALLOC_RESERVE = 8 * 1024;
 bool dictFitsWithReserve(const size_t bytes) {
   const size_t reserve = bytes < DICT_ALLOC_RESERVE ? bytes : DICT_ALLOC_RESERVE;
-  return ESP.getMaxAllocHeap() >= bytes + reserve;
+  return HalMemory::largestBlockFor(bytes) >= bytes + reserve;
 }
 
 // Re-opening the idx/dat files on every lookup was the dominant cost of building the Word Lookup
@@ -99,6 +104,8 @@ struct DictFileHandles {
   static constexpr size_t BLOCK_RECORDS = 64;
   std::unique_ptr<DictIndexRecord[]> blockCache;
   bool blockCacheTried = false;
+  // Key of this .idx in BlockCache (PSRAM boards; 0 = not set).
+  uint32_t blockKey = 0;
   size_t blockStart = SIZE_MAX;  // record index blockCache[0] corresponds to; SIZE_MAX = empty
   size_t blockCount = 0;         // valid records currently in blockCache
 
@@ -140,6 +147,7 @@ struct DictFileHandles {
     triedOpen = false;
     blockCache.reset();
     blockCacheTried = false;
+    blockKey = 0;
     blockStart = SIZE_MAX;
     blockCount = 0;
     spxTried = false;
@@ -156,6 +164,7 @@ struct DictFileHandles {
 DictFileHandles g_vocabHandles;
 DictFileHandles g_grammarHandles;
 DictFileHandles g_namesHandles;
+DictFileHandles g_kanjiHandles;
 
 // Classified by filename, not full path: the folder is resolved at runtime (/dictionaries/jp,
 // /.dictionaries/jp or /dict), so only the leaf is fixed.
@@ -163,6 +172,10 @@ DictFileHandles& handlesFor(const char* idxPath) {
   const char* slash = std::strrchr(idxPath, '/');
   const char* leaf = slash ? slash + 1 : idxPath;
   if (std::strcmp(leaf, "grammar.idx") == 0) return g_grammarHandles;
+  if (std::strcmp(leaf, "kanji.idx") == 0 || std::strcmp(leaf, "hanzi.idx") == 0 ||
+      std::strcmp(leaf, "hanja.idx") == 0) {
+    return g_kanjiHandles;
+  }
   if (std::strcmp(leaf, "names.idx") == 0 || std::strcmp(leaf, "jmnedict.idx") == 0) return g_namesHandles;
   return g_vocabHandles;
 }
@@ -173,11 +186,13 @@ DictFileHandles& handlesFor(const char* idxPath) {
 const char* g_vocabIdxResolved = nullptr;
 const char* g_namesIdxResolved = nullptr;
 const char* g_grammarIdxResolved = nullptr;
+const char* g_kanjiIdxResolved = nullptr;
 // The .dat paired with each resolved .idx. Same folder and stem, so derived from it rather than
 // from a constant: the folder may be /.dictionaries/jp, which no constant spells.
 std::string g_vocabDat;
 std::string g_namesDat;
 std::string g_grammarDat;
+std::string g_kanjiDat;
 
 const char* datFor(const char* idxPath, std::string& cache) {
   if (cache.empty()) {
@@ -203,8 +218,9 @@ std::string g_rootResolved;
 
 const char* dictRoot() {
   if (g_rootResolved.empty()) {
-    const std::string hidden = std::string("/.dictionaries/") + g_languageFolder;
-    g_rootResolved = Storage.exists(hidden.c_str()) ? hidden : std::string("/dictionaries/") + g_languageFolder;
+    char dir[32];
+    dictLanguageDir(g_languageFolder, dir, sizeof(dir));
+    g_rootResolved = dir;
   }
   return g_rootResolved.c_str();
 }
@@ -218,9 +234,9 @@ std::string underRoot(const char* path) {
 
 // Display names from the optional <root>/<slot>.title files the converter writes. Empty when
 // absent. Probed once per lookup session (releaseCaches() clears them). Index: 0 vocab, 1 grammar,
-// 2 names (the DICT_* bit position).
-char g_slotTitle[3][40] = {"", "", ""};
-bool g_slotTitleProbed[3] = {false, false, false};
+// 2 names, 3 kanji (the DICT_* bit position).
+char g_slotTitle[4][40] = {"", "", "", ""};
+bool g_slotTitleProbed[4] = {false, false, false, false};
 
 // Storage.exists() on the path as it will actually be opened -- under the resolved root.
 bool existsUnderRoot(const char* path, std::string& out) {
@@ -381,6 +397,10 @@ void saveCoarseSidecar(const char* idxPath, const CoarseEntry* coarse, uint32_t 
 void loadSpx(DictFileHandles& h, const char* idxPath, size_t recordCount) {
   char spxPath[64];
   if (!spxPathFor(idxPath, spxPath, sizeof(spxPath))) return;
+  if (!Storage.exists(spxPath)) {
+    LOG_ERR("DICT", "spx %s missing: lookups search the whole .idx until it is built", spxPath);
+    return;
+  }
   if (!Storage.openFileForRead("DICT", spxPath, h.spxFile)) return;
 
   uint8_t header[SPX_HEADER_SIZE];
@@ -460,8 +480,10 @@ bool spxNarrow(DictFileHandles& h, const char* key, size_t recordCount, size_t& 
   const size_t ci = (clo > 0) ? clo - 1 : 0;
   const uint32_t fLo = h.coarse[ci].fineIdx;
   const uint32_t fHi = (ci + 1 < h.spxCoarseCount) ? h.coarse[ci + 1].fineIdx : h.spxFineCount;
+  // A damaged .spc sidecar can hold any fineIdx; never index the fine tier outside its bounds.
+  if (fLo >= fHi || fHi > h.spxFineCount) return false;
   const size_t sliceCount = fHi - fLo;
-  if (sliceCount == 0 || sliceCount * SPX_KEY_SIZE > h.fineCacheBytes || !h.fineCache) return false;
+  if (sliceCount * SPX_KEY_SIZE > h.fineCacheBytes || !h.fineCache) return false;
 
   // 2) The fine slice: straight from the resident tier when there is one, else fetched (from
   //    the one-slot cache when the coarse bracket is unchanged).
@@ -507,6 +529,12 @@ bool readIndexRecord(DictFileHandles& h, size_t idx, size_t recordCount, DictInd
     out = h.blockCache[idx - h.blockStart];
     g_recordCacheHits++;
     return true;
+  }
+  if (h.blockKey != 0) {
+    // PSRAM boards: blocks shared across lookups and pages.
+    const bool ok = BlockCache::read(h.blockKey, h.idxFile, recordCount * sizeof(DictIndexRecord),
+                                     idx * sizeof(DictIndexRecord), &out, sizeof(DictIndexRecord));
+    return ok;
   }
   g_recordCacheMisses++;
 
@@ -554,6 +582,27 @@ const char* DictIndex::grammarIdxPath() {
   return resolveIdxPath(g_grammarIdxResolved, GRAMMAR_IDX_PATH, nullptr, OLD_GRAMMAR_IDX_PATH, nullptr);
 }
 const char* DictIndex::grammarDatPath() { return datFor(grammarIdxPath(), g_grammarDat); }
+const char* DictIndex::kanjiIdxPath() {
+  if (g_kanjiIdxResolved) return g_kanjiIdxResolved;
+  std::string candidate;
+  if (!existsUnderRoot(KANJI_IDX_PATH, candidate)) {
+    for (const char* alias : {HANZI_IDX_PATH, HANJA_IDX_PATH}) {
+      if (!existsUnderRoot(alias, candidate)) continue;
+      if (const char* held = internPath(std::move(candidate))) g_kanjiIdxResolved = held;
+      if (g_kanjiIdxResolved) return g_kanjiIdxResolved;
+      break;
+    }
+  }
+  // No older name exists for the kanji files; the same path stands in for one (old must be non-null).
+  return resolveIdxPath(g_kanjiIdxResolved, KANJI_IDX_PATH, nullptr, KANJI_IDX_PATH, nullptr);
+}
+const char* DictIndex::kanjiDatPath() { return datFor(kanjiIdxPath(), g_kanjiDat); }
+
+bool DictIndex::lookupKanji(const char* character, DictEntry& out) {
+  if (!lookupInFile(character, kanjiIdxPath(), kanjiDatPath(), out)) return false;
+  out.sourceDict = DICT_KANJI;
+  return true;
+}
 
 bool DictIndex::isAvailable() { return Storage.exists(vocabIdxPath()) && Storage.exists(vocabDatPath()); }
 
@@ -585,13 +634,20 @@ const char* DictIndex::installedFolderFor(const char* folder) {
 const char* DictIndex::languageFolder() { return g_languageFolder; }
 
 const char* DictIndex::slotTitle(const uint8_t dict) {
-  const int slot = dict == DICT_GRAMMAR ? 1 : dict == DICT_NAMES ? 2 : 0;
+  const int slot = dict == DICT_GRAMMAR ? 1 : dict == DICT_NAMES ? 2 : dict == DICT_KANJI ? 3 : 0;
   char* title = g_slotTitle[slot];
   if (g_slotTitleProbed[slot]) return title;
   g_slotTitleProbed[slot] = true;
   title[0] = '\0';
-  static constexpr const char* kLeaf[3] = {"/vocab.title", "/grammar.title", "/names.title"};
-  const std::string path = std::string(dictRoot()) + kLeaf[slot];
+  static constexpr const char* kLeaf[4] = {"/vocab.title", "/grammar.title", "/names.title", "/kanji.title"};
+  std::string path = std::string(dictRoot()) + kLeaf[slot];
+  if (slot == 3) {
+    // Beside whichever character file was found: kanji, hanzi or hanja.
+    const char* idx = kanjiIdxPath();
+    const char* slash = std::strrchr(idx, '/');
+    const char* dot = std::strrchr(idx, '.');
+    if (slash && dot > slash) path = std::string(dictRoot()) + std::string(slash, dot - slash) + ".title";
+  }
   HalFile f;
   if (!Storage.openFileForRead("DICT", path.c_str(), f)) return title;
   constexpr size_t kCap = sizeof(g_slotTitle[0]);
@@ -612,7 +668,7 @@ const char* DictIndex::slotTitle(const uint8_t dict) {
   if (start > 0) {
     start--;
     const auto lead = static_cast<unsigned char>(title[start]);
-    const int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    const int need = static_cast<int>(utf8CharLength(lead));
     if (len - start < need) title[start] = '\0';
   }
   return title;
@@ -641,6 +697,7 @@ bool DictIndex::lookupInFile(const char* headword, const char* idxPath, const ch
   }
 
   const size_t recordCount = fileSize / sizeof(DictIndexRecord);
+  if (h.blockKey == 0 && BlockCache::ready()) h.blockKey = BlockCache::keyFor(idxPath, fileSize);
 
   // Build the RAM coarse tier from the .spx sidecar on first use for this dict.
   if (!h.spxTried) {
@@ -995,14 +1052,17 @@ void DictIndex::releaseCaches() {
   g_vocabHandles.release();
   g_grammarHandles.release();
   g_namesHandles.release();
+  g_kanjiHandles.release();
   // Re-probe filenames next session: dictionary files can be added/replaced mid-session via the
   // web file transfer, including switching between legacy and preferred names.
   g_vocabIdxResolved = nullptr;
   g_namesIdxResolved = nullptr;
   g_grammarIdxResolved = nullptr;
+  g_kanjiIdxResolved = nullptr;
   g_vocabDat.clear();
   g_namesDat.clear();
   g_grammarDat.clear();
+  g_kanjiDat.clear();
 }
 
 void DictIndex::logAndResetStats(const char* label) {
@@ -1016,4 +1076,132 @@ void DictIndex::logAndResetStats(const char* label) {
   g_recordCacheMisses = 0;
   g_fineReads = 0;
   g_fineHits = 0;
+}
+
+namespace {
+
+// Whether idxPath's .spx exists and was built from an .idx of recordCount records.
+bool spxIsCurrent(const char* idxPath, const uint32_t recordCount) {
+  char spxPath[64];
+  if (!spxPathFor(idxPath, spxPath, sizeof(spxPath)) || !Storage.exists(spxPath)) return false;
+  HalFile spx;
+  if (!Storage.openFileForRead("DICT", spxPath, spx)) return false;
+  uint8_t header[SPX_HEADER_SIZE];
+  if (spx.read(header, SPX_HEADER_SIZE) != static_cast<int>(SPX_HEADER_SIZE)) return false;
+  uint32_t version, stride, idxCount, fineCount;
+  std::memcpy(&version, header + 8, 4);
+  std::memcpy(&stride, header + 12, 4);
+  std::memcpy(&idxCount, header + 16, 4);
+  std::memcpy(&fineCount, header + 20, 4);
+  // A file cut short keeps a valid header but fails loadSpx() without a word: check its length too.
+  return std::memcmp(header, SPX_MAGIC, sizeof(SPX_MAGIC)) == 0 && version == SPX_VERSION && stride != 0 &&
+         fineCount != 0 && idxCount == recordCount &&
+         spx.size() == SPX_HEADER_SIZE + static_cast<size_t>(fineCount) * SPX_KEY_SIZE;
+}
+
+// Same stride as scripts/gen_dict_spx.py, so a sidecar from either is the same file.
+constexpr uint32_t SPX_STRIDE = 48;
+
+}  // namespace
+
+DictIndex::SpxBuilder::~SpxBuilder() { abandon(); }
+
+void DictIndex::SpxBuilder::abandon() {
+  if (!active) return;
+  active = false;
+  idx.close();
+  out.close();  // close before remove of the same path
+  Storage.remove(tmpPath);
+}
+
+bool DictIndex::SpxBuilder::startNext() {
+  abandon();
+  const char* (*const slots[])() = {&DictIndex::vocabIdxPath, &DictIndex::namesIdxPath, &DictIndex::grammarIdxPath,
+                                    &DictIndex::kanjiIdxPath};
+  while (nextSlot < sizeof(slots) / sizeof(slots[0])) {
+    const char* path = slots[nextSlot++]();
+    if (!path || !Storage.exists(path)) continue;
+    const size_t len = std::strlen(path);
+    if (len + 1 > sizeof(idxPath) || len + 5 > sizeof(tmpPath)) continue;
+    std::memcpy(idxPath, path, len + 1);
+    if (!Storage.openFileForRead("DICT", idxPath, idx)) continue;
+    const size_t size = idx.size();
+    if (size == 0 || size % sizeof(DictIndexRecord) != 0) {
+      idx.close();
+      continue;
+    }
+    recordCount = static_cast<uint32_t>(size / sizeof(DictIndexRecord));
+    if (spxIsCurrent(idxPath, recordCount)) {
+      idx.close();
+      continue;
+    }
+    if (!spxPathFor(idxPath, tmpPath, sizeof(tmpPath))) {
+      idx.close();
+      continue;
+    }
+    std::memcpy(tmpPath + std::strlen(tmpPath), ".tmp", 5);
+    fineCount = (recordCount + SPX_STRIDE - 1) / SPX_STRIDE;
+    if (!Storage.openFileForWrite("DICT", tmpPath, out)) {
+      idx.close();
+      continue;
+    }
+    uint8_t header[SPX_HEADER_SIZE] = {};
+    std::memcpy(header, SPX_MAGIC, sizeof(SPX_MAGIC));
+    const uint32_t fields[5] = {SPX_VERSION, SPX_STRIDE, recordCount, fineCount, 0};
+    std::memcpy(header + 8, fields, sizeof(fields));
+    active = true;
+    if (out.write(header, SPX_HEADER_SIZE) != SPX_HEADER_SIZE) {
+      abandon();
+      continue;
+    }
+    written = 0;
+    startMs = millis();
+    LOG_INF("DICT", "Building the .spx of %s (%u records)", idxPath, static_cast<unsigned>(recordCount));
+    return true;
+  }
+  return false;
+}
+
+DictIndex::SpxBuilder::Step DictIndex::SpxBuilder::step(const uint32_t budgetMs) {
+  if (!active) return Step::Done;
+  const unsigned long sliceStart = millis();
+  uint8_t key[SPX_KEY_SIZE];
+  // One headword every SPX_STRIDE records: a seek and a 32-byte read touch one sector, so
+  // this reads about a quarter of the .idx.
+  while (written < fineCount && millis() - sliceStart < budgetMs) {
+    const size_t offset = static_cast<size_t>(written) * SPX_STRIDE * sizeof(DictIndexRecord);
+    if (!idx.seek(offset) || idx.read(key, SPX_KEY_SIZE) != static_cast<int>(SPX_KEY_SIZE) ||
+        out.write(key, SPX_KEY_SIZE) != SPX_KEY_SIZE) {
+      LOG_ERR("DICT", "spx build of %s failed at checkpoint %u", idxPath, static_cast<unsigned>(written));
+      abandon();
+      return Step::Failed;
+    }
+    written++;
+  }
+  if (written < fineCount) return Step::Running;
+
+  idx.close();
+  const size_t builtSize = out.size();
+  out.close();
+  if (builtSize != SPX_HEADER_SIZE + static_cast<size_t>(fineCount) * SPX_KEY_SIZE) {
+    LOG_ERR("DICT", "spx build of %s wrote %u bytes; discarded", idxPath, static_cast<unsigned>(builtSize));
+    Storage.remove(tmpPath);
+    active = false;
+    return Step::Failed;
+  }
+  char spxPath[64];
+  spxPathFor(idxPath, spxPath, sizeof(spxPath));
+  // Cached lookup handles hold the old .spx open; close them before it is replaced.
+  DictIndex::releaseCaches();
+  char spcPath[64];
+  if (spxcPathFor(idxPath, spcPath, sizeof(spcPath))) Storage.remove(spcPath);  // keys of the old .spx
+  if (!Storage.replaceFile(tmpPath, spxPath)) {
+    LOG_ERR("DICT", "Could not move %s into place", tmpPath);
+    Storage.remove(tmpPath);
+    active = false;
+    return Step::Failed;
+  }
+  active = false;
+  LOG_INF("DICT", "Built %s: %u checkpoints in %lu ms", spxPath, static_cast<unsigned>(fineCount), millis() - startMs);
+  return Step::Done;
 }

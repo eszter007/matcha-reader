@@ -1,7 +1,13 @@
 #include "Bitmap.h"
 
+#include <ImageOpsConfig.h>
 #include <Logging.h>
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+#include <ImageOps.h>
+#endif
+
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -24,27 +30,41 @@ Bitmap::~Bitmap() {
   delete fsDitherer;
 }
 
-uint16_t Bitmap::readLE16(HalFile& f) {
-  const int c0 = f.read();
-  const int c1 = f.read();
-  const auto b0 = static_cast<uint8_t>(c0 < 0 ? 0 : c0);
-  const auto b1 = static_cast<uint8_t>(c1 < 0 ? 0 : c1);
-  return static_cast<uint16_t>(b0) | (static_cast<uint16_t>(b1) << 8);
+bool Bitmap::srcSeek(const size_t pos) const {
+  if (mem) {
+    if (pos > memSize) return false;
+    memPos = pos;
+    return true;
+  }
+  return file->seek(pos);
 }
 
-uint32_t Bitmap::readLE32(HalFile& f) {
-  const int c0 = f.read();
-  const int c1 = f.read();
-  const int c2 = f.read();
-  const int c3 = f.read();
+bool Bitmap::srcSkip(const size_t count) const {
+  if (mem) return srcSeek(memPos + count);
+  return file->seekCur(static_cast<int64_t>(count));
+}
 
-  const auto b0 = static_cast<uint8_t>(c0 < 0 ? 0 : c0);
-  const auto b1 = static_cast<uint8_t>(c1 < 0 ? 0 : c1);
-  const auto b2 = static_cast<uint8_t>(c2 < 0 ? 0 : c2);
-  const auto b3 = static_cast<uint8_t>(c3 < 0 ? 0 : c3);
+int Bitmap::srcRead(void* buf, const size_t count) const {
+  if (mem) {
+    const size_t n = std::min(count, memSize - memPos);
+    memcpy(buf, mem + memPos, n);
+    memPos += n;
+    return static_cast<int>(n);
+  }
+  return file->read(buf, count);
+}
 
-  return static_cast<uint32_t>(b0) | (static_cast<uint32_t>(b1) << 8) | (static_cast<uint32_t>(b2) << 16) |
-         (static_cast<uint32_t>(b3) << 24);
+uint16_t Bitmap::readLE16() const {
+  uint8_t b[2] = {};
+  srcRead(b, sizeof(b));
+  return static_cast<uint16_t>(b[0]) | (static_cast<uint16_t>(b[1]) << 8);
+}
+
+uint32_t Bitmap::readLE32() const {
+  uint8_t b[4] = {};
+  srcRead(b, sizeof(b));
+  return static_cast<uint32_t>(b[0]) | (static_cast<uint32_t>(b[1]) << 8) | (static_cast<uint32_t>(b[2]) << 16) |
+         (static_cast<uint32_t>(b[3]) << 24);
 }
 
 const char* Bitmap::errorToString(BmpReaderError err) {
@@ -95,28 +115,35 @@ BmpReaderError Bitmap::parseHeaders() {
   preloadBuf.reset();
   preloadPos = 0;
   prevRowY = -1;
-  if (!file) return BmpReaderError::FileInvalid;
-  if (!file.seek(0)) return BmpReaderError::SeekStartFailed;
+  // Any ditherer left from a previous file must go before this parse decides
+  // anything: the read path keys off the raw pointers, and a row buffer sized
+  // for the old width would overflow on this one.
+  delete atkinsonDitherer;
+  atkinsonDitherer = nullptr;
+  delete fsDitherer;
+  fsDitherer = nullptr;
+  if (!mem && (!file || !*file)) return BmpReaderError::FileInvalid;
+  if (!srcSeek(0)) return BmpReaderError::SeekStartFailed;
 
   // --- BMP FILE HEADER ---
-  const uint16_t bfType = readLE16(file);
+  const uint16_t bfType = readLE16();
   if (bfType != 0x4D42) return BmpReaderError::NotBMP;
 
-  file.seekCur(8);
-  bfOffBits = readLE32(file);
+  srcSkip(8);
+  bfOffBits = readLE32();
 
   // --- DIB HEADER ---
-  const uint32_t biSize = readLE32(file);
+  const uint32_t biSize = readLE32();
   if (biSize < 40) return BmpReaderError::DIBTooSmall;
 
-  width = static_cast<int32_t>(readLE32(file));
-  const auto rawHeight = static_cast<int32_t>(readLE32(file));
+  width = static_cast<int32_t>(readLE32());
+  const auto rawHeight = static_cast<int32_t>(readLE32());
   topDown = rawHeight < 0;
   height = topDown ? -rawHeight : rawHeight;
 
-  const uint16_t planes = readLE16(file);
-  bpp = readLE16(file);
-  const uint32_t comp = readLE32(file);
+  const uint16_t planes = readLE16();
+  bpp = readLE16();
+  const uint32_t comp = readLE32();
   const bool validBpp = bpp == 1 || bpp == 2 || bpp == 4 || bpp == 8 || bpp == 24 || bpp == 32;
 
   if (planes != 1) return BmpReaderError::BadPlanes;
@@ -124,16 +151,16 @@ BmpReaderError Bitmap::parseHeaders() {
   // Allow BI_RGB (0) for all, and BI_BITFIELDS (3) for 32bpp which is common for BGRA masks.
   if (!(comp == 0 || (bpp == 32 && comp == 3))) return BmpReaderError::UnsupportedCompression;
 
-  file.seekCur(12);  // biSizeImage, biXPelsPerMeter, biYPelsPerMeter
-  colorsUsed = readLE32(file);
+  srcSkip(12);  // biSizeImage, biXPelsPerMeter, biYPelsPerMeter
+  colorsUsed = readLE32();
   // BMP spec: colorsUsed==0 means default (2^bpp for paletted formats)
   if (colorsUsed == 0 && bpp <= 8) colorsUsed = 1u << bpp;
   if (colorsUsed > 256u) return BmpReaderError::PaletteTooLarge;
-  file.seekCur(4);  // biClrImportant
+  srcSkip(4);  // biClrImportant
   hasAlpha = false;
   if (bpp == 32 && biSize >= 56) {
-    file.seekCur(12);  // red, green and blue masks
-    hasAlpha = readLE32(file) == 0xFF000000u;
+    srcSkip(12);  // red, green and blue masks
+    hasAlpha = readLE32() == 0xFF000000u;
   }
 
   if (width <= 0 || height <= 0) return BmpReaderError::BadDimensions;
@@ -149,15 +176,17 @@ BmpReaderError Bitmap::parseHeaders() {
   rowBytes = (width * bpp + 31) / 32 * 4;
 
   for (int i = 0; i < 256; i++) paletteLum[i] = static_cast<uint8_t>(i);
+  // The palette follows the DIB header, which is longer than 40 bytes for V4/V5 files.
+  if (colorsUsed > 0 && !srcSeek(14 + biSize)) return BmpReaderError::SeekPixelDataFailed;
   if (colorsUsed > 0) {
     for (uint32_t i = 0; i < colorsUsed; i++) {
       uint8_t rgb[4];
-      file.read(rgb, 4);  // Read B, G, R, Reserved in one go
+      srcRead(rgb, 4);  // Read B, G, R, Reserved in one go
       paletteLum[i] = (77u * rgb[2] + 150u * rgb[1] + 29u * rgb[0]) >> 8;
     }
   }
 
-  if (!file.seek(bfOffBits)) {
+  if (!srcSeek(bfOffBits)) {
     return BmpReaderError::SeekPixelDataFailed;
   }
 
@@ -165,7 +194,7 @@ BmpReaderError Bitmap::parseHeaders() {
   // Native levels are 0, 85, 170, 255 — i.e. values where (lum >> 6) is lossless.
   // If all palette entries are near a native level, we can skip dithering entirely.
   nativePalette = bpp <= 2;  // 1-bit and 2-bit are always native
-  if (!nativePalette && colorsUsed > 0) {
+  if (!nativePalette && bpp <= 8 && colorsUsed > 0) {
     nativePalette = true;
     for (uint32_t i = 0; i < colorsUsed; i++) {
       const uint8_t lum = paletteLum[i];
@@ -209,7 +238,7 @@ BmpReaderError Bitmap::parseHeaders() {
 }
 
 bool Bitmap::preload() const {
-  if (preloadBuf) return true;
+  if (preloadBuf || mem) return true;  // memory reads are already one copy per row
   // Cap: a full-screen 1-bit BMP is 48KB; anything larger stays row-wise rather than demanding
   // a big contiguous block from a possibly-tight heap.
   constexpr size_t PRELOAD_MAX_BYTES = 48 * 1024;
@@ -217,8 +246,8 @@ bool Bitmap::preload() const {
   if (total == 0 || total > PRELOAD_MAX_BYTES) return false;
   std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[total]);
   if (!buf) return false;  // not an error: reader falls back to row-wise file reads
-  if (!file.seek(bfOffBits)) return false;
-  if (file.read(buf.get(), total) != static_cast<int>(total)) return false;
+  if (!srcSeek(bfOffBits)) return false;
+  if (srcRead(buf.get(), total) != static_cast<int>(total)) return false;
   preloadBuf = std::move(buf);
   preloadPos = 0;
   return true;
@@ -231,7 +260,7 @@ BmpReaderError Bitmap::skipRow() const {
       return BmpReaderError::ShortReadRow;
     }
     preloadPos += rowBytes;
-  } else if (!file.seekCur(rowBytes)) {
+  } else if (!srcSkip(rowBytes)) {
     return BmpReaderError::ShortReadRow;
   }
   prevRowY += 1;
@@ -246,7 +275,7 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
     }
     memcpy(rowBuffer, preloadBuf.get() + preloadPos, rowBytes);
     preloadPos += rowBytes;
-  } else if (file.read(rowBuffer, rowBytes) != rowBytes) {
+  } else if (srcRead(rowBuffer, rowBytes) != rowBytes) {
     return BmpReaderError::ShortReadRow;
   }
 
@@ -284,6 +313,24 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
     currentX++;
   };
 
+#if CROSSPOINT_ACCELERATED_IMAGES
+  const auto packDecodedRow = [&]() {
+    // One full 1-bit SIMD block; BGR24 reuses the same bounded scratch.
+    constexpr int CHUNK_PIXELS = 128;
+    alignas(16) uint8_t pixels[CHUNK_PIXELS];
+    for (int first = 0; first < width; first += CHUNK_PIXELS) {
+      const int count = std::min(CHUNK_PIXELS, width - first);
+      if (bpp == 24) {
+        imageops::bgr24ToGraySpan(rowBuffer + first * 3, pixels, count);
+        for (int i = 0; i < count; ++i) packPixel(pixels[i]);
+      } else {
+        imageops::unpackIndexSpan(rowBuffer, pixels, count, static_cast<imageops::IndexDepth>(bpp), first);
+        for (int i = 0; i < count; ++i) packPixel(paletteLum[pixels[i]]);
+      }
+    }
+  };
+#endif
+
   uint8_t lum;
 
   switch (bpp) {
@@ -299,12 +346,16 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
       break;
     }
     case 24: {
+#if CROSSPOINT_ACCELERATED_IMAGES
+      packDecodedRow();
+#else
       const uint8_t* p = rowBuffer;
       for (int x = 0; x < width; x++) {
         lum = (77u * p[2] + 150u * p[1] + 29u * p[0]) >> 8;
         packPixel(lum);
         p += 3;
       }
+#endif
       break;
     }
     case 8: {
@@ -314,20 +365,57 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
       break;
     }
     case 4: {
+#if CROSSPOINT_ACCELERATED_IMAGES
+      packDecodedRow();
+#else
       for (int x = 0; x < width; x++) {
         const uint8_t nibble = (x & 1) ? (rowBuffer[x >> 1] & 0x0F) : (rowBuffer[x >> 1] >> 4);
         packPixel(paletteLum[nibble]);
       }
+#endif
       break;
     }
     case 2: {
+#if CROSSPOINT_ACCELERATED_IMAGES
+      if (nativePalette && !atkinsonDitherer && !fsDitherer) {
+        bool identity = true;
+        for (int i = 0; i < 4; ++i) {
+          if ((adjustPixel(paletteLum[i]) >> 6) != i) identity = false;
+        }
+        if (identity) {
+          const int bytes = (width + 3) / 4;
+          memcpy(data, rowBuffer, bytes);
+          if (width & 3) data[bytes - 1] &= static_cast<uint8_t>(0xffu << (8 - (width & 3) * 2));
+          break;
+        }
+      }
+      packDecodedRow();
+#else
       for (int x = 0; x < width; x++) {
         lum = paletteLum[(rowBuffer[x >> 2] >> (6 - ((x & 3) * 2))) & 0x03];
         packPixel(lum);
       }
+#endif
       break;
     }
     case 1: {
+#if CROSSPOINT_ACCELERATED_IMAGES
+      if (nativePalette && !atkinsonDitherer && !fsDitherer) {
+        // Spread four source bits into the low bit of four 2bpp lanes.
+        static constexpr uint8_t SPREAD[16] = {0, 1, 4, 5, 16, 17, 20, 21, 64, 65, 68, 69, 80, 81, 84, 85};
+        const unsigned zero = adjustPixel(paletteLum[0]) >> 6;
+        const unsigned one = adjustPixel(paletteLum[1]) >> 6;
+        for (int x = 0; x < width; x += 4) {
+          const uint8_t packed = rowBuffer[x >> 3];
+          const uint8_t nibble = (x & 4) ? packed & 0x0f : packed >> 4;
+          const uint8_t lanes = SPREAD[nibble];
+          data[x >> 2] = static_cast<uint8_t>(lanes * one | (lanes ^ 0x55u) * zero);
+        }
+        if (width & 3) data[(width - 1) / 4] &= static_cast<uint8_t>(0xffu << (8 - (width & 3) * 2));
+        break;
+      }
+      packDecodedRow();
+#else
       for (int x = 0; x < width; x++) {
         // Get palette index (0 or 1) from bit at position x
         const uint8_t palIndex = (rowBuffer[x >> 3] & (0x80 >> (x & 7))) ? 1 : 0;
@@ -335,6 +423,7 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
         lum = paletteLum[palIndex];
         packPixel(lum);
       }
+#endif
       break;
     }
     default:
@@ -354,12 +443,18 @@ BmpReaderError Bitmap::readNextRow(uint8_t* data, uint8_t* rowBuffer) const {
 
 BmpReaderError Bitmap::readRowGray(const int y, uint8_t* gray, uint8_t* rowBuffer) const {
   const uint32_t fileRow = topDown ? y : height - 1 - y;
-  if (!file.seek(bfOffBits + fileRow * rowBytes)) return BmpReaderError::SeekPixelDataFailed;
-  if (file.read(rowBuffer, rowBytes) != rowBytes) return BmpReaderError::ShortReadRow;
+  if (!srcSeek(bfOffBits + fileRow * rowBytes)) return BmpReaderError::SeekPixelDataFailed;
+  if (srcRead(rowBuffer, rowBytes) != rowBytes) return BmpReaderError::ShortReadRow;
 
   switch (bpp) {
     case 32:
     case 24: {
+#if CROSSPOINT_ACCELERATED_IMAGES
+      if (bpp == 24) {
+        imageops::bgr24ToGraySpan(rowBuffer, gray, width);
+        break;
+      }
+#endif
       const int step = bpp / 8;
       const uint8_t* p = rowBuffer;
       for (int x = 0; x < width; x++, p += step) gray[x] = (77u * p[2] + 150u * p[1] + 29u * p[0]) >> 8;
@@ -368,6 +463,14 @@ BmpReaderError Bitmap::readRowGray(const int y, uint8_t* gray, uint8_t* rowBuffe
     case 8:
       for (int x = 0; x < width; x++) gray[x] = paletteLum[rowBuffer[x]];
       break;
+#if CROSSPOINT_ACCELERATED_IMAGES
+    case 4:
+    case 2:
+    case 1:
+      imageops::unpackIndexSpan(rowBuffer, gray, width, static_cast<imageops::IndexDepth>(bpp));
+      for (int x = 0; x < width; x++) gray[x] = paletteLum[gray[x]];
+      break;
+#else
     case 4:
       for (int x = 0; x < width; x++)
         gray[x] = paletteLum[(x & 1) ? (rowBuffer[x >> 1] & 0x0F) : (rowBuffer[x >> 1] >> 4)];
@@ -378,6 +481,7 @@ BmpReaderError Bitmap::readRowGray(const int y, uint8_t* gray, uint8_t* rowBuffe
     case 1:
       for (int x = 0; x < width; x++) gray[x] = paletteLum[(rowBuffer[x >> 3] & (0x80 >> (x & 7))) ? 1 : 0];
       break;
+#endif
     default:
       return BmpReaderError::UnsupportedBpp;
   }
@@ -387,7 +491,7 @@ BmpReaderError Bitmap::readRowGray(const int y, uint8_t* gray, uint8_t* rowBuffe
 BmpReaderError Bitmap::rewindToData() const {
   if (preloadBuf) {
     preloadPos = 0;
-  } else if (!file.seek(bfOffBits)) {
+  } else if (!srcSeek(bfOffBits)) {
     return BmpReaderError::SeekPixelDataFailed;
   }
 

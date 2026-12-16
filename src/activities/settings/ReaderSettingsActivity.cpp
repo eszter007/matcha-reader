@@ -20,6 +20,7 @@
 #include "ClearCacheActivity.h"
 #include "ClockSettingsActivity.h"
 #include "CrossPointSettings.h"
+#include "DictionaryDownloadActivity.h"
 #include "EnumSettingPopup.h"
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
@@ -52,33 +53,13 @@ void ReaderSettingsActivity::saveSettings() {
   // preview can leave less contiguous heap than settings JSON needs, so reclaim
   // renderer-owned font tables before serializing. The reader restores them when
   // the settings activity returns.
+  // Under the render lock: a render in progress reads glyphs from these caches, and freeing them
+  // under it corrupts the heap.
   if (finishOnBack) {
+    RenderLock lock;
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
   }
   SETTINGS.saveToFile();
-}
-
-void ReaderSettingsActivity::rebuildLibraryIndex() {
-  // Prevent SD-backed fonts from opening a second reader while EPUB metadata is scanned.
-  // Keep the popup static because an e-ink refresh per folder would dominate the rebuild.
-  RenderLock lock(*this);
-  GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
-
-  library::BuildStats stats;
-  const bool ok = library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0);
-  if (ok) {
-    LOG_INF("LIB", "rebuild: %u books (%u new, %u renamed, %u removed, %u enriched) in %ums",
-            static_cast<unsigned>(stats.books), static_cast<unsigned>(stats.added),
-            static_cast<unsigned>(stats.renamed), static_cast<unsigned>(stats.removed),
-            static_cast<unsigned>(stats.enriched), static_cast<unsigned>(stats.walkMs));
-    if (stats.dedupDegraded) LOG_ERR("LIB", "rebuild completed without duplicate detection");
-  } else {
-    LOG_ERR("LIB", "index rebuild failed");
-  }
-
-  GUI.drawPopup(renderer, ok ? tr(STR_LIBRARY_REBUILD_DONE) : tr(STR_LIBRARY_REBUILD_FAILED));
-  delay(1200);
-  requestUpdate(true);
 }
 
 void ReaderSettingsActivity::rebuildSettingsLists() {
@@ -95,19 +76,23 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
   // Japanese and Chinese books use their own dictionary flow, so omit the regular picker there.
   std::vector<DictionaryEntry> dictionaries;
   const bool cjkBook = bookScript != CjkScript::None;
-  if (!cjkBook && (!finishOnBack || selectedCategoryIndex == 1)) DictionaryRegistry::discover(dictionaries);
+  const bool dictionaryPage = submenuCategory == StrId::STR_DICTIONARY_SETTINGS;
+  if (!cjkBook && dictionaryPage) DictionaryRegistry::discover(dictionaries);
 
   // Reader-launched settings lock the UI to one category while the book remains
   // resident. Avoid materializing every web/device setting in that low-heap path.
   // finishOnBack narrows the build to the one category on screen. The Library sub-screen sets it
   // too (so Back pops to Settings rather than Home), but its category is not a tab, so name it
   // directly instead of indexing categoryNames.
-  const StrId categoryFilter = isSubmenu()    ? submenuCategory
+  const StrId categoryFilter = dictionaryPage ? StrId::STR_CAT_READER
+                               : isSubmenu()  ? submenuCategory
                                : finishOnBack ? categoryNames[selectedCategoryIndex]
                                               : StrId::STR_NONE_OPT;
   auto settings = getSettingsList(&sdFontSystem.registry(), &dictionaries, categoryFilter,
                                   /*includeTextSettingsEntries=*/!finishOnBack, dictionaryLanguage, finishOnBack);
-  if (finishOnBack) {
+  if (dictionaryPage) {
+    submenuSettings.reserve(3);  // Word Lookup Font Size, Mining, and the dictionary for a non-CJK book
+  } else if (finishOnBack && !isSubmenu()) {
     switch (selectedCategoryIndex) {
       case 0:
         displaySettings.reserve(settings.size() + 2);
@@ -131,12 +116,10 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
     // home_button::isSetting: the home-button shortcut targets are configured from their own
     // screen, not listed as ordinary rows.
     if (setting.category == StrId::STR_NONE_OPT || home_button::isSetting(setting.valuePtr)) continue;
-    // Per-setting visibility, independent of which list the setting lands in: a board with a home
-    // key configures that menu from its own screen, and the footnote-return toggle only means
-    // anything while the power button is set to Footnotes.
+    // A board with a home key configures that menu from its own screen.
     if (BoardConfig::hasHomeKey() && setting.valuePtr == &CrossPointSettings::longPressMenuFunction) continue;
-    if (setting.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack &&
-        SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::FOOTNOTES) {
+    if (dictionaryPage) {
+      if (dictionaryRowOrder(setting) >= 0) submenuSettings.push_back(std::move(setting));
       continue;
     }
     if (setting.category == StrId::STR_CAT_DISPLAY) {
@@ -150,7 +133,7 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
     } else if (setting.category == StrId::STR_CAT_READER) {
       // Settings merged into "Text Settings"
       // (they stay in the shared list for the web settings API)
-      if (setting.inTextSettings) continue;
+      if (setting.inTextSettings || dictionaryRowOrder(setting) >= 0) continue;
       // Manga pages ARE images -- the Display/Placeholder/Suppress image rendering mode has
       // nothing to render for a manga book, so it's hidden along with Text Settings below.
       if (mangaMode && setting.nameId == StrId::STR_IMAGES) continue;
@@ -234,27 +217,6 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
       readerSettings.insert(readerSettings.begin(),
                             SettingInfo::Action(StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings));
     }
-    // Vertical Text / Furigana: per-book overrides that live on the reader activity that pushed
-    // this screen, not in CrossPointSettings -- so they only make sense (and only get injected)
-    // when there IS such a book (finishOnBack) and the book is one they apply to
-    // (showReaderToggles, the same condition the reader's quick menu used before these moved
-    // here). Opening Settings from Home never shows them: there is no book to apply them to.
-    // Also never for manga (mangaMode implies !showReaderToggles in practice, but this makes the
-    // exclusivity explicit rather than relying on the caller never combining the two) -- manga
-    // has no Japanese-vertical-text concept, and the +1/+2 insert positions below assume Text
-    // Settings just landed at index 0, which mangaMode skips.
-    if (!mangaMode && finishOnBack && showReaderToggles) {
-      readerSettings.insert(readerSettings.begin() + 1,
-                            SettingInfo::DynamicToggle(
-                                StrId::STR_VERTICAL_TEXT_LABEL, [this] { return verticalTextState; },
-                                [this](const bool v) { verticalTextState = v; }, StrId::STR_CAT_READER));
-      // The ruby toggle is named for what a Chinese book carries (pinyin or zhuyin), furigana otherwise.
-      readerSettings.insert(
-          readerSettings.begin() + 2,
-          SettingInfo::DynamicToggle(
-              cjk::isChinese(bookScript) ? StrId::STR_PINYIN_LABEL : StrId::STR_FURIGANA_LABEL,
-              [this] { return furiganaState; }, [this](const bool v) { furiganaState = v; }, StrId::STR_CAT_READER));
-    }
     // Book Language: for any text book, since its point is a book whose tag is wrong or missing
     // (a Chinese EPUB tagged en gets no lookup, no CJK font and no vertical text until re-tagged).
     if (!mangaMode && finishOnBack && languageState >= 0) {
@@ -268,10 +230,20 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
               [this](const uint8_t v) { languageState = static_cast<int8_t>(v % cjk::LANGUAGE_CHOICE_COUNT); }, nullptr,
               StrId::STR_CAT_READER));
     }
+    // Below Text Settings and Book Language, as Settings lists it below Text Settings.
+    const int dictionaryAt = (mangaMode ? 0 : 1) + (!mangaMode && finishOnBack && languageState >= 0 ? 1 : 0);
+    readerSettings.insert(readerSettings.begin() + dictionaryAt,
+                          SettingInfo::Action(StrId::STR_DICTIONARY_SETTINGS, SettingAction::DictionarySettings));
     // No STR_MANAGE_FONTS entry here: it lives at the bottom of the font list inside Text
     // Settings, where the pre-1.5.0 picker had it. Upstream moved it up when it replaced
     // FontSelectionActivity; that costs the "this font is missing -> install it" shortcut.
     readerSettings.push_back(SettingInfo::Action(StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar));
+  }
+
+  // In the order Settings shows them.
+  if (dictionaryPage) {
+    std::sort(submenuSettings.begin(), submenuSettings.end(),
+              [](const SettingInfo& a, const SettingInfo& b) { return dictionaryRowOrder(a) < dictionaryRowOrder(b); });
   }
 
   // Update currentSettings pointer and count for the active category
@@ -307,10 +279,7 @@ void ReaderSettingsActivity::onEnter() {
   // row instead.
   selectedCategoryIndex = std::clamp(initialCategory, 0, categoryCount - 1);
   if (finishOnBack) activeNav().selected = 1;
-  preserveQuickResumeTimeoutOn =
-      SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT;
-  quickResumeTimeoutAutoEnabled = false;
-  syncQuickResumeTimeoutForSleepScreen(/*sleepScreenChanged=*/true, /*quickResumeTimeoutChanged=*/false);
+  editor.beginQuickResumeSync();
 
   rebuildSettingsLists();
 }
@@ -475,22 +444,11 @@ bool ReaderSettingsActivity::handleButtons() {
   if (finishOnBack) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       saveSettings();
-      // The reader's READER_SETTINGS handler only reads verticalOverride/furiganaOverride --
-      // the same two fields the old in-menu toggles rode back on -- via std::get_if<MenuResult>,
-      // so when this screen never showed the toggles (showReaderToggles false) it's fine to set
-      // no result at all: the ActivityResult stays std::monostate, get_if returns null, and the
-      // handler skips applying anything. When it IS set, action/orientation/pageTurnOption are
-      // explicitly -1/0/0 (unused by that handler) rather than MenuResult's own defaults
-      // (action=-1, but orientation/pageTurnOption default to 0 already -- see ActivityResult.h)
-      // -- spelled out here so a value doesn't get silently relied on either way.
-      if (showReaderToggles || languageState >= 0) {
-        // Only a toggle the user flipped is reported; one never shown or left alone stays -1, or a
-        // Book Language change in this visit would be undone by the direction the book had before.
-        const auto toggle = [this](const bool shown, const bool now, const bool initial) {
-          return shown && now != initial ? static_cast<int8_t>(now ? 1 : 0) : int8_t{-1};
-        };
-        setResult(MenuResult{-1, 0, 0, toggle(showReaderToggles, verticalTextState, initialVerticalTextState),
-                             toggle(showReaderToggles, furiganaState, initialFuriganaState), languageState});
+      // The reader reads Book Language back from a MenuResult; with no such row there is none.
+      if (languageState >= 0) {
+        MenuResult result;
+        result.languageOverride = languageState;
+        setResult(result);
       }
       finish();
       return true;
@@ -511,268 +469,96 @@ bool ReaderSettingsActivity::handleButtons() {
   return false;
 }
 
+void ReaderSettingsActivity::commitSettingChange(uint8_t CrossPointSettings::* valuePtr) {
+  saveSettings();
+  rebuildSettingsLists();
+  applyUiSettingChange(valuePtr);
+}
+
 void ReaderSettingsActivity::toggleCurrentSetting() {
   mappedInput.resetHomeButtonInput();
-  int selectedSetting = ringPos() - 1;
+  const int selectedSetting = ringPos() - 1;
   if (selectedSetting < 0 || selectedSetting >= settingsCount) {
     return;
   }
 
   const auto& setting = (*currentSettings)[selectedSetting];
+  if (setting.action == SettingAction::InstallDictionary) {
+    const char* folder = dictionaryRowFolder(setting.nameId);
+    if (!folder) return;
+    auto next = makeUniqueNoThrow<DictionaryDownloadActivity>(renderer, mappedInput, folder, setting.nameId);
+    if (!next) {
+      LOG_ERR("SETTINGS", "OOM: DictionaryDownloadActivity");
+      return;
+    }
+    startActivityForResult(std::move(next), [this](const ActivityResult&) { rebuildSettingsLists(); });
+    return;
+  }
   // Applied dictionary rows in reader settings are informational: they have a getter but no setter.
   if (setting.valueGetter && !setting.valueSetter) return;
-  const bool sleepScreenChanged = setting.valuePtr == &CrossPointSettings::sleepScreen;
-  const bool quickResumeTimeoutChanged = setting.valuePtr == &CrossPointSettings::quickResumeSleepScreen;
 
-  if (setting.nameId == StrId::STR_TIME_TO_SLEEP) {
-    openSleepTimeoutPicker();
+  if (setting.type != SettingType::ACTION) {
+    if (editor.editValue(setting) == SettingRowEditor::EditResult::Changed) {
+      activeNav().selected = std::min(ringPos(), settingsCount);
+    }
     return;
   }
 
-  if (setting.type == SettingType::TOGGLE && setting.valuePtr != nullptr) {
-    // Toggle the boolean value using the member pointer
-    const bool currentValue = SETTINGS.*(setting.valuePtr);
-    SETTINGS.*(setting.valuePtr) = !currentValue;
-  } else if (setting.type == SettingType::TOGGLE && setting.valueGetter && setting.valueSetter) {
-    // Backed by state outside CrossPointSettings (SettingInfo::DynamicToggle) -- e.g. the
-    // per-book Vertical Text / Furigana overrides. Returns immediately instead of falling
-    // through to the shared tail below: that tail's saveSettings()/rebuildSettingsLists() is
-    // for CrossPointSettings changes, and this state isn't part of that singleton -- the
-    // caller reads it back from this screen's finish() result instead. Falling through would
-    // write the settings file on every toggle for no reason.
-    setting.valueSetter(setting.valueGetter() == 0 ? 1 : 0);
-    return;
-  } else if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
-    const auto valuePtr = setting.valuePtr;
-    if (editEnumSetting(optionPopup, setting, [this, valuePtr, sleepScreenChanged, quickResumeTimeoutChanged] {
-          syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
-          saveSettings();
-          rebuildSettingsLists();
-          applyUiSettingChange(valuePtr);
-        })) {
-      requestUpdate();
-      return;
+  auto resultHandler = [this](const ActivityResult&) { saveSettings(); };
+  switch (setting.action) {
+    case SettingAction::LibrarySettings:
+    case SettingAction::SleepSettings:
+    case SettingAction::ShortcutsSettings:
+    case SettingAction::DictionarySettings: {
+      // Same screen, one category. finishOnBack so Back returns here rather than to Home.
+      const StrId category = setting.action == SettingAction::LibrarySettings      ? StrId::STR_CAT_LIBRARY
+                             : setting.action == SettingAction::SleepSettings      ? StrId::STR_CAT_SLEEP
+                             : setting.action == SettingAction::DictionarySettings ? StrId::STR_DICTIONARY_SETTINGS
+                                                                                   : StrId::STR_CAT_SHORTCUTS;
+      // The dictionary rows depend on the book: its script and the dictionary its language picks.
+      const bool dictionary = setting.action == SettingAction::DictionarySettings;
+      // Opened inside a book too, so a failed allocation must not abort.
+      auto next = makeUniqueNoThrow<ReaderSettingsActivity>(
+          renderer, mappedInput, /*initialCategory=*/0, /*finishOnBack=*/true,
+          dictionary ? bookScript : CjkScript::None, dictionary ? dictionaryLanguage : std::string{},
+          /*mangaMode=*/false, /*hideMangaOnlySettings=*/false, category);
+      if (!next) {
+        LOG_ERR("SETTINGS", "OOM: settings sub-screen");
+        break;
+      }
+      // The sub-screen saves on Back.
+      startActivityForResult(std::move(next), [this](const ActivityResult&) { rebuildSettingsLists(); });
+      break;
     }
-  } else if (setting.type == SettingType::ENUM && setting.valueGetter && setting.valueSetter) {
-    const uint8_t totalValues = setting.enumStringValues.empty()
-                                    ? static_cast<uint8_t>(setting.enumLabels().size())
-                                    : static_cast<uint8_t>(setting.enumStringValues.size());
-    const uint8_t cur = setting.valueGetter();
-    if (totalValues > 2) {
-      const auto valueSetter = setting.valueSetter;
-      auto onSelect = [this, valueSetter, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
-        valueSetter(idx);
-        syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
+    case SettingAction::TextSettings: {
+      // In a book, straight to the book's profile; from Settings, the profile menu.
+      std::unique_ptr<Activity> next;
+      if (finishOnBack) {
+        auto textSettings =
+            std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(), bookTextProfile,
+                                                   bookScript, bookVerticalText, /*editStoredProfile=*/false, bookRtl);
+        textSettings->setHyphenationPack(hyphenationPack, hyphenationBookPath);
+        next = std::move(textSettings);
+      } else {
+        next = std::make_unique<TextProfileMenuActivity>(renderer, mappedInput);
+      }
+      startActivityForResult(std::move(next), [this](const ActivityResult&) {
         saveSettings();
         rebuildSettingsLists();
-      };
-      if (!setting.enumStringValues.empty()) {
-        optionPopup.show(setting.nameId, setting.enumStringValues, cur, std::move(onSelect));
-      } else {
-        const auto enumLabels = setting.enumLabels();
-        optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), cur,
-                         std::move(onSelect));
-      }
-      requestUpdate();
-      return;
-    }
-    setting.valueSetter((cur + 1) % totalValues);
-  } else if (setting.type == SettingType::VALUE && setting.valuePtr != nullptr) {
-    const int8_t currentValue = SETTINGS.*(setting.valuePtr);
-    if (currentValue + setting.valueRange.step > setting.valueRange.max) {
-      SETTINGS.*(setting.valuePtr) = setting.valueRange.min;
-    } else {
-      SETTINGS.*(setting.valuePtr) = currentValue + setting.valueRange.step;
-    }
-  } else if (setting.type == SettingType::ACTION) {
-    auto resultHandler = [this](const ActivityResult&) { saveSettings(); };
-
-    switch (setting.action) {
-      case SettingAction::LibrarySettings:
-      case SettingAction::SleepSettings:
-      case SettingAction::ShortcutsSettings: {
-        // Same screen, one category. finishOnBack so Back returns here rather than to Home.
-        const StrId category = setting.action == SettingAction::LibrarySettings ? StrId::STR_CAT_LIBRARY
-                               : setting.action == SettingAction::SleepSettings ? StrId::STR_CAT_SLEEP
-                                                                                : StrId::STR_CAT_SHORTCUTS;
-        startActivityForResult(std::make_unique<ReaderSettingsActivity>(
-                                   renderer, mappedInput, /*initialCategory=*/0, /*finishOnBack=*/true, CjkScript::None,
-                                   std::string{}, /*showReaderToggles=*/false,
-                                   /*verticalTextEnabled=*/false, /*furiganaEnabled=*/false,
-                                   /*mangaMode=*/false, /*hideMangaOnlySettings=*/false, category),
-                               [this](const ActivityResult&) {
-                                 saveSettings();
-                                 rebuildSettingsLists();
-                               });
-        break;
-      }
-      case SettingAction::HomeButton: {
-        // Activities must outlive this call and are owned by the activity stack.
-        auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
-        if (!activity) {
-          LOG_ERR("SET", "OOM: Home button settings");
-          return;
-        }
-        startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
-        return;
-      }
-      case SettingAction::RemapFrontButtons:
-        startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::CustomiseStatusBar:
-        startActivityForResult(std::make_unique<StatusBarSettingsActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::ClockSettings:
-        if (auto activity = makeUniqueNoThrow<ClockSettingsActivity>(renderer, mappedInput)) {
-          startActivityForResult(std::move(activity), resultHandler);
-        } else {
-          LOG_ERR("SETTINGS", "OOM: ClockSettingsActivity");
-        }
-        break;
-      case SettingAction::KOReaderSync:
-        startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::OPDSBrowser:
-        startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::Network: {
-        auto activity = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput, false);
-        if (!activity) {
-          LOG_ERR("SETTINGS", "OOM: WifiSelectionActivity");
-          return;
-        }
-        startActivityForResult(std::move(activity), [](const ActivityResult&) {
-          SETTINGS.saveToFile();
-          // Every other WiFi consumer hands the radio to a session it owns;
-          // these rows only save credentials, so nothing here would ever
-          // release the driver's heap. The scan alone brings it up, so tear
-          // down whether or not the user joined a network.
-          if (WiFi.getMode() == WIFI_MODE_NULL) return;
-          WiFi.disconnect(false);
-          delay(30);
-          // Unlike the onExit() teardowns, this runs from the loop task with
-          // no lock held; the restart popup paints straight to the panel.
-          RenderLock lock;
-          silentRestartToSettings();
-        });
-        break;
-      }
-      case SettingAction::ClearCache:
-        startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::CheckForUpdates:
-        startActivityForResult(std::make_unique<OtaUpdateActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::SdFirmwareUpdate:
-        startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
-        break;
-      case SettingAction::DownloadFonts:
-        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
-                               [this](const ActivityResult&) {
-                                 saveSettings();
-                                 rebuildSettingsLists();
-                               });
-        break;
-      case SettingAction::TextSettings: {
-        // In a book, straight to the book's profile; from Settings, the profile menu.
-        auto next =
-            finishOnBack
-                ? std::unique_ptr<Activity>(std::make_unique<TextSettingsActivity>(
-                      renderer, mappedInput, &sdFontSystem.registry(), bookTextProfile, bookScript, verticalTextState))
-                : std::make_unique<TextProfileMenuActivity>(renderer, mappedInput);
-        startActivityForResult(std::move(next), [this](const ActivityResult&) {
-          saveSettings();
-          rebuildSettingsLists();
-        });
-        break;
-      }
-      case SettingAction::Language:
-        // Row labels are translated once in rebuildRowItems() and don't
-        // re-run on Pop (see ActivityManager::loop()), so a language switch
-        // needs an explicit rebuild here rather than the generic resultHandler.
-        startActivityForResult(std::make_unique<LanguageSelectActivity>(renderer, mappedInput),
-                               [this](const ActivityResult&) {
-                                 SETTINGS.saveToFile();
-                                 rebuildSettingsLists();
-                               });
-        break;
-      case SettingAction::Plugins:
-        if (auto activity = makeUniqueNoThrow<PluginCatalogActivity>(renderer, mappedInput)) {
-          startActivityForResult(std::move(activity), resultHandler);
-        } else {
-          LOG_ERR("SETTINGS", "OOM: PluginCatalogActivity");
-        }
-        break;
-      case SettingAction::KeyboardLayouts:
-        if (auto activity = makeUniqueNoThrow<KeyboardLayoutsActivity>(renderer, mappedInput)) {
-          startActivityForResult(std::move(activity), nullptr);
-        } else {
-          LOG_ERR("SETTINGS", "OOM: KeyboardLayoutsActivity");
-        }
-        break;
-      case SettingAction::RebuildLibraryIndex:
-        rebuildLibraryIndex();
-        break;
-      case SettingAction::About:
-        if (auto activity = makeUniqueNoThrow<AboutActivity>(renderer, mappedInput)) {
-          startActivityForResult(std::move(activity), nullptr);
-        } else {
-          LOG_ERR("SETTINGS", "OOM: AboutActivity");
-        }
-        break;
-      case SettingAction::None:
-        // Do nothing
-        break;
-    }
-    return;  // Results will be handled in the result handler, so we can return early here
-  } else {
-    return;
-  }
-
-  syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
-  saveSettings();
-  rebuildSettingsLists();
-  applyUiSettingChange(setting.valuePtr);
-  activeNav().selected = std::min(ringPos(), settingsCount);
-}
-
-void ReaderSettingsActivity::syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged,
-                                                                  bool quickResumeTimeoutChanged) {
-  if (quickResumeTimeoutChanged) {
-    preserveQuickResumeTimeoutOn =
-        SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT;
-    quickResumeTimeoutAutoEnabled = false;
-  }
-
-  if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME) {
-    if (SETTINGS.quickResumeSleepScreen != CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT) {
-      SETTINGS.quickResumeSleepScreen = CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT;
-      quickResumeTimeoutAutoEnabled = !preserveQuickResumeTimeoutOn;
-    } else if (sleepScreenChanged && !preserveQuickResumeTimeoutOn) {
-      quickResumeTimeoutAutoEnabled = true;
-    }
-    return;
-  }
-
-  if (sleepScreenChanged && quickResumeTimeoutAutoEnabled && !preserveQuickResumeTimeoutOn) {
-    SETTINGS.quickResumeSleepScreen = CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_NEVER;
-    quickResumeTimeoutAutoEnabled = false;
-  }
-}
-
-void ReaderSettingsActivity::openSleepTimeoutPicker() {
-  startActivityForResult(
-      std::make_unique<IntervalSelectionActivity>(
-          renderer, mappedInput, "SleepTimeoutInterval", StrId::STR_TIME_TO_SLEEP, SETTINGS.sleepTimeoutMinutes,
-          CrossPointSettings::MIN_SLEEP_TIMEOUT_MINUTES, CrossPointSettings::MAX_SLEEP_TIMEOUT_MINUTES, 1, 5,
-          StrId::STR_SLEEP_TIMER_VALUE_FORMAT, false, StrId::STR_SLEEP_NEVER),
-      [this](const ActivityResult& result) {
-        if (!result.isCancelled) {
-          SETTINGS.sleepTimeoutMinutes = static_cast<uint8_t>(std::get<IntervalResult>(result.data).value);
-          saveSettings();
-        }
-        requestUpdate();
       });
+      break;
+    }
+    case SettingAction::Plugins:
+      if (auto activity = makeUniqueNoThrow<PluginCatalogActivity>(renderer, mappedInput)) {
+        startActivityForResult(std::move(activity), resultHandler);
+      } else {
+        LOG_ERR("SETTINGS", "OOM: PluginCatalogActivity");
+      }
+      break;
+    default:
+      editor.launchSharedAction(setting.action);
+      break;
+  }
 }
 
 bool ReaderSettingsActivity::settingIsSwitch(const SettingInfo& setting) {
@@ -797,48 +583,14 @@ bool ReaderSettingsActivity::settingSwitchState(const SettingInfo& setting) {
   return false;
 }
 
-std::string ReaderSettingsActivity::settingValueText(const SettingInfo& setting) {
-  if (setting.action == SettingAction::HomeButton) return tr(STR_CONFIGURE);
-  // On/off rows draw a switch instead of a value; buildScreen() skips this for them.
-  if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
-    // Guard like the valueGetter branch below: a corrupt/migrated settings
-    // byte must not index past the enum table.
-    const uint8_t value = SETTINGS.*(setting.valuePtr);
-    const auto enumLabels = setting.enumLabels();
-    if (value >= enumLabels.size()) return "";
-    return I18N.get(enumLabels[value]);
-  }
-  if (setting.type == SettingType::ENUM && setting.valueGetter) {
-    const uint8_t value = setting.valueGetter();
-    if (!setting.enumStringValues.empty() && value < setting.enumStringValues.size()) {
-      return setting.enumStringValues[value];
-    }
-    const auto enumLabels = setting.enumLabels();
-    if (value < enumLabels.size()) {
-      return I18N.get(enumLabels[value]);
-    }
-    return "";
-  }
-  if (setting.type == SettingType::VALUE && setting.valuePtr != nullptr) {
-    if (setting.nameId == StrId::STR_TIME_TO_SLEEP) {
-      if (SETTINGS.sleepTimeoutMinutes >= CrossPointSettings::SLEEP_TIMEOUT_NEVER_MINUTES) {
-        return tr(STR_SLEEP_NEVER);
-      }
-      char valueBuffer[32];
-      snprintf(valueBuffer, sizeof(valueBuffer), tr(STR_SLEEP_TIMER_VALUE_FORMAT),
-               static_cast<unsigned int>(SETTINGS.*(setting.valuePtr)));
-      return valueBuffer;
-    }
-    return std::to_string(SETTINGS.*(setting.valuePtr));
-  }
-  return "";
-}
-
 void ReaderSettingsActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Content below the GUI.drawHeader band, above the button hints.
+  // The Dictionary Settings page keeps a band free for the selected row's help line.
+  const int helpBand =
+      submenuCategory == StrId::STR_DICTIONARY_SETTINGS ? SettingRowEditor::helpBandHeight(renderer) : 0;
   screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(HomeTabBar::bottomInset()), 0});
+                                                static_cast<int16_t>(HomeTabBar::bottomInset() + helpBand), 0});
 
   // Embedded single-category mode (opened from the reader menu) hides the tab bar: the other
   // categories are not reachable there, and the locked ring never lands on position 0.
@@ -858,7 +610,7 @@ void ReaderSettingsActivity::buildScreen(UiScreen& screen) {
       rowItems_[i].value = nullptr;
       continue;
     }
-    rowValues_[i] = settingValueText(settings[i]);
+    rowValues_[i] = SettingRowEditor::valueText(settings[i]);
     rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
   }
 
@@ -902,6 +654,7 @@ void ReaderSettingsActivity::drawChrome() {
 }
 
 void ReaderSettingsActivity::drawFooter() {
+  SettingRowEditor::drawHelp(renderer, *currentSettings, HomeTabBar::bottomInset());
   if (hasTabBar()) {
     UiTabListActivity::drawFooter();
     return;
@@ -910,8 +663,8 @@ void ReaderSettingsActivity::drawFooter() {
   // A row with a getter but no setter is informational (the applied-dictionary rows in reader
   // settings): toggleCurrentSetting() returns early on it, so hinting "Toggle" promises an
   // action that does nothing. Upstream has no such rows and so has no label for them.
-  const bool readOnlyRow =
-      ring > 0 && (*currentSettings)[ring - 1].valueGetter && !(*currentSettings)[ring - 1].valueSetter;
+  const bool readOnlyRow = ring > 0 && (*currentSettings)[ring - 1].type != SettingType::ACTION &&
+                           (*currentSettings)[ring - 1].valueGetter && !(*currentSettings)[ring - 1].valueSetter;
   // What Confirm does on this row, as toggleCurrentSetting() decides it: an action row opens a
   // screen, a choice of more than two opens the picker, anything else changes in place.
   const auto rowLabel = [](const SettingInfo& setting) {

@@ -38,6 +38,7 @@ void CrossPointState::setSleepOverlayLCG(uint32_t seed, uint32_t state, uint16_t
 
 void CrossPointState::toJson(JsonDocument& doc) const {
   doc["openEpubPath"] = openEpubPath;
+  doc["hyphenationPacksOffered"] = hyphenationPacksOffered;
   doc["sleepLcgCount"] = sleepLcgCount;
   doc["sleepLcgState"] = sleepLcgState;
   doc["sleepOverlayLcgCount"] = sleepOverlayLcgCount;
@@ -45,10 +46,13 @@ void CrossPointState::toJson(JsonDocument& doc) const {
   doc["readerActivityLoadCount"] = readerActivityLoadCount;
   doc["lastSleepFromReader"] = lastSleepFromReader;
   doc["showBootScreen"] = showBootScreen;
+  doc["nightLightPhase"] = nightLightPhase;
+  doc["nightLightEdge"] = nightLightEdge;
 }
 
 bool CrossPointState::fromJson(JsonVariantConst doc) {
   openEpubPath = doc["openEpubPath"] | "";
+  hyphenationPacksOffered = doc["hyphenationPacksOffered"] | "";
 
   sleepLcgCount = doc["sleepLcgCount"] | static_cast<uint32_t>(0);
   sleepLcgState = doc["sleepLcgState"] | static_cast<uint32_t>(0);
@@ -59,5 +63,7 @@ bool CrossPointState::fromJson(JsonVariantConst doc) {
   readerActivityLoadCount = doc["readerActivityLoadCount"] | static_cast<uint8_t>(0);
   lastSleepFromReader = doc["lastSleepFromReader"] | false;
   showBootScreen = doc["showBootScreen"] | true;
+  nightLightPhase = doc["nightLightPhase"] | static_cast<uint8_t>(0);
+  nightLightEdge = doc["nightLightEdge"] | static_cast<uint32_t>(0);
   return true;
 }

@@ -7,6 +7,8 @@
 #include <fstream>
 #include <vector>
 
+#include "test/ScopedTempDir.h"
+
 namespace {
 // Original Pillow-encoded gray pattern, with palette entry 3 transparent.
 std::vector<uint8_t> image() {
@@ -38,17 +40,10 @@ uint32_t le32(const std::vector<uint8_t>& bytes, size_t at) {
 
 class GifBmpTest : public ::testing::Test {
  protected:
-  std::filesystem::path path;
+  ScopedTempDir tempDir;
+  const std::filesystem::path path = tempDir.path() / "input.gif";
   HalFile file;
-  void SetUp() override {
-    path = std::filesystem::temp_directory_path() /
-           (std::string("crosspoint-gif-bmp-") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
-    open(image());
-  }
-  void TearDown() override {
-    file.close();
-    std::filesystem::remove(path);
-  }
+  void SetUp() override { open(image()); }
   void open(const std::vector<uint8_t>& bytes) {
     file.close();
     {
@@ -87,6 +82,40 @@ TEST_F(GifBmpTest, WritesNativeAndScaledThumbnails) {
     Output out;
     ASSERT_TRUE(GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(file, out, width, height));
     checkBmp(out, width, height, 1);  // cropped to fill, not fitted
+  }
+}
+
+TEST_F(GifBmpTest, PreservesPixelsAcrossScalingCroppingAndCanvasGaps) {
+  // Reference FNV-1a hashes of complete BMPs, including headers and packed pixels.
+  // The 1-bit thumbnail hashes differ from upstream's: this fork dithers thumbnails with
+  // Floyd-Steinberg instead of Atkinson and mark the header with THUMB_BMP_FORMAT.
+  constexpr uint64_t expected[2][8] = {
+      {11505141279288418565ULL, 15543889985476218847ULL, 4189858372662219127ULL, 8170268485886828064ULL,
+       9806044091679055984ULL, 1048434066005234052ULL, 18248831932686696396ULL, 11852617546361634532ULL},
+      {13387402973105087593ULL, 12066359579971373067ULL, 9649742591039960104ULL, 15714721179729549903ULL,
+       11390928720320427478ULL, 5781198531828855780ULL, 390083774924027721ULL, 4327796309073198212ULL}};
+  for (const bool offsetFrame : {false, true}) {
+    auto bytes = image();
+    if (offsetFrame) {
+      bytes[6] = 12;
+      bytes[8] = 10;
+      bytes[34] = 2;
+      bytes[36] = 3;
+    }
+    open(bytes);
+    for (int mode = 0; mode < 8; ++mode) {
+      Output out;
+      if (mode < 4) {
+        ASSERT_TRUE(GifToBmpConverter::gifFileToBmpStream(file, out, mode & 1, mode & 2));
+      } else {
+        constexpr std::pair<int, int> targets[] = {{8, 4}, {4, 4}, {32, 16}, {3, 5}};
+        const auto [width, height] = targets[mode - 4];
+        ASSERT_TRUE(GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(file, out, width, height));
+      }
+      uint64_t hash = 14695981039346656037ULL;
+      for (const uint8_t byte : out.bytes) hash = (hash ^ byte) * 1099511628211ULL;
+      EXPECT_EQ(hash, expected[offsetFrame][mode]) << "offsetFrame=" << offsetFrame << ", mode=" << mode;
+    }
   }
 }
 

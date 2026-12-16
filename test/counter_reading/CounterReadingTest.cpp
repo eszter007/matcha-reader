@@ -152,6 +152,45 @@ TEST(CounterReading, ParsesAsciiAndFullWidthDigits) {
   EXPECT_FALSE(CounterReading::parseNumber("2a", n));
 }
 
+TEST(CounterReading, ParsesKanjiNumbers) {
+  uint64_t n = 0;
+  EXPECT_TRUE(CounterReading::parseNumber("八", n));
+  EXPECT_EQ(n, 8u);
+  EXPECT_TRUE(CounterReading::parseNumber("二十", n));
+  EXPECT_EQ(n, 20u);
+  EXPECT_TRUE(CounterReading::parseNumber("二十一", n));
+  EXPECT_EQ(n, 21u);
+  EXPECT_TRUE(CounterReading::parseNumber("百", n));
+  EXPECT_EQ(n, 100u);
+  EXPECT_TRUE(CounterReading::parseNumber("三千五百", n));
+  EXPECT_EQ(n, 3500u);
+  EXPECT_TRUE(CounterReading::parseNumber("二〇二四", n));
+  EXPECT_EQ(n, 2024u);
+  EXPECT_TRUE(CounterReading::parseNumber("五万三千", n));
+  EXPECT_EQ(n, 53000u);
+  EXPECT_TRUE(CounterReading::parseNumber("一億二千万", n));
+  EXPECT_EQ(n, 120000000u);
+  EXPECT_FALSE(CounterReading::parseNumber("〇", n));
+  EXPECT_FALSE(CounterReading::parseNumber("八a", n));
+  EXPECT_FALSE(CounterReading::parseNumber("2十", n));
+}
+
+TEST(CounterReading, KanjiNumberLength) {
+  EXPECT_EQ(CounterReading::kanjiNumberLength("八歳"), 3u);
+  EXPECT_EQ(CounterReading::kanjiNumberLength("二十人"), 6u);
+  EXPECT_EQ(CounterReading::kanjiNumberLength("五万円"), 6u);
+  EXPECT_EQ(CounterReading::kanjiNumberLength("万一"), 0u);
+  EXPECT_EQ(CounterReading::kanjiNumberLength("歳"), 0u);
+  std::string out;
+  uint64_t n = 0;
+  ASSERT_TRUE(CounterReading::parseNumber("八", n));
+  EXPECT_TRUE(CounterReading::read(n, "歳", out));
+  EXPECT_EQ(out, "はっさい");
+  ASSERT_TRUE(CounterReading::parseNumber("二十", n));
+  EXPECT_TRUE(CounterReading::read(n, "歳", out));
+  EXPECT_EQ(out, "はたち");
+}
+
 }  // namespace
 
 TEST(CounterReading, OkuAndChoLeaveTheCounterAlone) {

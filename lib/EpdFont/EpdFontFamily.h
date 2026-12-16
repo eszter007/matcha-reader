@@ -1,4 +1,12 @@
 #pragma once
+#include <VectorFontSupport.h>
+
+#include <optional>
+
+#if CROSSPOINT_VECTOR_FONTS
+#include <atomic>
+#endif
+
 #include "EpdFont.h"
 
 class EpdFontFamily {
@@ -19,6 +27,13 @@ class EpdFontFamily {
     RUBY_CONTINUE = 64,  // Group ruby follower marker (used internally by Epub layout)
   };
   static constexpr uint8_t TEXT_DECORATION_MASK = static_cast<uint8_t>(UNDERLINE | STRIKETHROUGH);
+  // Small caps: lowercase letters drawn as capitals at 3/4 size. Stored as SUP and SUB together,
+  // which never occur on one word, because every free style bit is taken in the section format.
+  static constexpr Style SMALL_CAPS = static_cast<Style>(SUP | SUB);
+  static constexpr bool isSup(const uint8_t style) { return (style & (SUP | SUB)) == SUP; }
+  static constexpr bool isSub(const uint8_t style) { return (style & (SUP | SUB)) == SUB; }
+  static constexpr bool isSupSub(const uint8_t style) { return isSup(style) || isSub(style); }
+  static constexpr bool isSmallCaps(const uint8_t style) { return (style & SMALL_CAPS) == SMALL_CAPS; }
 
   // pointSize becomes pixels at FONT_RASTER_DPI.
   explicit EpdFontFamily(uint16_t pointSize, const EpdFont* regular, const EpdFont* bold = nullptr,
@@ -32,26 +47,36 @@ class EpdFontFamily {
   float getSizeInPixels() const { return sizeInPixels; }
   void getTextDimensions(const char* string, int* w, int* h, Style style = REGULAR) const;
   const EpdFontData* getData(Style style = REGULAR) const;
+  // Lookups resolve through the fallback chain. A built-in font stores compact glyph records, so the
+  // glyph is expanded into `scratch`; `source` receives the font data and glyph index its bitmap
+  // needs (GlyphBitmapSource::SOLID for a synthetic solid block).
   // A jōyō kanji nothing can draw is drawn as its other standard form instead (𠮟 as 叱, 填 as 塡):
   // books print either one, and each font carries only one of the pair. tryVariant is that step's
   // recursion guard; getGlyph, getGlyphResident and getDataForGlyph all take it, so they agree.
-  const EpdGlyph* getGlyph(uint32_t cp, Style style = REGULAR, bool tryVariant = true) const;
+  std::optional<EpdGlyph> getGlyph(uint32_t cp, Style style = REGULAR) const;
+  const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& scratch, Style style, GlyphBitmapSource* source,
+                           bool tryVariant = true) const;
   // Like getGlyph() but never triggers an SD font's on-demand glyphMissHandler (the dictionary
-  // variant excepted): resolves only
-  // flash-resident and already-loaded glyphs. For MEASUREMENT (layout/indexing) -- getGlyph's
-  // miss handler does a seek+read per glyph, which turned chapter indexing into thousands of
-  // SD transactions once fallback fonts entered the measurement path.
-  const EpdGlyph* getGlyphResident(uint32_t cp, Style style = REGULAR, bool tryVariant = true) const;
+  // variant excepted): resolves only flash-resident and already-loaded glyphs. For MEASUREMENT
+  // (layout/indexing) -- getGlyph's miss handler does a seek+read per glyph, which turned chapter
+  // indexing into thousands of SD transactions once fallback fonts entered the measurement path.
+  const EpdGlyph* getGlyphResident(uint32_t cp, EpdGlyph& scratch, Style style = REGULAR,
+                                   GlyphBitmapSource* source = nullptr, bool tryVariant = true) const;
   const EpdFontData* getDataForGlyph(uint32_t cp, Style style = REGULAR, bool tryVariant = true) const;
-  // getGlyph(), except that a solid block the font lacks becomes a synthetic glyph. Everything
-  // else resolves through the fallback chain like getGlyph(), so it pairs with getDataForGlyph():
-  // asking only the primary font handed callers one font's glyph with another font's data, and
-  // the renderer dropped every glyph a UI font gets from its fallback (all UI Japanese).
-  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& solidFallback, Style style = REGULAR) const {
-    const EpdFont* f = getFont(style);
-    if (syntheticGlyph::isSolid(cp) && !f->hasCodepoint(cp)) return f->getGlyphMetrics(cp, solidFallback);
-    return getGlyph(cp, style);
+  // getGlyph(), except that a solid block the font lacks becomes a synthetic glyph.
+  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& scratch, Style style = REGULAR,
+                                  GlyphBitmapSource* source = nullptr) const;
+  // A custom UI font: `fallback` (the built-in UI font of the same size) supplies the glyphs
+  // this family lacks, through the same chain as setFallback().
+  void setGlyphFallback(const EpdFontFamily* fallback) {
+    setFallback(fallback);
+    glyphFallback = fallback != nullptr;
   }
+#if CROSSPOINT_VECTOR_FONTS
+  // Once set, a vector UI font that failed to load a glyph draws everything from its fallback.
+  void setGlyphLoadFailureFlag(const std::atomic<bool>* failure) { glyphLoadFailed = failure; }
+#endif
+  bool hasGlyphFallback() const { return glyphFallback; }
   /// Returns true if the resolved style's font can render `cp` directly
   /// (interval coverage only — see EpdFont::hasCodepoint).
   bool hasCodepoint(uint32_t cp, Style style = REGULAR) const;
@@ -82,11 +107,14 @@ class EpdFontFamily {
   // loads glyphs for getGlyphResident(); see EpdFontFamily.cpp.
   static void setVariantFallback(const EpdFontFamily* fb) { variantFallback_ = fb; }
   static void setBuiltinFallback(const EpdFontFamily* fb) { builtinFallback_ = fb; }
+  // The very last stop: a built-in symbol face (IPA, stars) for what no other font draws.
+  static void setSymbolFallback(const EpdFontFamily* fb) { symbolFallback_ = fb; }
 
  private:
   static inline const EpdFontFamily* globalFallback_ = nullptr;
   static inline const EpdFontFamily* builtinFallback_ = nullptr;
   static inline const EpdFontFamily* variantFallback_ = nullptr;
+  static inline const EpdFontFamily* symbolFallback_ = nullptr;
   const EpdFont* regular;
   const EpdFont* bold;
   const EpdFont* italic;
@@ -95,10 +123,19 @@ class EpdFontFamily {
   const EpdFontFamily* fallbackFamily = nullptr;
   bool fallbackFirstForNonCjk = false;
 
-  static const EpdGlyph* missingCjkGlyph(const EpdFont* f, uint32_t cp);
+  static const EpdGlyph* missingCjkGlyph(const EpdFont* f, uint32_t cp, EpdGlyph& scratch, GlyphBitmapSource* source);
   // The fallback's font when it, not this family, supplies cp (see setFallback); else null.
   const EpdFont* nonCjkFallbackFont(uint32_t cp, Style style) const;
-  const EpdFont* lastResortFont(uint32_t cp, Style style, const EpdGlyph** glyph) const;
+  const EpdGlyph* lastResortGlyph(uint32_t cp, Style style, EpdGlyph& scratch, GlyphBitmapSource* source) const;
+  bool glyphFallback = false;
+#if CROSSPOINT_VECTOR_FONTS
+  const std::atomic<bool>* glyphLoadFailed = nullptr;
+#endif
+
+  bool useFallbackOnly() const;
+  // The glyph fallback's font for a custom UI font; null otherwise.
+  const EpdFont* fallbackFont(Style style) const;
+  const EpdFont* glyphFont(uint32_t cp, Style style) const;
 
   const EpdFont* getFont(Style style) const;
 };

@@ -699,7 +699,7 @@ def generate_strings_cpp(
 
     # Per-language flat string blobs and offset tables.
     # Non-English languages skip strings identical to English; their offset
-    # tables use bit 15 (0x8000) to flag "use English blob at offset & 0x7FFF".
+    # tables mark those with SAME_AS_ENGLISH, read through OFFSETS_EN instead.
     lines.append(I18N_NAMESPACE_OPEN)
     lines.append("")
 
@@ -719,10 +719,10 @@ def generate_strings_cpp(
             for s in lang_strings:
                 offsets.append(current_offset)
                 current_offset += len(s.encode("utf-8")) + 1
-            if current_offset > 0x7FFF:
+            if current_offset > MAX_BLOB_OFFSET:
                 raise ValueError(
                     f"Language {code}: blob size ({current_offset} bytes) exceeds "
-                    "15-bit offset limit (32767)"
+                    f"16-bit offset limit ({MAX_BLOB_OFFSET})"
                 )
             en_offsets = list(offsets)
             blob_strings = lang_strings
@@ -732,15 +732,15 @@ def generate_strings_cpp(
             blob_strings = []
             for i, (s, en_s) in enumerate(zip(lang_strings, en_strings)):
                 if s == en_s:
-                    offsets.append(en_offsets[i] | 0x8000)
+                    offsets.append(SAME_AS_ENGLISH)
                 else:
                     offsets.append(current_offset)
                     current_offset += len(s.encode("utf-8")) + 1
                     blob_strings.append(s)
-            if current_offset > 0x7FFF:
+            if current_offset > MAX_BLOB_OFFSET:
                 raise ValueError(
                     f"Language {code}: blob size ({current_offset} bytes) exceeds "
-                    "15-bit offset limit (32767)"
+                    f"16-bit offset limit ({MAX_BLOB_OFFSET})"
                 )
 
         pack_tables[code] = (list(offsets), list(blob_strings))
@@ -912,7 +912,11 @@ def _write_file(path: str, lines: List[str], verbose: bool = False) -> None:
 # ---------------------------------------------------------------------------
 
 # Bumped whenever the on-disk layout changes. The firmware rejects any other value.
-LANG_PACK_VERSION = 1
+LANG_PACK_VERSION = 2
+# Offset value for "identical to English"; I18n.cpp resolves it through OFFSETS_EN.
+SAME_AS_ENGLISH = 0xFFFF
+# Blob offsets are u16 and SAME_AS_ENGLISH is reserved.
+MAX_BLOB_OFFSET = SAME_AS_ENGLISH - 1
 LANG_PACK_MAGIC = b"CPLANG\0\0"
 
 
@@ -968,7 +972,7 @@ def write_language_packs(
             continue
         offsets, blob_strings = pack_tables[code]
         blob = b"".join(s.encode("utf-8") + b"\0" for s in blob_strings)
-        if len(blob) > 0x7FFF:
+        if len(blob) > MAX_BLOB_OFFSET:
             raise ValueError(f"Language {code}: pack blob too large ({len(blob)} bytes)")
         if len(offsets) != key_count:
             raise ValueError(
@@ -995,6 +999,7 @@ def main(
     verbose: bool = False,
     builtin_langs: Optional[str] = None,
     pack_dir: Optional[str] = None,
+    include_eego_a4: bool = True,
 ) -> None:
     # Default paths (relative to project root)
     default_translations_dir = "lib/I18n/translations"
@@ -1085,6 +1090,9 @@ def main(
                 print(f"    - {key}")
             print()
 
+        # Source scanning sees keys inside device guards even on other boards.
+        if not include_eego_a4:
+            unused_set.update(k for k in string_keys if k.startswith("STR_EEGO_A4_"))
         if unused_set and strip_unused:
             string_keys = [k for k in string_keys if k not in unused_set]
             translations = {
@@ -1211,6 +1219,10 @@ else:
             _builtin = env.GetProjectOption("custom_i18n_builtin_langs", None)
         except Exception:
             _builtin = None
-        main(strip_unused=True, builtin_langs=_builtin)
+        main(
+            strip_unused=True,
+            include_eego_a4="-DFREEINK_DEVICE_EEGO_A4=1" in env.GetProjectOption("build_flags"),
+            builtin_langs=_builtin,
+        )
     except NameError:
         pass

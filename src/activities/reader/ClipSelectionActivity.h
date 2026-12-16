@@ -55,6 +55,10 @@ class ClipSelectionActivity final : public Activity {
   }
 
   void onEnter() override;
+  bool closeOverPage() override {
+    finishCancelled();
+    return true;
+  }
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
@@ -66,6 +70,8 @@ class ClipSelectionActivity final : public Activity {
   static size_t verticalCellBytes();
 
  private:
+  // The action bar's buttons: Translate only with a Gemini key. Set on entry.
+  BaseTheme::SelectionActions actions_ = BaseTheme::selectionActions(false);
   struct WordBox {
     int16_t x = 0;
     int16_t y = 0;

@@ -1,6 +1,7 @@
 #include "RecentBooksStore.h"
 
 #include <BufferedFile.h>
+#include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -21,6 +22,17 @@ bool coverPathResolvable(const std::string& coverBmpPath) {
     rest.erase(at, 8);
   }
   return rest.find('[') == std::string::npos && rest.find(']') == std::string::npos;
+}
+
+// An EPUB cache folder named by the path hash alone: the folder now also carries the book's size
+// and date, and moves to that name the first time the book is looked up.
+bool inLegacyEpubCache(const std::string& coverBmpPath) {
+  constexpr char PREFIX[] = "/.crosspoint/epub_";
+  constexpr size_t PREFIX_LEN = sizeof(PREFIX) - 1;
+  if (coverBmpPath.compare(0, PREFIX_LEN, PREFIX) != 0) return false;
+  size_t at = PREFIX_LEN;
+  while (at < coverBmpPath.size() && coverBmpPath[at] >= '0' && coverBmpPath[at] <= '9') ++at;
+  return at > PREFIX_LEN && at < coverBmpPath.size() && coverBmpPath[at] == '/';
 }
 
 constexpr size_t LIBRARY_CACHE_MAX_BOOKS = 2048;
@@ -81,13 +93,18 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc, const size_t maxBooks) {
     if (recentBooks.size() >= maxBooks) break;
     RecentBook book;
     book.path = obj["path"] | "";
+    // Opened from the file browser before it was kept out of recents.
+    if (FsHelpers::isDeviceTextFile(book.path)) continue;
     book.title = obj["title"] | "";
     book.author = obj["author"] | "";
     book.coverBmpPath = obj["coverBmpPath"] | "";
-    if (!coverPathResolvable(book.coverBmpPath)) {
+    if (!coverPathResolvable(book.coverBmpPath) || inLegacyEpubCache(book.coverBmpPath)) {
       LOG_DBG("RBS", "Dropping unresolvable cover path %s", book.coverBmpPath.c_str());
       book.coverBmpPath.clear();
     }
+    book.seriesChecked = obj["seriesChk"] | false;
+    book.series = obj["series"] | "";
+    book.seriesIndex = obj["seriesIdx"] | -1.0f;
     recentBooks.push_back(std::move(book));
   }
 
@@ -97,6 +114,9 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc, const size_t maxBooks) {
 
 void RecentBooksStore::addBook(const std::string& path, const std::string& title, const std::string& author,
                                const std::string& coverBmpPath) {
+  // The crash log and the clippings export open in the text reader but are not books: Home and
+  // the Library skip them.
+  if (FsHelpers::isDeviceTextFile(path)) return;
   // Drop stale entries first so a new add can't evict a valid book in their stead.
   pruneMissing();
 
@@ -191,6 +211,13 @@ bool RecentBooksStore::saveBooksToPath(const std::vector<RecentBook>& books, con
       record["title"] = book.title;
       record["author"] = book.author;
       record["coverBmpPath"] = book.coverBmpPath;
+      if (book.seriesChecked) {
+        record["seriesChk"] = true;
+        if (!book.series.empty()) {
+          record["series"] = book.series;
+          if (book.seriesIndex >= 0) record["seriesIdx"] = book.seriesIndex;
+        }
+      }
       serializeJson(record, output);
     }
 

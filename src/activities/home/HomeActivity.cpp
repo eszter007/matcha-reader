@@ -1,6 +1,7 @@
 #include "HomeActivity.h"
 
 #include <Bitmap.h>
+#include <BitmapHelpers.h>
 #include <Epub.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
@@ -10,7 +11,6 @@
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
-#include <MangaPanel.h>
 #include <Utf8.h>
 #include <Xtc.h>
 
@@ -21,18 +21,17 @@
 #include "BookStatsActivity.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
-#include "EpubProgressUtil.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
-#include "XtcProgressUtil.h"
 #include "activities/plugins/PluginCatalogActivity.h"  // anyPluginInstalled()
 #include "components/BookActionsMenu.h"
 #include "components/HomeTabBar.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/BookProgress.h"
 
 namespace {
 // Matches LibraryListActivity's hold threshold: the same gesture on every screen that offers book
@@ -43,11 +42,11 @@ constexpr unsigned long LONG_PRESS_MS = 1000;
 int HomeActivity::getMenuItemCount() const {
   // The cover grid's band is the six-entry tab bar (Home included, and no OPDS), not the classic
   // home menu, so its selector space is books followed by exactly those six.
-  int count = coverGridUi ? HomeTabBar::COUNT : 5;  // Library, Browse Files, File Transfer, Insights, Settings
+  int count = coverGridUi ? HomeTabBar::count() : 5;  // Library, Browse Files, File Transfer, Insights, Settings
   if (!recentBooks.empty()) {
     count += recentBooks.size();
   }
-  if (hasLibrarySlot() && !coverGridUi) {
+  if (slotItem() != HomeMenuItem::NONE && !coverGridUi) {
     count++;
   }
   return count;
@@ -97,41 +96,8 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
     recentBooks.push_back(book);
   }
 
-  // Compute reading progress for the first (continue reading) book.
-  currentBookProgress = -1;
-  if (!recentBooks.empty()) {
-    const auto& path = recentBooks[0].path;
-    std::string cachePath;
-    if (FsHelpers::hasReflowableBookExtension(path))
-      cachePath = "/.crosspoint/epub_" + std::to_string(std::hash<std::string>{}(path));
-    else if (FsHelpers::hasXtcExtension(path)) {
-      currentBookProgress = XtcProgress::percentForBook(path);  // page-based; -1 if none yet
-    } else if (manga::MangaBook::isMangaFolder(path)) {
-      std::string mangaCache = manga::MangaBook::cachePathFor(path);
-      HalFile f;
-      if (Storage.openFileForRead("HOME", mangaCache + "/progress.bin", f)) {
-        uint8_t data[4];
-        if (f.read(data, 4) == 4) {
-          uint32_t currentPage = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
-          HalFile idxFile;
-          if (Storage.openFileForRead("HOME", path + "/panels.idx", idxFile)) {
-            uint8_t hdr[8];
-            if (idxFile.read(hdr, 8) == 8) {
-              uint32_t totalPages = hdr[4] | (hdr[5] << 8) | (hdr[6] << 16) | (hdr[7] << 24);
-              if (totalPages > 0)
-                currentBookProgress = std::clamp(
-                    static_cast<int>((static_cast<float>(currentPage) / totalPages) * 100.0f + 0.5f), 0, 100);
-            }
-          }
-        }
-      }
-    }
-    if (!cachePath.empty()) {
-      // Byte-weighted whole-book percentage, same math as the reader and Library -- see
-      // EpubProgress::percentFromCache.
-      currentBookProgress = EpubProgress::percentFromCache(cachePath, "HOME");
-    }
-  }
+  // Reading progress of the first (continue reading) book, as the grids show it.
+  currentBookProgress = recentBooks.empty() ? -1 : loadBookProgress(recentBooks[0].path);
 }
 
 void HomeActivity::fillCoverGridFromLibrary() {
@@ -139,7 +105,7 @@ void HomeActivity::fillCoverGridFromLibrary() {
   // Keep the index and record together off the task stack; reuse for every row.
   struct LibraryReader {
     library::LibraryIndexFile index;
-    library::ClixRecord record;
+    library::ClixRecord record{};
   };
   auto reader = makeUniqueNoThrow<LibraryReader>();
   if (!reader) {
@@ -230,7 +196,8 @@ void HomeActivity::postNextCoverJob(const int coverHeight) {
     // or a thumbnail truncated by an interrupted conversion, would otherwise count as a cover --
     // the card then skipped regeneration and drew a placeholder forever.
     const bool coverMissing =
-        !coverIsThumb || !FsHelpers::hasCompleteBmp("HOME", UITheme::getCoverThumbPath(book.coverBmpPath, coverHeight));
+        !coverIsThumb || !FsHelpers::hasCurrentThumbBmp(
+                             "HOME", UITheme::getCoverThumbPath(book.coverBmpPath, coverHeight), THUMB_BMP_FORMAT);
     if (!coverMissing || CoverWorker::failedThisSession(book.path)) {
       coverScanIndex_++;
       continue;
@@ -358,7 +325,7 @@ void HomeActivity::onEnter() {
   selectorIndex =
       initialMenuItem == HomeMenuItem::NONE
           ? 0
-          : base + (coverGridUi ? tabIndexFor(initialMenuItem) : menuItemToIndex(initialMenuItem, hasLibrarySlot()));
+          : base + (coverGridUi ? tabIndexFor(initialMenuItem) : menuItemToIndex(initialMenuItem, slotItem()));
 
   // Trigger first update
   requestUpdate();
@@ -388,6 +355,7 @@ bool HomeActivity::storeCoverBuffer() {
     return false;
   }
   coverBufferSize = needed;
+  coverBufferInverted = display.isInverted();
   if (!renderer.copyRegionToBuffer(coverRectX, coverRectY, coverRectW, coverRectH, coverBuffer, coverBufferSize)) {
     free(coverBuffer);
     coverBuffer = nullptr;
@@ -456,20 +424,23 @@ void HomeActivity::loop() {
     if (coverGridUi) {
       // Tab band: the index IS the tab. Home is the screen we are on, so it falls through as a
       // no-op rather than rebuilding this activity under the user's finger.
-      if (menuIndex >= 0 && menuIndex < HomeTabBar::COUNT) {
-        HomeTabBar::activate(static_cast<HomeTab>(menuIndex), HomeTab::Home);
+      if (menuIndex >= 0 && menuIndex < HomeTabBar::count()) {
+        HomeTabBar::activate(HomeTabBar::tabAt(menuIndex), HomeTab::Home);
       }
       return;
     }
-    switch (indexToMenuItem(menuIndex, hasLibrarySlot())) {
+    switch (indexToMenuItem(menuIndex, slotItem())) {
       case HomeMenuItem::FILE_BROWSER:
         onFileBrowserOpen();
         break;
       case HomeMenuItem::LIBRARY:
         onLibraryOpen();
         break;
-      case HomeMenuItem::OPDS_BROWSER:  // the library slot
-        hasPlugins ? onPluginsOpen() : onOpdsBrowserOpen();
+      case HomeMenuItem::PLUGINS:
+        onPluginsOpen();
+        break;
+      case HomeMenuItem::OPDS_BROWSER:
+        onOpdsBrowserOpen();
         break;
       case HomeMenuItem::FILE_TRANSFER:
         onFileTransferOpen();
@@ -569,12 +540,9 @@ void HomeActivity::loop() {
                                                recentCount, metrics.homeTopPadding,
                                                metrics.homeTopPadding + metrics.homeCoverTileHeight, coverColumnWidth);
   if (coverTouch != MappedInputManager::RowTouch::None) {
-    if (coverTouch == MappedInputManager::RowTouch::Down) {
-      if (selectorIndex != touchedBook) {
-        selectorIndex = touchedBook;
-        requestUpdate();
-      }
-    } else {
+    // No touch-down highlight: repainting it cost a full panel refresh before
+    // the tap's own. The tap selects and activates in one refresh.
+    if (coverTouch != MappedInputManager::RowTouch::Down) {
       selectorIndex = touchedBook;
       haptic_feedback::touchAction();
       activateSelection();
@@ -593,12 +561,7 @@ void HomeActivity::loop() {
   if (menuTouch != MappedInputManager::RowTouch::None) {
     const int touchedIndex =
         metrics.homeContinueReadingInMenu ? menuRow : menuRow + static_cast<int>(recentBooks.size());
-    if (menuTouch == MappedInputManager::RowTouch::Down) {
-      if (selectorIndex != touchedIndex) {
-        selectorIndex = touchedIndex;
-        requestUpdate();
-      }
-    } else {
+    if (menuTouch != MappedInputManager::RowTouch::Down) {  // no touch-down highlight, as above
       selectorIndex = touchedIndex;
       haptic_feedback::touchAction();
       activateSelection();
@@ -641,9 +604,8 @@ void HomeActivity::render(RenderLock&&) {
                                         tr(STR_STATS), tr(STR_SETTINGS_TITLE)};
   std::vector<UIIcon> menuIcons = {Library, Folder, Transfer, Stats, Settings};
 
-  // One slot for network catalogs: the plugin list when any plugin is installed (it lists the
-  // OPDS servers too), the OPDS browser alone otherwise.
-  if (hasLibrarySlot()) {
+  // Plugins while the plugin system is on, else the OPDS browser when a server is set (see slotItem).
+  if (slotItem() != HomeMenuItem::NONE) {
     menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
     menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Library);
   }
@@ -696,7 +658,16 @@ void HomeActivity::render(RenderLock&&) {
       firstRenderDone = true;
       requestUpdate();
     }
+    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH
+                                                                   : HalDisplay::FAST_REFRESH);
+    firstRenderDone = true;
     return;
+  }
+  // A cover snapshot from the other output polarity holds the other byte form (night mode keeps images pre-inverted so
+  // they stay positive): pasting it back after a theme switch showed the cover as a negative. Redraw it instead.
+  if (coverBufferStored && coverBufferInverted != display.isInverted()) {
+    freeCoverBuffer();
+    coverRendered = false;
   }
   bool bufferRestored = coverRendered && coverBufferStored && restoreCoverBuffer();
 
@@ -750,4 +721,4 @@ void HomeActivity::onStatsOpen() { activityManager.goToReadingStats(); }
 
 void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
 
-void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(hasOpdsServers); }
+void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }

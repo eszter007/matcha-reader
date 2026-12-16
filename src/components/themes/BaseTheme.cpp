@@ -12,6 +12,7 @@
 #include <Logging.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 
@@ -27,6 +28,10 @@
 #include "components/icons/clipActionIcons.h"
 #include "components/icons/cover.h"
 #include "components/icons/headerIcons.h"
+#include "components/icons/libraryMenuIcons.h"
+#include "components/icons/libraryMenuTablerIcons.h"
+#include "components/icons/listIcons.h"
+#include "components/icons/search32.h"
 #include "fontIds.h"
 
 void BaseTheme::setCheckboxRow(freeink::ui::ListItem& item, const bool checked) {
@@ -37,9 +42,6 @@ void BaseTheme::setCheckboxRow(freeink::ui::ListItem& item, const bool checked) 
 
 // Internal constants
 namespace {
-constexpr int homeMenuMargin = 20;
-constexpr int homeMarginTop = 30;
-constexpr int subtitleY = 738;
 constexpr int bookmarkStatusIconWidth = 16;
 constexpr int bookmarkStatusIconHeight = 14;
 constexpr int bookmarkStatusIconGap = 4;
@@ -184,7 +186,7 @@ void BaseTheme::drawProgressBar(const GfxRenderer& renderer, Rect rect, const si
 
   // Draw percentage text centered below bar
   const std::string percentText = std::to_string(percent) + "%";
-  renderer.drawCenteredText(UI_10_FONT_ID, rect.y + rect.height + 15, percentText.c_str());
+  renderer.drawCenteredText(UI_10_FONT_ID, rect.y + rect.height + PROGRESS_LABEL_GAP, percentText.c_str());
 }
 
 // Centre hint labels by text height, wrapping to at most two lines.
@@ -216,9 +218,11 @@ void BaseTheme::drawHintLabel(const GfxRenderer& renderer, const int fontId, con
   }
 }
 
+bool BaseTheme::buttonHintsHidden() { return gpio.hasTouch() || !BoardConfig::hasHorizontalKeys(); }
+
 void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                 const char* btn4) const {
-  if (gpio.hasTouch()) {
+  if (buttonHintsHidden()) {
     return;
   }
 
@@ -469,10 +473,13 @@ void BaseTheme::drawList(const GfxRenderer& renderer, Rect rect, int itemCount, 
   if (prewarmed) releaseRowPrewarm(renderer);
 }
 
-// Slightly inside the side padding: the battery's boxed glyph and the clock
-// digits read wider than text/cover ink on the same line, so flush placement
-// looks like it overhangs the content columns.
-int BaseTheme::headerStatusInset() { return UITheme::getInstance().getMetrics().headerSidePadding + 4; }
+namespace {
+// headerBand moves the band's top edge by this amount so the status row starts
+// at HEADER_STATUS_TOP on every theme. Bezel clearance stays in headerOffsetY.
+int headerBandTopShift() { return BaseTheme::HEADER_STATUS_TOP - UITheme::getInstance().getMetrics().topPadding; }
+}  // namespace
+
+int BaseTheme::headerStatusInset() { return HEADER_STATUS_EDGE_INSET - UITheme::sideMarginTrim(); }
 
 void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::HeaderProps& props) {
   const ThemeMetrics& metrics = UITheme::getInstance().getMetrics();
@@ -494,47 +501,60 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
     snprintf(percentText, sizeof(percentText), "%u%%", static_cast<unsigned>(percentage));
     status.battery.label = percentText;
   }
-  status.battery.glyphWidth = static_cast<int16_t>(metrics.batteryWidth);
-  status.battery.glyphHeight = static_cast<int16_t>(metrics.batteryHeight);
+  status.battery.glyphWidth = 16;
+  status.battery.glyphHeight = 12;
   status.battery.gap = batteryPercentSpacing;
-  status.batteryLeft = metrics.headerBatterySide == 1;
+  status.batteryLeft = false;
   status.edgeInset = static_cast<int16_t>(headerStatusInset());
 
-  // Header chrome geometry. Status lives on the theme's thin top strip in
-  // fixed corners — battery top-right, a corner clock (headerClockCentered =
-  // false) top-left, a centered clock top-center — and never repositions.
+  // Header chrome geometry uses Lyra's fixed status strip: battery top-right,
+  // clock top-left. Themes cannot reposition either indicator.
   // The content row (title, back arrow, trailing action buttons) centers on
   // the region between the strip and the band bottom, so its padding reads
   // as balanced under the status line rather than against the full band.
-  // Text hangs low in its line cell by the font's internal leading; the icon
-  // buttons drop by that amount to align with the glyphs the user sees.
+  // Text hangs low in its line cell; the icon buttons drop to the centre of
+  // the title font's capitals to align with the glyphs the user sees.
   // Buttons keep a standard square (a band-8 button dwarfs its 24px icon);
   // the boxes are invisible and minTouchSize pads the tap target.
   constexpr int16_t headerButtonSize = 48;
   const int16_t bandHeight = static_cast<int16_t>(metrics.headerHeight);
-  const int16_t strip = static_cast<int16_t>(metrics.batteryBarHeight);
+  const int16_t strip = HEADER_STATUS_HEIGHT;
   const int titleFontId = uiScaleSpec().titleFontId;
-  const int16_t opticalDrop =
-      static_cast<int16_t>((renderer.getLineHeight(titleFontId) - renderer.getTextHeight(titleFontId)) / 2);
+  int16_t opticalDrop = 0;
+  const auto titleFont = renderer.getFontMap().find(titleFontId);
+  if (titleFont != renderer.getFontMap().end()) {
+    const EpdFontData* face = titleFont->second.getData(EpdFontFamily::REGULAR);
+    const auto capital = titleFont->second.getGlyph('H', EpdFontFamily::REGULAR);
+    if (capital && face->advanceY > 0) {
+      // Twice the distance from the line cell's centre to the capital's, in
+      // the font's own pixels, then rounded into the renderer's line height.
+      const int drop2 = 2 * (face->ascender - capital->top) + capital->height - face->advanceY;
+      opticalDrop =
+          static_cast<int16_t>((drop2 * renderer.getLineHeight(titleFontId) + face->advanceY) / (2 * face->advanceY));
+    }
+  }
   props.leadingSize = headerButtonSize;
   props.trailingSize = headerButtonSize;
   props.leadingStyles = freeink::ui::plainStyles(freeink::ui::Paint::solid(freeink::ui::Color::Black));
-  props.actionOffsetY = static_cast<int16_t>(strip + (bandHeight - strip - headerButtonSize) / 2 - 4 + opticalDrop);
-  // Shift the title's band-centered box down by half the strip: its center
-  // lands on the below-strip region's midline with the buttons.
-  // headerBand lowers only the band's top edge, which moves a centered title
-  // half as far as the buttons; the second half keeps the title on their line.
-  props.titleOffsetY = static_cast<int16_t>(strip / 2 + BoardConfig::ACTIVE.headerOffsetY / 2);
+  // Only the status row moves to the shared slot. The title and buttons keep
+  // the theme's own layout: they center below the theme's strip height, and
+  // the band-top shift is taken back out (in full for the top-relative
+  // buttons, half for the band-centered title).
+  const int16_t contentStrip = static_cast<int16_t>(metrics.batteryBarHeight);
+  const int shift = headerBandTopShift();
+  props.actionOffsetY =
+      static_cast<int16_t>(contentStrip + (bandHeight - contentStrip - headerButtonSize) / 2 - 4 + opticalDrop - shift);
+  // headerBand lowers only the band's top edge by headerOffsetY, which moves a
+  // centered title half as far as the buttons; the second half goes here.
+  props.titleOffsetY = static_cast<int16_t>(contentStrip / 2 + (BoardConfig::ACTIVE.headerOffsetY - shift) / 2);
   status.stripHeight = strip;
-  status.clockCentered = metrics.headerClockCentered;
+  status.clockCentered = false;
 
-  // Header clock, opposite the battery, on every screen that draws this band
-  // (SETTINGS.clockShowInHeader). Themes whose title layout has no room for
-  // the clock's left reserve opt out via headerShowsClock. Boards without a clock chip (X4) show
-  // the system clock too, even when it is only the time restored at boot: a visibly wrong time is
-  // what tells the reader to sync it.
+  // The user's setting alone controls the clock; themes cannot hide or center it. Boards without
+  // a clock chip (X4) show the system clock too, even when it is only the time restored at boot: a
+  // visibly wrong time is what tells the reader to sync it.
   static char clockText[10];
-  if (metrics.headerShowsClock && SETTINGS.clockShowInHeader && halClock.hasTime() &&
+  if (SETTINGS.clockShowInHeader && halClock.hasTime() &&
       halClock.formatTime(clockText, sizeof(clockText), SETTINGS.clockFormat == 1)) {
     status.clockText = clockText;
   }
@@ -546,9 +566,11 @@ freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freei
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
   const auto l = static_cast<int16_t>(left);
   const auto r = static_cast<int16_t>(right);
-  const int16_t offset = BoardConfig::ACTIVE.headerOffsetY;
+  // Move the top edge to the shared status slot without moving the header's
+  // bottom edge or changing the available content area below it.
+  const int16_t shift = static_cast<int16_t>(headerBandTopShift());
+  const int16_t offset = static_cast<int16_t>(BoardConfig::ACTIVE.headerOffsetY + shift);
   props.bleed = freeink::ui::Insets{0, r, 0, l};
-  // Only the status line sits up in the rounded corners; it alone gets their clearance.
   const int corner = BoardConfig::ACTIVE.cornerRadius;
   props.status.edgeInset = static_cast<int16_t>(props.status.edgeInset + std::max(0, corner - std::min(left, right)));
   return freeink::ui::Rect{static_cast<int16_t>(rect.x + l), static_cast<int16_t>(rect.y + offset),
@@ -557,6 +579,98 @@ freeink::ui::Rect BaseTheme::headerBand(const GfxRenderer& renderer, const freei
 
 void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
                            const bool backButton, const int underline) const {
+  drawHeaderBand(renderer, rect, title, subtitle, backButton, underline, false, nullptr);
+}
+
+void BaseTheme::drawMenuHeader(const GfxRenderer& renderer, const Rect rect, const char* title, const bool backButton,
+                               const bool titleFocused, MenuHeaderHits* hits, const bool filesFocused,
+                               const bool filesButton, const char* titleSuffix) {
+  MenuHeaderHits local;
+  drawHeaderBand(renderer, rect, title, nullptr, backButton, -1, titleFocused, hits ? hits : &local, filesFocused,
+                 filesButton, titleSuffix);
+}
+
+// The Cover Grid theme draws Tabler outlines, like its tab bar; the others Lucide, like their headers.
+const freeink::Icon& BaseTheme::menuFolderIcon() {
+  return UITheme::hasCoverGridHome() ? icon_tabler_menu_folder_32 : icon_menu_folder_32;
+}
+
+const freeink::Icon& BaseTheme::menuSearchIcon() {
+  return UITheme::hasCoverGridHome() ? icon_tabler_menu_search_32 : icon_search_32;
+}
+
+const freeink::Icon& BaseTheme::menuRefreshIcon() {
+  return UITheme::hasCoverGridHome() ? icon_tabler_menu_refresh_32 : icon_refresh_cw_32;
+}
+
+freeink::ui::Rect BaseTheme::drawTitleMenu(freeink::ui::DrawTarget& target, const freeink::ui::Rect band,
+                                           const freeink::ui::HeaderProps& props, const bool draw,
+                                           const char* titleSuffix) {
+  namespace fui = freeink::ui;
+  // Same geometry as the header's left-aligned title, after the leading button when there is one.
+  int titleX = band.x + props.sidePadding;
+  const int btn = props.leadingSize > 0 ? props.leadingSize : band.height - 8;
+  if (props.leadingIcon && props.leadingAction != fui::NO_ACTION) {
+    titleX = std::max(titleX, band.x + 4 + (btn + props.leadingIcon.width) / 2 + 6);
+  }
+  const int titleW = target.measureText(props.titleText.font, props.title, props.titleText).width;
+  const int lineH = target.lineHeight(props.titleText.font);
+  const int titleY = band.y + props.titleOffsetY + (band.height - lineH) / 2;
+  // "Title · suffix", each piece drawn on its own: a string with a glyph the UI face lacks (a CJK
+  // language name) is drawn whole in the fallback font, which would unbold the title and widen the dot.
+  fui::TextStyle suffixText = props.titleText;
+  suffixText.bold = false;
+  constexpr const char* SEPARATOR = " \xC2\xB7 ";  // " · "
+  const freeink::Icon& chevron = UITheme::hasCoverGridHome() ? icon_tabler_menu_chevron_24 : icon_menu_chevron_24;
+  const int sepW =
+      (titleSuffix && titleSuffix[0]) ? target.measureText(suffixText.font, SEPARATOR, suffixText).width : 0;
+  // A long name is cut with an ellipsis so the chevron stays on screen.
+  const int suffixRoom = band.right() - props.sidePadding - chevron.w - 6 - (titleX + titleW + sepW);
+  const bool hasSuffix = sepW > 0 && suffixRoom > 0;
+  const int suffixW =
+      hasSuffix ? sepW + std::min<int>(suffixRoom, target.measureText(suffixText.font, titleSuffix, suffixText).width)
+                : 0;
+  const int chevronX = titleX + titleW + suffixW + 6;
+  // Centred on the lowercase letters: centring on the line box sat it above them.
+  const fui::Rect xInk = target.inkBounds(props.titleText.font, "x", props.titleText);
+  const int chevronY = titleY + xInk.y + xInk.height / 2 - chevron.h / 2;
+  if (draw) {
+    if (hasSuffix) {
+      fui::drawText(target,
+                    fui::Rect{static_cast<int16_t>(titleX + titleW), static_cast<int16_t>(titleY),
+                              static_cast<int16_t>(sepW), static_cast<int16_t>(lineH)},
+                    SEPARATOR, suffixText);
+      fui::drawText(target,
+                    fui::Rect{static_cast<int16_t>(titleX + titleW + sepW), static_cast<int16_t>(titleY),
+                              static_cast<int16_t>(suffixW - sepW), static_cast<int16_t>(lineH)},
+                    titleSuffix, suffixText);
+    }
+    fui::drawBitmap(target,
+                    fui::Rect{static_cast<int16_t>(chevronX), static_cast<int16_t>(chevronY),
+                              static_cast<int16_t>(chevron.w), static_cast<int16_t>(chevron.h)},
+                    fui::bitmapFromIcon(chevron), fui::BitmapMode::Center);
+  }
+  constexpr int pad = 8;
+  return fui::Rect{static_cast<int16_t>(titleX - pad), static_cast<int16_t>(band.y + 4 + props.actionOffsetY),
+                   static_cast<int16_t>(chevronX + chevron.w + 2 * pad - titleX), static_cast<int16_t>(btn)};
+}
+
+freeink::ui::Rect BaseTheme::headerTrailingRect(const freeink::ui::Rect band, const freeink::ui::HeaderProps& props) {
+  // Same geometry as fui::header's trailing slot.
+  const int btn = props.trailingSize > 0 ? props.trailingSize : band.height - 8;
+  return freeink::ui::Rect{static_cast<int16_t>(band.right() - 12 - btn),
+                           static_cast<int16_t>(band.y + 4 + props.actionOffsetY), static_cast<int16_t>(btn),
+                           static_cast<int16_t>(btn)};
+}
+
+void BaseTheme::drawHeaderFocus(const GfxRenderer& renderer, const Rect box) {
+  renderer.fillRoundedRect(box.x, box.y, box.width, box.height, UITheme::FOCUS_RING_RADIUS, Color::LightGray);
+}
+
+void BaseTheme::drawHeaderBand(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
+                               const bool backButton, const int underline, const bool titleFocused,
+                               MenuHeaderHits* menu, const bool filesFocused, const bool filesButton,
+                               const char* titleSuffix) {
   // Every activity header renders through the FreeInkUI header + battery
   // indicator components, styled by the active theme's tokens (padding,
   // centering, underline). Non-interactive frame: no hit rects registered.
@@ -617,9 +731,31 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   if (subtitle != nullptr && subtitle[0] != '\0' && props.titleText.align == fui::TextAlign::Center) {
     props.titleText.align = fui::TextAlign::Left;
   }
+  // Compact Home titles use a 12px visible gap below the clock. Centering
+  // font line boxes in the short band does not achieve this because the clock
+  // and title have different ink metrics, especially on inset panels.
+  // Adjust only the title, never the clock, band bottom, cover, or menu.
+  if (title && props.status.clockText && rect.height < UITheme::getInstance().getMetrics().headerHeight &&
+      props.titleText.align == fui::TextAlign::Left) {
+    const fui::Rect clockInk =
+        ui.target.inkBounds(props.status.battery.text.font, props.status.clockText, props.status.battery.text);
+    const fui::Rect titleInk = ui.target.inkBounds(props.titleText.font, title, props.titleText);
+    const int clockTop = band.y + (props.status.stripHeight - clockInk.height) / 2;
+    const int titleTop = band.y + (band.height - ui.target.lineHeight(props.titleText.font)) / 2 + titleInk.y;
+    // Reserve six pixels under the visible title before the cover tile starts.
+    constexpr int clockTitleGap = 12;
+    const int targetTop = std::min(clockTop + clockInk.height + clockTitleGap, band.bottom() - titleInk.height - 6);
+    props.titleOffsetY = static_cast<int16_t>(std::max(0, targetTop - titleTop));
+  }
   props.subtitleText = tokens.smallText;
   props.styles = tokens.popup;
   props.sidePadding = tokens.headerSidePadding;
+  // Align compact Home book titles with the clock's actual left inset.
+  // Keep other headers and centered titles on their existing theme padding.
+  if (title && rect.height < UITheme::getInstance().getMetrics().headerHeight &&
+      props.titleText.align == fui::TextAlign::Left) {
+    props.sidePadding = props.status.edgeInset;
+  }
   // Underline only under a titled header: an untitled band (Lyra home screen)
   // historically drew no rule, and the old themes keyed the line on the title.
   if (!showRule) {
@@ -636,7 +772,31 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   props.styles.normal.border = fui::Paint::none();
   props.styles.normal.borderWidth = 0;
   props.borderEdges = fui::EdgesNone;
+  if (menu) props.titleText.align = fui::TextAlign::Left;
+  fui::Rect files{};
+  if (menu && filesButton) {
+    // Drawn below and not by fui::header, whose trailing slot cannot follow Cover Grid's narrower margin.
+    props.trailingSize = props.leadingSize;
+    files = headerTrailingRect(band, props);
+    files.x = static_cast<int16_t>(files.x + UITheme::sideMarginTrim());
+  }
+  if (menu && title) {
+    menu->files = Rect{};
+    if (filesButton) {
+      menu->files = Rect{files.x, files.y, files.width, files.height};
+    }
+    const fui::Rect hit = drawTitleMenu(ui.target, band, props, /*draw=*/false, titleSuffix);
+    menu->title = Rect{hit.x, hit.y, hit.width, hit.height};
+    // The focus fill goes under the header, so the band must not paint over it.
+    props.styles.normal.background = fui::Paint::none();
+    if (titleFocused) drawHeaderFocus(renderer, menu->title);
+    if (filesFocused) drawHeaderFocus(renderer, menu->files);
+  }
   fui::header(ui.frame, band, props);
+  if (menu && title) drawTitleMenu(ui.target, band, props, /*draw=*/true, titleSuffix);
+  if (menu && filesButton) {
+    fui::drawBitmap(ui.target, files, fui::bitmapFromIcon(menuFolderIcon()), fui::BitmapMode::Center);
+  }
   if (rule > 0) {
     ui.target.fill(fui::Rect{static_cast<int16_t>(rect.x), static_cast<int16_t>(rect.y + rect.height - rule),
                              static_cast<int16_t>(rect.width), static_cast<int16_t>(rule)},
@@ -883,8 +1043,6 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       // Draw selection border (no bookmark inversion needed since cover has no bookmark)
       renderer.drawRect(bookX + 1, bookY + 1, bookWidth - 2, bookHeight - 2);
       renderer.drawRect(bookX + 2, bookY + 2, bookWidth - 4, bookHeight - 4);
-    } else if (!coverRendered && !bufferRestored) {
-      // Selection border already handled above in the no-cover case
     }
   }
 
@@ -968,11 +1126,28 @@ void BaseTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
       renderer.drawCenteredText(UI_10_FONT_ID, continueY, tr(STR_CONTINUE_READING), !bookSelected);
     }
   } else {
-    // No book to continue reading
-    const int y =
-        bookY + (bookHeight - renderer.getLineHeight(UI_12_FONT_ID) - renderer.getLineHeight(UI_10_FONT_ID)) / 2;
-    renderer.drawCenteredText(UI_12_FONT_ID, y, tr(STR_NO_OPEN_BOOK));
-    renderer.drawCenteredText(UI_10_FONT_ID, y + renderer.getLineHeight(UI_12_FONT_ID), tr(STR_START_READING));
+    // No book to continue reading. Keep each line inside the empty cover frame: a longer translation
+    // (e.g. Russian "Нет открытой книги") steps down one font size; wrapping is only the last resort.
+    const int textWidth = std::max(1, bookWidth - 16);
+    const auto fitFont = [&](const char* text, const int preferred, const int smaller) {
+      return renderer.getTextWidth(preferred, text) <= textWidth ? preferred : smaller;
+    };
+    const int titleFont = fitFont(tr(STR_NO_OPEN_BOOK), UI_12_FONT_ID, UI_10_FONT_ID);
+    const int hintFont = fitFont(tr(STR_START_READING), UI_10_FONT_ID, SMALL_FONT_ID);
+    const auto title = renderer.wrappedText(titleFont, tr(STR_NO_OPEN_BOOK), textWidth, 3);
+    const auto hint = renderer.wrappedText(hintFont, tr(STR_START_READING), textWidth, 3);
+    const int titleLine = renderer.getLineHeight(titleFont);
+    const int hintLine = renderer.getLineHeight(hintFont);
+    int y = bookY +
+            (bookHeight - static_cast<int>(title.size()) * titleLine - static_cast<int>(hint.size()) * hintLine) / 2;
+    for (const auto& line : title) {
+      renderer.drawCenteredText(titleFont, y, line.c_str());
+      y += titleLine;
+    }
+    for (const auto& line : hint) {
+      renderer.drawCenteredText(hintFont, y, line.c_str());
+      y += hintLine;
+    }
   }
 }
 
@@ -1062,13 +1237,13 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
     renderer.fillRect(barX, barY, fillWidth, barHeight, metrics.popupProgressFillInverted);
   }
 
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  renderer.displayWindow(barX, barY, barWidth, barHeight);
 }
 
 void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage,
                               const int pageCount, std::string title, const int paddingBottom, const int textYOffset,
                               const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated,
-                              const int timeLeftSeconds) {
+                              const int timeLeftSeconds, const CharCount chars) {
   auto metrics = UITheme::getInstance().getMetrics();
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
@@ -1078,8 +1253,10 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
 
   // Draw Progress Text
   const auto screenHeight = renderer.getScreenHeight();
-  auto textY = screenHeight - UITheme::getInstance().getStatusBarHeight() - orientedMarginBottom - paddingBottom - 4 +
-               BoardConfig::ACTIVE.statusBarOffsetY;
+  const int statusBarHeight =
+      fillMargin ? UITheme::getReaderStatusBarHeight() : UITheme::getInstance().getStatusBarHeight();
+  auto textY = screenHeight - statusBarHeight - orientedMarginBottom - paddingBottom - 4 +
+               UITheme::getStatusBarOffsetY(renderer);
 
   // The side clusters sit in the bottom corners: clear the panel's rounded corners too.
   const int corner = BoardConfig::ACTIVE.bottomCornerRadius != 0 ? BoardConfig::ACTIVE.bottomCornerRadius
@@ -1138,13 +1315,18 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
     rightClusterWidth += gap + timeWidth;
   }
 
+  // Character count, ahead of the time left.
+  if (sb.charCountMode != CrossPointSettings::CHAR_COUNT_HIDE && chars.visible()) {
+    char charStr[32];
+    chars.format(charStr, sizeof(charStr));
+    const int gap = rightClusterWidth > 0 ? renderer.getTextWidth(SMALL_FONT_ID, "  ") : 0;
+    const int charWidth = renderer.getTextWidth(SMALL_FONT_ID, charStr);
+    renderer.drawText(SMALL_FONT_ID, rightClusterX - rightClusterWidth - gap - charWidth, textY, charStr);
+    rightClusterWidth += gap + charWidth;
+  }
+
   // Draw Progress Bar
   if (sb.showsProgressBar()) {
-    const int barMarginLeft = fillMargin ? 0 : orientedMarginLeft;
-    const int barMarginRight = fillMargin ? 0 : orientedMarginRight;
-    const int progressBarMaxWidth = renderer.getScreenWidth() - barMarginLeft - barMarginRight;
-    const int progressBarY = renderer.getScreenHeight() - orientedMarginBottom - sb.progressBarHeightPx -
-                             paddingBottom + (fillMargin ? 1 : 0);
     size_t progress;
     if (sb.progressBarMode == CrossPointSettings::STATUS_BAR_PROGRESS_BAR::BOOK_PROGRESS) {
       progress = static_cast<size_t>(bookProgress);
@@ -1152,9 +1334,31 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       // Chapter progress
       progress = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) * 100 : 0;
     }
-    const int barWidth = progressBarMaxWidth * progress / 100;
-    const int barHeight = sb.progressBarHeightPx + (fillMargin ? orientedMarginBottom - 1 : 0);
-    renderer.fillRect(barMarginLeft, progressBarY, barWidth, barHeight, true);
+    if (BoardConfig::isEegoA4() && fillMargin) {
+      // EEGO A4: a slim line hugging the bottom bezel instead of a slab filling
+      // the bottom inset. Its top row sits edgeGap px above the panel edge and
+      // it fills down to the edge, so no gap shows under it at any viewing
+      // angle. Both ends stop where the rounded corners start to cut in.
+      constexpr int edgeGap = 7;
+      const int barY = screenHeight - edgeGap - sb.progressBarHeightPx - paddingBottom;
+      const int radius = corner;
+      const int d = std::max(0, radius - edgeGap);
+      const int intrusion =
+          radius > 0 ? static_cast<int>(std::ceil(radius - std::sqrt(static_cast<float>(radius * radius - d * d)))) : 0;
+      const int barLeft = std::max(orientedMarginLeft, intrusion + 1);
+      const int barRight = renderer.getScreenWidth() - std::max(orientedMarginRight, intrusion + 1);
+      const int barWidth = std::max(0, barRight - barLeft) * static_cast<int>(std::min<size_t>(progress, 100)) / 100;
+      renderer.fillRect(barLeft, barY, barWidth, sb.progressBarHeightPx + edgeGap, true);
+    } else {
+      const int barMarginLeft = fillMargin ? 0 : orientedMarginLeft;
+      const int barMarginRight = fillMargin ? 0 : orientedMarginRight;
+      const int progressBarMaxWidth = renderer.getScreenWidth() - barMarginLeft - barMarginRight;
+      const int progressBarY = renderer.getScreenHeight() - orientedMarginBottom - sb.progressBarHeightPx -
+                               paddingBottom + (fillMargin ? 1 : 0);
+      const int barWidth = progressBarMaxWidth * progress / 100;
+      const int barHeight = sb.progressBarHeightPx + (fillMargin ? orientedMarginBottom - 1 : 0);
+      renderer.fillRect(barMarginLeft, progressBarY, barWidth, barHeight, true);
+    }
   }
 
   // Draw Battery
@@ -1206,35 +1410,20 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
   // Draw Title
   if (!title.empty()) {
     textY -= textYOffset;
-    // Centered chapter title text
-    // Page width minus existing content with 30px padding on each side
-    const int rendererableScreenWidth =
-        renderer.getScreenWidth() - (metrics.statusBarHorizontalMargin * 2) - orientedMarginLeft - orientedMarginRight;
-
-    const int titleMarginLeft = leftClusterWidth + 30;
-    const int titleMarginRight = rightClusterWidth + 30;
-
-    // Attempt to center title on the screen, but if title is too wide then later we will center it within the
-    // available space.
-    int titleMarginLeftAdjusted = std::max(titleMarginLeft, titleMarginRight);
-    int availableTitleSpace = rendererableScreenWidth - 2 * titleMarginLeftAdjusted;
-
-    int titleWidth;
-    titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
-    if (titleWidth > availableTitleSpace) {
-      // Not enough space to center on the screen, center it within the remaining space instead
-      availableTitleSpace = rendererableScreenWidth - titleMarginLeft - titleMarginRight;
-      titleMarginLeftAdjusted = titleMarginLeft;
+    // Centered on the screen, moved only as far as it must to keep a gap from both clusters,
+    // whose edges already clear the bezel and the rounded corners.
+    const int gap = renderer.getTextWidth(SMALL_FONT_ID, "   ");
+    const int left = leftClusterX + leftClusterWidth + (leftClusterWidth > 0 ? gap : 0);
+    const int right = rightClusterX - rightClusterWidth - (rightClusterWidth > 0 ? gap : 0);
+    if (right > left) {
+      if (renderer.getTextWidth(SMALL_FONT_ID, title.c_str()) > right - left) {
+        title = renderer.truncatedText(SMALL_FONT_ID, title.c_str(), right - left);
+      }
+      const int titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
+      const int centerX = renderer.getScreenWidth() / 2;
+      const int x = std::clamp(centerX - titleWidth / 2, left, right - titleWidth);
+      renderer.drawText(SMALL_FONT_ID, x, textY, title.c_str());
     }
-    if (titleWidth > availableTitleSpace) {
-      title = renderer.truncatedText(SMALL_FONT_ID, title.c_str(), availableTitleSpace);
-      titleWidth = renderer.getTextWidth(SMALL_FONT_ID, title.c_str());
-    }
-
-    renderer.drawText(SMALL_FONT_ID,
-                      titleMarginLeftAdjusted + metrics.statusBarHorizontalMargin + orientedMarginLeft +
-                          (availableTitleSpace - titleWidth) / 2,
-                      textY, title.c_str());
   }
 }
 
@@ -1279,26 +1468,36 @@ void BaseTheme::drawSelectionHandle(const GfxRenderer& renderer, const Rect rect
 }
 
 namespace {
-const char* selectionActionLabel(const int index) {
+const char* selectionActionLabel(const int kind) {
   constexpr StrId ids[BaseTheme::SELECTION_ACTION_COUNT] = {StrId::STR_SELECTION_DEFINE, StrId::STR_TRANSLATE,
                                                             StrId::STR_CLIP, StrId::STR_SELECTION_SAVE};
-  return I18n::getInstance().get(ids[index]);
+  return I18n::getInstance().get(ids[kind]);
 }
 }  // namespace
 
-BaseTheme::SelectionActionWidths BaseTheme::selectionActionWidths(const GfxRenderer& renderer) {
+BaseTheme::SelectionActions BaseTheme::selectionActions(const bool translate) {
+  SelectionActions actions;
+  for (uint8_t kind = 0; kind < SELECTION_ACTION_COUNT; ++kind) {
+    if (kind == SELECTION_ACTION_TRANSLATE && !translate) continue;
+    actions.kinds[actions.count++] = kind;
+  }
+  return actions;
+}
+
+BaseTheme::SelectionActionWidths BaseTheme::selectionActionWidths(const GfxRenderer& renderer,
+                                                                  const SelectionActions& actions) {
   SelectionActionWidths widths{};
-  for (int i = 0; i < SELECTION_ACTION_COUNT; ++i) {
-    widths[i] =
-        std::max(renderer.getTextWidth(SELECTION_ACTION_FONT_ID, selectionActionLabel(i)), SELECTION_ACTION_ICON_PX);
+  for (int i = 0; i < actions.count; ++i) {
+    widths[i] = std::max(renderer.getTextWidth(SELECTION_ACTION_FONT_ID, selectionActionLabel(actions.kinds[i])),
+                         SELECTION_ACTION_ICON_PX);
   }
   return widths;
 }
 
-// One card, four actions, each an outline icon over its label (the stock reader's selection
+// One card, up to four actions, each an outline icon over its label (the stock reader's selection
 // bar). Hit areas are selectionGeometry::button() over the same widths.
-void BaseTheme::drawSelectionActions(const GfxRenderer& renderer, const Rect rect, const int anchorX,
-                                     const bool pointUp) {
+void BaseTheme::drawSelectionActions(const GfxRenderer& renderer, const Rect rect, const SelectionActions& actions,
+                                     const int anchorX, const bool pointUp) {
   const int font = SELECTION_ACTION_FONT_ID;
   const freeink::Icon* icons[SELECTION_ACTION_COUNT] = {&icon_clip_lookup_32, &icon_clip_translate_32,
                                                         &icon_clip_clip_32, &icon_clip_bookmark_32};
@@ -1308,16 +1507,16 @@ void BaseTheme::drawSelectionActions(const GfxRenderer& renderer, const Rect rec
   // Generated icons are not pre-rotated (drawIcon expects the old blit layout); the FreeInkUI
   // target draws them orientation-correct.
   freeink::ui::GfxRendererTarget target = makeUiTarget(renderer);
-  const SelectionActionWidths widths = selectionActionWidths(renderer);
-  for (int i = 0; i < SELECTION_ACTION_COUNT; ++i) {
-    const Rect slot = selectionGeometry::slot(rect, widths, SELECTION_ACTION_SLOT_GAP_PX, i);
+  const SelectionActionWidths widths = selectionActionWidths(renderer, actions);
+  for (int i = 0; i < actions.count; ++i) {
+    const Rect slot = selectionGeometry::slot(rect, widths, actions.count, SELECTION_ACTION_SLOT_GAP_PX, i);
     const int iconX = slot.x + (slot.width - SELECTION_ACTION_ICON_PX) / 2;
     const int iconY = rect.y + SELECTION_ACTION_VPAD_PX;
     target.bitmap(freeink::ui::Rect{static_cast<int16_t>(iconX), static_cast<int16_t>(iconY),
                                     static_cast<int16_t>(SELECTION_ACTION_ICON_PX),
                                     static_cast<int16_t>(SELECTION_ACTION_ICON_PX)},
-                  freeink::ui::bitmapFromIcon(*icons[i]), freeink::ui::BitmapMode::Center);
-    const char* label = selectionActionLabel(i);
+                  freeink::ui::bitmapFromIcon(*icons[actions.kinds[i]]), freeink::ui::BitmapMode::Center);
+    const char* label = selectionActionLabel(actions.kinds[i]);
     const int labelWidth = renderer.getTextWidth(font, label);
     renderer.drawText(font, slot.x + (slot.width - labelWidth) / 2,
                       iconY + SELECTION_ACTION_ICON_PX + SELECTION_ACTION_GAP_PX, label);

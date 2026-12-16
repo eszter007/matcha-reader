@@ -14,6 +14,7 @@
 #include <cstdlib>
 
 #include "BookStats.h"
+#include "CrossPointSettings.h"
 #include "DictionaryDefinitionActivity.h"
 #include "HapticFeedback.h"
 #include "ReaderUtils.h"
@@ -153,7 +154,7 @@ void DictionaryWordSelectActivity::extractWords() {
     const bool lineHasDropCap = dropCapWord_ < 0 && block->getDropCap().present();
     const uint16_t lastWordIndex = block->wordCount() > 0 ? static_cast<uint16_t>(block->wordCount() - 1) : 0;
     const int ascender = renderer.getFontAscenderSize(lineFontId);
-    const int rubyShift = block->getRubyShift(ascender);
+    const int rubyShift = block->getRubyShift(ascender, ruby::horizontalScale(renderer, lineFontId));
     for (uint16_t i = 0; i < block->wordCount(); i++) {
       const char* text = block->wordText(i);
       if (!isSelectableToken(text)) continue;
@@ -169,6 +170,7 @@ void DictionaryWordSelectActivity::extractWords() {
       // word alone, exactly as TextBlock::render resolves it. 0 = no override.
       const int32_t wordFont = block->wordFont(i);
       box.fontId = wordFont != 0 ? static_cast<int>(wordFont) : lineFontId;
+      box.scale = block->wordFontScale(i);
       // Link a hyphenated pair as it is discovered: the prefix was remembered when its line ended,
       // and this is the first selectable word of the next line -- the remainder.
       if (pendingHyphen >= 0) {
@@ -206,7 +208,10 @@ void DictionaryWordSelectActivity::extractWords() {
   if (styleMask == 0) styleMask = 0x01;  // REGULAR
   renderer.ensureSdCardFontReady(fontId, pageText.c_str(), styleMask);
   for (auto& word : words) {
-    word.width = static_cast<int16_t>(renderer.getTextAdvanceX(word.fontId, word.text, word.style));
+    word.width =
+        static_cast<int16_t>(word.scale == TextBlock::WORD_SCALE_ONE
+                                 ? renderer.getTextAdvanceX(word.fontId, word.text, word.style)
+                                 : renderer.getTextWidthScaled(word.fontId, word.text, word.scale, word.style));
   }
 }
 
@@ -238,6 +243,18 @@ const DictionaryWordSelectActivity::WordBox* DictionaryWordSelectActivity::joine
   const int16_t other = box.joinNext >= 0 ? box.joinNext : box.joinPrev;
   if (other < 0 || static_cast<size_t>(other) >= words.size()) return nullptr;
   return &words[static_cast<size_t>(other)];
+}
+
+void DictionaryWordSelectActivity::drawWordInverted(const WordBox& word) const {
+  if (word.scale == TextBlock::WORD_SCALE_ONE) {
+    renderer.drawText(word.fontId, word.x, word.y, word.text, false, word.style);
+    return;
+  }
+  // Same baseline correction as TextBlock::render: drawTextScaled puts the baseline at the scaled
+  // ascender, the page keeps the line's own.
+  const int ascender = renderer.getFontAscenderSize(word.fontId);
+  const int y = word.y + ascender - (ascender * word.scale + 128) / TextBlock::WORD_SCALE_ONE;
+  renderer.drawTextScaled(word.fontId, word.x, y, word.text, word.scale, false, word.style);
 }
 
 int DictionaryWordSelectActivity::wordHeight(const WordBox& word) const {
@@ -361,7 +378,30 @@ std::string DictionaryWordSelectActivity::miningSentence(const std::string_view 
   return sentencemining::sentenceHtml(before, surface, after);
 }
 
+void DictionaryWordSelectActivity::markSelectionForLookup() {
+  if (!lookupText.empty() || selected < 0 || static_cast<size_t>(selected) >= words.size()) return;
+  if (selected == snapshotIdx) return;  // the framebuffer already shows this highlight
+  // A tap selects and looks up within one touch, before the render task draws the new highlight.
+  // The definition opens over the framebuffer, so it must show this word, not the last drawn one.
+  RenderLock lock(*this);
+  if (snapshotIdx >= 0) {
+    renderer.writeFramebufferRegion(snapshotX, snapshotY, snapshotW, snapshotH, snapshot.get());
+  } else {
+    renderer.clearScreen();
+    auto scope = renderer.getFontCacheManager()->createPrewarmScope();
+    page->render(renderer, fontId, marginLeft, marginTop);
+    scope.endScanAndPrewarm();
+    page->render(renderer, fontId, marginLeft, marginTop);
+  }
+  const WordBox& word = words[selected];
+  renderer.getFontCacheManager()->prewarmCache(word.fontId, word.text,
+                                               static_cast<uint8_t>(1u << (static_cast<uint8_t>(word.style) & 0x03)));
+  drawHighlightWithSnapshot();
+  drawHints();
+}
+
 void DictionaryWordSelectActivity::performLookup() {
+  markSelectionForLookup();
   for (size_t d = 0; d < dictCount; d++) {
     auto& slot = dicts[d];
     if (slot.openAttempted) continue;
@@ -412,6 +452,8 @@ void DictionaryWordSelectActivity::performLookup() {
       return;
     }
     definitionView->setPageTurnReversed(pageTurnReversed);
+    if (SETTINGS.vocabularyHistoryEnabled) definitionView->setVocabulary(vocabularyContext(mining_));
+    definitionView->setNestedLookup({this, &DictionaryWordSelectActivity::nestedLookup});
     if (moreWords) {
       definitionView->setMoreEntries(
           {this, &DictionaryWordSelectActivity::nextSelectionWord, &DictionaryWordSelectActivity::selectionFailure});
@@ -424,6 +466,8 @@ void DictionaryWordSelectActivity::performLookup() {
       handles.set(wordRect, wordRect, /*isVertical=*/false);
       definitionView->setClipHandles(handles);
     }
+    // The panel covers the page, so the saved highlight region no longer matches the framebuffer.
+    snapshotIdx = -1;
     startActivityForResult(std::move(definitionView), [this](const ActivityResult& result) {
       // A drag on the word's handles: the reader opens clip selection on it.
       if (std::holds_alternative<ClipStartResult>(result.data)) {
@@ -609,7 +653,7 @@ bool DictionaryWordSelectActivity::drawHighlightWithSnapshot() {
   // word.fontId, NOT the reader's font: the box was measured with the font the page laid this
   // word out in, so drawing it in a different size spills white glyphs past the black panel and
   // over the neighbouring words (the page's own ink is only erased inside the box).
-  renderer.drawText(word.fontId, word.x, word.y, word.text, false, word.style);
+  drawWordInverted(word);
   if (partner) {
     int px = partner->x - 2;
     int py = partner->y - 2;
@@ -625,7 +669,7 @@ bool DictionaryWordSelectActivity::drawHighlightWithSnapshot() {
     }
     if (pw > 0 && ph > 0) {
       renderer.fillRect(px, py, pw, ph, true);
-      renderer.drawText(partner->fontId, partner->x, partner->y, partner->text, false, partner->style);
+      drawWordInverted(*partner);
     }
   }
   pageHandles.draw(renderer);
@@ -741,21 +785,29 @@ void DictionaryWordSelectActivity::lookUpInto(const char* text, const std::strin
       if (status.result == Dictionary::LookupResult::NotFound) status.result = lookupResult;
       continue;
     }
-    entry.dictSlot = static_cast<uint8_t>(d);
-    if (repeated(shown, entry) || repeated(out, entry)) continue;
-    if (selectionHeldBytes + entry.definition.size() > byteLimit) continue;
-    selectionHeldBytes += entry.definition.size();
-    entry.dictName = slot.dict.getBookName();
-    entry.html = slot.dict.definitionsAreHtml();
-    auto& draft = entry.draft;
-    draft.card.word = entry.headword;
-    draft.card.sentence = sentence;
-    draft.card.book = mining_.bookTitle;
-    draft.card.author = mining_.bookAuthor;
-    draft.card.dictionary = entry.dictName;
-    draft.language = sentencemining::languageForDictionary(slot.folder, language);
-    draft.bookPath = mining_.bookPath;
-    out.push_back(std::move(entry));
+    // The first match, then the other headwords a .syn entry points at, each as its own entry.
+    const uint8_t synonymMatches = slot.dict.moreSynonymMatches();
+    for (uint8_t m = 0;; m++) {
+      entry.dictSlot = static_cast<uint8_t>(d);
+      if (!repeated(shown, entry) && !repeated(out, entry) &&
+          selectionHeldBytes + entry.definition.size() <= byteLimit) {
+        selectionHeldBytes += entry.definition.size();
+        entry.dictName = slot.dict.getBookName();
+        entry.html = slot.dict.definitionsAreHtml();
+        auto& draft = entry.draft;
+        draft.card.word = entry.headword;
+        draft.card.sentence = sentence;
+        draft.card.book = mining_.bookTitle;
+        draft.card.author = mining_.bookAuthor;
+        draft.card.dictionary = entry.dictName;
+        draft.language = sentencemining::languageForDictionary(slot.folder, language);
+        draft.bookPath = mining_.bookPath;
+        out.push_back(std::move(entry));
+      }
+      if (m >= synonymMatches) break;
+      entry = DictionaryDefinitionActivity::Entry{};
+      if (!slot.dict.readSynonymMatch(m, entry.definition, entry.headword)) break;
+    }
   }
 }
 
@@ -814,6 +866,22 @@ bool DictionaryWordSelectActivity::nextSelectionWord(void* ctx,
   if (!status.ok && kept.ok) kept = status;
   if (status.ok && kept.ok && kept.result == Dictionary::LookupResult::NotFound) kept.result = status.result;
   return true;
+}
+
+bool DictionaryWordSelectActivity::nestedLookup(void* ctx, const char* word,
+                                                std::vector<DictionaryDefinitionActivity::Entry>& out, StrId& failure) {
+  auto* self = static_cast<DictionaryWordSelectActivity*>(ctx);
+  // The selection walk counts its own bytes in selectionHeldBytes; a nested word must not use them up.
+  const size_t heldBefore = self->selectionHeldBytes;
+  self->selectionHeldBytes = 0;
+  out.reserve(self->dictCount);
+  LookupStatus status;
+  self->lookUpInto(word, std::string(), {}, out, MAX_SELECTION_BYTES, status);
+  self->selectionHeldBytes = heldBefore;
+  // Not minable: a card needs the book's sentence, and this word has none.
+  for (auto& entry : out) entry.draft = {};
+  if (out.empty()) failure = failureMessage(status);
+  return !out.empty();
 }
 
 StrId DictionaryWordSelectActivity::selectionFailure(void* ctx) {

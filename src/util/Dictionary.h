@@ -4,6 +4,7 @@
 #include <ResidentFiles.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -88,6 +89,11 @@ class Dictionary {
   // can fail the build (a failed .syn pass just disables synonyms).
   bool buildIndex(void (*yieldFn)(void*) = nullptr, void* ctx = nullptr, IndexResult* outResult = nullptr);
 
+  enum class IndexStep : uint8_t { Running, Done, Failed };
+  // Builds a dictionary's sidecars a few chunks at a time, so a reader can index while idle and the
+  // first lookup does not wait for it. Declared below the class.
+  class IndexBuilder;
+
   // Clean the word, look it up, and on a miss retry dictionary-authored
   // synonyms then the open language's inflection variants. On a hit fills
   // the definition text (capped at MAX_DEFINITION_BYTES) and the headword as
@@ -97,12 +103,25 @@ class Dictionary {
   bool lookup(const char* word, std::string& definitionOut, std::string& matchedHeadwordOut,
               LookupResult* outResult = nullptr);
 
+  // A .syn entry can point at several headwords (よんで -> 読む and 呼ぶ). lookup() returns the
+  // first; the others it found are read here, one entry each, until the next lookup().
+  uint8_t moreSynonymMatches() const { return synonymMoreCount; }
+  bool readSynonymMatch(uint8_t index, std::string& definitionOut, std::string& headwordOut,
+                        LookupResult* outResult = nullptr);
+
   static std::string cleanWord(const char* word);
 
   static constexpr uint32_t MAX_DEFINITION_BYTES = 64 * 1024;
 
  private:
   static constexpr uint32_t SAMPLE_INTERVAL = 256;
+  static constexpr size_t LARGE_CHUNK_BYTES = 32 * 1024;  // a lookup waiting on the build
+  static constexpr size_t SMALL_CHUNK_BYTES = 4096;       // background slices and the low-heap fallback
+
+  struct SidecarScan;
+  // The scan an IndexBuilder is running, so a lookup's buildIndex() finishes it instead of opening a
+  // second writer on the same sidecar. Main-loop only.
+  static SidecarScan* backgroundScan;
 
   // Longest "<basePath><suffix>" the lookup path builds, rounded up. basePath is
   // "/dictionaries/<folder>/<stem>" (14 fixed chars) and the longest suffix is
@@ -150,6 +169,13 @@ class Dictionary {
     // locate() then searches memory instead of the SD card. Invalid otherwise.
     ResidentFiles::Ref residentIdx;
     ResidentFiles::Ref residentSamples;
+    // BlockCache keys (PSRAM boards; 0 = read the files directly) and the sidecar sizes they need.
+    uint32_t idxKey = 0;
+    uint32_t qidxKey = 0;
+    uint32_t qidxSize = 0;
+    uint32_t synKey = 0;
+    uint32_t sidxKey = 0;
+    uint32_t sidxSize = 0;
   };
 
   // Open .idx (required) and .qidx (optional — locate() falls back to a full
@@ -168,7 +194,16 @@ class Dictionary {
   // only has to linear-scan at most SAMPLE_INTERVAL entries from there. Returns
   // 0 — scan source from the start — when sampleCount is 0 or a sample is
   // unreadable. Clobbers wordBuf.
-  uint32_t bisectSamples(HalFile& sidecar, HalFile& source, uint32_t sampleCount, const char* target);
+  // One sorted word file and its sample sidecar; keys are 0 where BlockCache is not used.
+  struct SampledFile {
+    HalFile& sidecar;
+    HalFile& source;
+    uint32_t sidecarKey;
+    uint32_t sidecarSize;
+    uint32_t sourceKey;
+    uint32_t sourceSize;
+  };
+  uint32_t bisectSamples(const SampledFile& files, uint32_t sampleCount, const char* target);
 
   DictLocation locate(LookupSession& session, const char* target, std::string* matchedHeadwordOut);
 
@@ -177,7 +212,9 @@ class Dictionary {
   DictLocation locateByOrdinal(LookupSession& session, uint32_t ordinal, std::string* matchedHeadwordOut);
 
   // Bisect the .syn/.sidx synonym index for target; on a hit follow its ordinal
-  // through locateByOrdinal(). Returns not-found when no .syn exists.
+  // through locateByOrdinal(). Returns not-found when no .syn exists. Further
+  // matches for the same synonym, other headwords than the first, are kept in
+  // synonymMore.
   DictLocation locateSynonym(LookupSession& session, const char* target, std::string* matchedHeadwordOut);
 
   // One streaming pass over sourcePath writing a sampled-offset sidecar. Each
@@ -218,7 +255,32 @@ class Dictionary {
   DictLocation sameHeadword[MAX_SAME_HEADWORD - 1];
   uint8_t sameHeadwordCount = 0;
 
+  // The headwords after the first that the last lookup's .syn match points at, in dictionary
+  // order and without repeats. Fixed, so a lookup allocates no container; more are cut off.
+  DictLocation synonymMore[MAX_SAME_HEADWORD - 1];
+  std::string synonymMoreHeadword[MAX_SAME_HEADWORD - 1];
+  uint8_t synonymMoreCount = 0;
+
   // Shared scan buffer: lookups are single-threaded and this avoids a
   // 256-byte array on the stack of every locate() call.
   char wordBuf[256] = {};
+};
+
+class Dictionary::IndexBuilder {
+ public:
+  IndexBuilder();
+  ~IndexBuilder();  // an unfinished sidecar is removed
+  IndexBuilder(const IndexBuilder&) = delete;
+  IndexBuilder& operator=(const IndexBuilder&) = delete;
+
+  // Opens the dictionary in folder and starts its first stale sidecar. False when nothing needs
+  // building or the build could not start.
+  bool start(const char* folder);
+  // Scans for about budgetMs. Done once every sidecar is built.
+  IndexStep step(uint32_t budgetMs);
+
+ private:
+  bool startNext();
+  Dictionary dict;
+  std::unique_ptr<SidecarScan> scan;
 };

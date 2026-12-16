@@ -2,6 +2,7 @@
 
 #include <I18n.h>
 
+#include "SuccessAutoClose.h"
 #include "UiListActivity.h"
 #include "network/HttpDownloader.h"
 
@@ -26,6 +27,7 @@ class CatalogActivity : public UiListActivity {
 
   void onEnter() override;
   void onExit() override;
+  void render(RenderLock&& lock) override;
 
  protected:
   using UiListActivity::UiListActivity;
@@ -33,9 +35,13 @@ class CatalogActivity : public UiListActivity {
   static constexpr freeink::ui::ActionId ACTION_CANCEL = ACTION_USER + 1;
 
   State state = State::LOADING;
+  unsigned long doneAt = 0;  // millis() when State::DONE was entered
   std::string errorMessage, statusMessage;
   size_t downloadProgress = 0, downloadTotal = 0;
   bool cancelDownload = false;
+  // Error status the server sent to the last downloadFile() GET; 0 when it
+  // sent none (success, no answer, or a local failure). Read it right after the call.
+  int lastDownloadStatus = 0;
 
   virtual void startBrowse() = 0;
   virtual void retryBrowse() { startBrowse(); }
@@ -64,15 +70,24 @@ class CatalogActivity : public UiListActivity {
            state == State::LOADING || state == State::DOWNLOADING || state == State::AUTH;
   }
   static bool wifiConnected();
-  void fail(StrId message);
+  // `detail` (e.g. "HTTP 404") follows the message when not empty.
+  void fail(StrId message, const std::string& detail = {});
   void beginLoading();
+  // Enters State::DONE; the subclass closes it on input or once doneExpired().
+  void showDone() {
+    state = State::DONE;
+    doneAt = millis();
+    requestUpdate();
+  }
+  bool doneExpired() const { return state == State::DONE && successScreenExpired(doneAt); }
   void checkAndConnectWifi();
   // Frees the resident SD fonts so the first TLS fetch has room, then calls startBrowse().
   void startBrowseOnline();
   void launchWifiSelection();
   void launchSearch();
   void beginDownload(const std::string& title);
-  void finishDownload(HttpDownloader::DownloadError result);
+  // `detail` (e.g. "HTTP 404") follows the failure message when not empty.
+  void finishDownload(HttpDownloader::DownloadError result, const std::string& detail = {});
   // For a successful download that does not end in finishDownload().
   void resumeGlyphSlab();
   // postBody non-null turns the transfer into a POST of that body (e.g. an
@@ -98,6 +113,7 @@ class CatalogActivity : public UiListActivity {
   // The glyph slab is suspended while a download runs (see beginDownload()).
   bool slabSuspended = false;
   bool searchPending = false;  // NavPrevious pressed on a searchable top row
+  uint32_t downloadVisit = 0;
   int lastRenderedPercent = -1;
   unsigned long lastProgressUpdateMs = 0;
 };

@@ -32,18 +32,19 @@ class ResidentFiles {
   // `bytes` from `file` at `from` on first use. An invalid Ref without PSRAM, when the entry is
   // over the budget, or when the read fails.
   static Ref acquire(const char* key, uint32_t version, HalFile& file, size_t from, size_t bytes);
-  // While one is alive, acquire() serves entries already loaded but loads nothing new: for work
-  // done in short slices of the main loop (the Word Lookup prescan), which a whole-file read
-  // would stall for up to a second. The next interactive lookup loads instead.
-  class NoLoads {
+  // While one is alive, acquire() serves entries already loaded but loads at most `maxLoads` new
+  // ones: for work done in short slices of the main loop (the Word Lookup prescan). One load
+  // (about 150 ms for a dictionary index) per slice brings the indexes in over the first pages
+  // without a long stall; until then those lookups read the card.
+  class LoadLimit {
    public:
-    NoLoads() : previous_(loadsAllowed_) { loadsAllowed_ = false; }
-    ~NoLoads() { loadsAllowed_ = previous_; }
-    NoLoads(const NoLoads&) = delete;
-    NoLoads& operator=(const NoLoads&) = delete;
+    explicit LoadLimit(const int maxLoads) : previous_(loadsLeft_) { loadsLeft_ = maxLoads; }
+    ~LoadLimit() { loadsLeft_ = previous_; }
+    LoadLimit(const LoadLimit&) = delete;
+    LoadLimit& operator=(const LoadLimit&) = delete;
 
    private:
-    bool previous_;
+    int previous_;
   };
 
   // The entry's bytes, or null when it has been evicted (the caller then re-acquires or reads
@@ -51,5 +52,6 @@ class ResidentFiles {
   static const uint8_t* data(Ref ref);
 
  private:
-  static inline bool loadsAllowed_ = true;
+  // New loads acquire() may still do; negative means no limit.
+  static inline int loadsLeft_ = -1;
 };

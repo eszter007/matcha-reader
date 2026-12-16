@@ -6,10 +6,13 @@
 #include <Epub/RubyGlossary.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
+#include <Furigana.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <SdCardFontSystem.h>
 #include <Utf8.h>
 #include <WordLookup.h>
@@ -25,10 +28,13 @@
 #include "CrossPointSettings.h"
 #include "DefinitionTextRenderer.h"
 #include "DictSourceNames.h"
+#include "DictionaryDefinitionActivity.h"
 #include "Epub/Page.h"
 #include "HapticFeedback.h"
+#include "JapaneseNestedLookup.h"
+#include "KanjiPages.h"
 #include "MappedInputManager.h"
-#include "PanelTouch.h"
+#include "PanelInput.h"
 #include "ReaderUtils.h"
 #include "components/DictionaryPanel.h"
 #include "components/UITheme.h"
@@ -49,7 +55,7 @@ EpubReaderWordLookupActivity::EpubReaderWordLookupActivity(GfxRenderer& renderer
   const size_t slash = this->scanCachePath.find_last_of('/');
   if (slash != std::string::npos) bookCachePath = this->scanCachePath.substr(0, slash);
   beginSelectMode();
-  reclaimFontHeap();  // BEFORE building the scan -- see reclaimFontHeap()
+  heapCare.reclaimAtOpen(renderer, "WLA");  // before building the scan
   scan.initFromVerticalPage(page, selectCtx.cellPx);
   if (!lookupContext.empty()) scan.appendLookupContext(lookupContext, lookupContextParagraph);
   initScanFromCacheOrBurst("vertical");
@@ -69,7 +75,7 @@ EpubReaderWordLookupActivity::EpubReaderWordLookupActivity(GfxRenderer& renderer
   const size_t slash = this->scanCachePath.find_last_of('/');
   if (slash != std::string::npos) bookCachePath = this->scanCachePath.substr(0, slash);
   beginSelectMode();
-  reclaimFontHeap();  // BEFORE building the scan -- see reclaimFontHeap()
+  heapCare.reclaimAtOpen(renderer, "WLA");  // before building the scan
   scan.initFromPage(page, selectCtx.valid() ? geometry : nullptr);
   // Horizontal glyphs all carry paragraphIndex 0, so the context matches by construction.
   if (!lookupContext.empty()) scan.appendLookupContext(lookupContext, 0);
@@ -83,56 +89,6 @@ void EpubReaderWordLookupActivity::beginSelectMode() {
   // the cursor is two XOR-ed rectangles over pixels that are already there.
   selectPageDrawn = selectCtx.pageOnScreen;
   pageBehindCard = selectCtx.pageOnScreen;
-}
-
-// Self-heal fragmentation BEFORE the scan builds its glyph vectors. Two reasons this must run
-// first, not after initFrom*():
-//   1) Building allGlyphs on a fragmented heap truncates it (pushGlyphSafe can't grow), so the
-//      scan finds too few/zero selectable words. Coalescing first gives it room to complete.
-//   2) Device telemetry showed maxAlloc degrading monotonically across open/close cycles
-//      (28.7K -> 22.5K -> 19.4K ...) while total free fully recovered: font hot-group/slab
-//      buffers regrown while RENDERING definitions persist past onExit and split the large
-//      block the dict caches vacate. Left unchecked this ends in an allocation abort() a few
-//      pages later (confirmed crash_report).
-// Threshold is 40K (not the historical 28K): on the X3 (wider 528px viewport) the reader's
-// resident font slab is larger, so the dict caches can fail to find contiguous space even above
-// the old floor, surfacing as an empty scan ("no matches found"). Matches EpubReaderActivity's
-// RESUME_HEAP_FLOOR so the tight X3-resume path (huge CSS book, maxAlloc bottoming near 7K)
-// reliably reclaims before the scan runs. Fonts reload lazily; the reader re-warms on return.
-void EpubReaderWordLookupActivity::reclaimFontHeap() {
-  const uint32_t before = ESP.getMaxAllocHeap();
-  if (before >= 40 * 1024) return;
-  // Releasing the font caches only helps when THEY are what caps the largest block. When the cap
-  // comes from fragmentation elsewhere, the release frees nothing contiguous and the fonts simply
-  // reload from SD -- kern classes, the mini-kern matrix and the advance table, hundreds of
-  // milliseconds -- on every single open. Device evidence: maxAlloc sat at 40948, twelve bytes
-  // under this threshold, so the reclaim ran every time and reported "40948 -> 40948".
-  //
-  // So: try it once, and if it buys nothing, stop trying for the rest of THIS panel session. A
-  // member, not a function-local static: the latter would latch until reboot and carry a verdict
-  // from one book or heap state into every later Word Lookup open. A later genuine shortage still
-  // gets one attempt per open, which is what the crash this guard was added for actually needed.
-  if (reclaimIsFutile) return;
-  LOG_INF("WLA", "Low contiguous heap (maxAlloc=%u); releasing font caches", before);
-  auto* fcm = renderer.getFontCacheManager();
-  if (!fcm) return;
-  {
-    // This runs on the main task; the render task may be mid-render with glyph
-    // pointers into the font cache (it holds the render lock for the whole
-    // render()). Freeing under the lock waits that render out -- releasing
-    // without it is a cross-task use-after-free (confirmed crash_report:
-    // renderCharImpl faulted while this path freed the cache).
-    RenderLock lock;
-    fcm->releaseAllFontMemory();
-  }
-  const uint32_t after = ESP.getMaxAllocHeap();
-  // A few hundred bytes is noise, not a reclaim. Require something worth the reload.
-  if (after <= before + 2048) {
-    reclaimIsFutile = true;
-    LOG_INF("WLA", "Font release freed nothing contiguous (%u -> %u); not retrying this session", before, after);
-  } else {
-    LOG_INF("WLA", "After font release: maxAlloc=%u", after);
-  }
 }
 
 // A persisted scan for this exact page skips all scanning; otherwise start progressively.
@@ -184,47 +140,8 @@ void EpubReaderWordLookupActivity::runInitialBurst(const char* label) {
 // and every caller already guards against an out-of-range cursor while it refills, so the user's
 // position resumes naturally once the rescan passes it again.
 bool EpubReaderWordLookupActivity::stepScan(uint32_t budgetMs) {
-  // Definition rendering leaves compressed-font groups resident. Reclaim before the next scan
-  // slice needs to grow a vector; waiting until that growth fails discards progress and rescans
-  // the whole page. This is the same recovery used below, just before damage instead of after it.
-  //
-  // Honours reclaimIsFutile for the same reason reclaimFontHeap() does, and sets it: stepScan runs
-  // once per loop slice, so on a heap where the release frees nothing this fired ~40 times in two
-  // seconds, each time discarding advance tables, kern matrices and mini bitmaps that were then
-  // re-read from SD, with maxAlloc unchanged at 10228 throughout.
-  if (!reclaimIsFutile && ESP.getMaxAllocHeap() < 20 * 1024) {
-    RenderLock lock;
-    if (auto* fcm = renderer.getFontCacheManager()) {
-      const uint32_t before = ESP.getMaxAllocHeap();
-      fcm->releaseAllFontMemory();
-      const uint32_t after = ESP.getMaxAllocHeap();
-      if (after <= before + 2048) {
-        reclaimIsFutile = true;
-        LOG_INF("WLA", "Reclaim before scan freed nothing contiguous (%u -> %u); not retrying this session", before,
-                after);
-      } else {
-        LOG_INF("WLA", "Reclaimed fonts before scan: maxAlloc=%u", after);
-      }
-    }
-  }
-  const bool done = scan.step(budgetMs);
-  if (scan.wasTruncated() && !scanHealAttempted && !scan.allGlyphs.empty()) {
-    scanHealAttempted = true;
-    LOG_INF("WLA", "Scan truncated by low heap; releasing fonts and rescanning (maxAlloc=%u)", ESP.getMaxAllocHeap());
-    // Heal under the render lock: this runs on the main task (loop()), and the
-    // render task may be mid-render, drawing definition text from font-cache
-    // glyphs and reading scan.selectableGlyphs. Freeing the cache / resetting the
-    // scan without the lock is a cross-task use-after-free (confirmed
-    // crash_report: renderCharImpl faulted at this exact moment).
-    RenderLock lock;
-    if (auto* fcm = renderer.getFontCacheManager()) {
-      fcm->releaseAllFontMemory();
-      LOG_INF("WLA", "After font release: maxAlloc=%u", ESP.getMaxAllocHeap());
-    }
-    scan.restartStepScan();
-    return false;  // not done -- caller keeps stepping over the freshly-reset scan
-  }
-  return done;
+  return heapCare.stepScan(renderer, scan, budgetMs, "WLA",
+                           {this, [](void* self) { static_cast<EpubReaderWordLookupActivity*>(self)->resetMarks(); }});
 }
 
 void EpubReaderWordLookupActivity::onEnter() {
@@ -238,6 +155,8 @@ void EpubReaderWordLookupActivity::onEnter() {
   const bool restored = scan.restoredCursorIndex != WordSelectionScan::kNoRestoredCursor &&
                         scan.restoredCursorIndex < scan.selectableGlyphs.size();
   if (restored) cursorIndex = scan.restoredCursorIndex;
+  refreshMarks();
+  marksRequested = marksBuilt;  // the first frame draws them
 
   // Select mode shows the page, not a definition, so opening it reads no dictionary entry at
   // all: the constructor's burst already stopped at the first selectable word, and the cursor is
@@ -300,12 +219,11 @@ void EpubReaderWordLookupActivity::onExit() {
     RenderLock lock;
     sdFontSystem.releaseWordLookupFallback(renderer);
   }
-  BookStats::addCounts(mining_.bookPath.c_str(), static_cast<uint32_t>(countedLookups_.size()), 0);
+  lookupCounter.flush(mining_.bookPath);
   Activity::onExit();
 }
 
 void EpubReaderWordLookupActivity::moveCursor(int delta) {
-  miningFeedback_.clear();
   // Moving past the last already-discovered word while the background scan is still running:
   // scan forward just enough to reveal the next one (typically a few hundred ms), so early
   // rapid navigation works instead of clamping at a stale end.
@@ -818,11 +736,10 @@ void EpubReaderWordLookupActivity::returnToSelect() {
   mode = Mode::Select;
   selectionWalk = SelectionWalk::Done;  // Back or a tap outside ends a selection walk
   selectPageDrawn = false;              // the definition overdrew the page; it has to be painted again
-  portENTER_CRITICAL(&boxMux);
-  clipHandles = LookupClipHandles{};  // the repaint takes them off the page
-  portEXIT_CRITICAL(&boxMux);
   // The definition view has its own word navigation, so the cursor may have moved while it was up.
   refreshCursorBoxes();
+  refreshMarks();
+  marksRequested = marksBuilt;  // the repaint draws them
   initialRenderDone = false;
   fastRefreshCount = 0;
   requestUpdate();
@@ -832,10 +749,7 @@ void EpubReaderWordLookupActivity::returnToSelect() {
 // state this tick.
 bool EpubReaderWordLookupActivity::handleSelectInput() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-    ActivityResult result;
-    result.isCancelled = true;
-    setResult(std::move(result));
-    finish();
+    finishCancelled();
     return false;
   }
 
@@ -958,7 +872,7 @@ bool EpubReaderWordLookupActivity::handleSelectInput() {
 }
 
 int EpubReaderWordLookupActivity::glyphWidth(const WordSelectionScan::GlyphRef& glyph) const {
-  return selectCtx.lines && glyph.width != 0 ? glyph.width : selectCtx.cellPx;
+  return glyph.width != 0 ? glyph.width : selectCtx.cellPx;
 }
 
 int EpubReaderWordLookupActivity::buildBoxesFor(const int selectableIndex, HighlightBox* out) const {
@@ -991,12 +905,13 @@ int EpubReaderWordLookupActivity::buildBoxesFor(const int selectableIndex, Highl
       continue;
     }
     const int top = std::min(firstCell.y, lastCell.y) + selectCtx.marginTop;
-    const int bottom = std::max(firstCell.y, lastCell.y) + selectCtx.marginTop + cellPx;
+    const int bottom =
+        std::max(firstCell.y + glyphWidth(firstCell), lastCell.y + glyphWidth(lastCell)) + selectCtx.marginTop;
     // Cell-exact, no padding: the cell IS the em box, so the box lands clear of the
     // neighbouring column's ink and of any ruby, which is drawn outside the cell.
     box.x = static_cast<int16_t>(firstCell.x + selectCtx.marginLeft);
     box.y = static_cast<int16_t>(top);
-    box.w = static_cast<int16_t>(cellPx);
+    box.w = static_cast<int16_t>(std::max(glyphWidth(firstCell), glyphWidth(lastCell)));
     box.h = static_cast<int16_t>(bottom - top);
     i = j;
   }
@@ -1008,14 +923,14 @@ bool EpubReaderWordLookupActivity::resolveOpenPoint() {
   // English, where every word is -- so a hold that lands on a gutter, on furigana (drawn outside
   // the cell), or on a particle between two matches hits nothing exactly. On the device that was
   // most holds, and they fell back to a cursor in the middle of the page (#278 follow-up).
+  // Decide only once the cells around the hold are mapped: before that, the word the finger is
+  // really on may not be segmented yet, and the pick would be its mapped neighbour or a shorter
+  // word inside it (か月 for 一か月). The rest of the page can still be cold -- waiting for all of it
+  // was the whole hold-to-definition delay on a slow card.
+  if (!scan.isDone() && !ensureHeldNeighbourhoodMapped()) return false;
   int hit = selectableIndexAtPoint(openAtX, openAtY);
   bool openDefinition = hit >= 0;
   if (hit < 0) {
-    // Snap only once the cells around the hold are mapped: before that, the word the finger is
-    // really on may simply not be segmented yet, and snapping would pick its already-mapped
-    // neighbour. The rest of the page can still be cold -- waiting for all of it was the whole
-    // hold-to-definition delay on a slow card.
-    if (!scan.isDone() && !heldNeighbourhoodMapped()) return false;
     int distance = 0;
     hit = nearestSelectableToPoint(openAtX, openAtY, distance);
     // Nothing selectable on the page at all: leave the panel where the caller put it.
@@ -1057,9 +972,10 @@ bool EpubReaderWordLookupActivity::nearestGlyphToPoint(const int x, const int y,
     const auto& g = scan.allGlyphs[i];
     const int bx = g.x + selectCtx.marginLeft;
     const int by = g.y + selectCtx.marginTop;
-    const int bw = selectCtx.lines ? glyphWidth(g) : cellPx;
+    const int bw = glyphWidth(g);
+    const int bh = selectCtx.lines ? cellPx : bw;  // a vertical cell is square at its own size
     const int dx = x < bx ? bx - x : (x >= bx + bw ? x - (bx + bw - 1) : 0);
-    const int dy = y < by ? by - y : (y >= by + cellPx ? y - (by + cellPx - 1) : 0);
+    const int dy = y < by ? by - y : (y >= by + bh ? y - (by + bh - 1) : 0);
     const int distance = std::max(dx, dy);
     if (distance < bestDistance) {
       bestDistance = distance;
@@ -1071,7 +987,7 @@ bool EpubReaderWordLookupActivity::nearestGlyphToPoint(const int x, const int y,
   return true;
 }
 
-bool EpubReaderWordLookupActivity::heldNeighbourhoodMapped() const {
+bool EpubReaderWordLookupActivity::ensureHeldNeighbourhoodMapped() {
   if (openAimGlyph == SIZE_MAX || openAimGlyph >= scan.onPageGlyphCount()) return false;
   const uint16_t column = scan.allGlyphs[openAimGlyph].column;
   const size_t reach = static_cast<size_t>(WordSelectionScan::kMaxLookupChars);
@@ -1080,7 +996,18 @@ bool EpubReaderWordLookupActivity::heldNeighbourhoodMapped() const {
     if (scan.allGlyphs[i].column != column) break;
     if (!scan.isGlyphMapped(i)) return false;
   }
-  return true;
+  // A word that starts before the held cell (the 一 of 一か月 when か was held) is not recorded
+  // by the aimed pass, so map the cells such a word can start on before snapping to a neighbour.
+  const uint32_t paragraph = scan.allGlyphs[openAimGlyph].paragraphIndex;
+  const size_t back = static_cast<size_t>(WordSelectionScan::kMaxMatchChars);
+  size_t earliestUnmapped = SIZE_MAX;
+  for (size_t i = openAimGlyph; i-- > 0 && openAimGlyph - i < back;) {
+    if (scan.allGlyphs[i].paragraphIndex != paragraph) break;
+    if (!scan.isGlyphMapped(i)) earliestUnmapped = i;
+  }
+  if (earliestUnmapped == SIZE_MAX) return true;
+  scan.aimAtGlyph(earliestUnmapped);
+  return false;
 }
 
 int EpubReaderWordLookupActivity::nearestSelectableToPoint(const int x, const int y, int& outDistance) const {
@@ -1113,15 +1040,22 @@ int EpubReaderWordLookupActivity::selectableIndexAtPoint(const int x, const int 
   // buildBoxesFor so the hit test and the drawn highlight can never disagree. A few hundred
   // iterations of integer compares is nothing against the e-ink refresh a tap triggers.
   HighlightBox boxes[kMaxHighlightBoxes];
+  // Scans aimed mid-page can leave overlapping words (か月 inside 一か月); the earliest start is
+  // the one a straight walk of the page would have chosen.
+  int best = -1;
   const int total = static_cast<int>(scan.selectToAllIdx.size());
   for (int idx = 0; idx < total; idx++) {
+    if (best >= 0 && scan.selectToAllIdx[idx] >= scan.selectToAllIdx[best]) continue;
     const int count = buildBoxesFor(idx, boxes);
     for (int b = 0; b < count; b++) {
       const HighlightBox& box = boxes[b];
-      if (x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h) return idx;
+      if (x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h) {
+        best = idx;
+        break;
+      }
     }
   }
-  return -1;
+  return best;
 }
 
 void EpubReaderWordLookupActivity::refreshCursorBoxes() {
@@ -1131,9 +1065,10 @@ void EpubReaderWordLookupActivity::refreshCursorBoxes() {
   int count = 0;
   if (provisionalGlyph < scan.onPageGlyphCount()) {
     const auto& glyph = scan.allGlyphs[provisionalGlyph];
-    boxes[0] = HighlightBox{static_cast<int16_t>(glyph.x + selectCtx.marginLeft),
-                            static_cast<int16_t>(glyph.y + selectCtx.marginTop),
-                            static_cast<int16_t>(glyphWidth(glyph)), static_cast<int16_t>(selectCtx.cellPx)};
+    boxes[0] =
+        HighlightBox{static_cast<int16_t>(glyph.x + selectCtx.marginLeft),
+                     static_cast<int16_t>(glyph.y + selectCtx.marginTop), static_cast<int16_t>(glyphWidth(glyph)),
+                     static_cast<int16_t>(selectCtx.lines ? selectCtx.cellPx : glyphWidth(glyph))};
     count = 1;
   } else {
     count = buildBoxesFor(cursorIndex, boxes);
@@ -1152,6 +1087,75 @@ void EpubReaderWordLookupActivity::refreshCursorBoxes() {
                 Rect{boxes[count - 1].x, boxes[count - 1].y, boxes[count - 1].w, boxes[count - 1].h}, !selectCtx.lines);
     DictionaryPanel::setAvoid(handles.band(renderer));
   }
+}
+
+void EpubReaderWordLookupActivity::refreshMarks() {
+  if (!SETTINGS.lookupWordMarks || marksUnavailable || mode != Mode::Select || !selectCtx.valid()) return;
+  if (!marks) {
+    // Every mark covers at least one cell of the page, so the page's cell count bounds them.
+    const int capacity = static_cast<int>(std::min<size_t>(scan.onPageGlyphCount(), kMaxMarks));
+    if (capacity == 0) return;
+    const uint32_t bytes = static_cast<uint32_t>(capacity) * sizeof(HighlightBox);
+    // The floor is internal RAM the scan keeps for itself, whichever pool the marks use.
+    if (HalMemory::largestBlockFor(bytes) < bytes + kMarksHeapFloor || ESP.getMaxAllocHeap() < kMarksHeapFloor) {
+      LOG_INF("WLA", "Word marks skipped: maxAlloc=%u", static_cast<unsigned>(HalMemory::largestBlockFor(bytes)));
+      marksUnavailable = true;
+      return;
+    }
+    marks = makeUniqueNoThrow<HighlightBox[]>(static_cast<size_t>(capacity));
+    if (!marks) {
+      LOG_ERR("WLA", "OOM: word marks (%u bytes)", bytes);
+      marksUnavailable = true;
+      return;
+    }
+    marksCapacity = capacity;
+  }
+  const int before = marksBuilt;
+  HighlightBox boxes[kMaxHighlightBoxes];
+  while (markedWords < scan.selectableGlyphs.size() && marksBuilt < marksCapacity) {
+    const int n = buildBoxesFor(static_cast<int>(markedWords), boxes);
+    for (int i = 0; i < n && marksBuilt < marksCapacity; i++) {
+      const HighlightBox& b = boxes[i];
+      HighlightBox& mark = marks[marksBuilt++];
+      // Inset at both ends, so two words side by side keep a gap between their lines.
+      if (selectCtx.lines) {
+        const int16_t inset = b.w > 2 * kMarkInset ? kMarkInset : 0;
+        mark = HighlightBox{static_cast<int16_t>(b.x + inset), static_cast<int16_t>(b.y + b.h + 1),
+                            static_cast<int16_t>(b.w - 2 * inset), 2};
+      } else {
+        // Left of the column: its furigana sits on the right.
+        const int16_t inset = b.h > 2 * kMarkInset ? kMarkInset : 0;
+        mark = HighlightBox{static_cast<int16_t>(b.x - 3), static_cast<int16_t>(b.y + inset), 2,
+                            static_cast<int16_t>(b.h - 2 * inset)};
+      }
+    }
+    markedWords++;
+  }
+  if (marksBuilt == before) return;
+  portENTER_CRITICAL(&boxMux);
+  markCount = marksBuilt;
+  portEXIT_CRITICAL(&boxMux);
+}
+
+void EpubReaderWordLookupActivity::resetMarks() {
+  if (!marks) return;
+  const bool hadMarks = marksBuilt > 0;
+  markedWords = 0;
+  marksBuilt = 0;
+  marksRequested = 0;
+  portENTER_CRITICAL(&boxMux);
+  markCount = 0;
+  portEXIT_CRITICAL(&boxMux);
+  // Marks for words the rescan may not find again are on the page.
+  if (hadMarks) selectPageDrawn = false;
+}
+
+void EpubReaderWordLookupActivity::drawMarks() {
+  if (!marks) return;
+  portENTER_CRITICAL(&boxMux);
+  const int count = markCount;
+  portEXIT_CRITICAL(&boxMux);
+  for (int i = 0; i < count; i++) renderer.fillRect(marks[i].x, marks[i].y, marks[i].w, marks[i].h, true);
 }
 
 void EpubReaderWordLookupActivity::invertBoxes(const HighlightBox* boxes, const int count) const {
@@ -1179,6 +1183,8 @@ void EpubReaderWordLookupActivity::renderSelect() {
     invertBoxes(drawnBoxes, drawnBoxCount);  // erase: inverting again restores what was under it
     drawnBoxCount = 0;
   }
+  // With no cursor inverted, so a mark never lands inside a box and gets flipped by its erase.
+  drawMarks();
 
   // No hint bar here. Vertical text is full-bleed -- the reader's page already occupies the
   // bottom band -- so painting hints over it hides the last line of every column. The panel is
@@ -1254,35 +1260,6 @@ std::string EpubReaderWordLookupActivity::miningSentence() const {
   // Ran off the bottom of the page mid-sentence: finish it from the next page's text.
   if (!paragraphEnded && i >= onPage && !sentencemining::hasSentenceEnd(after)) after += mining_.nextPageText;
   return sentencemining::sentenceHtml(before, word, after);
-}
-
-void EpubReaderWordLookupActivity::saveSentence() {
-  if (!hasResult || onLoadingPage()) return;
-  sentencemining::Card card;
-  card.word = visibleHeadword();
-  card.reading = visibleReading();
-  card.sentence = selectionMiningSentence();
-  if (card.sentence.empty()) card.sentence = miningSentence();
-  // The whole entry on screen, led by its grammar line ("5-dan verb · transitive") when it has one.
-  const char* grammar = visibleGrammar();
-  std::string definition = grammar[0] != '\0' ? std::string(grammar) + "\n" : std::string();
-  definition += sentencemining::capUtf8(visibleDefinition(), sentencemining::MAX_DEFINITION_BYTES);
-  card.definition = sentencemining::definitionHtml(definition);
-  card.book = mining_.bookTitle;
-  card.author = mining_.bookAuthor;
-  card.date = sentencemining::today();
-  // The footer label is "JMdict | Tatoeba [1][2]"; the card names the dictionary only.
-  const std::string_view label = visibleLabel() ? visibleLabel() : "";
-  card.dictionary = std::string(label.substr(0, label.find(" | ")));
-  // Filed under the book's language (the dictionary folder follows it); a book with no tag is
-  // Japanese, which is the only language the panel served before Chinese joined it.
-  std::string language = sentencemining::languageForDictionary("", mining_.bookLanguage);
-  if (language.empty()) language = sentencemining::JAPANESE;
-  const auto result =
-      miningFeedback_.saved() ? sentencemining::SaveResult::AlreadySaved : sentencemining::saveOnce(card, language);
-  if (result == sentencemining::SaveResult::Saved) BookStats::addCounts(mining_.bookPath.c_str(), 0, 1);
-  miningFeedback_.record(result != sentencemining::SaveResult::Failed, millis());
-  requestUpdate();
 }
 
 std::string EpubReaderWordLookupActivity::buildLookupText() const {
@@ -1463,26 +1440,13 @@ uint32_t foldKana(uint32_t cp) {
   }
 }
 
-uint32_t nextCp(const std::string_view s, size_t& at) {
-  const auto c0 = static_cast<unsigned char>(s[at]);
-  const size_t len = c0 < 0x80 ? 1 : (c0 & 0xE0) == 0xC0 ? 2 : (c0 & 0xF0) == 0xE0 ? 3 : 4;
-  if (at + len > s.size()) {
-    at = s.size();
-    return 0;
-  }
-  uint32_t cp = len == 1 ? c0 : c0 & (len == 2 ? 0x1Fu : len == 3 ? 0x0Fu : 0x07u);
-  for (size_t k = 1; k < len; k++) cp = (cp << 6) | (static_cast<unsigned char>(s[at + k]) & 0x3Fu);
-  at += len;
-  return cp;
-}
-
 // True when the text at `at` in `s` begins with `prefix`; with `fold`, kana compare folded.
 bool startsWithKana(const std::string& s, size_t at, const std::string_view prefix, const bool fold) {
   size_t p = 0;
   while (p < prefix.size()) {
     if (at >= s.size()) return false;
-    const uint32_t a = nextCp(s, at);
-    const uint32_t b = nextCp(prefix, p);
+    const uint32_t a = utf8DecodeAt(s, at);
+    const uint32_t b = utf8DecodeAt(prefix, p);
     if (fold ? foldKana(a) != foldKana(b) : a != b) return false;
   }
   return true;
@@ -1517,7 +1481,7 @@ struct PageReading {
     if (start <= 1) return false;  // keep at least one character
     start--;
     size_t at = start;
-    if (foldKana(nextCp(view(), at)) != foldKana(cp)) return false;
+    if (foldKana(utf8DecodeAt(view(), at)) != foldKana(cp)) return false;
     size = start;
     return true;
   }
@@ -1561,6 +1525,7 @@ bool EpubReaderWordLookupActivity::promotePageReading(const size_t start, const 
   // みなも for 水面. Kana outside any annotation is okurigana and joins the reading; kana under
   // one is already in it. A kanji with no furigana means the page does not annotate this word.
   PageReading reading;
+  pageFurigana.clear();
   size_t readingEnd = 0;
   size_t lastAnnotated = start;
   bool annotated = false;
@@ -1570,16 +1535,30 @@ bool EpubReaderWordLookupActivity::promotePageReading(const size_t start, const 
     const uint16_t ruby = scan.allGlyphs[i].ruby;
     if (const std::string* text = scan.rubyAt(i)) {
       reading.append(std::string_view(*text));
+      // The ruby's base: this glyph and the glyphs it covers.
+      std::string base;
+      WordSelectionScan::encodeUtf8(cp, base);
+      for (size_t j = i + 1; j < end && scan.allGlyphs[j].ruby == WordSelectionScan::kRubyCovered; j++) {
+        WordSelectionScan::encodeUtf8(scan.allGlyphs[j].codepoint, base);
+      }
+      furigana::appendRuby(pageFurigana, base, *text);
     } else if (ruby != WordSelectionScan::kRubyCovered) {  // covered glyphs are in the reading already
-      if (WordSelectionScan::isCJK(cp)) return false;
+      if (WordSelectionScan::isCJK(cp)) {
+        pageFurigana.clear();
+        return false;
+      }
       reading.append(cp);  // okurigana between annotated kanji
+      WordSelectionScan::encodeUtf8(cp, pageFurigana);
       continue;
     }
     annotated = true;
     readingEnd = reading.size;
     lastAnnotated = i;
   }
-  if (!annotated || reading.overflow) return false;
+  if (!annotated || reading.overflow) {
+    pageFurigana.clear();
+    return false;
+  }
   reading.size = readingEnd;
   // Okurigana inside the annotation (止めて/やめて) is inflected; the dictionary lists the stem's
   // reading before its own ending, so drop the kana the annotation shares with the page text.
@@ -1591,7 +1570,6 @@ bool EpubReaderWordLookupActivity::promotePageReading(const size_t start, const 
 }
 
 void EpubReaderWordLookupActivity::performLookup() {
-  miningFeedback_.clear();
   // Hold the rendering mutex while the result strings are rebuilt: the render task wraps and
   // draws resultDefinition/resultHeadword CONCURRENTLY on its own task, and mutating them
   // mid-render tears the string under the renderer -- confirmed crash_report: out_of_range
@@ -1599,29 +1577,7 @@ void EpubReaderWordLookupActivity::performLookup() {
   // (multi-second) e-ink refresh. The lock briefly delays one render; requestUpdate() then
   // redraws with the fresh result.
   RenderLock lock;
-  // Mid-session self-heal: the open-time check can't help when the heap degrades DURING a long
-  // navigation session (font glyphs loaded per rendered definition accumulate; a crash_report
-  // showed the definition read inside DictIndex aborting after renders had slowed from 1.2s to
-  // 6.3s as the heap ran down). Same release as at open; fonts reload lazily.
-  // Reading a definition and drawing it never need memory at the same moment: the read needs one
-  // contiguous block for the entry text, the draw needs the glyph buffers, and they are strictly
-  // sequential. Holding both is what oversubscribes the heap -- maxAlloc reaching ~4KB, at which
-  // point the dictionary cannot allocate its own entries and drops them ("Skipping entry
-  // (928 bytes, maxAlloc=4084)"), i.e. the reader silently loses part of the definition.
-  //
-  // So hand the decompressed glyph data back before every read -- but ONLY the decompressor's own
-  // buffers (the page slots and the 16KB hot group), which the render re-prewarms on every
-  // definition anyway, as the log's "Prewarm:" lines show.
-  //
-  // Deliberately NOT FontCacheManager::clearCache(), which also calls SdCardFont::clearCache()
-  // and through it resetStyleMiniData(), dropping each style's 24-27KB mini-bitmap arena. That
-  // merely moves the shortage: the read gains the space and the render then fails to get it back
-  // ("Failed to allocate mini bitmap (26737 bytes)"), trading dropped dictionary entries for
-  // dropped glyphs. And not releaseAllFontMemory() either, which additionally wipes the advance
-  // and kern measurements and costs ~250ms of SD re-reads per definition.
-  if (auto* fcm = renderer.getFontCacheManager()) {
-    if (auto* fd = fcm->getDecompressor()) fd->clearCache();
-  }
+  japanese_lookup::HeapCare::releaseBeforeRead(renderer);
   // Signals render() to show "Loading..." instead of "No match found" while the lookup below
   // runs -- fast navigation otherwise briefly flashes the no-match text in the window between
   // clearing the previous result and the next lookup (~100-300ms) completing.
@@ -1634,16 +1590,12 @@ void EpubReaderWordLookupActivity::performLookup() {
   }
   DictIndex::consumeHeapLimited();  // drop any stale flag from an earlier lookup
   performLookupImpl();
-  // A definition that was FOUND and then dropped for want of heap is a transient failure, not an
-  // answer -- rendering it as an empty definition (or "No match found") states something untrue
-  // about the word. Free the font caches, which are the largest reclaimable block here, and ask
-  // once more; only a second failure is reported, and then as low memory rather than no match.
-  // Already holding the render lock, so release directly rather than via reclaimFontHeap().
-  if (DictIndex::consumeHeapLimited() && (!hasResult || resultDefinition.empty())) {
-    LOG_INF("WLA", "Definition dropped for heap (maxAlloc=%u); releasing fonts and retrying", ESP.getMaxAllocHeap());
-    if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
+  // A definition found and then dropped for want of heap is not an answer: free the fonts and ask
+  // once more. Only a second failure is reported, and then as low memory rather than no match.
+  if (japanese_lookup::HeapCare::entryDropped(hasResult, resultDefinition)) {
+    japanese_lookup::HeapCare::releaseAfterDrop(renderer, "WLA");
     performLookupImpl();
-    lowMemoryResult = DictIndex::consumeHeapLimited() && (!hasResult || resultDefinition.empty());
+    lowMemoryResult = japanese_lookup::HeapCare::entryDropped(hasResult, resultDefinition);
     lastLookupHeapLimited = true;
     if (lowMemoryResult)
       LOG_ERR("WLA", "Definition still unloadable after reclaim (maxAlloc=%u)", ESP.getMaxAllocHeap());
@@ -1651,7 +1603,7 @@ void EpubReaderWordLookupActivity::performLookup() {
     lowMemoryResult = false;
     lastLookupHeapLimited = false;
   }
-  countLookup();
+  if (hasResult) lookupCounter.count(resultHeadword);
   lookupInFlight = false;
 }
 
@@ -1665,6 +1617,8 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   resultHeadword.clear();
   resultDefinition.clear();
   resultReading.clear();
+  resultFurigana.clear();
+  pageFurigana.clear();
   resultGrammar.clear();
   resultSource = nullptr;
   resultDict = 0;
@@ -1672,6 +1626,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   sectionText.clear();
   sectionLabel.clear();
   sectionReading.clear();
+  sectionFurigana.clear();
   sectionGrammar.clear();
   sectionKind.clear();
   sectionHead.clear();
@@ -1679,34 +1634,27 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   currentSection = 0;
   resultMatchLen = 0;
   scrollOffset = 0;
-  totalLines = 9999;
 
   std::string text = buildLookupText();
   if (text.empty()) return;
 
-  // If the text starts with digits (2年, １５人), look up the counter/word that
-  // follows and show the digits as a prefix so the reading is clear (2年).
-  std::string digitPrefix;
-  {
-    size_t b = 0;
-    while (b < text.size()) {
-      auto c = static_cast<unsigned char>(text[b]);
-      if (c >= '0' && c <= '9') {
-        digitPrefix.push_back(static_cast<char>(c));
-        b += 1;
-      } else if (c == 0xEF && b + 2 < text.size() && static_cast<unsigned char>(text[b + 1]) == 0xBC &&
-                 static_cast<unsigned char>(text[b + 2]) >= 0x90 && static_cast<unsigned char>(text[b + 2]) <= 0x99) {
-        // Fullwidth digit ０-９ (U+FF10–U+FF19)
-        digitPrefix.append(text, b, 3);
-        b += 3;
-      } else {
-        break;
-      }
-    }
-    if (b > 0 && b < text.size()) {
-      text = text.substr(b);  // look up the part after the digits
-    } else {
-      digitPrefix.clear();  // nothing after digits, or no digits
+  // A number (2年, １５人): look up the counter after it and show the digits as a prefix.
+  std::string digitPrefix = japanese_lookup::splitDigitPrefix(text);
+  // Japanese only: Chinese and Cantonese read 3名 by their own dictionaries.
+  const bool japanese = std::strcmp(DictIndex::languageFolder(), "jp") == 0;
+  if (digitPrefix.empty() && japanese) {
+    // A kanji number (八歳) the same way, as the scan selected it: only where the dictionary lacks
+    // the whole word (十分, 一人).
+    const size_t numberBytes = CounterReading::kanjiNumberLength(text);
+    const size_t counterBytes =
+        numberBytes > 0 ? CounterReading::matchCounter(std::string_view(text).substr(numberBytes)) : 0;
+    uint64_t number = 0;
+    WordLookupResult whole;
+    if (counterBytes > 0 && CounterReading::parseNumber(std::string_view(text).substr(0, numberBytes), number) &&
+        !(WordLookup::lookup(text, 0, whole, /*needDefinition=*/false) &&
+          whole.matchLength >= numberBytes + counterBytes)) {
+      digitPrefix = text.substr(0, numberBytes);
+      text.erase(0, numberBytes);
     }
   }
 
@@ -1721,15 +1669,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     if (WordLookup::lookup(text, 0, nr)) {
       size_t pos = 0;
       while (pos < nr.matchLength && pos < text.size()) {
-        auto c = static_cast<unsigned char>(text[pos]);
-        if (c < 0x80)
-          pos += 1;
-        else if ((c & 0xE0) == 0xC0)
-          pos += 2;
-        else if ((c & 0xF0) == 0xE0)
-          pos += 3;
-        else
-          pos += 4;
+        pos += utf8CharLength(static_cast<unsigned char>(text[pos]));
         nrChars++;
       }
     }
@@ -1737,15 +1677,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
       size_t nb = 0;
       int nc = 0;
       while (nb < text.size() && nc < static_cast<int>(nameRun)) {
-        auto c = static_cast<unsigned char>(text[nb]);
-        if (c < 0x80)
-          nb += 1;
-        else if ((c & 0xE0) == 0xC0)
-          nb += 2;
-        else if ((c & 0xF0) == 0xE0)
-          nb += 3;
-        else
-          nb += 4;
+        nb += utf8CharLength(static_cast<unsigned char>(text[nb]));
         nc++;
       }
       hasResult = true;
@@ -1770,8 +1702,6 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     for (const char c : s) n += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
     return n;
   };
-  // Japanese only: Chinese and Cantonese read 3名 by their own dictionaries.
-  const bool japanese = std::strcmp(DictIndex::languageFolder(), "jp") == 0;
   size_t counterBytes = digitPrefix.empty() || !japanese ? 0 : CounterReading::matchCounter(text);
   // The cells the number and counter cover on the page, taken before km becomes キロメートル:
   // the saved card bolds these.
@@ -1832,74 +1762,37 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     DefinitionText::EntryMetadata metadata;
     DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, metadata);
     resultReading = std::move(metadata.reading);
+    resultFurigana = std::move(metadata.furigana);
     resultGrammar = std::move(metadata.grammar);
     resultDict = result.entry.sourceDict;
     resultSource = dictsource::name(resultDict);
     resultDictionaryLabel = std::move(metadata.source);
     prependBookReading(text.substr(0, matchEnd), name);
-    int chars = 0;
-    size_t pos = 0;
-    while (pos < result.matchLength && pos < text.size()) {
-      auto c = static_cast<unsigned char>(text[pos]);
-      if (c < 0x80)
-        pos += 1;
-      else if ((c & 0xE0) == 0xC0)
-        pos += 2;
-      else if ((c & 0xF0) == 0xE0)
-        pos += 3;
-      else
-        pos += 4;
-      chars++;
-    }
+    const int chars = japanese_lookup::charCount(text, result.matchLength);
     resultMatchLen = counterBytes > 0 ? sourceSpan : charCount(digitPrefix) + chars;
-    // For short hiragana-only matches (≤3 chars), check if the grammar dict
-    // has a better entry and promote it to the main result. Functional words
-    // like こと, もの, よう get unhelpful JMdict hits ("ancient capital").
-    if (chars <= 3 && Storage.exists(DictIndex::grammarIdxPath())) {
-      bool allHiragana = true;
-      for (size_t b = 0; b < result.matchLength && b < text.size();) {
-        auto c = static_cast<unsigned char>(text[b]);
-        uint32_t cp = 0;
-        if (c < 0x80) {
-          cp = c;
-          b += 1;
-        } else if ((c & 0xE0) == 0xC0) {
-          cp = ((c & 0x1F) << 6) | (text[b + 1] & 0x3F);
-          b += 2;
-        } else if ((c & 0xF0) == 0xE0) {
-          cp = ((c & 0x0F) << 12) | ((text[b + 1] & 0x3F) << 6) | (text[b + 2] & 0x3F);
-          b += 3;
-        } else {
-          b += 4;
-        }
-        if (cp < 0x3040 || cp > 0x309F) {
-          allHiragana = false;
-          break;
-        }
-      }
-      if (allHiragana) {
-        DictEntry gramEntry;
-        if (!pagedDefinition() && DictIndex::lookupInFile(resultHeadword.c_str(), DictIndex::grammarIdxPath(),
-                                                          DictIndex::grammarDatPath(), gramEntry)) {
-          // One scrolling block: the grammar entry replaces the vocab one rather than making the
-          // reader scroll past both.
-          resultDefinition = std::move(gramEntry.definition);
-          DefinitionText::EntryMetadata grammarMetadata;
-          DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, grammarMetadata);
-          resultReading = std::move(grammarMetadata.reading);
-          resultGrammar = std::move(grammarMetadata.grammar);
-          resultDictionaryLabel = std::move(grammarMetadata.source);
-          resultDict = DictIndex::DICT_GRAMMAR;
-          resultSource = dictsource::name(resultDict);
-        } else if (DictIndex::lookupInFile(resultHeadword.c_str(), DictIndex::grammarIdxPath(),
-                                           DictIndex::grammarDatPath(), gramEntry)) {
-          // Paged: the grammar entry gets its own page beside the vocab one, and opens first.
-          hasGrammar = true;
-          grammarFirst = true;
-          promotedGrammarLen = chars;
-          grammarHeadword = std::move(gramEntry.headword);
-          grammarDefinition = std::move(gramEntry.definition);
-        }
+    // A short hiragana match (こと, もの, よう) gets an unhelpful vocabulary hit ("ancient
+    // capital"); its grammar entry is the one meant.
+    std::string gramHeadword, gramDefinition;
+    if (japanese_lookup::shortHiraganaGrammar(text, result.matchLength, resultHeadword, gramHeadword, gramDefinition)) {
+      if (!pagedDefinition()) {
+        // One scrolling block: the grammar entry replaces the vocab one rather than making the
+        // reader scroll past both.
+        resultDefinition = std::move(gramDefinition);
+        DefinitionText::EntryMetadata grammarMetadata;
+        DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, grammarMetadata);
+        resultReading = std::move(grammarMetadata.reading);
+        resultFurigana = std::move(grammarMetadata.furigana);
+        resultGrammar = std::move(grammarMetadata.grammar);
+        resultDictionaryLabel = std::move(grammarMetadata.source);
+        resultDict = DictIndex::DICT_GRAMMAR;
+        resultSource = dictsource::name(resultDict);
+      } else {
+        // Paged: the grammar entry gets its own page beside the vocab one, and opens first.
+        hasGrammar = true;
+        grammarFirst = true;
+        promotedGrammarLen = chars;
+        grammarHeadword = std::move(gramHeadword);
+        grammarDefinition = std::move(gramDefinition);
       }
     }
   }
@@ -1913,6 +1806,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
       hasResult = true;
       resultHeadword = digitPrefix + text.substr(0, counterBytes);
       resultReading = std::move(reading);
+      resultFurigana.clear();
       resultMatchLen = sourceSpan;
     }
   }
@@ -1931,7 +1825,8 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
       // The dictionary entries follow on pages of their own, under their own headword. Both copies of
       // the definition are live while it is appended, so it is kept only when that fits.
       const bool keepPrefix = hasResult && resultMatchLen >= 2 &&
-                              ESP.getMaxAllocHeap() > definition.size() + resultDefinition.size() + 8 * 1024;
+                              HalMemory::largestBlockFor(definition.size() + resultDefinition.size()) >
+                                  definition.size() + resultDefinition.size() + 8 * 1024;
       if (keepPrefix) {
         static constexpr char kEntrySep[] = "\n\n---\n";
         definition.reserve(definition.size() + sizeof(kEntrySep) - 1 + resultDefinition.size());
@@ -1955,99 +1850,23 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
       resultHeadword = std::move(base);
       resultDefinition = std::move(definition);
       resultReading = std::move(readings);
+      resultFurigana.clear();
       resultGrammar.clear();
     }
   }
 
-  // Grammar scan: search for grammar patterns in a window around the cursor.
-  // Try starting from a few characters BEFORE the cursor (to catch patterns
-  // like ことになる when cursor is on こと) and also from the cursor itself.
-  // The grammar overlay is a nicety on top of the main result. Its lookups build several
-  // transient strings and read whole grammar entries; under a near-exhausted heap those
-  // allocations abort() (-fno-exceptions) -- confirmed by a real device crash_report with a
-  // ~30-byte string allocation failing in this block. Show the plain result instead of crashing.
-  // Only the scan's own small strings need guarding here: entry reads are refused by DictIndex
-  // when they do not fit (dictFitsWithReserve).
-  if (ESP.getMaxAllocHeap() < 4 * 1024 || ESP.getFreeHeap() < 8 * 1024) {
-    LOG_ERR("WLA", "Skipping grammar scan, heap too low (free=%u maxAlloc=%u)", ESP.getFreeHeap(),
-            ESP.getMaxAllocHeap());
-  } else if (Storage.exists(DictIndex::grammarIdxPath())) {
-    const size_t allStart = currentAllGlyphIndex();
-    if (allStart >= scan.allGlyphs.size()) return;
-    const uint32_t paraIdx = scan.allGlyphs[allStart].paragraphIndex;
-
-    // Try starting positions: cursor-3, cursor-2, cursor-1, cursor. A longer pattern replaces the
-    // word's own grammar entry found above.
-    int bestGramLen = promotedGrammarLen;
-    for (int backoff = 3; backoff >= 0; backoff--) {
-      size_t scanStart = allStart;
-      for (int b = 0; b < backoff && scanStart > 0; b++) {
-        scanStart--;
-        if (scan.allGlyphs[scanStart].paragraphIndex != paraIdx) {
-          scanStart++;
-          break;
-        }
-      }
-
-      std::string gramText;
-      int gCharCount = 0;
-      for (size_t j = scanStart; j < scan.allGlyphs.size() && gCharCount < 12; j++) {
-        if (scan.allGlyphs[j].paragraphIndex != paraIdx) break;
-        WordSelectionScan::encodeUtf8(scan.allGlyphs[j].codepoint, gramText);
-        gCharCount++;
-      }
-
-      for (int wLen = std::min(gCharCount, 10); wLen >= 2; wLen--) {
-        size_t byteEnd = 0;
-        int cnt = 0;
-        for (size_t b = 0; b < gramText.size() && cnt < wLen; cnt++) {
-          auto c = static_cast<unsigned char>(gramText[b]);
-          if (c < 0x80)
-            b += 1;
-          else if ((c & 0xE0) == 0xC0)
-            b += 2;
-          else if ((c & 0xF0) == 0xE0)
-            b += 3;
-          else
-            b += 4;
-          byteEnd = b;
-        }
-        std::string window = gramText.substr(0, byteEnd);
-        DictEntry gramEntry;
-        if (DictIndex::lookupInFile(window.c_str(), DictIndex::grammarIdxPath(), DictIndex::grammarDatPath(),
-                                    gramEntry)) {
-          // Scrolling block: an entry for the looked-up word itself is left out (see above).
-          const bool sameWord = !pagedDefinition() && gramEntry.headword == resultHeadword;
-          if (!sameWord && wLen > bestGramLen) {
-            bestGramLen = wLen;
-            hasGrammar = true;
-            grammarFirst = false;
-            grammarHeadword = std::move(gramEntry.headword);
-            grammarDefinition = std::move(gramEntry.definition);
-          }
-          break;
-        }
-      }
-    }
+  // A grammar pattern around the cursor (ことになる with the cursor on こと). A longer one replaces
+  // the word's own grammar entry found above. In one scrolling block the word's own entry is left
+  // out (see above).
+  int bestGramLen = promotedGrammarLen;
+  japanese_lookup::grammarAround(scan, currentAllGlyphIndex(), pagedDefinition() ? nullptr : &resultHeadword,
+                                 bestGramLen, grammarHeadword, grammarDefinition, "WLA");
+  if (bestGramLen > promotedGrammarLen) {
+    hasGrammar = true;
+    grammarFirst = false;
   }
-
-  // Merge grammar into the definition so the single scroll-aware render loop
-  // handles it (gets maxDefY clamping and scroll offset for free).
-  if (hasGrammar) {
-    // Built with one guarded reserve + appends: the old `a + b + c` temporary chain peaked at
-    // roughly twice the combined definition size in contiguous heap -- an abort() risk exactly
-    // when definitions are long. If even the reserve doesn't fit, keep the main result alone.
-    const size_t mergedLen = resultDefinition.size() + grammarHeadword.size() + grammarDefinition.size() + 32;
-    if (ESP.getMaxAllocHeap() > mergedLen + 8 * 1024) {
-      resultDefinition.reserve(mergedLen);
-      resultDefinition += "\n\n— Grammar: ";
-      resultDefinition += grammarHeadword;
-      resultDefinition += " —\n";
-      resultDefinition += grammarDefinition;
-    } else {
-      LOG_ERR("WLA", "Skipping grammar merge, heap too low (maxAlloc=%u)", ESP.getMaxAllocHeap());
-    }
-  }
+  if (hasGrammar) japanese_lookup::appendGrammar(resultDefinition, grammarHeadword, grammarDefinition, "WLA");
+  if (pagedDefinition()) kanjipages::appendTo(resultHeadword, resultDefinition);
 
   splitDefinitionIntoSections();
   if (grammarFirst) {
@@ -2055,8 +1874,9 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     if (grammar != sectionKind.end()) currentSection = static_cast<int>(grammar - sectionKind.begin());
   }
   if (sectionText.empty())
-    DefinitionText::formatEntryBody(
-        resultDefinition, resultDict == DictIndex::DICT_GRAMMAR ? resultHeadword : std::string(), resultGrammar);
+    DefinitionText::formatEntryBody(resultDefinition,
+                                    resultDict == DictIndex::DICT_GRAMMAR ? resultHeadword : std::string(),
+                                    resultGrammar, resultDict == DictIndex::DICT_NAMES);
   requestUpdate();
 }
 
@@ -2145,7 +1965,8 @@ void EpubReaderWordLookupActivity::appendSelectionEntry(DictEntry&& entry, const
     hasResult = true;
     splitDefinitionIntoSections();
     if (sectionText.empty()) {
-      DefinitionText::formatEntryBody(resultDefinition, std::string(), std::string());
+      DefinitionText::formatEntryBody(resultDefinition, std::string(), std::string(),
+                                      resultDict == DictIndex::DICT_NAMES);
       selectionWords = MAX_SELECTION_WORDS;  // a single scrolling text cannot take further pages
       return;
     }
@@ -2183,6 +2004,7 @@ void EpubReaderWordLookupActivity::appendSelectionEntry(DictEntry&& entry, const
     sectionText.resize(before);
     sectionLabel.resize(before);
     sectionReading.resize(before);
+    sectionFurigana.resize(before);
     sectionGrammar.resize(before);
     sectionKind.resize(before);
     sectionHead.resize(before);
@@ -2201,10 +2023,10 @@ void EpubReaderWordLookupActivity::countSelectionWord(const size_t firstNew) {
 
 // The selection's text around the word on the current page when the walk added that page, as card
 // HTML; empty for the opened word's own pages.
-std::string EpubReaderWordLookupActivity::selectionMiningSentence() const {
+std::string EpubReaderWordLookupActivity::selectionMiningSentence(const size_t section) const {
   const SelectionSpan* span = nullptr;
   for (const auto& candidate : selectionSpans) {
-    if (candidate.firstSection <= currentSection) span = &candidate;
+    if (candidate.firstSection <= section) span = &candidate;
   }
   if (!span) return {};
   const std::string& text = selectCtx.selectionText;
@@ -2214,7 +2036,6 @@ std::string EpubReaderWordLookupActivity::selectionMiningSentence() const {
 }
 
 void EpubReaderWordLookupActivity::loop() {
-  if (miningFeedback_.popupExpired(millis())) requestUpdate();
   // The word under the opening long press, as soon as the scan can name it. Before input, so a
   // page that segments mid-tick opens its definition on this tick rather than the next.
   if (openAtX >= 0 && mode == Mode::Select) {
@@ -2227,17 +2048,27 @@ void EpubReaderWordLookupActivity::loop() {
     }
   }
 
-  // One slice of the selection walk per tick; the input below still runs every tick, so Back
-  // or a tap outside the panel ends it.
-  if (mode == Mode::Definition && !lookupInFlight && !selectCtx.selectionText.empty() &&
-      selectionWalk != SelectionWalk::Done && !RenderLock::peek()) {
-    stepSelectionWalk();
-  }
-
   if (mode == Mode::Select) {
     if (!handleSelectInput()) return;
-  } else if (!handleDefinitionInput()) {
-    return;
+  } else if (!panelOpen) {
+    // Waiting for the word's entry: it opens in the definition panel as soon as it is there (a
+    // selection's walk fills the panel itself).
+    if (!panelFailed && !lookupInFlight && (hasResult || selectionWalk == SelectionWalk::Running)) {
+      openPanel();
+      return;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) || ReaderUtils::wordLookupPowerClick(mappedInput) ||
+        ReaderUtils::wordLookupSideToggle(mappedInput)) {
+      finishCancelled();
+      return;
+    }
+    // No match, or a lookup the heap refused: Confirm tries again.
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      panelFailed = false;
+      performLookup();
+      requestUpdate();
+      return;
+    }
   }
 
   // Progressive background scan: keep mapping the page's selectable words in small slices
@@ -2272,142 +2103,20 @@ void EpubReaderWordLookupActivity::loop() {
       if (mode == Mode::Definition) requestUpdate();
     }
   }
+  // Once the scan is done, one redraw shows any marks still waiting. Outside the block above: the
+  // scan can also finish under a cursor move or behind the definition panel.
+  if (mode == Mode::Select) {
+    refreshMarks();
+    if (scan.isDone() && marksBuilt > marksRequested) {
+      marksRequested = marksBuilt;
+      requestUpdate();
+    }
+  }
 
   if (mode == Mode::Select) resolvePendingMove();
 }
 
-bool EpubReaderWordLookupActivity::handleDefinitionInput() {
-  // A drag on the word's handles turns the lookup into a clip selection of that word.
-  portENTER_CRITICAL(&boxMux);
-  const LookupClipHandles handles = clipHandles;
-  portEXIT_CRITICAL(&boxMux);
-  ClipStartResult clip;
-  if (handles.pressed(renderer, mappedInput, clip)) {
-    ActivityResult result;
-    result.data = clip;
-    setResult(std::move(result));
-    finish();
-    return false;
-  }
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-    // Back steps out of the definition and onto the page it came from, keeping the scan, the
-    // cursor and the page pixels' place in the flow; only leaving select mode ends the panel.
-    if (selectCtx.valid()) {
-      returnToSelect();
-      return false;
-    }
-    ActivityResult result;
-    result.isCancelled = true;
-    setResult(std::move(result));
-    finish();
-    return false;
-  }
-  // The gestures every floating panel answers, read in one place (PanelTouch). A tap outside the
-  // card closes the whole panel rather than stepping back to select mode: the gesture means "back
-  // to the book", and Back is still there for the page. Up/down swipes read on like a button press;
-  // a page turn skips to the neighbouring entry page like a hold.
-  switch (const auto touch = PanelTouch::read(renderer, mappedInput, hasResult, pageTurnReversed)) {
-    case PanelTouch::Action::Close: {
-      ActivityResult result;
-      result.isCancelled = true;
-      setResult(std::move(result));
-      finish();
-      return false;
-    }
-    case PanelTouch::Action::AddButton:
-      saveSentence();
-      return false;
-    case PanelTouch::Action::ScrollDown:
-    case PanelTouch::Action::ScrollUp:
-      readOn(touch == PanelTouch::Action::ScrollDown ? 1 : -1);
-      return false;
-    case PanelTouch::Action::Next:
-    case PanelTouch::Action::Previous:
-      skipPage(touch == PanelTouch::Action::Next ? 1 : -1);
-      return false;
-    case PanelTouch::Action::None:
-      break;
-  }
-
-  if (ReaderUtils::wordLookupPowerClick(mappedInput)) {
-    ActivityResult result;
-    result.isCancelled = true;
-    setResult(std::move(result));
-    finish();
-    return false;
-  }
-
-  // With an entry showing, Select saves it for sentence mining. Without one (no match, or a
-  // lookup the heap refused) it looks the word up again, as it always did.
-  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (hasResult) {
-      saveSentence();
-    } else {
-      performLookup();
-    }
-    return false;
-  }
-
-  // The second click of the same side button, now that the definition is up, leaves the panel.
-  if (ReaderUtils::wordLookupSideToggle(mappedInput)) {
-    ActivityResult result;
-    result.isCancelled = true;
-    setResult(std::move(result));
-    finish();
-    return false;
-  }
-  // Remapped page bindings move through the entry: sections in the paged view, words otherwise.
-  const auto panelStep = ReaderUtils::lookupPanelStep(mappedInput);
-  if (panelStep != ReaderUtils::PanelStep::None) {
-    skipPage(panelStep == ReaderUtils::PanelStep::Next ? 1 : -1);
-    return true;
-  }
-
-  // Every pair reads the same way, so one pair alone (Picco, touch off) reaches everything: a
-  // press reads on through the entry and onto the next page at its end; a hold skips the page.
-  int delta = 0;
-  switch (ReaderUtils::lookupPressAny(mappedInput, delta)) {
-    case ReaderUtils::LookupPress::Press:
-      readOn(delta);
-      break;
-    case ReaderUtils::LookupPress::Hold:
-      skipPage(delta);
-      break;
-    case ReaderUtils::LookupPress::None:
-      break;
-  }
-  return true;
-}
-
-void EpubReaderWordLookupActivity::readOn(const int delta) {
-  const int target = std::clamp(scrollOffset + delta * std::max(1, visibleCapacity), 0, maxScroll);
-  if (hasResult && target != scrollOffset) {
-    scrollOffset = target;
-    requestUpdate();
-    return;
-  }
-  skipPage(delta);
-}
-
 // The neighbouring entry page: the next source in the paged view, the next word otherwise.
-void EpubReaderWordLookupActivity::skipPage(const int delta) {
-  if (pagedDefinition()) {
-    moveSection(delta);
-  } else {
-    moveCursor(delta);
-  }
-}
-
-void EpubReaderWordLookupActivity::moveSection(const int delta) {
-  const int count = pageCount();
-  if (count <= 1) return;
-  const int next = currentSection + delta;
-  if (next < 0 || next >= count) return;  // ends are hard stops: the entry is a list, not a ring
-  miningFeedback_.clear();
-  currentSection = next;
-  scrollOffset = 0;  // a new source starts at its top
-  requestUpdate();
-}
 
 // Split the merged definition into one piece per source. DictIndex joins the entries it merges
 // with "\n\n---\n", and the grammar entry is appended under its own "— Grammar: … —" heading;
@@ -2420,6 +2129,7 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
     sectionText.clear();
     sectionLabel.clear();
     sectionReading.clear();
+    sectionFurigana.clear();
     sectionGrammar.clear();
     sectionKind.clear();
     sectionHead.clear();
@@ -2442,9 +2152,15 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
        at = resultDefinition.find(kGrammarSep, at + sizeof(kGrammarSep) - 1)) {
     pieceCount++;
   }
+  static const std::string kKanjiSep = std::string("\n\n") + kanjipages::kMarker;
+  for (size_t at = resultDefinition.find(kKanjiSep); at != std::string::npos;
+       at = resultDefinition.find(kKanjiSep, at + kKanjiSep.size())) {
+    pieceCount++;
+  }
   sectionText.reserve(pieceCount);
   sectionLabel.reserve(pieceCount);
   sectionReading.reserve(pieceCount);
+  sectionFurigana.reserve(pieceCount);
   sectionGrammar.reserve(pieceCount);
   sectionKind.reserve(pieceCount);
   sectionHead.reserve(pieceCount);
@@ -2478,12 +2194,15 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
   StrId kind = dict == DictIndex::DICT_NAMES ? StrId::STR_DICT_KIND_NAME : StrId::STR_DICT_KIND_VOCAB;
   std::string grammarHead;      // the pattern named by the grammar heading, once it is seen
   std::string alternativeHead;  // another headword the text can be, from its arrow line on
+  std::string kanjiHead;        // the character of the kanji page being cut
+  const StrId kanjiKind = dictsource::kind(DictIndex::DICT_KANJI);  // Kanji, or Hanzi for Chinese
   // Cut at whichever separator comes first, repeatedly.
   size_t pos = 0;
   while (pos <= resultDefinition.size()) {
     const size_t entryAt = resultDefinition.find(kEntrySep, pos);
     const size_t grammarAt = resultDefinition.find(kGrammarSep, pos);
-    const size_t cut = std::min(entryAt, grammarAt);
+    const size_t kanjiAt = resultDefinition.find(kKanjiSep, pos);
+    const size_t cut = std::min({entryAt, grammarAt, kanjiAt});
     const size_t end = cut == std::string::npos ? resultDefinition.size() : cut;
     std::string piece = resultDefinition.substr(pos, end - pos);
 
@@ -2492,7 +2211,19 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
     std::string head;
     static constexpr char kGrammarHead[] = "\xe2\x80\x94 Grammar: ";
     static constexpr char kArrow[] = "\xe2\x86\x92 ";  // opens an alternative headword's entry
-    if (piece.compare(0, sizeof(kGrammarHead) - 1, kGrammarHead) == 0) {
+    // A merged dictionary opens each entry with its source line (U+E001); the arrow follows it.
+    static constexpr char kSourceMarker[] = "\xee\x80\x81";
+    size_t arrowAt = 0;
+    if (piece.compare(0, sizeof(kSourceMarker) - 1, kSourceMarker) == 0) {
+      const size_t sourceEnd = piece.find('\n');
+      arrowAt = sourceEnd == std::string::npos ? piece.size() : sourceEnd + 1;
+    }
+    if (kanjipages::takeHeading(piece, head)) {
+      // "— Kanji: 学 —": the character is the page's headword, also for its further records.
+      kanjiHead = head;
+    } else if (kind == kanjiKind) {
+      head = kanjiHead;
+    } else if (piece.compare(0, sizeof(kGrammarHead) - 1, kGrammarHead) == 0) {
       const size_t lineEnd = piece.find('\n');
       const size_t headEnd = lineEnd == std::string::npos ? piece.size() : lineEnd;
       head = piece.substr(sizeof(kGrammarHead) - 1, headEnd - (sizeof(kGrammarHead) - 1));
@@ -2504,12 +2235,13 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
       piece.erase(0, lineEnd == std::string::npos ? piece.size() : lineEnd + 1);
       grammarHead = head;
       alternativeHead.clear();
-    } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && piece.compare(0, sizeof(kArrow) - 1, kArrow) == 0) {
+    } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && piece.compare(arrowAt, sizeof(kArrow) - 1, kArrow) == 0) {
       // Another headword the same text can be (see kAlternativeSeparator): it names its own page.
-      const size_t lineEnd = piece.find('\n');
-      head = piece.substr(sizeof(kArrow) - 1,
-                          (lineEnd == std::string::npos ? piece.size() : lineEnd) - (sizeof(kArrow) - 1));
-      piece.erase(0, lineEnd == std::string::npos ? piece.size() : lineEnd + 1);
+      const size_t headAt = arrowAt + sizeof(kArrow) - 1;
+      const size_t lineEnd = piece.find('\n', headAt);
+      const size_t headEnd = lineEnd == std::string::npos ? piece.size() : lineEnd;
+      head = piece.substr(headAt, headEnd - headAt);
+      piece.erase(arrowAt, (lineEnd == std::string::npos ? piece.size() : lineEnd + 1) - arrowAt);
       alternativeHead = head;
     } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && !alternativeHead.empty()) {
       // A further record of that headword: it keeps the name until the next one or the grammar.
@@ -2539,6 +2271,8 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
         piece.erase(from);
       }
     }
+    if (kind == kanjiKind && label.empty()) label = dictsource::name(DictIndex::DICT_KANJI);
+    if (kind == StrId::STR_DICT_KIND_GRAMMAR && label.empty()) label = dictsource::name(DictIndex::DICT_GRAMMAR);
     // Trim the blank lines the cut leaves behind so a page never opens on empty space.
     const size_t last = piece.find_last_not_of("\n \t");
     piece.erase(last == std::string::npos ? 0 : last + 1);
@@ -2548,10 +2282,11 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
       if (!metadata.source.empty()) label = std::move(metadata.source);
       if (sectionText.size() == firstSection && appendDict == 0) {
         if (metadata.reading.empty()) metadata.reading = resultReading;
+        if (metadata.furigana.empty()) metadata.furigana = resultFurigana;
         if (metadata.grammar.empty()) metadata.grammar = resultGrammar;
       }
       DefinitionText::formatEntryBody(piece, kind == StrId::STR_DICT_KIND_GRAMMAR ? head : std::string(),
-                                      metadata.grammar);
+                                      metadata.grammar, kind == StrId::STR_DICT_KIND_NAME);
 
       bool duplicate = false;
       size_t replaceAt = sectionText.size();
@@ -2574,11 +2309,13 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
       if (replaceAt < sectionText.size()) {
         if (label.empty()) label = std::move(sectionLabel[replaceAt]);
         if (metadata.reading.empty()) metadata.reading = std::move(sectionReading[replaceAt]);
+        if (metadata.furigana.empty()) metadata.furigana = std::move(sectionFurigana[replaceAt]);
         if (metadata.grammar.empty()) metadata.grammar = std::move(sectionGrammar[replaceAt]);
         if (head.empty()) head = std::move(sectionHead[replaceAt]);
         sectionText[replaceAt] = std::move(piece);
         sectionLabel[replaceAt] = std::move(label);
         sectionReading[replaceAt] = std::move(metadata.reading);
+        sectionFurigana[replaceAt] = std::move(metadata.furigana);
         sectionGrammar[replaceAt] = std::move(metadata.grammar);
         sectionKind[replaceAt] = kind;
         sectionHead[replaceAt] = std::move(head);
@@ -2586,6 +2323,7 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
         sectionText.push_back(std::move(piece));
         sectionLabel.push_back(std::move(label));
         sectionReading.push_back(std::move(metadata.reading));
+        sectionFurigana.push_back(std::move(metadata.furigana));
         sectionGrammar.push_back(std::move(metadata.grammar));
         sectionKind.push_back(kind);
         sectionHead.push_back(std::move(head));
@@ -2593,7 +2331,12 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
     }
 
     if (cut == std::string::npos) break;
-    if (cut == grammarAt) {
+    if (cut == kanjiAt) {
+      kind = kanjiKind;  // kanji pages come last, each under its own heading
+      alternativeHead.clear();
+      pos = cut + 2;
+      if (resultDefinition.find('\n', pos) == std::string::npos) break;
+    } else if (cut == grammarAt) {
       kind = StrId::STR_DICT_KIND_GRAMMAR;  // everything from here on is the grammar entry
       // Keep the "— Grammar: <headword> —" heading with the grammar text it introduces.
       pos = cut + 2;  // step over the blank line, not the heading
@@ -2610,127 +2353,6 @@ void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t app
   }
 }
 
-const std::string& EpubReaderWordLookupActivity::visibleDefinition() const {
-  if (!sectionText.empty() && currentSection < static_cast<int>(sectionText.size())) {
-    return sectionText[currentSection];
-  }
-  return resultDefinition;
-}
-
-const char* EpubReaderWordLookupActivity::visibleHeadword() const {
-  if (onLoadingPage()) return "";
-  if (!sectionHead.empty() && currentSection < static_cast<int>(sectionHead.size()) &&
-      !sectionHead[currentSection].empty()) {
-    return sectionHead[currentSection].c_str();
-  }
-  return resultHeadword.c_str();
-}
-
-const char* EpubReaderWordLookupActivity::visibleKind() const {
-  if (onLoadingPage()) return nullptr;
-  if (!sectionKind.empty() && currentSection < static_cast<int>(sectionKind.size()))
-    return I18N.get(sectionKind[currentSection]);
-  if (resultSource == nullptr) return nullptr;
-  return I18N.get(dictsource::kind(resultDict));
-}
-
-const char* EpubReaderWordLookupActivity::visibleReading() const {
-  if (!sectionReading.empty() && currentSection < static_cast<int>(sectionReading.size()))
-    return sectionReading[currentSection].c_str();
-  return resultReading.c_str();
-}
-
-const char* EpubReaderWordLookupActivity::visibleGrammar() const {
-  if (!sectionGrammar.empty() && currentSection < static_cast<int>(sectionGrammar.size()))
-    return sectionGrammar[currentSection].c_str();
-  return resultGrammar.c_str();
-}
-
-const char* EpubReaderWordLookupActivity::visibleLabel() const {
-  if (onLoadingPage()) return nullptr;
-  if (!sectionLabel.empty() && currentSection < static_cast<int>(sectionLabel.size()) &&
-      !sectionLabel[currentSection].empty()) {
-    return sectionLabel[currentSection].c_str();
-  }
-  if (!resultDictionaryLabel.empty()) return resultDictionaryLabel.c_str();
-  return resultSource;
-}
-
-void EpubReaderWordLookupActivity::renderContentArea(const Rect& body) {
-  // Built-in font on purpose, NOT SETTINGS.getReaderFontId(): the lookup panel's definitions
-  // and UI already render in built-in fonts, so an SD reader font (e.g. UD Digi Kyokasho) made
-  // the headword a different typeface than the rest of the view -- and pulled whole SD font
-  // groups (16KB decompression buffers each) into a heap that is already at its tightest here.
-  const int defFont = DefinitionText::wordLookupFontId();
-  const uint16_t defScale = DefinitionText::wordLookupFontScale();
-  sdFontSystem.ensureWordLookupFallback(renderer, defFont, DefinitionText::wordLookupFontPointSize());
-
-  // Bulk-load every glyph the headword + definition need before drawing/measuring any of them --
-  // same fix, and same root cause, as the vertical-page-turn slowness fixed earlier this session.
-  // Without this, dictionary definitions (which merge up to 5 entries and can run to hundreds of
-  // characters spanning many different compressed font groups) fall through the slow one-by-one
-  // glyph fallback path a character at a time. ONE prewarm per string: the FontDecompressor reuses
-  // its 4 page-buffer slots WITHIN a call but not across calls, so per-line prewarming exhausts
-  // them ("All 4 slots full") and is slower, not faster.
-  if (hasResult) {
-    if (auto* fcm = renderer.getFontCacheManager()) {
-      fcm->clearCache();
-      // Prewarm only the ON-SCREEN slice of the definition. A merged 5-entry
-      // definition can run to thousands of bytes, but only ~13 lines show; warming the whole
-      // thing was the ~1s-per-step navigation cost (renders serialize on the RenderLock, so a
-      // slow render stalls the next keypress). ~1KB covers a full screen of Latin OR CJK. Only
-      // when scrollOffset==0 (navigating a new word); a scrolled view warms the whole definition
-      // since its visible window is further in. Regular plus the exact bold lines use at most
-      // the decompressor's four slots; italic Latin translations load cheaply on demand.
-      constexpr size_t kVisiblePrewarmBytes = 1024;
-      const std::string& shown = visibleDefinition();
-      if (scrollOffset == 0 && shown.size() > kVisiblePrewarmBytes) {
-        size_t cut = kVisiblePrewarmBytes;  // back up to a UTF-8 lead byte so the last char is whole
-        while (cut > 0 && (static_cast<unsigned char>(shown[cut]) & 0xC0) == 0x80) cut--;
-        std::string head = shown.substr(0, cut);
-        DefinitionText::prewarmStyledText(renderer, defFont, head);
-      } else {
-        DefinitionText::prewarmStyledText(renderer, defFont, shown);
-      }
-    }
-  }
-
-  if (scan.selectableGlyphs.empty() || !hasResult || onLoadingPage()) {
-    // "No match found" is only the truth once nothing is still in flight; during fast
-    // navigation or while the progressive scan is still mapping the page, show Loading.
-    const bool stillWorking = lookupInFlight || !scan.isDone() || selectionWalk == SelectionWalk::Running;
-    const char* message = tr(STR_NO_MATCH);
-    if (stillWorking)
-      message = tr(STR_LOADING);
-    else if (lowMemoryResult)
-      message = tr(STR_LOW_MEMORY_RETRY);
-    UITheme::drawCenteredText(renderer, body, UI_12_FONT_ID, body.y + body.height / 2, message, true);
-  } else {
-    DefinitionText::EntryMetadata metadata{visibleReading(), visibleGrammar()};
-    const int defLineH = renderer.getLineHeightScaled(defFont, defScale);
-    const int metadataLines = DefinitionText::entryMetadataLineCount(renderer, body, defFont, defScale, metadata);
-    const int definitionScroll = std::max(0, scrollOffset - metadataLines);
-    Rect definitionBody = body;
-    const int metadataEndY =
-        DefinitionText::drawEntryMetadata(renderer, body, defFont, defScale, metadata, scrollOffset, defLineH);
-    definitionBody.y = metadataEndY - std::min(scrollOffset, metadataLines) * defLineH;
-    definitionBody.height = std::max(0, body.y + body.height - definitionBody.y);
-
-    const int maxWidth = definitionBody.width;
-    const int textX = definitionBody.x;
-    const int defY = definitionBody.y;
-
-    const int maxDefY = definitionBody.y + definitionBody.height;
-    const auto wrap = DefinitionText::drawWrapped(renderer, defFont, visibleDefinition(), textX, defY, defLineH,
-                                                  maxWidth, maxDefY, definitionScroll, defScale);
-
-    totalLines = metadataLines + wrap.totalLines;
-    // Leave at least a screenful visible: max scroll = total - capacity
-    visibleCapacity = std::max(1, body.height / defLineH);
-    maxScroll = std::max(0, totalLines - visibleCapacity);
-  }
-}
-
 void EpubReaderWordLookupActivity::render(RenderLock&&) {
   if (mode == Mode::Select) {
     renderSelect();
@@ -2741,19 +2363,32 @@ void EpubReaderWordLookupActivity::render(RenderLock&&) {
     }
     return;
   }
+  // The entry is found and loop() opens its panel on the next pass, which paints itself. A card
+  // drawn here in between read "No match found" for a word that had matched.
+  if (hasResult && !lookupInFlight && !panelFailed) return;
+  // Until the definition panel opens: the page with its word, and a card saying the lookup runs.
+  drawPageBehindPanel();
+  const auto layout = DictionaryPanel::draw(renderer, "", nullptr, nullptr, nullptr, false, false);
+  const bool stillWorking = lookupInFlight || !scan.isDone() || selectionWalk == SelectionWalk::Running;
+  const char* message = stillWorking                     ? tr(STR_LOADING)
+                        : lowMemoryResult || panelFailed ? tr(STR_LOW_MEMORY_RETRY)
+                                                         : tr(STR_NO_MATCH);
+  UITheme::drawCenteredText(renderer, layout.body, UI_12_FONT_ID, layout.body.y + layout.body.height / 2, message,
+                            true);
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), stillWorking ? "" : tr(STR_SELECT), "", "");
+  DictionaryPanel::clearButtonHints(renderer);
+  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
 
+// The page behind the definition panel, with the looked-up word highlighted. Runs on the render
+// task, as the panel's backdrop too.
+void EpubReaderWordLookupActivity::drawPageBehindPanel() {
   // The card floats over the page, so the page has to be in the framebuffer first. Select mode
   // normally guarantees that, but a long press skips it and can arrive with a framebuffer the
   // chapter build used as scratch -- the card then sat on a blank screen on the first lookup
   // after opening a book. A failed repaint leaves the flag clear, so the next render retries.
   bool pageJustRepainted = false;
-  if (pageBehindCard && mappedInput.hasTouch()) {
-    portENTER_CRITICAL(&boxMux);
-    const bool handlesMoved = clipHandles.valid() && cursorBoxCount > 0 &&
-                              (cursorBoxes[0].x != clipHandles.first.x || cursorBoxes[0].y != clipHandles.first.y);
-    portEXIT_CRITICAL(&boxMux);
-    if (handlesMoved) pageBehindCard = false;  // the old handles go with the repaint
-  }
   if (selectCtx.valid() && !pageBehindCard) {
     renderer.clearScreen();
     pageBehindCard = selectCtx.repaintPage(selectCtx.repaintCtx);
@@ -2774,104 +2409,161 @@ void EpubReaderWordLookupActivity::render(RenderLock&&) {
     portEXIT_CRITICAL(&boxMux);
     drawnBoxCount = boxes;
     invertBoxes(drawnBoxes, drawnBoxCount);
-    if (mappedInput.hasTouch() && boxes > 0) {
-      const HighlightBox& a = drawnBoxes[0];
-      const HighlightBox& b = drawnBoxes[boxes - 1];
-      LookupClipHandles handles;
-      handles.set(Rect{a.x, a.y, a.w, a.h}, Rect{b.x, b.y, b.w, b.h}, !selectCtx.lines);
-      handles.draw(renderer);
-      portENTER_CRITICAL(&boxMux);
-      clipHandles = handles;
-      portEXIT_CRITICAL(&boxMux);
-    }
-  }
-
-  // Counter, right-aligned on the headword line. Paged mode counts pages of the definition;
-  // free-scrolling mode keeps the word position within the page (35/50), whose total is
-  // unknown until the progressive scan finishes -- an ellipsis stands in meanwhile.
-  std::string counterText;
-  if (hasResult && !scan.selectableGlyphs.empty()) {
-    if (pagedDefinition()) {
-      // Which source you are on, not which word on the page -- the word count belongs to the
-      // selection view, and 1/834 says nothing about the entry you are reading.
-      if (pageCount() > 1) {
-        counterText = std::to_string(currentSection + 1) + "/" + std::to_string(pageCount());
-      }
-    } else {
-      counterText = std::to_string(cursorIndex + 1) + "/" +
-                    (scan.isDone() ? std::to_string(scan.selectableGlyphs.size()) : std::string("\xe2\x80\xa6"));
-    }
-  }
-
-  if (hasResult) {
-    // DictionaryPanel paints its fixed 12pt bold header before the body renderer runs. Warm that
-    // exact face first; otherwise the first CJK lookup can resolve through the fallback after the
-    // panel is already on screen, and only the next navigation appears in the right typeface.
-    constexpr int kPanelHeaderFont = NOTOSERIF_12_FONT_ID;
-    sdFontSystem.ensureWordLookupFallback(renderer, kPanelHeaderFont, 12);
-    if (auto* fcm = renderer.getFontCacheManager()) {
-      fcm->clearCache();
-      renderer.prewarmText(kPanelHeaderFont, visibleHeadword(), 1 << EpdFontFamily::BOLD);
-    }
-  }
-
-  // The panel is opaque and always covers the same rectangle, so a re-render overwrites the
-  // previous one; the reader's page stays visible around it instead of being cleared away.
-  const auto layout = DictionaryPanel::draw(renderer, hasResult ? visibleHeadword() : "", visibleLabel(),
-                                            counterText.empty() ? nullptr : counterText.c_str(), visibleKind(),
-                                            hasResult && mappedInput.hasTouch(), hasResult && miningFeedback_.saved());
-  renderContentArea(layout.body);
-  DictionaryPanel::drawPopup(renderer, layout, miningFeedback_.popupText(millis()));
-
-  // Directional labels, not mapLabels: the hint has to name the direction the button moves the
-  // selection ON THE ROTATED SCREEN. mapLabels only ever flipped a fixed left/right pair, so in
-  // landscape the front buttons still read "Left"/"Right" while actually moving up and down.
-  const auto labels =
-      mappedInput.mapDirectionalLabels(tr(STR_BACK),
-                                       !hasResult                ? tr(STR_SELECT)
-                                       : miningFeedback_.saved() ? tr(STR_MINING_SAVED)
-                                                                 : tr(STR_MINING_SAVE),
-                                       tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  DictionaryPanel::clearButtonHints(renderer);
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-
-  if (!initialRenderDone) {
-    renderer.displayBuffer();
-    initialRenderDone = true;
-    fastRefreshCount = 0;
-  } else {
-    fastRefreshCount++;
-    if (fastRefreshCount >= kFullRefreshInterval) {
-      renderer.displayBuffer(HalDisplay::HALF_REFRESH);
-      fastRefreshCount = 0;
-    } else {
-      renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-    }
-  }
-
-  // The framebuffer owns the finished pixels; keeping the decompressed glyph data until the next
-  // keypress only fragments the heap while the dictionary caches are resident.
-  //
-  // clearCache(), NOT releaseAllFontMemory(): the latter additionally wipes each SD font's
-  // persistent measurement caches -- the advance table and the kern/ligature class maps -- which
-  // are not decompressed glyph data and are not what this is trying to reclaim. They then have to
-  // be re-read from SD for the very next render, which measured ~250ms of "Kern classes + lig
-  // loaded" and "Advance table +368 from SD" after every single definition. Free the glyph data,
-  // keep the measurements. (The glyph slab is already suspended for the whole session in
-  // onEnter(), so nothing is holding it here either.)
-  // FontDecompressor::clearCache(), not FontCacheManager::clearCache(): the latter also runs
-  // SdCardFont::clearCache() -> resetStyleMiniData(), dropping each style's 24-27KB mini-bitmap
-  // arena and moving the shortage to the next render ("Failed to allocate mini bitmap"). Same
-  // reasoning as the pre-read reclaim in performLookup().
-  if (auto* fcm = renderer.getFontCacheManager()) {
-    if (auto* fd = fcm->getDecompressor()) fd->clearCache();
   }
 }
 
-void EpubReaderWordLookupActivity::countLookup() {
-  if (!hasResult || resultHeadword.empty() || countedLookups_.size() >= MAX_COUNTED_LOOKUPS) return;
-  const auto hash = static_cast<uint32_t>(std::hash<std::string>{}(resultHeadword));
-  if (std::find(countedLookups_.begin(), countedLookups_.end(), hash) != countedLookups_.end()) return;
-  if (countedLookups_.empty()) countedLookups_.reserve(32);
-  countedLookups_.push_back(hash);
+// The result's pages from `first` on as panel entries, each with the card a save writes. The
+// definition text moves into the entries: the panel owns what it shows.
+void EpubReaderWordLookupActivity::appendEntries(const size_t first,
+                                                 std::vector<DictionaryDefinitionActivity::Entry>& out) {
+  const std::string_view resultLabel = !resultDictionaryLabel.empty()
+                                           ? std::string_view(resultDictionaryLabel)
+                                           : std::string_view(resultSource ? resultSource : "");
+  // Filed under the book's language (the dictionary folder follows it); a book with no tag is
+  // Japanese, which is the only language the panel served before Chinese joined it.
+  std::string language = sentencemining::languageForDictionary("", mining_.bookLanguage);
+  if (language.empty()) language = sentencemining::JAPANESE;
+  const auto add = [&](std::string headword, std::string definition, std::string reading, std::string grammar,
+                       const StrId kind, const std::string_view label, std::string sentence,
+                       const std::string& dictFurigana) {
+    DictionaryDefinitionActivity::Entry entry;
+    entry.definitionText = true;
+    entry.kind = kind;
+    entry.dictName = std::string(label);
+    auto& card = entry.draft.card;
+    card.word = headword;
+    card.reading = DefinitionText::readingText(reading);
+    // The page's own furigana first, then the dictionary's; either must read as the card's reading.
+    std::string fromPage = furigana::adaptToHeadword(pageFurigana, headword);
+    if (furigana::matchesReading(fromPage, card.reading)) {
+      card.furigana = std::move(fromPage);
+    } else if (furigana::matchesReading(dictFurigana, card.reading)) {
+      card.furigana = dictFurigana;
+    }
+    card.sentence = sentence.empty() ? miningSentence() : std::move(sentence);
+    card.book = mining_.bookTitle;
+    card.author = mining_.bookAuthor;
+    // The footer label is "JMdict | Tatoeba [1][2]"; the card names the dictionary only.
+    card.dictionary = std::string(label.substr(0, label.find(" | ")));
+    entry.draft.language = language;
+    entry.draft.bookPath = mining_.bookPath;
+    entry.headword = std::move(headword);
+    entry.definition = std::move(definition);
+    entry.reading = std::move(reading);
+    entry.grammar = std::move(grammar);
+    out.push_back(std::move(entry));
+  };
+  if (sectionText.empty()) {
+    if (first > 0 || !hasResult) return;
+    // One scrolling text: the opened word without per-source pages.
+    add(resultHeadword, std::move(resultDefinition), resultReading, resultGrammar,
+        resultSource ? dictsource::kind(resultDict) : StrId::STR_NONE_OPT, resultLabel, std::string(), resultFurigana);
+    return;
+  }
+  out.reserve(out.size() + (sectionText.size() - std::min(first, sectionText.size())));
+  for (size_t i = first; i < sectionText.size(); i++) {
+    const std::string_view label = !sectionLabel[i].empty() ? std::string_view(sectionLabel[i]) : resultLabel;
+    add(!sectionHead[i].empty() ? sectionHead[i] : resultHeadword, std::move(sectionText[i]), sectionReading[i],
+        sectionGrammar[i], sectionKind[i], label, selectionMiningSentence(i), sectionFurigana[i]);
+  }
+}
+
+bool EpubReaderWordLookupActivity::stepWord(void* ctx, const int direction,
+                                            std::vector<DictionaryDefinitionActivity::Entry>& out) {
+  auto* self = static_cast<EpubReaderWordLookupActivity*>(ctx);
+  const int from = self->cursorIndex;
+  self->moveCursor(direction);
+  self->appendEntries(0, out);
+  // A word that could not be read (low memory) leaves the panel on the word it shows: so does
+  // the cursor, or the next step would start from a word the reader never saw.
+  if (out.empty()) self->cursorIndex = from;
+  return !out.empty();
+}
+
+// The page keeps being mapped while the panel is up, so the cursor can cycle and the scan cache
+// gets written on exit.
+bool EpubReaderWordLookupActivity::scanTick(void* ctx) {
+  auto* self = static_cast<EpubReaderWordLookupActivity*>(ctx);
+  if (!self->scan.isDone() && self->stepScan(40)) DictIndex::logAndResetStats("progressive scan complete");
+  return !self->scan.isDone();
+}
+
+// A touch selection's further words, a slice of the walk at a time while the panel is up.
+bool EpubReaderWordLookupActivity::nextSelectionEntries(void* ctx,
+                                                        const std::vector<DictionaryDefinitionActivity::Entry>&,
+                                                        std::vector<DictionaryDefinitionActivity::Entry>& fresh) {
+  auto* self = static_cast<EpubReaderWordLookupActivity*>(ctx);
+  if (self->selectionWalk != SelectionWalk::Running) return false;
+  const bool hadResult = self->hasResult;
+  const size_t before = self->sectionText.size();
+  self->stepSelectionWalk();
+  self->appendEntries(hadResult ? before : 0, fresh);
+  return self->selectionWalk == SelectionWalk::Running;
+}
+
+StrId EpubReaderWordLookupActivity::selectionFailure(void* ctx) {
+  return static_cast<EpubReaderWordLookupActivity*>(ctx)->lowMemoryResult ? StrId::STR_LOW_MEMORY_RETRY
+                                                                          : StrId::STR_NO_MATCH;
+}
+
+void EpubReaderWordLookupActivity::drawBackdrop(void* ctx) {
+  static_cast<EpubReaderWordLookupActivity*>(ctx)->drawPageBehindPanel();
+}
+
+// The entry opens in the shared definition panel over the page; this activity keeps the page, its
+// word cursor and the scan, and takes over again when the panel returns.
+void EpubReaderWordLookupActivity::openPanel() {
+  const bool selectionRunning = selectionWalk == SelectionWalk::Running;
+  std::vector<DictionaryDefinitionActivity::Entry> entries;
+  appendEntries(0, entries);
+  if (entries.empty() && !selectionRunning) return;
+  auto panel = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, std::move(entries));
+  if (!panel) {
+    LOG_ERR("WLA", "OOM: definition panel");
+    panelFailed = true;  // shown as low memory until Confirm retries
+    requestUpdate();
+    return;
+  }
+  panelOpen = true;
+  panel->setHostTick({this, &EpubReaderWordLookupActivity::scanTick});
+  if (!sectionText.empty()) panel->setStartEntry(static_cast<size_t>(std::max(0, currentSection)));
+  if (selectionRunning) {
+    panel->setMoreEntries(
+        {this, &EpubReaderWordLookupActivity::nextSelectionEntries, &EpubReaderWordLookupActivity::selectionFailure});
+  }
+  // Without word geometry the entry is one text, and reading past it moves to the next word.
+  if (!pagedDefinition()) panel->setWordSteps({this, &EpubReaderWordLookupActivity::stepWord});
+  if (selectCtx.valid()) {
+    panel->setBackdrop({this, &EpubReaderWordLookupActivity::drawBackdrop});
+    if (mappedInput.hasTouch() && cursorBoxCount > 0) {
+      // A drag on the word's handles turns the lookup into a clip selection of that word.
+      portENTER_CRITICAL(&boxMux);
+      const HighlightBox a = cursorBoxes[0];
+      const HighlightBox b = cursorBoxes[cursorBoxCount - 1];
+      portEXIT_CRITICAL(&boxMux);
+      LookupClipHandles handles;
+      handles.set(Rect{a.x, a.y, a.w, a.h}, Rect{b.x, b.y, b.w, b.h}, !selectCtx.lines);
+      panel->setClipHandles(handles);
+    }
+  }
+  panel->setNestedLookup({nullptr, &japanese_nested::lookup});
+  panel->setPageTurnReversed(pageTurnReversed);
+  if (SETTINGS.vocabularyHistoryEnabled) panel->setVocabulary(vocabularyContext(mining_));
+  startActivityForResult(std::move(panel), [this](const ActivityResult& result) {
+    panelOpen = false;
+    if (std::holds_alternative<ClipStartResult>(result.data)) {
+      ActivityResult forward;
+      forward.data = std::get<ClipStartResult>(result.data);
+      setResult(std::move(forward));
+      finish();
+      return;
+    }
+    // Back steps out of the definition onto the page it came from, keeping the scan and the
+    // cursor; a tap outside, the power click and a page without word geometry go to the book.
+    if (result.isCancelled || std::holds_alternative<LookupChainCloseResult>(result.data) || !selectCtx.valid()) {
+      finishCancelled();
+      return;
+    }
+    returnToSelect();
+  });
 }

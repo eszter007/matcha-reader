@@ -39,7 +39,7 @@ std::string decodeUriEscapes(const std::string& path) {
   return decoded;
 }
 
-bool hasCompleteBmp(const char* moduleName, const char* path) {
+bool hasCompleteBmp(const char* moduleName, const char* path, uint16_t* reserved1) {
   HalFile file;
   if (!Storage.openFileForRead(moduleName, path, file)) return false;
   // 14-byte file header plus a 40-byte BITMAPINFOHEADER: the smallest BMP this code ever writes.
@@ -59,6 +59,7 @@ bool hasCompleteBmp(const char* moduleName, const char* path) {
   };
 
   const uint32_t declared = le32(2);
+  if (reserved1) *reserved1 = le16(6);
   const uint32_t pixelOffset = le32(10);
   const uint32_t dibSize = le32(14);
   const int32_t width = static_cast<int32_t>(le32(18));

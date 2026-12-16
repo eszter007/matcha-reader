@@ -1,11 +1,13 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include <CrossPointSettings.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalGPIO.h>
 #include <HalTiltSensor.h>
 #include <Logging.h>
+#include <TrustedTime.h>
 #include <components/bars/tap-zones.h>
 
 #include <cctype>
@@ -20,6 +22,8 @@
 #include "MappedInputManager.h"
 #include "ReadingStatsStore.h"
 #include "activities/ActivityManager.h"
+#include "stats/PendingSessions.h"
+#include "util/StatsDay.h"
 
 namespace ReaderUtils {
 
@@ -84,12 +88,22 @@ inline bool flushReadingStats(unsigned long& sessionStartMs, const bool force = 
   // longer tracks that choice. localtime_r into a stack tm: the shared static buffer
   // is not safe with the render task also converting time.
   const time_t now = time(nullptr);
+  // The clock is a guess after a power loss on a board without an RTC: hold the minutes until
+  // the first sync says which day they belong to (see PendingSessions).
+  if (trustedtime::clockEstimated()) {
+    if (!pendingsessions::add(static_cast<int64_t>(now), minutes, bookPath, language)) return false;
+    sessionStartMs = pause ? millis() : sessionStartMs + static_cast<unsigned long>(minutes) * 60000UL;
+    return true;
+  }
   struct tm t = {};
   localtime_r(&now, &t);
+  // The day counts from Settings > Insights > Day Starts At; the time-of-day bucket uses the clock.
+  struct tm day = {};
+  statsday::localDate(now, day);
   ReadingStatsStore::Change update;
-  update.year = static_cast<uint16_t>(t.tm_year + 1900);
-  update.month = static_cast<uint8_t>(t.tm_mon + 1);
-  update.day = static_cast<uint8_t>(t.tm_mday);
+  update.year = static_cast<uint16_t>(day.tm_year + 1900);
+  update.month = static_cast<uint8_t>(day.tm_mon + 1);
+  update.day = static_cast<uint8_t>(day.tm_mday);
   update.minutes = minutes;
   if (update.year >= 2020) update.timeOfDay = ReadingStatsStore::timeOfDay(t.tm_hour);  // an unset clock has no hour
   update.bookPath = bookPath;
@@ -125,9 +139,12 @@ inline bool gestureAllowsTap(const uint8_t gesture) {
 
 // No page-turn gesture uses taps, so a short tap on a word is free: it looks the word up and a hold
 // starts a clipping. A tap on empty space keeps the reader menu.
+// A tap on a word looks it up whenever no page turn claims the tap: touch controls off, or both
+// page-turn gestures without a tap.
 inline bool tapLooksUp(const MappedInputManager& input) {
-  return input.hasTouch() && SETTINGS.touchReaderControls && !gestureAllowsTap(SETTINGS.pageTurnGesture) &&
-         !gestureAllowsTap(SETTINGS.previousPageGesture);
+  if (!input.hasTouch()) return false;
+  if (!SETTINGS.touchReaderControls) return true;
+  return !gestureAllowsTap(SETTINGS.pageTurnGesture) && !gestureAllowsTap(SETTINGS.previousPageGesture);
 }
 
 inline bool isRtlBookLanguage(std::string_view tag) {
@@ -199,13 +216,11 @@ inline PageTurnResult detectPageTurnImpl(const MappedInputManager& input, const 
   // apply to them -- they are added after the swap below, and a button set to "Next Page"
   // advances in a tategaki book exactly as it does in a horizontal one. The shared roles keep
   // being reversed, which is what that setting is for.
-  const bool explicitPrev =
-      input.sideActionFired(CrossPointSettings::SIDE_BTN_PREV_PAGE) ||
-      (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PWR_PREV_PAGE &&
-       input.wasReleased(MappedInputManager::Button::Power) && !gpio.wasReleased(HalGPIO::BTN_DOWN));
-  const bool explicitNext = input.sideActionFired(CrossPointSettings::SIDE_BTN_NEXT_PAGE) ||
-                            (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PAGE_TURN &&
-                             input.wasReleased(MappedInputManager::Button::Power));
+  const bool explicitPrev = input.sideActionFired(CrossPointSettings::SIDE_BTN_PREV_PAGE) ||
+                            input.wasPowerAction(CrossPointSettings::SHORT_PWRBTN::PWR_PREV_PAGE);
+  const bool explicitNext =
+      input.sideActionFired(CrossPointSettings::SIDE_BTN_NEXT_PAGE) ||
+      (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PAGE_TURN && input.wasPowerSingleClick());
   const bool tilt = tiltPrev || tiltNext;
   if (reversed) return {next || explicitPrev, prev || explicitNext, tilt};
   return {prev || explicitPrev, next || explicitNext, tilt};
@@ -241,8 +256,7 @@ inline PageTurnResult detectPageTurnForOrientation(const MappedInputManager& inp
 // Word Lookup. What it DOES depends on the view: on the page it selects the highlighted word;
 // in the definition it closes the dictionary outright.
 inline bool wordLookupPowerClick(const MappedInputManager& input) {
-  return SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::WORD_LOOKUP &&
-         input.wasReleased(MappedInputManager::Button::Power) && !gpio.wasReleased(HalGPIO::BTN_DOWN);
+  return input.wasPowerAction(CrossPointSettings::SHORT_PWRBTN::WORD_LOOKUP);
 }
 
 // Stepping inside a panel that has no pages of its own (word select, a definition): the X3/X4
@@ -254,12 +268,8 @@ enum class PanelStep : uint8_t { None, Previous, Next };
 inline PanelStep lookupPanelStep(const MappedInputManager& input) {
   if (input.sideActionFired(CrossPointSettings::SIDE_BTN_PREV_PAGE)) return PanelStep::Previous;
   if (input.sideActionFired(CrossPointSettings::SIDE_BTN_NEXT_PAGE)) return PanelStep::Next;
-  // Skipped when Down is also released so the screenshot combo does not step the cursor.
-  if (!input.wasReleased(MappedInputManager::Button::Power) || gpio.wasReleased(HalGPIO::BTN_DOWN)) {
-    return PanelStep::None;
-  }
-  if (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PWR_PREV_PAGE) return PanelStep::Previous;
-  if (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::PAGE_TURN) return PanelStep::Next;
+  if (input.wasPowerAction(CrossPointSettings::SHORT_PWRBTN::PWR_PREV_PAGE)) return PanelStep::Previous;
+  if (input.wasPowerAction(CrossPointSettings::SHORT_PWRBTN::PAGE_TURN)) return PanelStep::Next;
   return PanelStep::None;
 }
 
@@ -360,12 +370,9 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
 // so it remains free in tap mode. The Off/Swipe Up
 // alternatives are only surfaced on home-key boards (SettingsList), where the
 // menu stays reachable through the key's long-press function.
-inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager& input) {
-  if (!input.hasTouch()) return false;
+// The centre third of the screen, where a tap opens the reader menu when Show Reader Menu is Tap.
+inline bool isInTouchMenuZone(const GfxRenderer& renderer, const int x, const int y) {
   if (SETTINGS.showReaderMenu != CrossPointSettings::READER_MENU_TAP) return false;
-  int x = 0;
-  int y = 0;
-  if (!input.wasScreenTapped(x, y)) return false;
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
   const int zoneWidth = width / 3;
@@ -373,10 +380,19 @@ inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager
   return x >= zoneWidth && x < width - zoneWidth && y >= zoneHeight && y < height - zoneHeight;
 }
 
+// Touch off disables the tap like other page taps. The menu then needs Confirm
+// or a power-button shortcut; the control center can turn touch back on.
+inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager& input) {
+  if (!input.hasTouch()) return false;
+  if (!SETTINGS.touchReaderControls) return false;
+  int x = 0;
+  int y = 0;
+  return input.wasScreenTapped(x, y) && isInTouchMenuZone(renderer, x, y);
+}
+
 // Reader menu opens on the menu edge-swipe or a center-third tap. Home-key
 // actions are configured separately from screen gestures.
-// Menu gestures honor showReaderMenu independently of touchReaderControls,
-// which only gates page-turn touch zones in detectTouchPageTurn().
+// Swipe Up still opens the menu with touch off; the center tap does not.
 // A vertical swipe inside a dictionary panel: +1 to read further down a long entry (finger moves
 // up, as when scrolling on a phone), -1 to go back up, 0 otherwise. Independent of
 // touchReaderControls on purpose -- that setting chooses how PAGES turn, and scrolling an entry
@@ -453,36 +469,13 @@ inline void displayGrayBaseWithRefreshCycle(const GfxRenderer& renderer, int& pa
   pagesUntilFullRefresh--;
 }
 
-// Grayscale anti-aliasing pass. Renders content twice (LSB + MSB) to build
-// the grayscale buffer. Only the content callback is re-rendered — status bars
-// and other overlays should be drawn before calling this.
-// Kept as a template to avoid std::function overhead; instantiated once per reader type.
-template <typename RenderFn>
-void renderAntiAliased(GfxRenderer& renderer, RenderFn&& renderFn) {
-  if (!renderer.storeBwBuffer()) {
-    LOG_ERR("READER", "Failed to store BW buffer for anti-aliasing");
-    // A combined-base panel may still hold a deferred B/W activation; flush it
-    // so the page reaches the panel even without its grays.
-    if (renderer.grayscaleCapabilities().base == HalDisplay::GrayscaleBase::Combined)
-      renderer.cleanupGrayscaleWithFrameBuffer();
-    return;
-  }
-
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-  renderFn();
-  renderer.copyGrayscaleLsbBuffers();
-
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
-  renderFn();
-  renderer.copyGrayscaleMsbBuffers();
-
-  renderer.displayGrayBuffer();
-  renderer.setRenderMode(GfxRenderer::BW);
-
-  renderer.restoreBwBuffer();
-}
+// Book page presentation: lets the panel use its reading waveform.
+struct ReaderRefreshScope {
+  ReaderRefreshScope() { display.setReaderRefresh(true); }
+  ~ReaderRefreshScope() { display.setReaderRefresh(false); }
+  ReaderRefreshScope(const ReaderRefreshScope&) = delete;
+  ReaderRefreshScope& operator=(const ReaderRefreshScope&) = delete;
+};
 
 struct BackNavCallback {
   void* ctx;
@@ -498,6 +491,11 @@ struct BackNavCallback {
 // - with backShortToFileBrowser: go to file browser.
 inline bool handleBackNavigation(const MappedInputManager& mappedInput, ActivityManager& activityManager,
                                  const char* filePath, BackNavCallback goHome) {
+  if (mappedInput.homeButtonAction() == HomeButtonAction::FileBrowser) {
+    activityManager.goToFileBrowser(filePath);
+    return true;
+  }
+
   // The reading surface deliberately has no left-edge swipe-to-exit path: in
   // swipe page-turn mode a right swipe must page back instead. Home remains
   // available through the board's dedicated Home gesture/key. Back swipes stay
@@ -508,8 +506,12 @@ inline bool handleBackNavigation(const MappedInputManager& mappedInput, Activity
     return false;
   }
 
-  const bool backTriggered = mappedInput.wasLongPressed(MappedInputManager::Button::Back, GO_BACK_OR_HOME_MS) ||
-                             mappedInput.wasReleased(MappedInputManager::Button::Back);
+  const bool isBackSharedWithPower = (BoardConfig::ACTIVE.input.back == BoardConfig::ACTIVE.input.power &&
+                                      BoardConfig::ACTIVE.input.back != BoardConfig::PIN_UNASSIGNED);
+  const bool backTriggered =
+      (!isBackSharedWithPower && mappedInput.wasLongPressed(MappedInputManager::Button::Back, GO_BACK_OR_HOME_MS)) ||
+      (mappedInput.wasReleased(MappedInputManager::Button::Back) &&
+       (!isBackSharedWithPower || mappedInput.getHeldTime() < GO_BACK_OR_HOME_MS));
   if (!backTriggered) return false;
 
   const bool longPress = mappedInput.getHeldTime() >= GO_BACK_OR_HOME_MS;

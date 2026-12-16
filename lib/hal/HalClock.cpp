@@ -106,14 +106,6 @@ bool HalClock::localTime(struct tm& out) const {
   return true;
 }
 
-bool HalClock::getTime(uint8_t& hour, uint8_t& minute) const {
-  struct tm local;
-  if (!localTime(local)) return false;
-  hour = static_cast<uint8_t>(local.tm_hour);
-  minute = static_cast<uint8_t>(local.tm_min);
-  return true;
-}
-
 bool HalClock::formatTime(char* buf, size_t bufSize, bool use12Hour) const {
   if (bufSize < (use12Hour ? 9u : 6u)) return false;
   struct tm local;
@@ -130,7 +122,7 @@ bool HalClock::formatTime(char* buf, size_t bufSize, bool use12Hour) const {
   return true;
 }
 
-bool HalClock::syncFromNTP() {
+bool HalClock::syncFromNTP(bool (*shouldAbort)(void* ctx), void* ctx) {
   if (WiFi.status() != WL_CONNECTED) {
     LOG_ERR("CLK", "WiFi not connected, cannot sync NTP");
     return false;
@@ -183,6 +175,11 @@ bool HalClock::syncFromNTP() {
       // WifiSelectionActivity latches clockHasBeenSynced on this result.
       return true;
     }
+    if (shouldAbort && shouldAbort(ctx)) {
+      LOG_INF("CLK", "NTP sync cancelled");
+      setTimezone(savedTz);
+      return false;
+    }
     delay(100);
   }
 
@@ -193,8 +190,8 @@ bool HalClock::syncFromNTP() {
 
 bool HalClock::systemTimeValid() { return time(nullptr) >= buildEpoch(); }
 
-void HalClock::restoreSystemTime() const {
-  if (systemTimeValid()) return;  // internal RTC timer survived (deep sleep / soft reset)
+bool HalClock::restoreSystemTime() const {
+  if (systemTimeValid()) return false;  // internal RTC timer survived (deep sleep / soft reset)
 
   time_t best = buildEpoch();
   char buf[24] = {};
@@ -209,6 +206,7 @@ void HalClock::restoreSystemTime() const {
   gmtime_r(&best, &timeinfo);
   LOG_INF("CLK", "System time restored to %04d-%02d-%02d %02d:%02d UTC (stash/build-date; sync via WiFi for exact)",
           timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday, timeinfo.tm_hour, timeinfo.tm_min);
+  return true;
 }
 
 void HalClock::persistSystemTime() const {

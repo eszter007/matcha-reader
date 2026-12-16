@@ -7,6 +7,13 @@
 #include <XteinkDetect.h>
 #include <esp_sleep.h>
 
+#if FREEINK_DEVICE_METALIO_EINK4
+#include <I2cBusLock.h>
+#include <Wire.h>
+#endif
+
+#include <atomic>
+
 #if FREEINK_DEVICE_LILYGO
 #include <BoardT5S3.h>
 #endif
@@ -85,6 +92,27 @@ HalGPIO::DeviceType detectDeviceTypeWithFingerprint() {
 
 }  // namespace
 
+// Touch controllers whose INT pulses while a report is pending: GT911 (unless the
+// INT-wake build owns the pin as a level wake source) and the Picco TMA525C.
+#define CROSSPOINT_TOUCH_EDGE_LATCH ((FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE) || FREEINK_TOUCH_TMA525C)
+
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+namespace {
+// Set by the ISR, cleared by consumeTouchEdge() in one atomic exchange so an
+// edge arriving between the read and the clear is never lost.
+std::atomic<bool> s_touchEdge{false};
+void IRAM_ATTR onTouchEdge() { s_touchEdge.store(true, std::memory_order_relaxed); }
+}  // namespace
+#endif
+
+bool HalGPIO::consumeTouchEdge() {
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  return s_touchEdge.exchange(false, std::memory_order_relaxed);
+#else
+  return false;
+#endif
+}
+
 void HalGPIO::begin() {
 #if FREEINK_MCU_C3
   _deviceType = detectDeviceTypeWithFingerprint();
@@ -108,7 +136,30 @@ void HalGPIO::begin() {
 #else
   _deviceType = DeviceType::X4;
 #endif
+  if (BoardConfig::ACTIVE.usbDetect >= 0 && !BoardConfig::ACTIVE.usbDetectActiveHigh) {
+    pinMode(BoardConfig::ACTIVE.usbDetect, INPUT_PULLUP);
+  }
   inputMgr.begin();
+#if FREEINK_DEVICE_METALIO_EINK4
+  slowMetalioBus();
+#endif
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  // Latch the touch INT edge so the idle loop can end its sleep slice on a
+  // touch (consumeTouchEdge), as it does on a button.
+  {
+    const auto controller = BoardConfig::ACTIVE.touch.controller;
+    bool latch = false;
+#if FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE
+    latch |= controller == BoardConfig::TouchController::Gt911;
+#endif
+#if FREEINK_TOUCH_TMA525C
+    latch |= controller == BoardConfig::TouchController::Tma525c;
+#endif
+    if (latch && inputMgr.hasTouch() && BoardConfig::ACTIVE.touch.irq >= 0) {
+      attachInterrupt(digitalPinToInterrupt(BoardConfig::ACTIVE.touch.irq), onTouchEdge, CHANGE);
+    }
+  }
+#endif
 #if FREEINK_DEVICE_LILYGO
   // T5S3 IO48 key sits behind the PCA9535 expander. Mirrors BoardT5S3::begin(), which also
   // re-inits I2C/SPI and is unsafe to call here. inputMgr.begin() has started Wire.
@@ -120,8 +171,61 @@ void HalGPIO::begin() {
 #endif
 }
 
+bool HalGPIO::injectTouch(const float nx, const float ny, const uint16_t holdMs) {
+  if (injTouchPending_ || injTouchDown_) return false;
+  injTouchX_ = nx;
+  injTouchY_ = ny;
+  injTouchHoldMs_ = holdMs;
+  injTouchPending_ = true;
+  return true;
+}
+
+void HalGPIO::updateInjectedTouch() {
+  injTouchDownEdge_ = injTouchReleaseEdge_ = injTouchTapEdge_ = injTouchLongEdge_ = false;
+  const unsigned long now = millis();
+  if (injTouchPending_) {
+    injTouchPending_ = false;
+    injTouchDown_ = injTouchDownEdge_ = true;
+    injTouchLongFired_ = false;
+    injTouchSuppressed_ = false;
+    injTouchDownSinceMs_ = now;
+    return;
+  }
+  if (!injTouchDown_) return;
+  const unsigned long held = now - injTouchDownSinceMs_;
+  if (!injTouchLongFired_ && held >= INJ_TOUCH_LONG_PRESS_MS) {
+    injTouchLongFired_ = injTouchLongEdge_ = true;
+    return;
+  }
+  if (held >= injTouchHoldMs_) {
+    injTouchDown_ = false;
+    injTouchReleaseEdge_ = !injTouchSuppressed_;
+    injTouchTapEdge_ = !injTouchLongFired_ && !injTouchSuppressed_;
+    injTouchLastHeldMs_ = held;
+    injTouchHeldValid_ = true;
+  }
+}
+
+#if FREEINK_DEVICE_METALIO_EINK4
+// At 400 kHz, gauge (BQ27220) traffic can leave the shared bus unusable for 2 s, and the button
+// expander, touch, RTC and IMU on it fail meanwhile. setClock() re-adds every device at the new speed; later
+// Wire.begin() calls leave a started bus as it is. The bus may not be up yet when begin() runs
+// (a late expander), so update() retries until it is.
+void HalGPIO::slowMetalioBus() {
+  if (metalioBusSlowed || !BoardConfig::isMetalioEInk4() || !i2cIsInit(0)) return;
+  const freeink::I2cBusLock busLock;
+  metalioBusSlowed = Wire.setClock(100000);
+  if (!metalioBusSlowed) LOG_ERR("GPIO", "I2C clock change to 100 kHz failed");
+}
+#endif
+
 void HalGPIO::update() {
+#if FREEINK_DEVICE_METALIO_EINK4
+  slowMetalioBus();
+#endif
   inputMgr.update();
+  if (inputMgr.wasTouchPressed()) injTouchHeldValid_ = false;  // a real touch reports its own time
+  updateInjectedTouch();
   // Synthetic press: down for at least one frame, released once its hold time has run.
   injPressed_ = 0;
   injReleased_ = 0;
@@ -192,11 +296,17 @@ bool HalGPIO::rawInputActive() {
 #if FREEINK_DEVICE_LILYGO
   if (BoardConfig::ACTIVE.board == BoardConfig::Board::LilyGoT5S3 && BoardT5S3::readButton()) return true;
 #endif
-  InputManager::ButtonAdcSample g1{}, g2{};
-  inputMgr.readButtonAdc(g1, g2);
-  // The Xteink ladder idles at the ADC full-scale rail (~4095); every button band sits below 3900.
-  constexpr int kIdleRailMin = 4000;
-  return (g1.raw >= 0 && g1.raw < kIdleRailMin) || (g2.raw >= 0 && g2.raw < kIdleRailMin);
+  // On the Xteink ladder these fields are button indices (0..5), not GPIOs. Read as pins they hit
+  // GPIO0..5, some of which idle LOW, and report a press that never ends.
+  if (BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::XteinkAdcLadder) {
+    const int8_t pins[] = {BoardConfig::ACTIVE.input.back, BoardConfig::ACTIVE.input.confirm,
+                           BoardConfig::ACTIVE.input.left, BoardConfig::ACTIVE.input.right,
+                           BoardConfig::ACTIVE.input.up,   BoardConfig::ACTIVE.input.down};
+    for (const int8_t pin : pins) {
+      if (pin >= 0 && digitalRead(pin) == LOW) return true;
+    }
+  }
+  return inputMgr.isAdcLadderPhysicallyPressed();
 }
 
 unsigned long HalGPIO::getHeldTime() const {
@@ -226,29 +336,70 @@ bool HalGPIO::isToggleSwitchOn() const { return inputMgr.isToggleSwitchOn(); }
 
 bool HalGPIO::wasHomeKeyLongPressed() const { return inputMgr.wasHomeKeyLongPressed(); }
 
-bool HalGPIO::wasTouchTap(float& nx, float& ny) const { return inputMgr.wasTouchTap(nx, ny); }
+bool HalGPIO::wasTouchTap(float& nx, float& ny) const {
+  if (injTouchTapEdge_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    return true;
+  }
+  return inputMgr.wasTouchTap(nx, ny);
+}
 
-bool HalGPIO::wasTouchDown(float& nx, float& ny) const { return inputMgr.wasTouchPressedAt(nx, ny); }
+bool HalGPIO::wasTouchDown(float& nx, float& ny) const {
+  if (injTouchDownEdge_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    return true;
+  }
+  return inputMgr.wasTouchPressedAt(nx, ny);
+}
 
-bool HalGPIO::wasTouchReleased() const { return inputMgr.wasTouchReleased(); }
+bool HalGPIO::wasTouchReleased() const { return injTouchReleaseEdge_ || inputMgr.wasTouchReleased(); }
 
 bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) const {
+  if (injTouchDown_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    heldMs = millis() - injTouchDownSinceMs_;
+    return !injTouchLongFired_ && !injTouchSuppressed_;
+  }
   return inputMgr.isTouchTapCandidate(nx, ny, heldMs);
 }
 
-bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const { return inputMgr.isTouchHeldAt(nx, ny); }
+bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const {
+  if (injTouchDown_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    return !injTouchSuppressed_;
+  }
+  return inputMgr.isTouchHeldAt(nx, ny);
+}
 
-bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const { return inputMgr.wasTouchLongPress(nx, ny); }
+bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const {
+  if (injTouchLongEdge_) {
+    nx = injTouchX_;
+    ny = injTouchY_;
+    return true;
+  }
+  return inputMgr.wasTouchLongPress(nx, ny);
+}
 
-void HalGPIO::suppressTouchContact() { inputMgr.suppressTouchContact(); }
+void HalGPIO::suppressTouchContact() {
+  if (injTouchDown_) injTouchSuppressed_ = true;
+  inputMgr.suppressTouchContact();
+}
 
-unsigned long HalGPIO::lastTouchHeldMs() const { return inputMgr.lastTouchHeldMs(); }
+unsigned long HalGPIO::lastTouchHeldMs() const {
+  return injTouchHeldValid_ ? injTouchLastHeldMs_ : inputMgr.lastTouchHeldMs();
+}
 
 bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const {
   return inputMgr.wasSwipe(nxStart, nyStart, nxEnd, nyEnd);
 }
 
-bool HalGPIO::wasTouchActivity() const { return inputMgr.wasTouchActivity(); }
+bool HalGPIO::wasTouchActivity() const {
+  return injTouchDownEdge_ || injTouchReleaseEdge_ || inputMgr.wasTouchActivity();
+}
 
 void HalGPIO::setSharedConfirmPowerShortPressEmitsPower(const bool enabled) {
   InputManager::setSharedConfirmPowerShortPressEmitsPower(enabled);
@@ -267,12 +418,15 @@ bool HalGPIO::isXteinkDevice() const {
          BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4;
 }
 
-bool HalGPIO::verifyPowerButtonWakeup() {
+bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
   // M5Paper v1.1: the classic ESP32's reset-to-setup() latency exceeds a normal
   // wheel click, so a click wake is always released before this samples and
   // verification would re-sleep on every wake. Its wheel has hard external
   // pull-ups, so the ghost-wake debounce this implements is not needed.
-  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::ACTIVE.input.power < 0) {
+  // Metalio: its power-switch chip already demanded a real press, and the board usually boots
+  // after the button is released, so a hold check would power it straight back off.
+  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::isMetalioEInk4() ||
+      BoardConfig::ACTIVE.input.power < 0) {
     return true;
   }
 
@@ -284,12 +438,15 @@ bool HalGPIO::verifyPowerButtonWakeup() {
     delay(1);
     inputMgr.update();
   }
-  return heldAtFirstSample && inputMgr.isPowerButtonPhysicallyPressed();
+  if (!heldAtFirstSample || !inputMgr.isPowerButtonPhysicallyPressed()) return false;
+
+  while (millis() < minimumHoldMs && inputMgr.isPowerButtonPhysicallyPressed()) delay(5);
+  return inputMgr.isPowerButtonPhysicallyPressed();
 }
 
 bool HalGPIO::isUsbConnected() const {
   if (!deviceIsX3() && BoardConfig::ACTIVE.usbDetect >= 0) {
-    return digitalRead(BoardConfig::ACTIVE.usbDetect) == HIGH;
+    return digitalRead(BoardConfig::ACTIVE.usbDetect) == (BoardConfig::ACTIVE.usbDetectActiveHigh ? HIGH : LOW);
   }
   // X3 uses GPIO20 for I2C, not USB detection. Boards without a digital
   // USB-detect line (e.g. Sticky, whose PWR_IN_VOLT is an analog
@@ -299,11 +456,18 @@ bool HalGPIO::isUsbConnected() const {
   // A charger IC that reports its input rail (BQ25896, SGM41562, M5 PMIC)
   // answers directly; otherwise infer from charging state, where charge
   // termination at 100% reads as "not connected".
+  // update() asks every loop pass and each answer here costs I2C reads, so it is reused for
+  // USB_INFER_INTERVAL_MS.
+  constexpr unsigned long USB_INFER_INTERVAL_MS = 1000;
+  const unsigned long now = millis();
+  if (usbInferredValid && now - usbInferredAt < USB_INFER_INTERVAL_MS) return usbInferred;
   static const BatteryMonitor battery;
   bool known = false;
   const bool present = battery.isExternalPowerPresent(&known);
-  if (known) return present;
-  return battery.isCharging();
+  usbInferred = known ? present : battery.isCharging();
+  usbInferredAt = now;
+  usbInferredValid = true;
+  return usbInferred;
 }
 
 bool HalGPIO::coldBootImpliesPowerButton() const {
@@ -327,7 +491,9 @@ HalGPIO::WakeupReason HalGPIO::getWakeupReason() const {
   const bool usbConnected = isUsbConnected();
 
   if (resetReason == ESP_RST_DEEPSLEEP &&
-      (wakeupCause == ESP_SLEEP_WAKEUP_GPIO || wakeupCause == ESP_SLEEP_WAKEUP_EXT1)) {
+      (wakeupCause == ESP_SLEEP_WAKEUP_GPIO || wakeupCause == ESP_SLEEP_WAKEUP_EXT1 ||
+       // enterDeepSleep() wakes through a timer after a press during the sleep sequence.
+       wakeupCause == ESP_SLEEP_WAKEUP_TIMER)) {
     return WakeupReason::PowerButton;
   }
   if (wakeupCause == ESP_SLEEP_WAKEUP_UNDEFINED && resetReason == ESP_RST_POWERON && !usbConnected &&

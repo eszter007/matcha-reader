@@ -55,6 +55,7 @@ class CoverGridHomeUi final : public UiAppHost {
   void drawHeaderBand();
   void drawEmpty(UiScreen& screen);
   void drawCurrent(UiScreen& screen, freeink::ui::Rect rect, int coverRowHeight);
+  void drawDetails(UiScreen& screen, freeink::ui::Rect rect);
   void drawGrid(UiScreen& screen);
   freeink::ui::Rect layoutGrid(freeink::ui::Rect rect);
   void drawTabs();

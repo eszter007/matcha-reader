@@ -8,6 +8,7 @@
 #include <Memory.h>
 #include <SdSystemDir.h>
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 
@@ -31,7 +32,8 @@ constexpr int STICKER_EDGE = 4;
 struct Art {
   int width = 0;
   int height = 0;
-  // Where the art sits inside the logo box: a custom logo smaller than the box is centred in it.
+  // Where the art sits inside the logo box: a custom logo smaller than the box is centred in it, the
+  // small cat goes to its bottom-right corner.
   int offsetX = 0;
   int offsetY = 0;
   // Exactly one is set. rle: the cat's run-length code. packed: a custom logo, 2 bits per pixel in
@@ -104,7 +106,7 @@ bool buildFootprint(Art& art) {
 
 // Decodes logo.bmp, scaled down (never up) to fit the logo box with a STICKER_EDGE white border.
 // On the dark screen it keeps its own colours inside its footprint, like the cat.
-bool loadCustomArt(const GrayLogo::Size size, const bool invertedScreen, Art& art) {
+bool loadCustomArt(const GrayLogo::Box box, const bool invertedScreen, Art& art) {
   std::string path;
   if (!sdsystem::findExistingUserFile(CUSTOM_LOGO_NAME, path)) return false;
   HalFile file;
@@ -124,8 +126,9 @@ bool loadCustomArt(const GrayLogo::Size size, const bool invertedScreen, Art& ar
   bitmap.setEvenLevels(true);
   bitmap.setTransparentAsWhite(true);
 
-  const int boxW = (size == GrayLogo::Size::Regular ? GrayLogo::WIDTH : GrayLogo::SMALL_WIDTH) - 2 * STICKER_EDGE;
-  const int boxH = (size == GrayLogo::Size::Regular ? GrayLogo::HEIGHT : GrayLogo::SMALL_HEIGHT) - 2 * STICKER_EDGE;
+  // Capped at the regular box, which the buffer sizes below assume.
+  const int boxW = std::min(box.width, GrayLogo::WIDTH) - 2 * STICKER_EDGE;
+  const int boxH = std::min(box.height, GrayLogo::HEIGHT) - 2 * STICKER_EDGE;
   const int srcW = bitmap.getWidth();
   const int srcH = bitmap.getHeight();
   const auto fit = logo_art::fitInBox(srcW, srcH, boxW, boxH);
@@ -179,8 +182,8 @@ bool loadCustomArt(const GrayLogo::Size size, const bool invertedScreen, Art& ar
   return !invertedScreen || buildFootprint(art);
 }
 
-bool loadBuiltinArt(const GrayLogo::Size size, Art& art) {
-  if (size == GrayLogo::Size::Regular) {
+bool loadBuiltinArt(const GrayLogo::Box box, Art& art) {
+  if (box.width >= GrayLogo::WIDTH && box.height >= GrayLogo::HEIGHT) {
     art.width = CAT_LOGO_WIDTH;
     art.height = CAT_LOGO_HEIGHT;
     art.rle = CatLogoRle;
@@ -200,23 +203,26 @@ bool loadBuiltinArt(const GrayLogo::Size size, Art& art) {
   }
   art.width = CAT_LOGO_SMALL_WIDTH;
   art.height = CAT_LOGO_SMALL_HEIGHT;
+  // A box sized for a custom logo can be larger: keep the cat in its bottom-right corner.
+  art.offsetX = std::max(0, box.width - CAT_LOGO_SMALL_WIDTH);
+  art.offsetY = std::max(0, box.height - CAT_LOGO_SMALL_HEIGHT);
   art.rle = art.owned.get();
   return true;
 }
 
 // The custom logo when logo.bmp loads, the cat otherwise. A failed load is not remembered, so
 // the next draw tries again.
-bool loadArt(const GrayLogo::Size size, const bool invertedScreen, Art& art) {
-  if (loadCustomArt(size, invertedScreen, art)) return true;
+bool loadArt(const GrayLogo::Box box, const bool invertedScreen, Art& art) {
+  if (loadCustomArt(box, invertedScreen, art)) return true;
   art = Art{};
-  return loadBuiltinArt(size, art);
+  return loadBuiltinArt(box, art);
 }
 
 // The art drawBase drew, kept for flushGrayPasses so it nudges the same pixels without decoding
 // or building the footprint a second time. Released when the gray passes end.
 struct BaseArt {
   Art art;
-  GrayLogo::Size size = GrayLogo::Size::Regular;
+  GrayLogo::Box box = GrayLogo::REGULAR_BOX;
   bool invertedScreen = false;
   bool valid = false;
 };
@@ -226,11 +232,16 @@ BaseArt baseArt;
 
 namespace GrayLogo {
 
-void drawBase(const GfxRenderer& renderer, const int x, const int y, const bool invertedScreen, const Size size) {
+bool customLogoPresent() {
+  std::string path;
+  return sdsystem::findExistingUserFile(CUSTOM_LOGO_NAME, path);
+}
+
+void drawBase(const GfxRenderer& renderer, const int x, const int y, const bool invertedScreen, const Box box) {
   baseArt = BaseArt{};
   Art& art = baseArt.art;
-  if (!loadArt(size, invertedScreen, art)) return;
-  baseArt.size = size;
+  if (!loadArt(box, invertedScreen, art)) return;
+  baseArt.box = box;
   baseArt.invertedScreen = invertedScreen;
   baseArt.valid = true;
   LogoCursor logo(art);
@@ -257,7 +268,7 @@ void drawBase(const GfxRenderer& renderer, const int x, const int y, const bool 
 
 void drawBw(const GfxRenderer& renderer, const int x, const int y) {
   Art art;
-  if (!loadArt(Size::Regular, false, art)) return;
+  if (!loadArt(REGULAR_BOX, false, art)) return;
   LogoCursor logo(art);
   const int artX = x + art.offsetX;
   const int artY = y + art.offsetY;
@@ -269,11 +280,11 @@ void drawBw(const GfxRenderer& renderer, const int x, const int y) {
   }
 }
 
-void flushGrayPasses(GfxRenderer& renderer, const int x, const int y, const bool invertedScreen, const Size size) {
+void flushGrayPasses(GfxRenderer& renderer, const int x, const int y, const bool invertedScreen, const Box box) {
   Art art;
-  if (baseArt.valid && baseArt.size == size && baseArt.invertedScreen == invertedScreen) {
+  if (baseArt.valid && baseArt.box == box && baseArt.invertedScreen == invertedScreen) {
     art = std::move(baseArt.art);
-  } else if (!loadArt(size, invertedScreen, art)) {
+  } else if (!loadArt(box, invertedScreen, art)) {
     LOG_ERR("LOGO", "Logo art unavailable for the gray passes");
     baseArt = BaseArt{};
     renderer.setRenderMode(GfxRenderer::BW);
@@ -291,29 +302,19 @@ void flushGrayPasses(GfxRenderer& renderer, const int x, const int y, const bool
     return level(symbol);
   };
 
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-  LogoCursor lsb(art);
-  for (int py = 0; py < art.height; py++) {
-    for (int px = 0; px < art.width; px++) {
-      if (planeLevel(lsb.next()) == 1) renderer.drawPixel(artX + px, artY + py, false);
+  // The LSB plane marks dark gray (level 1), the MSB plane both grays (levels 1 and 2).
+  auto drawPlane = [&](const GfxRenderer::RenderMode plane) {
+    const uint8_t maxLevel = plane == GfxRenderer::GRAYSCALE_LSB ? 1 : 2;
+    LogoCursor cursor(art);
+    for (int py = 0; py < art.height; py++) {
+      for (int px = 0; px < art.width; px++) {
+        const uint8_t val = planeLevel(cursor.next());
+        if (val >= 1 && val <= maxLevel) renderer.drawPixel(artX + px, artY + py, false);
+      }
     }
-  }
-  renderer.copyGrayscaleLsbBuffers();
-
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
-  LogoCursor msb(art);
-  for (int py = 0; py < art.height; py++) {
-    for (int px = 0; px < art.width; px++) {
-      const uint8_t val = planeLevel(msb.next());
-      if (val == 1 || val == 2) renderer.drawPixel(artX + px, artY + py, false);
-    }
-  }
-  renderer.copyGrayscaleMsbBuffers();
-
-  renderer.displayGrayBuffer();
-  renderer.setRenderMode(GfxRenderer::BW);
+    return true;
+  };
+  renderer.drawGrayPlanes(drawPlane, 0x00);
 }
 
 }  // namespace GrayLogo

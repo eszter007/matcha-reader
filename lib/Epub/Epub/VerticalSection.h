@@ -76,6 +76,10 @@ class VerticalSection {
   void (*earlyRenderFn_)(void*, const VerticalPage&, int) = nullptr;
   void* earlyRenderCtx_ = nullptr;
   int earlyRenderTargetPage_ = -1;
+  // See setAnchor().
+  uint32_t anchorOffset_ = UINT32_MAX;
+  bool anchorPreviewOnly_ = false;
+  void (*anchorPageFn_)(void*, int) = nullptr;
   // See requestPageDuringBuild(). Written by the loop() task, read by the build on the
   // render task; -1 = no pending request.
   std::atomic<int> buildPageRequest_{-1};
@@ -98,6 +102,9 @@ class VerticalSection {
  public:
   uint16_t pageCount = 0;
   int currentPage = 0;
+  // Chapter text totals, 0 until the chapter is laid out to its end. See Section.
+  uint32_t visibleChars = 0;
+  uint32_t readableChars = 0;
 
   // Both out of line: BuildContext is only complete in the .cpp. The destructor abandons a build
   // that is still running.
@@ -117,6 +124,18 @@ class VerticalSection {
     earlyRenderTargetPage_ = targetPage;
   }
 
+  // Starts a page at the chapter text offset `offset` (UINT32_MAX: no anchor) on the next
+  // startBuild() only. Until the build reaches it, page requests wait; then `pageFn` (same ctx
+  // as the early-render hook) gets the real anchor page index and moves pending requests from
+  // the early target estimate onto it. With previewOnly, the build skips the text before the anchor, draws the
+  // anchor page through the early-render hook at the target index, and stops: a quick first
+  // page, before the full build lays out the same page again.
+  void setAnchor(uint32_t offset, bool previewOnly, void (*pageFn)(void*, int)) {
+    anchorOffset_ = offset;
+    anchorPreviewOnly_ = previewOnly;
+    anchorPageFn_ = pageFn;
+  }
+
   // Mid-build page turns: the reader's loop() task records the page the user wants while a
   // build is still running on the render task; the build serves it through the early-render
   // hook as soon as that page exists (immediately via cache read-back if it is already
@@ -127,6 +146,7 @@ class VerticalSection {
   // Ask the active build to draw feedback at its next page boundary. Used when a backward turn,
   // menu, or lookup must wait for the render lock the build owns.
   void requestBuildNotice() { buildNoticePending_.store(true, std::memory_order_relaxed); }
+  bool buildNoticePending() const { return buildNoticePending_.load(std::memory_order_relaxed); }
 
   // Draws the loading notice; invoked between pages on the render task. See requestBuildNotice().
   void setBuildNoticeHook(void* ctx, void (*fn)(void*)) {
@@ -164,17 +184,17 @@ class VerticalSection {
   // The early-render and mid-build page-request hooks fire inside slices, as before.
   enum class BuildStep : uint8_t { InProgress, Done, Failed };
   bool startBuild(const ReaderRenderSpec& spec);
-  BuildStep buildSomeMore(uint32_t maxMillis);
+  // `yieldNow`, when given, is polled during the slice; true ends it early (input is waiting).
+  BuildStep buildSomeMore(uint32_t maxMillis, bool (*yieldNow)() = nullptr);
   bool isBuilding() const { return static_cast<bool>(build_); }
+  // Total pages: exact once built, estimated from the HTML parsed so far while building.
+  uint16_t estimatedTotalPages() const;
   // Drops a running build and its partial file; the next load rebuilds the chapter.
   void abandonBuild();
   // abandonBuild(), keeping one page it already wrote. The page is read back after the build's
   // parser and buffers are freed, so a heap the build had exhausted can still hold it. False when
   // the page was not written or could not be read.
   bool abandonBuildKeepingPage(int pageIndex, VerticalPage& page);
-  // The reader drew a page between two slices (a menu over the page): the build's result is then
-  // used for this session but stamped stale, see finishBuild().
-  void notePageDrawnBetweenSlices();
   // The page a mid-build turn asked for and the build has not served yet, or -1.
   int pendingPageRequest() const { return buildPageRequest_.load(std::memory_order_relaxed); }
   // Frees the single-page read cache (getPage()); the next getPage() reads the page again.

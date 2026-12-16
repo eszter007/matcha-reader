@@ -10,9 +10,13 @@
 // ごキロメートル. Counters outside the table return false and the dictionary's reading stands.
 namespace CounterReading {
 
-// Parses ASCII and full-width digits. False when `digits` is empty, holds another character or
-// exceeds 10^15.
+// Parses ASCII or full-width digits (21, ２１) or a kanji number (二十一, 二〇二四, 三千五百).
+// False when `digits` is empty, mixes the two, holds another character or exceeds 10^15.
 bool parseNumber(std::string_view digits, uint64_t& out);
+
+// Byte length of the kanji number (〇一二三四五六七八九十百千万億兆) at the start of `text`, or 0.
+// It may not open with 万, 億 or 兆.
+size_t kanjiNumberLength(std::string_view text);
 
 // Byte length of the longest known counter at the start of `text` (a 万/億/兆 multiplier and a
 // trailing 目 included), or 0.

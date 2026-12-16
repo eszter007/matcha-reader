@@ -27,6 +27,7 @@ class KOReaderAuthActivity final : public Activity {
 
   Mode mode = Mode::AUTHENTICATE;
   State state = WIFI_SELECTION;
+  unsigned long successAt = 0;  // millis() when SUCCESS was entered
   std::string statusMessage;
   std::string errorMessage;
 

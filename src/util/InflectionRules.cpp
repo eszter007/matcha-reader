@@ -1,8 +1,12 @@
 #include "InflectionRules.h"
 
+#include <Utf8.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+
+#include "KoreanInflection.h"
 
 namespace InflectionRules {
 namespace {
@@ -354,31 +358,22 @@ bool endsWith(const std::string& word, const char* suffix, size_t suffixLen) {
   return word.size() > suffixLen && word.compare(word.size() - suffixLen, suffixLen, suffix) == 0;
 }
 
-// Lowercase the accented capitals French uses. Dictionary::cleanWord() folds
-// ASCII only, so a sentence-initial "École" or "Être" keeps its capital and can
+// Lowercase non-ASCII capitals (accented Latin, Greek, Cyrillic). Dictionary::cleanWord()
+// folds ASCII only, so a sentence-initial "École" or "Слово" keeps its capital and can
 // never match a lowercase headword under the index's ASCII-only comparator.
-// Folding a copy and probing it as a candidate — rather than folding the key in
-// place — keeps a dictionary whose headword really is capitalised reachable by
-// the exact match that runs first.
+// Folding a copy and probing it as a candidate, not folding the key in place, keeps a
+// dictionary whose headword really is capitalised reachable by the exact match that runs first.
 // False when nothing changed.
 bool foldAccentedCase(const std::string& in, std::string& out) {
-  out = in;
+  out.clear();
+  out.reserve(in.size());
   bool changed = false;
-  for (size_t i = 0; i + 1 < out.size(); i++) {
-    const auto lead = static_cast<unsigned char>(out[i]);
-    const auto next = static_cast<unsigned char>(out[i + 1]);
-    // À-Þ (C3 80-C3 9E) lowercase by +0x20, skipping × (C3 97), which is maths.
-    if (lead == 0xC3 && next >= 0x80 && next <= 0x9E && next != 0x97) {
-      out[i + 1] = static_cast<char>(next + 0x20);
-      changed = true;
-    } else if (lead == 0xC5 && next == 0x92) {  // Œ → œ
-      out[i + 1] = static_cast<char>(0x93);
-      changed = true;
-    } else if (lead == 0xC5 && next == 0xB8) {  // Ÿ → ÿ (C3 BF, not C5 B9)
-      out[i] = static_cast<char>(0xC3);
-      out[i + 1] = static_cast<char>(0xBF);
-      changed = true;
-    }
+  const auto* p = reinterpret_cast<const unsigned char*>(in.c_str());
+  while (*p) {
+    const uint32_t cp = utf8NextCodepoint(&p);
+    const uint32_t lower = cp < 0x80 ? cp : utf8ToLower(cp);
+    changed = changed || lower != cp;
+    utf8AppendCodepoint(lower, out);
   }
   return changed;
 }
@@ -439,14 +434,29 @@ void addEnglishVariants(const std::string& surface, const std::string& word, std
   if (ends("ies")) add(word.substr(0, n - 3) + "y");      // stories -> story
   if (ends("es")) add(word.substr(0, n - 2));             // boxes -> box
   if (ends("s")) add(word.substr(0, n - 1));              // dogs -> dog
+  // A stem ending consonant-vowel-consonant doubles its last letter before -ed/-ing (hat ->
+  // hatted, hop -> hopping), so "hated" and "hoping" are most likely "hate" and "hope". The
+  // caller takes the first candidate the index has, so the -e form goes first for such stems.
+  const auto isVowel = [](const char c) { return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u'; };
+  const auto endsCvc = [&isVowel](const std::string& stem) {
+    const size_t len = stem.size();
+    if (len < 3) return false;
+    const char last = stem[len - 1];
+    return !isVowel(last) && last != 'w' && last != 'x' && last != 'y' && isVowel(stem[len - 2]) &&
+           !isVowel(stem[len - 3]);
+  };
   if (ends("ed")) {
-    add(word.substr(0, n - 2));                                            // walked -> walk
+    std::string stem = word.substr(0, n - 2);
+    if (endsCvc(stem)) add(stem + "e");                                    // hated -> hate
+    add(std::move(stem));                                                  // walked -> walk
     add(word.substr(0, n - 1));                                            // loved -> love
     if (n >= 4 && word[n - 3] == word[n - 4]) add(word.substr(0, n - 3));  // stopped -> stop
   }
   if (ends("ing")) {
-    add(word.substr(0, n - 3));                                            // walking -> walk
-    add(word.substr(0, n - 3) + "e");                                      // making -> make
+    std::string stem = word.substr(0, n - 3);
+    if (endsCvc(stem)) add(stem + "e");                                    // hoping -> hope
+    add(stem);                                                             // walking -> walk
+    add(std::move(stem) + "e");                                            // making -> make
     if (n >= 5 && word[n - 4] == word[n - 5]) add(word.substr(0, n - 4));  // running -> run
   }
 }
@@ -478,12 +488,18 @@ Language languageFromCode(const char* code) {
   const char third = code[2];
   if (third != '\0' && third != '-' && third != '_' && third != '/') return Language::Generic;
   if (first == 'f' && second == 'r') return Language::French;
+  if (first == 'k' && second == 'o') return Language::Korean;
   return Language::Generic;
 }
 
 void variants(const Language language, const std::string& word, std::vector<std::string>& out) {
   out.clear();
   if (word.empty()) return;
+  // Korean has its own analysis and cap: a conjugated form needs more candidates than a suffix.
+  if (language == Language::Korean) {
+    KoreanInflection::variants(word, out);
+    return;
+  }
   out.reserve(MAX_VARIANTS);
 
   // Each normalisation both emits a candidate and becomes the base the next

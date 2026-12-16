@@ -2,6 +2,7 @@
 
 #include <I18nKeys.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 /**
@@ -19,7 +20,14 @@ class I18n {
   // Get localized string by ID
   const char* get(StrId id) const;
 
-  const char* operator[](StrId id) const { return get(id); }
+  /// A count message: its forms are separated by '|' in the order of the language's plural
+  /// categories (PluralRules.h), each formatted with the count ("%d day read|%d days read").
+  /// Writes the form for n into out. A message with fewer forms uses its last; one that falls
+  /// back to English follows the English rule.
+  void formatCount(char* out, size_t size, StrId id, int n) const;
+  /// The same for a position in a counted list ("%d/%d book|%d/%d books"): the form follows the
+  /// total, and each form takes the position and then the total.
+  void formatCountOf(char* out, size_t size, StrId id, int position, int total) const;
 
   Language getLanguage() const { return _language; }
   /// Select the UI language. A language whose strings are compiled in switches with no I/O; any
@@ -52,11 +60,16 @@ class I18n {
   static const char* getCharacterSet(Language lang);
 
  private:
+  // The form of id for the count n, NUL-terminated in format (size > 0).
+  void countForm(StrId id, int n, char* format, size_t size) const;
   I18n() : _language(Language::EN) { i18n_strings::requireCurrentTable(); }
 
   // Reads PACK_DIR/<CODE>.cplang into _packBuffer and points _packStrings at it.
   // Leaves both untouched and returns false on any rejection.
   bool loadPack(Language lang);
+
+  // The string for id, and whether it is the English text (English, or a fallback to it).
+  const char* lookup(StrId id, bool& english) const;
 
   Language _language;
   // Backing store for a language that is not compiled in. Held for as long as that language is

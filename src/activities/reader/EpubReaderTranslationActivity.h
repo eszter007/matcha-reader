@@ -4,9 +4,9 @@
 
 #include <string>
 
+#include "PanelInput.h"
 #include "activities/Activity.h"
 #include "components/PanelTextPages.h"
-#include "util/ButtonNavigator.h"
 
 // The page's translation in the floating dictionary panel, drawn over the page: the connection,
 // progress and any error are shown inside the panel too. A saved network is joined from the panel
@@ -74,11 +74,16 @@ class EpubReaderTranslationActivity final : public Activity {
   void startWifiSelection();
   void stepPage(int direction);
   void cancel();
-
-  ButtonNavigator buttonNavigator;
+  // Back, a tap outside the panel, the power click or the side Word Lookup button: the panel closes.
+  static bool isCloseEvent(PanelInput::Event event);
+  // Polled while the request blocks: reads the input once and latches a close.
+  bool closeRequestedDuringRequest();
+  bool closeRequested = false;
+  uint32_t lastCloseCheckMs = 0;
 
   bool readApiKey(std::string& keyOut);
   bool callGeminiApi(const std::string& apiKey);
+  int postToModel(const std::string& apiKey, const std::string& model, std::string& response);
 
   void onWifiComplete(bool success);
 };

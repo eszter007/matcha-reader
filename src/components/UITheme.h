@@ -43,6 +43,12 @@ class UITheme {
                                       TextVerticalAlignment verticalAlignment = TextVerticalAlignment::CENTER);
   static bool supportsCoverGrid();
   static bool hasCoverGridHome();
+  // Gap between the header band and the first row or card. It clears the header rule, which Cover
+  // Grid does not draw.
+  static int gapBelowHeader();
+  // How much narrower Cover Grid's side margins are than Lyra's, whose metrics it uses. getMetrics()
+  // already has it applied; only fixed margins outside the metrics need it.
+  static int sideMarginTrim();
   static void drawCoverGridHome(CoverGridHomeUi& home);
   void reload();
   void setTheme(CrossPointSettings::UI_THEME type);
@@ -76,11 +82,13 @@ class UITheme {
                                    int boxHeight, bool allowRawDecode = true);
   // One book cover as the Library grid paints it: the thumb (or, when there is none, the book
   // icon over the wrapped title so a coverless book is still identifiable), a hairline outline,
-  // the drop shadow, and the progress badge. Shared with the Home cover grid so a book looks the
+  // and the progress badge. Shared with the Home cover grid so a book looks the
   // same in both. `thumbPath` is already resolved for this box's height; progressPercent < 0
   // draws no badge.
+  // badgeText, when given, replaces the progress badge; stackIcon puts Tabler's filled stack-2 icon
+  // before it (a series stack shows its book count).
   static void drawBookCover(GfxRenderer& renderer, Rect box, const std::string& thumbPath, const std::string& title,
-                            int progressPercent);
+                            int progressPercent, const char* badgeText = nullptr, bool stackIcon = false);
 
   // The one focus treatment across every screen: a solid black ring just inside `box`. Black,
   // because a dithered grey ring was too faint to find at a glance on the panel. An outline
@@ -90,15 +98,15 @@ class UITheme {
   // language the Cover Grid theme's pills and cards use.
   static constexpr int FOCUS_RING_RADIUS = 8;
   static void drawFocusRing(const GfxRenderer& renderer, Rect box, bool on = true);
-  // The drop shadow under a cover: two px down its right edge and along its bottom, so a cover
-  // reads as a book standing on a shelf. Separate from drawBookCover() because erasing a focus
-  // ring takes the shadow with it -- the ring band and the shadow overlap -- so both grids have
-  // to put it back on a deselect.
-  static void drawCoverShadow(const GfxRenderer& renderer, int coverX, int coverY, int coverWidth, int coverHeight);
 
   static UIIcon getFileIcon(const std::string& filename);
   static int getStatusBarHeight();
   static int getProgressBarHeight();
+  static int getReaderStatusBarHeight();
+  // The board's statusBarOffsetY for the current orientation. The drop is tuned
+  // for the panel's bottom edge; an edge with a smaller inset gets less, so the
+  // status line keeps the same distance from the screen edge.
+  static int getStatusBarOffsetY(const GfxRenderer& renderer);
 
  private:
   BaseTheme fallbackTheme;
@@ -106,7 +114,7 @@ class UITheme {
   std::unique_ptr<BaseTheme> currentTheme;
   mutable ThemeMetrics adjustedMetrics;
   mutable bool metricsValid = false;
-  mutable bool metricsForTouch = false;
+  mutable bool metricsForHiddenHints = false;
 };
 
 // Helper macro to access current theme

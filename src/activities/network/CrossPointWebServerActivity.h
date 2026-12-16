@@ -20,7 +20,8 @@ enum class WebServerActivityState {
 /**
  * CrossPointWebServerActivity is the entry point for file transfer functionality.
  * It:
- * - First presents a choice between "Join a Network" (STA), "Connect to Calibre", and "Create Hotspot" (AP)
+ * - First presents a choice between "Join a Network" (STA), "Calibre Wireless", "Create Hotspot" (AP), and
+ *   "OPDS Browser" (which hands off to the browser before Wi-Fi starts)
  * - For STA mode: Launches WifiSelectionActivity to connect to an existing network
  * - For AP mode: Creates an Access Point that clients can connect to
  * - Starts the CrossPointWebServer when connected
@@ -47,6 +48,9 @@ class CrossPointWebServerActivity final : public Activity {
   std::string connectedIP;
   std::string connectedSSID;  // For STA mode: network name, For AP mode: AP name
 
+  // False when mDNS could not claim <hostname>.local, so the screen must not offer that name.
+  bool mdnsActive = false;
+
   // Performance monitoring
   unsigned long lastHandleClientTime = 0;
 
@@ -69,6 +73,8 @@ class CrossPointWebServerActivity final : public Activity {
   void showNetworkModeSelection();
   void startAccessPoint();
   void startWebServer();
+  // Routes this frame's input to the tab bar; true when the bar took it.
+  bool routeTabBar();
 
  public:
   explicit CrossPointWebServerActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,

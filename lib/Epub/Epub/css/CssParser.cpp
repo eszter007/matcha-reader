@@ -4,6 +4,7 @@
 #include <AsciiText.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <VectorFontSupport.h>
 
 #include <algorithm>
 #include <array>
@@ -13,6 +14,10 @@
 #include <cmath>
 #include <cstring>
 #include <string_view>
+#include <type_traits>
+
+#include "../BookFontMap.h"
+#include "../ReaderFontScale.h"
 
 namespace {
 
@@ -84,11 +89,11 @@ constexpr size_t CSS_LEADING_ENUM_BYTES = 5;   // textAlign, fontStyle, fontWeig
 constexpr size_t CSS_LENGTH_FIELD_COUNT = 14;  // CssLength members written, in order
 // display, verticalAlign, border, emphasis, variant, listType, inkMode, pageBreaks, textFlags,
 // then the four per-side border specs
-constexpr size_t CSS_TRAILING_ENUM_BYTES = 13;
+constexpr size_t CSS_TRAILING_ENUM_BYTES = 15;  // + font-family key (2)
 constexpr size_t RULE_FIXED_BYTES = CSS_LEADING_ENUM_BYTES +
                                     CSS_LENGTH_FIELD_COUNT * (sizeof(float) + sizeof(uint8_t)) +
                                     CSS_TRAILING_ENUM_BYTES + sizeof(uint32_t);
-static_assert(RULE_FIXED_BYTES == 92, "CSS v26 rule framing must stay in sync with writeRuleRecord");
+static_assert(RULE_FIXED_BYTES == 94, "CSS v29 rule framing must stay in sync with writeRuleRecord");
 
 constexpr char asciiToLower(const char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c; }
 
@@ -137,6 +142,15 @@ std::string resolveImportPath(const std::string& from, std::string_view target) 
     start = end + 1;
   }
   return out;
+}
+
+// True for an `@font-face` prelude (any spacing and case).
+bool startsWithFontFace(std::string_view prelude) {
+  while (!prelude.empty() && isAsciiWhitespace(prelude.front())) prelude.remove_prefix(1);
+  constexpr std::string_view KEYWORD = "font-face";
+  return prelude.size() >= KEYWORD.size() &&
+         std::equal(KEYWORD.begin(), KEYWORD.end(), prelude.begin(),
+                    [](const char a, const char b) { return a == asciiToLower(b); });
 }
 
 // The URL of an `@import` prelude (`import "a.css"`, `import url(a.css) screen`), or empty.
@@ -1020,6 +1034,9 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
       style.setPageBreak(slot, resolved);
       style.defined.pageBreak = 1;
     }
+  } else if (iequalsAscii(name, "font-family")) {
+    style.fontFamilyKey = fontFamilyListKey(value);
+    style.defined.fontFamily = 1;
   } else if (iequalsAscii(name, "font-variant") || iequalsAscii(name, "font-variant-caps")) {
     // Only small-caps matters for rendering; anything else resets to normal.
     style.fontVariant =
@@ -1422,6 +1439,13 @@ bool CssParser::loadFromStream(HalFile& source) {
   // cut short, so its path matches no stylesheet and the import is skipped (logged).
   char atPrelude[96];
   size_t atPreludeLen = 0;
+#if CROSSPOINT_VECTOR_FONTS
+  // An @font-face body, read whole so its declarations can be parsed together. A longer body
+  // (many src fallbacks) is cut short; the parse then reads only what fit.
+  char fontFaceBody[512];
+  size_t fontFaceLen = 0;
+#endif
+  bool inFontFace = false;
 
   int bodyDepth = 0;
   bool skippingRule = false;
@@ -1433,10 +1457,26 @@ bool CssParser::loadFromStream(HalFile& source) {
   auto handleChar = [&](const char c) {
     if (inAtRule) {
       if (c == '{') {
+#if CROSSPOINT_VECTOR_FONTS
+        if (atDepth == 0) {
+          inFontFace = startsWithFontFace(std::string_view(atPrelude, atPreludeLen));
+          fontFaceLen = 0;
+        }
+#endif
         ++atDepth;
       } else if (c == '}') {
         if (atDepth > 0) --atDepth;
-        if (atDepth == 0) inAtRule = false;
+        if (atDepth == 0) {
+          inAtRule = false;
+#if CROSSPOINT_VECTOR_FONTS
+          if (inFontFace) recordFontFace(std::string_view(fontFaceBody, fontFaceLen));
+#endif
+          inFontFace = false;
+        }
+      } else if (inFontFace && atDepth == 1) {
+#if CROSSPOINT_VECTOR_FONTS
+        if (fontFaceLen < sizeof(fontFaceBody)) fontFaceBody[fontFaceLen++] = c;
+#endif
       } else if (c == ';' && atDepth == 0) {
         inAtRule = false;
         const std::string_view target = importTarget(std::string_view(atPrelude, atPreludeLen));
@@ -1700,6 +1740,9 @@ constexpr char rulesCache[] = "/css_rules.cache";
 // transient failure (an SD open that lost a race, a parse abandoned on low heap) left the
 // book permanently unstyled until some later open happened to complete a full parse.
 constexpr char rulesCacheTmp[] = "/css_rules.cache.tmp";
+// @font-face rules, beside the rule cache (CssParser::saveFontFaces).
+constexpr char fontFacesCache[] = "/css_fonts.cache";
+constexpr char verticalStylesCache[] = "/css_vstyles.cache";
 
 bool CssParser::hasCache() const { return hasCacheAt(cachePath); }
 
@@ -1708,7 +1751,9 @@ bool CssParser::hasCacheAt(const std::string& bookCachePath) {
 }
 
 void CssParser::deleteCache() const {
+  invalidateVerticalMemo();
   if (hasCache()) Storage.remove((cachePath + rulesCache).c_str());
+  if (Storage.exists((cachePath + fontFacesCache).c_str())) Storage.remove((cachePath + fontFacesCache).c_str());
 }
 
 bool CssParser::saveToCache() const {
@@ -1724,6 +1769,7 @@ bool CssParser::saveToCache() const {
     return false;
   }
 
+  invalidateVerticalMemo();
   HalFile file;
   if (!Storage.openFileForWrite("CSS", cachePath + rulesCache, file)) {
     return false;
@@ -1804,6 +1850,8 @@ void CssParser::encodeStyleWire(const CssStyle& style, uint8_t* out) {
   putByte(style.pageBreaks);
   putByte(style.textFlags);
   for (const uint8_t side : style.borderSides) putByte(side);
+  putByte(static_cast<uint8_t>(style.fontFamilyKey & 0xFF));
+  putByte(static_cast<uint8_t>(style.fontFamilyKey >> 8));
 
   uint32_t definedBits = 0;
   if (style.defined.textAlign) definedBits |= 1 << 0;
@@ -1836,6 +1884,7 @@ void CssParser::encodeStyleWire(const CssStyle& style, uint8_t* out) {
   if (style.defined.hyphens) definedBits |= 1 << 27;
   if (style.defined.letterSpacing) definedBits |= 1 << 28;
   if (style.defined.whiteSpace) definedBits |= 1 << 29;
+  if (style.defined.fontFamily) definedBits |= 1 << 30;
   memcpy(out + at, &definedBits, sizeof(definedBits));
   at += sizeof(definedBits);
 
@@ -1868,6 +1917,7 @@ bool CssParser::validateCache() const {
     LOG_DBG("CSS", "Cache version mismatch (got %u, expected %u), removing stale cache for rebuild", version,
             CssParser::CSS_CACHE_VERSION);
     file.close();
+    invalidateVerticalMemo();
     Storage.remove((cachePath + rulesCache).c_str());
     return false;
   }
@@ -1932,14 +1982,20 @@ CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& cs
   // text-align: right/end is the foot of a vertical column.
   if (css.defined.textAlign && css.textAlign == CssTextAlign::Right) vs.alignEnd = true;
   if (css.defined.border) vs.borderEdges = CssStyle::edgeMaskOf(css.borderEdges);
+  // Resolved as horizontal text resolves it, so %, em, px and keywords mean the same in both layouts.
+  if (const float scale = cssFontSizeScale(css); scale > 0) {
+    vs.fontScale32 = static_cast<uint8_t>(std::clamp<long>(std::lround(scale * 32), 1, 255));
+    vs.fontScaleOfParent = cssFontSizeIsParentRelative(css);
+  }
+  if (css.defined.fontFamily) vs.fontSlot = bookfonts::slotForFamily(css.fontFamilyKey);
   return vs;
 }
 
-void CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css) {
+bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css) {
   // Only unscoped and "v|"-scoped selectors feed the vertical engine.
   bool verticalScope = false;
   if (selector.size() >= 2 && selector[1] == '|') {
-    if (selector[0] != 'v') return;
+    if (selector[0] != 'v') return false;
     selector.remove_prefix(2);
     verticalScope = true;
   }
@@ -1948,7 +2004,7 @@ void CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
   // them would spend entries of the bounded `out` cap on rules that can never match there.
   if (selector.empty() || selector.find(CssSelector::DESCENDANT_COMBINATOR) != std::string_view::npos ||
       selector.find(CssSelector::CHILD_COMBINATOR) != std::string_view::npos) {
-    return;
+    return false;
   }
   VerticalBlockStyle vs = verticalBlockStyleOf(css);
   // Auto margins along the column place the whole block: both ends centre it, the head alone pushes it to
@@ -1958,7 +2014,7 @@ void CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
     const bool autoFoot = css.defined.marginBottom && css.marginBottom.unit == CssUnit::Auto;
     vs.blockAlign = autoFoot ? VERTICAL_BLOCK_CENTER : VERTICAL_BLOCK_END;
   }
-  if (!vs.any()) return;
+  if (!vs.any()) return false;
 
   VerticalBlockRule rule;
   rule.style = vs;
@@ -1987,13 +2043,20 @@ void CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
     if (vs.blockAlign != 0) existing.blockAlign = vs.blockAlign;
     if (vs.borderEdges != 0) existing.borderEdges = vs.borderEdges;
     if (vs.indentEm >= 0) existing.indentEm = vs.indentEm;
-    return;
+    if (vs.fontSlot != 0) existing.fontSlot = vs.fontSlot;
+    if (vs.fontScale32 != 0) {
+      existing.fontScale32 = vs.fontScale32;
+      existing.fontScaleOfParent = vs.fontScaleOfParent;
+    }
+    return true;
   }
   // Within the capacity the caller reserved: growing it would need room for two copies.
   if (out.size() < out.capacity()) out.push_back(rule);
+  return true;
 }
 
-bool CssParser::extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath) {
+bool CssParser::extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath, bool* scannedWhole) {
+  if (scannedWhole) *scannedWhole = false;
   HalFile in;
   if (!Storage.openFileForRead("CSS", htmlPath, in)) return false;
   HalFile out;
@@ -2005,9 +2068,13 @@ bool CssParser::extractStyleBlocks(const std::string& htmlPath, const std::strin
   enum class State : uint8_t { Outside, StartTag, Body } state = State::Outside;
   size_t match = 0;  // how much of OPEN / CLOSE the bytes so far have matched
   char pending[sizeof(CLOSE)];
-  uint8_t buf[256];
+  // One SD read per 4 KB instead of per 256 bytes: the whole chapter is scanned on every build.
+  uint8_t smallBuf[256];
+  auto bigBuf = makeUniqueNoThrow<uint8_t[]>(4096);
+  uint8_t* buf = bigBuf ? bigBuf.get() : smallBuf;
+  const size_t bufSize = bigBuf ? 4096 : sizeof(smallBuf);
   int n;
-  while ((n = in.read(buf, sizeof(buf))) > 0) {
+  while ((n = in.read(buf, bufSize)) > 0) {
     for (int i = 0; i < n; i++) {
       const char c = static_cast<char>(buf[i]);
       const char lower = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
@@ -2056,6 +2123,7 @@ bool CssParser::extractStyleBlocks(const std::string& htmlPath, const std::strin
       }
     }
   }
+  if (scannedWhole) *scannedWhole = n == 0;
   return written > 0;
 }
 
@@ -2073,19 +2141,47 @@ bool CssParser::loadStyleBlocks(const std::string& htmlPath) {
 }
 
 size_t CssParser::appendChapterVerticalStyles(const std::string& htmlPath, std::vector<VerticalBlockRule>& out) {
+  const uint64_t fontStamp = bookfonts::slotStamp();
+  if (htmlPath == chapterWithoutStyles_ && fontStamp == chapterWithoutStylesFontStamp_) return 0;
+  chapterWithoutStyles_.clear();
   clear();
-  if (!loadStyleBlocks(htmlPath)) {
+  const std::string tmp = cachePath + "/.chapter.css";
+  bool scannedWhole = false;
+  const bool found = extractStyleBlocks(htmlPath, tmp, &scannedWhole);
+  if (!found) {
+    Storage.remove(tmp.c_str());
+    // Only a scan that read the whole file proves there is nothing; a read error must retry.
+    if (scannedWhole) {
+      chapterWithoutStyles_ = htmlPath;
+      chapterWithoutStylesFontStamp_ = fontStamp;
+    }
+    releasePools();
+    return 0;
+  }
+  HalFile file;
+  const bool loaded = Storage.openFileForRead("CSS", tmp, file) && loadFromStream(file);
+  file.close();
+  Storage.remove(tmp.c_str());
+  if (!loaded) {
     releasePools();
     return 0;
   }
   const size_t before = out.size();
   const auto order = sourceOrder();
+  bool anyVertical = false;
   for (uint16_t i = 0; i < entryCount_; ++i) {
     const uint16_t entry = order ? order[i] : i;
-    addVerticalRule(out, selectorAt(entry), styleAt(entry));
+    anyVertical = addVerticalRule(out, selectorAt(entry), styleAt(entry)) || anyVertical;
   }
   releasePools();
-  return out.size() - before;
+  const size_t added = out.size() - before;
+  // Its <style> blocks hold nothing the vertical engine reads, which a later build would only find
+  // again.
+  if (!anyVertical) {
+    chapterWithoutStyles_ = htmlPath;
+    chapterWithoutStylesFontStamp_ = fontStamp;
+  }
+  return added;
 }
 
 size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, const size_t maxOut,
@@ -2103,8 +2199,32 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
 
   if (cachePath.empty()) return 0;
 
+  static_assert(std::is_trivially_copyable_v<VerticalBlockRule>);
+  VerticalStylesKey key;
+  key.all = stylesheets == nullptr || stylesheets->all;
+  key.linked = key.all ? 0 : stylesheets->linked;
+  key.fontStamp = bookfonts::slotStamp();
+  key.maxOut = static_cast<uint16_t>(maxOut);
+#ifdef BOARD_HAS_PSRAM
+  auto& memo = verticalMemo_;
+  if (memo.rules && memo.key == key) {
+    out.resize(memo.count);
+    memcpy(out.data(), memo.rules.get(), memo.count * sizeof(VerticalBlockRule));
+    LOG_DBG("CSS", "Vertical styles reused: %u selectors", static_cast<unsigned>(memo.count));
+    return out.size();
+  }
+#endif
+
   HalFile file;
   if (!Storage.openFileForRead("CSS", cachePath + rulesCache, file)) return 0;
+  const size_t rulesSize = file.size();
+  if (loadVerticalStyles(key, rulesSize, out)) {
+#ifdef BOARD_HAS_PSRAM
+    rememberVerticalStyles(key, out);
+#endif
+    LOG_DBG("CSS", "Vertical styles from css_vstyles.cache: %u selectors", static_cast<unsigned>(out.size()));
+    return out.size();
+  }
 
   uint8_t version = 0;
   if (file.read(&version, 1) != 1 || version != CssParser::CSS_CACHE_VERSION) return 0;
@@ -2113,9 +2233,12 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
   if (ruleCount > MAX_CACHED_RULES) return 0;
   StylesheetFilter applied;
   if (!readStylesheetTable(file, stylesheets, applied)) return 0;
+  // A narrowed request that comes back as "every stylesheet" ran short of heap for the import masks.
+  const bool filterHeapShort = applied.all && stylesheets != nullptr && !stylesheets->all;
 
   std::string selector;
-  for (uint16_t i = 0; i < ruleCount && out.size() < maxOut; i++) {
+  uint16_t i = 0;
+  for (; i < ruleCount && out.size() < maxOut; i++) {
     uint8_t source = 0;
     if (file.read(&source, 1) != 1) break;
     uint16_t selectorLen = 0;
@@ -2142,9 +2265,8 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     uint8_t emphasisVal, variantVal, listTypeVal;  // v11 record tail; unused by the vertical engine
     // inkMode (v14) is read only to keep the stream aligned -- the vertical engine paints no
     // block backgrounds, so a panel there would be a new feature, not a regression to avoid.
-    // (font-size is read as lens[11] above; the vertical engine keeps one cell size per column,
-    // so a per-block size is not applied there. line-height is lens[12] and is skipped for the
-    // same reason: a column's advance is a cell grid, not a leading.)
+    // (font-size is lens[11]. line-height is lens[12] and is skipped: a column's advance is the
+    // text's own cell, not a leading.)
     // pageBreaks (v15) is likewise read for alignment only: the vertical engine paginates
     // columns through its own layout path, so honouring breaks there is new work, not a
     // regression this has to avoid.
@@ -2154,11 +2276,13 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     // cell grid, so a per-glyph tracking delta has no meaning there.)
     uint8_t inkModeVal, pageBreaksVal, textFlagsVal;
     uint8_t sidesVal[4];  // per-side border specs (v26): the vertical engine draws the summary only
+    uint8_t familyVal[2];
     uint32_t definedBits = 0;
     if (file.read(&displayVal, 1) != 1 || file.read(&verticalAlignVal, 1) != 1 || file.read(&borderVal, 1) != 1 ||
         file.read(&emphasisVal, 1) != 1 || file.read(&variantVal, 1) != 1 || file.read(&listTypeVal, 1) != 1 ||
         file.read(&inkModeVal, 1) != 1 || file.read(&pageBreaksVal, 1) != 1 || file.read(&textFlagsVal, 1) != 1 ||
         file.read(sidesVal, sizeof(sidesVal)) != sizeof(sidesVal) ||
+        file.read(familyVal, sizeof(familyVal)) != sizeof(familyVal) ||
         file.read(&definedBits, sizeof(definedBits)) != sizeof(definedBits)) {
       break;
     }
@@ -2184,19 +2308,146 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     css.defined.paddingTop = (definedBits & (1u << 9)) != 0;
     css.borderEdges = borderVal;
     css.defined.border = (definedBits & (1u << 18)) != 0;
+    css.fontSize = lengthOf(lens[11]);
+    css.defined.fontSize = (definedBits & (1u << 22)) != 0;
+    css.fontFamilyKey = static_cast<uint16_t>(familyVal[0] | familyVal[1] << 8);
+    css.defined.fontFamily = (definedBits & (1u << 30)) != 0;
     addVerticalRule(out, selector, css);
   }
   if (out.size() >= maxOut) {
     LOG_ERR("CSS", "collectVerticalStyles hit the %u-entry cap; later rules (e.g. borders) may be dropped",
             static_cast<unsigned>(maxOut));
   }
+  // Only a whole read is kept: a read error stops the loop before the cap and the last record.
+  const bool complete = i == ruleCount || out.size() >= maxOut;
+  if (complete && !filterHeapShort) {
+    file.close();
+    saveVerticalStyles(key, rulesSize, out);
+#ifdef BOARD_HAS_PSRAM
+    rememberVerticalStyles(key, out);
+#endif
+  }
   return out.size();
+}
+
+#ifdef BOARD_HAS_PSRAM
+void CssParser::rememberVerticalStyles(const VerticalStylesKey& key,
+                                       const std::vector<VerticalBlockRule>& rules) const {
+  auto& memo = verticalMemo_;
+  memo.rules.reset();
+  if (rules.empty()) return;
+  memo.rules = HalMemory::allocatePsram(rules.size() * sizeof(VerticalBlockRule));
+  if (!memo.rules) return;
+  memcpy(memo.rules.get(), rules.data(), rules.size() * sizeof(VerticalBlockRule));
+  memo.count = static_cast<uint16_t>(rules.size());
+  memo.key = key;
+}
+#endif
+
+void CssParser::invalidateVerticalMemo() const {
+#ifdef BOARD_HAS_PSRAM
+  verticalMemo_.rules.reset();
+#endif
+  chapterWithoutStyles_.clear();
+  if (cachePath.empty()) return;
+  const std::string path = cachePath + verticalStylesCache;
+  if (Storage.exists(path.c_str())) Storage.remove(path.c_str());
+}
+
+// css_vstyles.cache: u8 version, u32 size of css_rules.cache when written, then entries to EOF:
+// u16 maxOut, u8 all, u64 linked, u64 font stamp, u16 count, count x VerticalBlockRule (raw).
+namespace {
+struct VerticalStylesEntryHeader {
+  uint16_t maxOut;
+  uint8_t all;
+  uint64_t linked;
+  uint64_t fontStamp;
+  uint16_t count;
+};
+bool readEntryHeader(HalFile& file, VerticalStylesEntryHeader& h) {
+  return file.read(&h.maxOut, 2) == 2 && file.read(&h.all, 1) == 1 && file.read(&h.linked, 8) == 8 &&
+         file.read(&h.fontStamp, 8) == 8 && file.read(&h.count, 2) == 2;
+}
+}  // namespace
+
+bool CssParser::loadVerticalStyles(const VerticalStylesKey& key, const size_t rulesSize,
+                                   std::vector<VerticalBlockRule>& out) const {
+  HalFile file;
+  if (!Storage.openFileForRead("CSS", cachePath + verticalStylesCache, file)) return false;
+  uint8_t version = 0;
+  uint32_t storedRulesSize = 0;
+  if (file.read(&version, 1) != 1 || version != VSTYLES_CACHE_VERSION ||
+      file.read(&storedRulesSize, sizeof(storedRulesSize)) != sizeof(storedRulesSize) || storedRulesSize != rulesSize) {
+    return false;
+  }
+  for (uint8_t entry = 0; entry < VSTYLES_MAX_ENTRIES; ++entry) {
+    VerticalStylesEntryHeader h{};
+    if (!readEntryHeader(file, h) || h.count > h.maxOut) return false;
+    const size_t bytes = static_cast<size_t>(h.count) * sizeof(VerticalBlockRule);
+    const VerticalStylesKey stored{h.linked, h.fontStamp, h.maxOut, h.all != 0};
+    if (!(stored == key)) {
+      if (!file.seekCur(bytes)) return false;
+      continue;
+    }
+    if (out.capacity() < h.count) return false;
+    out.resize(h.count);
+    if (bytes > 0 && static_cast<size_t>(file.read(out.data(), bytes)) != bytes) {
+      out.clear();
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+void CssParser::saveVerticalStyles(const VerticalStylesKey& key, const size_t rulesSize,
+                                   const std::vector<VerticalBlockRule>& rules) const {
+  const std::string path = cachePath + verticalStylesCache;
+  // Append while there is room for another stylesheet filter, else start the file over.
+  uint8_t entries = 0;
+  bool reusable = false;
+  {
+    HalFile file;
+    uint8_t version = 0;
+    uint32_t storedRulesSize = 0;
+    if (Storage.openFileForRead("CSS", path, file) && file.read(&version, 1) == 1 && version == VSTYLES_CACHE_VERSION &&
+        file.read(&storedRulesSize, 4) == 4 && storedRulesSize == rulesSize) {
+      reusable = true;
+      VerticalStylesEntryHeader h{};
+      while (entries < VSTYLES_MAX_ENTRIES && readEntryHeader(file, h) &&
+             file.seekCur(static_cast<size_t>(h.count) * sizeof(VerticalBlockRule))) {
+        ++entries;
+      }
+    }
+  }
+  HalFile file;
+  const bool append = reusable && entries < VSTYLES_MAX_ENTRIES;
+  if (append ? !Storage.openFileForAppend("CSS", path.c_str(), file) : !Storage.openFileForWrite("CSS", path, file)) {
+    return;
+  }
+  bool ok = true;
+  if (!append) {
+    const uint32_t size32 = static_cast<uint32_t>(rulesSize);
+    ok = file.write(&VSTYLES_CACHE_VERSION, 1) == 1 && file.write(&size32, 4) == 4;
+  }
+  const uint8_t all = key.all ? 1 : 0;
+  const auto count = static_cast<uint16_t>(rules.size());
+  const size_t bytes = rules.size() * sizeof(VerticalBlockRule);
+  ok = ok && file.write(&key.maxOut, 2) == 2 && file.write(&all, 1) == 1 && file.write(&key.linked, 8) == 8 &&
+       file.write(&key.fontStamp, 8) == 8 && file.write(&count, 2) == 2 &&
+       (bytes == 0 || file.write(rules.data(), bytes) == bytes);
+  if (!ok) {
+    // A torn entry would read as garbage: drop the whole file, the next build collects again.
+    file.close();
+    Storage.remove(path.c_str());
+  }
 }
 
 bool CssParser::beginCacheAppend(const std::vector<std::string>* sources, const uint8_t* aliases) {
   appendedRuleCount_ = 0;
   cacheAppendActive_ = false;
   currentSource_ = SOURCE_UNKNOWN;
+  fontFaces_.clear();
   if (cachePath.empty()) return false;
   if (!Storage.openFileForWrite("CSS", cachePath + rulesCacheTmp, cacheAppendFile_)) return false;
   cacheAppendFile_.write(CssParser::CSS_CACHE_VERSION);
@@ -2253,6 +2504,149 @@ void CssParser::recordImport(const std::string_view target) {
     }
   }
   LOG_DBG("CSS", "@import %.*s not among the book's stylesheets", static_cast<int>(target.size()), target.data());
+}
+
+namespace {
+constexpr uint8_t FONT_FACES_CACHE_VERSION = 1;
+
+std::string_view trimCss(std::string_view v) {
+  while (!v.empty() && isAsciiWhitespace(v.front())) v.remove_prefix(1);
+  while (!v.empty() && isAsciiWhitespace(v.back())) v.remove_suffix(1);
+  return v;
+}
+
+std::string_view unquoteCss(std::string_view v) {
+  v = trimCss(v);
+  if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) {
+    v = v.substr(1, v.size() - 2);
+  }
+  return v;
+}
+
+bool containsAscii(std::string_view haystack, std::string_view lowerNeedle) {
+  if (lowerNeedle.size() > haystack.size()) return false;
+  for (size_t i = 0; i + lowerNeedle.size() <= haystack.size(); ++i) {
+    if (iequalsAscii(haystack.substr(i, lowerNeedle.size()), lowerNeedle)) return true;
+  }
+  return false;
+}
+
+// The first url() in a src list that FreeType can open: TrueType or OpenType, not WOFF/WOFF2.
+std::string_view firstUsableFontUrl(std::string_view src) {
+  while (!src.empty()) {
+    const size_t comma = src.find(',');
+    const std::string_view item = src.substr(0, comma);
+    const size_t open = item.find("url(");
+    if (open != std::string_view::npos) {
+      const size_t close = item.find(')', open);
+      const std::string_view url = unquoteCss(
+          item.substr(open + 4, close == std::string_view::npos ? std::string_view::npos : close - open - 4));
+      const bool woff = containsAscii(url, ".woff") || containsAscii(item, "format(\"woff") ||
+                        containsAscii(item, "format('woff") || containsAscii(item, "format(woff");
+      if (!url.empty() && !woff && !containsAscii(url, "data:")) return url;
+    }
+    if (comma == std::string_view::npos) break;
+    src.remove_prefix(comma + 1);
+  }
+  return {};
+}
+}  // namespace
+
+void CssParser::recordFontFace(const std::string_view body) {
+  if (!cacheAppendActive_ || fontFaces_.size() >= MAX_FONT_FACES) return;
+  FontFaceRule rule;
+  std::string_view url;
+  std::string_view rest = body;
+  while (!rest.empty()) {
+    const size_t semi = rest.find(';');
+    const std::string_view decl = rest.substr(0, semi);
+    const size_t colon = decl.find(':');
+    if (colon != std::string_view::npos) {
+      const std::string_view name = trimCss(decl.substr(0, colon));
+      const std::string_view value = trimCss(decl.substr(colon + 1));
+      if (iequalsAscii(name, "font-family")) {
+        rule.familyKey = fontFamilyKeyOf(value);
+      } else if (iequalsAscii(name, "src")) {
+        url = firstUsableFontUrl(value);
+      } else if (iequalsAscii(name, "font-weight")) {
+        rule.bold = iequalsAscii(value, "bold") || iequalsAscii(value, "bolder") ||
+                    (!value.empty() && value.front() >= '6' && value.front() <= '9' && value.size() == 3);
+      } else if (iequalsAscii(name, "font-style")) {
+        rule.italic = iequalsAscii(value, "italic") || containsAscii(value, "oblique");
+      }
+    }
+    if (semi == std::string_view::npos) break;
+    rest.remove_prefix(semi + 1);
+  }
+  if (rule.familyKey == 0 || url.empty()) return;
+  const std::string sheet =
+      appendSources_ && currentSource_ < appendSourceCount_ ? (*appendSources_)[currentSource_] : std::string();
+  rule.href = resolveImportPath(sheet, url);
+  for (const auto& existing : fontFaces_) {
+    if (existing.familyKey == rule.familyKey && existing.bold == rule.bold && existing.italic == rule.italic) return;
+  }
+  if (fontFaces_.capacity() == 0) fontFaces_.reserve(MAX_FONT_FACES);
+  LOG_DBG("CSS", "@font-face %04x%s%s -> %s", rule.familyKey, rule.bold ? " bold" : "", rule.italic ? " italic" : "",
+          rule.href.c_str());
+  fontFaces_.push_back(std::move(rule));
+}
+
+bool CssParser::saveFontFaces() const {
+  const std::string path = cachePath + fontFacesCache;
+  if (fontFaces_.empty()) {
+    if (Storage.exists(path.c_str())) Storage.remove(path.c_str());
+    return true;
+  }
+  HalFile file;
+  if (!Storage.openFileForWrite("CSS", path, file)) return false;
+  bool ok = file.write(FONT_FACES_CACHE_VERSION) == 1 && file.write(static_cast<uint8_t>(fontFaces_.size())) == 1;
+  for (const auto& face : fontFaces_) {
+    const uint8_t flags = (face.bold ? 1 : 0) | (face.italic ? 2 : 0);
+    const auto len = static_cast<uint16_t>(std::min<size_t>(face.href.size(), MAX_SELECTOR_LENGTH));
+    ok = ok &&
+         file.write(reinterpret_cast<const uint8_t*>(&face.familyKey), sizeof(face.familyKey)) ==
+             sizeof(face.familyKey) &&
+         file.write(flags) == 1 && file.write(reinterpret_cast<const uint8_t*>(&len), sizeof(len)) == sizeof(len) &&
+         file.write(reinterpret_cast<const uint8_t*>(face.href.data()), len) == len;
+  }
+  file.close();
+  if (!ok) Storage.remove(path.c_str());
+  return ok;
+}
+
+std::vector<CssParser::FontFaceRule> CssParser::loadFontFaces(const std::string& bookCachePath) {
+  std::vector<FontFaceRule> faces;
+  HalFile file;
+  if (!Storage.exists((bookCachePath + fontFacesCache).c_str()) ||
+      !Storage.openFileForRead("CSS", bookCachePath + fontFacesCache, file)) {
+    return faces;
+  }
+  uint8_t version = 0;
+  uint8_t count = 0;
+  if (file.read(&version, 1) != 1 || version != FONT_FACES_CACHE_VERSION || file.read(&count, 1) != 1 ||
+      count > MAX_FONT_FACES) {
+    return faces;
+  }
+  faces.reserve(count);
+  for (uint8_t i = 0; i < count; ++i) {
+    FontFaceRule face;
+    uint8_t flags = 0;
+    uint16_t len = 0;
+    if (file.read(&face.familyKey, sizeof(face.familyKey)) != sizeof(face.familyKey) || file.read(&flags, 1) != 1 ||
+        file.read(&len, sizeof(len)) != sizeof(len) || len == 0 || len > MAX_SELECTOR_LENGTH) {
+      faces.clear();
+      return faces;
+    }
+    face.href.resize(len);
+    if (file.read(reinterpret_cast<uint8_t*>(face.href.data()), len) != len) {
+      faces.clear();
+      return faces;
+    }
+    face.bold = (flags & 1) != 0;
+    face.italic = (flags & 2) != 0;
+    faces.push_back(std::move(face));
+  }
+  return faces;
 }
 
 bool CssParser::readStylesheetTable(HalFile& file, const StylesheetFilter* requested, StylesheetFilter& effective,
@@ -2411,7 +2805,15 @@ bool CssParser::endCacheAppend(const bool discard) {
   }
   cacheAppendFile_.write(reinterpret_cast<const uint8_t*>(&appendedRuleCount_), sizeof(appendedRuleCount_));
   cacheAppendFile_.close();  // must close before renaming over the live path
+  // Written before the rules are published: a rules cache without its @font-face table would stop
+  // the next open from parsing again, and the book's fonts would be lost for good.
+  if (!saveFontFaces()) {
+    LOG_ERR("CSS", "Failed to save @font-face table; removing temp");
+    Storage.remove((cachePath + rulesCacheTmp).c_str());
+    return false;
+  }
   // Publish: the temp file is complete and framed, so it can take over as the cache.
+  invalidateVerticalMemo();
   Storage.remove((cachePath + rulesCache).c_str());
   if (!Storage.rename((cachePath + rulesCacheTmp).c_str(), (cachePath + rulesCache).c_str())) {
     LOG_ERR("CSS", "Failed to publish rules cache; removing temp");
@@ -2443,6 +2845,7 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
             CssParser::CSS_CACHE_VERSION);
     // Explicitly close() file before calling Storage.remove()
     file.close();
+    invalidateVerticalMemo();
     Storage.remove((cachePath + rulesCache).c_str());
     return false;
   }
@@ -2682,6 +3085,12 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
       style.borderSides[side] =
           (sidesVal[side] & bit) ? static_cast<uint8_t>(sidesVal[side] & ~(CssStyle::BORDER_EDGE_MASK & ~bit)) : 0;
     }
+    uint8_t familyVal[2];
+    if (file.read(familyVal, sizeof(familyVal)) != sizeof(familyVal)) {
+      clear();
+      return false;
+    }
+    style.fontFamilyKey = static_cast<uint16_t>(familyVal[0] | familyVal[1] << 8);
 
     // Read defined flags
     uint32_t definedBits = 0;
@@ -2719,6 +3128,7 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
     style.defined.hyphens = (definedBits & 1 << 27) != 0;
     style.defined.letterSpacing = (definedBits & 1 << 28) != 0;
     style.defined.whiteSpace = (definedBits & 1 << 29) != 0;
+    style.defined.fontFamily = (definedBits & 1 << 30) != 0;
 
     // Vertical-scoped rules ("v|...") are consumed exclusively through the streaming
     // collectVerticalStyles() -- loadFromCache feeds the HORIZONTAL layout engine only.

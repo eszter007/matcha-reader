@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -47,14 +48,20 @@ class HomeActivity final : public Activity {
   int lastSelectorIndex = 0;
   bool hasOpdsServers = false;
   bool hasPlugins = false;
-  // The home "library" slot (index 2) shows Plugins when any plugin is
-  // installed, otherwise OPDS. The index converters gate on its presence.
-  bool hasLibrarySlot() const { return hasPlugins || hasOpdsServers; }
+  // The home "library" slot (index 2) shows Plugins while the plugin system is
+  // enabled, otherwise OPDS when a server is configured. NONE hides the slot.
+  // NetworkModeSelectionActivity lists OPDS in exactly the other cases.
+  HomeMenuItem slotItem() const {
+    if (hasPlugins) return HomeMenuItem::PLUGINS;
+    return hasOpdsServers ? HomeMenuItem::OPDS_BROWSER : HomeMenuItem::NONE;
+  }
   bool hasContinueReading = false;
   bool coverRendered = false;      // Track if cover has been rendered once
   bool coverBufferStored = false;  // Track if cover buffer is stored
   uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
   size_t coverBufferSize = 0;      // Bytes allocated to coverBuffer
+  // Output polarity the snapshot was taken in (night mode stores images pre-inverted).
+  bool coverBufferInverted = false;
   // Logical rect last passed to drawRecentBookCover. The cover snapshot only
   // needs to cover this region, not the entire framebuffer, so we cache the
   // tile instead of all 48 KB. Set in render() before the call.
@@ -70,15 +77,17 @@ class HomeActivity final : public Activity {
   const bool cleanInitialRefresh;
 
   // Convert HomeMenuItem to menu index (used in onEnter)
-  static int menuItemToIndex(HomeMenuItem item, bool hasOpdsUrl) {
+  static int menuItemToIndex(HomeMenuItem item, HomeMenuItem slot) {
     int i = 0;
     if (item == HomeMenuItem::LIBRARY) return i;
     ++i;
     if (item == HomeMenuItem::FILE_BROWSER) return i;
     ++i;
-    if (item == HomeMenuItem::OPDS_BROWSER) return hasOpdsUrl ? i : 0;
-    if (hasOpdsUrl) ++i;
-    if (item == HomeMenuItem::FILE_TRANSFER) return i;
+    if (slot != HomeMenuItem::NONE && item == slot) return i;
+    if (item == HomeMenuItem::PLUGINS) return 0;
+    if (slot != HomeMenuItem::NONE) ++i;
+    // File Transfer also opens the OPDS browser, so it returns there without its slot.
+    if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
     ++i;
     if (item == HomeMenuItem::READING_STATS) return i;
     ++i;
@@ -93,27 +102,27 @@ class HomeActivity final : public Activity {
     switch (item) {
       case HomeMenuItem::FILE_BROWSER:
         // The browser lives inside the Library here, so its bottom-bar home is the Library tab.
-        return static_cast<int>(HomeTab::Library);
+        return HomeTabBar::slotOf(HomeTab::Library);
       case HomeMenuItem::LIBRARY:
-        return static_cast<int>(HomeTab::Library);
+        return HomeTabBar::slotOf(HomeTab::Library);
       case HomeMenuItem::FILE_TRANSFER:
-        return static_cast<int>(HomeTab::Transfer);
+        return HomeTabBar::slotOf(HomeTab::Transfer);
       case HomeMenuItem::READING_STATS:
-        return static_cast<int>(HomeTab::Stats);
+        return HomeTabBar::slotOf(HomeTab::Stats);
       case HomeMenuItem::SETTINGS_MENU:
-        return static_cast<int>(HomeTab::Settings);
+        return HomeTabBar::slotOf(HomeTab::Settings);
       default:
         // OPDS has no tab of its own; land on Home rather than on whatever shares its index.
-        return static_cast<int>(HomeTab::Home);
+        return HomeTabBar::slotOf(HomeTab::Home);
     }
   }
 
   // Convert menu index to HomeMenuItem (used in loop)
-  static HomeMenuItem indexToMenuItem(int idx, bool hasOpdsUrl) {
+  static HomeMenuItem indexToMenuItem(int idx, HomeMenuItem slot) {
     int i = 0;
     if (idx == i++) return HomeMenuItem::LIBRARY;
     if (idx == i++) return HomeMenuItem::FILE_BROWSER;
-    if (hasOpdsUrl && idx == i++) return HomeMenuItem::OPDS_BROWSER;
+    if (slot != HomeMenuItem::NONE && idx == i++) return slot;
     if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
     if (idx == i++) return HomeMenuItem::READING_STATS;
     if (idx == i) return HomeMenuItem::SETTINGS_MENU;

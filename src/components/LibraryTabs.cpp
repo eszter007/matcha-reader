@@ -2,6 +2,7 @@
 
 #include <I18n.h>
 
+#include "CrossPointSettings.h"
 #include "activities/Activity.h"
 #include "components/HomeTabBar.h"
 #include "components/UITheme.h"
@@ -9,14 +10,27 @@
 
 namespace LibraryTabs {
 
-int count() { return HomeTabBar::enabled() ? 4 : 2; }
+namespace {
+constexpr int LIST_FILES_TAB = 3;
+}  // namespace
+
+bool listView() { return SETTINGS.libraryView == CrossPointSettings::LIBRARY_VIEW_LIST; }
+
+int count() {
+  if (listView()) return LIST_FILES_TAB + 1;
+  return HomeTabBar::enabled() ? Files + 1 : 2;
+}
+
+int filesTab() { return listView() ? LIST_FILES_TAB : Files; }
 
 int bandItems(freeink::ui::TabItem* tabs, const int active) {
-  static constexpr StrId LABELS[MAX_TABS] = {StrId::STR_TAB_BOOKS, StrId::STR_TAB_SHELVES, StrId::STR_TAB_OPDS,
-                                             StrId::STR_TAB_FILES};
+  static constexpr StrId COVER_LABELS[] = {StrId::STR_TAB_BOOKS, StrId::STR_TAB_SHELVES, StrId::STR_TAB_FILES};
+  static constexpr StrId LIST_LABELS[] = {StrId::STR_LIBRARY_TAB_RECENT, StrId::STR_LIBRARY_TAB_TITLE,
+                                          StrId::STR_LIBRARY_TAB_AUTHOR, StrId::STR_TAB_FILES};
+  const StrId* labels = listView() ? LIST_LABELS : COVER_LABELS;
   const int n = count();
   for (int i = 0; i < n; i++) {
-    tabs[i].label = I18n::getInstance().get(LABELS[i]);
+    tabs[i].label = I18n::getInstance().get(labels[i]);
     tabs[i].value = static_cast<int16_t>(i);
     tabs[i].selected = i == active;
   }
@@ -28,8 +42,9 @@ UiTabBand::Options bandOptions(const bool focused, const bool hasTouch, const fr
   options.action = action;
   options.focused = focused;
   options.hasTouch = hasTouch;
-  // Two tabs in equal slots (themes other than Cover Grid): keep the pill near its label.
+  // Keep each pill near its label.
   options.pillMaxPad = 16;
+  options.reserveIndicator = listView();
   return options;
 }
 
@@ -41,14 +56,9 @@ void buildBand(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const i
 }
 
 void activate(const int tab) {
-  if (tab == Opds) {
-    activityManager.goToOpdsServers();
-    return;
-  }
-  if (tab == Files) {
-    // Explicitly the card root: the default argument is an empty path, which lists nothing and
-    // also fails showsLibraryTabs(), so the browser came up blank and without the band.
-    activityManager.goToFileBrowser("/");
+  if (tab == filesTab()) {
+    // Explicitly the card root: the default argument is an empty path, which lists nothing.
+    activityManager.goToFileBrowser("/", /*fromLibrary=*/true);
     return;
   }
   activityManager.goToLibrary(tab);

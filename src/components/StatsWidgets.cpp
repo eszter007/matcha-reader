@@ -13,7 +13,9 @@
 #include "components/icons/flame.h"
 #include "components/icons/stats_icons.h"
 #include "fontIds.h"
+#include "stats/StatsRecords.h"
 #include "util/DateFormat.h"
+#include "util/StatsDay.h"
 
 namespace StatsWidgets {
 
@@ -24,16 +26,12 @@ Today getToday() {
   // time.
   const time_t now = time(nullptr);
   struct tm t = {};
-  localtime_r(&now, &t);
+  statsday::localDate(now, t);
   return {static_cast<uint16_t>(t.tm_year + 1900), static_cast<uint8_t>(t.tm_mon + 1), static_cast<uint8_t>(t.tm_mday),
           (t.tm_wday + 6) % 7};
 }
 
-int daysInMonth(const uint16_t y, const uint8_t m) {
-  static constexpr int dm[] = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  if (m == 2 && (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0))) return 29;
-  return dm[m];
-}
+int daysInMonth(const uint16_t y, const uint8_t m) { return statsrecords::daysInMonth(y, m); }
 
 int firstDowOfMonth(const uint16_t y, const uint8_t m) {
   // Tomohiko Sakamoto's algorithm returns 0=Sun
@@ -88,8 +86,45 @@ void stepMonth(uint16_t& year, uint8_t& month, const int delta) {
   month = static_cast<uint8_t>(m);
 }
 
+namespace {
+constexpr int TILE_PAD = 16;
+constexpr int TILE_ICON = 24;
+
+// Space above a tile's value, which is centred on the tile's icon.
+int tileTopSpace(const GfxRenderer& renderer) {
+  return TILE_PAD + (TILE_ICON - renderer.getLineHeight(UI_12_FONT_ID)) / 2;
+}
+
+// Space below a tile's label.
+int tileBottomSpace(const GfxRenderer& renderer) {
+  return TILE_HEIGHT - tileTopSpace(renderer) - renderer.getLineHeight(UI_12_FONT_ID) - 2 -
+         renderer.getLineHeight(SMALL_FONT_ID);
+}
+
+// Radius of a calendar day's circle: the text plus some air.
+int dayRadius(const GfxRenderer& renderer) { return (renderer.getLineHeight(SMALL_FONT_ID) + 18) / 2; }
+
+// Centre of weekday column i. The outer circles end at the card's padding, level with the month chevrons.
+int dayColumnCenter(const GfxRenderer& renderer, const int x, const int w, const int i) {
+  const int r = dayRadius(renderer);
+  return x + CARD_PAD + r + i * (w - 2 * CARD_PAD - 2 * r) / 6;
+}
+
+// Filled circle of diameter 2r around the corner point (cx, cy). Measured at pixel centres, so the
+// sides stay flat: fillRoundedRect() leaves a one-pixel bump on each at these sizes.
+void fillDisc(const GfxRenderer& renderer, const int cx, const int cy, const int r, const bool black) {
+  for (int row = 0; row < r; row++) {
+    const float dy = row + 0.5f;
+    const int half = static_cast<int>(std::lround(std::sqrt(r * r - dy * dy)));
+    renderer.fillRect(cx - half, cy + row, 2 * half, 1, black);
+    renderer.fillRect(cx - half, cy - 1 - row, 2 * half, 1, black);
+  }
+}
+}  // namespace
+
 int drawStreakCard(const GfxRenderer& renderer, const int x, const int y, const int w, const int streak,
-                   const uint16_t weekMinutes, const bool weekDays[7], const int todayDow) {
+                   const uint16_t todayMinutes, const uint16_t weekMinutes, const bool weekDays[7],
+                   const int todayDow) {
   const int iconSize = 32;
   const int smallLH = renderer.getLineHeight(SMALL_FONT_ID);
   const int circleSize = 24;
@@ -98,7 +133,7 @@ int drawStreakCard(const GfxRenderer& renderer, const int x, const int y, const 
   renderer.drawRoundedRect(x, y, w, streakH, 2, CARD_RADIUS, true);
 
   char streakBuf[64];
-  snprintf(streakBuf, sizeof(streakBuf), tr(STR_STREAK_FORMAT), streak);
+  I18N.formatCount(streakBuf, sizeof(streakBuf), StrId::STR_STREAK_FORMAT, streak);
   const int streakTextW = renderer.getTextWidth(UI_12_FONT_ID, streakBuf, EpdFontFamily::BOLD);
   const int row1TotalW = iconSize + 8 + streakTextW;
   const int row1X = x + (w - row1TotalW) / 2;
@@ -107,21 +142,30 @@ int drawStreakCard(const GfxRenderer& renderer, const int x, const int y, const 
   renderer.drawText(UI_12_FONT_ID, row1X + iconSize + 8, row1Y + (iconSize - renderer.getLineHeight(UI_12_FONT_ID)) / 2,
                     streakBuf, true, EpdFontFamily::BOLD);
 
-  char weekBuf[96];
-  snprintf(weekBuf, sizeof(weekBuf), tr(STR_WEEK_MINUTES_READ_FORMAT), weekMinutes,
-           weekMinutes == 1 ? tr(STR_MINUTE) : tr(STR_MINUTES));
-  const int weekTextW = renderer.getTextWidth(SMALL_FONT_ID, weekBuf);
+  // One buffer: today's minutes, then the week's, or the week's alone when that is too wide.
+  char line[152];
+  bool withToday = false;
+  if (todayMinutes > 0) {
+    I18N.formatCount(line, sizeof(line), StrId::STR_TODAY_MINUTES_FORMAT, todayMinutes);
+    const size_t used = strlen(line);
+    const int sep = snprintf(line + used, sizeof(line) - used, " · ");
+    if (sep > 0 && used + sep + 1 < sizeof(line)) {
+      I18N.formatCount(line + used + sep, sizeof(line) - used - sep, StrId::STR_WEEK_MINUTES_READ_FORMAT, weekMinutes);
+      withToday = strlen(line) + 1 < sizeof(line) && renderer.getTextWidth(SMALL_FONT_ID, line) <= w - 2 * CARD_PAD;
+    }
+  }
+  if (!withToday) I18N.formatCount(line, sizeof(line), StrId::STR_WEEK_MINUTES_READ_FORMAT, weekMinutes);
+  const int lineW = renderer.getTextWidth(SMALL_FONT_ID, line);
   const int row2Y = row1Y + iconSize + 4;
-  renderer.drawText(SMALL_FONT_ID, x + (w - weekTextW) / 2, row2Y, weekBuf, true);
+  renderer.drawText(SMALL_FONT_ID, x + (w - lineW) / 2, row2Y, line, true);
 
   const int sepY = row2Y + smallLH + 8;
   renderer.drawLine(x + CARD_PAD, sepY, x + w - CARD_PAD, sepY, true);
 
-  const int daySpacing = (w - 2 * CARD_PAD) / 7;
   const int labelsY = sepY + 12;
   const int circlesY = labelsY + smallLH + 6;
   for (int i = 0; i < 7; i++) {
-    const int cx = x + CARD_PAD + daySpacing / 2 + i * daySpacing;
+    const int cx = dayColumnCenter(renderer, x, w, i);
     const bool isToday = (i == todayDow);
     const char* label = dayLabel(i);
     const int labelW =
@@ -136,7 +180,6 @@ int drawStreakCard(const GfxRenderer& renderer, const int x, const int y, const 
 int drawTileGrid(const GfxRenderer& renderer, const int x, const int y, const int w, const Tile* tiles,
                  const int count) {
   const int halfW = (w - CARD_GAP) / 2;
-  const int iconSm = 24;
 
   for (int i = 0; i < count; i++) {
     const int col = i % 2;
@@ -146,14 +189,13 @@ int drawTileGrid(const GfxRenderer& renderer, const int x, const int y, const in
 
     renderer.drawRoundedRect(cx, cy, halfW, TILE_HEIGHT, 2, CARD_RADIUS, true);
 
-    const int topPad = 16;
     if (tiles[i].bigIcon) {
-      renderer.drawIcon(tiles[i].icon, cx + halfW - 32 - topPad + 4, cy + topPad - 2, 32);
+      renderer.drawIcon(tiles[i].icon, cx + halfW - 32 - TILE_PAD + 4, cy + TILE_PAD - 2, 32);
     } else {
-      renderer.drawIcon(tiles[i].icon, cx + halfW - iconSm - topPad, cy + topPad, iconSm);
+      renderer.drawIcon(tiles[i].icon, cx + halfW - TILE_ICON - TILE_PAD, cy + TILE_PAD, TILE_ICON);
     }
 
-    const int valueY = cy + topPad + (iconSm - renderer.getLineHeight(UI_12_FONT_ID)) / 2;
+    const int valueY = cy + tileTopSpace(renderer);
     renderer.drawText(UI_12_FONT_ID, cx + 10, valueY, tiles[i].value, true, EpdFontFamily::BOLD);
     renderer.drawText(SMALL_FONT_ID, cx + 10, valueY + renderer.getLineHeight(UI_12_FONT_ID) + 2, tiles[i].label, true);
   }
@@ -168,11 +210,16 @@ int drawMonthCalendar(const GfxRenderer& renderer, const int x, const int y, con
   const int dim = daysInMonth(calYear, calMonth);
   const int firstDow = firstDowOfMonth(calYear, calMonth);
   const int calRows = (firstDow + dim + 6) / 7;
-  const int cellSize = (w - 2 * CARD_PAD) / 7;
   const int calTitleH = renderer.getLineHeight(UI_12_FONT_ID);
   const int calSubH = smallLH;
-  const int calRowH = cellSize - 2;
-  const int calH = 12 + calTitleH + calSubH + 12 + smallLH + calRows * calRowH + 10;
+  const int circR = dayRadius(renderer);
+  const int ringR = circR + 3;
+  const int calRowH = 2 * ringR;
+  // Same space above the title and below the last row of numbers as in the stat tiles, plus 4px at
+  // the bottom so a circle there stays clear of the card edge.
+  const int topSpace = tileTopSpace(renderer);
+  const int bottomSpace = std::max(2, tileBottomSpace(renderer) + smallLH / 2 - ringR) + 4;
+  const int calH = topSpace + calTitleH + calSubH + 20 + smallLH + 4 + calRows * calRowH + bottomSpace;
 
   renderer.drawRoundedRect(x, y, w, calH, 2, CARD_RADIUS, true);
 
@@ -181,7 +228,7 @@ int drawMonthCalendar(const GfxRenderer& renderer, const int x, const int y, con
   formatDate(monthBuf, sizeof(monthBuf), tr(STR_MONTH_YEAR_FORMAT), calYear, calMonth, 1, monthName(calMonth));
   const int monthW = renderer.getTextWidth(UI_12_FONT_ID, monthBuf, EpdFontFamily::BOLD);
   const int monthX = x + (w - monthW) / 2;
-  const int monthY = y + 12;
+  const int monthY = y + topSpace;
   renderer.drawText(UI_12_FONT_ID, monthX, monthY, monthBuf, true, EpdFontFamily::BOLD);
 
   // Drawn twice, a pixel apart, to thicken a 1px line without a stroke-width API.
@@ -212,15 +259,24 @@ int drawMonthCalendar(const GfxRenderer& renderer, const int x, const int y, con
 
   // Days read count
   const int daysReadMonth = source.daysReadInMonth(source.ctx, calYear, calMonth);
-  char daysReadBuf[64];
-  snprintf(daysReadBuf, sizeof(daysReadBuf), tr(STR_DAYS_READ_IN_MONTH_FORMAT), daysReadMonth);
-  const int drW = renderer.getTextWidth(SMALL_FONT_ID, daysReadBuf);
-  renderer.drawText(SMALL_FONT_ID, x + (w - drW) / 2, monthY + calTitleH + 2, daysReadBuf, true);
+  char caption[120];
+  I18N.formatCount(caption, sizeof(caption), StrId::STR_DAYS_READ_IN_MONTH_FORMAT, daysReadMonth);
+  if (marks && marks->note) {
+    const size_t daysLen = strlen(caption);
+    const int n = snprintf(caption + daysLen, sizeof(caption) - daysLen, " · %s", marks->note);
+    // Clear of the chevrons on both sides; otherwise the days-read count alone.
+    if (n <= 0 || daysLen + n >= sizeof(caption) ||
+        renderer.getTextWidth(SMALL_FONT_ID, caption) > w - 2 * (CARD_PAD + chevSz + 10)) {
+      caption[daysLen] = '\0';
+    }
+  }
+  const int drW = renderer.getTextWidth(SMALL_FONT_ID, caption);
+  renderer.drawText(SMALL_FONT_ID, x + (w - drW) / 2, monthY + calTitleH + 2, caption, true);
 
   // Day-of-week headers
-  const int headerY = monthY + calTitleH + calSubH + 12;
+  const int headerY = monthY + calTitleH + calSubH + 20;
   for (int i = 0; i < 7; i++) {
-    const int cx = x + CARD_PAD + i * cellSize + cellSize / 2;
+    const int cx = dayColumnCenter(renderer, x, w, i);
     const char* label = dayLabel(i);
     const int lw = renderer.getTextWidth(SMALL_FONT_ID, label);
     renderer.drawText(SMALL_FONT_ID, cx - lw / 2, headerY, label, true);
@@ -229,46 +285,47 @@ int drawMonthCalendar(const GfxRenderer& renderer, const int x, const int y, con
   // Calendar grid
   bool monthStatus[32] = {};
   source.monthStatus(source.ctx, calYear, calMonth, monthStatus);
-  const int gridY = headerY + smallLH;
-  const int circR = (cellSize - 6) / 2;
+  const int gridY = headerY + smallLH + 4;
 
   for (int d = 1; d <= dim; d++) {
     const int pos = firstDow + d - 1;
     const int col = pos % 7;
     const int row = pos / 7;
-    const int cx = x + CARD_PAD + col * cellSize + cellSize / 2;
+    const int cx = dayColumnCenter(renderer, x, w, col);
     const int cy = gridY + row * calRowH + calRowH / 2;
 
     char dayBuf[4];
     snprintf(dayBuf, sizeof(dayBuf), "%d", d);
-    const int dw = renderer.getTextWidth(SMALL_FONT_ID, dayBuf);
     const int dy = cy - smallLH / 2;
 
     const bool isToday = (calYear == today.year && calMonth == today.month && d == today.day);
+    const auto style = monthStatus[d] || isToday ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+    const int dw = renderer.getTextWidth(SMALL_FONT_ID, dayBuf, style);
 
-    if (monthStatus[d]) {
-      renderer.fillRoundedRect(cx - circR, cy - circR, circR * 2, circR * 2, circR, Color::Black);
-      renderer.drawText(SMALL_FONT_ID, cx - dw / 2, dy, dayBuf, false, EpdFontFamily::BOLD);
-    } else if (isToday) {
-      renderer.drawRoundedRect(cx - circR, cy - circR, circR * 2, circR * 2, 1, circR, true);
-      renderer.drawText(SMALL_FONT_ID, cx - dw / 2, dy, dayBuf, true, EpdFontFamily::BOLD);
-    } else {
-      renderer.drawText(SMALL_FONT_ID, cx - dw / 2, dy, dayBuf, true);
-    }
-
-    if (!marks) continue;
-    const int ringR = circR + 3;
-    if (calYear == marks->finishYear && calMonth == marks->finishMonth && d == marks->finishDay) {
-      renderer.drawRoundedRect(cx - ringR, cy - ringR, ringR * 2, ringR * 2, 2, ringR, true);
-    } else if (calYear == marks->startYear && calMonth == marks->startMonth && d == marks->startDay) {
-      // Dotted, so the start reads lighter than the finish.
-      for (int deg = 0; deg < 360; deg += 20) {
-        const float a = static_cast<float>(deg) * 3.14159265f / 180.0f;
-        const int px = cx + static_cast<int>(std::lround(ringR * std::cos(a)));
-        const int py = cy + static_cast<int>(std::lround(ringR * std::sin(a)));
-        renderer.fillRect(px, py, 2, 2, true);
+    if (marks) {
+      const bool finish = calYear == marks->finishYear && calMonth == marks->finishMonth && d == marks->finishDay;
+      const bool best = calYear == marks->bestYear && calMonth == marks->bestMonth && d == marks->bestDay;
+      if (finish || best) {
+        fillDisc(renderer, cx, cy, ringR, true);
+        fillDisc(renderer, cx, cy, ringR - 2, false);
+      } else if (calYear == marks->startYear && calMonth == marks->startMonth && d == marks->startDay) {
+        // Dotted, so the start reads lighter than the finish.
+        for (int deg = 0; deg < 360; deg += 20) {
+          const float a = static_cast<float>(deg) * 3.14159265f / 180.0f;
+          const int px = cx + static_cast<int>(std::lround(ringR * std::cos(a)));
+          const int py = cy + static_cast<int>(std::lround(ringR * std::sin(a)));
+          renderer.fillRect(px, py, 2, 2, true);
+        }
       }
     }
+
+    if (monthStatus[d]) {
+      fillDisc(renderer, cx, cy, circR, true);
+    } else if (isToday) {
+      fillDisc(renderer, cx, cy, circR, true);
+      fillDisc(renderer, cx, cy, circR - 1, false);
+    }
+    renderer.drawText(SMALL_FONT_ID, cx - dw / 2, dy, dayBuf, !monthStatus[d], style);
   }
 
   return calH;

@@ -40,7 +40,7 @@ jobs:
           assets="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           for asset in x4old-x3-firmware.bin x4c-firmware.bin sticky-firmware.bin \
                        x4pro-firmware.bin papermono-firmware.bin metalio_eink4-firmware.bin \
-                       eego_a4-firmware.bin picco-firmware.bin; do
+                       eego_a4-firmware.bin picco-firmware.bin onepage-firmware.bin; do
             if ! grep -qxF "$asset" <<<"$assets"; then
               echo "firmware=false" >> "$GITHUB_OUTPUT"
               exit 0
@@ -90,6 +90,9 @@ jobs:
           - pio_env: picco-gh_release
             debug_env: picco
             asset: picco-firmware.bin
+          - pio_env: onepage-gh_release
+            debug_env: onepage
+            asset: onepage-firmware.bin
     steps:
       - uses: actions/checkout@v6
         with:
@@ -138,7 +141,7 @@ jobs:
 
       - name: Install PlatformIO Core
         run: |
-          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.post1.zip
           # platform-espressif32's builder/main.py imports these unconditionally; its own
           # penv bootstrap (builder/penv_setup.py) is supposed to install them automatically
           # but isn't picking them up reliably in this runner image, so pin them explicitly.
@@ -151,23 +154,21 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio6119s481-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
-          restore-keys: pio6119s481-${{ runner.os }}-
+          key: pio620s4111-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio620s4111-${{ runner.os }}-
 
       - name: Pin the Core inside the platform's penv
         run: |
           set -euo pipefail
           # platform-espressif32 runs the second stage of a custom_sdkconfig build through the
-          # PlatformIO Core in its OWN penv, which penv_setup.py installs as
-          # `pioarduino>=6.1.19` with --upgrade -- so it drifts past the Core pinned above.
-          # 6.1.19 pins tool-scons 4.8.1 (the platform's own pin), 6.2.0 pins 4.11.1, and both
-          # unpack into ~/.platformio/packages/tool-scons: the second install replaces the
-          # package under a running build and the link step dies in the half-swapped directory
-          # ("No module named 'SCons.Tool.FortranCommon'"). Pinning the penv keeps one SCons.
+          # PlatformIO Core in its own penv, which penv_setup.py installs with --upgrade. Pin it to
+          # the Core above so both use the platform's tool-scons 4.11.1. Two Cores with different
+          # SCons pins swap ~/.platformio/packages/tool-scons under a running build
+          # ("No module named 'SCons.Tool.FortranCommon'").
           pio pkg install -e "$PIO_ENV"
           penv_python="$HOME/.platformio/penv/bin/python"
           test -x "$penv_python" || { echo "No penv Python at $penv_python"; exit 1; }
-          uv pip install --python "$penv_python" "pioarduino==6.1.19"
+          uv pip install --python "$penv_python" "pioarduino==6.2.0.post1"
           "$penv_python" -c "import platformio; print('penv Core', platformio.VERSION)"
 
       - name: Build CrossPoint
@@ -331,7 +332,8 @@ jobs:
           # Fonts and dictionaries are released separately; bump these when they change.
           ASSETS_REPO: eszter007/matcha-reader-assets
           FONTS_RELEASE: fonts-2.0
-          DICTIONARIES_RELEASE: dictionaries-2.0
+          DICTIONARIES_RELEASE: dictionaries-2.1.0.1
+          HYPHENATION_RELEASE: hyphenation-1
         run: |
           set -euo pipefail
           # GitHub lists assets alphabetically, so the top of the notes says which file is for
@@ -366,6 +368,7 @@ jobs:
           Metalio 3.97"|metalio_eink4-firmware.bin
           EEGO A4|eego_a4-firmware.bin
           BOOX Picco (USB only, no Wi-Fi updates)|picco-firmware.bin
+          OnePage|onepage-firmware.bin
           TABLE
             printf '**Extras for the SD card**\n\nThey live in [%s](https://github.com/%s). Each release there explains where the files go on the card.\n\n' \
               "${ASSETS_REPO#*/}" "$ASSETS_REPO"
@@ -377,8 +380,10 @@ jobs:
               printf '| Language packs | [`language-packs.zip`](%s/language-packs.zip) |\n' "$url"
             fi
             printf '| Fonts | [%s](https://github.com/%s/releases/tag/%s) |\n' "$FONTS_RELEASE" "$ASSETS_REPO" "$FONTS_RELEASE"
-            printf '| Dictionaries | [%s](https://github.com/%s/releases/tag/%s) |\n\n' \
+            printf '| Dictionaries | [%s](https://github.com/%s/releases/tag/%s) |\n' \
               "$DICTIONARIES_RELEASE" "$ASSETS_REPO" "$DICTIONARIES_RELEASE"
+            printf '| Hyphenation | [%s](https://github.com/%s/releases/tag/%s) |\n\n' \
+              "$HYPHENATION_RELEASE" "$ASSETS_REPO" "$HYPHENATION_RELEASE"
             printf '%s\n\n%s\n' "$end" "$body"
           } > notes.md
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md

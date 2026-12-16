@@ -1,6 +1,8 @@
 #include "CrossPointSettings.h"
 
 #include <BlePageTurnerJson.h>
+#include <BoardConfig.h>
+#include <Epub/RubySize.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <ObfuscationUtils.h>
@@ -48,6 +50,10 @@ uint8_t legacyLineSpacing(JsonVariantConst value) {
 CrossPointSettings::TextProfile CrossPointSettings::liveTextProfile() const {
   TextProfile p{fontPointSize, lineSpacing, characterSpacing, wordSpacing, fontFamily, {}};
   copyToField(p.sdFontFamilyName, sdFontFamilyName, sizeof(p.sdFontFamilyName));
+  p.publisherFonts = publisherFonts;
+  p.lookupWordMarks = lookupWordMarks;
+  p.furigana = furigana;
+  p.furiganaSize = furiganaSize;
   return p;
 }
 
@@ -58,6 +64,10 @@ void CrossPointSettings::setLiveTextProfile(const TextProfile& p) {
   wordSpacing = p.wordSpacing;
   fontFamily = p.fontFamily;
   copyToField(sdFontFamilyName, p.sdFontFamilyName, sizeof(sdFontFamilyName));
+  publisherFonts = p.publisherFonts;
+  lookupWordMarks = p.lookupWordMarks;
+  furigana = p.furigana;
+  furiganaSize = p.furiganaSize;
 }
 
 void CrossPointSettings::holdLatinTextProfile(const TextProfile& latin) {
@@ -89,16 +99,22 @@ void CrossPointSettings::setTextProfile(const TextProfileId id, const TextProfil
 void CrossPointSettings::validateFrontButtonMapping(CrossPointSettings& settings) {
   const uint8_t mapping[] = {settings.frontButtonBack, settings.frontButtonConfirm, settings.frontButtonLeft,
                              settings.frontButtonRight};
-  for (size_t i = 0; i < 4; i++) {
+  // Without Left/Right keys the remap screen is hidden, so a mapping carried over
+  // on the SD card from another device could not be undone on this one.
+  bool valid = BoardConfig::hasHorizontalKeys();
+  for (size_t i = 0; valid && i < 4; i++) {
     for (size_t j = i + 1; j < 4; j++) {
       if (mapping[i] == mapping[j]) {
-        settings.frontButtonBack = FRONT_HW_BACK;
-        settings.frontButtonConfirm = FRONT_HW_CONFIRM;
-        settings.frontButtonLeft = FRONT_HW_LEFT;
-        settings.frontButtonRight = FRONT_HW_RIGHT;
-        return;
+        valid = false;
+        break;
       }
     }
+  }
+  if (!valid) {
+    settings.frontButtonBack = FRONT_HW_BACK;
+    settings.frontButtonConfirm = FRONT_HW_CONFIRM;
+    settings.frontButtonLeft = FRONT_HW_LEFT;
+    settings.frontButtonRight = FRONT_HW_RIGHT;
   }
 }
 
@@ -152,6 +168,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   // option lists depend on the SD font registry), so the generic loop skips them.
   doc["fontFamily"] = fontFamily;
   doc["fontSize"] = fontPointSize;
+  doc["publisherFonts"] = publisherFonts;
   // SD card font family name — not in SettingsList, save manually
   if (sdFontFamilyName[0] != '\0') {
     doc["sdFontFamilyName"] = sdFontFamilyName;
@@ -163,6 +180,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
     doc["lineHeight"] = latinHeld.lineSpacing;
     doc["characterSpacing"] = latinHeld.characterSpacing;
     doc["wordSpacing"] = latinHeld.wordSpacing;
+    doc["publisherFonts"] = latinHeld.publisherFonts;
     if (latinHeld.sdFontFamilyName[0] != '\0') {
       doc["sdFontFamilyName"] = latinHeld.sdFontFamilyName;
     } else {
@@ -179,6 +197,13 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
     o["wordSpacing"] = p.wordSpacing;
     o["fontFamily"] = p.fontFamily;
     if (p.sdFontFamilyName[0] != '\0') o["sdFontFamilyName"] = p.sdFontFamilyName;
+    o["publisherFonts"] = p.publisherFonts;
+    o["lookupWordMarks"] = p.lookupWordMarks;
+    o["furigana"] = p.furigana;
+    o["furiganaSize"] = p.furiganaSize;
+  }
+  if (uiFontFamilyName[0] != '\0') {
+    doc["uiFontFamilyName"] = uiFontFamilyName;
   }
   // Dictionary folder name — uses dynamic getter/setter in SettingsList, save manually
   if (dictionaryName[0] != '\0') {
@@ -188,6 +213,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   // display-index mapping and is skipped by the generic persistence loop.
   doc["longPressMenuFunction"] = longPressMenuFunction;
   doc["shortPwrBtn"] = shortPwrBtn;
+  doc["doublePwrBtn"] = doublePwrBtn;
 
   // Language -- managed by LanguageSelectActivity, not in SettingsList.
   // Stored as ISO code string ("EN", "DE", ...) for stability across enum reorders.
@@ -284,7 +310,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   const bool hasSavedWidth = indentSpaces.is<int>();
   const int savedWidth = hasSavedWidth ? indentSpaces.as<int>() : 0;
   paragraphIndentSpaces = migrateParagraphIndentSpaces(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
-  if (!hasSavedWidth || savedWidth < 0 || savedWidth > 5) needsResave = true;
+  if (!hasSavedWidth || savedWidth < 0 || savedWidth > paragraph_indent::BOOK) needsResave = true;
 
   // Older files stored one combined touch mode under "touchReaderControls": 0=off, 1=tap,
   // 2=swipe, 3=inverted tap, 4=inverted swipe (Matcha-only, for right-to-left vertical text).
@@ -382,6 +408,10 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   longPressMenuFunction = clamp(doc["longPressMenuFunction"] | (uint8_t)LP_MENU_DISABLED,
                                 (uint8_t)LONG_PRESS_MENU_FUNCTION_COUNT, (uint8_t)LP_MENU_DISABLED);
   shortPwrBtn = clamp(doc["shortPwrBtn"] | (uint8_t)IGNORE, (uint8_t)SHORT_PWRBTN_COUNT, (uint8_t)IGNORE);
+  const uint8_t legacyDoublePwrBtn = doc["doubleClickPwrLight"].isNull()         ? defaultDoublePwrBtn()
+                                     : (doc["doubleClickPwrLight"] | (uint8_t)1) ? (uint8_t)PWR_FRONTLIGHT
+                                                                                 : (uint8_t)IGNORE;
+  doublePwrBtn = clamp(doc["doublePwrBtn"] | legacyDoublePwrBtn, (uint8_t)SHORT_PWRBTN_COUNT, defaultDoublePwrBtn());
   if (BoardConfig::hasHomeKey() && doc["homeButtonLongPressAction"].isNull() &&
       !doc["longPressMenuFunction"].isNull()) {
     static constexpr HomeButtonAction LEGACY[] = {HomeButtonAction::Sync,       HomeButtonAction::Ignore,
@@ -394,9 +424,13 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   }
 
   // SD card font family name — not in SettingsList, load manually
+  publisherFonts = (doc["publisherFonts"] | 0) != 0 ? 1 : 0;
   const char* sfn = doc["sdFontFamilyName"] | "";
   strncpy(sdFontFamilyName, sfn, sizeof(sdFontFamilyName) - 1);
   sdFontFamilyName[sizeof(sdFontFamilyName) - 1] = '\0';
+  const char* ufn = doc["uiFontFamilyName"] | "";
+  strncpy(uiFontFamilyName, ufn, sizeof(uiFontFamilyName) - 1);
+  uiFontFamilyName[sizeof(uiFontFamilyName) - 1] = '\0';
   if (sdFontFamilyName[0] == '\0') {
     switch (storedFontFamily) {
       case LEGACY_NOTOSANS:
@@ -444,6 +478,11 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
         if (words >= WORD_SPACING_MIN && words <= WORD_SPACING_MAX) p.wordSpacing = words;
         p.fontFamily = clamp(o["fontFamily"] | p.fontFamily, BUILTIN_FONT_COUNT, (uint8_t)0);
         copyToField(p.sdFontFamilyName, o["sdFontFamilyName"] | "", sizeof(p.sdFontFamilyName));
+        p.publisherFonts = (o["publisherFonts"] | 0) != 0 ? 1 : 0;
+        p.lookupWordMarks = (o["lookupWordMarks"] | 0) != 0 ? 1 : 0;
+        p.furigana = clamp(o["furigana"] | uint8_t{CrossPointSettings::FURIGANA_ALL},
+                           uint8_t{CrossPointSettings::FURIGANA_MODE_COUNT}, uint8_t{CrossPointSettings::FURIGANA_ALL});
+        p.furiganaSize = clamp(o["furiganaSize"] | ruby::DEFAULT_SIZE, ruby::SIZE_COUNT, ruby::DEFAULT_SIZE);
       }
       scriptTextProfiles[i - 1] = p;
     }
@@ -486,6 +525,7 @@ CrossPointSettings::StatusBarSpec CrossPointSettings::statusBarSpec() const {
       statusBarProgressBar != HIDE_PROGRESS ? static_cast<uint8_t>((statusBarProgressBarThickness + 1) * 2) : 0;
   spec.xtcMode = xtcStatusBarMode;
   spec.timeLeftMode = statusBarTimeLeft;
+  spec.charCountMode = statusBarCharCount;
   return spec;
 }
 

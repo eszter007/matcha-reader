@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+#include "DeviceTextFiles.h"
+
 namespace FsHelpers {
 
 // Public-storage check for generated artifacts. Keep this outside HalStorage so callers can
@@ -22,10 +24,17 @@ inline bool hasContent(const char* moduleName, const std::string& path) { return
 // renderer actually supports. Every converter opens its destination before it knows the decode
 // will succeed, so an interrupted run leaves a non-empty but truncated file -- which hasContent()
 // alone would trust forever, making one bad moment permanent and silent.
-bool hasCompleteBmp(const char* moduleName, const char* path);
+// reserved1, when given, receives the header's bfReserved1.
+bool hasCompleteBmp(const char* moduleName, const char* path, uint16_t* reserved1 = nullptr);
 
 inline bool hasCompleteBmp(const char* moduleName, const std::string& path) {
   return hasCompleteBmp(moduleName, path.c_str());
+}
+
+// A whole 1-bit cover thumbnail written by the current dithering (bfReserved1 == format).
+inline bool hasCurrentThumbBmp(const char* moduleName, const std::string& path, const uint16_t format) {
+  uint16_t reserved1 = 0;
+  return hasCompleteBmp(moduleName, path.c_str(), &reserved1) && reserved1 == format;
 }
 
 std::string decodeUriEscapes(const std::string& path);
@@ -98,14 +107,8 @@ bool hasReflowableBookExtension(std::string_view fileName);
 
 // Check for .css extension (case-insensitive)
 bool hasCssExtension(std::string_view fileName);
-inline bool hasCssExtension(const String& fileName) {
-  return hasCssExtension(std::string_view{fileName.c_str(), fileName.length()});
-}
 std::string extractFolderPath(const std::string& filePath);
 std::string getFileNameWithoutExtension(std::string_view filePath);
-inline std::string getFileNameWithoutExtension(const String& filePath) {
-  return getFileNameWithoutExtension(std::string_view{filePath.c_str(), filePath.length()});
-}
 
 // Rejects an empty component, one containing '/' or '\', or the exact components
 // "." and "..", so a single filename/folder-name argument can never be used to

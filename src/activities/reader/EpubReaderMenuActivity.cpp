@@ -5,11 +5,14 @@
 #include <HalFrontlight.h>
 #include <I18n.h>
 
+#include <cstdio>
+
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "ReaderUtils.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "util/GeminiConfig.h"
 #include "util/SlideSwitch.h"
 
 namespace fui = freeink::ui;
@@ -19,12 +22,15 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(
     const int totalPages, const int bookProgressPercent, const uint8_t currentOrientation, const bool hasFootnotes,
     const bool hasBookmarks, const bool hasWordLookup, const bool verticalEnabled, const bool furiganaEnabled,
     const bool hasPageText, const bool imageReaderMinimal, const bool mangaMode, const bool hideGenericLookup,
-    const bool showPanelsOnlyToggle, const bool panelsOnlyEnabled, const bool scrubOnEnter, const bool hasClippings)
+    const bool showPanelsOnlyToggle, const bool panelsOnlyEnabled, const bool scrubOnEnter, const bool hasClippings,
+    const char* jumpBackTarget, std::vector<std::string> recentPageLabels)
     : UiListActivity("EpubReaderMenu", renderer, mappedInput),
       scrubOnEnter_(scrubOnEnter),
       menuItems(buildMenuItems(hasFootnotes, hasBookmarks, hasWordLookup, imageReaderMinimal, mangaMode,
-                               hideGenericLookup, showPanelsOnlyToggle, hasClippings)),
+                               hideGenericLookup, showPanelsOnlyToggle, hasClippings, jumpBackTarget != nullptr,
+                               !recentPageLabels.empty(), gemini::hasKey())),
       hasPageText(hasPageText),
+      recentPageLabels(std::move(recentPageLabels)),
       title(title),
       pendingOrientation(currentOrientation),
       pendingVerticalEnabled(verticalEnabled),
@@ -33,6 +39,7 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(
       currentPage(currentPage),
       totalPages(totalPages),
       bookProgressPercent(bookProgressPercent) {
+  if (jumpBackTarget) snprintf(this->jumpBackTarget, sizeof(this->jumpBackTarget), "%s", jumpBackTarget);
   buildMenuRowItems();
 }
 
@@ -52,6 +59,9 @@ void EpubReaderMenuActivity::buildMenuRowItems() {
       case MenuAction::DISPLAY_QR:
         item.enabled = hasPageText;
         break;
+      case MenuAction::JUMP_BACK:
+        item.value = jumpBackTarget;
+        break;
       case MenuAction::TOGGLE_PANELS_ONLY:
         item.toggle = true;
         item.toggleChecked = panelsOnlyEnabled;
@@ -70,7 +80,8 @@ void EpubReaderMenuActivity::buildMenuRowItems() {
 
 std::vector<EpubReaderMenuActivity::MenuItem> EpubReaderMenuActivity::buildMenuItems(
     bool hasFootnotes, bool hasBookmarks, bool hasWordLookup, bool imageReaderMinimal, bool mangaMode,
-    bool hideGenericLookup, bool showPanelsOnlyToggle, bool hasClippings) {
+    bool hideGenericLookup, bool showPanelsOnlyToggle, bool hasClippings, bool hasJumpBack, bool hasRecentPages,
+    bool hasTranslate) {
   std::vector<MenuItem> items;
   items.reserve(MAX_MENU_ITEMS);
 
@@ -89,16 +100,24 @@ std::vector<EpubReaderMenuActivity::MenuItem> EpubReaderMenuActivity::buildMenuI
   }
 
   items.push_back({MenuAction::SELECT_CHAPTER, StrId::STR_SELECT_CHAPTER});
+  // Beside the chapter list, so an accidental jump is one press away from being undone.
+  if (hasJumpBack) {
+    items.push_back({MenuAction::JUMP_BACK, StrId::STR_JUMP_BACK});
+  }
+  if (hasRecentPages) {
+    items.push_back({MenuAction::RECENT_PAGES, StrId::STR_RECENT_PAGES});
+  }
   if (hasFootnotes) {
     items.push_back({MenuAction::FOOTNOTES, StrId::STR_FOOTNOTES});
   }
   if (hasWordLookup) {
     items.push_back({MenuAction::WORD_LOOKUP, StrId::STR_WORD_LOOKUP});
   }
-  items.push_back({MenuAction::TRANSLATE_PAGE, StrId::STR_TRANSLATE_PAGE});
-  // Vertical Text and Furigana moved into Reader Settings (SettingInfo::DynamicToggle, gated
-  // there on the same condition this menu used to gate TOGGLE_VERTICAL/TOGGLE_FURIGANA) so they
-  // sit with the rest of the reading-experience settings instead of this per-page action menu.
+  // Page translation needs a Gemini key (Settings > Reader > Translation Settings).
+  if (hasTranslate) {
+    items.push_back({MenuAction::TRANSLATE_PAGE, StrId::STR_TRANSLATE_PAGE});
+  }
+  // Vertical text and furigana are text profile settings (Reader Settings -> Text Settings).
   // Reader Settings itself is shown for manga too, filtered down to the settings manga supports.
   if (showPanelsOnlyToggle) {
     items.push_back({MenuAction::TOGGLE_PANELS_ONLY, StrId::STR_PANELS_ONLY});
@@ -197,6 +216,17 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
     return;
   }
 
+  if (selectedAction == MenuAction::RECENT_PAGES) {
+    optionPopup.show(StrId::STR_RECENT_PAGES, recentPageLabels, 0, [this](int idx) {
+      MenuResult result{static_cast<int>(MenuAction::RECENT_PAGES), pendingOrientation, selectedPageTurnOption};
+      result.recentPageIndex = static_cast<int8_t>(idx);
+      setResult(std::move(result));
+      finish();  // deferred by ActivityManager, so this popup outlives its callback
+    });
+    requestUpdate();
+    return;
+  }
+
   if (selectedAction == MenuAction::NIGHT_MODE) {
     SETTINGS.screenInverted = SETTINGS.screenInverted == 0 ? 1 : 0;
     SETTINGS.saveToFile();
@@ -276,8 +306,10 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
   // Progress summary where the old sub-header band sat.
   std::string progressLine;
   if (totalPages > 0) {
+    char pages[48];
+    I18N.formatCount(pages, sizeof(pages), StrId::STR_PAGES_COUNT, totalPages);
     progressLine = std::string(tr(STR_CHAPTER_PREFIX)) + std::to_string(currentPage) + "/" +
-                   std::to_string(totalPages) + std::string(tr(STR_PAGES_SEPARATOR));
+                   std::to_string(totalPages) + pages + "  |  ";
   }
   progressLine += std::string(tr(STR_BOOK_PREFIX)) + std::to_string(bookProgressPercent) + "%";
   const fui::Rect band = screen.takeTop(static_cast<int16_t>(metrics.tabBarHeight));

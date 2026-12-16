@@ -24,6 +24,7 @@
 #include "clippings/SelectionGeometry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#include "util/GeminiConfig.h"
 #include "util/WordSelectionInput.h"
 
 using Input = WordSelectionInput;
@@ -33,10 +34,12 @@ namespace {
 constexpr int TOUCH_DRAG_MOVEMENT_PX = 4;
 constexpr unsigned long TOUCH_PAGE_ADVANCE_HOLD_MS = 1000;
 constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX = 8;
-// Slot order of the action bar; drawn by BaseTheme::drawSelectionActions in the same order.
+// What each BaseTheme selection action does, in its slot order (Define, Translate, Clip, Save).
 constexpr ClippingResult::Action SELECTION_ACTIONS[BaseTheme::SELECTION_ACTION_COUNT] = {
     ClippingResult::Action::Lookup, ClippingResult::Action::Translate, ClippingResult::Action::Clip,
     ClippingResult::Action::Bookmark};
+static_assert(SELECTION_ACTIONS[BaseTheme::SELECTION_ACTION_TRANSLATE] == ClippingResult::Action::Translate,
+              "BaseTheme's Translate slot must match this table");
 
 const char* cleanWordStart(const char* text) {
   if (!text) return "";
@@ -77,6 +80,7 @@ ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputM
 
 void ClipSelectionActivity::onEnter() {
   Activity::onEnter();
+  actions_ = BaseTheme::selectionActions(gemini::hasKey());
   lineHeight = renderer.getLineHeight(fontId);
   if (!extractWords()) {
     // Out of memory, not "nothing here": say so instead of closing silently.
@@ -173,7 +177,8 @@ bool ClipSelectionActivity::extractWords() {
       const bool isRtl = block->getBlockStyle().isRtl;
       const size_t remaining = capacity - lineStart;
       size_t rtlWordCount = 0;
-      const int rubyShift = block->getRubyShift(renderer.getFontAscenderSize(fontId));
+      const int rubyShift =
+          block->getRubyShift(renderer.getFontAscenderSize(fontId), ruby::horizontalScale(renderer, fontId));
       for (uint16_t i = 0; i < block->wordCount(); ++i) {
         if (block->wordStartsParagraph(i)) paragraphStartPending = true;
         const char* text = block->wordText(i);
@@ -181,7 +186,7 @@ bool ClipSelectionActivity::extractWords() {
 
         const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
         const ClippingWordFont wordFont = clippingWordFont(*block, i, fontId);
-        int width = clippingWordWidth(renderer, wordFont, text, style);
+        int width = clippingWordWidth(renderer, wordFont, block->laidOutWord(i), style);
         if (width <= 0) continue;
         if (i + 1 < block->wordCount() && block->wordXpos(i + 1) > block->wordXpos(i)) {
           width = std::min(width, static_cast<int>(block->wordXpos(i + 1) - block->wordXpos(i)));
@@ -227,8 +232,9 @@ bool ClipSelectionActivity::extractWords() {
       }
       if (wordCount != lineStart) ++rowCount;
       if (wordCount == capacity) {
-        LOG_ERR("CLIP", "Selectable word cap hit (%u); multi-page selection was truncated",
-                static_cast<unsigned>(capacity));
+        // The capacity holds the whole first page, so this only limits how far a selection reaches.
+        LOG_DBG("CLIP", "Selection can reach %u words, to page +%u", static_cast<unsigned>(capacity),
+                static_cast<unsigned>(pageOffset));
         break;
       }
     }
@@ -263,7 +269,7 @@ void ClipSelectionActivity::prewarmVerticalPage() {
       [](const uint8_t m, const VerticalGlyph& g) { return static_cast<uint8_t>(m | (1u << (g.style & 0x03))); });
   if (styleMask == 0) styleMask = 1 << EpdFontFamily::REGULAR;
   const std::string pageText = PageTextExtractor::fromVerticalPage(*verticalPage);
-  fcm->prewarmCache(fontId, pageText.c_str(), styleMask);
+  fcm->prewarmCache(fontId, pageText.c_str(), styleMask, /*accumulate=*/false);
 }
 
 size_t ClipSelectionActivity::verticalCellBytes() { return MAX_SELECTABLE_CELLS * (sizeof(WordBox) + 5); }
@@ -590,10 +596,11 @@ void ClipSelectionActivity::loop() {
   }
   if (!touchDragSelecting && mappedInput.wasScreenTapped(touchX, touchY)) {
     if (rangeStart >= 0) {
-      const int action = selectionGeometry::actionAt(actionRect(), BaseTheme::selectionActionWidths(renderer),
-                                                     BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY);
+      const int action =
+          selectionGeometry::actionAt(actionRect(), BaseTheme::selectionActionWidths(renderer, actions_),
+                                      actions_.count, BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY);
       if (action >= 0) {
-        confirmSelection(SELECTION_ACTIONS[action]);
+        confirmSelection(SELECTION_ACTIONS[actions_.kinds[action]]);
         return;
       }
       const int first = std::min(rangeStart, selected);
@@ -651,10 +658,6 @@ void ClipSelectionActivity::loop() {
     return;
   } else if (mappedInput.wasScreenTouchPressed(touchX, touchY)) {
     if (rangeStart >= 0) {
-      const Rect actions = actionRect();
-      if (selectionGeometry::actionAt(actions, BaseTheme::selectionActionWidths(renderer),
-                                      BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY) >= 0)
-        return;
       const int first = std::min(rangeStart, selected);
       const int last = std::max(rangeStart, selected);
       for (int endpoint = 0; endpoint < 2; ++endpoint) {
@@ -675,6 +678,10 @@ void ClipSelectionActivity::loop() {
         touchDragPageEndIndex = -1;
         return;
       }
+      // After the handles: one under the action bar must still be draggable.
+      if (selectionGeometry::actionAt(actionRect(), BaseTheme::selectionActionWidths(renderer, actions_),
+                                      actions_.count, BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY) >= 0)
+        return;
       return;
     }
     const int hit = wordAt(touchX, touchY);
@@ -807,8 +814,8 @@ void ClipSelectionActivity::actionArea(Rect& safe, int& width, int& height) cons
   safe.y = std::max(safe.y, top) + std::max(metrics.topPadding, metrics.verticalSpacing);
   safe.width = rightEdge - safe.x;
   safe.height = bottomEdge - safe.y;
-  width = std::min(safe.width, selectionGeometry::actionsWidth(BaseTheme::selectionActionWidths(renderer),
-                                                               BaseTheme::SELECTION_ACTION_SLOT_GAP_PX,
+  width = std::min(safe.width, selectionGeometry::actionsWidth(BaseTheme::selectionActionWidths(renderer, actions_),
+                                                               actions_.count, BaseTheme::SELECTION_ACTION_SLOT_GAP_PX,
                                                                BaseTheme::SELECTION_ACTION_EDGE_PX));
   height = BaseTheme::SELECTION_ACTION_ICON_PX + BaseTheme::SELECTION_ACTION_GAP_PX +
            renderer.getLineHeight(BaseTheme::SELECTION_ACTION_FONT_ID) + 2 * BaseTheme::SELECTION_ACTION_VPAD_PX;
@@ -1033,7 +1040,7 @@ void ClipSelectionActivity::drawSelection() const {
                               selectionGeometry::handleCorner(false, vertical(), words[last].isRtl));
     if (!touchDragSelecting) {
       const int anchor = actionAnchor();
-      GUI.drawSelectionActions(renderer, actionRect(), words[anchor].x + offsetX + words[anchor].width / 2,
+      GUI.drawSelectionActions(renderer, actionRect(), actions_, words[anchor].x + offsetX + words[anchor].width / 2,
                                !actionsAbove());
     }
   }

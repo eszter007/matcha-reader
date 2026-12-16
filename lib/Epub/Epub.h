@@ -33,7 +33,7 @@ class Epub {
   std::string filepath;
   // the base path for items in the EPUB file
   std::string contentBasePath;
-  // Uniq cache key based on filepath
+  // Cache folder: hash of filepath plus the book file's size and modification time.
   std::string cachePath;
   // Spine and TOC cache
   std::unique_ptr<BookMetadataCache> bookMetadataCache;
@@ -56,19 +56,34 @@ class Epub {
                           void* cancelCtx = nullptr, ZipFile* sharedZip = nullptr) const;
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
                        BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr, bool metadataOnly = false,
-                       ZipFile* sharedZip = nullptr);
-  bool parseTocNcxFile(BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr) const;
-  bool parseTocNavFile(BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr) const;
+                       ZipFile* sharedZip = nullptr, bool normalizeLookup = false);
+  // sharedZip: the archive load() already holds open, used instead of opening it again.
+  bool parseTocNcxFile(BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr,
+                       ZipFile* sharedZip = nullptr) const;
+  bool parseTocNavFile(BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr,
+                       ZipFile* sharedZip = nullptr) const;
   // Extracted from generateThumbBmp() so the cover can also be rendered straight from a
   // parsed href. Cancellable like its caller: shouldCancel is polled during extraction and
   // decode, and partial files are removed on cancel.
   bool generateThumbBmpForCover(int height, const std::string& coverImageHref,
                                 BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr) const;
   bool openProtection();
-  void discoverCssFilesFromZip();
+  void discoverCssFilesFromZip(ZipFile* sharedZip = nullptr);
   void parseCssFiles() const;
 
  public:
+  // Cache folder for the book at `filepath`, keyed by the size and date of the file at
+  // `identitySourcePath` (the old path while a book is being renamed).
+  static std::string makeCachePath(const std::string& filepath, const std::string& cacheDir,
+                                   const std::string& identitySourcePath);
+  static std::string makeCachePath(const std::string& filepath, const std::string& cacheDir, uint64_t fileSize,
+                                   uint32_t modificationTime);
+  // The cache folder name from before the size and date were part of it.
+  static std::string legacyCachePath(const std::string& filepath, const std::string& cacheDir);
+  // Renames the book's legacy cache folder to `cachePath` when only the legacy one exists, so its
+  // progress and word data carry over.
+  static void migrateLegacyCache(const std::string& filepath, const std::string& cacheDir,
+                                 const std::string& cachePath);
   explicit Epub(std::string filepath, const std::string& cacheDir);
   ~Epub() = default;
   std::string& getBasePath() { return contentBasePath; }
@@ -77,6 +92,9 @@ class Epub {
   bool loadMetadata(std::string& title, std::string& author);
   bool loadSyncMetadata(SyncMetadata& metadata);
   bool clearCache() const;
+  // clearCache() that keeps the reading state (position, per-book settings), for a book whose
+  // file was replaced by a newer version: everything else in the cache is derived from the file.
+  bool clearContentCache() const;
   void setupCacheDir() const;
   const std::string& getCachePath() const;
   const std::string& getPath() const;
@@ -116,11 +134,13 @@ class Epub {
   bool extractItemToFile(const std::string& itemHref, const std::string& destPath,
                          BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr) const;
   bool getItemSize(const std::string& itemHref, size_t* size) const;
+  // The package's unique identifier (the dc:identifier its unique-identifier names), read from
+  // content.opf. Empty when there is none. Obfuscated fonts are keyed on it.
+  std::string readUniqueIdentifier() const;
   BookMetadataCache::SpineEntry getSpineItem(int spineIndex) const;
   BookMetadataCache::TocEntry getTocItem(int tocIndex) const;
   int getSpineItemsCount() const;
   int getTocItemsCount() const;
-  int getSpineIndexForTocIndex(int tocIndex) const;
   int getTocIndexForSpineIndex(int spineIndex) const;
   size_t getCumulativeSpineItemSize(int spineIndex) const;
   // First spine index whose cumulative size reaches `bytes`, or -1 past the end.

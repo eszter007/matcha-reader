@@ -4,6 +4,7 @@
 #include <CounterReading.h>
 #include <DictIndex.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -13,7 +14,6 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
-#include <numeric>
 
 #include "Epub/Kinsoku.h"
 #include "Epub/Page.h"
@@ -22,21 +22,10 @@
 
 namespace {
 
-size_t utf8Len(const unsigned char lead) {
-  return lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : 4;
-}
-
 // First codepoint of a UTF-8 string (0 when empty or truncated).
 uint32_t decodeFirst(const std::string_view s) {
-  if (s.empty()) return 0;
-  const auto c0 = static_cast<unsigned char>(s[0]);
-  const size_t len = utf8Len(c0);
-  if (s.size() < len) return 0;
-  if (len == 1) return c0;
-  const uint32_t lead = c0 & (len == 2 ? 0x1Fu : len == 3 ? 0x0Fu : 0x07u);
-  return std::accumulate(
-      s.begin() + 1, s.begin() + static_cast<std::ptrdiff_t>(len), lead,
-      [](const uint32_t cp, const char c) { return (cp << 6) | (static_cast<unsigned char>(c) & 0x3Fu); });
+  size_t pos = 0;
+  return s.empty() ? 0 : utf8DecodeAt(s, pos);
 }
 // Bare vector growth (reserve()/push_back() past capacity) calls operator new, which aborts the
 // whole device on OOM under -fno-exceptions instead of returning nullptr (see CLAUDE.md). Word
@@ -55,7 +44,7 @@ constexpr size_t LINEAR_GROWTH_STEP = 32;
 // when the heap is genuinely gone; large requests keep the original 16KB reserve.
 bool fitsWithMargin(const size_t bytes) {
   const size_t margin = bytes < SMALL_ALLOC_MARGIN ? bytes : SMALL_ALLOC_MARGIN;
-  return ESP.getMaxAllocHeap() >= bytes + margin;
+  return HalMemory::largestBlockFor(bytes) >= bytes + margin;
 }
 }  // namespace
 
@@ -74,16 +63,16 @@ bool WordSelectionScan::isLookupableChar(uint32_t cp) {
   if (cp == 0x30FB) return false;
   if (cp >= 0xFE30 && cp <= 0xFE4F) return false;  // vertical presentation forms (﹁﹂ etc.)
   if (cp == 0x2026 || cp == 0x2025) return false;
+  // cppcheck-suppress knownConditionTrueFalse ; kept explicit in case the early return above moves
   if (cp >= '0' && cp <= '9') return false;
   if (cp >= 0xFF10 && cp <= 0xFF19) return false;
-  if (cp >= 0x3040 && cp <= 0x309F) return true;  // Hiragana
-  if (cp >= 0x30A0 && cp <= 0x30FF) return true;  // Katakana
+  if (utf8IsKana(cp)) return true;
   if (cjk::isHan(cp)) return true;
   return cp >= 0x80;
 }
 
 bool WordSelectionScan::isKatakana(uint32_t cp) {
-  return (cp >= 0x30A0 && cp <= 0x30FF) || cp == 0x30FC || (Kinsoku::isSmallKana(cp) && cp >= 0x30A0);
+  return utf8IsKatakana(cp) || (Kinsoku::isSmallKana(cp) && cp >= 0x30A0);
 }
 
 bool WordSelectionScan::isCJK(uint32_t cp) { return cjk::isHan(cp); }
@@ -95,20 +84,9 @@ size_t WordSelectionScan::katakanaNameRunBeforeHonorific(const std::string& text
   uint32_t cps[kMaxLookupChars];
   size_t n = 0;
   for (size_t b = 0; b < text.size() && n < kMaxLookupChars;) {
-    const auto c = static_cast<unsigned char>(text[b]);
-    if (c < 0x80) {
-      cps[n++] = c;
-      b += 1;
-    } else if ((c & 0xE0) == 0xC0 && b + 1 < text.size()) {
-      cps[n++] = ((c & 0x1F) << 6) | (static_cast<unsigned char>(text[b + 1]) & 0x3F);
-      b += 2;
-    } else if ((c & 0xF0) == 0xE0 && b + 2 < text.size()) {
-      cps[n++] = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(text[b + 1]) & 0x3F) << 6) |
-                 (static_cast<unsigned char>(text[b + 2]) & 0x3F);
-      b += 3;
-    } else {
-      break;
-    }
+    const uint32_t cp = utf8DecodeAt(text, b);
+    if (cp == 0) break;
+    cps[n++] = cp;
   }
 
   // Leading katakana run (>=2 chars). Long-vowel ー is katakana here (ムーミン), 中黒 ・ is not.
@@ -135,21 +113,7 @@ bool WordSelectionScan::stripTrailingParticle(const std::string& text, WordLooku
   while (pos < result.matchLength && pos < text.size()) {
     prevCp = lastCp;
     lastStart = pos;
-    auto c = static_cast<unsigned char>(text[pos]);
-    if (c < 0x80) {
-      lastCp = c;
-      pos += 1;
-    } else if ((c & 0xE0) == 0xC0) {
-      lastCp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(text[pos + 1]) & 0x3F);
-      pos += 2;
-    } else if ((c & 0xF0) == 0xE0) {
-      lastCp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(text[pos + 1]) & 0x3F) << 6) |
-               (static_cast<unsigned char>(text[pos + 2]) & 0x3F);
-      pos += 3;
-    } else {
-      lastCp = 0;
-      pos += 4;
-    }
+    lastCp = utf8DecodeAt(text, pos);
     chars++;
   }
   if (chars < 2) return false;
@@ -298,6 +262,7 @@ void WordSelectionScan::initFromVerticalPage(const VerticalPage& page, const int
     const int x = g.column < columnX.size() && columnX[g.column] >= 0 ? columnX[g.column] : g.x;
     const int y = std::max(0, verticalCellTop(page, i, cellPx));
     GlyphRef ref{static_cast<uint16_t>(x), static_cast<uint16_t>(y), g.column, g.row, g.codepoint, g.paragraphIndex, 0};
+    ref.width = static_cast<uint8_t>(std::min(255, glyphCellPx(g, cellPx)));
     if (!run && g.textId != VerticalGlyph::NO_TEXT) {
       ref.ruby = keepRuby(page.glyphTextStr(g));
     } else if (!run && ((g.style & EpdFontFamily::RUBY_CONTINUE) ||
@@ -310,17 +275,17 @@ void WordSelectionScan::initFromVerticalPage(const VerticalPage& page, const int
       // that extent so the highlight and the touch targets cover the whole run. An upright run
       // stays in one cell.
       size_t chars = 0;
-      for (size_t b = 0; b < runText.size(); b += utf8Len(static_cast<unsigned char>(runText[b]))) chars++;
+      for (size_t b = 0; b < runText.size(); b += utf8CharLength(static_cast<unsigned char>(runText[b]))) chars++;
       int spread = 0;
       if (g.renderKind == VerticalGlyph::RotatedRun && chars > 1 && i + 1 < page.glyphs.size() &&
           page.glyphs[i + 1].column == g.column) {
-        spread = std::max(0, verticalCellTop(page, i + 1, cellPx) - y - cellPx);
+        spread = std::max(0, verticalCellTop(page, i + 1, cellPx) - y - glyphCellPx(g, cellPx));
       }
       size_t k = 0;
       for (size_t b = 0; b < runText.size() && pushed; k++) {
         ref.codepoint = decodeFirst(std::string_view(runText).substr(b));
         ref.y = static_cast<uint16_t>(y + (chars > 1 ? spread * static_cast<int>(k) / static_cast<int>(chars - 1) : 0));
-        b += utf8Len(static_cast<unsigned char>(runText[b]));
+        b += utf8CharLength(static_cast<unsigned char>(runText[b]));
         pushed = pushGlyphSafe(allGlyphs, ref);
       }
     } else {
@@ -345,27 +310,15 @@ void WordSelectionScan::appendLookupContext(const std::string& utf8, const uint3
   contextStart = allGlyphs.size();
   int added = 0;
   for (size_t i = 0; i < utf8.size() && added < kLookupContextChars;) {
-    const auto lead = static_cast<unsigned char>(utf8[i]);
-    size_t len = 1;
-    uint32_t cp = lead;
-    if ((lead & 0xE0) == 0xC0) {
-      len = 2;
-      cp = lead & 0x1F;
-    } else if ((lead & 0xF0) == 0xE0) {
-      len = 3;
-      cp = lead & 0x0F;
-    } else if ((lead & 0xF8) == 0xF0) {
-      len = 4;
-      cp = lead & 0x07;
-    }
-    if (i + len > utf8.size()) break;  // truncated trailing sequence
-    for (size_t k = 1; k < len; k++) cp = (cp << 6) | (static_cast<unsigned char>(utf8[i + k]) & 0x3F);
+    size_t next = i;
+    const uint32_t cp = utf8DecodeAt(utf8, next);
+    if (cp == 0) break;  // cut-off trailing sequence (or NUL)
     // Zero position: these are never drawn and never selectable, so there is nothing to place --
     // every consumer of a glyph's geometry stops at onPageGlyphCount().
     // NOT scanTruncated on failure: the context is optional and the on-page glyph stream is
     // intact, so the scan result is still complete and still worth caching.
     if (!pushGlyphSafe(allGlyphs, GlyphRef{0, 0, 0, 0, cp, paragraphIndex, 0})) break;
-    i += len;
+    i = next;
     added++;
   }
   if (allGlyphs.size() == contextStart) return;  // nothing appended: leave the bitmap alone
@@ -386,8 +339,7 @@ void WordSelectionScan::appendLookupContext(const std::string& utf8, const uint3
 namespace {
 // Bytes of the UTF-8 sequence starting at `lead`, clamped to what is left of the word.
 size_t utf8SequenceLength(const unsigned char lead, const size_t remaining) {
-  const size_t length = lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : 4;
-  return std::min(length, remaining);
+  return std::min(utf8CharLength(lead), remaining);
 }
 }  // namespace
 
@@ -523,23 +475,7 @@ void WordSelectionScan::initFromPage(const Page& page, const LineGeometry* geome
       if (block.wordStyle(wi) & EpdFontFamily::RUBY_CONTINUE) wordRuby = kRubyCovered;
       size_t b = 0;
       while (b < word.size()) {
-        auto c0 = static_cast<unsigned char>(word[b]);
-        uint32_t cp;
-        if (c0 < 0x80) {
-          cp = c0;
-          b += 1;
-        } else if ((c0 & 0xE0) == 0xC0) {
-          cp = (c0 & 0x1F) << 6 | (static_cast<unsigned char>(word[b + 1]) & 0x3F);
-          b += 2;
-        } else if ((c0 & 0xF0) == 0xE0) {
-          cp = (c0 & 0x0F) << 12 | (static_cast<unsigned char>(word[b + 1]) & 0x3F) << 6 |
-               (static_cast<unsigned char>(word[b + 2]) & 0x3F);
-          b += 3;
-        } else {
-          cp = (c0 & 0x07) << 18 | (static_cast<unsigned char>(word[b + 1]) & 0x3F) << 12 |
-               (static_cast<unsigned char>(word[b + 2]) & 0x3F) << 6 | (static_cast<unsigned char>(word[b + 3]) & 0x3F);
-          b += 4;
-        }
+        const uint32_t cp = utf8DecodeAt(word, b);
         GlyphRef ref{0, 0, column, 0, cp, 0, 0, 0};
         ref.ruby = wordRuby;
         wordRuby = restRuby;
@@ -575,27 +511,16 @@ void WordSelectionScan::initFromPage(const Page& page, const LineGeometry* geome
 
 void WordSelectionScan::initFromUtf8Text(const std::string& text) {
   reset();
+  uint32_t paragraph = 0;
   size_t b = 0;
   while (b < text.size()) {
-    auto c0 = static_cast<unsigned char>(text[b]);
-    uint32_t cp;
-    if (c0 < 0x80) {
-      cp = c0;
-      b += 1;
-    } else if ((c0 & 0xE0) == 0xC0) {
-      cp = (c0 & 0x1F) << 6 | (static_cast<unsigned char>(text[b + 1]) & 0x3F);
-      b += 2;
-    } else if ((c0 & 0xF0) == 0xE0) {
-      cp = (c0 & 0x0F) << 12 | (static_cast<unsigned char>(text[b + 1]) & 0x3F) << 6 |
-           (static_cast<unsigned char>(text[b + 2]) & 0x3F);
-      b += 3;
-    } else {
-      cp = (c0 & 0x07) << 18 | (static_cast<unsigned char>(text[b + 1]) & 0x3F) << 12 |
-           (static_cast<unsigned char>(text[b + 2]) & 0x3F) << 6 | (static_cast<unsigned char>(text[b + 3]) & 0x3F);
-      b += 4;
+    const uint32_t cp = utf8DecodeAt(text, b);
+    if (cp == static_cast<unsigned char>(kBlockSeparator)) {
+      paragraph++;
+      continue;
     }
     if (cp == '\n' || cp == '\r') continue;
-    if (!pushGlyphSafe(allGlyphs, GlyphRef{0, 0, 0, 0, cp, 0, 0})) {
+    if (!pushGlyphSafe(allGlyphs, GlyphRef{0, 0, 0, 0, cp, paragraph, 0})) {
       scanTruncated = true;
       break;
     }
@@ -729,8 +654,14 @@ namespace {
 // "!?" run: the word stayed unselectable on that page for good, since nothing re-examined a
 // cache that looked valid. Rebuilding costs one rescan (~300 ms, once per page).
 constexpr uint32_t WLSCAN_MULTI_MAGIC = 0x424D4C57;  // "WLMB": bumped whenever segmentation changes
+#ifdef BOARD_HAS_PSRAM
+// Paging back past a few pages finds them still cached. The carry buffer (over 4 KB) is in PSRAM.
+constexpr uint16_t WLSCAN_MAX_PAGES = 32;
+constexpr size_t WLSCAN_MAX_CARRY_BYTES = 16 * 1024;  // bound on the older entries carried forward
+#else
 constexpr uint16_t WLSCAN_MAX_PAGES = 8;
 constexpr size_t WLSCAN_MAX_CARRY_BYTES = 4096;  // bound on the older entries carried forward
+#endif
 
 struct WlscanFileHeader {
   uint32_t magic;
@@ -1107,6 +1038,19 @@ void WordSelectionScan::scanOnePosition() {
       result.matchLength = counterBytes;
       result.deinflected = false;
     }
+  } else if (digitGlyphs == 0 && std::strcmp(DictIndex::languageFolder(), "jp") == 0) {
+    // A kanji number with a counter (八歳, 二十人) likewise, unless the dictionary has the whole
+    // word (十分, 一人, 一番).
+    const size_t numberBytes = CounterReading::kanjiNumberLength(text);
+    const size_t counterBytes =
+        numberBytes > 0 ? CounterReading::matchCounter(std::string_view(text).substr(numberBytes)) : 0;
+    uint64_t number = 0;
+    if (counterBytes > 0 && numberBytes + counterBytes > (hasMatch ? result.matchLength : 0) &&
+        CounterReading::parseNumber(std::string_view(text).substr(0, numberBytes), number)) {
+      hasMatch = true;
+      result.matchLength = numberBytes + counterBytes;
+      result.deinflected = false;
+    }
   }
   // Declared out here so the push below can record the match's cell span (see GlyphRef::matchLen).
   int matchChars = 0;
@@ -1114,15 +1058,7 @@ void WordSelectionScan::scanOnePosition() {
     stripTrailingParticle(text, result, needDef);
     size_t pos = 0;
     while (pos < result.matchLength && pos < text.size()) {
-      auto c = static_cast<unsigned char>(text[pos]);
-      if (c < 0x80)
-        pos += 1;
-      else if ((c & 0xE0) == 0xC0)
-        pos += 2;
-      else if ((c & 0xF0) == 0xE0)
-        pos += 3;
-      else
-        pos += 4;
+      pos += utf8CharLength(static_cast<unsigned char>(text[pos]));
       matchChars++;
     }
 
@@ -1141,21 +1077,7 @@ void WordSelectionScan::scanOnePosition() {
       if (matchAllKana) {
         bool hwHasKanji = false;
         for (size_t hb = 0; hb < result.entry.headword.size();) {
-          auto hc = static_cast<unsigned char>(result.entry.headword[hb]);
-          uint32_t hcp = 0;
-          if (hc < 0x80) {
-            hcp = hc;
-            hb += 1;
-          } else if ((hc & 0xE0) == 0xC0) {
-            hcp = ((hc & 0x1F) << 6) | (result.entry.headword[hb + 1] & 0x3F);
-            hb += 2;
-          } else if ((hc & 0xF0) == 0xE0) {
-            hcp = ((hc & 0x0F) << 12) | ((result.entry.headword[hb + 1] & 0x3F) << 6) |
-                  (result.entry.headword[hb + 2] & 0x3F);
-            hb += 3;
-          } else {
-            hb += 4;
-          }
+          const uint32_t hcp = utf8DecodeAt(result.entry.headword, hb);
           if (isCJK(hcp)) {
             hwHasKanji = true;
             break;
@@ -1182,7 +1104,7 @@ void WordSelectionScan::scanOnePosition() {
         const bool endsAtBoundary =
             afterMatch >= allGlyphs.size() || allGlyphs[afterMatch].paragraphIndex != paraIdx ||
             (!isCJK(allGlyphs[afterMatch].codepoint) && !isKatakana(allGlyphs[afterMatch].codepoint) &&
-             !(allGlyphs[afterMatch].codepoint >= 0x3041 && allGlyphs[afterMatch].codepoint <= 0x309F));
+             !utf8IsHiragana(allGlyphs[afterMatch].codepoint));
         const bool kanaPhrase = matchChars >= 5 && endsAtBoundary;
         if (hasMatch && !result.deinflected && matchChars >= 2 &&
             (result.entry.posFlags & DictIndexRecord::POS_READING) != 0 && !usuallyKana && !kanaPhrase &&
@@ -1203,10 +1125,11 @@ void WordSelectionScan::scanOnePosition() {
 
     // A name that opens with the copula な right after hiragana: な子 in 哀れな子 is な plus 子,
     // not a name. の is left alone: before a name it is the possessive (妹ののり子).
+    // cppcheck-suppress knownConditionTrueFalse ; the reading filters above can clear hasMatch
     if (hasMatch && result.entry.sourceDict == DictIndex::DICT_NAMES && scanStart > 0 &&
         allGlyphs[scanStart - 1].paragraphIndex == paraIdx) {
       const uint32_t prev = allGlyphs[scanStart - 1].codepoint;
-      if (allGlyphs[scanStart].codepoint == 0x306A && prev >= 0x3041 && prev <= 0x309F) hasMatch = false;
+      if (allGlyphs[scanStart].codepoint == 0x306A && utf8IsHiragana(prev)) hasMatch = false;
     }
 
     // A match that STARTS with a case/topic particle usually mis-segments: the particle should
@@ -1234,15 +1157,7 @@ void WordSelectionScan::scanOnePosition() {
         int nmc = 0;
         size_t pp = 0;
         while (pp < nr.matchLength && pp < nextText.size()) {
-          auto c = static_cast<unsigned char>(nextText[pp]);
-          if (c < 0x80)
-            pp += 1;
-          else if ((c & 0xE0) == 0xC0)
-            pp += 2;
-          else if ((c & 0xF0) == 0xE0)
-            pp += 3;
-          else
-            pp += 4;
+          pp += utf8CharLength(static_cast<unsigned char>(nextText[pp]));
           nmc++;
         }
         // >= matchChars keeps the original 2-char behavior (nmc>=2) and extends it to longer

@@ -1,7 +1,9 @@
+#include <Epub/RubySize.h>
 #include <Epub/VerticalParsedText.h>
 #include <GfxRenderer.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -94,6 +96,22 @@ TEST(VerticalPageBreak, OpeningBracketNeverEndsAColumn) {
       EXPECT_FALSE(lastRow) << paragraph << ": 「 at column " << g.column << " row " << g.row;
     }
   }
+}
+
+TEST(VerticalPageBreak, LineHeadBracketGivesNothingToASqueeze) {
+  // 「 is set flush to the column head, its leading half em already taken. The 」 after the ninth
+  // character does not fit, and the squeeze that would pull it in has nothing left to take from 「:
+  // taking that half em again printed あ over the bracket.
+  const auto pages = layout({"「あいうえおかきくけ」さ"});
+  ASSERT_FALSE(pages.empty());
+  const VerticalGlyph* bracket = firstGlyphOf(pages[0], U'「');
+  const VerticalGlyph* next = firstGlyphOf(pages[0], U'あ');
+  ASSERT_NE(bracket, nullptr);
+  ASSERT_NE(next, nullptr);
+  ASSERT_EQ(bracket->lineHeadFlush, 1u);
+  ASSERT_EQ(next->column, bracket->column);
+  constexpr int EM = 20;
+  EXPECT_GE(next->y, bracket->y + EM / 2);
 }
 
 TEST(VerticalPageBreak, OpeningBracketMovesWithRubyGroupThatBreaksColumn) {
@@ -265,4 +283,135 @@ TEST(VerticalPageBreak, FrameOfABlockFillingItsLastColumnEndsThere) {
   ASSERT_EQ(partial[0].boxes.size(), 1u);
   ASSERT_EQ(full[0].boxes.size(), 1u);
   EXPECT_EQ(full[0].boxes[0].w, partial[0].boxes[0].w) << "one column of text, one column of frame";
+}
+
+namespace {
+constexpr int EM = 20;
+
+// The glyph after the first occurrence of `cp` in the same column.
+const VerticalGlyph* glyphAfter(const VerticalPage& page, const uint32_t cp) {
+  for (size_t i = 0; i + 1 < page.glyphs.size(); i++) {
+    if (page.glyphs[i].codepoint == cp && page.glyphs[i + 1].column == page.glyphs[i].column) {
+      return &page.glyphs[i + 1];
+    }
+  }
+  return nullptr;
+}
+}  // namespace
+
+// An opening bracket's ink fills the end of its em; 。、，． and closing brackets fill the start of
+// theirs. Nothing between them can close up, or the mark is drawn on the bracket.
+TEST(VerticalPageBreak, MarkAfterOpeningBracketKeepsItsOwnEm) {
+  struct Case {
+    const char* text;
+    uint32_t open;
+  };
+  for (const Case c : {Case{"あい（．）う", 0xFF08}, Case{"あい（，）う", 0xFF08}, Case{"あい（。）う", 0xFF08},
+                       Case{"あい「。」う", 0x300C}, Case{"あい「、」う", 0x300C}, Case{"あい（）う", 0xFF08},
+                       Case{"あい「」う", 0x300C}, Case{"あい【】う", 0x3010}}) {
+    const auto pages = layout({c.text});
+    ASSERT_EQ(pages.size(), 1u) << c.text;
+    const VerticalGlyph* open = firstGlyphOf(pages[0], c.open);
+    const VerticalGlyph* next = glyphAfter(pages[0], c.open);
+    ASSERT_NE(open, nullptr) << c.text;
+    ASSERT_NE(next, nullptr) << c.text;
+    // Ink-aligned marks sit a couple of pixels above their cell top; a close-up would put them half
+    // an em into the bracket.
+    EXPECT_GE(next->y, open->y + EM - 3) << c.text;
+  }
+}
+
+// The pairs that do have space between them still close up by half an em (JLREQ 3.1.4).
+TEST(VerticalPageBreak, PunctuationPairsWithSpaceStillCloseUp) {
+  {
+    const auto pages = layout({"あい、「う"});
+    const VerticalGlyph* open = firstGlyphOf(pages[0], 0x300C);
+    ASSERT_NE(open, nullptr);
+    EXPECT_EQ(open->y, 2 * EM + EM / 2) << "、「 shares an em";
+  }
+  {
+    const auto pages = layout({"あい「『う』」"});
+    const VerticalGlyph* outer = firstGlyphOf(pages[0], 0x300C);
+    const VerticalGlyph* inner = firstGlyphOf(pages[0], 0x300E);
+    ASSERT_NE(outer, nullptr);
+    ASSERT_NE(inner, nullptr);
+    EXPECT_EQ(inner->y, outer->y + EM / 2) << "「『 is set solid";
+  }
+}
+
+// Room for first-column ruby comes only out of the width left over after whole columns: a wider
+// request than the leftover moves the columns by the leftover and never drops one.
+TEST(VerticalPageBreak, RubyRoomNeverCostsAColumn) {
+  constexpr uint16_t WIDTH = 5 * 20 + 5;  // five 20px columns, 5px left over (no column gap here)
+  struct Case {
+    int paddingPx;
+    int firstColumnX;
+  };
+  for (const Case c : {Case{0, WIDTH - 20}, Case{3, WIDTH - 3 - 20}, Case{12, WIDTH - 5 - 20}}) {
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, WIDTH, VIEWPORT_H);
+    text.setRightPaddingPx(c.paddingPx);
+    text.addParagraph(std::string(TEN) + TEN + TEN + TEN + TEN + TEN);  // six columns of text
+    const auto pages = text.layoutPages();
+    ASSERT_FALSE(pages.empty());
+    uint16_t lastColumn = 0;
+    for (const auto& g : pages[0].glyphs) {
+      lastColumn = std::max<uint16_t>(lastColumn, g.column);
+      if (g.column == 0 && g.row == 0) EXPECT_EQ(g.x, c.firstColumnX) << "padding " << c.paddingPx;
+    }
+    EXPECT_EQ(lastColumn, 4) << "padding " << c.paddingPx << " keeps all five columns";
+  }
+}
+
+TEST(VerticalPageBreak, LargeFuriganaKeepsTheColumnGapAtLeastTheRubyWidth) {
+  constexpr int EM = 20;
+  constexpr int TIGHT = 2;  // quarter ems: the narrowest gap with ruby
+  // Half size keeps the half-em gap the ruby has always used.
+  EXPECT_EQ(ruby::verticalColumnGapPx(EM, TIGHT, true, ruby::HALF), EM / 2);
+  for (uint8_t size = 0; size < ruby::SIZE_COUNT; size++) {
+    const uint16_t scale = ruby::scaleForSize(size);
+    const int gap = ruby::verticalColumnGapPx(EM, TIGHT, true, scale);
+    EXPECT_GE(gap, ruby::partUp(EM, scale)) << "size " << int(size);
+
+    // Laid out with that gap, the column to the left starts past the first column's ruby.
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, 200, VIEWPORT_H);
+    text.setRubyShown(true);
+    text.setRubyScale(scale);
+    text.setColumnGapPx(gap);
+    text.addParagraph(std::string(TEN) + TEN);
+    const auto pages = text.layoutPages();
+    ASSERT_FALSE(pages.empty());
+    const VerticalGlyph* first = nullptr;
+    const VerticalGlyph* second = nullptr;
+    for (const auto& g : pages[0].glyphs) {
+      if (g.column == 0 && !first) first = &g;
+      if (g.column == 1 && !second) second = &g;
+    }
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    EXPECT_GE(first->x - (second->x + EM), ruby::partUp(EM, scale)) << "size " << int(size);
+  }
+}
+
+TEST(VerticalPageBreak, LargerFuriganaSpacesALongReadingFurtherDownTheColumn) {
+  const auto rowAfterGroup = [](const uint16_t scale) {
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, VIEWPORT_W, VIEWPORT_H);
+    text.setRubyShown(true);
+    text.setRubyScale(scale);
+    VerticalParsedText::RubyRun base;
+    base.baseText = "漢";
+    base.rubyText = "かんじかんじ";  // six ruby characters over one base
+    VerticalParsedText::RubyRun after;
+    after.baseText = "の";
+    text.addAnnotatedParagraph({base, after});
+    const auto pages = text.layoutPages();
+    const VerticalGlyph* g = pages.empty() ? nullptr : firstGlyphOf(pages[0], U'の');
+    return g ? static_cast<int>(g->row) : -1;
+  };
+  const int half = rowAfterGroup(ruby::HALF);
+  const int seventy = rowAfterGroup(ruby::scaleForSize(3));
+  ASSERT_GE(half, 0);
+  EXPECT_GT(seventy, half);
 }

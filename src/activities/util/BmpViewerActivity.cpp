@@ -8,6 +8,7 @@
 #include <HalDisplay.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <Logging.h>
 #include <Memory.h>
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/BookCacheUtils.h"
 
 namespace {
 constexpr char CUSTOM_SLEEP_ROOT_BMP[] = "/sleep.bmp";
@@ -135,24 +137,9 @@ bool BmpViewerActivity::renderImage() {
   const bool absolute = renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
   if (absolute && !renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute)) return false;
   if (!absolute) renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
-  bool ready = true;
   // ponytail: decode each plane; add a pixel cache if large-image latency needs it.
-  for (const auto mode : {GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
-    renderer.clearScreen(absolute ? 0xFF : 0x00);
-    renderer.setRenderMode(mode);
-    if (!drawImage()) {
-      ready = false;
-      break;
-    }
-    if (mode == GfxRenderer::GRAYSCALE_LSB) {
-      renderer.copyGrayscaleLsbBuffers();
-    } else {
-      renderer.copyGrayscaleMsbBuffers();
-    }
-  }
-  if (ready) renderer.displayGrayBuffer();
-
-  renderer.setRenderMode(GfxRenderer::BW);
+  auto drawPlane = [&](GfxRenderer::RenderMode) { return drawImage(); };
+  bool ready = renderer.drawGrayPlanes(drawPlane, absolute ? 0xFF : 0x00);
   renderer.clearScreen();
   if (!drawImage()) ready = false;
   renderer.cleanupGrayscaleWithFrameBuffer();
@@ -242,30 +229,18 @@ void BmpViewerActivity::onEnter() {
           return;
         }
         if (!absolute) renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
-        bool planesReady = true;
-        for (const auto mode : {GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
+        auto drawPlane = [&](GfxRenderer::RenderMode) {
           if (bitmap.rewindToData() != BmpReaderError::Ok) {
             LOG_ERR("BMP", "Failed to rewind bitmap for grayscale rendering");
-            planesReady = false;
-            break;
+            return false;
           }
-          renderer.clearScreen(absolute ? 0xFF : 0x00);
-          renderer.setRenderMode(mode);
-          if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, 0, 0)) {
-            planesReady = false;
-            break;
-          }
+          if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, 0, 0)) return false;
           GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-          if (mode == GfxRenderer::GRAYSCALE_LSB) {
-            renderer.copyGrayscaleLsbBuffers();
-          } else {
-            renderer.copyGrayscaleMsbBuffers();
-          }
-        }
-        if (planesReady) renderer.displayGrayBuffer();
+          return true;
+        };
+        bool planesReady = renderer.drawGrayPlanes(drawPlane, absolute ? 0xFF : 0x00);
 
         // Rebuild the BW framebuffer for popups and subsequent differential updates.
-        renderer.setRenderMode(GfxRenderer::BW);
         renderer.clearScreen();
         if (bitmap.rewindToData() != BmpReaderError::Ok ||
             !renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, 0, 0)) {
@@ -434,6 +409,7 @@ void BmpViewerActivity::doSetSleepCover() {
   }
 
   if (success) {
+    sleepImageChanged(destination);
     if (!transparentMode) SETTINGS.sleepScreen = CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM;
     SETTINGS.saveToFile();
     GUI.drawPopup(renderer, tr(STR_DONE));

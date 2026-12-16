@@ -1,16 +1,24 @@
 #include "DefinitionTextRenderer.h"
 
 #include <Arduino.h>
+#include <Bitmap.h>
+#include <DictIndex.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
+#include <HalStorage.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <Utf8.h>
 
 #include <algorithm>
 #include <cassert>
 #include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 #include "components/themes/BaseTheme.h"
@@ -19,6 +27,10 @@
 namespace DefinitionText {
 
 namespace {
+
+// U+E000, the converter's picture marker.
+constexpr char kPictureMarker[] = "\xee\x80\x80";
+
 // One rendered line is bounded by screen width (~25-40 CJK chars); 512 bytes is generous.
 // Remainders longer than this skip the "fits on one line" fast path -- they could never fit.
 constexpr size_t LINE_BUF_CAP = 512;
@@ -45,24 +57,9 @@ void trim(std::string& text) {
 bool isKanaOnly(const std::string& text) {
   bool hasKana = false;
   for (size_t i = 0; i < text.size();) {
-    const auto c = static_cast<unsigned char>(text[i]);
-    uint32_t cp = 0;
-    size_t len = 1;
-    if (c < 0x80) {
-      cp = c;
-    } else if ((c & 0xE0) == 0xC0 && i + 1 < text.size()) {
-      cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F);
-      len = 2;
-    } else if ((c & 0xF0) == 0xE0 && i + 2 < text.size()) {
-      cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
-           (static_cast<unsigned char>(text[i + 2]) & 0x3F);
-      len = 3;
-    } else {
-      return false;
-    }
-    if (cp < 0x3040 || cp > 0x30FF) return false;
+    const uint32_t cp = utf8DecodeAt(text, i);
+    if (!utf8IsKana(cp)) return false;
     hasKana = true;
-    i += len;
   }
   return hasKana;
 }
@@ -130,6 +127,15 @@ void formatGrammarBody(std::string& text, const std::string& headword) {
     while (line.rfind("\xe3\x80\x80", 0) == 0) line.erase(0, 3);  // Japanese full-width space.
   };
 
+  // Only the Dictionary of Japanese Grammar has [解説]-style sections. Any other grammar
+  // dictionary (Bunpro's 〖 Meaning 〗 headings) keeps its own lines.
+  const bool sectioned = text.find("[\xe8\xa7\xa3\xe8\xaa\xac]") != std::string::npos ||  // [解説]
+                         text.find("[\xe6\x84\x8f\xe5\x91\xb3]") != std::string::npos ||  // [意味]
+                         text.find("[\xe6\x8e\xa5\xe7\xb6\x9a]") != std::string::npos ||  // [接続]
+                         text.find("[\xe4\xbe\x8b\xe6\x96\x87") != std::string::npos;     // [例文
+  static constexpr char kLenticularOpen[] = "\xe3\x80\x96";                               // 〖
+  static constexpr char kLenticularClose[] = "\xe3\x80\x97";                              // 〗
+
   size_t pos = 0;
   while (pos <= text.size()) {
     const size_t end = text.find('\n', pos);
@@ -139,6 +145,19 @@ void formatGrammarBody(std::string& text, const std::string& headword) {
     if (line.empty()) continue;
     if (line == "---") {
       section = Section::None;
+      if (!sectioned && !formatted.empty()) appendLine("");
+      continue;
+    }
+    if (!sectioned) {
+      const size_t closeAt = line.size() >= 6 ? line.size() - 3 : std::string::npos;
+      if (line.rfind(kLenticularOpen, 0) == 0 && closeAt != std::string::npos &&
+          line.compare(closeAt, 3, kLenticularClose) == 0) {
+        std::string heading = line.substr(3, closeAt - 3);
+        trim(heading);
+        appendHeading(heading.c_str());
+      } else {
+        appendLine(line);
+      }
       continue;
     }
     if (line.rfind("文法項目 |", 0) == 0) {
@@ -295,22 +314,10 @@ bool parseTags(const std::string& line, const size_t start, std::string& grammar
 }
 
 bool containsJapanese(const std::string& text, const size_t startOffset = 0, size_t end = std::string::npos) {
-  end = std::min(end, text.size());
-  for (size_t i = startOffset; i < end;) {
-    const auto c = static_cast<unsigned char>(text[i]);
-    uint32_t cp = c;
-    size_t len = 1;
-    if ((c & 0xF0) == 0xE0 && i + 2 < end) {
-      cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
-           (static_cast<unsigned char>(text[i + 2]) & 0x3F);
-      len = 3;
-    } else if ((c & 0xF0) == 0xF0 && i + 3 < end) {
-      len = 4;
-    } else if ((c & 0xE0) == 0xE0) {
-      return false;
-    }
-    if ((cp >= 0x3040 && cp <= 0x30FF) || (cp >= 0x3400 && cp <= 0x9FFF) || (cp >= 0xFF66 && cp <= 0xFF9F)) return true;
-    i += len;
+  const std::string_view range = std::string_view(text).substr(0, std::min(end, text.size()));
+  for (size_t i = startOffset; i < range.size();) {
+    const uint32_t cp = utf8DecodeAt(range, i);
+    if (utf8IsKana(cp) || utf8IsKanji(cp) || (cp >= 0xFF66 && cp <= 0xFF9F)) return true;
   }
   return false;
 }
@@ -320,13 +327,6 @@ bool isNumberedSense(const std::string& text, size_t start, const size_t end) {
   const size_t digits = start;
   while (start < end && text[start] >= '0' && text[start] <= '9') start++;
   return start > digits && start + 1 < end && text[start] == '.' && text[start + 1] == ' ';
-}
-
-inline size_t utf8CharLen(const unsigned char c0) {
-  if (c0 >= 0xF0) return 4;
-  if (c0 >= 0xE0) return 3;
-  if (c0 >= 0xC0) return 2;
-  return 1;
 }
 
 // 75% of the selected lookup size: the grammar tags read as an annotation to the reading.
@@ -382,7 +382,7 @@ size_t wrapMetadataLine(const GfxRenderer& renderer, const int fontId, const uin
   size_t len = 0;
   size_t pos = start;
   while (pos < text.size()) {
-    size_t charLen = utf8CharLen(static_cast<unsigned char>(text[pos]));
+    size_t charLen = utf8CharLength(static_cast<unsigned char>(text[pos]));
     if (charLen > text.size() - pos) charLen = text.size() - pos;
     if (len + charLen + 1 > outCap) break;
     memcpy(out + len, text.data() + pos, charLen);
@@ -401,6 +401,52 @@ size_t wrapMetadataLine(const GfxRenderer& renderer, const int fontId, const uin
 
 // Wrap one metadata field to `maxWidth`, drawing the lines inside [clipTop, clipBottom) when
 // `draw` is set. `y` advances past the field either way; the return value is its line count.
+// Pixels kept above a reading that carries a pitch line.
+constexpr int kPitchRoom = 7;
+
+// The pitch pattern of `reading` with its downstep after mora `downstep` (0 = none, heiban): the
+// first mora is low unless the downstep is after it, and the morae up to the downstep are high. A
+// line runs over the high morae and drops at the downstep. Small kana join the mora before them.
+void drawPitchAccent(const GfxRenderer& renderer, const int fontId, const uint16_t scale, const std::string& reading,
+                     const int downstep, const int x, const int top) {
+  // Mora boundaries as byte offsets; kana only, or the pattern means nothing.
+  size_t bounds[33];
+  int morae = 0;
+  bounds[0] = 0;
+  for (size_t i = 0; i < reading.size();) {
+    const uint32_t cp = utf8DecodeAt(reading, i);
+    const bool kana = utf8IsKana(cp);
+    if (!kana) return;
+    static constexpr uint32_t kSmall[] = {0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3083, 0x3085, 0x3087, 0x308E,
+                                          0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9, 0x30E3, 0x30E5, 0x30E7, 0x30EE};
+    const bool small = std::find(std::begin(kSmall), std::end(kSmall), cp) != std::end(kSmall);
+    if (!small || morae == 0) {
+      if (morae == 32) return;
+      morae++;
+    }
+    bounds[morae] = i;
+  }
+  if (morae == 0 || downstep < 0 || downstep > morae) return;
+  char prefix[100];
+  const auto xAt = [&](const int mora) {
+    const size_t len = std::min(bounds[mora], sizeof(prefix) - 1);
+    std::memcpy(prefix, reading.data(), len);
+    prefix[len] = '\0';
+    return x + renderer.getTextWidthScaled(fontId, prefix, scale);
+  };
+  const int firstHigh = downstep == 1 ? 0 : 1;
+  const int lastHigh = downstep == 0 ? morae : downstep;  // high morae are [firstHigh, lastHigh)
+  if (firstHigh >= lastHigh) return;
+  // Above the kana with a little air, inset so neighbouring morae do not touch the ends.
+  const int y = top - 1;
+  const int x1 = xAt(firstHigh) + 2;
+  const int x2 = xAt(lastHigh) - 2;
+  const int hook = std::max(8, renderer.getLineHeightScaled(fontId, scale) / 3);
+  renderer.drawLine(x1, y, x2, y, 2, true);
+  if (firstHigh > 0) renderer.drawLine(x1, y, x1, y + hook, 2, true);         // the rise after a low first mora
+  if (downstep > 0) renderer.drawLine(x2 - 1, y, x2 - 1, y + hook, 2, true);  // the drop
+}
+
 int layoutMetadataField(const GfxRenderer& renderer, const std::string& text, const int fontId, const uint16_t scale,
                         const int x, int& y, const int maxWidth, const int clipTop, const int clipBottom,
                         const bool draw) {
@@ -422,11 +468,27 @@ int layoutMetadataField(const GfxRenderer& renderer, const std::string& text, co
 }
 }  // namespace
 
+std::string readingText(const std::string& reading) {
+  const size_t sep = reading.find(kPitchSeparator);
+  return sep == std::string::npos ? reading : reading.substr(0, sep);
+}
+
 void extractEntryMetadata(std::string& text, const std::string& fallbackHeadword, EntryMetadata& metadata) {
   metadata = {};
   bool grammarEntry = false;
   while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n'))
     text.erase(0, 1);
+
+  // A merged dictionary file names each entry's source on a first line led by U+E001.
+  static constexpr char kSourceMarker[] = "\xee\x80\x81";
+  if (text.compare(0, sizeof(kSourceMarker) - 1, kSourceMarker) == 0) {
+    const size_t lineEnd = text.find('\n');
+    metadata.source =
+        text.substr(sizeof(kSourceMarker) - 1,
+                    lineEnd == std::string::npos ? std::string::npos : lineEnd - (sizeof(kSourceMarker) - 1));
+    trim(metadata.source);
+    text.erase(0, lineEnd == std::string::npos ? text.size() : lineEnd + 1);
+  }
 
   static constexpr char kOpen[] = "\xe3\x80\x90";
   static constexpr char kClose[] = "\xe3\x80\x91";
@@ -459,6 +521,28 @@ void extractEntryMetadata(std::string& text, const std::string& fallbackHeadword
       const size_t close = firstLine.find(kClose, marker + sizeof(kOpen) - 1);
       if (close != std::string::npos) {
         metadata.reading = firstLine.substr(marker + sizeof(kOpen) - 1, close - marker - (sizeof(kOpen) - 1));
+        static constexpr char kFuriOpen[] = "\xef\xbd\x9b";   // ｛
+        static constexpr char kFuriClose[] = "\xef\xbd\x9d";  // ｝
+        const size_t afterClose = close + sizeof(kClose) - 1;
+        size_t tail = afterClose;
+        if (firstLine.compare(afterClose, sizeof(kFuriOpen) - 1, kFuriOpen) == 0) {
+          const size_t from = afterClose + sizeof(kFuriOpen) - 1;
+          const size_t to = firstLine.find(kFuriClose, from);
+          if (to != std::string::npos) {
+            metadata.furigana = firstLine.substr(from, to - from);
+            tail = to + sizeof(kFuriClose) - 1;
+          }
+        }
+        static constexpr char kPitchOpen[] = "\xef\xbd\x9f";   // ｟
+        static constexpr char kPitchClose[] = "\xef\xbd\xa0";  // ｠
+        if (firstLine.compare(tail, sizeof(kPitchOpen) - 1, kPitchOpen) == 0) {
+          const size_t from = tail + sizeof(kPitchOpen) - 1;
+          const size_t to = firstLine.find(kPitchClose, from);
+          if (to != std::string::npos && to > from) {
+            metadata.reading += kPitchSeparator;
+            metadata.reading.append(firstLine, from, to - from);
+          }
+        }
         text.erase(0, lineEnd == std::string::npos ? text.size() : lineEnd + 1);
         while (!text.empty() &&
                (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n'))
@@ -497,7 +581,8 @@ void extractEntryMetadata(std::string& text, const std::string& fallbackHeadword
   if (!grammarEntry && metadata.reading.empty() && isKanaOnly(fallbackHeadword)) metadata.reading = fallbackHeadword;
 }
 
-void formatEntryBody(std::string& text, const std::string& omitLeading, const std::string& headerGrammar) {
+void formatEntryBody(std::string& text, const std::string& omitLeading, const std::string& headerGrammar,
+                     const bool nameEntry) {
   if (text.empty()) return;
   if (!omitLeading.empty()) {
     formatGrammarBody(text, omitLeading);
@@ -525,9 +610,15 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
   std::string previousTags = headerGrammar;
   std::string pendingTagNote;  // goes under the next numbered sense
   int senseNumber = 1;
+  size_t firstSenseAt = std::string::npos;  // where "1. " went into `formatted`
   int nameNumber = 1;
   static constexpr char kBullet[] = "\xe2\x80\xa2";
-  const bool isNameDictionary = text.find(kBullet) == std::string::npos;
+  // Without bullets an entry is either a names-slot entry (each line a reading, numbered) or a
+  // dictionary that writes its own layout (①, ㊀, headings), kept line for line.
+  const bool hasBullets = text.find(kBullet) != std::string::npos;
+  const bool isNameDictionary = !hasBullets && nameEntry;
+  const bool keepLayout = !hasBullets && !nameEntry;
+  bool inExample = false;  // keepLayout: the previous line was an example
 
   const auto appendLine = [&formatted](const std::string& line) {
     if (!formatted.empty()) formatted.push_back('\n');
@@ -535,6 +626,7 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
   };
   const auto flushGlosses = [&] {
     if (glosses.empty()) return;
+    if (senseNumber == 1) firstSenseAt = formatted.empty() ? 0 : formatted.size() + 1;
     appendLine(std::to_string(senseNumber++) + ". " + glosses);
     glosses.clear();
     if (!pendingTagNote.empty()) {
@@ -574,9 +666,41 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
     }
     firstContentLine = false;
 
+    // A picture keeps its own line, unnumbered: drawWrapped() reads the marker at line start.
+    if (line.compare(0, sizeof(kPictureMarker) - 1, kPictureMarker) == 0) {
+      flushGlosses();
+      appendLine(line);
+      continue;
+    }
+
     if (line == "---") {
       flushGlosses();
       if (!formatted.empty() && formatted.back() != '\n') appendLine("");
+      continue;
+    }
+
+    if (keepLayout) {
+      // Example lines keep the example style: ▶ marks them in 研究社, and 中日大辞典 sets each one
+      // as "〔…～…〕translation", the bracket holding the phrase with ～ for the headword.
+      static constexpr char kTriangle[] = "\xe2\x96\xb6";   // ▶
+      static constexpr char kTortoise[] = "\xe3\x80\x94";   // 〔
+      static constexpr char kWaveDash[] = "\xef\xbd\x9e";   // ～
+      static constexpr char kMiddleDot[] = "\xe3\x83\xbb";  // ・ a further example under ▶
+      const bool triangle = line.compare(0, sizeof(kTriangle) - 1, kTriangle) == 0;
+      if (triangle || (inExample && line.compare(0, sizeof(kMiddleDot) - 1, kMiddleDot) == 0)) {
+        std::string example = line.substr(triangle ? sizeof(kTriangle) - 1 : sizeof(kMiddleDot) - 1);
+        trim(example);
+        appendLine("  \xe2\x94\x82 " + example);
+        inExample = true;
+        continue;
+      }
+      inExample = false;
+      if (line.compare(0, sizeof(kTortoise) - 1, kTortoise) == 0 && line.find(kWaveDash) != std::string::npos &&
+          line.find(kWaveDash) < line.find("\xe3\x80\x95")) {
+        appendLine("  \xe2\x94\x82 " + line);
+      } else {
+        appendLine(line);
+      }
       continue;
     }
 
@@ -608,6 +732,15 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
         trim(note);
       }
       appendLine(std::string(kArrow) + " " + note);
+      continue;
+    }
+    // An antonym ("↔ 一般② ordinary"): an upright note under the sense.
+    static constexpr char kAntonym[] = "\xe2\x86\x94";
+    if (line.compare(0, sizeof(kAntonym) - 1, kAntonym) == 0) {
+      flushGlosses();
+      std::string antonym = line.substr(sizeof(kAntonym) - 1);
+      trim(antonym);
+      appendLine(std::string(kAntonym) + " " + antonym);
       continue;
     }
 
@@ -672,6 +805,16 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
     }
 
     flushGlosses();
+    // Sentences matched to the whole word (CC-CEDICT with Tatoeba) come after every sense
+    // under this heading, so they do not read as examples of the last sense.
+    static constexpr char kWordExamplesHeading[] =
+        "\xe4\xbe\x8b\xe5\x8f\xa5 \xc2\xb7 EXAMPLES";  // 例句 · EXAMPLES, as the converters write it
+    if (line == kWordExamplesHeading) {
+      // Latin only: bold Han skips a Chinese book's SD font and smears in the built-in face.
+      appendLine("");
+      appendLine(std::string(kBlockHeadingPrefix) + "EXAMPLES");
+      continue;
+    }
     // Non-bullet lines in this dictionary are example sentences (the following Latin line is
     // their translation). The renderer uses the Japanese/Latin distinction for regular/italic.
     appendLine("  │ " + line);
@@ -679,6 +822,8 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
 
   flushGlosses();
   if (!pendingTagNote.empty()) appendLine(pendingTagNote);
+  // A single sense needs no number.
+  if (senseNumber == 2 && firstSenseAt != std::string::npos) formatted.erase(firstSenseAt, sizeof("1. ") - 1);
   text = std::move(formatted);
 }
 
@@ -687,22 +832,11 @@ void prewarmStyledText(GfxRenderer& renderer, const int fontId, const std::strin
   std::string latin[3];
   const auto appendByScript = [&text](const size_t start, const size_t end, std::string& cjkOut,
                                       std::string& latinOut) {
+    const std::string_view range = std::string_view(text).substr(0, end);
     for (size_t i = start; i < end;) {
-      const auto c0 = static_cast<unsigned char>(text[i]);
-      size_t len = c0 >= 0xF0 ? 4 : c0 >= 0xE0 ? 3 : c0 >= 0xC0 ? 2 : 1;
-      len = std::min(len, end - i);
-      uint32_t cp = c0;
-      if (len == 2) {
-        cp = ((c0 & 0x1F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F);
-      } else if (len == 3) {
-        cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) |
-             (static_cast<unsigned char>(text[i + 2]) & 0x3F);
-      } else if (len == 4) {
-        cp = ((c0 & 0x07) << 18) | ((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 12) |
-             ((static_cast<unsigned char>(text[i + 2]) & 0x3F) << 6) | (static_cast<unsigned char>(text[i + 3]) & 0x3F);
-      }
-      (utf8IsCjkCodepoint(cp) ? cjkOut : latinOut).append(text, i, len);
-      i += len;
+      const size_t from = i;
+      const uint32_t cp = utf8DecodeAt(range, i);
+      (utf8IsCjkCodepoint(cp) ? cjkOut : latinOut).append(text, from, i - from);
     }
   };
 
@@ -717,7 +851,7 @@ void prewarmStyledText(GfxRenderer& renderer, const int fontId, const std::strin
     size_t visibleStart = contentStart;
     while (visibleStart < lineEnd && (text[visibleStart] == ' ' || text[visibleStart] == '\t')) visibleStart++;
     static constexpr char kArrow[] = "\xe2\x86\x92";
-    const bool note = text.compare(visibleStart, sizeof(kArrow) - 1, kArrow) == 0;
+    const bool note = text.compare(visibleStart, sizeof(kArrow) - 1, kArrow) == 0;  // ↔ antonym lines stay upright
     const bool example = text.compare(contentStart, 6, "  │ ") == 0;
     const bool translation = italicLine || (example && !containsJapanese(text, contentStart, lineEnd));
     const auto style = (blockHeading || boldLine) ? EpdFontFamily::BOLD
@@ -746,7 +880,9 @@ void prewarmStyledText(GfxRenderer& renderer, const int fontId, const std::strin
 int entryMetadataLineCount(const GfxRenderer& renderer, const Rect& body, const int fontId, const uint16_t scale,
                            const EntryMetadata& metadata) {
   int y = 0;
-  int lines = layoutMetadataField(renderer, metadata.reading, fontId, scale, 0, y, body.width, 0, 0, false);
+  int lines =
+      layoutMetadataField(renderer, readingText(metadata.reading), fontId, scale, 0, y, body.width, 0, 0, false);
+  if (lines == 1 && metadata.reading.find(kPitchSeparator) != std::string::npos) y += kPitchRoom;
   lines +=
       layoutMetadataField(renderer, metadata.grammar, fontId, METADATA_COMPACT_SCALE, 0, y, body.width, 0, 0, false);
   return lines;
@@ -761,7 +897,16 @@ int drawEntryMetadata(const GfxRenderer& renderer, const Rect& body, const int f
   const int clipBottom = body.y + body.height;
   int y = startY;
   if (!metadata.reading.empty()) {
-    layoutMetadataField(renderer, metadata.reading, fontId, scale, body.x, y, body.width, body.y, clipBottom, true);
+    const std::string reading = readingText(metadata.reading);
+    const size_t sep = metadata.reading.find(kPitchSeparator);
+    const int lineTop = y;
+    const bool oneLine = renderer.getTextWidthScaled(fontId, reading.c_str(), scale) <= body.width;
+    if (sep != std::string::npos && oneLine) y += kPitchRoom;  // room for the line over the morae
+    const int textTop = y;
+    layoutMetadataField(renderer, reading, fontId, scale, body.x, y, body.width, body.y, clipBottom, true);
+    if (sep != std::string::npos && oneLine && lineTop >= body.y && textTop < clipBottom) {
+      drawPitchAccent(renderer, fontId, scale, reading, std::atoi(metadata.reading.c_str() + sep + 1), body.x, textTop);
+    }
     y += 3;
   }
   if (!metadata.grammar.empty()) {
@@ -792,57 +937,132 @@ int layoutScriptRuns(const GfxRenderer& renderer, const int fontId, std::string&
     runStart = end;
   };
   for (size_t pos = 0; pos < buf.size();) {
-    const auto c0 = static_cast<unsigned char>(buf[pos]);
-    const size_t len = std::min(utf8CharLen(c0), buf.size() - pos);
-    uint32_t cp = c0;
-    if (len == 3) {
-      cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(buf[pos + 1]) & 0x3F) << 6) |
-           (static_cast<unsigned char>(buf[pos + 2]) & 0x3F);
-    } else if (len == 4) {  // CJK Extension B and beyond (𠮟)
-      cp = ((c0 & 0x07) << 18) | ((static_cast<unsigned char>(buf[pos + 1]) & 0x3F) << 12) |
-           ((static_cast<unsigned char>(buf[pos + 2]) & 0x3F) << 6) | (static_cast<unsigned char>(buf[pos + 3]) & 0x3F);
-    }
+    const size_t from = pos;
+    const uint32_t cp = utf8DecodeAt(buf, pos);
     if (cp != ' ') {
       const int cjk = utf8IsCjkCodepoint(cp) ? 1 : 0;
-      if (runCjk >= 0 && cjk != runCjk) emitRun(pos);
+      if (runCjk >= 0 && cjk != runCjk) emitRun(from);
       runCjk = cjk;
     }
-    pos += len;
   }
   emitRun(buf.size());
   return advance;
 }
 
+// Streams one dictionary picture from the card into the framebuffer; the reader keeps no copy.
+static void drawPicture(const GfxRenderer& renderer, const char* name, const int x, const int y, const int width,
+                        const int height) {
+  const char* idx = DictIndex::vocabIdxPath();
+  const char* slash = idx ? strrchr(idx, '/') : nullptr;
+  if (!slash) return;
+  char path[96];
+  const int written = snprintf(path, sizeof(path), "%.*s/images/%s", static_cast<int>(slash - idx), idx, name);
+  if (written < 0 || static_cast<size_t>(written) >= sizeof(path)) {
+    LOG_ERR("DEF", "Picture path too long: %s", name);
+    return;
+  }
+  HalFile file;
+  if (!Storage.openFileForRead("DEFIMG", path, file)) return;
+  // Heap, not stack: the reader carries a 256-byte palette table.
+  auto bitmap = makeUniqueNoThrow<Bitmap>(file, /*dithering=*/false);
+  if (!bitmap) {
+    LOG_ERR("DEFIMG", "OOM: bitmap reader");
+    return;
+  }
+  if (bitmap->parseHeaders() != BmpReaderError::Ok) {
+    LOG_ERR("DEFIMG", "Bad picture %s", path);
+    return;
+  }
+  bitmap->setEvenLevels(true);  // already reduced to the four panel grays
+  renderer.drawBitmap(*bitmap, x, y, width, height, 0, 0, false, false, /*ditherGrays=*/true);
+}
+
+// Lays out a picture line (the text after the marker is "<w>x<h> <file>") as a block of whole
+// lines, keeping it on one page when the caller pages by pageLines.
+static void placePicture(const GfxRenderer& renderer, const std::string& text, const size_t specStart,
+                         const size_t paraEnd, const int textX, const int lineHeight, const int maxWidth,
+                         const int maxY, const int scrollOffset, const bool draw, const int pageLines,
+                         const int pageLineOffset, int& lineIndex, int& defY, WrapResult& out) {
+  char spec[64];
+  const size_t len = std::min(paraEnd - specStart, sizeof(spec) - 1);
+  memcpy(spec, text.data() + specStart, len);
+  spec[len] = '\0';
+  int width = 0;
+  int height = 0;
+  char name[40];
+  if (sscanf(spec, "%dx%d %39s", &width, &height, name) != 3 || width <= 0 || height <= 0) return;
+  int drawWidth = std::min(width, maxWidth);
+  int drawHeight = height * drawWidth / width;
+  if (pageLines > 0 && drawHeight > pageLines * lineHeight) {
+    drawWidth = drawWidth * pageLines * lineHeight / drawHeight;
+    drawHeight = pageLines * lineHeight;
+  }
+  const int lines = std::max(1, (drawHeight + lineHeight - 1) / lineHeight);
+  if (pageLines > 0) {
+    const int pagePos = (pageLineOffset + lineIndex) % pageLines;
+    if (pagePos != 0 && pagePos + lines > pageLines) {
+      // The rest of this page stays empty; nothing after the picture belongs on it.
+      if (lineIndex >= scrollOffset) defY = maxY;
+      lineIndex += pageLines - pagePos;
+    }
+  }
+  if (lineIndex >= scrollOffset && defY + lines * lineHeight <= maxY) {
+    if (draw) drawPicture(renderer, name, textX + (maxWidth - drawWidth) / 2, defY, drawWidth, drawHeight);
+    defY += lines * lineHeight;
+    out.linesDrawn += lines;
+  }
+  lineIndex += lines;
+}
+
 WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const std::string& text, const int textX,
                            const int startY, const int lineHeight, const int maxWidth, const int maxY,
-                           const int scrollOffset, const uint16_t scale, std::string& lineBuf) {
+                           const int scrollOffset, const uint16_t scale, std::string& lineBuf,
+                           std::vector<CharBox>* boxes, const int pageLines, const int pageLineOffset) {
   WrapResult out;
   int defY = startY;
   int lineIndex = 0;
+  // Pages step by whole pageLines, so a page stops at its line budget even when the tucked-up
+  // note and example lines leave pixels free below; otherwise those lines repeat on the next page.
+  const int pageEndLine = pageLines > 0 ? ((pageLineOffset + scrollOffset) / pageLines + 1) * pageLines - pageLineOffset
+                                        : std::numeric_limits<int>::max();
+  bool previousExample = false;  // the paragraph above was an example sentence
 
   size_t nlPos = 0;
   while (nlPos <= text.size()) {
     const size_t nextNl = text.find('\n', nlPos);
     const size_t paraEnd = nextNl == std::string::npos ? text.size() : nextNl;
+    if (text.compare(nlPos, sizeof(kPictureMarker) - 1, kPictureMarker) == 0) {
+      placePicture(renderer, text, nlPos + sizeof(kPictureMarker) - 1, paraEnd, textX, lineHeight, maxWidth, maxY,
+                   scrollOffset, boxes == nullptr, pageLines, pageLineOffset, lineIndex, defY, out);
+      previousExample = false;
+      nlPos = nextNl == std::string::npos ? text.size() + 1 : nextNl + 1;
+      continue;
+    }
     const bool isBlockHeading = text.compare(nlPos, sizeof(kBlockHeadingPrefix) - 1, kBlockHeadingPrefix) == 0;
     const bool isBoldLine = text.compare(nlPos, sizeof(kBoldLinePrefix) - 1, kBoldLinePrefix) == 0;
     const bool isItalicLine = text.compare(nlPos, sizeof(kItalicLinePrefix) - 1, kItalicLinePrefix) == 0;
     const size_t contentStart = nlPos + ((isBlockHeading || isBoldLine || isItalicLine) ? 2 : 0);
-    const bool isNote = [&text, contentStart, paraEnd] {
+    // A note opens with → (italic) or ↔ (an antonym, upright); the marker hangs before its text.
+    const char* noteMarker = [&text, contentStart, paraEnd]() -> const char* {
       size_t start = contentStart;
       while (start < paraEnd && (text[start] == ' ' || text[start] == '\t')) start++;
       static constexpr char kArrow[] = "\xe2\x86\x92";
-      return text.compare(start, sizeof(kArrow) - 1, kArrow) == 0;
+      static constexpr char kAntonym[] = "\xe2\x86\x94";
+      if (text.compare(start, sizeof(kArrow) - 1, kArrow) == 0) return kArrow;
+      if (text.compare(start, sizeof(kAntonym) - 1, kAntonym) == 0) return kAntonym;
+      return nullptr;
     }();
+    const bool isNote = noteMarker != nullptr;
+    const bool isAntonym = isNote && noteMarker[2] == '\x94';
     const bool isExample = text.find("  │ ", contentStart) == contentStart;
     const bool translation = isItalicLine || (isExample && !containsJapanese(text, contentStart, paraEnd));
     const uint16_t paragraphScale = isBlockHeading ? std::min<uint16_t>(scale, 192) : scale;
     // `black=false` means white in every render mode; it is not a gray brush. The first panel
     // render can still be in a grayscale plane, so keep all text visible there as well.
     const bool paragraphBlack = true;
-    const EpdFontFamily::Style paragraphStyle = (isBlockHeading || isBoldLine) ? EpdFontFamily::BOLD
-                                                : (translation || isNote)      ? EpdFontFamily::ITALIC
-                                                                               : EpdFontFamily::REGULAR;
+    const EpdFontFamily::Style paragraphStyle = (isBlockHeading || isBoldLine)            ? EpdFontFamily::BOLD
+                                                : (translation || (isNote && !isAntonym)) ? EpdFontFamily::ITALIC
+                                                                                          : EpdFontFamily::REGULAR;
     const EpdFontFamily::Style measurementStyle = isBoldLine ? EpdFontFamily::REGULAR : paragraphStyle;
     const bool alphaLabel = contentStart + 1 < paraEnd && text[contentStart] >= 'a' && text[contentStart] <= 'z' &&
                             text[contentStart + 1] == ')';
@@ -854,8 +1074,11 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
         (hangingSense || isNote || isExample)
             ? renderer.getTextWidthScaled(fontId, hangingPrefix, paragraphScale, EpdFontFamily::REGULAR)
             : 0;
+    char markerWithSpace[8] = "";
+    if (isNote) snprintf(markerWithSpace, sizeof(markerWithSpace), "%s ", noteMarker);
     const int continuationIndent =
-        isNote ? hangingIndent + renderer.getTextWidthScaled(fontId, "→ ", paragraphScale, EpdFontFamily::REGULAR)
+        isNote ? hangingIndent +
+                     renderer.getTextWidthScaled(fontId, markerWithSpace, paragraphScale, EpdFontFamily::REGULAR)
                : hangingIndent;
     // An example is indented on every line, its first included: the marker is stripped before
     // measuring, so there is no leading prefix to stand in for the indent the way "1. " does on a
@@ -868,16 +1091,67 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
     const int exampleRuleX =
         isExample ? textX + renderer.getTextWidthScaled(fontId, "1. ", paragraphScale, EpdFontFamily::REGULAR) : 0;
     static constexpr char kExamplePrefix[] = "  │ ";
-    const auto drawWrappedLine = [&](std::string& line, const bool firstLine, const int y) {
+    const auto drawWrappedLine = [&](std::string& line, const bool firstLine, const int y, const size_t lineStart) {
+      if (boxes) {
+        // Collecting draws nothing: it records each CJK character of this visible line.
+        const int lineX = textX + lineIndent(firstLine);
+        // Each character measured alone and summed: linear in the line, unlike re-measuring prefixes.
+        std::string glyph;
+        int left = 0;
+        for (size_t at = 0; at < line.size();) {
+          const auto* start = reinterpret_cast<const unsigned char*>(line.c_str() + at);
+          const auto* next = start;
+          const uint32_t cp = utf8NextCodepoint(&next);
+          const size_t charLen = std::max<size_t>(1, static_cast<size_t>(next - start));
+          glyph.assign(line, at, charLen);
+          const int right = left + layoutScriptRuns(renderer, fontId, glyph, 0, 0, paragraphScale, /*draw=*/false, true,
+                                                    paragraphStyle);
+          // Full-width punctuation starts no word: the cursor skips it.
+          const bool punctuation = (cp >= 0x3000 && cp <= 0x303F) || (cp >= 0xFF01 && cp <= 0xFF0F) ||
+                                   (cp >= 0xFF1A && cp <= 0xFF20) || (cp >= 0xFF3B && cp <= 0xFF40) ||
+                                   (cp >= 0xFF5B && cp <= 0xFF65);
+          // Never past the reservation: growing the list could abort on a fragmented heap.
+          if (utf8IsCjkCodepoint(cp) && !punctuation && boxes->size() < boxes->capacity()) {
+            boxes->push_back({static_cast<int16_t>(lineX + left), static_cast<int16_t>(y),
+                              static_cast<int16_t>(std::max(1, right - left)), static_cast<int16_t>(lineHeight),
+                              static_cast<uint32_t>(lineStart + at)});
+          }
+          left = right;
+          at += charLen;
+        }
+        return;
+      }
       // Drawn apart from the text: the renderer routes a whole string to the CJK fallback when
       // one glyph is missing, and the serif face has no arrow.
       if (isNote && firstLine) {
-        renderer.drawTextScaled(fontId, textX + hangingIndent, y, "\xe2\x86\x92", paragraphScale, paragraphBlack,
+        renderer.drawTextScaled(fontId, textX + hangingIndent, y, noteMarker, paragraphScale, paragraphBlack,
                                 EpdFontFamily::REGULAR);
       }
       layoutScriptRuns(renderer, fontId, line, textX + lineIndent(firstLine), y, paragraphScale, /*draw=*/true,
                        paragraphBlack, paragraphStyle);
       if (isExample) renderer.drawLine(exampleRuleX, y, exampleRuleX, y + lineHeight - 1, 1, paragraphBlack);
+    };
+    // Where the next line goes once lineIndex counts it. A wrapped → note tucks its lines up a
+    // third of a line; an example block starts a third of a line below the gloss above it, so its
+    // rule and text do not run into the gloss, and its own lines sit a sixth of a line closer.
+    // None of this applies to the first line on the page.
+    const bool exampleBlockStart = isExample && !previousExample;
+    previousExample = isExample;
+    // A shifted line that would run past the bottom of the panel goes back to its place on the
+    // line grid, or to the last line slot when the entry header above is taller than the lines it
+    // is counted as, so every line of a page's budget is drawn and none is lost between pages.
+    const auto shiftedLineY = [&](const bool firstLine) {
+      if (lineIndex - 1 <= scrollOffset) return defY;
+      if (isNote && !isAntonym && !firstLine) return defY - std::max(1, lineHeight / 3);
+      if (exampleBlockStart && firstLine) return defY + std::max(1, lineHeight / 3);
+      // Inside the block the sentence and its translation read as one example: lines sit closer.
+      if (isExample && !(exampleBlockStart && firstLine)) return defY - std::max(1, lineHeight / 6);
+      return defY;
+    };
+    const auto lineYFor = [&](const bool firstLine) {
+      const int y = shiftedLineY(firstLine);
+      if (y + lineHeight <= maxY) return y;
+      return std::min({y, startY + (lineIndex - 1 - scrollOffset) * lineHeight, maxY - lineHeight});
     };
     bool firstParagraphLine = true;
     size_t remStart = contentStart;
@@ -905,6 +1179,7 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
 
     while (remStart < remEndFixed) {
       const size_t remLen = remEndFixed - remStart;
+      const size_t lineStart = remStart;  // each line is a contiguous span of `text` from here
 
       // Whole remainder fits on one line? (Only measurable when it fits the buffer; a longer
       // remainder could never fit one line anyway.)
@@ -913,10 +1188,9 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
         if (layoutScriptRuns(renderer, fontId, lineBuf, 0, 0, paragraphScale, /*draw=*/false, true, measurementStyle) <=
             availableWidth(firstParagraphLine)) {
           lineIndex++;
-          const int lineY =
-              isNote && !firstParagraphLine && lineIndex - 1 > scrollOffset ? defY - std::max(1, lineHeight / 3) : defY;
-          if (lineIndex > scrollOffset && lineY + lineHeight <= maxY) {
-            drawWrappedLine(lineBuf, firstParagraphLine, lineY);
+          const int lineY = lineYFor(firstParagraphLine);
+          if (lineIndex > scrollOffset && lineIndex <= pageEndLine && lineY + lineHeight <= maxY) {
+            drawWrappedLine(lineBuf, firstParagraphLine, lineY, lineStart);
             defY = lineY + lineHeight;
             out.linesDrawn++;
           }
@@ -936,38 +1210,31 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
       size_t pos = remStart;
       const int lineWidth = availableWidth(firstParagraphLine);
       while (pos < remEndFixed) {
-        const auto c0 = static_cast<unsigned char>(text[pos]);
-        size_t charLen = utf8CharLen(c0);
-        if (charLen > remEndFixed - pos) charLen = remEndFixed - pos;
+        size_t next = pos;
+        const uint32_t cp = utf8DecodeAt(std::string_view(text).substr(0, remEndFixed), next);
+        const size_t charLen = next - pos;
         if (lineBuf.size() + charLen >= LINE_BUF_CAP) break;  // buffer full -> hard break, no realloc
         lineBuf.append(text, pos, charLen);
         if (layoutScriptRuns(renderer, fontId, lineBuf, 0, 0, paragraphScale, /*draw=*/false, true, measurementStyle) >
             lineWidth) {
           // Never orphan sentence-ending punctuation at the start of the next line.
-          uint32_t cp = 0;
-          if (charLen == 3) {
-            cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(text[pos + 1]) & 0x3F) << 6) |
-                 (static_cast<unsigned char>(text[pos + 2]) & 0x3F);
-          } else if (charLen == 1) {
-            cp = c0;
-          }
-          const bool keepPunct = cp == 0x3002 || cp == 0x3001 || cp == 0xFF01 || cp == 0xFF1F || cp == '.' ||
-                                 cp == ',' || cp == '!' || cp == '?';
+          const bool keepPunct = cp == 0x3002 || cp == 0x3001 || cp == 0xFF01 || cp == 0xFF1F || cp == 0xFF0E ||
+                                 cp == 0xFF0C || cp == 0xFF09 || cp == 0x300D || cp == 0x3015 || cp == 0x3011 ||
+                                 cp == '.' || cp == ',' || cp == '!' || cp == '?';
           // keepPunct: the punctuation stays in lineBuf on this line; the post-loop
           // advance uses lineBuf.size(), so pos itself needs no update before break.
           if (!keepPunct) {
             lineBuf.resize(lineBuf.size() - charLen);  // reject the overflowing character
           }
-          brokeInCjk = previousCjk || (charLen == 3 && utf8IsCjkCodepoint(cp));
+          brokeInCjk = previousCjk || utf8IsCjkCodepoint(cp);
           break;
         }
-        previousCjk = charLen == 3 && utf8IsCjkCodepoint(((c0 & 0x0F) << 12) |
-                                                         ((static_cast<unsigned char>(text[pos + 1]) & 0x3F) << 6) |
-                                                         (static_cast<unsigned char>(text[pos + 2]) & 0x3F));
+        previousCjk = utf8IsCjkCodepoint(cp);
         // Labels that are still part of the text must not be split off it. An example's marker
         // was dropped from `remStart`, so its first line starts at real text and needs no guard.
         const size_t unbreakablePrefix = !firstParagraphLine ? 0 : alphaLabel ? 2 : indented ? 3 : 0;
-        if (text[pos] == ' ' && pos >= remStart + unbreakablePrefix) {
+        // A " · " separator stays at the end of its line, not the start of the next.
+        if (text[pos] == ' ' && pos >= remStart + unbreakablePrefix && !orphansSeparator(text, pos)) {
           lastSpaceBreak = lineBuf.size();
         }
         pos += charLen;
@@ -975,7 +1242,7 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
 
       if (lineBuf.empty()) {
         // Single character wider than maxWidth -- force it onto its own line.
-        size_t cl = utf8CharLen(static_cast<unsigned char>(text[remStart]));
+        size_t cl = utf8CharLength(static_cast<unsigned char>(text[remStart]));
         if (cl > remLen) cl = remLen;
         lineBuf.assign(text, remStart, cl);
         remStart += cl;
@@ -989,10 +1256,9 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
       }
 
       lineIndex++;
-      const int lineY =
-          isNote && !firstParagraphLine && lineIndex - 1 > scrollOffset ? defY - std::max(1, lineHeight / 3) : defY;
-      if (lineIndex > scrollOffset && lineY + lineHeight <= maxY) {
-        drawWrappedLine(lineBuf, firstParagraphLine, lineY);
+      const int lineY = lineYFor(firstParagraphLine);
+      if (lineIndex > scrollOffset && lineIndex <= pageEndLine && lineY + lineHeight <= maxY) {
+        drawWrappedLine(lineBuf, firstParagraphLine, lineY, lineStart);
         defY = lineY + lineHeight;
         out.linesDrawn++;
       }
@@ -1006,7 +1272,8 @@ WrapResult DrawWrappedImpl(const GfxRenderer& renderer, const int fontId, const 
 
 WrapResult drawWrapped(const GfxRenderer& renderer, const int fontId, const std::string& text, const int textX,
                        const int startY, const int lineHeight, const int maxWidth, const int maxY,
-                       const int scrollOffset, const uint16_t scale) {
+                       const int scrollOffset, const uint16_t scale, std::vector<CharBox>* boxes, const int pageLines,
+                       const int pageLineOffset) {
   // The single allocation of this whole function, guarded: if even one line buffer doesn't
   // fit, drawing text under a heap this starved would abort() inside the renderer anyway --
   // show nothing (header/word still render) rather than crash. -fno-exceptions makes an
@@ -1032,7 +1299,28 @@ WrapResult drawWrapped(const GfxRenderer& renderer, const int fontId, const std:
   std::string lineBuf;
   lineBuf.reserve(LINE_BUF_CAP);
   return DrawWrappedImpl(renderer, fontId, text, textX, startY, lineHeight, maxWidth, maxY, scrollOffset, scale,
-                         lineBuf);
+                         lineBuf, boxes, pageLines, pageLineOffset);
+}
+
+void collectCjkBoxes(const GfxRenderer& renderer, const WrapGeometry& geometry, const std::string& text,
+                     std::vector<CharBox>& out) {
+  out.clear();
+  if (!geometry.valid || geometry.lineHeight <= 0) return;
+  // Room for every visible line full of square characters.
+  const int lines = std::max(1, (geometry.maxY - geometry.startY) / geometry.lineHeight + 1);
+  const int perLine = std::max(1, geometry.maxWidth * 4 / (geometry.lineHeight * 3));
+  const size_t count = static_cast<size_t>(lines * perLine);
+  // The list plus the wrapper's own line buffer, with the same headroom drawWrapped asks for.
+  // The line buffer stays in internal RAM even when the list goes to PSRAM.
+  const size_t boxBytes = count * sizeof(CharBox);
+  if (HalMemory::largestBlockFor(boxBytes) < boxBytes + LINE_BUF_CAP * 2 || ESP.getMaxAllocHeap() < LINE_BUF_CAP * 2) {
+    LOG_ERR("DEFTXT", "No heap for %u character boxes (maxAlloc=%u)", static_cast<unsigned>(count),
+            static_cast<unsigned>(HalMemory::largestBlockFor(boxBytes)));
+    return;
+  }
+  out.reserve(count);
+  drawWrapped(renderer, geometry.fontId, text, geometry.textX, geometry.startY, geometry.lineHeight, geometry.maxWidth,
+              geometry.maxY, geometry.scrollOffset, geometry.scale, &out, geometry.pageLines, geometry.pageLineOffset);
 }
 
 }  // namespace DefinitionText

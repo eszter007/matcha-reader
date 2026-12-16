@@ -56,6 +56,10 @@ void BleSettingsActivity::loop() {
   if (SETTINGS.ble.enabled && bleturner::service()) SETTINGS.saveToFile();
   if (learnAction != bleturner::Action::None) stepLearning();
   if (signature() == shownSignature) return;  // an e-ink repaint only when something changed
+  // A scan finds devices one at a time, and each fast repaint drives the
+  // screen's black pixels again; status repaints come at most every 5 s.
+  if (millis() - lastStatusRepaintMs < 5000) return;
+  lastStatusRepaintMs = millis();
   refresh();
   requestUpdate();
 }
@@ -357,7 +361,7 @@ void BleSettingsActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
                                                 static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
 
   fui::ListProps props;
   props.rowProvider = [](void* ctx, const uint16_t index, fui::ListItem& item) {

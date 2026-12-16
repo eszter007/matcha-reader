@@ -21,11 +21,13 @@ parser.add_argument("size", type=int, help="font size to use.")
 parser.add_argument("fontstack", action="store", nargs='+', help="list of font files, ordered by descending priority.")
 parser.add_argument("--2bit", dest="is2Bit", action="store_true", help="generate 2-bit greyscale bitmap instead of 1-bit black and white.")
 parser.add_argument("--additional-intervals", dest="additional_intervals", action="append", help="Additional code point intervals to export as min,max. This argument can be repeated.")
+parser.add_argument("--only-additional-intervals", dest="only_additional", action="store_true", help="Export only the --additional-intervals, without the default Latin set. For a last-resort symbol font.")
 parser.add_argument("--compress", dest="compress", action="store_true", help="Compress glyph bitmaps using DEFLATE with group-based compression.")
 parser.add_argument("--zopfli", dest="zopfli", action="store_true", help="Use Zopfli for the DEFLATE backend instead of zlib. Produces standard raw-DEFLATE streams (decoded unchanged by the on-device uzlib inflater), typically a few percent smaller than zlib -9, at the cost of much slower compression. Requires --compress and the 'zopfli' package.")
 parser.add_argument("--bw-threshold", dest="bw_threshold", type=int, default=2, help="1-bit mode: the 4-bit grey level (0-15) from which a pixel is black. Default 2. Higher thins strokes that round up to an extra pixel at small sizes.")
 parser.add_argument("--embolden-x", dest="embolden_x", type=int, default=0, help="Widen each outline horizontally by this many 1/64 px before rasterising; the advance grows by the same amount. Fills out strokes evenly where a threshold change alone would round some up and leave others thin.")
 parser.add_argument("--embolden-y", dest="embolden_y", type=int, default=0, help="Same as --embolden-x, vertically: thickens horizontal strokes and the tops and bottoms of curves.")
+parser.add_argument("--glyph-x-nudge", dest="glyph_x_nudges", action="append", default=[], metavar="CODEPOINT,DX", help="Shift one glyph's outline DX/64 px sideways before rasterising (repeatable). For a stem that straddles a pixel boundary: in 1-bit mode both of its faint edge pixels turn black and the stem comes out a pixel too wide.")
 parser.add_argument("--force-autohint", dest="force_autohint", action="store_true", help="Force FreeType auto-hinter instead of native font hinting. Improves stem width consistency for fonts with weak or no native TrueType hints.")
 parser.add_argument("--pnum", dest="pnum", action="store_true", help="Use proportional numerals (pnum OpenType feature) instead of default tabular figures. Reduces visual gaps between digits in running prose.")
 args = parser.parse_args()
@@ -266,6 +268,11 @@ if args.pnum:
         if count > 0:
             print(f"pnum: {count} glyph substitutions from {font_path}", file=sys.stderr)
 
+glyph_x_nudges = {}
+for spec in args.glyph_x_nudges:
+    cp, dx = spec.split(",")
+    glyph_x_nudges[int(cp, 0)] = int(dx, 0)
+
 def load_glyph(code_point):
     face_index = 0
     while face_index < len(font_stack):
@@ -274,12 +281,22 @@ def load_glyph(code_point):
         if glyph_index is None:
             glyph_index = face.get_char_index(code_point)
         if glyph_index > 0:
-            if args.embolden_x or args.embolden_y:
-                # Load the outline, widen it, then rasterise it the way FT_LOAD_RENDER would.
-                face.load_glyph(glyph_index, load_flags & ~freetype.FT_LOAD_RENDER)
+            nudge = glyph_x_nudges.get(code_point)
+            if nudge or args.embolden_x or args.embolden_y:
+                # Load the outline, change it, then rasterise it the way FT_LOAD_RENDER would.
+                # NO_BITMAP for a nudge: an embedded bitmap strike has no outline to shift.
+                outline_flags = load_flags & ~freetype.FT_LOAD_RENDER
+                if nudge:
+                    outline_flags |= freetype.FT_LOAD_NO_BITMAP
+                face.load_glyph(glyph_index, outline_flags)
                 if face.glyph.format == freetype.FT_GLYPH_FORMAT_OUTLINE:
-                    freetype.FT_Outline_EmboldenXY(
-                        ctypes.byref(face.glyph._FT_GlyphSlot.contents.outline), args.embolden_x, args.embolden_y)
+                    if nudge:
+                        freetype.FT_Outline_Translate(ctypes.byref(face.glyph.outline._FT_Outline), nudge, 0)
+                    if args.embolden_x or args.embolden_y:
+                        freetype.FT_Outline_EmboldenXY(
+                            ctypes.byref(face.glyph._FT_GlyphSlot.contents.outline), args.embolden_x, args.embolden_y)
+                elif nudge:
+                    sys.exit(f"--glyph-x-nudge: U+{code_point:04X} has no outline to shift")
                 face.glyph.render(freetype.FT_RENDER_MODE_NORMAL)
             else:
                 face.load_glyph(glyph_index, load_flags)
@@ -287,7 +304,7 @@ def load_glyph(code_point):
         face_index += 1
     return None
 
-unmerged_intervals = sorted(intervals + add_ints)
+unmerged_intervals = sorted(add_ints if args.only_additional else intervals + add_ints)
 intervals = []
 unvalidated_intervals = []
 for i_start, i_end in unmerged_intervals:
@@ -296,11 +313,15 @@ for i_start, i_end in unmerged_intervals:
         continue
     unvalidated_intervals.append((i_start, i_end))
 
+# A tab draws as blank space. When no font in the stack maps U+0009, it is
+# still emitted, as an empty glyph with the space's advance (see below).
+TAB = 0x09
+
 for i_start, i_end in unvalidated_intervals:
     start = i_start
     for code_point in range(i_start, i_end + 1):
         face = load_glyph(code_point)
-        if face is None:
+        if face is None and code_point != TAB:
             if start < code_point:
                 intervals.append((start, code_point - 1))
             start = code_point + 1
@@ -316,6 +337,18 @@ all_glyphs = []
 for i_start, i_end in intervals:
     for code_point in range(i_start, i_end + 1):
         face = load_glyph(code_point)
+        if face is None:  # only an unmapped TAB gets here
+            face = load_glyph(ord(' '))
+            if face is None:
+                sys.exit("U+0009 is emitted with the space's advance, but no font maps U+0020")
+            all_glyphs.append((GlyphProps(
+                width = 0, height = 0,
+                advance_x = fp4_from_ft16_16(face.glyph.linearHoriAdvance),
+                left = 0, top = 0,
+                data_length = 0, data_offset = total_size,
+                code_point = code_point,
+            ), b""))
+            continue
         bitmap = face.glyph.bitmap
 
         # Build out 4-bit greyscale bitmap
@@ -504,18 +537,16 @@ def extract_kerning_fonttools(font_path, codepoints, ppem, pnum_subs=None):
     # Collect raw kerning values in font design units
     raw_kern = {}  # (left_glyph_name, right_glyph_name) -> design_units
 
-    # 1. Legacy kern table
-    if 'kern' in font:
-        for subtable in font['kern'].kernTables:
-            if hasattr(subtable, 'kernTable'):
-                for (lg, rg), val in subtable.kernTable.items():
-                    if lg in glyph_to_cp and rg in glyph_to_cp:
-                        raw_kern[(lg, rg)] = raw_kern.get((lg, rg), 0) + val
-
-    # 2. GPOS 'kern' feature
+    # Fonts often ship the same pairs in both the legacy kern table and the
+    # GPOS 'kern' feature (DejaVu Sans does). Shapers use one or the other,
+    # never both, so summing them doubles every pair. Like HarfBuzz, prefer
+    # GPOS; fall back to the legacy table when the GPOS 'kern' feature has no
+    # PairPos lookups (the only kind read below), so fonts whose GPOS kerning
+    # is contextual-only keep their legacy kerning.
+    kern_lookup_indices = set()
+    gpos_has_pairpos = False
     if 'GPOS' in font:
         gpos = font['GPOS'].table
-        kern_lookup_indices = set()
         if gpos.FeatureList:
             for fr in gpos.FeatureList.FeatureRecord:
                 if fr.FeatureTag == 'kern':
@@ -523,11 +554,31 @@ def extract_kerning_fonttools(font_path, codepoints, ppem, pnum_subs=None):
         for li in kern_lookup_indices:
             lookup = gpos.LookupList.Lookup[li]
             for st in lookup.SubTable:
+                if getattr(st, 'ExtensionLookupType', lookup.LookupType) == 2:
+                    gpos_has_pairpos = True
+
+    # 1. Legacy kern table, only as a fallback
+    if 'kern' in font and not gpos_has_pairpos:
+        for subtable in font['kern'].kernTables:
+            if hasattr(subtable, 'kernTable'):
+                for (lg, rg), val in subtable.kernTable.items():
+                    if lg in glyph_to_cp and rg in glyph_to_cp:
+                        raw_kern[(lg, rg)] = raw_kern.get((lg, rg), 0) + val
+
+    # 2. GPOS 'kern' feature
+    if kern_lookup_indices:
+        gpos = font['GPOS'].table
+        for li in kern_lookup_indices:
+            lookup = gpos.LookupList.Lookup[li]
+            for st in lookup.SubTable:
                 actual = st
                 # Unwrap Extension (lookup type 9) wrappers
                 if lookup.LookupType == 9 and hasattr(st, 'ExtSubTable'):
                     actual = st.ExtSubTable
-                if hasattr(actual, 'Format'):
+                # Only PairPos (type 2) subtables have the shape the extractor
+                # reads; skip other lookup types reachable through 'kern'.
+                effective_type = getattr(st, 'ExtensionLookupType', lookup.LookupType)
+                if effective_type == 2 and hasattr(actual, 'Format'):
                     _extract_pairpos_subtable(actual, glyph_to_cp, raw_kern)
 
     font.close()

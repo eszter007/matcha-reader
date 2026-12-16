@@ -78,7 +78,7 @@ void SettingsListActivity::buildScreen(UiScreen& screen) {
   // Content below the GUI.drawHeader band, above the tab bar or button hints.
   screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
                                                 static_cast<int16_t>(HomeTabBar::bottomInset()), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
+  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
 
   fui::ListProps props;
   props.items = rowItems_.data();

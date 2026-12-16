@@ -41,24 +41,45 @@ int mangaProgressPercent(const std::string& path) {
   const std::string cachePath = manga::MangaBook::cachePathFor(path);
   HalFile progressFile;
   uint8_t data[4];
-  if (!Storage.openFileForRead("PROG", cachePath + "/progress.bin", progressFile) || progressFile.read(data, 4) != 4) {
-    return 0;
+  if (!ProgressFile::openForRead("PROG", cachePath, progressFile) || progressFile.read(data, 4) != 4) {
+    return -1;
   }
   const uint32_t currentPage = readLe32(data);
   HalFile idxFile;
   uint8_t header[8];
-  if (!Storage.openFileForRead("PROG", path + "/panels.idx", idxFile) || idxFile.read(header, 8) != 8) return 0;
+  if (!Storage.openFileForRead("PROG", path + "/panels.idx", idxFile) || idxFile.read(header, 8) != 8) return -1;
   const uint32_t totalPages = readLe32(header + 4);
-  if (totalPages == 0) return 0;
+  if (totalPages == 0) return -1;
   const int percent =
       static_cast<int>(static_cast<float>(currentPage) / static_cast<float>(totalPages) * 100.0f + 0.5f);
   return std::clamp(percent, 0, 100);
 }
 
 std::string bookCachePath(const std::string& path) {
-  const std::string hash = std::to_string(std::hash<std::string>{}(path));
+  std::string cachePath = bookCachePath(path, path);
+  // Progress is read from here without opening the book, so an old-style folder moves now.
+  if (FsHelpers::hasReflowableBookExtension(path)) Epub::migrateLegacyCache(path, "/.crosspoint", cachePath);
+  return cachePath;
+}
+
+std::string bookCachePath(const std::string& path, const uint64_t fileSize, const uint32_t modificationTime) {
+  if (FsHelpers::hasReflowableBookExtension(path)) {
+    std::string cachePath = Epub::makeCachePath(path, "/.crosspoint", fileSize, modificationTime);
+    Epub::migrateLegacyCache(path, "/.crosspoint", cachePath);
+    return cachePath;
+  }
+  return bookCachePath(path, path);
+}
+
+bool hasBookCache(const std::string& path) {
+  return FsHelpers::hasReflowableBookExtension(path) || FsHelpers::hasXtcExtension(path) ||
+         manga::MangaBook::isMangaFolder(path);
+}
+
+std::string bookCachePath(const std::string& path, const std::string& identityPath) {
   // TXT and Markdown are read through the EPUB pipeline, so their cache is an epub_ one too.
-  if (FsHelpers::hasReflowableBookExtension(path)) return "/.crosspoint/epub_" + hash;
+  if (FsHelpers::hasReflowableBookExtension(path)) return Epub::makeCachePath(path, "/.crosspoint", identityPath);
+  const std::string hash = std::to_string(std::hash<std::string>{}(path));
   if (FsHelpers::hasXtcExtension(path)) return "/.crosspoint/xtc_" + hash;
   if (manga::MangaBook::isMangaFolder(path)) return manga::MangaBook::cachePathFor(path);
   return {};
@@ -73,11 +94,12 @@ bool writePageProgress(const std::string& path, const uint32_t page) {
     return ProgressFile::writeAtomic(cachePath, data, sizeof(data));
   }
   if (!manga::MangaBook::isMangaFolder(path)) return false;
-  // MangaReaderActivity's record: page, panel (-1, the full page), panels-only flag (kept).
-  uint8_t data[7] = {};
+  // MangaReaderActivity's record: page, panel (-1, the full page), panels-only and
+  // panel-zoom-used flags (kept).
+  uint8_t data[8] = {};
   {
     HalFile f;
-    if (Storage.openFileForRead("PROG", cachePath + "/progress.bin", f)) f.read(data, sizeof(data));
+    if (ProgressFile::openForRead("PROG", cachePath, f)) f.read(data, sizeof(data));
   }
   writeLe32(data, page);
   const int16_t fullPage = -1;
@@ -91,7 +113,7 @@ bool readPageProgress(const std::string& path, uint32_t& page) {
   if (cachePath.empty() || (!FsHelpers::hasXtcExtension(path) && !manga::MangaBook::isMangaFolder(path))) return false;
   HalFile f;
   uint8_t data[4];
-  if (!Storage.openFileForRead("PROG", cachePath + "/progress.bin", f) || f.read(data, sizeof(data)) != sizeof(data)) {
+  if (!ProgressFile::openForRead("PROG", cachePath, f) || f.read(data, sizeof(data)) != sizeof(data)) {
     return false;
   }
   page = static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) |
@@ -112,9 +134,8 @@ bool writeFinishedProgress(const std::string& path, const std::string& cachePath
     if (!Storage.openFileForRead("PROG", path + "/panels.idx", idxFile) || idxFile.read(header, 8) != 8) return false;
     const uint32_t totalPages = readLe32(header + 4);
     if (totalPages == 0) return false;
-    uint8_t data[4];
-    writeLe32(data, totalPages);
-    return ProgressFile::writeAtomic(cachePath, data, sizeof(data));
+    // One past the last page: the grids read it as 100%, and the reader opens on the last page.
+    return writePageProgress(path, totalPages);
   }
 
   if (FsHelpers::hasReflowableBookExtension(path)) {
@@ -173,36 +194,48 @@ bool markBookUnread(const std::string& path) {
   syncedPosition::dismiss(path);
   removeLinkStack(cachePath);
   const std::string progressPath = cachePath + "/progress.bin";
+  // The copy a power cut can leave mid-save goes too, or reading the book would put it back.
+  const std::string backupPath = progressPath + ".bak";
+  if (Storage.exists(backupPath.c_str()) && !Storage.remove(backupPath.c_str())) return false;
   // Absent already counts as unread, so a book that was never opened is not an error.
   if (!Storage.exists(progressPath.c_str())) return true;
   return Storage.remove(progressPath.c_str());
 }
 
+int xtcProgressPercent(const std::string& path) {
+  if (!FsHelpers::hasXtcExtension(path)) return -1;
+  HalFile progressFile;
+  uint8_t data[4];
+  if (!ProgressFile::openForRead("PROG", bookCachePath(path), progressFile) ||
+      progressFile.read(data, sizeof(data)) != sizeof(data)) {
+    return -1;
+  }
+  const uint32_t page = readLe32(data);
+  HalFile xtcFile;
+  uint8_t header[8];
+  if (!Storage.openFileForRead("PROG", path, xtcFile) || xtcFile.read(header, sizeof(header)) != sizeof(header)) {
+    return -1;
+  }
+  const uint32_t pageCount = header[6] | (header[7] << 8);  // XtcHeader::pageCount at offset 0x06
+  if (pageCount == 0) return -1;
+  if (page >= pageCount) return 100;
+  // The XTC reader's own count: the page on screen is read.
+  return static_cast<int>((page + 1) * 100 / pageCount);
+}
+
 int loadOwnBookProgress(const std::string& path) {
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    // From the cache alone, as the Library reads it. Opening the book for this ran once per
-    // cover on Home, on the loop task: every open re-reads the metadata cache, and a book whose
-    // content takes seconds to open stalled the screen for that long on each visit.
-    return EpubProgress::percentFromCache(bookCachePath(path), "HOME");
+    // From the cache alone, without opening the book: opening re-reads the metadata cache, which
+    // stalled Home for seconds per cover.
+    return EpubProgress::percentFromCache(bookCachePath(path), "PROG");
   }
-  if (FsHelpers::hasXtcExtension(path)) {
-    auto xtc = makeUniqueNoThrow<Xtc>(path, "/.crosspoint");
-    if (!xtc) {
-      LOG_ERR("HOME", "OOM: XTC progress metadata");
-      return -1;
-    }
-    if (!xtc->load()) return -1;
-    HalFile file;
-    uint8_t data[4]{};
-    if (!Storage.openFileForRead("HOME", xtc->getCachePath() + "/progress.bin", file) || file.read(data, 4) != 4)
-      return -1;
-    const uint32_t page = readLe32(data);
-    if (xtc->getPageCount() == 0) return -1;
-    if (page >= xtc->getPageCount()) return 100;
-    return xtc->calculateProgress(page);
-  }
+  if (FsHelpers::hasXtcExtension(path)) return xtcProgressPercent(path);
   return mangaProgressPercent(path);
 }
+
+int badgePercent(const std::string& path, const int percent) { return percent < 0 && hasBookCache(path) ? 0 : percent; }
+
+int loadBadgeProgress(const std::string& path) { return badgePercent(path, loadBookProgress(path)); }
 
 int loadBookProgress(const std::string& path) {
   const int percent = loadOwnBookProgress(path);

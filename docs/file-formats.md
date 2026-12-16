@@ -1,15 +1,19 @@
 # File Formats
 
-These formats describe the SD-card cache files under `/.crosspoint/epub_<hash>/`.
+These formats describe the SD-card cache files under
+`/.crosspoint/epub_<hash>_<size>_<mtime>/`.
 All POD fields are written in the ESP32 little-endian representation used by
 `Serialization.h`; strings are length-prefixed UTF-8.
 
 ## `book.bin`
 
-### Version 11
+### Version 12
 
 `book.bin` stores EPUB metadata plus lookup tables for spine and TOC entries.
 The current firmware writes this version from `BookMetadataCache`.
+
+Version 12 stores TOC titles without soft hyphens (U+00AD). The layout is
+unchanged from version 11.
 
 Version 11 appends one byte to the metadata block: `pageProgressionRtl`, 1 when
 the OPF spine declares `page-progression-direction="rtl"`. The reader opens a
@@ -22,7 +26,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 11
+#define EXPECTED_VERSION 12
 #define MAX_STRING_LENGTH 65535
 
 struct String {
@@ -93,7 +97,146 @@ if (parsedSize != fileSize) {
 }
 ```
 
+## `css_vstyles.cache`
+
+Lives beside `css_rules.cache` in the book's cache directory. It holds the vertical engine's styled-block
+table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
+scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
+
+### Version 1
+
+- `u8` version (1)
+- `u32` size of `css_rules.cache` when this file was written. A different size means other rules, and the
+  file is ignored.
+- Up to 4 entries (`VSTYLES_MAX_ENTRIES`) until the end of the file, one per stylesheet filter:
+  - `u16` maxOut, `u8` 1 when every stylesheet applies, `u64` linked-stylesheet mask
+  - `u64` book-font slot stamp (`bookfonts::slotStamp()`)
+  - `u16` count, then count × 32-byte `CssParser::VerticalBlockRule`, stored as in memory (native
+    little-endian). Bump the
+    version if that struct changes.
+
+Only a complete scan is written. A read error or a heap-short stylesheet filter writes nothing, and a
+failed write removes the file.
+
+## `pageglyphs.bin`
+
+PSRAM boards only. Lives in the book's cache directory and holds the TTF glyph bitmaps of the page the
+book was closed on (`PageGlyphSnapshot`). Reopening the book loads them into the font caches, so the
+first page draws without FreeType. It is rewritten on every close. At most 128 KB.
+
+### Version 1
+
+All values little-endian.
+
+- `u32` magic `PGS1`, `u16` version (1), `u16` section count
+- One section per font:
+  - `i32` font ID, `u32` font content key (`TtfEpdFont::contentKey()`), `u32` size in 26.6 pixels,
+    `u8` 1 for 2-bit glyphs, `u16` record count
+  - Per record: `u8` style, `u32` codepoint, `u16` advanceX, `u8` width, `u8` height, `i16` left,
+    `i16` top, `u16` bitmap length, then the bitmap packed as the glyph cache stores it
+
+A section whose font is not loaded, or whose content key, size or bit depth differs, is skipped. Bump the
+version when glyph rasterization or packing in `TtfEpdFont` changes.
+
 ## `section.bin`
+
+### Version 126 (fork numbering)
+
+Binary layout unchanged. A footnote label whose text arrived in several pieces lost the spaces
+between them ("ChapterII"), so cached labels are rebuilt.
+
+### Version 125 (fork numbering)
+
+Binary layout unchanged. With an SD card font, the capitals that small caps draws are now in the
+layout's advance table, so small-caps words laid out at version 124 had widths that were too small.
+
+### Version 124 (fork numbering)
+
+Binary layout unchanged. Words in `font-variant: small-caps` keep their letters, and their style
+has SUP and SUB set together (`EpdFontFamily::SMALL_CAPS`). Lowercase letters draw as capitals at
+3/4 size, so cached words are rebuilt.
+
+### Version 123 (fork numbering)
+
+Binary layout unchanged. Joiners, variation selectors and soft hyphens draw nothing and take no width,
+and a CJK line no longer breaks before them, so cached lines are rebuilt.
+
+### Version 122 (fork numbering)
+
+Binary layout unchanged. CSS `text-transform` now changes the case of Latin, Greek and Cyrillic
+letters, not only ASCII, so cached words are rebuilt.
+
+### Version 121 (fork numbering)
+
+Binary layout unchanged. Upstream merge (their v79): closing punctuation after an explicit hyphen
+or em dash stays attached to it, so cached line breaks are rebuilt.
+
+### Version 119 (fork numbering)
+
+The furigana byte (after `honorBookInsets`) is 0 when furigana is off and half the ruby scale
+when it is on (8.8 fixed point, so 64 at the default 50 %); it was 1 for on. The ruby scale
+comes from the Furigana Size setting. The size sets the room above a line with ruby and the
+ruby widths, so changing it rebuilds the section. The header length is unchanged. Completed
+and partial sections are rebuilt. Book metadata and saved progress are kept.
+
+### Version 118 (fork numbering)
+
+A `u8 hyphenationPatterns` follows `wordSpacingPercent`: 1 when the book's language had
+hyphenation patterns while the section was laid out (built in, or its `.cphyph` pack loaded).
+Patterns change where words break, so a pack installed, removed or failing to load after a
+build makes the section rebuild. Completed and partial sections are rebuilt. Book metadata and
+saved progress are kept.
+
+### Version 117 (fork numbering)
+
+Upstream's version 76, merged. Indic text (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil,
+Telugu, Kannada, Malayalam, Sinhala) is shaped in the book's language. Fonts with shaping data form
+conjuncts, reph and positioned marks from the font's OpenType tables (lib/OtShaper), and other
+fonts reorder pre-base vowel signs. Both change word widths, so older cached word positions no
+longer match. TextBlock flags bit 2 (upstream uses bit 1, which is the per-word font array here)
+adds a `displayBytes` count after `paragraphStartWord`, a `displayOff[]` table and a `display[]`
+blob. They hold each complex-script word in the form layout measured it in (ShapingTokens.h glyph,
+advance and offset tokens, or reordered vowel signs from a font without shaping data), so page
+renders draw exactly that without running the shaper. Words without a display entry are resolved
+from `text[]` when drawn. Completed and partial sections are rebuilt. Book metadata and saved
+progress are kept.
+
+### Version 116 (fork numbering)
+
+Two `u32` chapter text totals are written ahead of the visible-offset LUT and read back from
+`visibleLutOffset - 8`: the chapter's visible codepoints (the unit of the page offsets), then the
+same count without furigana (`<rt>`) and whitespace. A partial section stores zeros. The status
+bar's character count is built from them. Completed and partial sections are rebuilt. Book
+metadata and saved progress are kept.
+
+### Version 115 (fork numbering)
+
+The binary layout is unchanged and completed and partial sections are rebuilt. IPA letters, the
+bullet operator (∙) and stars (★ ☆) that no reader font has are drawn from a built-in symbol face
+instead of a replacement glyph, which changes their width. Book metadata and saved progress are
+kept.
+
+### Version 114 (fork numbering)
+
+Upstream's version 75, merged. The binary layout is unchanged and completed and partial sections
+are rebuilt. Headings are no longer hyphenated, so a heading that broke inside a word now wraps
+whole. Book metadata and saved progress are kept.
+
+### Version 113 (fork numbering)
+
+Upstream's version 74, merged. The binary layout is unchanged and completed and partial sections
+are rebuilt. Runtime TrueType advances no longer round up before the final pixel snap, which can
+change cached line breaks and word positions. Bitmap fonts and `.cpfont` files are unchanged.
+Book metadata and saved progress are kept.
+
+### Version 112 (fork numbering)
+
+The header gains a `u32` after the word spacing: the signature of the publisher fonts (`@font-face`)
+the book was laid out with, 0 for none. A section built with other fonts, or with them turned off, is
+rebuilt. CSS cache version 29 adds the `font-family` key to each rule record (two bytes after the
+per-side borders, defined bit 30), and the book's `@font-face` rules are saved beside it in
+`css_fonts.cache`: a version byte, a count, then per face its family key (`u16`), a flags byte (1 bold,
+2 italic) and its font path in the EPUB (`u16` length and the bytes).
 
 ### Version 111 (fork numbering)
 
@@ -428,9 +571,12 @@ struct SourceRange {
 
 struct TextBlock {
     u16 wordCount;
-    u8 flags [[comment("bit 0: focus arrays present, bit 1: per-word font array present")]];
+    u8 flags [[comment("bit 0: focus arrays present, bit 1: per-word font array present, bit 2: display text present")]];
     u16 textBytes [[comment("Total size of text[], including one NUL per word")]];
     u16 paragraphStartWord [[comment("Visual index of the paragraph's first word, 0xFFFF for a continuation line")]];
+    if ((flags & 4) != 0) {
+        u16 displayBytes [[comment("Total size of display[], including one NUL per stored entry")]];
+    }
 
     if (wordCount > 0) {
         SourceRange sourceRange[wordCount];
@@ -442,11 +588,17 @@ struct TextBlock {
         if ((flags & 1) != 0) {
             u16 wordFocusSuffixX[wordCount] [[comment("Suffix x offset from word start")]];
         }
+        if ((flags & 4) != 0) {
+            u16 displayOff[wordCount] [[comment("Offset within display[], 0xFFFF = resolve text[] when drawn")]];
+        }
         WordStyle wordStyle[wordCount] [[comment("High bit: discretionary hyphen")]];
         if ((flags & 1) != 0) {
             u8 wordFocusBoundary[wordCount] [[comment("UTF-8 byte boundary between bold prefix and suffix")]];
         }
         char text[textBytes] [[comment("All words back to back, each NUL-terminated")]];
+        if ((flags & 4) != 0) {
+            char display[displayBytes] [[comment("Measured form of complex-script words (shaped glyph tokens, or reordered text from a font without shaping data)")]];
+        }
     }
 
     BlockStyle blockStyle;
@@ -538,6 +690,7 @@ struct SectionBin {
     bool focusReadingEnabled;
     s8 characterSpacing;
     u8 wordSpacingPercent;
+    u8 hyphenationPatterns;
 
     u16 pageCount;
     u32 pageLutOffset;
@@ -585,6 +738,51 @@ if (parsedSize != fileSize) {
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 165
+
+The furigana byte is 0 when furigana is off and half the ruby scale when it is on (8.8 fixed
+point, so 64 at the default 50 %); it was 1 for on. The ruby scale comes from the Furigana Size setting.
+The size sets the length of a ruby group down the column, the
+column gap (at least the ruby width) and the ruby room beside the first column, which above half
+size may cost a column. The header length
+is unchanged. Cached chapters are laid out again.
+
+### Version 164
+
+No format change. The room for furigana beside the first column no longer counts the part of the
+right margin hidden under the bezel, and is taken from the width left over after whole columns, so
+no column is lost. Cached chapters are laid out again.
+
+### Version 163
+
+No format change. A full stop, comma or closing bracket right after an opening bracket, as in
+（．） or （）, keeps its own em and is no longer drawn over the bracket. Cached chapters are laid
+out again.
+
+### Version 162
+
+The header gains two `u32` chapter text totals after the page index offset: the chapter's visible
+codepoints, then the same count without furigana (`<rt>`) and whitespace. Both are zero until the
+build finishes. Cached chapters are laid out again.
+
+### Version 161
+
+No format change. A column that starts with an opening bracket and is squeezed to pull one more
+character in keeps the characters after the bracket clear of it. Cached chapters are laid out again.
+
+### Version 160
+
+The header gains a `u32` after the right margin: the publisher-font signature, as in `section.bin`
+version 112. Each glyph record gains a `u8` after its size: the publisher font it is drawn in (0 = the
+reader font, 1 or 2 = one of the book's families).
+
+### Version 159
+
+Each glyph record gains a `u8` after its line-head flag: the CSS `font-size` the character is set at,
+in eighths of the body size (8 = as is), snapped as horizontal text snaps it. A character advances
+down its column by its own size, and a column is as wide as the largest text in it. v158 caches are
+rebuilt once.
 
 ### Versions 144 to 158
 
@@ -650,7 +848,7 @@ Per-book furigana glossary: unique `(base text, ruby reading)` pairs harvested f
 lookup consults it so "In this book: <reading>" can be shown for later, bare-kanji
 occurrences of a word whose reading the book annotated only on first appearance.
 
-Location: `.crosspoint/epub_<hash>/ruby.bin`. Unlike section caches the pairs depend
+Location: `.crosspoint/epub_<hash>_<size>_<mtime>/ruby.bin`. Unlike section caches the pairs depend
 only on book content — never on font, margins, or viewport — so the file survives
 relayouts and is only removed with the book's cache directory.
 
@@ -702,12 +900,16 @@ Distinct from the CLX1 index below, which serves the CrossPoint list view. The t
 separate indexes and separate filenames — sharing a path means each write destroys the other's
 index, so both rebuild on every switch between the views.
 
-`"LIBX"` magic, `uint8_t` version (currently 3), `uint32_t` entry count (rejected above 2048),
+`"LIBX"` magic, `uint8_t` version (currently 4), `uint32_t` entry count (rejected above 2048),
 then that many 15-byte records: `pathHash` (`uint32_t`), `fileSize` (`uint32_t`, the size of
 `panels.idx` for a manga folder, of the file itself for a `.matcha`), `modifiedStamp` (`uint32_t`, packed FAT date/time, 0 when the
 driver has none), `thumbHeight` (`uint16_t`, the cover height the thumbnail was verified for),
 and `flags` (`uint8_t`: bit 0 a verified thumbnail is present, bit 1 the book declares no cover).
 A mismatched magic, version or count is treated as no index at all and the scan runs in full.
+
+Cover thumbnails (`thumb_<height>.bmp`) are 1-bit BMPs with `THUMB_BMP_FORMAT` (currently 2) in the
+header's `bfReserved1`. A thumbnail without it is made again. Version 4 of this index was introduced
+so that every thumbnail is checked once for it.
 
 ## CLX1 — library index (`.crosspoint/library.idx`)
 
@@ -736,6 +938,7 @@ fold bump rebuilds ranks while preserving `firstSeen`.
 Fold version 4 preserves leading articles in title sort and search keys.
 Fold version 5 adds manga: a `.matcha` file, and a folder holding `panels.idx`, which is one
 book keyed by that file's size and time and titled by the folder name.
+Fold version 6 drops all Unicode 18.0 Hebrew combining marks, including U+05C8 and U+05C9.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 
@@ -810,6 +1013,116 @@ make a real book disappear.
 `selfSize` is the expected file size. Comparing it against the real one is a free
 truncation guard: a build cut short by a power failure cannot pass.
 
+## `.cpfont` shaping section
+
+A style that shapes an Indic script carries a shaping section after every
+style's bitmap data. Its absolute file offset is the style TOC's last `u32`
+(`shapingOffset`); 0 means the style has none. Readers that predate the
+section never look past the bitmaps.
+
+The section header is little-endian:
+
+| Field | Type | Meaning |
+|---|---|---|
+| magic | `char[4]` | `CPSH` |
+| version | `u16` | 2 (the layout font carries `CPpl`; firmware ignores version 1) |
+| reserved | `u16` | 0 |
+| ppem26_6 | `u32` | size the section was built for, in 26.6 pixels |
+| blobLength | `u32` | bytes of layout font that follow |
+| blobHash | `u32` | FNV-1a of the layout font; keys its flash slot and shared face |
+
+The layout font that follows is an OpenType font holding only `head`, `hhea`,
+`maxp`, `hmtx`, `cmap`, `GDEF`, `GSUB`, `GPOS`, `CPpl` and (when it fits the
+128 KB flash slot) `CPac`. Its glyph order is the one the style's glyph tokens
+(U+F0000 + glyph ID) index.
+
+### `CPac`: lookup filters
+
+`CPac` lets `lib/OtShaper` skip lookups and subtables that cannot match
+without computing filters on the device. A font without it (or whose counts
+do not match its lookups) has them computed on the heap instead.
+
+Every field is big-endian except the digest records:
+
+| Field | Type | Meaning |
+|---|---|---|
+| version | `u16` | 1 |
+| reserved | `u16` | 0 |
+| gsubLookups, gposLookups | `u16` each | lookups in GSUB and GPOS |
+| gsubSubtables, gposSubtables | `u32` each | subtables across those lookups |
+
+Then, for GSUB and then GPOS:
+
+1. one digest record per lookup: the glyphs any of its subtables can start at;
+2. one `u32` per lookup: the index of its first subtable record;
+3. one digest record per subtable.
+
+A digest record is HarfBuzz's set digest: three 64-bit masks (bit
+`(glyph >> shift) & 63`, shifts 4, 0 and 6), stored as little-endian `u64`s
+so the device can copy them into memory as they are.
+
+### `CPpl`: shaping plans
+
+`CPpl` holds the plans `lib/OtShaper` would otherwise build from `GSUB` and
+`GPOS` on the device (`ot::Plan`): which lookups run, in which stages, with
+which masks. The converter (`shaping_blob.py`) stores one per script and pair
+of language systems a request of up to three language tags can select;
+identical plans are stored once. Firmware without TTF support reads plans
+only from here. Every field is big-endian:
+
+| Field | Type | Meaning |
+|---|---|---|
+| version | `u16` | 1 |
+| planCount | `u16` | plan records that follow |
+
+Each plan record is 14 bytes:
+
+| Field | Type | Meaning |
+|---|---|---|
+| script | `u8` | `ot::Script` (0 Devanagari … 9 Sinhala) |
+| reserved | `u8` | 0 |
+| gsubKey, gposKey | `u32` each | the language system chosen in GSUB and GPOS: its tag, `dflt`, or 0 for the script's default |
+| offset | `u32` | from the start of `CPpl` to the plan |
+
+A plan:
+
+| Field | Type | Meaning |
+|---|---|---|
+| chosenScript | `u32` | the GSUB script tag the plan follows (`dev2`, `deva`, …) |
+| shaper | `u8` | 0 default, 1 Indic, 2 USE |
+| reserved | `u8[3]` | 0 |
+| globalMask | `u32` | mask of the features on by default |
+| masks | `u32[10]` | glyph mask bit of `rphf pref blwf abvf half pstf init isol medi fina` (0 = absent) |
+| wouldStages | `u8[5]` | GSUB stage of `rphf pref blwf pstf vatu`; 0xFF = absent |
+| reserved | `u8[3]` | 0 |
+
+Then, for GSUB and then GPOS: `stageCount` and `lookupCount` (`u16` each),
+`stageCount` stages (`u16` lookups before the stage ends, `u8` `ot::Pause`
+run after it, `u8` reserved) and `lookupCount` lookups (`u16` lookup index,
+`u8` lookup flags, `u8` reserved, `u32` mask).
+
+## `.cphyph` hyphenation pack (`/.crosspoint/hyph/<tag>.cphyph`)
+
+Liang hyphenation patterns for one language that is not built into the firmware, written by
+`scripts/build_hyphenation_packs.py` from `lib/Epub/Epub/hyphenation/generated/hyph-<tag>.trie.h`
+and read by `HyphenationPack.cpp`. Little-endian.
+
+| Field | Type | Meaning |
+|---|---|---|
+| magic | `char[4]` | `CPHY` |
+| version | `u8` | 1; the download URL names it (`hyphenation-1`) |
+| reserved | `u8[3]` | 0 |
+| tag | `char[4]` | primary language tag, NUL-padded (`de`) |
+| rootOffset | `u32` | offset of the trie root within the data |
+| dataLength | `u32` | bytes of trie data after the header |
+| dataKey | `u32` | FNV-1a of the trie data, OR 1 |
+
+The 24-byte header is followed by the serialized trie, the same bytes the built-in English
+trie holds. The loader rejects a file whose header, tag or size does not match, and verifies the
+data against `dataKey` before use. Boards without PSRAM copy the data into the `spiffs` flash
+partition through `FlashBlobCache` (a pack larger than one 128 KB slot takes two adjacent slots)
+and read it memory-mapped; other boards read it into PSRAM.
+
 ## Clipping store (`/.crosspoint/clippings/epub_<path-hash>.bin`)
 
 Version 4 retains the version 3 header and page-local range fields. After each
@@ -831,3 +1144,31 @@ Book moves rename the store and its `.deleted` journal (plus recovery sidecars)
 together. The stored source path is informational and is refreshed on the next
 save; the current file path selects the store. Local book deletion cleans up all
 of these sidecars but preserves the independent `My Clippings.txt` export.
+
+## Held reading sessions (`stats_pending.bin`, in the system folder)
+
+Reading sessions recorded while the clock is only an estimate: a board without an RTC after a power
+loss, before the first SNTP sync. Each record:
+
+* `'S'`, then `int64` estimate period (the epoch the estimate started at), `int64` epoch of the session
+  on the estimated clock, `uint16` minutes
+* `uint8` language length and bytes (at most 15), `uint16` book path length and bytes (at most 512)
+
+At boot and before a stats upload the sessions are written to the stats journal and the book's day
+list: shifted by the correction the sync measured (NVS `cptime/estd` for period `cptime/estp`), as
+they are when their period can no longer be measured, or after 14 days. The file is removed when
+nothing is left.
+
+## chars.bin
+
+Per book, in the book's cache folder. Each spine file's readable character count for the status bar's Character Count: every codepoint except whitespace and furigana. It does not depend on layout settings.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | u8 | Version (2) |
+| 1 | u16 LE | Spine file count |
+| 3 | u32 LE | Size of the book file in bytes |
+| 7 | u32 LE × count | Character count per spine file; `0xFFFFFFFF` = not counted yet |
+
+The file is ignored, and the book counted again, when the version, the spine count or the book size differs. Counts come from the chapter's layout when it exists, otherwise from an idle pass over the raw XHTML, which does not apply CSS.
+

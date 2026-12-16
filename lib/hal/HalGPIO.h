@@ -44,6 +44,15 @@ class HalGPIO {
 #endif
 
   bool lastUsbConnected = false;
+#if FREEINK_DEVICE_METALIO_EINK4
+  bool metalioBusSlowed = false;
+  void slowMetalioBus();
+#endif
+  // isUsbConnected() without a USB-detect pin reads the battery gauge or charger over I2C. The loop
+  // and render tasks both write these unlocked; a race costs at most one stale answer.
+  mutable unsigned long usbInferredAt = 0;
+  mutable bool usbInferred = false;
+  mutable bool usbInferredValid = false;
   bool usbStateChanged = false;
   uint8_t previousCapacitivePageButtons = 0;
   bool capacitivePagePressed = false;
@@ -72,6 +81,25 @@ class HalGPIO {
   unsigned long injDownSinceMs_ = 0;
   uint16_t injHoldMs_ = 0;
   unsigned long injHeldMs_ = 0;
+  // injectTouch() state: a touch waiting to go down, the one that is down, and this update()'s edges.
+  // InputManager::TOUCH_LONG_PRESS_MS, which is private.
+  static constexpr unsigned long INJ_TOUCH_LONG_PRESS_MS = 500;
+  bool injTouchPending_ = false;
+  bool injTouchDown_ = false;
+  bool injTouchDownEdge_ = false;
+  bool injTouchReleaseEdge_ = false;
+  bool injTouchTapEdge_ = false;
+  bool injTouchLongEdge_ = false;
+  bool injTouchLongFired_ = false;
+  // suppressTouchContact() during the touch: like a real contact, it reports no hold or release.
+  bool injTouchSuppressed_ = false;
+  float injTouchX_ = 0.0f;
+  float injTouchY_ = 0.0f;
+  uint16_t injTouchHoldMs_ = 0;
+  unsigned long injTouchDownSinceMs_ = 0;
+  unsigned long injTouchLastHeldMs_ = 0;
+  bool injTouchHeldValid_ = false;
+  void updateInjectedTouch();
   // The hold time has run; the press is released on the next update().
   bool injReleaseDue_ = false;
 
@@ -102,7 +130,19 @@ class HalGPIO {
   // see it like a real one. Otherwise the button stays down that long and reports its hold time,
   // so long-press and key-repeat handlers fire. Returns false (dropped) when the queue is full.
   bool injectPress(uint8_t buttonIndex, uint16_t holdMs = 0);
+  // One synthetic touch (serial CMD:TAP / CMD:TOUCHHOLD in debug builds) at (nx, ny), normalized in
+  // the panel's native frame like real touches. Down on the next update(), released once holdMs has
+  // run: under 500 ms it is a tap, longer it fires a long press first, as the SDK classifies them.
+  // Returns false while another synthetic touch is still pending or down.
+  bool injectTouch(float nx, float ny, uint16_t holdMs = 0);
   bool isPressed(uint8_t buttonIndex) const;
+  bool isPowerButtonPhysicallyPressed() const {
+#if CROSSPOINT_EMULATED == 0
+    return inputMgr.isPowerButtonPhysicallyPressed();
+#else
+    return isPressed(BTN_POWER);
+#endif
+  }
   bool wasPressed(uint8_t buttonIndex) const;
   bool wasAnyPressed() const;
   // Live pin read, independent of update()/debounce state. Long background steps (cover
@@ -115,10 +155,13 @@ class HalGPIO {
   unsigned long getHeldTime() const;
   unsigned long getPowerButtonHeldTime() const;
   // True when any button contact is closed right now, read straight from the
-  // hardware (ADC ladder off its idle rail, the power GPIO asserted, or the T5S3
-  // expander key, one I2C read), without going through the debounced state.
+  // hardware (Xteink ADC ladder off its idle rail, a button or power GPIO asserted,
+  // or the T5S3 expander key, one I2C read), without going through the debounced state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
+  // True once since the last call if the touch controller signalled a report
+  // (GT911 INT edge). Lets an idle wait end on a touch as it does on a button.
+  bool consumeTouchEdge();
   bool hasTouch() const;
   // Capacitive Home key reported by the touch controller (X4 Pro). The tap
   // event fires on release and excludes a long hold.
@@ -161,10 +204,10 @@ class HalGPIO {
   bool wasTouchActivity() const;
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
-  // Verify that the physical power button remains held through input debounce.
+  // Verify that the physical power button remains held until minimumHoldMs after boot.
   // Returns true if verification succeeded, false if device should return to sleep.
   // Should only be called when wakeup reason is PowerButton.
-  bool verifyPowerButtonWakeup();
+  bool verifyPowerButtonWakeup(unsigned long minimumHoldMs);
 
   // Check if USB is connected
   bool isUsbConnected() const;

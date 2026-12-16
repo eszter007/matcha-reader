@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "ParagraphIndent.h"
 #include "WordStore.h"
 #include "blocks/BlockStyle.h"
 #include "blocks/TextBlock.h"
@@ -85,6 +86,7 @@ class ParsedText {
   bool focusReadingEnabled;
   bool isNaturalAlign;
   bool hasRtlWord;
+  bool hasComplexWord = false;
   // The enlarged first letter, once prepareDropCap() has claimed it. Attached to the first
   // line this ParsedText emits and cleared with blockStyle.dropCapLines once the lines beside
   // it are out, so a soft flush mid-paragraph cannot start a second one.
@@ -183,14 +185,15 @@ class ParsedText {
   // The font a word measures and draws with (block font unless an inline font-size overrode it).
   int effectiveWordFont(size_t index, int blockFontId) const {
     const int32_t slot = index < wordFonts.size() ? wordFonts[index] : 0;
-    return (slot != 0 && !TextBlock::isWordScaleTag(slot)) ? slot : blockFontId;
+    const int font = TextBlock::fontOfSlot(slot);
+    return font != 0 ? font : blockFontId;
   }
   // Bitmap scale for a word whose size the font ladder could not serve; 256 = unscaled. Widths
   // MUST be scaled by it wherever they are measured -- the drawn word is scaled, and a width
   // measured unscaled would put the next word straight through it.
   uint16_t effectiveWordScale(const size_t index) const {
     const int32_t slot = index < wordFonts.size() ? wordFonts[index] : 0;
-    return TextBlock::isWordScaleTag(slot) ? static_cast<uint16_t>(-slot) : TextBlock::WORD_SCALE_ONE;
+    return TextBlock::scaleOfSlot(slot);
   }
   uint8_t addLinkTarget(const char* href);
   bool linkTargetMatches(uint8_t linkId, const char* href) const;
@@ -210,6 +213,8 @@ class ParsedText {
   void ensureRubyCapacity();
   void setBlockStyle(const BlockStyle& blockStyle) { this->blockStyle = blockStyle; }
   void setDropCapWordIndex(const uint8_t wordIndex) { dropCapWordIndex = wordIndex; }
+  void setHyphenationEnabled(const bool enabled) { hyphenationEnabled = enabled; }
+  bool isHyphenationEnabled() const { return hyphenationEnabled; }
   BlockStyle& getBlockStyle() { return blockStyle; }
   size_t size() const { return words.size(); }
   bool isEmpty() const { return words.empty(); }

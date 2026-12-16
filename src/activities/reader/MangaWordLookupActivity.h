@@ -2,12 +2,19 @@
 
 #include <GfxRenderer.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
+#include "DefinitionTextRenderer.h"
+#include "DictionaryDefinitionActivity.h"
+#include "JapaneseLookup.h"
+#include "JapaneseNestedLookup.h"
+#include "KanjiPages.h"
 #include "WordSelectionScan.h"
 #include "activities/Activity.h"
 #include "components/DictionaryPanel.h"
+#include "util/LookupCounter.h"
 #include "util/SentenceMining.h"
 
 struct Rect;
@@ -31,6 +38,10 @@ class MangaWordLookupActivity final : public Activity {
   // The book behind the panel reverses its page turns (Reversed Page Turn in a vertical book).
   void setPageTurnReversed(const bool reversed) { pageTurnReversed = reversed; }
   void onEnter() override;
+  bool closeOverPage() override {
+    finishCancelled();
+    return true;
+  }
   void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
@@ -39,6 +50,16 @@ class MangaWordLookupActivity final : public Activity {
 
  private:
   bool pageTurnReversed = false;
+  // The definition panel is open over this activity, which keeps the page's word cursor.
+  bool panelOpen = false;
+  bool panelFailed = false;  // the panel could not be allocated: low memory until Confirm retries
+  // The last lookup found an entry but could not load it, even after a font release.
+  bool lowMemoryResult = false;
+  japanese_lookup::HeapCare heapCare;
+  void openPanel();
+  static bool scanTick(void* ctx);
+  bool resultEntries(std::vector<DictionaryDefinitionActivity::Entry>& out);
+  static bool stepWord(void* ctx, int direction, std::vector<DictionaryDefinitionActivity::Entry>& out);
   WordSelectionScan scan;
 
   int cursorIndex = 0;
@@ -51,13 +72,12 @@ class MangaWordLookupActivity final : public Activity {
   std::string resultHeadword;
   std::string resultDefinition;
   std::string resultReading;
+  std::string resultFurigana;  // the dictionary's per-kanji reading (Anki syntax), if any
   std::string resultGrammar;
   int resultMatchLen = 0;
-  int scrollOffset = 0;
-  int totalLines = 0;
-  int maxScroll = 0;
-  // Body lines that fit at once, from the last render: the step a swipe scrolls by.
-  int visibleCapacity = 1;
+  // The kanji dictionary's pages for the word, shown after its entry.
+  std::array<kanjipages::Page, kanjipages::kMaxPages> resultKanji;
+  int resultKanjiCount = 0;
 
   // Scan-result persistence (empty path = disabled).
   std::string scanCachePath;
@@ -67,26 +87,15 @@ class MangaWordLookupActivity final : public Activity {
   void initScanFromCacheOrBurst();
   void runInitialBurst();
   void moveCursor(int delta);
-  // A screenful through the definition, then onto the neighbouring word at its end.
-  void readOn(int delta);
-  // Sentence mining: saves the shown entry with the sentence from its speech bubble.
+  // Sentence mining: the shown entry is saved with the sentence from its speech bubble.
   sentencemining::BookContext mining_;
-  DictionaryPanel::MiningFeedback miningFeedback_;
-  // Hashes of the headwords shown this session, so browsing back and forth counts each word
-  // once; the total goes to BookStats in one write on exit.
-  static constexpr size_t MAX_COUNTED_LOOKUPS = 256;
-  std::vector<uint32_t> countedLookups_;
-  void countLookup();
-  void saveSentence();
+  LookupCounter lookupCounter;  // distinct headwords shown, for the book's stats
   std::string miningSentence() const;
   void performLookup();
   void performLookupImpl();
   // True while performLookup() executes; render() shows "Loading..." instead of "No match found".
   bool lookupInFlight = false;
   std::string buildLookupText(size_t startIdx) const;
-
-  // Draws the definition text (or the loading/no-match notice) into the panel's inner rectangle.
-  void renderContentArea(const Rect& body);
 
   // Which dictionary the shown entry came from, for the panel footer. Literals, not tr()
   // strings: these are the dictionaries' own names. Null until a lookup lands.

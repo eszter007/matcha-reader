@@ -13,6 +13,7 @@
 #include <I18n.h>
 #include <Memory.h>
 #include <ResidentFiles.h>
+#include <Utf8.h>
 
 #include <algorithm>
 #include <climits>
@@ -24,19 +25,15 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
-#include "EpubReaderPercentSelectionActivity.h"
 #include "EpubReaderTranslationActivity.h"
 #include "HapticFeedback.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
-#include "MangaBookmarksActivity.h"
-#include "MangaChapterSelectionActivity.h"
 #include "MangaWordLookupActivity.h"
 #include "MappedInputManager.h"
 #include "ProgressFile.h"
 #include "QrDisplayActivity.h"
 #include "ReaderUtils.h"
-#include "ReadingStatsStore.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "WordSelectionScan.h"
@@ -44,13 +41,10 @@
 #include "components/SyncedPositionPrompt.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
-#include "util/BookProgress.h"
-#include "util/BookmarkFile.h"
 #include "util/BookmarkUtil.h"
 #include "util/CjkScript.h"
 #include "util/RemoteProgress.h"
 #include "util/ScreenshotUtil.h"
-#include "util/SyncedPosition.h"
 
 namespace {
 constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
@@ -85,46 +79,37 @@ CjkScript mangaScript(const manga::MangaBook* book) {
 }
 }  // namespace
 
-void MangaReaderActivity::onEnter() {
-  Activity::onEnter();
+bool MangaReaderActivity::loadBook() {
+  book = makeUniqueNoThrow<manga::MangaBook>(bookPath);
+  if (!book) {
+    LOG_ERR("MRA", "Failed to allocate MangaBook");
+    return false;
+  }
+  if (!book->load()) {
+    LOG_ERR("MRA", "Failed to load manga: %s", book->getFolder().c_str());
+    book.reset();
+    return false;
+  }
+  // The converted dictionary lives in a per-language folder; pick the comic's before the first
+  // DictIndex::isAvailable() decides whether Word Lookup is offered.
+  DictIndex::setLanguageFolder(
+      DictIndex::installedFolderFor(cjk::dictFolderFor(book->getLanguage(), mangaScript(book.get()))));
+  return true;
+}
 
+// Author from meta.bin; failing that, whatever recents already has for the book.
+std::string MangaReaderActivity::getBookAuthor() const {
+  if (!book) return {};
+  std::string author = book->getAuthor();
+  if (!author.empty()) return author;
+  const auto& books = RECENT_BOOKS.getBooks();
+  const auto r = std::find_if(books.begin(), books.end(), [this](const auto& b) { return b.path == bookPath; });
+  return r != books.end() ? r->author : std::string();
+}
+
+void MangaReaderActivity::onReaderEnter() {
   // Press-driven entry leaves a release pending; release/touch-driven entry does not.
   ignoreNextConfirmRelease = mappedInput.isPressed(MappedInputManager::Button::Confirm);
-
-  if (!book) {
-    // Retires renderer font registrations, so it cannot run beside the render task.
-    // Manga renders no book text: drop the Japanese companion policy explicitly, since
-    // releaseAllResidentFonts() frees memory without deciding what should come back.
-    {
-      RenderLock lock;
-      sdFontSystem.releaseAllResidentFonts(renderer);
-      sdFontSystem.setCjkFallbackNeeded(renderer, CjkScript::None);
-    }
-    book = makeUniqueNoThrow<manga::MangaBook>(std::move(pendingBookPath));
-    if (!book) {
-      LOG_ERR("MRA", "Failed to allocate MangaBook");
-      {
-        RenderLock lock;
-        sdFontSystem.ensureLoaded(renderer);
-      }
-      finish();
-      return;
-    }
-    if (!book->load()) {
-      LOG_ERR("MRA", "Failed to load manga: %s", book->getFolder().c_str());
-      book.reset();
-      {
-        RenderLock lock;
-        sdFontSystem.ensureLoaded(renderer);
-      }
-      finish();
-      return;
-    }
-    // The converted dictionary lives in a per-language folder; pick the comic's before the first
-    // DictIndex::isAvailable() decides whether Word Lookup is offered.
-    DictIndex::setLanguageFolder(
-        DictIndex::installedFolderFor(cjk::dictFolderFor(book->getLanguage(), mangaScript(book.get()))));
-  }
 
   // Which layout this book's panel crops use. Newer conversions put them in a subfolder so the
   // book folder holds only page images: MangaBook::scanImages() walks every entry on open, and on
@@ -155,29 +140,6 @@ void MangaReaderActivity::onEnter() {
   if (KOREADER_STORE.getSyncBehavior() == KOReaderSyncBehavior::SMART) writeSyncedPosition();
   loadProgress();
   loadCachedBookmarks();
-  updateBookmarkFlag();
-
-  APP_STATE.openEpubPath = book->getFolder();
-  APP_STATE.saveToFile();
-
-  // Use author from meta.bin; fall back to any author already in recents.
-  std::string bookAuthor = book->getAuthor();
-  if (bookAuthor.empty()) {
-    const auto& books = RECENT_BOOKS.getBooks();
-    const auto r =
-        std::find_if(books.begin(), books.end(), [this](const auto& b) { return b.path == book->getFolder(); });
-    if (r != books.end()) bookAuthor = r->author;
-  }
-  // The [HEIGHT]-templated thumb path, like Epub and Xtc record -- NOT the raw first page.
-  // Storing the raw page here overwrote the thumb path on every open, so the home screen found
-  // no cover, showed its progress popup and "generated" a thumbnail that was already on the card
-  // (device report: Loading on every return from a manga). Drawing it also meant scaling a
-  // full-size page into the card instead of blitting the cached one.
-  RECENT_BOOKS.addBook(book->getFolder(), book->getTitle(), bookAuthor, book->getThumbBmpPath());
-  BookStats::recordOpen(book->getFolder().c_str());
-  enterPercent = mangaProgressPercent(book->getFolder());
-
-  readingSessionStartMs = millis();
 
   // Background prefetch worker (see the header doc block). Same priority as the loop and render
   // tasks so it timeslices instead of starving either; stack mirrors the render task, which runs
@@ -196,10 +158,11 @@ void MangaReaderActivity::onEnter() {
   }
 
   loadCurrentPagePanels();
-  requestUpdate();
 }
 
-void MangaReaderActivity::onExit() {
+void MangaReaderActivity::onReaderExit() {
+  // The base's exit steps before this one may not free what the worker reads (book, panels, cache
+  // paths) nor wait on it.
   // Join the prefetch worker FIRST, before any teardown below: it may be mid-decode against book
   // paths and activity members. The exit flag makes the decode's cancel probe abort within one
   // MCU block/scanline (partial tmp dropped by the converter), so this spin is short -- worst
@@ -215,48 +178,10 @@ void MangaReaderActivity::onExit() {
     prefetchTaskHandle = nullptr;
   }
 
-  // Record the sub-interval tail of the session; whole minutes were already flushed
-  // periodically from loop() (see ReaderUtils::flushReadingStats).
-  ReaderUtils::flushReadingStats(readingSessionStartMs, /*force=*/true, book ? book->getFolder().c_str() : nullptr,
-                                 book ? book->getLanguage().c_str() : nullptr);
-
-  // On the last page or the end-screen sentinel, regardless of how long this
-  // particular session lasted.
-  // Previously this was nested inside `minutes > 0` AND compared against
-  // pageCount instead of pageCount-1, so it could never fire -- manga never
-  // got marked finished even at 100% progress, unlike Epub/Txt readers.
-  const bool atLastPage = book && book->getPageCount() > 0 && currentPage >= book->getPageCount() - 1;
-  if (atLastPage) {
-    ReadingStatsStore::Change update;
-    update.finishedPath = book->getFolder().c_str();
-    READING_STATS_STORE.record(update);
-  }
-
   dropLookupPrescan();
   saveProgress();
-  if (book) remoteProgress::readHere(book->getFolder(), enterPercent, mangaProgressPercent(book->getFolder()));
-  flushReaderSession();
-  endOfBookOptionsReady.store(false, std::memory_order_release);
-  endOfBookOptions.reset();
   panels.clear();
   book.reset();
-
-  // Reset orientation back to portrait for the rest of the UI (matches
-  // EpubReaderActivity/TxtReaderActivity) -- Home/Library never call
-  // applyOrientation themselves, so any rotation left active here (from the
-  // reading orientation setting, or a page/panel that triggered the
-  // fill-the-screen rotate) would otherwise leak into their layout.
-  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-
-  // Home/Library and the next text reader need the user's selected font again. The manga entry
-  // released it only from RAM; ensureLoaded() restores the unchanged saved selection here.
-  {
-    RenderLock lock;
-    sdFontSystem.setCjkFallbackNeeded(renderer, CjkScript::None);
-    sdFontSystem.ensureLoaded(renderer);
-  }
-
-  Activity::onExit();
 }
 
 void MangaReaderActivity::loadCurrentPagePanels() {
@@ -471,97 +396,20 @@ void MangaReaderActivity::prevPage(const bool keepPanelMode) {
   }
 }
 
-bool MangaReaderActivity::isAtEndOfBook() const { return book && currentPage >= book->getPageCount(); }
-
-void MangaReaderActivity::clearEndOfBookOptionsIfNeeded() {
-  if (isAtEndOfBook() || !endOfBookOptionsReady.load(std::memory_order_acquire)) return;
-  RenderLock lock{RenderLock::Try{}};
-  if (!lock.held()) return;
-  endOfBookOptionsReady.store(false, std::memory_order_release);
-  endOfBookOptions.reset();
-}
-
-void MangaReaderActivity::jumpToPercent(const int percent) {
-  if (!book || book->getPageCount() == 0) return;
-  currentPage =
-      std::min<uint32_t>(static_cast<uint32_t>(percent) * book->getPageCount() / 100, book->getPageCount() - 1);
-  currentPanel = -1;
-  viewMode = ViewMode::FullPage;
-  loadCurrentPagePanels();
-  requestUpdate();
-}
-
-void MangaReaderActivity::onReturnFromEndOfBook() {
-  currentPage = book && book->getPageCount() > 0 ? book->getPageCount() - 1 : 0;
+void MangaReaderActivity::goToPage(const uint32_t page) {
+  currentPage = page;
   currentPanel = -1;
   viewMode = ViewMode::FullPage;
   loadCurrentPagePanels();
 }
 
-bool MangaReaderActivity::handleEndOfBookMenu() {
-  if (!isAtEndOfBook() || !endOfBookOptionsReady.load(std::memory_order_acquire) || !endOfBookOptions->menuActive()) {
-    return false;
-  }
+void MangaReaderActivity::onReturnFromEndOfBook() { goToPage(pageCount() > 0 ? pageCount() - 1 : 0); }
 
-  std::string openPath;
-  switch (endOfBookOptions->handleMenuInput(mappedInput, &openPath)) {
-    case EndOfBookOptions::Action::OpenBook:
-      activityManager.goToReader(openPath);
-      return true;
-    case EndOfBookOptions::Action::GoHome:
-      onGoHome();
-      return true;
-    case EndOfBookOptions::Action::LastPage:
-      onReturnFromEndOfBook();
-      requestUpdate();
-      return true;
-    case EndOfBookOptions::Action::Redraw:
-      requestUpdate();
-      return true;
-    case EndOfBookOptions::Action::None:
-      return false;
-  }
-  return false;
-}
-
-bool MangaReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const bool nextTriggered) {
-  if (!isAtEndOfBook()) return false;
-  if (endOfBookOptionsReady.load(std::memory_order_acquire) && endOfBookOptions->menuActive()) return true;
-  if (nextTriggered) {
-    onGoHome();
-  } else if (prevTriggered) {
-    onReturnFromEndOfBook();
-    requestUpdate();
-  }
-  return true;
-}
-
-bool MangaReaderActivity::renderEndOfBook() {
+bool MangaReaderActivity::renderMangaEndOfBook() {
   if (!isAtEndOfBook()) return false;
   displayedRotated_ = false;  // this screen is drawn in the base orientation, whatever preceded it
   displayedMap_.valid = false;
-  if (!endOfBookOptions) {
-    endOfBookOptions = makeUniqueNoThrow<EndOfBookOptions>(renderer);
-    if (!endOfBookOptions) LOG_ERR("MRA", "OOM: EndOfBookOptions");
-    endOfBookOptionsReady.store(endOfBookOptions != nullptr, std::memory_order_release);
-  }
-  renderer.clearScreen();
-  if (endOfBookOptions) {
-    // The stamp counts the read up to this screen, so its last minutes go in first.
-    if (!endOfBookOptions->menuActive()) {
-      ReaderUtils::flushReadingStats(readingSessionStartMs, true, book->getFolder().c_str(),
-                                     book->getLanguage().c_str(), true);
-    }
-    endOfBookOptions->loadOnce(book->getFolder(), book->getTitle(), book->getLanguage().c_str(), "");
-    endOfBookOptions->render(renderer, mappedInput);
-  } else {
-    renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() * 3 / 8, tr(STR_END_OF_BOOK), true,
-                              EpdFontFamily::BOLD);
-  }
-  renderer.displayBuffer();
-  // Credits the last page's dwell and brings the session's progress to the end of the book.
-  sessionReporter_.pageRendered(progressBasisPoints());
-  return true;
+  return renderEndOfBook("MRA");
 }
 
 void MangaReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption) {
@@ -574,30 +422,18 @@ void MangaReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOptio
   automaticPageTurnActive = true;
 }
 
-void MangaReaderActivity::loop() {
-  // Crash-proof stats: flush whole minutes every few minutes so an exit path that
-  // never reaches onExit() (hang/reset on sleep, battery pull) can't lose the day. The end-of-book
-  // screen is not reading: what came before it is recorded, its own time is not.
-  ReaderUtils::flushReadingStats(readingSessionStartMs, /*force=*/isAtEndOfBook(),
-                                 book ? book->getFolder().c_str() : nullptr,
-                                 book ? book->getLanguage().c_str() : nullptr, /*pause=*/isAtEndOfBook());
-
+void MangaReaderActivity::readerLoop() {
   // Publish any finished prefetch-worker result (panelDims slot + done flags) under the loop
   // task's normal locking rules. Runs before everything else so a completed warm is visible to
   // this very tick's input handling, and so the single job slot frees up for the next post.
   applyPrefetchResult();
 
-  if (!syncedPositionOffered && book && !isAtEndOfBook()) {
-    syncedPositionOffered = true;
-    if (SyncedPositionPrompt::offer(*this, renderer, mappedInput, book->getFolder(), syncedPositionPercent(), [this] {
-          if (writeSyncedPosition()) activityManager.goToReader(book->getFolder());  // reopens there
-        })) {
+  if (panelPageReady.exchange(false, std::memory_order_acquire)) {
+    const MenuPanel panel = panelAfterRender.exchange(MenuPanel::None, std::memory_order_relaxed);
+    if (panel == MenuPanel::WordLookup) {
+      launchWordLookupCurrentView();
       return;
     }
-  }
-
-  if (translationPageReady.exchange(false, std::memory_order_acquire)) {
-    translationAfterRender.store(false, std::memory_order_relaxed);
     auto translation = std::make_unique<EpubReaderTranslationActivity>(
         renderer, mappedInput, std::move(pendingTranslationSource), std::move(pendingTranslation));
     translation->setPageTurnReversed(SETTINGS.reversePageTurn != 0);
@@ -664,10 +500,7 @@ void MangaReaderActivity::loop() {
 
   if (wordSelect_ && handleWordSelectInput()) return;
 
-  if (showBookmarkMessage && (millis() - bookmarkMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
-    showBookmarkMessage = false;
-    requestUpdate();
-  }
+  if (expireBookmarkMessage()) requestUpdate();
 
   if (automaticPageTurnActive) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
@@ -694,8 +527,7 @@ void MangaReaderActivity::loop() {
 
   // Handle short power button press for word lookup (mirrors the EPUB reader's shortcut).
   // Skipped when Down is also released so the screenshot combo doesn't trigger it.
-  if ((SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::WORD_LOOKUP &&
-       mappedInput.wasReleased(MappedInputManager::Button::Power) && !gpio.wasReleased(HalGPIO::BTN_DOWN)) ||
+  if (mappedInput.wasPowerAction(CrossPointSettings::SHORT_PWRBTN::WORD_LOOKUP) ||
       ReaderUtils::wordLookupSideToggle(mappedInput)) {
     launchWordLookupCurrentView();
     return;
@@ -724,19 +556,7 @@ void MangaReaderActivity::loop() {
     return;
   }
 
-  if (!ignoreNextConfirmRelease && ReaderUtils::confirmHoldStartsSync(mappedInput)) {
-    onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction::SYNC);
-    return;
-  }
-  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || touchMenu) {
-    if (ignoreNextConfirmRelease) {
-      ignoreNextConfirmRelease = false;
-    } else if (viewMode == ViewMode::PanelZoom || viewMode == ViewMode::FullPage) {
-      if (touchMenu) haptic_feedback::touchAction();
-      launchMenu();
-      return;
-    }
-  }
+  if (handleMenuInput(touchMenu)) return;
 
   // Resolve against the reader's OWN orientation, not the live one: a panel whose aspect does not
   // match the screen is displayed rotated 90 degrees, and that rotation stays applied while the
@@ -790,7 +610,26 @@ void MangaReaderActivity::loop() {
   const int panelBefore = currentPanel;
   const ViewMode modeBefore = viewMode;
 
-  if (viewMode == ViewMode::PanelZoom) {
+  // Long-Press Button Behavior "Chapter Skip": a held turn skips 10 pages, as in XTC.
+  const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
+  const bool skipPages =
+      !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
+
+  if (skipPages) {
+    const uint32_t count = pageCount();
+    if (prevTriggered) {
+      goToPage(currentPage >= SKIP_PAGE_COUNT ? currentPage - SKIP_PAGE_COUNT : 0);
+    } else if (currentPage + SKIP_PAGE_COUNT < count) {
+      goToPage(currentPage + SKIP_PAGE_COUNT);
+    } else {
+      // Past the last page: the end-of-book screen, as a single turn from the last page.
+      currentPage = count;
+      currentPanel = -1;
+      viewMode = ViewMode::FullPage;
+      automaticPageTurnActive = false;
+    }
+    requestUpdate();
+  } else if (viewMode == ViewMode::PanelZoom) {
     if (nextTriggered) nextPanel();
     if (prevTriggered) prevPanel();
   } else {
@@ -817,21 +656,12 @@ void MangaReaderActivity::loop() {
   }
 
   const bool moved = currentPage != pageBefore || currentPanel != panelBefore || viewMode != modeBefore;
-  // A panel step is reading, the same as a page turn.
-  sessionReporter_.noteTurn(nextTriggered && !prevTriggered, moved);
-  if (moved && (touch.prev || touch.next)) haptic_feedback::touchAction();
+  // A panel step is reading, the same as a page turn; a skip is navigation.
+  notePageTurn(!skipPages && nextTriggered && !prevTriggered, moved);
+  if (moved && (touch.prev || touch.next)) haptic_feedback::touchAction(skipPages);
 }
 
-void MangaReaderActivity::prepareForSleep() { flushReaderSession(); }
-
-// A manga book is a folder, so its document id comes from the panel index inside it: one file
-// per book, written once at conversion.
-void MangaReaderActivity::flushReaderSession() {
-  if (!book) return;
-  sessionReporter_.flush(book->getFolder(), book->getFolder() + "/panels.idx");
-}
-
-int MangaReaderActivity::progressBasisPoints() const {
+int MangaReaderActivity::getProgressBasisPoints() const {
   if (!book || book->getPageCount() == 0) return 0;
   if (currentPage >= book->getPageCount()) return 10000;
   return static_cast<int>(static_cast<uint64_t>(currentPage) * 10000 / book->getPageCount());
@@ -839,6 +669,11 @@ int MangaReaderActivity::progressBasisPoints() const {
 
 void MangaReaderActivity::render(RenderLock&&) {
   if (!book) return;
+  renderActive_ = true;
+  struct RenderActiveReset {
+    std::atomic<bool>& flag;
+    ~RenderActiveReset() { flag = false; }
+  } renderActiveReset{renderActive_};
 
   if (outlineOnlyUpdate_) {
     outlineOnlyUpdate_ = false;
@@ -848,7 +683,7 @@ void MangaReaderActivity::render(RenderLock&&) {
   pageInFramebuffer_ = false;
   drawnOutline_.clear();
 
-  if (renderEndOfBook()) return;
+  if (renderMangaEndOfBook()) return;
 
   switch (viewMode) {
     case ViewMode::FullPage:
@@ -860,10 +695,10 @@ void MangaReaderActivity::render(RenderLock&&) {
   }
 
   saveProgress();
-  sessionReporter_.pageRendered(progressBasisPoints());
+  markPageRendered();
 
-  if (translationAfterRender.load(std::memory_order_relaxed)) {
-    translationPageReady.store(true, std::memory_order_release);
+  if (panelAfterRender.load(std::memory_order_relaxed) != MenuPanel::None) {
+    panelPageReady.store(true, std::memory_order_release);
   }
 
   if (pendingScreenshot) {
@@ -1108,28 +943,28 @@ void MangaReaderActivity::renderFullPage() {
   renderer.drawText(SMALL_FONT_ID, statusX, statusY, statusBuf, true);
 
   // Display with grayscale: BW first, then LSB/MSB planes for 4-level gray.
+#ifdef BOARD_HAS_PSRAM
+  // The BW refresh leaves the framebuffer intact (the one-pass path relies on it too), so the
+  // fallback may store it afterwards.
+  ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
+  const bool grayDone = showGrayFromCacheOnePass(cache, x, y, destWidth, destHeight);
+  if (!grayDone) renderer.storeBwBuffer();
+#else
   renderer.storeBwBuffer();
   ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
+  constexpr bool grayDone = false;
+#endif
 
   // Read the pixels the BW pass just cached instead of re-decoding the JPEG. Falls back to a
   // real decode if the cache write failed (e.g. under memory pressure) or wasn't enabled.
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-  if (!cache.render(renderer, x, y, destWidth, destHeight)) {
-    decoder->decodeToFramebuffer(imgPath, renderer, config);
+  auto drawPlane = [&](GfxRenderer::RenderMode) {
+    if (!cache.render(renderer, x, y, destWidth, destHeight)) decoder->decodeToFramebuffer(imgPath, renderer, config);
+    return true;
+  };
+  if (!grayDone) {
+    renderer.drawGrayPlanes(drawPlane, 0x00);
+    renderer.restoreBwBuffer();
   }
-  renderer.copyGrayscaleLsbBuffers();
-
-  renderer.clearScreen(0x00);
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
-  if (!cache.render(renderer, x, y, destWidth, destHeight)) {
-    decoder->decodeToFramebuffer(imgPath, renderer, config);
-  }
-  renderer.copyGrayscaleMsbBuffers();
-
-  renderer.displayGrayBuffer();
-  renderer.setRenderMode(GfxRenderer::BW);
-  renderer.restoreBwBuffer();
 
   if (rotatePage) {
     renderer.setOrientation(savedOrientation);
@@ -1326,7 +1161,14 @@ void MangaReaderActivity::renderPanelZoom() {
     // wave entirely. Store the BW framebuffer, rebuild the LSB/MSB planes from the now-warm pixel
     // cache, and show the combined 4-level gray in one wave. Identical plane-build to the old
     // non-deferred path, minus that first BW wave.
-    if (!renderer.storeBwBuffer()) {
+#ifdef BOARD_HAS_PSRAM
+    const bool grayDone = showGrayFromCacheOnePass(cache, x, y, fitW, fitH);
+#else
+    constexpr bool grayDone = false;
+#endif
+    if (grayDone) {
+      // Planes were built from the pixel cache in one read.
+    } else if (!renderer.storeBwBuffer()) {
       // OOM saving the BW framebuffer. Unlike the non-deferred path we can degrade cleanly here: the
       // fast BW panel is already on screen, so just skip the gray upgrade (no clearScreen, no plane
       // build, no restoreBwBuffer of chunks that were never stored) and leave the BW image up.
@@ -1334,22 +1176,11 @@ void MangaReaderActivity::renderPanelZoom() {
     } else {
       // Read back the pixels the BW pass cached instead of re-decoding the JPEG for each grayscale
       // plane -- same approach as renderFullPage(), see the comment there for the full rationale.
-      renderer.clearScreen(0x00);
-      renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-      if (!cache.render(renderer, x, y, fitW, fitH)) {
-        decoder->decodeToFramebuffer(panelImgPath, renderer, config);
-      }
-      renderer.copyGrayscaleLsbBuffers();
-
-      renderer.clearScreen(0x00);
-      renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
-      if (!cache.render(renderer, x, y, fitW, fitH)) {
-        decoder->decodeToFramebuffer(panelImgPath, renderer, config);
-      }
-      renderer.copyGrayscaleMsbBuffers();
-
-      renderer.displayGrayBuffer();
-      renderer.setRenderMode(GfxRenderer::BW);
+      auto drawPlane = [&](GfxRenderer::RenderMode) {
+        if (!cache.render(renderer, x, y, fitW, fitH)) decoder->decodeToFramebuffer(panelImgPath, renderer, config);
+        return true;
+      };
+      renderer.drawGrayPlanes(drawPlane, 0x00);
       renderer.restoreBwBuffer();
     }
   }
@@ -1462,9 +1293,11 @@ void MangaReaderActivity::prefetchTaskLoop() {
 
 bool MangaReaderActivity::prefetchShouldCancel(const void* selfPtr) {
   const auto* self = static_cast<const MangaReaderActivity*>(selfPtr);
-  // Exit: the activity is tearing down. peek: a real render holds (or has just taken) the
-  // rendering mutex -- the foreground work the background warm must never compete with.
-  return self->prefetchExitRequested || RenderLock::peek();
+  // Exit: the activity is tearing down. renderActive_: a real render is running -- the
+  // foreground work the background warm must never compete with.
+  if (!self->prefetchExitRequested && !self->renderActive_) return false;
+  self->prefetchCancelled_ = true;
+  return true;
 }
 
 void MangaReaderActivity::postPrefetchJob(PrefetchJob&& job) {
@@ -1516,6 +1349,7 @@ void MangaReaderActivity::applyPrefetchResult() {
 }
 
 void MangaReaderActivity::workerWarmNextPage() {
+  prefetchCancelled_ = false;
   prefetchResult.pending = true;  // every exit path below hands a result (possibly a deferral) back
   // Defer, don't consume, while a render is active or teardown started: completed stays false,
   // so the loop retries after the next dwell.
@@ -1568,7 +1402,7 @@ void MangaReaderActivity::workerWarmNextPage() {
       Storage.remove(tmpPath.c_str());
     }
     prefetchResult.completed = true;
-  } else if (!prefetchShouldCancel(this)) {
+  } else if (!prefetchCancelled_) {
     // Genuine decode failure (not a cancellation): give up for this page, old-code policy.
     // The converter already dropped its partial tmp.
     prefetchResult.completed = true;
@@ -1577,6 +1411,7 @@ void MangaReaderActivity::workerWarmNextPage() {
 }
 
 void MangaReaderActivity::workerWarmPanel() {
+  prefetchCancelled_ = false;
   prefetchResult.pending = true;  // every exit path below hands a result (possibly a deferral) back
   if (prefetchShouldCancel(this)) return;
 
@@ -1657,10 +1492,16 @@ void MangaReaderActivity::workerWarmPanel() {
       Storage.remove(tmpPath.c_str());
     }
     prefetchResult.completed = true;
-  } else if (!prefetchShouldCancel(this)) {
+  } else if (!prefetchCancelled_) {
     prefetchResult.completed = true;  // genuine failure: give up for this slot, old-code policy
   }
   // Cancelled: completed stays false (dims, if probed, still get published) -> retried later.
+}
+
+void MangaReaderActivity::openPanelAfterRender(const MenuPanel panel) {
+  panelPageReady.store(false, std::memory_order_relaxed);
+  panelAfterRender.store(panel, std::memory_order_relaxed);
+  requestUpdate();
 }
 
 void MangaReaderActivity::launchWordLookupCurrentView() {
@@ -1682,7 +1523,7 @@ void MangaReaderActivity::launchWordLookupCurrentView() {
 std::string MangaReaderActivity::viewText() const {
   std::string text;
   for (const auto* tb : viewTextBlocks()) {
-    if (!text.empty()) text += '\n';
+    if (!text.empty()) text += WordSelectionScan::kBlockSeparator;
     text += tb->text;
   }
   return text;
@@ -1695,7 +1536,7 @@ void MangaReaderActivity::dropLookupPrescan() {
 }
 
 void MangaReaderActivity::stepLookupPrescan() {
-  const ResidentFiles::NoLoads noLoads;  // a slice must not stall on a whole-file read
+  const ResidentFiles::LoadLimit oneLoad(1);  // one index load per slice, not a long stall
   // Same pacing as EpubReaderActivity::stepLookupPrescan().
   constexpr unsigned long PRESCAN_REST_MS = 1500;
   constexpr uint32_t PRESCAN_SLICE_MS = 25;
@@ -1753,13 +1594,9 @@ std::vector<uint32_t> decodeUtf8(const std::string& s) {
   std::vector<uint32_t> out;
   out.reserve(s.size() / 2);
   for (size_t b = 0; b < s.size();) {
-    const auto c0 = static_cast<unsigned char>(s[b]);
-    size_t len = c0 < 0x80 ? 1 : (c0 & 0xE0) == 0xC0 ? 2 : (c0 & 0xF0) == 0xE0 ? 3 : 4;
-    if (b + len > s.size()) break;
-    uint32_t cp = len == 1 ? c0 : len == 2 ? (c0 & 0x1F) : len == 3 ? (c0 & 0x0F) : (c0 & 0x07);
-    for (size_t k = 1; k < len; k++) cp = (cp << 6) | (static_cast<unsigned char>(s[b + k]) & 0x3F);
+    const uint32_t cp = utf8DecodeAt(s, b);
+    if (cp == 0) break;  // cut-off trailing sequence (or NUL)
     out.push_back(cp);
-    b += len;
   }
   return out;
 }
@@ -1906,8 +1743,11 @@ void MangaReaderActivity::saveProgress() const {
     Storage.mkdir(cachePath.c_str());
   }
 
-  const uint32_t savedPage = book->getPageCount() > 0 ? std::min(currentPage, book->getPageCount() - 1) : 0;
-  uint8_t data[7];
+  // The end-of-book screen saves one past the last page, which every progress reader shows as 100%.
+  const uint32_t count = book->getPageCount();
+  const bool finished = currentPage >= count || (openedFinished && count > 0 && currentPage == count - 1);
+  const uint32_t savedPage = finished ? count : currentPage;
+  uint8_t data[8];
   data[0] = savedPage & 0xFF;
   data[1] = (savedPage >> 8) & 0xFF;
   data[2] = (savedPage >> 16) & 0xFF;
@@ -1915,6 +1755,7 @@ void MangaReaderActivity::saveProgress() const {
   int16_t panelVal = static_cast<int16_t>(currentPanel);
   memcpy(data + 4, &panelVal, 2);
   data[6] = panelsOnlyMode ? 1 : 0;
+  data[7] = panelPrefetchArmed ? 1 : 0;
 
   ProgressFile::writeAtomic(cachePath, data, sizeof(data));
 }
@@ -1924,8 +1765,8 @@ void MangaReaderActivity::loadProgress() {
   std::string cachePath = book->getCachePath();
 
   HalFile f;
-  if (Storage.openFileForRead("MNG", cachePath + "/progress.bin", f)) {
-    uint8_t data[7] = {};
+  if (ProgressFile::openForRead("MNG", cachePath, f)) {
+    uint8_t data[8] = {};
     const int bytesRead = f.read(data, sizeof(data));
     if (bytesRead >= 6) {
       currentPage = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
@@ -1934,9 +1775,13 @@ void MangaReaderActivity::loadProgress() {
       currentPanel = panelVal;
       // Six-byte progress files predate this setting and default to normal full-page mode.
       panelsOnlyMode = bytesRead >= 7 && data[6] != 0;
+      // Panel zoom was used in this book before: warm first panels from the first page shown.
+      panelPrefetchArmed = (bytesRead >= 8 && data[7] != 0) || panelsOnlyMode || currentPanel >= 0;
 
-      if (currentPage >= book->getPageCount()) {
-        currentPage = 0;
+      // A page past the end is a finished book: open on its last page.
+      openedFinished = currentPage >= book->getPageCount();
+      if (openedFinished) {
+        currentPage = book->getPageCount() > 0 ? book->getPageCount() - 1 : 0;
         currentPanel = -1;
       }
 
@@ -1945,75 +1790,16 @@ void MangaReaderActivity::loadProgress() {
   }
 }
 
-void MangaReaderActivity::loadCachedBookmarks() {
-  cachedBookmarks.clear();
-  if (!book) {
-    currentPageBookmarked = false;
-    return;
-  }
-
-  BookmarkFile::load(book->getFolder(), cachedBookmarks);
-}
-
-// Manga has a flat page index (no chapters/xpath like Epub), so bookmarks
-// reuse BookmarkEntry with computedSpineIndex fixed at 0 and
-// computedChapterPageCount/computedChapterProgress holding the book's total
-// page count / bookmarked page directly.
-void MangaReaderActivity::updateBookmarkFlag() {
-  if (!book || cachedBookmarks.empty()) {
-    currentPageBookmarked = false;
-    return;
-  }
-  const uint32_t pageCount = book->getPageCount();
-  currentPageBookmarked = std::any_of(cachedBookmarks.begin(), cachedBookmarks.end(), [&](const BookmarkEntry& b) {
-    return b.computedSpineIndex == 0 && b.computedChapterPageCount == pageCount &&
-           b.computedChapterProgress == currentPage;
-  });
-}
-
-void MangaReaderActivity::addBookmark() {
-  if (!book) return;
-  const uint32_t pageCount = book->getPageCount();
-  if (pageCount == 0) return;
-
-  const size_t countBefore = cachedBookmarks.size();
-  cachedBookmarks.erase(std::remove_if(cachedBookmarks.begin(), cachedBookmarks.end(),
-                                       [&](const BookmarkEntry& b) {
-                                         return b.computedSpineIndex == 0 && b.computedChapterPageCount == pageCount &&
-                                                b.computedChapterProgress == currentPage;
-                                       }),
-                        cachedBookmarks.end());
-  if (cachedBookmarks.size() != countBefore) {
-    bookmarkRemoved = true;
-    currentPageBookmarked = false;
-  } else {
-    std::string pageText;
-    for (const auto& panel : panels) {
-      for (const auto& tb : panel.textBlocks) {
-        if (!pageText.empty()) pageText += '\n';
-        pageText += tb.text;
-      }
+// The page's OCR text, or "Page N" when it has none.
+std::string MangaReaderActivity::bookmarkSummary() const {
+  std::string pageText;
+  for (const auto& panel : panels) {
+    for (const auto& tb : panel.textBlocks) {
+      if (!pageText.empty()) pageText += '\n';
+      pageText += tb.text;
     }
-    BookmarkEntry entry;
-    entry.percentage = static_cast<float>(currentPage) / static_cast<float>(pageCount);
-    if (pageText.empty()) {
-      char buf[32];
-      snprintf(buf, sizeof(buf), tr(STR_PAGE_NUMBER_FORMAT), currentPage + 1);
-      entry.summary = buf;
-    } else {
-      entry.summary = BookmarkUtil::sanitizeBookmarkSummary(pageText);
-    }
-    entry.computedSpineIndex = 0;
-    entry.computedChapterPageCount = static_cast<uint16_t>(std::min<uint32_t>(pageCount, 0xFFFF));
-    entry.computedChapterProgress = static_cast<uint16_t>(std::min<uint32_t>(currentPage, 0xFFFF));
-    cachedBookmarks.insert(cachedBookmarks.begin(), entry);
-    bookmarkRemoved = false;
-    currentPageBookmarked = true;
   }
-
-  if (!BookmarkFile::save(book->getFolder(), cachedBookmarks)) {
-    LOG_ERR("MNG", "Failed to save bookmarks for: %s", book->getFolder().c_str());
-  }
+  return pageText.empty() ? PagedReaderActivity::bookmarkSummary() : BookmarkUtil::sanitizeBookmarkSummary(pageText);
 }
 
 void MangaReaderActivity::launchMenu() {
@@ -2073,29 +1859,7 @@ void MangaReaderActivity::launchMenu() {
 }
 
 void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action) {
-  // Reusable lambda for jumping to a page by percent (shared by SELECT_CHAPTER and GO_TO_PERCENT)
-  auto launchPercentJump = [this]() {
-    if (!book || book->getPageCount() == 0) return;
-    const int totalPages = static_cast<int>(book->getPageCount());
-    const int initialPercent = totalPages > 0 ? static_cast<int>((currentPage + 1) * 100 / totalPages) : 0;
-    startActivityForResult(std::make_unique<EpubReaderPercentSelectionActivity>(renderer, mappedInput, initialPercent,
-                                                                                /*scrubOnEnter=*/true),
-                           [this](const ActivityResult& result) {
-                             if (!result.isCancelled && book) {
-                               const int percent = std::get<PercentResult>(result.data).percent;
-                               const uint32_t totalPages = book->getPageCount();
-                               uint32_t targetPage = static_cast<uint32_t>(static_cast<float>(percent) / 100.0f *
-                                                                           static_cast<float>(totalPages));
-                               if (targetPage >= totalPages && totalPages > 0) targetPage = totalPages - 1;
-                               currentPage = targetPage;
-                               currentPanel = -1;
-                               viewMode = ViewMode::FullPage;
-                               loadCurrentPagePanels();
-                               requestUpdate();
-                             }
-                           });
-  };
-
+  if (handlePagedMenuAction(action)) return;
   switch (action) {
     case EpubReaderMenuActivity::MenuAction::READER_SETTINGS: {
       // Manga keeps Rotate Panels and the other applicable Reader settings, while hiding
@@ -2108,9 +1872,6 @@ void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction
       startActivityForResult(std::make_unique<ReaderSettingsActivity>(renderer, mappedInput, /*initialCategory=*/1,
                                                                       /*finishOnBack=*/true, mangaScript(book.get()),
                                                                       /*dictionaryLanguage=*/std::string{},
-                                                                      /*showReaderToggles=*/false,
-                                                                      /*verticalTextEnabled=*/false,
-                                                                      /*furiganaEnabled=*/false,
                                                                       /*mangaMode=*/true,
                                                                       /*hideMangaOnlySettings=*/false),
                              [this](const ActivityResult&) {
@@ -2125,31 +1886,9 @@ void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction
                              });
       return;
     }
-    case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER:
-      if (book && book->hasToc()) {
-        startActivityForResult(
-            std::make_unique<MangaChapterSelectionActivity>(renderer, mappedInput, book->getToc(), currentPage),
-            [this](const ActivityResult& result) {
-              if (!result.isCancelled && book) {
-                const uint32_t targetPage = std::get<PageResult>(result.data).page;
-                if (targetPage < book->getPageCount()) {
-                  currentPage = targetPage;
-                  currentPanel = -1;
-                  viewMode = ViewMode::FullPage;
-                  loadCurrentPagePanels();
-                }
-              }
-              requestUpdate();
-            });
-        return;
-      }
-      // No TOC available — fall back to percent-based page jump
-      launchPercentJump();
-      break;
-    case EpubReaderMenuActivity::MenuAction::WORD_LOOKUP: {
-      launchWordLookupCurrentView();
-      break;
-    }
+    case EpubReaderMenuActivity::MenuAction::WORD_LOOKUP:
+      openPanelAfterRender(MenuPanel::WordLookup);
+      return;
     case EpubReaderMenuActivity::MenuAction::TRANSLATE_PAGE: {
       // Same full-page fallback as WORD_LOOKUP above. Prefer a translation
       // already extracted offline during manga conversion (instant, no
@@ -2180,35 +1919,9 @@ void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction
         // puts the page back first, then loop() opens the panel.
         pendingTranslationSource = std::move(combined);
         pendingTranslation = std::move(preTranslated);
-        translationPageReady.store(false, std::memory_order_relaxed);
-        translationAfterRender.store(true, std::memory_order_relaxed);
-        requestUpdate();
+        openPanelAfterRender(MenuPanel::Translation);
         return;
       }
-      break;
-    }
-    case EpubReaderMenuActivity::MenuAction::BOOKMARKS: {
-      if (!book) break;
-      startActivityForResult(
-          std::make_unique<MangaBookmarksActivity>(renderer, mappedInput, book->getFolder(), book->getToc()),
-          [this](const ActivityResult& result) {
-            if (!result.isCancelled && book) {
-              const uint32_t targetPage = std::get<PageResult>(result.data).page;
-              if (targetPage < book->getPageCount()) {
-                currentPage = targetPage;
-                currentPanel = -1;
-                viewMode = ViewMode::FullPage;
-                loadCurrentPagePanels();
-              }
-            }
-            requestUpdate();
-          });
-      return;
-    }
-    case EpubReaderMenuActivity::MenuAction::TOGGLE_BOOKMARK: {
-      addBookmark();
-      showBookmarkMessage = true;
-      bookmarkMessageTime = millis();
       break;
     }
     case EpubReaderMenuActivity::MenuAction::ROTATE_SCREEN:
@@ -2225,14 +1938,6 @@ void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction
       }
       saveProgress();
       break;
-    case EpubReaderMenuActivity::MenuAction::GO_TO_PERCENT:
-      launchPercentJump();
-      break;
-    case EpubReaderMenuActivity::MenuAction::SCREENSHOT: {
-      pendingScreenshot = true;
-      requestUpdate();
-      break;
-    }
     case EpubReaderMenuActivity::MenuAction::GO_HOME: {
       onGoHome();
       return;
@@ -2272,29 +1977,11 @@ void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction
       requestUpdate();
       break;
     }
-    case EpubReaderMenuActivity::MenuAction::SYNC:
-      if (launchSync(false)) return;
-      break;
     default:
       // AUTO_PAGE_TURN handled above in launchMenu(); FOOTNOTES,
       // TOGGLE_VERTICAL, TOGGLE_FURIGANA are not applicable for manga.
       break;
   }
-}
-
-ScreenshotInfo MangaReaderActivity::getScreenshotInfo() const {
-  ScreenshotInfo info;
-  info.readerType = ScreenshotInfo::ReaderType::Xtc;  // reuse XTC type for now
-  if (book) {
-    snprintf(info.title, sizeof(info.title), "%s", book->getTitle().c_str());
-    info.totalPages = static_cast<int>(book->getPageCount());
-    info.currentPage = static_cast<int>(currentPage) + 1;
-    info.progressPercent =
-        book->getPageCount() > 0 ? static_cast<int>((currentPage + 1) * 100 / book->getPageCount()) : 0;
-    // The percent already counts the visible page as read.
-    info.endProgressPercent = info.progressPercent;
-  }
-  return info;
 }
 
 bool MangaReaderActivity::enterWordSelect() {
@@ -2308,7 +1995,7 @@ bool MangaReaderActivity::enterWordSelect() {
   bool anyGeometry = false;
   for (size_t b = 0; b < blocks.size(); b++) {
     const auto& block = *blocks[b];
-    if (!text.empty()) text += '\n';
+    if (!text.empty()) text += WordSelectionScan::kBlockSeparator;
     text += block.text;
     std::vector<uint32_t> line;
     int lineIndex = 0;
@@ -2532,52 +2219,48 @@ bool MangaReaderActivity::updateOutlineInPlace() {
   return true;
 }
 
-bool MangaReaderActivity::writeSyncedPosition() {
-  syncedPosition::Position position;
-  const uint32_t count = book ? book->getPageCount() : 0;
-  if (syncedPositionPercent() < 0 || !syncedPosition::load(book->getFolder(), position)) return false;
-  if (!writePageProgress(book->getFolder(), syncedPosition::pageOf(position, count))) return false;
-  syncedPosition::dismiss(book->getFolder());
-  // The page in memory too: leaving the reader saves it over the record otherwise.
-  RenderLock lock(*this);
-  loadProgress();
-  return true;
-}
-
-int MangaReaderActivity::syncedPositionPercent() {
-  syncedPosition::Position position;
-  const uint32_t count = book ? book->getPageCount() : 0;
-  if (count == 0 || !syncedPosition::load(book->getFolder(), position)) return -1;
-  const uint32_t targetPage = syncedPosition::pageOf(position, count);
-  // Read past it here since it was fetched: going there would be going back. Pages, not the rounded
-  // percentages, which put neighbouring pages of a long book on the same whole number.
-  uint32_t ownPage = 0;
-  if (readPageProgress(book->getFolder(), ownPage) && targetPage <= ownPage) {
-    syncedPosition::dismiss(book->getFolder());
-    return -1;
-  }
-  return static_cast<int>(targetPage * 100 / count);
-}
-
-bool MangaReaderActivity::startShortcutSync() { return KOREADER_STORE.hasCredentials() && launchSync(true); }
-
-bool MangaReaderActivity::launchSync(const bool withClockAndInsights) {
-  if (!book) return false;
-  saveProgress();
-  PagedSyncBook paged;
-  paged.page = currentPage;
-  paged.pageCount = book->getPageCount();
-  paged.title = book->getTitle();
-  paged.author = book->getAuthor();
+void MangaReaderActivity::fillSyncBook(PagedSyncBook& paged) const {
   paged.language = book->getLanguage();
   paged.series = book->getSeries();
   paged.seriesIndex = book->getSeriesIndex();
-  auto sync = makeUniqueNoThrow<KOReaderSyncActivity>(renderer, mappedInput, book->getFolder(), std::move(paged));
-  if (!sync) {
-    LOG_ERR("SYNC", "OOM: sync activity");
+}
+
+#ifdef BOARD_HAS_PSRAM
+bool MangaReaderActivity::showGrayFromCacheOnePass(PixelCacheIO::Reader& cache, const int x, const int y, const int w,
+                                                   const int h) {
+  if (!cache.isOpen() || !renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Overlay).stripUploads) {
     return false;
   }
-  if (withClockAndInsights) sync->alsoSyncClockAndInsights();
-  activityManager.replaceActivity(std::move(sync));
+  const int gh = renderer.getDisplayHeight();
+  const size_t planeBytes = static_cast<size_t>(renderer.getDisplayWidthBytes()) * gh;
+  if (!grayPlanes || grayPlaneBytes < planeBytes) {
+    grayPlanes.reset();
+    grayPlaneBytes = 0;
+    grayPlanes = HalMemory::allocatePsram(2 * planeBytes);
+    if (!grayPlanes) return false;
+    grayPlaneBytes = planeBytes;
+  }
+  uint8_t* lsb = grayPlanes.get();
+  uint8_t* msb = lsb + grayPlaneBytes;
+
+  const auto t0 = millis();
+  renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+  renderer.beginGrayPairTarget(lsb, msb, gh);
+  renderer.clearScreen(0x00);
+  const bool drawn = cache.render(renderer, x, y, w, h);
+  renderer.endStripTarget();
+  if (!drawn) {
+    renderer.setRenderMode(GfxRenderer::BW);
+    return false;
+  }
+  const auto tDraw = millis();
+  renderer.waitRefreshComplete();
+  renderer.writeGrayscalePlaneStrip(true, lsb, 0, gh);
+  renderer.writeGrayscalePlaneStrip(false, msb, 0, gh);
+  renderer.displayGrayBuffer();
+  renderer.setRenderMode(GfxRenderer::BW);
+  renderer.cleanupGrayscaleWithFrameBuffer();
+  LOG_DBG("MRA", "Gray one pass: draw=%lums total=%lums", tDraw - t0, millis() - t0);
   return true;
 }
+#endif
