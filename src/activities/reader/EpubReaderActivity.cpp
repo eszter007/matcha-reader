@@ -229,6 +229,12 @@ int clampPercent(int percent) {
   return percent;
 }
 
+// Book percent as shown and saved. 100 only at the book's end: rounding must not report a long
+// book finished early.
+int shownBookPercent(const float percent) {
+  return percent >= 100.0f ? 100 : std::clamp(static_cast<int>(percent + 0.5f), 0, 99);
+}
+
 // SD card folder finished books are moved into. Single source of truth for the path.
 // constexpr ⇒ lives in flash .rodata, no DRAM cost.
 constexpr char READ_FOLDER[] = "/read";
@@ -691,7 +697,7 @@ int EpubReaderActivity::bookPercentFor(const ChapterPosition& position) const {
   // The page index can run past the chapter's estimated total while it is still
   // building, so the fraction is clamped before the cast.
   const float fraction = epub->calculateProgress(currentSpineIndex, position.chapterFraction());
-  return static_cast<int>(std::clamp(fraction, 0.0f, 1.0f) * 100.0f + 0.5f);
+  return shownBookPercent(fraction * 100.0f);
 }
 
 int EpubReaderActivity::bookPercentForPage(const int spineIndex, const int page, const int pageCount) const {
@@ -705,8 +711,7 @@ int EpubReaderActivity::bookPercentForPage(const int spineIndex, const int page,
   // layout is scaled to the chapter's current page count.
   const int pageNumber = std::clamp(page + 1, 1, pageCount);
   const float inChapter = static_cast<float>(pageNumber) * spinePagesEffective[spineIndex] / pageCount;
-  const float percent = 100.0f * (before + inChapter) / static_cast<float>(bookPagesTotal);
-  return std::clamp(static_cast<int>(percent + 0.5f), 0, 100);
+  return shownBookPercent(100.0f * (before + inChapter) / static_cast<float>(bookPagesTotal));
 }
 
 int EpubReaderActivity::bookmarkPercent(const void* ctx, const BookmarkEntry& bookmark) {
@@ -2087,7 +2092,7 @@ void EpubReaderActivity::openReaderMenu() {
   }
   const int currentPage = chapterPagesBefore + sectionPage;
   const int totalPages = std::max(chapterPagesTotal, currentPage);
-  const int bookProgressPercent = clampPercent(static_cast<int>(bookProgress + 0.5f));
+  const int bookProgressPercent = shownBookPercent(bookProgress);
   // Word Lookup is about the text's language, not its layout direction, so it must not be
   // gated by verticalOverride==0 (explicitly reading a Japanese book horizontally shouldn't
   // hide the dictionary) -- but a book whose EPUB metadata doesn't declare a CJK language
@@ -5631,9 +5636,9 @@ int EpubReaderActivity::pageBasedPercent(const int spineIndex, const int section
   if (read == 0) {
     // Model unavailable (e.g. no section loaded yet) -- fall back to byte weighting.
     if (!epub || epub->getBookSize() == 0) return 0;
-    return clampPercent(static_cast<int>(epub->calculateProgress(spineIndex, 0.0f) * 100.0f + 0.5f));
+    return shownBookPercent(epub->calculateProgress(spineIndex, 0.0f) * 100.0f);
   }
-  return clampPercent((read * 100 + bookPagesTotal / 2) / bookPagesTotal);
+  return shownBookPercent(100.0f * static_cast<float>(read) / static_cast<float>(bookPagesTotal));
 }
 
 bool EpubReaderActivity::prewarmVerticalPageGlyphs(const VerticalPage& vpage) {
@@ -6681,8 +6686,8 @@ void EpubReaderActivity::renderStatusBar() const {
       }
     }
   }
-  GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
-                    building, timeLeftSeconds, statusBarCharCount(sb.charCountMode));
+  GUI.drawStatusBar(renderer, shownBookPercent(bookProgress), currentPage, pageCount, title, 0, textYOffset, true,
+                    currentPageBookmarked, building, timeLeftSeconds, statusBarCharCount(sb.charCountMode));
 }
 
 int32_t EpubReaderActivity::charsReadInFile(int& file) const {
@@ -8011,7 +8016,7 @@ void EpubReaderActivity::renderOverlay() {
     const auto [currentPage, pageCount, bookPercent] = chapterPageInfo();
     const float bookProgress = bookPercent / 100.0f;
     pageInfo = std::to_string(currentPage) + "/" + std::to_string(pageCount) + " \xC2\xB7 " +
-               std::to_string(clampPercent(static_cast<int>(bookPercent + 0.5f))) + "%";
+               std::to_string(shownBookPercent(bookPercent)) + "%";
     model.chapterTitle = chapterTitle.c_str();
     model.bookmarked = currentPageBookmarked;
     model.pageInfo = pageInfo.c_str();
