@@ -317,7 +317,9 @@ class GfxRenderer {
   // unregister a font before they free or reload it.
   void unregisterTtfFont(int fontId);
   // The copy of `fontId`'s vector face at `scale` (8.8), or nullptr to draw the scaled bitmap.
-  TtfEpdFont* sizedVectorFace(int fontId, uint16_t scale) const;
+  // A side of an EpdGlyph is at most 255 pixels. The default limit keeps every glyph below that;
+  // a caller that checks the glyph's size itself can pass a higher one.
+  TtfEpdFont* sizedVectorFace(int fontId, uint16_t scale, uint16_t maxPointSize = 96) const;
   const std::map<int, TtfEpdFont*>& getTtfFonts() const { return ttfFonts_; }
   // True when this id is backed by a vector (TTF/OTF) face, whose glyphs are rasterized on
   // demand rather than held in a resident table. Measurement has to resolve those through
@@ -671,12 +673,10 @@ class GfxRenderer {
   // ParsedText::prepareDropCap, which derives inkTop from the ascender and the top bearing) --
   // adding them here as well would shift every drop cap by its own bearing twice.
   //
-  // Integer nearest-neighbour block replication: each source pixel becomes a scale x scale
-  // square. It needs no intermediate buffer (a 4x 18pt capital would be a ~5KB one) and, on a
-  // 1-bit panel, cannot introduce the half-lit edge pixels a resampling filter would, which
-  // would just be dithered back to hard black or white anyway.
+  // A vector font's letter is rasterized at the enlarged size. Other fonts only have the bitmap,
+  // which is magnified with its edges smoothed (scaledGlyph::magnifiedLevel).
   //
-  // Reports the ink size actually drawn so layout can reserve exactly that column; drawing is
+  // Reports the ink box reserved for the glyph (bitmap size x scale); drawing is
   // skipped and false returned when the font or the glyph is missing.
   bool drawCharUpscaled(int fontId, uint32_t cp, int scale, int inkLeftX, int inkTopY, bool black = true,
                         EpdFontFamily::Style style = EpdFontFamily::REGULAR, int* inkWidthOut = nullptr,

@@ -76,3 +76,61 @@ TEST(ScaledGlyph, SuperscriptAdvanceIsHalvedEvenForSmallCaps) {
   EXPECT_EQ(scaledGlyph::advanceFP(161, true, false, false), 81);
   EXPECT_EQ(scaledGlyph::advanceFP(161, true, true, false), 81);
 }
+
+namespace {
+std::vector<std::string> magnify(const std::vector<std::string>& rows, const int scale) {
+  const int w = static_cast<int>(rows[0].size());
+  const int h = static_cast<int>(rows.size());
+  const auto sample = [&](const int x, const int y) { return rows[y][x] - '0'; };
+  std::vector<std::string> out(h * scale, std::string(w * scale, '0'));
+  for (int y = 0; y < h * scale; y++) {
+    for (int x = 0; x < w * scale; x++) {
+      out[y][x] = static_cast<char>('0' + scaledGlyph::magnifiedLevel(sample, w, h, x, y, scale));
+    }
+  }
+  return out;
+}
+}  // namespace
+
+TEST(ScaledGlyph, MagnifyByOneCopiesTheGlyph) {
+  const std::vector<std::string> rows = {"0123", "3210"};
+  EXPECT_EQ(magnify(rows, 1), rows);
+}
+
+// The largest factor must not overflow: solid ink stays black and blank stays white.
+TEST(ScaledGlyph, MagnifyKeepsSolidAndBlankAtEveryScale) {
+  for (int scale = 2; scale <= 16; scale++) {
+    const auto solid = magnify({"333", "333", "333"}, scale);
+    const auto blank = magnify({"000", "000", "000"}, scale);
+    for (int i = scale; i < 2 * scale; i++) {
+      EXPECT_EQ(solid[i].substr(scale, scale), std::string(scale, '3')) << scale;
+      EXPECT_EQ(blank[i], std::string(3 * scale, '0')) << scale;
+    }
+  }
+}
+
+// A one-pixel stroke in dark gray is a hairline of the font and must stay visible.
+TEST(ScaledGlyph, MagnifyKeepsDarkGrayHairline) {
+  for (int scale = 2; scale <= 16; scale++) {
+    const auto out = magnify({"00200", "00200", "00200"}, scale);
+    EXPECT_GE(out[scale + scale / 2][2 * scale + scale / 2], '1') << scale;
+  }
+}
+
+// Along a one-in-four slope the edge moves in small steps, not one source pixel at a time.
+TEST(ScaledGlyph, MagnifySmoothsTheStaircase) {
+  std::vector<std::string> rows;
+  for (int y = 0; y < 12; y++) {
+    // Coverage of the edge x = 3 + y / 4, quantized as the font converter does.
+    const int part = y % 4;
+    rows.push_back(std::string(3 + y / 4, '3') + static_cast<char>('0' + part) + std::string(8 - y / 4, '0'));
+  }
+  constexpr int scale = 5;
+  const auto out = magnify(rows, scale);
+  size_t previous = 0;
+  for (int y = scale; y < 11 * scale; y++) {
+    const size_t edge = out[y].find_first_of("01");
+    if (y > scale) EXPECT_LE(edge > previous ? edge - previous : previous - edge, 1u) << y;
+    previous = edge;
+  }
+}
