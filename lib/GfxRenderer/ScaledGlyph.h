@@ -67,4 +67,42 @@ inline int downscaledLevel(const Sample& sample, const int srcW, const SrcSpan r
   return (2 * coverage + area) / (2 * area);
 }
 
+// Largest factor magnifiedLevel() takes; its 32-bit sums overflow at twice this.
+constexpr int MAX_MAGNIFY_SCALE = 16;
+
+// 2bpp level (0 white .. 3 black) of destination pixel (dstX, dstY) of a srcW x srcH glyph
+// magnified by a whole factor of at most MAX_MAGNIFY_SCALE. A quadratic B-spline over 3x3 source pixels smooths
+// the steps of the source grid out of the outline, and the result is steepened so the gray edge
+// stays about one destination pixel wide. The edge sits just below half ink: smoothing thins strokes,
+// and a one-pixel stroke drawn in dark gray has to survive it. sample(x, y) returns the source
+// level 0..3.
+template <typename Sample>
+inline int magnifiedLevel(const Sample& sample, const int srcW, const int srcH, const int dstX, const int dstY,
+                          const int scale) {
+  const int srcX = dstX / scale;
+  const int srcY = dstY / scale;
+  if (scale == 1) return sample(srcX, srcY);
+  const int full = 2 * scale;
+  const int total = 2 * full * full;  // the three weights of one axis add up to this
+  const int px = 2 * (dstX % scale) + 1;
+  const int py = 2 * (dstY % scale) + 1;
+  const int wx[3] = {(full - px) * (full - px), total - (full - px) * (full - px) - px * px, px * px};
+  const int wy[3] = {(full - py) * (full - py), total - (full - py) * (full - py) - py * py, py * py};
+  int32_t ink = 0;  // 0 .. 3 * total * total
+  for (int j = 0; j < 3; j++) {
+    const int y = srcY + j - 1;
+    if (y < 0 || y >= srcH) continue;
+    int32_t row = 0;
+    for (int i = 0; i < 3; i++) {
+      const int x = srcX + i - 1;
+      if (x >= 0 && x < srcW) row += sample(x, y) * wx[i];
+    }
+    ink += row * wy[j];
+  }
+  // 1.5 + (ink - 1.4) * scale, rounded, with ink in levels.
+  const int32_t unit = 5 * total * total;
+  const int32_t steep = 2 * unit + (5 * ink - 7 * total * total) * scale;
+  return steep <= 0 ? 0 : static_cast<int>(std::min<int32_t>(3, steep / unit));
+}
+
 }  // namespace scaledGlyph

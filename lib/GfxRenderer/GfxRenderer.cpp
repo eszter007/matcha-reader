@@ -312,11 +312,10 @@ void GfxRenderer::releaseSizedVectorFaces(const TtfEpdFont* root) const {
 #endif
 }
 
-TtfEpdFont* GfxRenderer::sizedVectorFace(const int fontId, const uint16_t scale) const {
+TtfEpdFont* GfxRenderer::sizedVectorFace(const int fontId, const uint16_t scale, const uint16_t maxPointSize) const {
 #if CROSSPOINT_VECTOR_FONTS
   // Below this, a few percent of size is less than a pixel of stretch and not worth a face.
   static constexpr uint16_t MIN_POINT_SIZE = 6;
-  static constexpr uint16_t MAX_POINT_SIZE = 96;
   // A cap, not a reservation: the arena (PSRAM, FontPsram) grows to what the page draws. A
   // paragraph of large kanji is a few hundred glyphs of ~1 KB each.
   static constexpr size_t GLYPH_CACHE_BYTES = 256 * 1024;
@@ -327,7 +326,7 @@ TtfEpdFont* GfxRenderer::sizedVectorFace(const int fontId, const uint16_t scale)
   if (it == ttfFonts_.end() || it->second == nullptr) return nullptr;
   TtfEpdFont* base = it->second;
   const uint32_t target = (static_cast<uint32_t>(base->pointSize()) * scale + 128) / 256;
-  if (target == base->pointSize() || target < MIN_POINT_SIZE || target > MAX_POINT_SIZE) return nullptr;
+  if (target == base->pointSize() || target < MIN_POINT_SIZE || target > maxPointSize) return nullptr;
 
   const TtfEpdFont* root = base->root();
   SizedVectorFace* victim = &sizedVectorFaces_[0];
@@ -361,6 +360,7 @@ TtfEpdFont* GfxRenderer::sizedVectorFace(const int fontId, const uint16_t scale)
 #else
   (void)fontId;
   (void)scale;
+  (void)maxPointSize;
   return nullptr;
 #endif
 }
@@ -3656,7 +3656,7 @@ void GfxRenderer::drawTextRotated90CCW(const int fontId, const int x, const int 
 bool GfxRenderer::drawCharUpscaled(const int fontId, const uint32_t cp, const int scale, const int inkLeftX,
                                    const int inkTopY, const bool black, const EpdFontFamily::Style style,
                                    int* inkWidthOut, int* inkHeightOut) const {
-  if (scale < 1) return false;
+  if (scale < 1 || scale > scaledGlyph::MAX_MAGNIFY_SCALE) return false;
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", fontId);
@@ -3668,53 +3668,65 @@ bool GfxRenderer::drawCharUpscaled(const int fontId, const uint32_t cp, const in
   const EpdGlyph* glyph = font.getGlyph(cp, scratch, style, &source);
   if (!glyph) return false;
 
-  const EpdFontData* fontData = source.font;
+  const int srcW = glyph->width;
+  const int srcH = glyph->height;
+  const int dstW = srcW * scale;
+  const int dstH = srcH * scale;
+  if (inkWidthOut) *inkWidthOut = dstW;
+  if (inkHeightOut) *inkHeightOut = dstH;
+  // A prewarm scan pass only records glyphs; drawing here put a neighbour page's drop cap on screen.
+  if (fontCacheManager_ && fontCacheManager_->isScanning()) return getGlyphBitmap(source, glyph) != nullptr;
+
+#if CROSSPOINT_VECTOR_FONTS
+  // A vector font's own letter is rasterized at the size it is drawn at. EpdGlyph holds at most
+  // 255 pixels per side; the margin covers hinting and stem darkening.
+  static constexpr int MAX_SHARP_SIDE = 250;
+  static constexpr uint16_t MAX_SHARP_POINT_SIZE = 200;
+  if (dstW <= MAX_SHARP_SIDE && dstH <= MAX_SHARP_SIDE && !EpdFontFamily::isSupSub(style) &&
+      font.getDataForGlyph(cp, style) == font.getData(style)) {
+    if (TtfEpdFont* sized = sizedVectorFace(fontId, static_cast<uint16_t>(scale * 256), MAX_SHARP_POINT_SIZE)) {
+      const EpdFontFamily sharp = sized->family();
+      EpdGlyph sharpScratch;
+      const EpdGlyph* sharpGlyph = sharp.getGlyphMetrics(cp, sharpScratch, style);
+      // Without memory for its bitmap the glyph comes back empty: draw the magnified one instead.
+      if (sharpGlyph && sharpGlyph->width > 0 && sharpGlyph->height > 0) {
+        renderCharImpl<TextRotation::None>(*this, renderMode, sharp, cp, inkLeftX - sharpGlyph->left,
+                                           inkTopY + sharpGlyph->top, black, style);
+        return true;
+      }
+    }
+    // Rasterizing can evict the base font's glyphs.
+    glyph = font.getGlyph(cp, scratch, style, &source);
+    if (!glyph || glyph->width != srcW || glyph->height != srcH) return false;
+  }
+#endif
+
+  if (!glyphIntersectsStrip(inkLeftX, inkTopY, inkLeftX + dstW - 1, inkTopY + dstH - 1)) return true;
+
   const uint8_t* bitmap = getGlyphBitmap(source, glyph);
   if (!bitmap) return false;
 
-  const int srcW = glyph->width;
-  const int srcH = glyph->height;
-  if (inkWidthOut) *inkWidthOut = srcW * scale;
-  if (inkHeightOut) *inkHeightOut = srcH * scale;
-  // A prewarm scan pass only records glyphs; drawing here put a neighbour page's drop cap on screen.
-  if (fontCacheManager_ && fontCacheManager_->isScanning()) return true;
-
-  // Destination-space walk with the same sampler the scaled-word path uses: point-replicating each
-  // source texel into a scale x scale block magnifies the source grid's staircase along with the
-  // glyph, which is what makes a drop cap look blocky beside the text it opens. Reading the
-  // coverage BETWEEN texels puts the edge where the outline actually is. The ink box origin is the
-  // caller's, so no bearing arithmetic leaks out of here.
-  const int dstW = srcW * scale;
-  const int dstH = srcH * scale;
-  const int32_t stepFP = 65536 / scale;  // source texels per destination pixel, 16.16
-  // See renderCharAtScale: from 2x up, the antialias fringe of a 2-bit glyph is coverage to
-  // interpolate, not ink to replicate. Reading it as solid is what makes an enlarged letter look
-  // heavy and swallows its counters.
+  const bool twoBit = source.font->is2Bit;
+  const auto sample = [&](const int x, const int y) -> int {
+    return glyphTexelInk(bitmap, twoBit, /*binarize=*/false, y * srcW + x) / 85;
+  };
+  // Magnified a run of pixels at a time and painted like any other glyph bitmap.
+  static constexpr int RUN_PIXELS = 256;
+  uint8_t run[RUN_PIXELS / 4];
+  const int bits = twoBit ? 2 : 1;
   // Absolute gray planes replace the whole frame, so the glyph draws solid in both.
   const RenderMode mode = absoluteGrayPlanes ? BW : renderMode;
-  const bool binarize = mode == BW && !(fontData->is2Bit && scale >= 2);
-
   for (int dstY = 0; dstY < dstH; dstY++) {
-    // Destination pixel CENTRE mapped back into the source, less the half texel that puts texel
-    // centres on integers -- off by a half here thickens one side of every stroke.
-    const int32_t syFP = ((2 * dstY + 1) * stepFP) / 2 - 32768;
-    for (int dstX = 0; dstX < dstW; dstX++) {
-      const int32_t sxFP = ((2 * dstX + 1) * stepFP) / 2 - 32768;
-      const uint8_t ink = sampleGlyphInk(bitmap, fontData->is2Bit, binarize, srcW, srcH, sxFP, syFP);
-      if (mode == BW || !fontData->is2Bit) {
-        // One bit per pixel on the panel, so the edge cannot be soft -- but at half coverage it
-        // lands on the outline instead of on the source grid, and that is what removes the steps.
-        if (ink >= 128) drawPixel(inkLeftX + dstX, inkTopY + dstY, black);
-        continue;
+    if (!glyphIntersectsStrip(inkLeftX, inkTopY + dstY, inkLeftX + dstW - 1, inkTopY + dstY)) continue;
+    for (int runX = 0; runX < dstW; runX += RUN_PIXELS) {
+      const int count = std::min(RUN_PIXELS, dstW - runX);
+      memset(run, 0, sizeof(run));
+      for (int i = 0; i < count; i++) {
+        const int level = scaledGlyph::magnifiedLevel(sample, srcW, srcH, runX + i, dstY, scale);
+        const int value = twoBit ? level : level >> 1;
+        run[i * bits / 8] |= static_cast<uint8_t>(value << (8 - bits - (i * bits) % 8));
       }
-      // Back to the 4 levels the grayscale planes encode.
-      const uint8_t raw = static_cast<uint8_t>((ink * 3 + 127) / 255);
-      const uint8_t bmpVal = 3 - raw;
-      if (mode == GRAYSCALE_MSB && (bmpVal == 1 || bmpVal == 2)) {
-        drawPixel(inkLeftX + dstX, inkTopY + dstY, false);
-      } else if (mode == GRAYSCALE_LSB && bmpVal == 1) {
-        drawPixel(inkLeftX + dstX, inkTopY + dstY, false);
-      }
+      drawGlyphBitmap(run, count, 1, {inkLeftX + runX, inkTopY + dstY, 1, 0, 0, 1}, twoBit, mode, black);
     }
   }
   return true;

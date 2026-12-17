@@ -72,7 +72,7 @@ class TextBlock final : public Block {
   // The enlarged `::first-letter` of a drop cap paragraph, carried by that paragraph's FIRST
   // line only (cp == 0 on every other line). The letter was removed from the text flow at
   // layout time and the lines beside it were laid out clear of its column, so this is purely
-  // what to draw and where: an integer magnification of the block font's own glyph, its ink
+  // what to draw and where: the block font's own glyph enlarged by a whole factor, its ink
   // box top at inkTop relative to the line's y.
   //
   // Ten bytes on every TextBlock, drop cap or not (~300 B across a resident page's ~30 lines).
@@ -106,8 +106,8 @@ class TextBlock final : public Block {
 
   // Ceiling on the glyph magnification, applied where the scale is CHOSEN and again where a
   // cached one is read back. A drop cap spans at most a few lines, so nothing legitimate comes
-  // near this; it exists so a corrupt cache byte cannot hand the block-replication loop a
-  // factor that paints over the page.
+  // near this; it exists so a corrupt cache byte cannot hand the glyph scaler a factor
+  // that paints over the page. drawCharUpscaled() rejects anything above it.
   static constexpr uint8_t MAX_DROP_CAP_SCALE = 16;
 
  private:

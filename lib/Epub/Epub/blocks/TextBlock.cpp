@@ -776,8 +776,8 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   serialization::readPod(file, block->dropCap.scale);
   serialization::readPod(file, block->dropCap.style);
   block->dropCap.style &= DROP_CAP_STYLE_MASK;
-  // Bound what a corrupt record can ask the glyph scaler for: an absurd scale would blow up
-  // the block-replication loop (and paint over the page) rather than fail. The cap matches the
+  // Bound what a corrupt record can ask the glyph scaler for: an absurd scale would
+  // paint over the page. The cap matches the
   // ceiling ParsedText applies when it chooses the scale.
   if (block->dropCap.scale > MAX_DROP_CAP_SCALE) block->dropCap = DropCap{};
 
