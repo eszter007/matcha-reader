@@ -260,7 +260,7 @@ The list keeps an index of up to 4,096 books on the SD card, so you can find a b
 * **Author** groups books by author.
 * The folder button at the top right opens Browse Files. With buttons, press **Right** on the tabs to select it, then **Confirm**. Press **Back** at the top of the card to return to the list.
 
-`My Clippings.txt` and `crash_report.txt` are not listed. They stay in **Browse Files**.
+`My Clippings.txt`, `crash_report.txt` and `reset_report.txt` in the main folder of the SD card are not listed. They stay in **Browse Files**.
 
 On a device with buttons only:
 

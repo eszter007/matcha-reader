@@ -3,6 +3,7 @@
 #include <string>
 
 #include "Epub.h"
+#include "HalStorage.h"
 
 // Shares bookMetadata with the Epub stub: a manga folder or .matcha reports what the test put there.
 namespace manga {
@@ -13,6 +14,8 @@ class MangaBook {
 
  public:
   explicit MangaBook(std::string path) : path(std::move(path)) {}
+
+  static bool isMangaFolder(const std::string& folder) { return Storage.exists((folder + "/panels.idx").c_str()); }
 
   bool loadMeta() {
     ++fake::parses;
