@@ -1128,8 +1128,10 @@ int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontF
   // Redirected SD fallback or a custom UI font: batch-load before either advance-based or bounds-based measurement.
   if (resolvedFontId != fontId || fontIt->second.hasGlyphFallback())
     ensureSdGlyphsResident(resolvedFontId, renderedText, style, true);
-  if (fontIt->second.getFallback() || letterSpacing != 0) {
-    return getTextAdvanceX(fontId, renderedText, style, letterSpacing);
+  // SUP/SUB draw at half size, which the ink bounds below do not know.
+  if (fontIt->second.getFallback() || letterSpacing != 0 || EpdFontFamily::isSupSub(style)) {
+    return measureVisualText(resolvedFontId, renderedText, visualText.shaped, style, letterSpacing,
+                             TextMeasureMode::Layout);
   }
   int w = 0, h = 0;
   fontIt->second.getTextDimensions(renderedText, &w, &h, style);
@@ -1433,6 +1435,11 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
   int lastBaseTop = 0;
   int32_t prevAdvanceFP = 0;
   uint16_t prevScale = scale;
+  // SUP/SUB glyphs draw at half the word's scale, matching their halved advance.
+  const bool isSupSub = EpdFontFamily::isSupSub(style);
+  const auto glyphScale = [isSupSub](const uint16_t wordScale) -> uint16_t {
+    return isSupSub ? wordScale * scaledGlyph::SUP_SUB_SCALE_NUM / scaledGlyph::SUP_SUB_SCALE_DEN : wordScale;
+  };
   // The pen is kept in 1/256 px and each advance enters it at its own glyph's scale, so it ends
   // at exactly the value this same walk reports as the width. Rounding each glyph's advance to a
   // pixel instead lets the errors add up: a long word drawn that way is several pixels wider than
@@ -1452,11 +1459,12 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
       const auto anchor = combiningMark::anchorFor(cp);
       const int raiseBy =
           combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
+      const uint16_t markScale = glyphScale(prevScale);
       const int combiningX = combiningMark::anchorOver(
-          anchor, lastBaseX, scaleSigned(lastBaseLeft, prevScale), scaleSigned(lastBaseWidth, prevScale),
-          scaleSigned(combiningGlyph->left, prevScale), scaleSigned(combiningGlyph->width, prevScale));
-      renderCharAtScale(*this, renderMode, font, cp, combiningX, yPos - scaleSigned(raiseBy, prevScale), black, style,
-                        prevScale);
+          anchor, lastBaseX, scaleSigned(lastBaseLeft, markScale), scaleSigned(lastBaseWidth, markScale),
+          scaleSigned(combiningGlyph->left, markScale), scaleSigned(combiningGlyph->width, markScale));
+      renderCharAtScale(*this, renderMode, font, cp, combiningX, yPos - scaleSigned(raiseBy, markScale), black, style,
+                        markScale);
       continue;
     }
 
@@ -1484,7 +1492,6 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
     int shapedDx = shaped.dx;
     int shapedDy = shaped.dy;
     shaped.reset();
-    const bool isSupSub = EpdFontFamily::isSupSub(style);
     if (isSupSub) {
       prevAdvanceFP = (prevAdvanceFP + 1) / 2;
       shapedDx /= 2;
@@ -1504,7 +1511,7 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
     }
     if (draw) {
       drawGlyphAtScale(*this, renderMode, resolvedFontId, font, cp, lastBaseX + scaleSigned(shapedDx, prevScale),
-                       yPos + scaleSigned(shapedDy, prevScale), black, style, prevScale);
+                       yPos + scaleSigned(shapedDy, prevScale), black, style, glyphScale(prevScale));
     }
     prevCp = cp;
   }
