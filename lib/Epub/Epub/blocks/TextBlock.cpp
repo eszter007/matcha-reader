@@ -523,10 +523,6 @@ void TextBlock::render(const GfxRenderer& renderer, const int baseFontId, const 
       int lineWidth =
           renderer.getTextWidthScaled(wordFontId, word, wordScale, currentStyle, baseDir, blockStyle.letterSpacing);
 
-      if (EpdFontFamily::isSupSub(currentStyle)) {
-        lineWidth = (lineWidth + 1) / 2;
-      }
-
       // Do not decorate the synthetic em-space used for paragraph indentation.
       if (wordTextLen(i) >= 3 && static_cast<uint8_t>(word[0]) == 0xE2 && static_cast<uint8_t>(word[1]) == 0x80 &&
           static_cast<uint8_t>(word[2]) == 0x83) {
@@ -534,9 +530,6 @@ void TextBlock::render(const GfxRenderer& renderer, const int baseFontId, const 
         lineStartX += renderer.getTextAdvanceX(wordFontId, "\xe2\x80\x83", currentStyle, blockStyle.letterSpacing);
         lineWidth = renderer.getTextWidthScaled(wordFontId, visibleText, wordScale, currentStyle, baseDir,
                                                 blockStyle.letterSpacing);
-        if (EpdFontFamily::isSupSub(currentStyle)) {
-          lineWidth = (lineWidth + 1) / 2;
-        }
       }
 
       // Placed from this word's own glyphs: its font or scale, and the half-size SUP/SUB glyphs,
