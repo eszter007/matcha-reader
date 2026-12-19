@@ -3,17 +3,20 @@
 #include "activities/reader/RemoteTurnGate.h"
 #include "util/RemoteButtonInput.h"
 
-TEST(RemoteTurnGate, TurnsTheShownPage) { EXPECT_TRUE(remoteTurnAccepted(true, false, false)); }
+TEST(RemoteTurnGate, TurnsTheShownPage) { EXPECT_TRUE(remoteTurnAccepted(true, false, false, false)); }
 
-TEST(RemoteTurnGate, LeavesAPageStillRenderingAlone) { EXPECT_FALSE(remoteTurnAccepted(true, true, false)); }
+TEST(RemoteTurnGate, LeavesAPageStillRenderingAlone) { EXPECT_FALSE(remoteTurnAccepted(true, true, false, false)); }
 
-TEST(RemoteTurnGate, WaitsForTheFirstPage) { EXPECT_FALSE(remoteTurnAccepted(false, false, false)); }
+TEST(RemoteTurnGate, WaitsForTheFirstPage) { EXPECT_FALSE(remoteTurnAccepted(false, false, false, false)); }
+
+// Next Chapter and then Next Page at once: the turn waits for the new chapter, it does not skip it.
+TEST(RemoteTurnGate, WaitsForTheChapterAfterASkip) { EXPECT_FALSE(remoteTurnAccepted(true, false, true, false)); }
 
 // A toolbar, panel or end-of-book menu owns the device keys while it is shown; the book must not
 // change behind it.
 TEST(RemoteTurnGate, LeavesTheBookAloneUnderAToolbarOrMenu) {
-  EXPECT_FALSE(remoteTurnAccepted(true, false, true));
-  EXPECT_FALSE(remoteTurnAccepted(true, true, true));
+  EXPECT_FALSE(remoteTurnAccepted(true, false, false, true));
+  EXPECT_FALSE(remoteTurnAccepted(true, true, false, true));
 }
 
 TEST(RemoteButtonInput, RejectsSecondClickUntilReset) {

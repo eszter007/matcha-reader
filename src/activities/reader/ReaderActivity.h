@@ -31,6 +31,9 @@ class ReaderActivity : public Activity {
   int paceAnchorFile = -1;
   bool paceHasAnchor = false;
   std::atomic<bool> pageRendered{false};
+  // Set when a turn, skip or footnote link unloads the page, cleared by the render that loads the next
+  // one. Until then a page turn would jump over the whole chapter.
+  std::atomic<bool> chapterChanging{false};
   bool bookRemembered = false;
   void markPageRendered();
   void rememberBookOnceRendered();
