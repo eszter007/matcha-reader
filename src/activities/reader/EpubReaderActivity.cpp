@@ -147,7 +147,7 @@ bool xteinkClassPanel() {
 // pages per minute, first item is 1 to prevent division by zero if accessed
 constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
 // Below this largest-contiguous-block, the render path first reclaims font memory (see
-// render()). Chosen above the word-lookup self-heal floor (28K) so the reader hands off a
+// releaseFontsIfHeapLow()). Chosen above the word-lookup self-heal floor (28K) so the reader hands off a
 // coalesced heap BEFORE the dictionary activity opens on top of it.
 constexpr uint32_t RESUME_HEAP_FLOOR = 40 * 1024;
 // Largest-block floor below which the per-page bulk glyph prewarm gives up (see
@@ -3799,6 +3799,92 @@ bool EpubReaderActivity::loadVerticalChapter(const uint16_t viewportWidth, const
   return true;
 }
 
+bool EpubReaderActivity::paintOwedOverlay() {
+  switch (const OwedOverlayOp owed = takeOwedOverlayOp()) {
+    case OwedOverlayOp::PaintFirstOpen:
+    case OwedOverlayOp::PaintOver: {
+      // The page is still in the framebuffer: paint the chrome over it instead of rendering it.
+      const bool firstOpen = owed == OwedOverlayOp::PaintFirstOpen;
+      if (overlayDrawn() && toolbarUi && usesToolbarMenu() && (section || verticalSection) && !pageBufferStale) {
+        paintOverlayOnPage(firstOpen);
+        return true;
+      }
+      break;
+    }
+    case OwedOverlayOp::Close:
+      // The loop drops overlay and toolbarUi once this returns; draw the page back now.
+      if (restorePageUnderOverlay()) return true;
+      break;  // render() draws the clean page
+    case OwedOverlayOp::None:
+      break;
+  }
+  return false;
+}
+
+bool EpubReaderActivity::reflowIfLayoutChanged(const ReaderRenderSpec& renderSpec) {
+  // Reflow a resident section when a layout-affecting setting changed under it.
+  // The reader menu is pushed on top of this activity, so editing e.g. screenMargin
+  // never null-resets the section: the new margin moves the draw origin (oL/oR) but
+  // the cached line layout keeps the old viewport width, so justified text overflows
+  // one side until the book is reopened. Detect the change and reflow in place,
+  // preserving the reading position the same way applyOrientation() does.
+  bool reflowingInPlace = false;
+  if ((section || verticalSection) && renderSpec != sectionLayoutSpec) {
+    LOG_DBG("ERS", "Layout params changed; reflowing section in place");
+    reflowingInPlace = verticalSection != nullptr;
+    dropSectionsKeepingPosition();
+    verticalLoad_.renderStarted();  // this render draws the page again, maybe straight from the cache
+    // The relayout repaints THIS page with its lines shifted under whatever the panel
+    // already shows. A mid-cycle FAST erases the old glyphs with the weak DU transition
+    // only, leaving the previous layout crisply superimposed (photographed on device
+    // after a cache-version bump relaid the book out). Force the absolute HALF pass.
+    pagesUntilFullRefresh = 1;
+  }
+  sectionLayoutSpec = renderSpec;
+  return reflowingInPlace;
+}
+
+void EpubReaderActivity::releaseFontsIfHeapLow() {
+  // Low-heap floor for the resume-into-book path. A sleep wake reboots straight into the reader
+  // (lastSleepFromReader) and renders on whatever fragmented heap the boot produced -- unlike
+  // opening from home, which the reporter confirms is always clean. On the X3 the wider 528px
+  // viewport packs more glyphs per page (bigger prewarm + font slab) than the X4's 480px, so a
+  // marginal render that survives on X4 (device log: maxAlloc bottoms at ~16-34K here) OOMs
+  // partway on X3: missing glyph chunks, then the dictionary can't claim its caches on top of
+  // the resident font buffers ("no matches"), then home titles fail -- all cleared by going
+  // home, which frees this activity. Reclaiming the font decompressor's hot-group + glyph slab
+  // now coalesces the heap before the render/prewarm and the following word lookup, matching
+  // what the cache-MISS build path already does. Gated so normal reading (maxAlloc 34K+ in the
+  // log) is untouched; fonts reload lazily on the next prewarm.
+  if (auto* fcm = renderer.getFontCacheManager()) {
+    const uint32_t maxAlloc = ESP.getMaxAllocHeap();
+    // Release only on evidence that the heap is inadequate, not merely low: a render that served
+    // every glyph proves this level works, and releasing anyway hands the next render a cold font
+    // cache. forceFontReleaseCheck_ keeps the unconditional release for the first render after
+    // entering the activity -- the resume path the floor exists for, where a fragmented boot heap
+    // otherwise loses glyph chunks mid-render.
+    //
+    // ...or once the heap has decayed past the point where the bulk prewarm can run. maxAlloc decays
+    // monotonically while reading and never recovers on its own; this release is the only thing that
+    // coalesces it. Below the prewarm floor every page costs ~40 on-demand SD glyph loads (~300ms)
+    // instead of one prewarm (~90-150ms), so one rebuild buys many warm turns. Do not widen this back
+    // to a bare 40K floor: that fires on nearly every turn for no gain.
+    bool starvedSinceLastRender = forceFontReleaseCheck_;
+    if (auto* fd = fcm->getDecompressor()) {
+      const uint32_t starvedNow = fd->getStarvedGlyphCount();
+      starvedSinceLastRender = starvedSinceLastRender || starvedNow != starvedGlyphsAtLastRender_;
+      starvedGlyphsAtLastRender_ = starvedNow;
+    }
+    forceFontReleaseCheck_ = false;
+    const bool cannotPrewarm = maxAlloc < PREWARM_MIN_ALLOC_READ;
+    if (maxAlloc < RESUME_HEAP_FLOOR && (starvedSinceLastRender || cannotPrewarm)) {
+      LOG_INF("ERS", "Low heap before render (maxAlloc=%u < %u); releasing font memory", maxAlloc, RESUME_HEAP_FLOOR);
+      releaseReloadableMemory();
+      LOG_INF("ERS", "After font release: maxAlloc=%u", ESP.getMaxAllocHeap());
+    }
+  }
+}
+
 // TODO: Failure handling
 void EpubReaderActivity::render(RenderLock&& lock) {
   // Recorded on every exit, after any vertical build this render starts has set its flag.
@@ -3818,24 +3904,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // while the menu waited (device log: 6.4s from press to menu).
   renderInputStamp_ = imageWarmInputStamp_.load(std::memory_order_relaxed);
   // Overlay work the loop task could not do while this task held the lock.
-  switch (const OwedOverlayOp owed = takeOwedOverlayOp()) {
-    case OwedOverlayOp::PaintFirstOpen:
-    case OwedOverlayOp::PaintOver: {
-      // The page is still in the framebuffer: paint the chrome over it instead of rendering it.
-      const bool firstOpen = owed == OwedOverlayOp::PaintFirstOpen;
-      if (overlayDrawn() && toolbarUi && usesToolbarMenu() && (section || verticalSection) && !pageBufferStale) {
-        paintOverlayOnPage(firstOpen);
-        return;
-      }
-      break;
-    }
-    case OwedOverlayOp::Close:
-      // The loop drops overlay and toolbarUi once this returns; draw the page back now.
-      if (restorePageUnderOverlay()) return;
-      break;  // render the clean page below
-    case OwedOverlayOp::None:
-      break;
-  }
+  if (paintOwedOverlay()) return;
   // Cleared before the epub guard: a page without links must not leave the previous
   // page's rectangles tappable.
   currentPageLinks.clear();
@@ -3897,342 +3966,339 @@ void EpubReaderActivity::render(RenderLock&& lock) {
 
   const ReaderRenderSpec renderSpec = readerSpec(viewportWidth, viewportHeight);
 
-  // Reflow a resident section when a layout-affecting setting changed under it.
-  // The reader menu is pushed on top of this activity, so editing e.g. screenMargin
-  // never null-resets the section: the new margin moves the draw origin (oL/oR) but
-  // the cached line layout keeps the old viewport width, so justified text overflows
-  // one side until the book is reopened. Detect the change and reflow in place,
-  // preserving the reading position the same way applyOrientation() does.
-  bool reflowingInPlace = false;
-  {
-    if ((section || verticalSection) && renderSpec != sectionLayoutSpec) {
-      LOG_DBG("ERS", "Layout params changed; reflowing section in place");
-      reflowingInPlace = verticalSection != nullptr;
-      dropSectionsKeepingPosition();
-      verticalLoad_.renderStarted();  // this render draws the page again, maybe straight from the cache
-      // The relayout repaints THIS page with its lines shifted under whatever the panel
-      // already shows. A mid-cycle FAST erases the old glyphs with the weak DU transition
-      // only, leaving the previous layout crisply superimposed (photographed on device
-      // after a cache-version bump relaid the book out). Force the absolute HALF pass.
-      pagesUntilFullRefresh = 1;
-    }
-    sectionLayoutSpec = renderSpec;
-  }
+  const bool reflowingInPlace = reflowIfLayoutChanged(renderSpec);
+  releaseFontsIfHeapLow();
 
-  // Low-heap floor for the resume-into-book path. A sleep wake reboots straight into the reader
-  // (lastSleepFromReader) and renders on whatever fragmented heap the boot produced -- unlike
-  // opening from home, which the reporter confirms is always clean. On the X3 the wider 528px
-  // viewport packs more glyphs per page (bigger prewarm + font slab) than the X4's 480px, so a
-  // marginal render that survives on X4 (device log: maxAlloc bottoms at ~16-34K here) OOMs
-  // partway on X3: missing glyph chunks, then the dictionary can't claim its caches on top of
-  // the resident font buffers ("no matches"), then home titles fail -- all cleared by going
-  // home, which frees this activity. Reclaiming the font decompressor's hot-group + glyph slab
-  // now coalesces the heap before the render/prewarm and the following word lookup, matching
-  // what the cache-MISS build path already does. Gated so normal reading (maxAlloc 34K+ in the
-  // log) is untouched; fonts reload lazily on the next prewarm.
-  if (auto* fcm = renderer.getFontCacheManager()) {
-    const uint32_t maxAlloc = ESP.getMaxAllocHeap();
-    // Release only on evidence that the heap is inadequate, not merely low: a render that served
-    // every glyph proves this level works, and releasing anyway hands the next render a cold font
-    // cache. forceFontReleaseCheck_ keeps the unconditional release for the first render after
-    // entering the activity -- the resume path the floor exists for, where a fragmented boot heap
-    // otherwise loses glyph chunks mid-render.
-    //
-    // ...or once the heap has decayed past the point where the bulk prewarm can run. maxAlloc decays
-    // monotonically while reading and never recovers on its own; this release is the only thing that
-    // coalesces it. Below the prewarm floor every page costs ~40 on-demand SD glyph loads (~300ms)
-    // instead of one prewarm (~90-150ms), so one rebuild buys many warm turns. Do not widen this back
-    // to a bare 40K floor: that fires on nearly every turn for no gain.
-    bool starvedSinceLastRender = forceFontReleaseCheck_;
-    if (auto* fd = fcm->getDecompressor()) {
-      const uint32_t starvedNow = fd->getStarvedGlyphCount();
-      starvedSinceLastRender = starvedSinceLastRender || starvedNow != starvedGlyphsAtLastRender_;
-      starvedGlyphsAtLastRender_ = starvedNow;
-    }
-    forceFontReleaseCheck_ = false;
-    const bool cannotPrewarm = maxAlloc < PREWARM_MIN_ALLOC_READ;
-    if (maxAlloc < RESUME_HEAP_FLOOR && (starvedSinceLastRender || cannotPrewarm)) {
-      LOG_INF("ERS", "Low heap before render (maxAlloc=%u < %u); releasing font memory", maxAlloc, RESUME_HEAP_FLOOR);
-      releaseReloadableMemory();
-      LOG_INF("ERS", "After font release: maxAlloc=%u", ESP.getMaxAllocHeap());
-    }
-  }
-
-  // --- Vertical text mode path ---
   if (useVerticalText()) {
-    if (failedVerticalSpineIndex == currentSpineIndex) {
-      // This spine index already failed to build this session (typically a transient low-heap
-      // allocation failure) -- show a real error instead of silently re-attempting the same
-      // expensive (multi-second) build every render, which looks like an infinite "Indexing" hang.
-      showPageLoadError();
+    renderVerticalPage(viewportWidth, viewportHeight, orientedMarginLeft, orientedMarginTop, reflowingInPlace);
+  } else {
+    renderHorizontalPage(renderSpec, orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft);
+  }
+}
+
+bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
+  if (!stillBuilding && verticalLoad_.takeDrawnPage(verticalSection->currentPage)) {
+    lastRenderedVPage_ = verticalSection->currentPage;
+    saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount, verticalOverride,
+                 furiganaOverride);
+    LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
+    markPageRendered();
+    // The build lent the framebuffer after the page was drawn and handed it back white. The panel
+    // still shows the page, but a transparent sleep screen draws over the buffer: repaint it.
+    if (renderer.frameBufferLoanCount() != earlyPageLoanCount_) earlyPageNeedsRepaint_ = true;
+    // Under an open toolbar or panel the page and chrome on screen stay as they are; the status bar
+    // catches up with the next page drawn.
+    if (!overlayDrawn()) repaintEarlyPageIfNeeded();
+    showPendingSyncSaveError();
+    return true;
+  }
+  if (stillBuilding && verticalLoad_.pageDrawn() && verticalSection->currentPage >= verticalSection->pageCount) {
+    // An anchored preview showed a page the full build has not written yet. The screen already
+    // shows it; drawing now would put "out of bounds" in the framebuffer.
+    LOG_DBG("ERS", "Page %d not laid out yet (%u so far); keeping the early page", verticalSection->currentPage,
+            verticalSection->pageCount);
+    showPendingSyncSaveError();
+    return true;
+  }
+  return false;
+}
+
+void EpubReaderActivity::handleVerticalPageReadFailure() {
+  if (verticalSection->lastReadHeapRefused()) {
+    // Transient low heap, NOT corruption: the on-disk cache is valid. Clearing it here
+    // would force an expensive rebuild (which needs far more heap and would fail too).
+    // Reclaim the font memory to recover headroom and re-render; the retry then fits.
+    LOG_ERR("ERS", "Vertical page read refused on low heap; keeping cache and retrying");
+    releaseReloadableMemory();
+    requestUpdate();
+    automaticPageTurnActive = false;
+    showPendingSyncSaveError();
+    return;
+  }
+  LOG_ERR("ERS", "Failed to get vertical page");
+  verticalSection->clearCache();
+  dropVerticalSection();
+  requestUpdate();
+  automaticPageTurnActive = false;
+  showPendingSyncSaveError();
+}
+
+bool EpubReaderActivity::drawVerticalImagePage(const VerticalPage& vpage, const uint16_t viewportWidth,
+                                               const uint16_t viewportHeight, const int orientedMarginLeft,
+                                               const int orientedMarginTop) {
+  const int reserve = readerBottomReserve(/*verticalMode=*/false);
+  // Release ImageBlock's pixel-cache RAM slot on every exit from this function. renderContents()
+  // (the horizontal path) has always had this guard; vertical never did, so any time the slot
+  // DID engage here its 6x16KB stayed resident for good. Observed on device: the heap fell
+  // 132KB -> 30KB across a single image page and never recovered, after which maxAlloc sat at
+  // 8692 and everything downstream failed -- "Page record needs 8424 bytes, refusing read"
+  // spinning every 30ms, and image re-extraction unable to obtain its 32KB inflate window.
+  // Latent for as long as the slot's heap gate kept declining; a leak the moment it stopped.
+  struct PxcSlotGuard {
+    ~PxcSlotGuard() { ImageBlock::releaseRenderCache(); }
+  } pxcSlotGuard;
+
+  // NOT releasing font memory here: measured, it returns ~2.7KB (and 0 when the caches are
+  // already cold), nowhere near the ~65KB the slot's gate needs, while costing a glyph and
+  // kern-table reload on the next text page. The gate is cleared by not leaking, not by this.
+  const auto drawImagePage = [&]() {
+    // Rotated image pages hand render() the natural dims and (0, 0): it switches to the
+    // adjacent orientation, fits and centres there. Disabled for one commit (0d4d1aa0) while
+    // render() had no rotation support and silently drew nothing; restored with it.
+    if (vpage.imageRotated) {
+      ImageBlock imgBlock(vpage.imagePath, vpage.imageSrcPath, vpage.imageWidth, vpage.imageHeight);
+      imgBlock.setRotated(true, static_cast<int16_t>(reserve));
+      imgBlock.render(renderer, 0, 0);
+    } else {
+      int iw = vpage.imageWidth;
+      int ih = vpage.imageHeight;
+      // Shared with warmNextPageImageCache so a background-warmed cache has EXACTLY the
+      // dimensions this render asks for.
+      ImageBlock::fitWithin(viewportWidth, viewportHeight, iw, ih);
+      ImageBlock fitBlock(vpage.imagePath, vpage.imageSrcPath, static_cast<int16_t>(iw), static_cast<int16_t>(ih));
+      const int imgX = orientedMarginLeft + (viewportWidth - iw) / 2;
+      const int imgY = orientedMarginTop + (viewportHeight - ih) / 2;
+      fitBlock.render(renderer, imgX, imgY);
+    }
+  };
+
+  ImagePageSpec spec;
+  spec.page = verticalSection->currentPage;
+  spec.refineOnly = takeRequestedImageRefine(spec.page);
+  // An image page also starts the warm of the page after it (post-render tail).
+  if (!spec.refineOnly) renderedVPage_ = verticalSection->currentPage;
+  spec.asyncBw = canShowImagePageAsync();
+  const bool imagePageRefreshAsync = spec.asyncBw && !spec.refineOnly;
+  spec.gray.strips = renderer.supportsStripGrayscale();
+  // Each strip re-reads the WHOLE pixel cache (it is row-major in image space, so a physical
+  // band can't seek to its rows): 160-row strips make a 480px page 3 strips instead of 6.
+  spec.gray.stripRows = 160;
+  presentImagePage(
+      spec,
+      [&] {
+        drawImagePage();
+        renderStatusBar();
+      },
+      drawImagePage, [&] { return imageWantsGrayPass(vpage.imagePath); });
+  return imagePageRefreshAsync;
+}
+
+void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const uint16_t viewportHeight,
+                                            const int orientedMarginLeft, const int orientedMarginTop,
+                                            const bool reflowingInPlace) {
+  if (failedVerticalSpineIndex == currentSpineIndex) {
+    // This spine index already failed to build this session (typically a transient low-heap
+    // allocation failure) -- show a real error instead of silently re-attempting the same
+    // expensive (multi-second) build every render, which looks like an infinite "Indexing" hang.
+    showPageLoadError();
+    return;
+  }
+
+  // A build that render() left running and loop() finished between frames: the section holds the
+  // finished chapter in RAM, and loadVerticalChapter() places it without a reload -- a degraded build
+  // stamps its file stale for the NEXT open, and reloading it now would start the whole build over.
+  const bool finishedBetweenFrames = verticalLoad_.takeFinished();
+  if (!verticalSection || (finishedBetweenFrames && !verticalSection->isBuilding())) {
+    if (!loadVerticalChapter(viewportWidth, viewportHeight, finishedBetweenFrames, reflowingInPlace)) return;
+  }
+
+  // While the chapter is still building, the early page's bookkeeping is the baseline mid-build
+  // turns offset from: a render then (the menu opening over the page) draws normally and leaves it.
+  const bool stillBuilding = verticalSection->isBuilding();
+  if (keepEarlyPage(stillBuilding)) return;
+  // A page drawn between build slices (the menu over it) is the early render's situation: the
+  // build's working set is resident, so the glyph prewarm keeps the build-phase floor.
+  duringEarlyBuildRender_ = stillBuilding;
+
+  renderer.clearScreen();
+
+  if (verticalSection->pageCount == 0) {
+    renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_EMPTY_CHAPTER), true, EpdFontFamily::BOLD);
+    renderStatusBar();
+    renderer.displayBuffer();
+    automaticPageTurnActive = false;
+    showPendingSyncSaveError();
+    return;
+  }
+
+  if (verticalSection->currentPage < 0 || verticalSection->currentPage >= verticalSection->pageCount) {
+    LOG_DBG("ERS", "Vertical page out of bounds: %d (max %d, building=%d)", verticalSection->currentPage,
+            verticalSection->pageCount, stillBuilding);
+    renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_OUT_OF_BOUNDS), true, EpdFontFamily::BOLD);
+    renderStatusBar();
+    renderer.displayBuffer();
+    automaticPageTurnActive = false;
+    showPendingSyncSaveError();
+    return;
+  }
+
+  updateBookmarkFlag();
+
+  bool imagePageDisplayed = false;
+  bool textPageHasImages = false;
+  bool imagePageRefreshAsync = false;  // its B/W refresh is still running: wait after the tail
+  {
+    const auto* vpage = verticalSection->getPage();
+    if (!vpage) {
+      handleVerticalPageReadFailure();
       return;
     }
 
-    // A build that render() left running and loop() finished between frames: the section holds the
-    // finished chapter in RAM, and loadVerticalChapter() places it without a reload -- a degraded build
-    // stamps its file stale for the NEXT open, and reloading it now would start the whole build over.
-    const bool finishedBetweenFrames = verticalLoad_.takeFinished();
-    if (!verticalSection || (finishedBetweenFrames && !verticalSection->isBuilding())) {
-      if (!loadVerticalChapter(viewportWidth, viewportHeight, finishedBetweenFrames, reflowingInPlace)) return;
-    }
-
-    // While the chapter is still building, the early page's bookkeeping is the baseline mid-build
-    // turns offset from: a render then (the menu opening over the page) draws normally and leaves it.
-    const bool stillBuilding = verticalSection->isBuilding();
-    if (!stillBuilding && verticalLoad_.takeDrawnPage(verticalSection->currentPage)) {
-      lastRenderedVPage_ = verticalSection->currentPage;
-      saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount, verticalOverride,
-                   furiganaOverride);
-      LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
-      markPageRendered();
-      // The build lent the framebuffer after the page was drawn and handed it back white. The panel
-      // still shows the page, but a transparent sleep screen draws over the buffer: repaint it.
-      if (renderer.frameBufferLoanCount() != earlyPageLoanCount_) earlyPageNeedsRepaint_ = true;
-      // Under an open toolbar or panel the page and chrome on screen stay as they are; the status bar
-      // catches up with the next page drawn.
-      if (!overlayDrawn()) repaintEarlyPageIfNeeded();
-      showPendingSyncSaveError();
-      return;
-    }
-    if (stillBuilding && verticalLoad_.pageDrawn() && verticalSection->currentPage >= verticalSection->pageCount) {
-      // An anchored preview showed a page the full build has not written yet. The screen already
-      // shows it; drawing now would put "out of bounds" in the framebuffer.
-      LOG_DBG("ERS", "Page %d not laid out yet (%u so far); keeping the early page", verticalSection->currentPage,
-              verticalSection->pageCount);
-      showPendingSyncSaveError();
-      return;
-    }
-    // A page drawn between build slices (the menu over it) is the early render's situation: the
-    // build's working set is resident, so the glyph prewarm keeps the build-phase floor.
-    duringEarlyBuildRender_ = stillBuilding;
-
-    renderer.clearScreen();
-
-    if (verticalSection->pageCount == 0) {
-      renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_EMPTY_CHAPTER), true, EpdFontFamily::BOLD);
-      renderStatusBar();
-      renderer.displayBuffer();
-      automaticPageTurnActive = false;
-      showPendingSyncSaveError();
-      return;
-    }
-
-    if (verticalSection->currentPage < 0 || verticalSection->currentPage >= verticalSection->pageCount) {
-      LOG_DBG("ERS", "Vertical page out of bounds: %d (max %d, building=%d)", verticalSection->currentPage,
-              verticalSection->pageCount, stillBuilding);
-      renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_OUT_OF_BOUNDS), true, EpdFontFamily::BOLD);
-      renderStatusBar();
-      renderer.displayBuffer();
-      automaticPageTurnActive = false;
-      showPendingSyncSaveError();
-      return;
-    }
-
-    updateBookmarkFlag();
-
-    bool imagePageDisplayed = false;
-    bool textPageHasImages = false;
-    bool imagePageRefreshAsync = false;  // its B/W refresh is still running: wait after the tail
-    {
-      const auto* vpage = verticalSection->getPage();
-      if (!vpage) {
-        if (verticalSection->lastReadHeapRefused()) {
-          // Transient low heap, NOT corruption: the on-disk cache is valid. Clearing it here
-          // would force an expensive rebuild (which needs far more heap and would fail too).
-          // Reclaim the font memory to recover headroom and re-render; the retry then fits.
-          LOG_ERR("ERS", "Vertical page read refused on low heap; keeping cache and retrying");
-          releaseReloadableMemory();
-          requestUpdate();
-          automaticPageTurnActive = false;
-          showPendingSyncSaveError();
-          return;
-        }
-        LOG_ERR("ERS", "Failed to get vertical page");
-        verticalSection->clearCache();
-        dropVerticalSection();
-        requestUpdate();
-        automaticPageTurnActive = false;
-        showPendingSyncSaveError();
-        return;
-      }
-
-      currentPageFootnotes.clear();
-      // The overlay and the full-frame gray pass share the renderer's single stored-BW slot, and
-      // finishPageRender() snapshots the new page for an open toolbar. Release the old snapshot
-      // first, as the horizontal path does: a low-heap re-store returns before freeing it, which
-      // would leak ~48 KB and lose the panel-to-toolbar restore.
-      discardOverlayPage();
-      // Per page render, as renderContents() scopes it: a PNG deferred to the warm task must not
-      // stay memoized as failed when the redraw after its decode comes round.
-      ImageBlock::clearRenderFailures();
-      const auto start = millis();
-      if (vpage->isImagePage()) {
-        const int reserve = readerBottomReserve(/*verticalMode=*/false);
-        // Release ImageBlock's pixel-cache RAM slot on every exit from this branch. renderContents()
-        // (the horizontal path) has always had this guard; vertical never did, so any time the slot
-        // DID engage here its 6x16KB stayed resident for good. Observed on device: the heap fell
-        // 132KB -> 30KB across a single image page and never recovered, after which maxAlloc sat at
-        // 8692 and everything downstream failed -- "Page record needs 8424 bytes, refusing read"
-        // spinning every 30ms, and image re-extraction unable to obtain its 32KB inflate window.
-        // Latent for as long as the slot's heap gate kept declining; a leak the moment it stopped.
-        struct PxcSlotGuard {
-          ~PxcSlotGuard() { ImageBlock::releaseRenderCache(); }
-        } pxcSlotGuard;
-
-        // NOT releasing font memory here: measured, it returns ~2.7KB (and 0 when the caches are
-        // already cold), nowhere near the ~65KB the slot's gate needs, while costing a glyph and
-        // kern-table reload on the next text page. The gate is cleared by not leaking, not by this.
-        const auto drawImagePage = [&]() {
-          // Rotated image pages hand render() the natural dims and (0, 0): it switches to the
-          // adjacent orientation, fits and centres there. Disabled for one commit (0d4d1aa0) while
-          // render() had no rotation support and silently drew nothing; restored with it.
-          if (vpage->imageRotated) {
-            ImageBlock imgBlock(vpage->imagePath, vpage->imageSrcPath, vpage->imageWidth, vpage->imageHeight);
-            imgBlock.setRotated(true, static_cast<int16_t>(reserve));
-            imgBlock.render(renderer, 0, 0);
-          } else {
-            int iw = vpage->imageWidth;
-            int ih = vpage->imageHeight;
-            // Shared with warmNextPageImageCache so a background-warmed cache has EXACTLY the
-            // dimensions this render asks for.
-            ImageBlock::fitWithin(viewportWidth, viewportHeight, iw, ih);
-            ImageBlock fitBlock(vpage->imagePath, vpage->imageSrcPath, static_cast<int16_t>(iw),
-                                static_cast<int16_t>(ih));
-            const int imgX = orientedMarginLeft + (viewportWidth - iw) / 2;
-            const int imgY = orientedMarginTop + (viewportHeight - ih) / 2;
-            fitBlock.render(renderer, imgX, imgY);
-          }
-        };
-
-        ImagePageSpec spec;
-        spec.page = verticalSection->currentPage;
-        spec.refineOnly = takeRequestedImageRefine(spec.page);
-        // An image page also starts the warm of the page after it (post-render tail).
-        if (!spec.refineOnly) renderedVPage_ = verticalSection->currentPage;
+    currentPageFootnotes.clear();
+    // The overlay and the full-frame gray pass share the renderer's single stored-BW slot, and
+    // finishPageRender() snapshots the new page for an open toolbar. Release the old snapshot
+    // first, as the horizontal path does: a low-heap re-store returns before freeing it, which
+    // would leak ~48 KB and lose the panel-to-toolbar restore.
+    discardOverlayPage();
+    // Per page render, as renderContents() scopes it: a PNG deferred to the warm task must not
+    // stay memoized as failed when the redraw after its decode comes round.
+    ImageBlock::clearRenderFailures();
+    const auto start = millis();
+    if (vpage->isImagePage()) {
+      imagePageRefreshAsync =
+          drawVerticalImagePage(*vpage, viewportWidth, viewportHeight, orientedMarginLeft, orientedMarginTop);
+      imagePageDisplayed = true;
+    } else {
+      textPageHasImages = VerticalTextBlock(*vpage).hasImages();
+      ImagePageSpec spec;
+      spec.page = verticalSection->currentPage;
+      spec.refineOnly = textPageHasImages && takeRequestedImageRefine(spec.page);
+      if (!spec.refineOnly) renderedVPage_ = verticalSection->currentPage;  // see the post-render warm block
+      const bool vGlyphsWarm = spec.refineOnly || prewarmedVPage_ == verticalSection->currentPage;
+      if (textPageHasImages) {
+        // Shown like any page with images: B/W now, the grays (text too when AA is on) once the
+        // reader rests on the page, so flipping through costs one refresh each.
         spec.asyncBw = canShowImagePageAsync();
         imagePageRefreshAsync = spec.asyncBw && !spec.refineOnly;
         spec.gray.strips = renderer.supportsStripGrayscale();
-        // Each strip re-reads the WHOLE pixel cache (it is row-major in image space, so a physical
-        // band can't seek to its rows): 160-row strips make a 480px page 3 strips instead of 6.
         spec.gray.stripRows = 160;
         presentImagePage(
             spec,
             [&] {
-              drawImagePage();
+              renderVerticalPageBody(*vpage, vGlyphsWarm);
               renderStatusBar();
             },
-            drawImagePage, [&] { return imageWantsGrayPass(vpage->imagePath); });
+            [&] {
+              renderVerticalPageBody(*vpage, /*glyphsAlreadyWarm=*/true,
+                                     /*imagesOnly=*/!SETTINGS.textAntiAliasing);
+            },
+            [] { return true; });
+        ImageBlock::releaseRenderCache();
+        if (spec.refineOnly) return;
         imagePageDisplayed = true;
-      } else {
-        textPageHasImages = VerticalTextBlock(*vpage).hasImages();
-        ImagePageSpec spec;
-        spec.page = verticalSection->currentPage;
-        spec.refineOnly = textPageHasImages && takeRequestedImageRefine(spec.page);
-        if (!spec.refineOnly) renderedVPage_ = verticalSection->currentPage;  // see the post-render warm block
-        const bool vGlyphsWarm = spec.refineOnly || prewarmedVPage_ == verticalSection->currentPage;
-        if (textPageHasImages) {
-          // Shown like any page with images: B/W now, the grays (text too when AA is on) once the
-          // reader rests on the page, so flipping through costs one refresh each.
-          spec.asyncBw = canShowImagePageAsync();
-          imagePageRefreshAsync = spec.asyncBw && !spec.refineOnly;
-          spec.gray.strips = renderer.supportsStripGrayscale();
-          spec.gray.stripRows = 160;
-          presentImagePage(
-              spec,
-              [&] {
-                renderVerticalPageBody(*vpage, vGlyphsWarm);
-                renderStatusBar();
-              },
-              [&] {
-                renderVerticalPageBody(*vpage, /*glyphsAlreadyWarm=*/true,
-                                       /*imagesOnly=*/!SETTINGS.textAntiAliasing);
-              },
-              [] { return true; });
-          ImageBlock::releaseRenderCache();
-          if (spec.refineOnly) return;
-          imagePageDisplayed = true;
-        } else if (!restorePageSnapshot()) {
-          renderVerticalPageBody(*vpage, vGlyphsWarm);
-          savePageSnapshot();
-        }
-        pageSnapshotArmed_ = false;  // a panel opened from this page arms it again
-        // Re-assert the claim for the page the body just prewarmed (it cleared it above).
-        if (!vGlyphsWarm) prewarmedVPage_ = verticalSection->currentPage;
+      } else if (!restorePageSnapshot()) {
+        renderVerticalPageBody(*vpage, vGlyphsWarm);
+        savePageSnapshot();
       }
-      // The image pixel cache outlives the page only for a gray refine already queued for it,
-      // which reuses and then frees it. Otherwise it would sit resident for good: an image page
-      // with no gray tones queues no refine, and a text page never touches the slot at all.
-      if (pendingImageRefine_.load(std::memory_order_relaxed) != imageRefineKey(verticalSection->currentPage)) {
-        ImageBlock::releaseRenderCache();
-      }
-      LOG_DBG("ERS", "Rendered vertical page in %dms", millis() - start);
-      // Drawn between two build slices: hand the build its headroom back, as the early render does.
-      // The glyph caches this render filled would otherwise fragment the heap the layout continues
-      // in (device log: text dropped, 475 pages for 368, after a menu and three turns mid-build).
-      duringEarlyBuildRender_ = false;
-      if (verticalSection->isBuilding()) {
-        releaseRenderFontMemory();
-        ImageBlock::releaseRenderCache();
-        verticalSection->releasePageCache();
-      }
-      // The idle image refine (stepImageRefine()) counts its wait from here.
-      lastRenderCompleteMs = millis();
+      pageSnapshotArmed_ = false;  // a panel opened from this page arms it again
+      // Re-assert the claim for the page the body just prewarmed (it cleared it above).
+      if (!vGlyphsWarm) prewarmedVPage_ = verticalSection->currentPage;
     }
-
-    // Async: start the waveform and return, so runPostRenderTail() below runs DURING the panel's
-    // ~500ms refresh rather than after it. Worth ~450ms per turn.
-    //
-    // Contract: nothing between here and waitRefreshComplete() may touch the framebuffer. The tail
-    // is safe (its glyph warm renders in scan mode, which draws nothing); popups, screenshots and
-    // the image warm are not, and run after the wait.
-    shownPageHasImages_ = imagePageDisplayed;
-    // Text anti-aliasing: gray planes after the B/W base, as renderPage() does. Not while the chapter
-    // is still being laid out (the build holds the heap the strip scratch needs), and not on a page
-    // with inline images, whose idle refine adds the text grays along with the images'.
-    const auto grayscale = renderer.grayscaleCapabilities();
-    const bool textAa = !imagePageDisplayed && !textPageHasImages && SETTINGS.textAntiAliasing &&
-                        grayscale.supported() && grayscale.base != HalDisplay::GrayscaleBase::Combined &&
-                        !verticalLoad_.loading();
-    // An async B/W refresh is a valid base for the planes only where the panel says so (asyncBase);
-    // elsewhere (the X4 Pro's UC8279) AA pages take the blocking displayGrayscaleBase() below.
-    const bool overlapRefresh =
-        !imagePageDisplayed && renderer.supportsAsyncRefresh() && (!textAa || grayscale.asyncBase);
-    const uint32_t grayInputStamp = imageWarmInputStamp_.load(std::memory_order_relaxed);
-    if (!imagePageDisplayed) {  // image pages already displayed (double-fast + grayscale planes)
-      renderStatusBar();
-      // A cleanup refresh is never overlapped: its preconditioning must run before the planes.
-      if (textAa && (pagesUntilFullRefresh <= 1 || !overlapRefresh)) {
-        ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
-      } else {
-        ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh, overlapRefresh);
-      }
+    // The image pixel cache outlives the page only for a gray refine already queued for it,
+    // which reuses and then frees it. Otherwise it would sit resident for good: an image page
+    // with no gray tones queues no refine, and a text page never touches the slot at all.
+    if (pendingImageRefine_.load(std::memory_order_relaxed) != imageRefineKey(verticalSection->currentPage)) {
+      ImageBlock::releaseRenderCache();
     }
-    // A blocking base (no overlap window): the grays go up right behind it, ahead of the tail's
-    // next-page work, so they land as soon after the text as on a horizontal page. The pass checks
-    // for input between its steps, so a turn pressed meanwhile is not held behind it.
-    if (textAa && !overlapRefresh) {
-      imageWarmStampSnapshot_ = grayInputStamp;
-      renderVerticalGrayPlanes(/*withText=*/true, /*withImages=*/false);
+    LOG_DBG("ERS", "Rendered vertical page in %dms", millis() - start);
+    // Drawn between two build slices: hand the build its headroom back, as the early render does.
+    // The glyph caches this render filled would otherwise fragment the heap the layout continues
+    // in (device log: text dropped, 475 pages for 368, after a menu and three turns mid-build).
+    duringEarlyBuildRender_ = false;
+    if (verticalSection->isBuilding()) {
+      releaseRenderFontMemory();
+      ImageBlock::releaseRenderCache();
+      verticalSection->releasePageCache();
     }
-    // A vertical page counts as rendered too: the book becomes Continue Reading / Recent once
-    // it has shown one (rememberBookOnceRendered).
-    markPageRendered();
-    runPostRenderTail(viewportWidth, viewportHeight, /*vertical=*/true, 0, 0);
-
-    // End of the overlap window. Everything past this point may draw: the popups below, the
-    // screenshot's framebuffer read, and the image warm's cache decode.
-    if (overlapRefresh || imagePageRefreshAsync) renderer.waitRefreshComplete();
-
-    if (textAa && overlapRefresh) {
-      imageWarmStampSnapshot_ = grayInputStamp;  // a key pressed since the render abandons the grays
-      renderVerticalGrayPlanes(/*withText=*/true, /*withImages=*/false);
-    }
-
-    finishPageRender(viewportWidth, viewportHeight);
-    return;
+    // The idle image refine (stepImageRefine()) counts its wait from here.
+    lastRenderCompleteMs = millis();
   }
 
-  // --- Horizontal text mode path (existing) ---
+  presentVerticalPage(imagePageDisplayed, textPageHasImages, imagePageRefreshAsync, viewportWidth, viewportHeight);
+}
+
+void EpubReaderActivity::presentVerticalPage(const bool imagePageDisplayed, const bool textPageHasImages,
+                                             const bool imagePageRefreshAsync, const uint16_t viewportWidth,
+                                             const uint16_t viewportHeight) {
+  // Async: start the waveform and return, so runPostRenderTail() below runs DURING the panel's
+  // ~500ms refresh rather than after it. Worth ~450ms per turn.
+  //
+  // Contract: nothing between here and waitRefreshComplete() may touch the framebuffer. The tail
+  // is safe (its glyph warm renders in scan mode, which draws nothing); popups, screenshots and
+  // the image warm are not, and run after the wait.
+  shownPageHasImages_ = imagePageDisplayed;
+  // Text anti-aliasing: gray planes after the B/W base, as renderPage() does. Not while the chapter
+  // is still being laid out (the build holds the heap the strip scratch needs), and not on a page
+  // with inline images, whose idle refine adds the text grays along with the images'.
+  const auto grayscale = renderer.grayscaleCapabilities();
+  const bool textAa = !imagePageDisplayed && !textPageHasImages && SETTINGS.textAntiAliasing && grayscale.supported() &&
+                      grayscale.base != HalDisplay::GrayscaleBase::Combined && !verticalLoad_.loading();
+  // An async B/W refresh is a valid base for the planes only where the panel says so (asyncBase);
+  // elsewhere (the X4 Pro's UC8279) AA pages take the blocking displayGrayscaleBase() below.
+  const bool overlapRefresh =
+      !imagePageDisplayed && renderer.supportsAsyncRefresh() && (!textAa || grayscale.asyncBase);
+  const uint32_t grayInputStamp = imageWarmInputStamp_.load(std::memory_order_relaxed);
+  if (!imagePageDisplayed) {  // image pages already displayed (double-fast + grayscale planes)
+    renderStatusBar();
+    // A cleanup refresh is never overlapped: its preconditioning must run before the planes.
+    if (textAa && (pagesUntilFullRefresh <= 1 || !overlapRefresh)) {
+      ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
+    } else {
+      ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh, overlapRefresh);
+    }
+  }
+  // A blocking base (no overlap window): the grays go up right behind it, ahead of the tail's
+  // next-page work, so they land as soon after the text as on a horizontal page. The pass checks
+  // for input between its steps, so a turn pressed meanwhile is not held behind it.
+  if (textAa && !overlapRefresh) {
+    imageWarmStampSnapshot_ = grayInputStamp;
+    renderVerticalGrayPlanes(/*withText=*/true, /*withImages=*/false);
+  }
+  // A vertical page counts as rendered too: the book becomes Continue Reading / Recent once
+  // it has shown one (rememberBookOnceRendered).
+  markPageRendered();
+  runPostRenderTail(viewportWidth, viewportHeight, /*vertical=*/true, 0, 0);
+
+  // End of the overlap window. Everything past this point may draw: the popups below, the
+  // screenshot's framebuffer read, and the image warm's cache decode.
+  if (overlapRefresh || imagePageRefreshAsync) renderer.waitRefreshComplete();
+
+  if (textAa && overlapRefresh) {
+    imageWarmStampSnapshot_ = grayInputStamp;  // a key pressed since the render abandons the grays
+    renderVerticalGrayPlanes(/*withText=*/true, /*withImages=*/false);
+  }
+
+  finishPageRender(viewportWidth, viewportHeight);
+}
+
+void EpubReaderActivity::handleHorizontalPageReadFailure() {
+  LOG_ERR("ERS", "Failed to load page %d of %u from SD - clearing section cache", section->currentPage,
+          static_cast<unsigned>(section->pageCount));
+  automaticPageTurnActive = false;
+  // Retrying rebuilds a transiently corrupt section and usually recovers, but a page that keeps
+  // failing would loop forever on a blank screen, so bound the retries before giving up.
+  const bool giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
+  // Abandon (not suspend) any active build BEFORE clearing: clearCache deletes the files,
+  // and the destructor's suspend would otherwise commit tables into a deleted handle.
+  section->abandonBuild();
+  section->clearCache();
+  section.reset();
+  if (giveUp) {
+    LOG_ERR("ERS", "Page load retry limit reached, aborting");
+    pageLoadRetryCount = 0;  // Reset so a later user-initiated navigation can try afresh
+    renderer.clearScreen();
+    renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
+    renderer.displayBuffer();
+    showPendingSyncSaveError();
+    return;
+  }
+  requestUpdate();  // Try again after clearing cache
+  showPendingSyncSaveError();
+}
+
+void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec, const int orientedMarginTop,
+                                              const int orientedMarginRight, const int orientedMarginBottom,
+                                              const int orientedMarginLeft) {
   if (failedSectionSpineIndex == currentSpineIndex) {
     // This spine index already failed to build this session -- show a real error instead of
     // silently re-attempting the same expensive build every render (see failedVerticalSpineIndex).
@@ -4277,28 +4343,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     // otherwise the on-disk file (finalized section, or a partial from a previous session).
     auto p = section->loadPage(section->currentPage);
     if (!p) {
-      LOG_ERR("ERS", "Failed to load page %d of %u from SD - clearing section cache", section->currentPage,
-              static_cast<unsigned>(section->pageCount));
-      automaticPageTurnActive = false;
-      // Retrying rebuilds a transiently corrupt section and usually recovers, but a page that keeps
-      // failing would loop forever on a blank screen, so bound the retries before giving up.
-      const bool giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
-      // Abandon (not suspend) any active build BEFORE clearing: clearCache deletes the files,
-      // and the destructor's suspend would otherwise commit tables into a deleted handle.
-      section->abandonBuild();
-      section->clearCache();
-      section.reset();
-      if (giveUp) {
-        LOG_ERR("ERS", "Page load retry limit reached, aborting");
-        pageLoadRetryCount = 0;  // Reset so a later user-initiated navigation can try afresh
-        renderer.clearScreen();
-        renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
-        renderer.displayBuffer();
-        showPendingSyncSaveError();
-        return;
-      }
-      requestUpdate();  // Try again after clearing cache
-      showPendingSyncSaveError();
+      handleHorizontalPageReadFailure();
       return;
     }
     pageLoadRetryCount = 0;  // Reset the retry counter once a page loads cleanly
@@ -4336,8 +4381,9 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     lastRenderCompleteMs = millis();
     markPageRendered();
   }
-  runPostRenderTail(viewportWidth, viewportHeight, /*vertical=*/false, orientedMarginLeft, orientedMarginTop);
-  finishPageRender(viewportWidth, viewportHeight);
+  runPostRenderTail(renderSpec.viewportWidth, renderSpec.viewportHeight, /*vertical=*/false, orientedMarginLeft,
+                    orientedMarginTop);
+  finishPageRender(renderSpec.viewportWidth, renderSpec.viewportHeight);
 }
 
 void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const uint16_t viewportHeight) {
@@ -6006,7 +6052,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
     if (overlayPopup.isActive()) overlayPopup.render(renderer);
     owedOverlayOp_.store(static_cast<uint8_t>(OwedOverlayOp::None));
   }
-  // A relayout in place owes the HALF pass (see the reflow in render()): the early page takes it, so
+  // A relayout in place owes the HALF pass (see reflowIfLayoutChanged()): the early page takes it, so
   // the page after the build is not drawn again only to clear the old layout.
   ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
   verticalLoad_.markPageDrawn();
