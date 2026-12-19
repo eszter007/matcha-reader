@@ -24,6 +24,7 @@
 #include "PlaceToOpen.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
+#include "ReaderClippings.h"
 #include "ReaderToolbarUi.h"
 #include "VerticalChapterLoad.h"
 #include "WordSelectionScan.h"
@@ -158,9 +159,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool ignoreNextConfirmRelease = false;
   bool showFontDamagedMessage = false;
   unsigned long fontDamagedMessageTime = 0UL;
-  bool showClippingMessage = false;
-  StrId clippingMessage = StrId::STR_CLIPPING_SAVED;
-  unsigned long clippingMessageTime = 0UL;
+  ReaderClippings clippings_{renderer};
   bool currentPageBookmarked = false;
   // Idle-time glyph prewarm: after a page settles, scan the pages after it (scan
   // mode draws nothing) and load their missing glyphs during idle, so the next
@@ -872,7 +871,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void startClipSelection(int initialX = -1, int initialY = -1, int dragX = -1, int dragY = -1);
   // Result of a word-lookup panel: a drag on its word handles opens clip selection there.
   void onLookupPanelResult(const ActivityResult& result);
-  int clippingAtPoint(const Page& page, int x, int y) const;
+  // Page `page` of the chapter for ReaderClippings, with the current settings.
+  ClippingPage clippingPage(int page, uint16_t pageCount) const;
+  ClippingSource clippingSource(uint16_t pageNumber, uint16_t pageCount) const;
   // True when (x, y) is on or near a word of the page on screen; a margin is not.
   // reach: how far around text still counts, in half lines (1 = the usual half line).
   // unknown: set when the page could not be checked in time (it is still drawing); returns false then.
@@ -892,7 +893,6 @@ class EpubReaderActivity final : public ReaderActivity {
   void recordTapLines(const Page& page, int fontId, int marginTop, int marginLeft);
   // Vertical pages: the same selection over character cells (ClipSelectionActivity, vertical form).
   void startVerticalClipSelection(int initialX, int initialY, int dragX, int dragY);
-  int verticalClippingAtPoint(const VerticalPage& vpage, int x, int y) const;
   void drawVerticalClippingHighlights(const VerticalPage& vpage, int orientedMarginTop, int orientedMarginLeft) const;
   void openClippings();
   void applyProgressChange(const ProgressChangeResult& progress);
@@ -975,12 +975,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // the same headroom the scan and the dictionary caches need. Called from the panel's render(),
   // i.e. under the render lock, which is what the section's shared single-page slot requires.
   static bool repaintPageForPanelThunk(void* ctx);
-  // Clip selection on a vertical page: the text range [start, end) its handles span, painted by
-  // drawVerticalClippingHighlights() under the text exactly like a saved clipping. start >= end
-  // clears it.
-  static void setLiveSelectionThunk(void* ctx, uint32_t start, uint32_t end);
-  uint32_t liveSelectionStart = UINT32_MAX;
-  uint32_t liveSelectionEnd = 0;
   bool repaintPageForPanel();
   // A copy of the last text-page body, either direction (PSRAM boards only), so closing a lookup or clip
   // panel puts the page back without laying it out again. Used only while armed: a panel opened
