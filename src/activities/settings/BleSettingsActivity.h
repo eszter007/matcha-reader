@@ -49,7 +49,7 @@ class BleSettingsActivity final : public UiListActivity {
   unsigned long lastStatusRepaintMs = 0;
   bleturner::Action learnAction = bleturner::Action::None;
   char learnAddr[18]{};
-  static constexpr size_t MAP_ACTION_COUNT = 15;
+  static constexpr size_t MAP_ACTION_COUNT = 16;
   char mappingValues[MAP_ACTION_COUNT][24]{};
   uint32_t learnCode = 0;     // the pressed button, kept until its release
   uint32_t learnPressMs = 0;  // when it went down (the remote's clock), to tell a hold from a tap

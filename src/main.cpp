@@ -481,6 +481,8 @@ bool deliver(const bleturner::Action action) {
       SETTINGS.saveToFile();
       activityManager.requestUpdate();
       return true;
+    case bleturner::Action::Sync:
+      return KOREADER_STORE.hasCredentials() && activityManager.remoteSync();
     case bleturner::Action::None:
       return false;
   }

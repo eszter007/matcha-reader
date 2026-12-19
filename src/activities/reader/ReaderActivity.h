@@ -99,6 +99,9 @@ class ReaderActivity : public Activity {
   // would. Called from the loop task while the render task may hold the RenderLock.
   virtual void interruptBackgroundWork() {}
   virtual bool skipPages(int amount) { return pageTurn(amount > 0); }
+  // Sync Progress, as from the reader menu. False when there is no book to sync.
+  virtual bool startProgressSync() { return false; }
+  virtual void stopAutoPageTurn() {}
   virtual bool supportsRemoteShortcuts() const { return false; }
   virtual bool remoteShortcut(RemoteShortcut /*shortcut*/) { return false; }
   virtual bool isAtEndOfBook() const { return false; }

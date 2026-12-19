@@ -791,7 +791,7 @@ The rows are grouped by the control they change. Each one is described further d
   3. **Paired Remotes** lists the remotes you have saved. Select a row marked **Forget** to remove that remote.
 
   The remote works right away with its default buttons. To choose what each button does, open **Map Buttons** (it needs a connected remote):
-  1. Select an action: **Next Page**, **Previous Page**, **Next Chapter**, **Previous Chapter**, **Confirm**, **Back**, **Reader Menu**, **Create Clipping**, **Bookmark**, **Links and footnotes**, **Dictionary**, **Sleep**, **Refresh Screen**, **Night Mode** or **Toggle Frontlight** (only on devices with a light).
+  1. Select an action: **Next Page**, **Previous Page**, **Next Chapter**, **Previous Chapter**, **Confirm**, **Back**, **Reader Menu**, **Create Clipping**, **Bookmark**, **Links and footnotes**, **Dictionary**, **Sync Progress**, **Sleep**, **Refresh Screen**, **Night Mode** or **Toggle Frontlight** (only on devices with a light).
   2. Press the remote button you want for it within 15 seconds.
   3. A short tap and a hold (0.7 seconds or longer) count as two different buttons, so one remote button can do two jobs. Some remotes never report that the button was let go. In that case the device waits the full 15 seconds and saves the press as a tap.
 
@@ -800,6 +800,7 @@ The rows are grouped by the control they change. Each one is described further d
   - **Bookmark** adds a bookmark to the page, or removes it. **Links and footnotes** shows the links and footnotes of the chapter, if it has any. After you follow one, the same button takes you back to the page you came from.
   - The remote does not work while the footnotes or the dictionary are open. Use the screen or the buttons of the device there. The remote works again when you are back on the page.
   - **Bookmark**, **Links and footnotes**, **Dictionary**, **Reader Menu** and **Create Clipping** work in EPUB, TXT and Markdown books.
+  - **Sync Progress** does the same as in the reader menu and works in every book. It needs a sync account (see [KOReader Sync Quick Setup](#3611-koreader-sync-quick-setup)); without one the button does nothing. The remote does not work during the sync: if the device asks which position to use, choose it on the device. The remote connects again when the book is back.
   - Each button can do one thing. Mapping it again replaces the old action.
   - The device saves up to 8 mappings for each remote. When they are used up, clear one before you add another.
   - A remote can put the device to sleep but cannot wake it, because Bluetooth is off during sleep. Hold the power button for about half a second to wake it.

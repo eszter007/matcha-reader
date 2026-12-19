@@ -153,8 +153,8 @@ TEST(BleConfigJsonTest, GarbageSlotsAreDroppedAndOversizedTablesCut) {
   EXPECT_TRUE(resaved["bleRemotes"].isNull()) << "no table, no key";
 }
 
-// The reader menu and save quotation actions go into the same 4-bit action field: a file
-// written with them reads back with them, and a file from before them reads as it always did.
+// A file written with newer actions, one of them past the first four action bits, reads back with
+// them, and a file from before them reads as it always did.
 TEST(BleConfigJsonTest, ReaderShortcutActionsRoundTripAndOldSlotsStay) {
   Config c;
   const uint32_t menuTap = makeBinding(0x030001, false, Action::ReaderMenu);
@@ -166,9 +166,11 @@ TEST(BleConfigJsonTest, ReaderShortcutActionsRoundTripAndOldSlotsStay) {
   binds.add(kNextChapterTap);  // a slot written before the two actions existed
   binds.add(menuTap);
   binds.add(quoteHold);
+  binds.add(makeBinding(0x030010, true, Action::Sync));
   readJson(c, doc.as<JsonVariantConst>());
   ASSERT_EQ(c.remoteCount, 1);
-  ASSERT_EQ(c.remotes[0].count, 3);
+  ASSERT_EQ(c.remotes[0].count, 4);
+  EXPECT_EQ(lookup(c.remotes[0], 0x030010, true), Action::Sync);
   EXPECT_EQ(c.remotes[0].bindings[0], kNextChapterTap);
   EXPECT_EQ(lookup(c.remotes[0], 0x030001, false), Action::ReaderMenu);
   EXPECT_EQ(lookup(c.remotes[0], 0x030008, true), Action::SaveQuote);
@@ -178,9 +180,10 @@ TEST(BleConfigJsonTest, ReaderShortcutActionsRoundTripAndOldSlotsStay) {
   c.remoteCount = 0;
   readJson(c, resaved.as<JsonVariantConst>());
   ASSERT_EQ(c.remoteCount, 1);
-  ASSERT_EQ(c.remotes[0].count, 3);
+  ASSERT_EQ(c.remotes[0].count, 4);
   EXPECT_EQ(c.remotes[0].bindings[1], menuTap);
   EXPECT_EQ(c.remotes[0].bindings[2], quoteHold);
+  EXPECT_EQ(lookup(c.remotes[0], 0x030010, true), Action::Sync);
   EXPECT_FALSE(valid(makeBinding(0x030001, false, static_cast<Action>(static_cast<uint8_t>(kLastAction) + 1))))
       << "an action past the list still reads as garbage";
 }

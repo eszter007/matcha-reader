@@ -255,6 +255,12 @@ struct RenderLock {
 };
 constexpr int MAX_QUEUED_REMOTE_TURNS = 3;
 constexpr unsigned long QUEUED_REMOTE_TURN_MAX_AGE_MS = 4000;
+namespace bleturner {
+bool radioStopped = true;
+bool beforeScreenChange(uint32_t, bool) { return radioStopped; }
+int connects = 0;
+void requestConnect() { connects++; }
+}
 struct ReaderActivity {
   std::atomic<bool> pageRendered{true};
   bool menu = false;
@@ -263,7 +269,10 @@ struct ReaderActivity {
   bool inputOverPage() const { return menu; }
   void interruptBackgroundWork() { interrupts++; }
   int menus = 0;
-  int bookmarkedPage = -1;
+  int bookmarkedPage = -1, syncedPage = -1;
+  bool autoTurn = true;
+  void stopAutoPageTurn() { autoTurn = false; }
+  bool startProgressSync() { syncedPage = pages; return true; }
   bool loading = false, shortcuts = true;
   bool supportsRemoteShortcuts() const { return shortcuts; }
   bool remoteShortcut(RemoteShortcut shortcut) {
@@ -285,6 +294,9 @@ struct ActivityManager {
   RemoteButton queuedRemoteClick = RemoteButton::None;
   RemoteShortcut queuedRemoteShortcut = RemoteShortcut::None;
   int8_t queuedTurnsBeforeBookmark = 0;
+  bool queuedRemoteSync = false, radioStoppedForSync = false;
+  enum class PendingAction { None, Replace };
+  PendingAction pendingAction = PendingAction::None;
   uint32_t queuedRemoteTurnVisit = 0;
   unsigned long queuedRemoteTurnAtMs = 0;
   void noteQueuedRemoteInput();
@@ -298,6 +310,7 @@ struct ActivityManager {
   void requestUpdate() {}
   bool remoteTurn(bool forward, bool chapter);
   bool remoteShortcut(RemoteShortcut shortcut);
+  bool remoteSync();
   bool applyQueuedRemoteInput();
 };
 """ + remote_turn + r"""
@@ -326,6 +339,7 @@ void checkRouting(MappedInputManager& input) {
   assert(!manager.remoteTurn(true, false));
 }
 void checkQueue(MappedInputManager& input) {
+  bleturner::connects = 0;
   ActivityManager manager{input};
   input.update();
   // Presses during a draw are kept, capped at three, and interrupt the render task's background work.
@@ -379,6 +393,43 @@ void checkQueue(MappedInputManager& input) {
   assert(!manager.remoteShortcut(RemoteShortcut::Bookmark) && manager.remoteTurn(true, false));
   RenderLock::busy = false;
   assert(manager.applyQueuedRemoteInput() && manager.currentActivity->pages == 9);
+  // A sync runs after the turns before it, and only once the radio has stopped.
+  RenderLock::busy = true;
+  assert(manager.remoteTurn(true, false) && manager.remoteSync() && !manager.currentActivity->autoTurn);
+  assert(!manager.applyQueuedRemoteInput());
+  RenderLock::busy = false;
+  bleturner::radioStopped = false;
+  assert(manager.applyQueuedRemoteInput() && manager.currentActivity->pages == 10);
+  assert(!manager.applyQueuedRemoteInput() && manager.currentActivity->syncedPage == -1);
+  clockMs += 8000;  // a silent remote holds its link longer than queued presses are kept
+  assert(!manager.applyQueuedRemoteInput() && manager.queuedRemoteSync);
+  bleturner::radioStopped = true;
+  assert(manager.applyQueuedRemoteInput() && manager.currentActivity->syncedPage == 10);
+  // The sync screen is on its way: the radio stays off. Once it is in front, nothing is left to do.
+  manager.pendingAction = ActivityManager::PendingAction::Replace;
+  assert(!manager.applyQueuedRemoteInput() && bleturner::connects == 0);
+  manager.pendingAction = ActivityManager::PendingAction::None;
+  manager.screenVisit++;
+  assert(!manager.applyQueuedRemoteInput() && bleturner::connects == 0 && !manager.radioStoppedForSync);
+  // A sync that could not start leaves the book in front: the radio comes back, once.
+  assert(manager.remoteSync() && manager.applyQueuedRemoteInput());
+  assert(!manager.applyQueuedRemoteInput() && !manager.applyQueuedRemoteInput() && bleturner::connects == 1);
+  // The same when a menu opens while the radio is still stopping: first the stop ends, then it reconnects.
+  bleturner::radioStopped = false;
+  assert(manager.remoteSync() && !manager.applyQueuedRemoteInput());
+  manager.currentActivity->menu = true;
+  assert(!manager.applyQueuedRemoteInput() && !manager.applyQueuedRemoteInput() && bleturner::connects == 1);
+  bleturner::radioStopped = true;
+  assert(!manager.applyQueuedRemoteInput() && bleturner::connects == 2);
+  manager.currentActivity->menu = false;
+  // Not over a menu, and not on another screen than the one it was pressed on.
+  manager.currentActivity->syncedPage = -1;
+  manager.currentActivity->menu = true;
+  assert(!manager.remoteSync());
+  manager.currentActivity->menu = false;
+  assert(manager.remoteSync());
+  manager.screenVisit++;
+  assert(!manager.applyQueuedRemoteInput() && manager.currentActivity->syncedPage == -1);
 }
 int main() {
 """)

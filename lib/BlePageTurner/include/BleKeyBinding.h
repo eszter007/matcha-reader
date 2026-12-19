@@ -42,9 +42,10 @@ enum class Action : uint8_t {
   NightMode,
   Bookmark,
   Footnotes,
-  Dictionary
+  Dictionary,
+  Sync
 };
-inline constexpr Action kLastAction = Action::Dictionary;
+inline constexpr Action kLastAction = Action::Sync;
 static_assert(static_cast<uint8_t>(kLastAction) <= 63, "an action has six bits in a slot");
 
 // Actions that open or mark something on the page: they count as activity whatever the book says.
@@ -112,9 +113,10 @@ inline bool find(const RemoteTable& t, const Action action, Binding& out) {
 }
 
 inline const char* actionName(const Action action) {
-  static const char* const kNames[] = {
-      "none", "next",  "prev",    "next_chapter", "prev_chapter", "reader_menu", "save_quote", "confirm",
-      "back", "sleep", "refresh", "toggle_light", "night_mode",   "bookmark",    "footnotes",  "dictionary"};
+  static const char* const kNames[] = {"none",        "next",         "prev",       "next_chapter", "prev_chapter",
+                                       "reader_menu", "save_quote",   "confirm",    "back",         "sleep",
+                                       "refresh",     "toggle_light", "night_mode", "bookmark",     "footnotes",
+                                       "dictionary",  "sync"};
   static_assert(std::size(kNames) == static_cast<size_t>(kLastAction) + 1);
   return kNames[action <= kLastAction ? static_cast<uint8_t>(action) : 0];
 }
