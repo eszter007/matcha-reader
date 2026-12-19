@@ -24,6 +24,7 @@
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
+#include "VerticalChapterLoad.h"
 #include "WordSelectionScan.h"
 #include "components/OptionPopup.h"
 #include "util/CjkScript.h"
@@ -499,9 +500,6 @@ class EpubReaderActivity final : public ReaderActivity {
   static void buildNoticeThunk(void* ctx);
   // One slice of a vertical chapter build that render() left running; finishes it when done.
   void tickVerticalBuild();
-  // Set by tickVerticalBuild() when the build finished: the next render() positions the page in the
-  // finished section instead of loading it. Loop and render task share it under the RenderLock.
-  bool verticalBuildFinished_ = false;
   // Overlay work the loop task handed to the render task because the render lock was taken (the
   // render task holds it through a whole refresh). Taken once by the next render().
   enum class OwedOverlayOp : uint8_t { None, PaintFirstOpen, PaintOver, Close };
@@ -532,39 +530,26 @@ class EpubReaderActivity final : public ReaderActivity {
   bool restorePageUnderOverlay();
   // Loop task: drops overlay and toolbarUi once no render can be drawing them.
   void applyPendingOverlayClose();
-  // Drops the vertical section, and with it a finish that render() has not placed yet. The only way
-  // the verticalSection member may be dropped.
+  // The vertical chapter's layout: running, finished, and the page shown meanwhile.
+  VerticalChapterLoad verticalLoad_;
+  // Drops the vertical section with all its loading state. The only way the verticalSection member
+  // may be dropped.
   void dropVerticalSection() {
+    verticalLoad_.drop();  // first: a turn still handing its page to the section finishes before it goes
     verticalSection.reset();
-    verticalBuildFinished_ = false;
   }
-  // The page the last forward turn during a vertical build asked for, until the build shows it;
-  // -1 when none. Under buildTurnMutex_ while a build runs.
-  int midBuildTurnTarget_ = -1;
-  // Orders a turn during a build (loop task) against the early render and the anchor's page
-  // renumbering (render task, or loop task inside a tick). Held only for a few stores.
-  std::mutex buildTurnMutex_;
   // Background-build accounting, logged when it finishes: ticks, time inside slices, wall time.
   uint32_t verticalTickCount_ = 0;
   uint32_t verticalTickBusyMs_ = 0;
   uint32_t verticalTickWallStartMs_ = 0;
   void requestVerticalBuildNotice();
   void earlyRenderVerticalPage(const VerticalPage& page, int pageIndex);
-  // True while a vertical chapter build runs on the render task. Read by pageTurn() on the
-  // loop() task: while building, the section's pageCount is still 0, so the normal turn path
-  // would misread every press as "past the last page" and jump to the next spine (observed:
-  // a press during the build teleported the reader to the end of the book).
-  std::atomic<bool> verticalBuildInProgress_{false};
   // The kept early page must be drawn again when its build ends; see repaintEarlyPageIfNeeded().
   bool earlyPageNeedsRepaint_ = false;
   void repaintEarlyPageIfNeeded();
   // True when the page currently on the panel drew images. Overlays opened on top
   // of it need a HALF pass to scrub the charge a FAST diff leaves behind.
   bool shownPageHasImages_ = false;
-  // Early target/currently shown page; seeded before the hook so build-time turns work.
-  // Written on the render task, read by pageTurn() on the loop() task.
-  std::atomic<int> earlyDisplayedPage_{-1};
-  bool earlyPageActuallyDisplayed_ = false;
   uint32_t earlyPageLoanCount_ = 0;  // renderer.frameBufferLoanCount() when the early page was drawn
   // Anchored relayout after a size change (see render()): the preview page's identity, and the
   // real index of that page once the full build reaches it.
@@ -1216,7 +1201,7 @@ class EpubReaderActivity final : public ReaderActivity {
     // A vertical chapter build left running by render() advances one slice per loop pass: no delay
     // between passes, or the chapter takes several times as long to finish.
     // A lookup prescan runs in slices too; idle pacing would stretch a 2 s scan to minutes.
-    return overlay != Overlay::None || verticalBuildInProgress_.load(std::memory_order_relaxed) || prescan_ ||
+    return overlay != Overlay::None || verticalLoad_.loading() || prescan_ ||
            (section && section->isBuilding() && !buildHeapPaused &&
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }
