@@ -100,28 +100,14 @@ void XtcReaderActivity::readerLoop() {
   if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
 
   const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
-  const bool skipPages =
+  const bool skipHeld =
       !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
-  const int skipAmount = skipPages ? 10 : 1;
 
-  const uint32_t before = currentPage;
-  if (prevTriggered) {
-    if (currentPage >= static_cast<uint32_t>(skipAmount)) {
-      currentPage -= skipAmount;
-    } else {
-      currentPage = 0;
-    }
-  } else if (nextTriggered) {
-    currentPage += skipAmount;
-    if (currentPage >= xtc->getPageCount()) {
-      currentPage = xtc->getPageCount();  // Allow showing "End of book"
-    }
-  }
-  const bool changed = currentPage != before;
+  const bool forward = !prevTriggered;
+  const bool changed = skipHeld ? skipPages(forward ? 1 : -1) : pageTurn(forward);
   // A skip is navigation, not reading: it never counts toward session dwell.
-  notePageTurn(!skipPages && !prevTriggered, changed);
-  if (changed && (touch.prev || touch.next)) haptic_feedback::touchAction(skipPages);
-  requestUpdate();
+  notePageTurn(!skipHeld && forward, changed);
+  if (changed && (touch.prev || touch.next)) haptic_feedback::touchAction(skipHeld);
 }
 
 void XtcReaderActivity::onReturnFromEndOfBook() { currentPage = xtc->getPageCount() > 0 ? xtc->getPageCount() - 1 : 0; }

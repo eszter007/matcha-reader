@@ -85,6 +85,38 @@ bool PagedReaderActivity::expireBookmarkMessage() {
   return true;
 }
 
+bool PagedReaderActivity::pageTurn(const bool forward) {
+  if (!hasBook()) return false;
+  if (isAtEndOfBook()) {
+    if (forward) return false;
+    onReturnFromEndOfBook();
+    requestUpdate();
+    return true;
+  }
+  return stepPage(forward);
+}
+
+bool PagedReaderActivity::stepPage(const bool forward) {
+  if (!forward && currentPage == 0) return false;
+  currentPage += forward ? 1 : -1;
+  requestUpdate();
+  return true;
+}
+
+bool PagedReaderActivity::skipPages(const int amount) {
+  if (!hasBook()) return false;
+  if (isAtEndOfBook()) return pageTurn(amount > 0);
+  const uint32_t before = currentPage;
+  const uint32_t count = pageCount();
+  // Past the last page: the end-of-book screen, as a single turn from the last page.
+  const uint32_t target =
+      amount > 0 ? std::min(before + SKIP_PAGE_COUNT, count) : before - std::min(before, SKIP_PAGE_COUNT);
+  if (target >= count) stopAutoPageTurn();
+  goToPage(target);
+  requestUpdate();
+  return target != before;
+}
+
 void PagedReaderActivity::jumpToPercent(const int percent) {
   const uint32_t count = hasBook() ? pageCount() : 0;
   if (count == 0) return;

@@ -98,7 +98,8 @@ class ReaderActivity : public Activity {
   // A remote turn is waiting on the render task: cut its background work short, as a key press
   // would. Called from the loop task while the render task may hold the RenderLock.
   virtual void interruptBackgroundWork() {}
-  virtual bool skipPages(int amount) { return pageTurn(amount > 0); }
+  // Next/Previous Chapter on a remote, and a held page key with Chapter Skip.
+  virtual bool skipPages(int /*amount*/) { return false; }
   // Sync Progress, as from the reader menu. False when there is no book to sync.
   virtual bool startProgressSync() { return false; }
   virtual void stopAutoPageTurn() {}
