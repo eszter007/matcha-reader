@@ -320,7 +320,7 @@ class EpubReaderActivity final : public ReaderActivity {
   static constexpr uint32_t NO_IMAGE_REFINE = UINT32_MAX;
   std::atomic<uint32_t> pendingImageRefine_{NO_IMAGE_REFINE};
   std::atomic<uint32_t> requestedImageRefine_{NO_IMAGE_REFINE};
-  // The page last redrawn in full because its B/W pass could not decode an image (readerLoop).
+  // The page last redrawn in full because its B/W pass could not decode an image (stepImageRefine()).
   std::atomic<uint32_t> imageRetryKey_{NO_IMAGE_REFINE};
   std::atomic<bool> imageRetryRequested_{false};  // the next image-page render is that redraw
   // A grayscale refine is waiting for the render task: the chapter-wide image warm yields to it.
@@ -424,7 +424,7 @@ class EpubReaderActivity final : public ReaderActivity {
   enum class GrayPassResult : uint8_t { Shown, Cancelled, Skipped };
 
   // A page with images, horizontal or vertical: B/W at once, grays once the reader rests on the
-  // page (readerLoop's idle refine), or -- with an absolute waveform -- right behind its base.
+  // page (stepImageRefine()'s idle refine), or -- with an absolute waveform -- right behind its base.
   struct ImagePageSpec {
     int page = 0;
     bool refineOnly = false;  // this render IS the idle refine: the B/W page is already on the glass
@@ -443,7 +443,7 @@ class EpubReaderActivity final : public ReaderActivity {
   uint32_t imageRefineKey(int page) const {
     return (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(page);
   }
-  // Whether this render is the idle refine readerLoop requested for `page` (consumes the request).
+  // Whether this render is the idle refine stepImageRefine() requested for `page` (consumes the request).
   bool takeRequestedImageRefine(int page) {
     return requestedImageRefine_.exchange(NO_IMAGE_REFINE, std::memory_order_relaxed) == imageRefineKey(page);
   }
@@ -1153,6 +1153,23 @@ class EpubReaderActivity final : public ReaderActivity {
   void onReaderExit() override;
   void onLeaving() override;
   void readerLoop() override;
+  // The background work of one loop tick, ahead of the input handling. True when a rotation or an image refine ended
+  // the tick. Each step decides for itself when to wait: for the render lock, for input, for heap, or while an overlay
+  // is open.
+  bool runBackgroundWork();
+  // Starts the radio again after a chapter build, and repaints the page when the remote's note changed.
+  void stepRemote();
+  bool stepOrientation();
+  bool stepImageRefine();
+  void stepGlyphPrewarm();
+  // Starts the build that extends a partly loaded horizontal chapter.
+  void stepPartialExtension();
+  // Runs tickVerticalBuild() while no input waits and the render lock is free.
+  void stepVerticalBuild();
+  // Lays out the next pages of a horizontal chapter.
+  void stepSectionBuild();
+  // A button press ends the image warm and drops the pending refine.
+  void cancelImageWork();
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
   bool handleLoadFailure() override;

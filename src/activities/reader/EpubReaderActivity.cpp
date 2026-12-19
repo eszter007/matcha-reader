@@ -1178,33 +1178,23 @@ void EpubReaderActivity::openClippings() {
   });
 }
 
-void EpubReaderActivity::readerLoop() {
-  if (panelPageReady.exchange(false, std::memory_order_acquire)) {
-    const auto panel = panelAfterRender.exchange(PanelAfterRender::None, std::memory_order_relaxed);
-    if (panel == PanelAfterRender::Footnotes) openFootnotesPanel();
-    if (panel == PanelAfterRender::Translation) openTranslationPanel();
-    return;
+void EpubReaderActivity::cancelImageWork() {
+  imageWarmInputStamp_.fetch_add(1, std::memory_order_relaxed);
+  const bool refineWasPending =
+      pendingImageRefine_.exchange(NO_IMAGE_REFINE, std::memory_order_relaxed) != NO_IMAGE_REFINE;
+  requestedImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
+  // The image's pixel cache (up to 96 KB) was kept for that refine alone. Free it now, or it
+  // stays resident under whatever the press opens next -- the reader menu found 7 KB free.
+  // Try, never wait: a render still holding the lock frees it on its own way out.
+  if (refineWasPending) {
+    RenderLock lock{RenderLock::Try{}};
+    if (lock.held()) ImageBlock::releaseRenderCache();
   }
-  // Cancel any in-flight background image warm the moment the user touches a button -- BEFORE
-  // any handler below can request a render, push a subactivity, or pop this activity (push/pop
-  // block on the RenderLock the warm's render() call is still holding; the warm polls this
-  // stamp per decode block, so the wait stays in the milliseconds).
-  if (mappedInput.wasAnyPressed()) {
-    imageWarmInputStamp_.fetch_add(1, std::memory_order_relaxed);
-    const bool refineWasPending =
-        pendingImageRefine_.exchange(NO_IMAGE_REFINE, std::memory_order_relaxed) != NO_IMAGE_REFINE;
-    requestedImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
-    // The image's pixel cache (up to 96 KB) was kept for that refine alone. Free it now, or it
-    // stays resident under whatever the press opens next -- the reader menu found 7 KB free.
-    // Try, never wait: a render still holding the lock frees it on its own way out.
-    if (refineWasPending) {
-      RenderLock lock{RenderLock::Try{}};
-      if (lock.held()) ImageBlock::releaseRenderCache();
-    }
-  }
+}
 
+void EpubReaderActivity::stepRemote() {
   // The radio stopped for a chapter build: once the render task has let go of the lock, that page
-  // is on screen; once the build tick below has finished the chapter, no parser is left alive and
+  // is on screen; once stepSectionBuild() has finished the chapter, no parser is left alive and
   // the radio may start again.
   if (radioReleasedForBuild.load()) {
     RenderLock lock{RenderLock::Try{}};
@@ -1219,10 +1209,12 @@ void EpubReaderActivity::readerLoop() {
     RenderLock lock{RenderLock::Try{}};
     if (lock.held() && linkNoteTitle.repaint(bleturner::linkNote())) requestUpdate();
   }
+}
 
-  // Someone else turned the screen while this reader was stacked (the control
-  // center's orientation tile). Reflow before the next render, or the page
-  // would be drawn with a layout built for the previous frame size.
+// Someone else turned the screen while this reader was stacked (the control
+// center's orientation tile). Reflow before the next render, or the page
+// would be drawn with a layout built for the previous frame size.
+bool EpubReaderActivity::stepOrientation() {
   if (appliedOrientation != SETTINGS.orientation) {
     // Reflow only once the setting has stopped moving. Each reflow repaginates the whole chapter,
     // so rotating through an intermediate orientation used to cost one full rebuild per step --
@@ -1236,7 +1228,7 @@ void EpubReaderActivity::readerLoop() {
       pendingOrientation = 0xFF;
       applyOrientation(SETTINGS.orientation);
       requestUpdate();
-      return;
+      return true;
     }
   } else if (pendingOrientation != 0xFF) {
     // The setting swung back to what is already applied before the window elapsed. Nothing needs
@@ -1245,10 +1237,13 @@ void EpubReaderActivity::readerLoop() {
     // immediately, which is exactly the coalescing this is meant to provide.
     pendingOrientation = 0xFF;
   }
+  return false;
+}
 
-  // An image page is shown immediately in BW, horizontal or vertical; refine it to grayscale only
-  // after the reader leaves the page idle. The render lock keeps this behind the foreground render,
-  // and any input above cancels the pending refinement before it can be queued.
+// An image page is shown immediately in BW, horizontal or vertical; refine it to grayscale only
+// after the reader leaves the page idle. The render lock keeps this behind the foreground render,
+// and a button press cancels the pending refinement first (cancelImageWork()).
+bool EpubReaderActivity::stepImageRefine() {
   constexpr unsigned long IMAGE_REFINE_IDLE_MS = 150;
   uint32_t pendingRefine = pendingImageRefine_.load(std::memory_order_relaxed);
   // Held back while a vertical chapter still builds between frames: the refine decodes the image
@@ -1264,129 +1259,128 @@ void EpubReaderActivity::readerLoop() {
         imageRetryKey_.store(currentKey, std::memory_order_relaxed);
         imageRetryRequested_.store(true, std::memory_order_relaxed);
         requestUpdate();
-        return;
+        return true;
       }
       requestedImageRefine_.store(currentKey, std::memory_order_relaxed);
       requestUpdate();
-      return;
+      return true;
     }
   }
-  stepSpxBuild();
-  stepLookupPrescan();
-  stepDictionaryIndexing();
-  stepCharScan();
+  return false;
+}
 
-  // Idle glyph prewarm for the pages after the current one. The scan pass draws nothing (FCM scan
-  // mode suppresses pixels), so the displayed framebuffer is untouched; endScanAndPrewarm loads
-  // only glyphs not already cached. Deferred while a render/build owns the CPU or the heap is at
-  // the render floor. Cross-chapter prewarm is deliberately out of scope (next spine's section
-  // isn't loaded). A TTF reader font accumulates several pages ahead at once; an SD-card font
-  // warms one page, debounced past rapid page-flipping to spare the SD bus.
-  {
-    RenderLock lock{RenderLock::Try{}};
-    auto* fcm = renderer.getFontCacheManager();
-    // Never ahead of input: a press or release this frame, a held key, a latched turn or a held
-    // finger is handled first. Checked last, so idle frames with nothing to warm skip the reads.
-    const auto inputWaiting = [this] {
-      float touchX = 0.0f;
-      float touchY = 0.0f;
-      return mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased() || pendingManualTurn != 0 ||
-             buttonContactClosed() || (gpio.hasTouch() && gpio.isTouchHeldAt(touchX, touchY));
-    };
-    if (lock.held() && fcm && section && !section->isBuilding() && renderer.hasFrameBuffer() &&
-        overlay == Overlay::None && lastRenderCompleteMs != 0 && ESP.getFreeHeap() > RENDER_MIN_FREE_HEAP &&
-        ESP.getMaxAllocHeap() > BACKGROUND_BUILD_MIN_MAX_ALLOC) {
-      if (idlePrewarmSpine != currentSpineIndex || idlePrewarmPage != section->currentPage) {
-        // Look ahead in the direction the reader last moved; page 0 (e.g. a chapter jump) reads forward.
-        idlePrewarmBackward = section->currentPage > 0 &&
-                              (currentSpineIndex < idlePrewarmSpine ||
-                               (currentSpineIndex == idlePrewarmSpine && section->currentPage < idlePrewarmPage));
-        idlePrewarmSpine = currentSpineIndex;
-        idlePrewarmPage = section->currentPage;
-        idlePrewarmOffset = 0;
-      }
-      // MUST be the effective font, not the raw setting: render() recomputes and stores each
-      // line's word x-positions, so scanning with a different font rewrites the page's layout.
-      // With a CJK-only family selected (UDDigiKyokasho) every Latin glyph and the space measure
-      // zero, which collapsed all word gaps on the page.
-      const int fontId = effectiveReaderFontId();
-      const int maxLookahead = fcm->getIdleLookaheadPages(fontId);
-      const unsigned long debounceMs = maxLookahead > 1 ? 0UL : 400UL;
-      const int step = idlePrewarmOffset + 1;
-      const int targetPage = idlePrewarmBackward ? section->currentPage - step : section->currentPage + step;
-      // A non-accumulating scope clears the cache, which would discard the post-render warm of the
-      // target page (prewarmedHPage_) and leave the next turn drawing every glyph cold.
-      if (maxLookahead == 1 && targetPage == prewarmedHPage_) idlePrewarmOffset = maxLookahead;
-      if (idlePrewarmOffset < maxLookahead && millis() - lastRenderCompleteMs > debounceMs && !inputWaiting()) {
-        const auto p = targetPage >= 0 && targetPage < static_cast<int>(section->pageCount)
-                           ? section->loadPage(targetPage)
-                           : nullptr;
-        if (!p) {
-          idlePrewarmOffset = maxLookahead;
+// Idle glyph prewarm for the pages after the current one. The scan pass draws nothing (FCM scan
+// mode suppresses pixels), so the displayed framebuffer is untouched; endScanAndPrewarm loads
+// only glyphs not already cached. Deferred while a render/build owns the CPU or the heap is at
+// the render floor. Cross-chapter prewarm is deliberately out of scope (next spine's section
+// isn't loaded). A TTF reader font accumulates several pages ahead at once; an SD-card font
+// warms one page, debounced past rapid page-flipping to spare the SD bus.
+void EpubReaderActivity::stepGlyphPrewarm() {
+  RenderLock lock{RenderLock::Try{}};
+  auto* fcm = renderer.getFontCacheManager();
+  // Never ahead of input: a press or release this frame, a held key, a latched turn or a held
+  // finger is handled first. Checked last, so idle frames with nothing to warm skip the reads.
+  const auto inputWaiting = [this] {
+    float touchX = 0.0f;
+    float touchY = 0.0f;
+    return mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased() || pendingManualTurn != 0 ||
+           buttonContactClosed() || (gpio.hasTouch() && gpio.isTouchHeldAt(touchX, touchY));
+  };
+  if (lock.held() && fcm && section && !section->isBuilding() && renderer.hasFrameBuffer() &&
+      overlay == Overlay::None && lastRenderCompleteMs != 0 && ESP.getFreeHeap() > RENDER_MIN_FREE_HEAP &&
+      ESP.getMaxAllocHeap() > BACKGROUND_BUILD_MIN_MAX_ALLOC) {
+    if (idlePrewarmSpine != currentSpineIndex || idlePrewarmPage != section->currentPage) {
+      // Look ahead in the direction the reader last moved; page 0 (e.g. a chapter jump) reads forward.
+      idlePrewarmBackward = section->currentPage > 0 &&
+                            (currentSpineIndex < idlePrewarmSpine ||
+                             (currentSpineIndex == idlePrewarmSpine && section->currentPage < idlePrewarmPage));
+      idlePrewarmSpine = currentSpineIndex;
+      idlePrewarmPage = section->currentPage;
+      idlePrewarmOffset = 0;
+    }
+    // MUST be the effective font, not the raw setting: render() recomputes and stores each
+    // line's word x-positions, so scanning with a different font rewrites the page's layout.
+    // With a CJK-only family selected (UDDigiKyokasho) every Latin glyph and the space measure
+    // zero, which collapsed all word gaps on the page.
+    const int fontId = effectiveReaderFontId();
+    const int maxLookahead = fcm->getIdleLookaheadPages(fontId);
+    const unsigned long debounceMs = maxLookahead > 1 ? 0UL : 400UL;
+    const int step = idlePrewarmOffset + 1;
+    const int targetPage = idlePrewarmBackward ? section->currentPage - step : section->currentPage + step;
+    // A non-accumulating scope clears the cache, which would discard the post-render warm of the
+    // target page (prewarmedHPage_) and leave the next turn drawing every glyph cold.
+    if (maxLookahead == 1 && targetPage == prewarmedHPage_) idlePrewarmOffset = maxLookahead;
+    if (idlePrewarmOffset < maxLookahead && millis() - lastRenderCompleteMs > debounceMs && !inputWaiting()) {
+      const auto p = targetPage >= 0 && targetPage < static_cast<int>(section->pageCount)
+                         ? section->loadPage(targetPage)
+                         : nullptr;
+      if (!p) {
+        idlePrewarmOffset = maxLookahead;
+      } else {
+        const auto t0 = millis();
+        // Laying out a page is work, not idle time: keep the clock up for it (upstream #4469).
+        HalPowerManager::Lock powerLock;
+        // Accumulating only for a multi-page lookahead; one SD page keeps the warm-and-clear scope.
+        auto scope = fcm->createPrewarmScope(maxLookahead > 1);
+        // Same suppressRuby the real render will use: with furigana off the annotation glyphs
+        // are never drawn, so scanning them spends SD reads and cache RAM on nothing.
+        p->render(renderer, fontId, 0, 0, !useFurigana());  // scan only, no pixels
+        if (scope.endScanAndPrewarm()) {
+          LOG_DBG("ERS", "Idle prewarm: page %d in %lums", targetPage, millis() - t0);
+          ++idlePrewarmOffset;
         } else {
-          const auto t0 = millis();
-          // Laying out a page is work, not idle time: keep the clock up for it (upstream #4469).
-          HalPowerManager::Lock powerLock;
-          // Accumulating only for a multi-page lookahead; one SD page keeps the warm-and-clear scope.
-          auto scope = fcm->createPrewarmScope(maxLookahead > 1);
-          // Same suppressRuby the real render will use: with furigana off the annotation glyphs
-          // are never drawn, so scanning them spends SD reads and cache RAM on nothing.
-          p->render(renderer, fontId, 0, 0, !useFurigana());  // scan only, no pixels
-          if (scope.endScanAndPrewarm()) {
-            LOG_DBG("ERS", "Idle prewarm: page %d in %lums", targetPage, millis() - t0);
-            ++idlePrewarmOffset;
-          } else {
-            idlePrewarmOffset = maxLookahead;  // the cache is full: stop until the next page turn
-          }
+          idlePrewarmOffset = maxLookahead;  // the cache is full: stop until the next page turn
         }
       }
     }
   }
+}
 
-  // Lazily resume a partial's extension build once the reader nears its watermark. Far from
-  // it the rebuild is all cost (whole-chapter re-layout from page 0) and no benefit this
-  // session, so reopening a partial deliberately does NOT start it (see the deferral in
-  // buildHorizontalChapter()); crossing this margin is the signal that the reader will actually need pages
-  // past the watermark soon. Uses the last render's viewport so pagination matches the
-  // partial being extended.
-  //
-  // One non-blocking acquire, not peek()-then-lock: the two are not atomic, so the render task
-  // could take the mutex in between and turn the guarded acquire into a full block (#3652).
-  {
-    RenderLock lock{RenderLock::Try{}};
-    if (lock.held() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
-        !partialRebuildStartFailed && !bleturner::holdsHeap() && overlay == Overlay::None &&
-        section->currentPage + partialRebuildStartMargin(section->pageCount) >= static_cast<int>(section->pageCount) &&
-        !buildHeapBelowFloors()) {
-      // Reuse the last render's viewport so the extension paginates identically to the partial.
-      const ReaderRenderSpec buildSpec = readerSpec(buildViewportWidth, buildViewportHeight);
-      // Starting can inflate the chapter in the lent framebuffer; redraw the page it whitened.
-      const uint32_t loansBefore = renderer.frameBufferLoanCount();
-      const bool started = startSectionBuild(buildSpec);
-      if (renderer.frameBufferLoanCount() != loansBefore) {
-        pageBufferStale = true;
-        requestUpdate();
-      }
-      if (!started) {
-        // Not fatal: the partial keeps serving its pages; crossing the watermark falls back to
-        // the blocking extension in layOutPageToShow(). Don't retry every tick.
-        partialRebuildStartFailed = true;
-        LOG_ERR("ERS", "Failed to start deferred partial extension build");
-      } else {
-        LOG_DBG("ERS", "Reader near partial watermark (%d/%d), resuming extension build", section->currentPage,
-                section->pageCount);
-      }
+// Lazily resume a partial's extension build once the reader nears its watermark. Far from
+// it the rebuild is all cost (whole-chapter re-layout from page 0) and no benefit this
+// session, so reopening a partial deliberately does NOT start it (see the deferral in
+// buildHorizontalChapter()); crossing this margin is the signal that the reader will actually need pages
+// past the watermark soon. Uses the last render's viewport so pagination matches the
+// partial being extended.
+//
+// One non-blocking acquire, not peek()-then-lock: the two are not atomic, so the render task
+// could take the mutex in between and turn the guarded acquire into a full block (#3652).
+void EpubReaderActivity::stepPartialExtension() {
+  RenderLock lock{RenderLock::Try{}};
+  if (lock.held() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
+      !partialRebuildStartFailed && !bleturner::holdsHeap() && overlay == Overlay::None &&
+      section->currentPage + partialRebuildStartMargin(section->pageCount) >= static_cast<int>(section->pageCount) &&
+      !buildHeapBelowFloors()) {
+    // Reuse the last render's viewport so the extension paginates identically to the partial.
+    const ReaderRenderSpec buildSpec = readerSpec(buildViewportWidth, buildViewportHeight);
+    // Starting can inflate the chapter in the lent framebuffer; redraw the page it whitened.
+    const uint32_t loansBefore = renderer.frameBufferLoanCount();
+    const bool started = startSectionBuild(buildSpec);
+    if (renderer.frameBufferLoanCount() != loansBefore) {
+      pageBufferStale = true;
+      requestUpdate();
+    }
+    if (!started) {
+      // Not fatal: the partial keeps serving its pages; crossing the watermark falls back to
+      // the blocking extension in layOutPageToShow(). Don't retry every tick.
+      partialRebuildStartFailed = true;
+      LOG_ERR("ERS", "Failed to start deferred partial extension build");
+    } else {
+      LOG_DBG("ERS", "Reader near partial watermark (%d/%d), resuming extension build", section->currentPage,
+              section->pageCount);
     }
   }
+}
 
-  // A vertical chapter build continues here after render() showed the reader's page: one slice per
-  // tick, so a menu or lookup press is handled before the next one. No heap gate, unlike the
-  // horizontal build below: this build is already under way and guards its own allocations, and
-  // pausing it would only keep its working set resident longer. Under an open toolbar or panel only
-  // while it has nothing to draw: a page served mid-build, or the loading notice, is drawn straight
-  // into the framebuffer the overlay paints over. A held button or finger goes first.
-  // Not in a frame that brought a press or release either: the input below acts first, and a menu
-  // opening must not wait behind a slice or the render a finished build requests.
+// A vertical chapter build continues here after render() showed the reader's page: one slice per
+// tick, so a menu or lookup press is handled before the next one. No heap gate, unlike
+// stepSectionBuild(): this build is already under way and guards its own allocations, and
+// pausing it would only keep its working set resident longer. Under an open toolbar or panel only
+// while it has nothing to draw: a page served mid-build, or the loading notice, is drawn straight
+// into the framebuffer the overlay paints over. A held button or finger goes first.
+// Not in a frame that brought a press or release either: readerLoop() handles the input first, and a menu
+// opening must not wait behind a slice or the render a finished build requests.
+void EpubReaderActivity::stepVerticalBuild() {
   if (verticalLoad_.loading() && !inputHeld() && !mappedInput.wasAnyPressed() && !mappedInput.wasAnyReleased()) {
     RenderLock lock{RenderLock::Try{}};
     const bool drawsNothing =
@@ -1402,62 +1396,92 @@ void EpubReaderActivity::readerLoop() {
       }
     }
   }
+}
+
+// Drive any in-progress incremental section build forward, off the page-turn critical path.
+// No window condition: stopping once the build was BUILD_WINDOW_AHEAD pages past the reader
+// left isBuilding() true for the rest of the session, so the chapter never finalized and the
+// status bar kept its "~" forever. Two pages per tick, only when the render lock is free and
+// the heap gate is open.
+void EpubReaderActivity::stepSectionBuild() {
+  RenderLock lock{RenderLock::Try{}};
+  // The heap gate is re-read inside the lock: a render that won the lock race can expand
+  // retained glyph buffers, invalidating a pre-lock reading.
+  // Not under an open toolbar or panel: those repaint straight onto the page in the framebuffer.
+  // A button is down: the next loop frames act on it first.
+  if (lock.held() && overlay == Overlay::None && backgroundBuildWanted() && !buttonContactClosed()) {
+    if (buildTickHeapGate()) {
+      // A build step can lend the framebuffer (image probes), which hands it back white while
+      // the panel still shows the page; redraw so nothing is later painted over the blank buffer.
+      const uint32_t loansBefore = renderer.frameBufferLoanCount();
+      const bool built =
+          section->buildSomeMore(BACKGROUND_BUILD_PAGES_PER_TICK, BACKGROUND_BUILD_BUDGET_MS, &buttonContactClosed);
+      if (renderer.frameBufferLoanCount() != loansBefore) {
+        pageBufferStale = true;
+        requestUpdate();
+      }
+      if (!built) {
+        LOG_ERR("ERS", "Background section build failed");
+        backgroundBuildFailedSpine = currentSpineIndex;
+        placeToOpen.setPage(section->currentPage);
+        section.reset();
+        requestUpdate();
+      } else if (section->isBuildComplete() && applyDeferredReposition()) {
+        // The chapter re-paginated since the saved progress (settings changed): we now know the
+        // real page count, so re-render at the remapped page. No-op for an unchanged resume.
+        requestUpdate();
+      }
+    } else if (millis() - buildHeapPausedSinceMs_ >= BACKGROUND_BUILD_STALL_MS) {
+      LOG_INF("ERS", "Background build stalled on heap (free=%u maxAlloc=%u); suspending it", ESP.getFreeHeap(),
+              ESP.getMaxAllocHeap());
+      suspendSectionBuild();
+      // Not a failure: the partial serves its pages and crossing its watermark extends it in
+      // layOutPageToShow(). The lazy background restart waits until the heap recovers, a bounded number
+      // of times, so a build that keeps stalling stops retrying.
+      if (stallRestartsLeft > 0) {
+        stallRestartsLeft--;
+      } else {
+        partialRebuildStartFailed = true;
+      }
+      // Redraw with the heap back: a picture the page deferred is decoded by the warm that
+      // follows a render, and nothing else would render until the next key press.
+      requestUpdate();
+      buildHeapPaused = false;
+    }
+  }
+}
+
+bool EpubReaderActivity::runBackgroundWork() {
+  stepRemote();
+  if (stepOrientation()) return true;
+  if (stepImageRefine()) return true;
+  stepSpxBuild();
+  stepLookupPrescan();
+  stepDictionaryIndexing();
+  stepCharScan();
+  stepGlyphPrewarm();
+  stepPartialExtension();
+  stepVerticalBuild();
   // A Text panel change closed during a vertical build is saved once the build ends (see
   // closeOverlayToPage()).
   if (textSettingsDirty && canSaveTextSettings()) saveTextSettingsIfDirty();
+  stepSectionBuild();
+  return false;
+}
 
-  // Drive any in-progress incremental section build forward, off the page-turn critical path.
-  // No window condition: stopping once the build was BUILD_WINDOW_AHEAD pages past the reader
-  // left isBuilding() true for the rest of the session, so the chapter never finalized and the
-  // status bar kept its "~" forever. Two pages per tick, only when the render lock is free and
-  // the heap gate is open.
-  {
-    RenderLock lock{RenderLock::Try{}};
-    // The heap gate is re-read inside the lock: a render that won the lock race can expand
-    // retained glyph buffers, invalidating a pre-lock reading.
-    // Not under an open toolbar or panel: those repaint straight onto the page in the framebuffer.
-    // A button is down: the next loop frames act on it first.
-    if (lock.held() && overlay == Overlay::None && backgroundBuildWanted() && !buttonContactClosed()) {
-      if (buildTickHeapGate()) {
-        // A build step can lend the framebuffer (image probes), which hands it back white while
-        // the panel still shows the page; redraw so nothing is later painted over the blank buffer.
-        const uint32_t loansBefore = renderer.frameBufferLoanCount();
-        const bool built =
-            section->buildSomeMore(BACKGROUND_BUILD_PAGES_PER_TICK, BACKGROUND_BUILD_BUDGET_MS, &buttonContactClosed);
-        if (renderer.frameBufferLoanCount() != loansBefore) {
-          pageBufferStale = true;
-          requestUpdate();
-        }
-        if (!built) {
-          LOG_ERR("ERS", "Background section build failed");
-          backgroundBuildFailedSpine = currentSpineIndex;
-          placeToOpen.setPage(section->currentPage);
-          section.reset();
-          requestUpdate();
-        } else if (section->isBuildComplete() && applyDeferredReposition()) {
-          // The chapter re-paginated since the saved progress (settings changed): we now know the
-          // real page count, so re-render at the remapped page. No-op for an unchanged resume.
-          requestUpdate();
-        }
-      } else if (millis() - buildHeapPausedSinceMs_ >= BACKGROUND_BUILD_STALL_MS) {
-        LOG_INF("ERS", "Background build stalled on heap (free=%u maxAlloc=%u); suspending it", ESP.getFreeHeap(),
-                ESP.getMaxAllocHeap());
-        suspendSectionBuild();
-        // Not a failure: the partial serves its pages and crossing its watermark extends it in
-        // render(). The lazy background restart waits until the heap recovers, a bounded number
-        // of times, so a build that keeps stalling stops retrying.
-        if (stallRestartsLeft > 0) {
-          stallRestartsLeft--;
-        } else {
-          partialRebuildStartFailed = true;
-        }
-        // Redraw with the heap back: a picture the page deferred is decoded by the warm that
-        // follows a render, and nothing else would render until the next key press.
-        requestUpdate();
-        buildHeapPaused = false;
-      }
-    }
+void EpubReaderActivity::readerLoop() {
+  if (panelPageReady.exchange(false, std::memory_order_acquire)) {
+    const auto panel = panelAfterRender.exchange(PanelAfterRender::None, std::memory_order_relaxed);
+    if (panel == PanelAfterRender::Footnotes) openFootnotesPanel();
+    if (panel == PanelAfterRender::Translation) openTranslationPanel();
+    return;
   }
+  // Cancel any in-flight background image warm the moment the user touches a button -- BEFORE
+  // any handler below can request a render, push a subactivity, or pop this activity (push/pop
+  // block on the RenderLock the warm's render() call is still holding; the warm polls this
+  // stamp per decode block, so the wait stays in the milliseconds).
+  if (mappedInput.wasAnyPressed()) cancelImageWork();
+  if (runBackgroundWork()) return;
 
   // End-of-Book screen reached (currentSpineIndex == spine count) means the book is
   // finished. Two independent finished-book features key off this same condition.
@@ -4108,7 +4132,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         ImageBlock::releaseRenderCache();
         verticalSection->releasePageCache();
       }
-      // The idle image refine (readerLoop) counts its wait from here.
+      // The idle image refine (stepImageRefine()) counts its wait from here.
       lastRenderCompleteMs = millis();
     }
 
@@ -5756,7 +5780,7 @@ void EpubReaderActivity::presentImagePage(const ImagePageSpec& spec, DrawPage&& 
   if (!imageRetryRequested_.exchange(false, std::memory_order_relaxed)) {
     imageRetryKey_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
   }
-  // A failed decode queues the idle step too, even without grays: readerLoop redraws the page then.
+  // A failed decode queues the idle step too, even without grays: stepImageRefine() redraws the page then.
   if ((grayTones && renderer.grayscaleCapabilities().supported()) || ImageBlock::renderHadDecodeFailure()) {
     pendingImageRefine_.store(imageRefineKey(spec.page), std::memory_order_relaxed);
   }
