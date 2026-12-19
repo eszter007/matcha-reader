@@ -749,8 +749,8 @@ void EpubReaderActivity::stepCharScan() {
   if (overlay != Overlay::None || lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < CHAR_SCAN_IDLE_MS) {
     return;
   }
-  if (verticalBuildInProgress_.load(std::memory_order_relaxed) || (section && section->isBuilding()) ||
-      RenderLock::peek() || inputHeld() || charScanErrors > epub->getSpineItemsCount()) {
+  if (verticalLoad_.loading() || (section && section->isBuilding()) || RenderLock::peek() || inputHeld() ||
+      charScanErrors > epub->getSpineItemsCount()) {
     return;
   }
   if (ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP || ESP.getMaxAllocHeap() <= CHAR_SCAN_MIN_MAX_ALLOC) return;
@@ -1255,8 +1255,7 @@ void EpubReaderActivity::readerLoop() {
   // Held back while a vertical chapter still builds between frames: the refine decodes the image
   // again in the heap the layout needs. It runs once the chapter is done.
   if (pendingRefine != NO_IMAGE_REFINE && (section || verticalSection) && lastRenderCompleteMs != 0 &&
-      !verticalBuildInProgress_.load(std::memory_order_relaxed) &&
-      millis() - lastRenderCompleteMs >= IMAGE_REFINE_IDLE_MS && !RenderLock::peek()) {
+      !verticalLoad_.loading() && millis() - lastRenderCompleteMs >= IMAGE_REFINE_IDLE_MS && !RenderLock::peek()) {
     const uint32_t currentKey = (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(shownPage(0));
     if (pendingRefine == currentKey &&
         pendingImageRefine_.compare_exchange_strong(pendingRefine, NO_IMAGE_REFINE, std::memory_order_relaxed)) {
@@ -1389,8 +1388,7 @@ void EpubReaderActivity::readerLoop() {
   // into the framebuffer the overlay paints over. A held button or finger goes first.
   // Not in a frame that brought a press or release either: the input below acts first, and a menu
   // opening must not wait behind a slice or the render a finished build requests.
-  if (verticalBuildInProgress_.load(std::memory_order_relaxed) && !inputHeld() && !mappedInput.wasAnyPressed() &&
-      !mappedInput.wasAnyReleased()) {
+  if (verticalLoad_.loading() && !inputHeld() && !mappedInput.wasAnyPressed() && !mappedInput.wasAnyReleased()) {
     RenderLock lock{RenderLock::Try{}};
     const bool drawsNothing =
         verticalSection && verticalSection->pendingPageRequest() < 0 && !verticalSection->buildNoticePending();
@@ -1799,7 +1797,7 @@ void EpubReaderActivity::readerLoop() {
   // pageTurn(), but unreachable in practice for a button press, which is the only way a reader
   // turns a page. Let presses through while a build runs; pageTurn() routes them to the build,
   // which serves each page as it is laid out.
-  const bool buildServingTurns = verticalBuildInProgress_.load(std::memory_order_relaxed);
+  const bool buildServingTurns = verticalLoad_.loading();
   const bool turnGuardActive =
       !buildServingTurns && (RenderLock::peek() || (millis() - lastPageTurnTime) < kMinManualTurnGapMs);
   if (pendingManualTurn != 0 && !turnGuardActive) {
@@ -2999,29 +2997,29 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   //
   // FIRST, ahead of the RenderLock below: the render task holds that lock for the whole build,
   // so taking it here would freeze the loop task until the chapter finishes -- exactly the wait
-  // this branch exists to avoid. Nothing here needs it. The branch only writes atomics the build
-  // polls, and the section cannot be destroyed while its own build is running on it.
-  if (verticalBuildInProgress_.load(std::memory_order_relaxed)) {
-    const std::lock_guard<std::mutex> turnGuard(buildTurnMutex_);
-    const int shown = earlyDisplayedPage_.load(std::memory_order_relaxed);
-    if (shown >= 0 && verticalSection) {
-      if (isForwardTurn) {
-        // Served by the build itself, the moment the page is laid out (the next slice reads it back
-        // if it already is). Not drawn by render() between slices: a full page render's glyph and
-        // font working set next to the build's own ran the heap out mid-build (device log: OOM on
-        // the page index after three turns).
-        verticalSection->requestPageDuringBuild(shown + 1);
-        // Also kept here: a page behind the build's frontier is served by a read-back that a tight
-        // heap refuses, and the turn would then be lost. tickVerticalBuild() lands on it at the end.
-        midBuildTurnTarget_ = shown + 1;
-      } else {
-        // Backward needs a page already written, which means a cache read-back the build's own
-        // working set cannot fund. Say so instead of ignoring the press.
-        verticalSection->requestBuildNotice();
-      }
-    }
+  // this branch exists to avoid. The branch only leaves requests the build polls.
+  if (verticalLoad_.loading()) {
     lastPageTurnTime = millis();
-    return isForwardTurn && shown >= 0 && verticalSection;
+    if (!verticalSection) return false;
+    if (!isForwardTurn) {
+      // Backward needs a page already written, which means a cache read-back the build's own
+      // working set cannot fund. Say so instead of ignoring the press.
+      if (verticalLoad_.page() >= 0) verticalSection->requestBuildNotice();
+      return false;
+    }
+    // Served by the build itself, the moment the page is laid out (the next slice reads it back
+    // if it already is). Not drawn by render() between slices: a full page render's glyph and
+    // font working set next to the build's own ran the heap out mid-build (device log: OOM on
+    // the page index after three turns).
+    // verticalLoad_ keeps the page too: one behind the build's frontier is served by a read-back
+    // that a tight heap refuses. tickVerticalBuild() lands on it at the end.
+    return verticalLoad_.turnForward([this](const int page) { verticalSection->requestPageDuringBuild(page); });
+  }
+  // The chapter was dropped while it loaded and is not drawn again yet. A remote's turn still arrives
+  // here and would skip a chapter.
+  if (verticalLoad_.dropped()) {
+    requestUpdate();
+    return false;
   }
 
   // A page turn is authoritative: do not let a resume/reflow position captured
@@ -3240,9 +3238,8 @@ bool EpubReaderActivity::skipPages(const int amount) {
   const bool insideChapter = (section || verticalSection) && shownPage(0) > 0;
   // Back on the book's first page goes nowhere and must not replace a useful origin.
   if (!forward && !insideChapter && currentSpineIndex == 0) return false;
-  if (!forward && insideChapter && verticalBuildInProgress_.load(std::memory_order_relaxed)) {
+  if (!forward && insideChapter && verticalLoad_.loading()) {
     // The build ends on the page it showed and would undo this: refused until then, as in pageTurn().
-    const std::lock_guard<std::mutex> turnGuard(buildTurnMutex_);
     if (verticalSection) verticalSection->requestBuildNotice();
     return false;
   }
@@ -3292,6 +3289,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     ~RelayoutTaken() { taken.store(seen); }
   } relayoutTaken{relayoutsTaken_, relayoutsRequested_.load()};
   if (leavingReader()) return;  // nobody will see this frame
+  verticalLoad_.renderStarted();
   // Here rather than in renderContents(), so vertical pages get the reading waveform too.
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   // Presses from here on are what the speculative tail gives way to (nextTurnAlreadyRequested,
@@ -3423,6 +3421,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       }
       section.reset();
       dropVerticalSection();
+      verticalLoad_.renderStarted();  // this render draws the page again, maybe straight from the cache
       // The relayout repaints THIS page with its lines shifted under whatever the panel
       // already shows. A mid-cycle FAST erases the old glyphs with the weak DU transition
       // only, leaving the previous layout crisply superimposed (photographed on device
@@ -3490,19 +3489,12 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     // finished chapter in RAM. It takes the positioning below exactly as a build that ran to the
     // end here, rather than a reload -- a degraded build stamps its file stale for the NEXT open,
     // and reloading it now would start the whole build over.
-    // Only for the section whose build finished: dropVerticalSection() clears it, and a null section
-    // has nothing to place.
-    const bool finishedBetweenFrames = verticalBuildFinished_ && verticalSection != nullptr;
-    verticalBuildFinished_ = false;
+    const bool finishedBetweenFrames = verticalLoad_.takeFinished();
     if (!verticalSection || (finishedBetweenFrames && !verticalSection->isBuilding())) {
       if (!finishedBetweenFrames) {
         LOG_DBG("ERS", "Loading vertical section, index: %d", currentSpineIndex);
         prewarmedVPage_ = -1;     // fresh section: whatever sits in the mini-font cache is stale
         lastRenderedVPage_ = -1;  // its first page is a new page for the post-render warm
-        // A build dropped with its section leaves its early page and its flags: not this chapter's.
-        earlyPageActuallyDisplayed_ = false;
-        earlyDisplayedPage_.store(-1, std::memory_order_relaxed);
-        verticalBuildInProgress_.store(false, std::memory_order_relaxed);
         // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
         // instead of returning null, and this allocation can land on a badly fragmented heap.
         verticalSection = makeUniqueNoThrow<VerticalSection>(epub, currentSpineIndex, renderer);
@@ -3560,11 +3552,11 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         // estimate otherwise -- the post-build render corrects the rare off-by-a-few case
         // with its one refresh. A target beyond the final page count (e.g. the "last page"
         // sentinel when paging backwards) simply never fires the hook -- classic path again.
-        // Seed earlyDisplayedPage_ with the target page (not -1) BEFORE the build starts, so a
+        // Seed the load with the target page BEFORE the build starts, so a
         // page turn pressed in the first seconds -- before the early-render hook has fired --
         // still has a valid baseline to offset from and records its request, instead of being
         // silently dropped. Percent jumps set no hook (they need the final pageCount), so they
-        // keep -1 and mid-build turns stay inert there, matching the classic wait path.
+        // have no page and mid-build turns stay inert there, matching the classic wait path.
         int earlyTarget = -1;
         if (!pendingPercentJump) {
           earlyTarget = landingPage;
@@ -3572,10 +3564,9 @@ void EpubReaderActivity::render(RenderLock&& lock) {
           verticalSection->setBuildNoticeHook(this, &EpubReaderActivity::buildNoticeThunk);
         }
 
-        earlyPageActuallyDisplayed_ = false;
-        earlyDisplayedPage_.store(earlyTarget, std::memory_order_relaxed);
-        midBuildTurnTarget_ = -1;
-        verticalBuildInProgress_.store(true, std::memory_order_relaxed);
+        verticalLoad_.begin(earlyTarget);
+        verticalTickCount_ = 0;
+        verticalTickBusyMs_ = 0;
         // Lay out only until the reader's page is on screen (the early render fires inside a
         // slice), then hand the rest to loop()'s ticks (tickVerticalBuild): between slices the
         // menu and word lookup open at once instead of after the whole chapter. A percent jump has
@@ -3598,10 +3589,10 @@ void EpubReaderActivity::render(RenderLock&& lock) {
             }
           }
           anchorPreviewBuild_ = false;
-          anchorPreviewShown_.store(earlyPageActuallyDisplayed_, std::memory_order_relaxed);
+          anchorPreviewShown_.store(verticalLoad_.pageDrawn(), std::memory_order_relaxed);
           verticalSection->setAnchor(*cachedVisibleTextOffset, /*previewOnly=*/false, &anchorPageThunk);
           if (leavingReader()) {
-            verticalBuildInProgress_.store(false, std::memory_order_relaxed);
+            verticalLoad_.stop();
             return;
           }
         }
@@ -3609,7 +3600,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
                                               ? VerticalSection::BuildStep::InProgress
                                               : VerticalSection::BuildStep::Failed;
         const uint32_t buildStartMs = millis();
-        while (step == VerticalSection::BuildStep::InProgress && !(earlyTarget >= 0 && earlyPageActuallyDisplayed_) &&
+        while (step == VerticalSection::BuildStep::InProgress && !(earlyTarget >= 0 && verticalLoad_.pageDrawn()) &&
                !leavingReader()) {
           if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
             showBuildPopup();
@@ -3632,7 +3623,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
           showPendingSyncSaveError();
           return;
         }
-        verticalBuildInProgress_.store(false, std::memory_order_relaxed);
+        verticalLoad_.stop();
         const bool built = step == VerticalSection::BuildStep::Done;
         if (!built) {
           LOG_ERR("ERS", "Failed to build vertical section");
@@ -3644,7 +3635,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
 
         // Mid-build page turns moved the displayed page; the position the user READ to is
         // the truth now, not the pre-build progress restore.
-        const int shown = earlyDisplayedPage_.load(std::memory_order_relaxed);
+        const int shown = verticalLoad_.page();
         if (shown >= 0) {
           pendingPageJump.reset();
           nextPageNumber = shown;
@@ -3713,9 +3704,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     // While the chapter is still building, the early page's bookkeeping is the baseline mid-build
     // turns offset from: a render then (the menu opening over the page) draws normally and leaves it.
     const bool stillBuilding = verticalSection->isBuilding();
-    if (!stillBuilding && earlyPageActuallyDisplayed_ &&
-        earlyDisplayedPage_.exchange(-1, std::memory_order_relaxed) == verticalSection->currentPage) {
-      earlyPageActuallyDisplayed_ = false;
+    if (!stillBuilding && verticalLoad_.takeDrawnPage(verticalSection->currentPage)) {
       lastRenderedVPage_ = verticalSection->currentPage;
       saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount, verticalOverride,
                    furiganaOverride);
@@ -3730,10 +3719,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       showPendingSyncSaveError();
       return;
     }
-    if (!stillBuilding) {
-      earlyPageActuallyDisplayed_ = false;
-      earlyDisplayedPage_.store(-1, std::memory_order_relaxed);
-    } else if (earlyPageActuallyDisplayed_ && verticalSection->currentPage >= verticalSection->pageCount) {
+    if (stillBuilding && verticalLoad_.pageDrawn() && verticalSection->currentPage >= verticalSection->pageCount) {
       // An anchored preview showed a page the full build has not written yet. The screen already
       // shows it; drawing now would put "out of bounds" in the framebuffer.
       LOG_DBG("ERS", "Page %d not laid out yet (%u so far); keeping the early page", verticalSection->currentPage,
@@ -3931,7 +3917,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     const auto grayscale = renderer.grayscaleCapabilities();
     const bool textAa = !imagePageDisplayed && !textPageHasImages && SETTINGS.textAntiAliasing &&
                         grayscale.supported() && grayscale.base != HalDisplay::GrayscaleBase::Combined &&
-                        !verticalBuildInProgress_.load(std::memory_order_relaxed);
+                        !verticalLoad_.loading();
     // An async B/W refresh is a valid base for the planes only where the panel says so (asyncBase);
     // elsewhere (the X4 Pro's UC8279) AA pages take the blocking displayGrayscaleBase() below.
     const bool overlapRefresh =
@@ -4464,7 +4450,7 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
   // illustration is a cache read + FAST pass instead of a multi-second decode. Cancellable per
   // decode block the moment any input or queued render arrives.
   // Not while a vertical chapter is still building between frames: a decode needs the heap it lays out in.
-  if (!verticalBuildInProgress_.load(std::memory_order_relaxed)) warmNextPageImageCache(viewportWidth, viewportHeight);
+  if (!verticalLoad_.loading()) warmNextPageImageCache(viewportWidth, viewportHeight);
 
   // Glyphs of a damaged .cpfont draw as blanks; say why, once per loaded font.
   if (SdCardFont::takeCorruptGlyphNotice()) {
@@ -4488,8 +4474,8 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
     // chapter is still being built in slices (a live Text/Page change) on a board
     // without PSRAM: the copy would take the heap the build needs, and the panels
     // re-render the page without one. With PSRAM the copy lives there.
-    const bool building = verticalBuildInProgress_.load(std::memory_order_relaxed) ||
-                          (verticalSection && verticalSection->isBuilding()) || (section && section->isBuilding());
+    const bool building = verticalLoad_.loading() || (verticalSection && verticalSection->isBuilding()) ||
+                          (section && section->isBuilding());
     if (building && !HalMemory::hasPsram()) {
       discardOverlayPage();
     } else {
@@ -4691,7 +4677,7 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   // Nothing speculative while this chapter's own vertical build is still running between frames:
   // its working set is resident, and every allocation here fragments the heap it lays out in
   // (device log: a tail running between slices left the build dropping text, 636 pages for 368).
-  const bool chapterBuilding = verticalBuildInProgress_.load(std::memory_order_relaxed);
+  const bool chapterBuilding = verticalLoad_.loading();
   if (!chapterBuilding) silentIndexNextChapterIfNeeded(viewportWidth, viewportHeight);
 
   // The build above can run for seconds. Input may have arrived after the first sample, so check
@@ -5379,8 +5365,7 @@ void EpubReaderActivity::updateChapterPageSpan(const uint16_t viewportWidth, con
   // after a mode switch is the entire rebuild: the status bar showed "203/203" where the other
   // mode showed "228/258". The live chapter's own count costs nothing, and the byte-share
   // estimate for the rest is arithmetic, so the chapter-wide numbers are available immediately.
-  const bool buildActive =
-      verticalBuildInProgress_.load(std::memory_order_relaxed) || (section && section->isBuilding());
+  const bool buildActive = verticalLoad_.loading() || (section && section->isBuilding());
 
   // Memo key: the raw watermark, which advances as the build lays pages out.
   const int livePages = builtPageCount(0);
@@ -5951,7 +5936,7 @@ void EpubReaderActivity::buildNoticeThunk(void* ctx) {
   // later request is made; during layout the framebuffer is available and this draws at once.
   if (!self->renderer.hasFrameBuffer()) return;
   // Asked for before the reader's page appeared, which it now has: nothing to wait for.
-  if (self->earlyPageActuallyDisplayed_) return;
+  if (self->verticalLoad_.pageDrawn()) return;
   GUI.drawPopup(self->renderer, tr(STR_LOADING_POPUP));
   // The page render that follows repaints the whole screen over this, and a plain FAST leaves
   // the popup's glyphs ghosting underneath; take the absolute pass.
@@ -5960,8 +5945,7 @@ void EpubReaderActivity::buildNoticeThunk(void* ctx) {
 
 void EpubReaderActivity::tickVerticalBuild() {
   if (!verticalSection || !verticalSection->isBuilding()) {
-    // The section was dropped mid-build (settings change, leaving the reader): nothing to finish.
-    verticalBuildInProgress_.store(false, std::memory_order_relaxed);
+    verticalLoad_.stop();
     return;
   }
   if (verticalTickCount_ == 0) verticalTickWallStartMs_ = millis();
@@ -5972,9 +5956,6 @@ void EpubReaderActivity::tickVerticalBuild() {
   if (step == VerticalSection::BuildStep::InProgress) return;
   LOG_DBG("ERS", "Background build: %u ticks, %u ms in slices over %u ms", static_cast<unsigned>(verticalTickCount_),
           static_cast<unsigned>(verticalTickBusyMs_), static_cast<unsigned>(millis() - verticalTickWallStartMs_));
-  verticalTickCount_ = 0;
-  verticalTickBusyMs_ = 0;
-  verticalBuildInProgress_.store(false, std::memory_order_relaxed);
   if (step == VerticalSection::BuildStep::Failed) {
     LOG_ERR("ERS", "Failed to build vertical section");
     failedVerticalSpineIndex = currentSpineIndex;
@@ -5983,12 +5964,10 @@ void EpubReaderActivity::tickVerticalBuild() {
     return;
   }
   // As after a build that ran to the end inside render(): the page the user read to is the truth
-  // now. render() places it against the final page count (verticalBuildFinished_) and keeps the
+  // now. render() places it against the final page count and keeps the
   // early-rendered page on screen without a refresh.
   // A forward turn the build had not served yet still counts: land on the page it asked for.
-  const int requested = midBuildTurnTarget_ >= 0 ? midBuildTurnTarget_ : verticalSection->pendingPageRequest();
-  midBuildTurnTarget_ = -1;
-  const int shown = requested >= 0 ? requested : earlyDisplayedPage_.load(std::memory_order_relaxed);
+  const int shown = verticalLoad_.finishBetweenFrames(verticalSection->pendingPageRequest());
   if (shown >= 0) {
     pendingPageJump.reset();
     nextPageNumber = shown;
@@ -5997,7 +5976,6 @@ void EpubReaderActivity::tickVerticalBuild() {
     cachedVisibleTextOffset.reset();
     cachedChapterTotalPageCount = 0;
   }
-  verticalBuildFinished_ = true;
   // Under an open toolbar or panel the page on screen is already right; render() places the finished
   // chapter when the overlay closes, so the overlay is not repainted from under the reader.
   if (!overlayDrawn()) requestUpdate();
@@ -6005,27 +5983,22 @@ void EpubReaderActivity::tickVerticalBuild() {
 
 void EpubReaderActivity::requestVerticalBuildNotice() {
   // Not once the reader's page is on screen: the menu opens over it without waiting for the build.
-  if (earlyPageActuallyDisplayed_) return;
-  if (verticalBuildInProgress_.load(std::memory_order_relaxed) && verticalSection) {
+  if (verticalLoad_.pageDrawn()) return;
+  if (verticalLoad_.loading() && verticalSection) {
     verticalSection->requestBuildNotice();
   }
 }
 
 void EpubReaderActivity::anchorPageThunk(void* ctx, const int pageIndex) {
   auto* self = static_cast<EpubReaderActivity*>(ctx);
-  const std::lock_guard<std::mutex> turnGuard(self->buildTurnMutex_);
   self->anchorRealPage_.store(pageIndex, std::memory_order_relaxed);
   if (self->anchorSeedPage_ < 0) return;
   // Everything so far counted pages from the estimate; from here they count from the real index.
-  const int delta = pageIndex - self->anchorSeedPage_;
-  const auto rebase = [delta](const int page) { return page >= 0 ? std::max(0, page + delta) : page; };
-  if (self->verticalSection) {
+  self->verticalLoad_.shiftPages(pageIndex - self->anchorSeedPage_, [self](const auto& shift) {
+    if (!self->verticalSection) return;
     const int req = self->verticalSection->pendingPageRequest();
-    if (req >= 0) self->verticalSection->requestPageDuringBuild(rebase(req));
-  }
-  self->midBuildTurnTarget_ = rebase(self->midBuildTurnTarget_);
-  self->earlyDisplayedPage_.store(rebase(self->earlyDisplayedPage_.load(std::memory_order_relaxed)),
-                                  std::memory_order_relaxed);
+    if (req >= 0) self->verticalSection->requestPageDuringBuild(shift(req));
+  });
 }
 
 void EpubReaderActivity::earlyRenderVerticalPageThunk(void* ctx, const VerticalPage& page, const int pageIndex) {
@@ -6045,11 +6018,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
     const bool same =
         isAnchorPage && page.visibleTextOffset == anchorPreviewStart_ && page.glyphs.size() == anchorPreviewGlyphs_;
     if (same) {
-      {
-        const std::lock_guard<std::mutex> turnGuard(buildTurnMutex_);
-        earlyDisplayedPage_.store(pageIndex, std::memory_order_relaxed);
-        if (pageIndex >= midBuildTurnTarget_) midBuildTurnTarget_ = -1;
-      }
+      verticalLoad_.reachPage(pageIndex);
       if (verticalSection) verticalSection->currentPage = pageIndex;
       return;
     }
@@ -6058,11 +6027,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
               static_cast<unsigned>(page.visibleTextOffset));
     }
   }
-  {
-    const std::lock_guard<std::mutex> turnGuard(buildTurnMutex_);
-    earlyDisplayedPage_.store(pageIndex, std::memory_order_relaxed);
-    if (pageIndex >= midBuildTurnTarget_) midBuildTurnTarget_ = -1;  // that turn has been served
-  }
+  verticalLoad_.reachPage(pageIndex);
   if (leavingReader()) return;
   if (anchorPreviewBuild_) {
     anchorPreviewStart_ = page.visibleTextOffset;
@@ -6120,7 +6085,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   // A relayout in place owes the HALF pass (see the reflow in render()): the early page takes it, so
   // the page after the build is not drawn again only to clear the old layout.
   ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-  earlyPageActuallyDisplayed_ = true;
+  verticalLoad_.markPageDrawn();
   earlyPageLoanCount_ = renderer.frameBufferLoanCount();
   // The build resumes the moment this returns and needs its headroom back: the prewarm above
   // re-claimed font page slots and the glyph slab that the build path released before starting,
@@ -6257,7 +6222,7 @@ bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, 
     const VerticalPage* vpage = verticalSection->getPage();
     // A chapter still being laid out cannot serve its page here; the lookup panel can (it drops
     // the build and keeps the page), and finds no word if the tap was not on one.
-    if (!vpage) return verticalBuildInProgress_.load(std::memory_order_relaxed);
+    if (!vpage) return verticalLoad_.loading();
     forEachVerticalClipCell(renderer, *vpage, fontId, left + SETTINGS.screenMargin, top + SETTINGS.screenMargin, &hit,
                             [](void* ctx, const VerticalClipCell& cell) {
                               auto& h = *static_cast<Hit*>(ctx);
@@ -6473,7 +6438,7 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
                                                     const int dragY) {
   if (!verticalSection || !epub) return;
   // The page is copied below; a running build could still replace the section underneath.
-  if (verticalBuildInProgress_.load(std::memory_order_relaxed)) {
+  if (verticalLoad_.loading()) {
     LOG_ERR("CLIP", "Vertical chapter still building; clipping selection refused");
     requestUpdate();
     return;
@@ -6925,9 +6890,9 @@ void EpubReaderActivity::stepDictionaryIndexing() {
   constexpr uint32_t INDEX_SLICE_ALLOC = 20 * 1024;  // to keep going: page and section work come first
   // Japanese, and Chinese with its converted dictionary, look up through the scan panel instead.
   if (!epub || hideGenericLookup() || prescan_ || ESP.getMaxAllocHeap() < INDEX_SLICE_ALLOC ||
-      verticalBuildInProgress_.load(std::memory_order_relaxed) || (section && section->isBuilding()) ||
-      overlay != Overlay::None || lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < INDEX_REST_MS ||
-      mappedInput.anyButtonDownRaw() || RenderLock::peek()) {
+      verticalLoad_.loading() || (section && section->isBuilding()) || overlay != Overlay::None ||
+      lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < INDEX_REST_MS || mappedInput.anyButtonDownRaw() ||
+      RenderLock::peek()) {
     return;
   }
   if (!dictIndexListed_) {
@@ -6952,9 +6917,9 @@ void EpubReaderActivity::stepSpxBuild() {
   constexpr uint32_t SPX_MIN_ALLOC = 20 * 1024;
   if (spxChecked_ && !spxBuilder_) return;
   if (!epub || !(isJapaneseBook() || isChineseBook()) || !DictIndex::isAvailable() || prescan_ ||
-      verticalBuildInProgress_.load(std::memory_order_relaxed) || (section && section->isBuilding()) ||
-      overlay != Overlay::None || lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < SPX_REST_MS ||
-      mappedInput.anyButtonDownRaw() || RenderLock::peek() || ESP.getMaxAllocHeap() < SPX_MIN_ALLOC) {
+      verticalLoad_.loading() || (section && section->isBuilding()) || overlay != Overlay::None ||
+      lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < SPX_REST_MS || mappedInput.anyButtonDownRaw() ||
+      RenderLock::peek() || ESP.getMaxAllocHeap() < SPX_MIN_ALLOC) {
     return;
   }
   if (!spxBuilder_) {
@@ -6984,10 +6949,9 @@ void EpubReaderActivity::stepLookupPrescan() {
   // X3/X4 cannot spare in the background, and a lookup there still scans on open.
   // Without a current .spx a page's scan takes tens of seconds: check for it first.
   if (page < 0 || !epub || !spxChecked_ || spxBuilder_ || HalMemory::getPsramHeap().totalBytes == 0 ||
-      !DictIndex::isAvailable() || !(isJapaneseBook() || isChineseBook()) ||
-      verticalBuildInProgress_.load(std::memory_order_relaxed) || (section && section->isBuilding()) ||
-      overlay != Overlay::None || lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < PRESCAN_REST_MS ||
-      mappedInput.anyButtonDownRaw()) {
+      !DictIndex::isAvailable() || !(isJapaneseBook() || isChineseBook()) || verticalLoad_.loading() ||
+      (section && section->isBuilding()) || overlay != Overlay::None || lastRenderCompleteMs == 0 ||
+      millis() - lastRenderCompleteMs < PRESCAN_REST_MS || mappedInput.anyButtonDownRaw()) {
     return;
   }
   const std::string cachePath = epub->getCachePath() + "/wlscan.bin";
@@ -7173,7 +7137,7 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
       // front because the build only advances in this activity's loop. Drop the build, keep the
       // page; render() lays the chapter out again, in the background, at this page once the panel
       // closes.
-      if (verticalBuildInProgress_.load(std::memory_order_relaxed) && verticalSection->isBuilding()) {
+      if (verticalLoad_.loading() && verticalSection->isBuilding()) {
         lookupSpan_ = sectionPageSpan();
         lookupPageHeld_ = verticalSection->abandonBuildKeepingPage(pageIndex, lookupPage_);
         if (lookupPageHeld_) {
@@ -7183,11 +7147,6 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
           LOG_ERR("ERS", "Word lookup: page %d not readable after dropping the build", pageIndex);
         }
         dropVerticalSection();
-        verticalBuildInProgress_.store(false, std::memory_order_relaxed);
-        verticalTickCount_ = 0;
-        verticalTickBusyMs_ = 0;
-        earlyDisplayedPage_.store(-1, std::memory_order_relaxed);
-        midBuildTurnTarget_ = -1;
         nextPageNumber = pageIndex;
         // pageIndex is in the dropped build's pagination; the offset saved at open would undo
         // turns made during it, as tickVerticalBuild() notes.
@@ -8005,7 +7964,7 @@ bool EpubReaderActivity::restorePageUnderOverlay() {
   // rendered again.
   owedOverlayOp_.store(static_cast<uint8_t>(OwedOverlayOp::None));
   const bool restore = (!xteinkClassPanel() || BoardConfig::isEegoA4()) && overlayPageStored && !pageBufferStale &&
-                       !verticalBuildFinished_ && !closeSnapshotStale_.exchange(false);
+                       !verticalLoad_.finished() && !closeSnapshotStale_.exchange(false);
   if (restore) {
     settleOverlayRefresh();
     // No baseline resync: the glass shows the chrome, and erasing it needs
@@ -8018,7 +7977,7 @@ bool EpubReaderActivity::restorePageUnderOverlay() {
   }
   // A build that finished under the overlay keeps its early page: render() repaints it with the
   // status bar, which erases the chrome.
-  if (verticalBuildFinished_ && !pageBufferStale) {
+  if (verticalLoad_.finished() && !pageBufferStale) {
     earlyPageNeedsRepaint_ = true;
   } else if (BoardConfig::isEegoA4()) {
     pagesUntilFullRefresh = 1;
@@ -8587,7 +8546,7 @@ void EpubReaderActivity::paintOverlayPopup() {
 // Not while a relayout is owed or its vertical build runs: the settings document would claim heap
 // while the build and its early page hold the most.
 bool EpubReaderActivity::canSaveTextSettings() const {
-  return relayoutsTaken_.load() == relayoutsRequested_.load() && !verticalBuildInProgress_.load();
+  return relayoutsTaken_.load() == relayoutsRequested_.load() && !verticalLoad_.loading();
 }
 
 void EpubReaderActivity::saveTextSettingsIfDirty() {
@@ -9277,7 +9236,7 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
     info.currentPage = position.displayPage();
     info.totalPages = position.totalPages;
     // A vertical chapter still laying out has a partial total, which would overstate progress.
-    if (epub && epub->getBookSize() > 0 && position.hasTotal() && !verticalBuildInProgress_) {
+    if (epub && epub->getBookSize() > 0 && position.hasTotal() && !verticalLoad_.loading()) {
       info.progressPercent = bookPercentFor(position);
       // 100 only on the last page of a fully laid-out chapter: rounding must not
       // report a long book finished early. Without the section that is unknown.
@@ -9299,7 +9258,7 @@ float EpubReaderActivity::textProgress() const {
   if (!epub || (!section && !verticalSection) || !position.hasTotal() || epub->getBookSize() == 0) return -1.0f;
   // A vertical chapter's page count covers only the pages laid out so far while it builds, which
   // would put the page on screen near the chapter's end.
-  if (verticalSection && verticalBuildInProgress_.load(std::memory_order_relaxed)) return -1.0f;
+  if (verticalSection && verticalLoad_.loading()) return -1.0f;
   return epub->calculateProgress(currentSpineIndex, position.chapterFraction());
 }
 
