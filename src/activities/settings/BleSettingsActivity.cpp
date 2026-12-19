@@ -32,6 +32,7 @@ constexpr StrId MAP_LABELS[] = {
     StrId::STR_BOOKMARK_OPTION, StrId::STR_FOOTNOTES,     StrId::STR_DICTIONARY,      StrId::STR_SYNC_PROGRESS,
     StrId::STR_SLEEP,           StrId::STR_FORCE_REFRESH, StrId::STR_NIGHT_MODE,      StrId::STR_TOGGLE_FRONTLIGHT};
 static_assert(std::size(MAP_ACTIONS) == std::size(MAP_LABELS));
+static_assert(std::size(MAP_ACTIONS) == static_cast<size_t>(bleturner::kLastAction), "every action needs a row");
 constexpr uint32_t SCAN_MS = 15000;
 constexpr unsigned long CLEAR_HOLD_MS = 700;
 }  // namespace

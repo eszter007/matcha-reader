@@ -2,6 +2,7 @@
 
 // What a remote button can open or mark on the page of a book.
 enum class RemoteShortcut { None, ReaderMenu, SaveQuote, Bookmark, Footnotes, Dictionary };
+inline constexpr RemoteShortcut kLastRemoteShortcut = RemoteShortcut::Dictionary;
 
 // One logical click per main-loop frame; never carry it into a newly opened screen.
 enum class RemoteButton {
