@@ -1,0 +1,132 @@
+#pragma once
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+
+// Where a vertical chapter is between "its layout started" and "the finished chapter is placed", and
+// which page the reader is on meanwhile. The layout runs in slices on the render and the loop task.
+//
+// begin() -> Loading -> stop()             the layout ended inside render()
+//                    -> finishBetweenFrames() -> Finished -> takeFinished()
+// Loading or Finished -> drop() -> Dropped -> renderStarted()
+class VerticalChapterLoad {
+ public:
+  static constexpr int NO_PAGE = -1;
+
+  // The chapter's pageCount is not final while this holds, so a turn goes to turnForward().
+  bool loading() const { return state.load(std::memory_order_relaxed) == State::Loading; }
+  // The layout ended between frames and render() has not placed the chapter yet.
+  bool finished() const { return state.load(std::memory_order_relaxed) == State::Finished; }
+  // The chapter went away before it was placed and no render has started since: a turn names no page.
+  bool dropped() const { return state.load(std::memory_order_relaxed) == State::Dropped; }
+
+  // The page on screen, or the one the layout is heading for until it is drawn. NO_PAGE when the
+  // final page count decides.
+  int page() const { return currentPage.load(std::memory_order_relaxed); }
+  // True once that page was drawn by the layout itself.
+  bool pageDrawn() const { return drawn.load(std::memory_order_relaxed); }
+
+  void begin(const int targetPage) {
+    const std::lock_guard<std::mutex> guard(turnMutex);
+    clearPages();
+    currentPage.store(targetPage, std::memory_order_relaxed);
+    state.store(State::Loading, std::memory_order_relaxed);
+  }
+
+  // The layout ended and the caller places the chapter itself; page() stays readable.
+  void stop() {
+    State expected = State::Loading;
+    state.compare_exchange_strong(expected, State::Idle, std::memory_order_relaxed);
+  }
+
+  // The layout ended between frames. Returns the page to land on: a forward turn not served yet wins
+  // over the page on screen. pendingRequest is the section's own unserved page, NO_PAGE for none.
+  int finishBetweenFrames(const int pendingRequest) {
+    const std::lock_guard<std::mutex> guard(turnMutex);
+    const int requested = turnTarget != NO_PAGE ? turnTarget : pendingRequest;
+    turnTarget = NO_PAGE;
+    state.store(State::Finished, std::memory_order_relaxed);
+    return requested >= 0 ? requested : page();
+  }
+
+  // True once after finishBetweenFrames().
+  bool takeFinished() {
+    State expected = State::Finished;
+    return state.compare_exchange_strong(expected, State::Idle, std::memory_order_relaxed);
+  }
+
+  // The section is gone, and everything noted here was about it.
+  void drop() {
+    // Nothing to forget, as in every horizontal book: leave the mutex alone, its first lock allocates.
+    if (state.load(std::memory_order_relaxed) == State::Idle && page() == NO_PAGE) return;
+    const std::lock_guard<std::mutex> guard(turnMutex);
+    clearPages();
+    if (state.load(std::memory_order_relaxed) != State::Idle) state.store(State::Dropped, std::memory_order_relaxed);
+  }
+
+  void renderStarted() {
+    State expected = State::Dropped;
+    state.compare_exchange_strong(expected, State::Idle, std::memory_order_relaxed);
+  }
+
+  // A forward turn during the layout. request(page) runs under the same lock as the note, so a page
+  // renumbering cannot fall between the two. False when there is no page to count from.
+  template <typename Request>
+  bool turnForward(Request&& request) {
+    const std::lock_guard<std::mutex> guard(turnMutex);
+    const int shown = page();
+    if (shown < 0) return false;
+    turnTarget = shown + 1;
+    request(turnTarget);
+    return true;
+  }
+
+  // The layout reached this page and shows it; call before drawing, which takes a second or more, so
+  // a press meanwhile asks for the page after it.
+  void reachPage(const int index) {
+    const std::lock_guard<std::mutex> guard(turnMutex);
+    currentPage.store(index, std::memory_order_relaxed);
+    if (index >= turnTarget) turnTarget = NO_PAGE;
+  }
+
+  void markPageDrawn() { drawn.store(true, std::memory_order_relaxed); }
+
+  // Pages were counted from an estimate; from here they count from the real index. renumber(shift)
+  // moves the caller's own pages under the same lock, with shift(page) as the rule.
+  template <typename Renumber>
+  void shiftPages(const int delta, Renumber&& renumber) {
+    const std::lock_guard<std::mutex> guard(turnMutex);
+    const auto shift = [delta](const int index) { return index >= 0 ? std::max(0, index + delta) : index; };
+    renumber(shift);
+    turnTarget = shift(turnTarget);
+    currentPage.store(shift(page()), std::memory_order_relaxed);
+  }
+
+  // Forgets the page the layout drew. True when it is the one the finished chapter landed on, so the
+  // screen is already right.
+  bool takeDrawnPage(const int landedPage) {
+    const std::lock_guard<std::mutex> guard(turnMutex);
+    const bool same = pageDrawn() && page() == landedPage;
+    drawn.store(false, std::memory_order_relaxed);
+    currentPage.store(NO_PAGE, std::memory_order_relaxed);
+    return same;
+  }
+
+ private:
+  enum class State : uint8_t { Idle, Loading, Finished, Dropped };
+
+  void clearPages() {
+    currentPage.store(NO_PAGE, std::memory_order_relaxed);
+    drawn.store(false, std::memory_order_relaxed);
+    turnTarget = NO_PAGE;
+  }
+
+  std::atomic<State> state{State::Idle};
+  std::atomic<int> currentPage{NO_PAGE};
+  std::atomic<bool> drawn{false};
+  int turnTarget = NO_PAGE;  // the page the last unserved forward turn asked for; under turnMutex
+  // Orders a turn (loop task) against the layout's page (render or loop task). Held for a few stores.
+  std::mutex turnMutex;
+};
