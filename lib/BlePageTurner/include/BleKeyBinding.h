@@ -23,9 +23,9 @@ inline constexpr uint32_t kWaitMs = 15000;
 // hold should use the same number and pin it with a static_assert.
 inline constexpr uint32_t kHoldMs = 700;
 
-// Stored by value in settings.json (bits 28-31 of a slot): new actions go last, and the
+// Stored by value in settings.json (bits 26-31 of a slot): new actions go last, and the
 // numbers never change (a test pins them). The four moves are the remote's own;
-// ReaderMenu and SaveQuote are handed to the host, which runs its own action of that name.
+// the others are handed to the host, which runs its own action of that name.
 enum class Action : uint8_t {
   None,
   NextPage,
@@ -35,17 +35,34 @@ enum class Action : uint8_t {
   ReaderMenu,
   SaveQuote,
   Confirm,
-  Back
+  Back,
+  Sleep,
+  Refresh,
+  ToggleLight,
+  NightMode,
+  Bookmark,
+  Footnotes,
+  Dictionary
 };
+inline constexpr Action kLastAction = Action::Dictionary;
+static_assert(static_cast<uint8_t>(kLastAction) <= 63, "an action has six bits in a slot");
+
+// Actions that open or mark something on the page: they count as activity whatever the book says.
+constexpr bool isPageShortcut(const Action a) {
+  return a == Action::ReaderMenu || a == Action::SaveQuote || a == Action::Bookmark || a == Action::Footnotes ||
+         a == Action::Dictionary;
+}
 
 // One slot: bits 0-23 the button code (value | byte index << 8 | report id << 16),
 // bit 24 "hold", bit 25 "any report id" (built-in defaults only, since that remote's
-// report id has not been measured), bits 28-31 the action.
+// report id has not been measured), bits 28-31 the action's low four bits, bits 26-27 its high
+// two. Firmware that knows only the low four drops a slot with a high bit set.
 using Binding = uint32_t;
 inline constexpr uint32_t kCodeMask = 0x00FFFFFFu;
 inline constexpr uint32_t kHoldBit = 1u << 24;
 inline constexpr uint32_t kAnyReportBit = 1u << 25;
 inline constexpr uint8_t kActionShift = 28;
+inline constexpr uint8_t kActionHighShift = 26;
 
 inline constexpr uint8_t kMaxBindings = 8;  // 4 buttons x tap/hold
 inline constexpr uint8_t kMaxRemotes = 4;   // = BleKeyboardHost::kMaxBonds
@@ -57,16 +74,18 @@ struct RemoteTable {
 };
 
 constexpr Binding makeBinding(const uint32_t code, const bool hold, const Action action) {
-  return (code & kCodeMask) | (hold ? kHoldBit : 0u) | static_cast<uint32_t>(action) << kActionShift;
+  const auto a = static_cast<uint32_t>(action);
+  return (code & kCodeMask) | (hold ? kHoldBit : 0u) | (a & 0xFu) << kActionShift | (a >> 4 & 0x3u) << kActionHighShift;
 }
-constexpr Action actionOf(const Binding b) { return static_cast<Action>(b >> kActionShift); }
+constexpr Action actionOf(const Binding b) {
+  return static_cast<Action>(b >> kActionShift | (b >> kActionHighShift & 0x3u) << 4);
+}
 
-// A slot read from the card is kept only when every bit means something: an action
-// in range, a non-zero value, no unknown bit. Garbage is dropped rather than turned
+// A slot read from the card is kept only when it means something: an action in range
+// and a non-zero value. Garbage is dropped rather than turned
 // into a button that does something odd.
 constexpr bool valid(const Binding b) {
-  return (b & ~(kCodeMask | kHoldBit | kAnyReportBit | 0xF0000000u)) == 0 && (b & 0xFFu) != 0 &&
-         actionOf(b) != Action::None && static_cast<uint8_t>(actionOf(b)) <= static_cast<uint8_t>(Action::Back);
+  return (b & 0xFFu) != 0 && actionOf(b) != Action::None && actionOf(b) <= kLastAction;
 }
 
 constexpr bool matches(const Binding b, const uint32_t code, const bool hold) {
@@ -93,9 +112,11 @@ inline bool find(const RemoteTable& t, const Action action, Binding& out) {
 }
 
 inline const char* actionName(const Action action) {
-  static const char* const kNames[] = {"none",        "next",       "prev",    "next_chapter", "prev_chapter",
-                                       "reader_menu", "save_quote", "confirm", "back"};
-  return kNames[static_cast<uint8_t>(action) <= static_cast<uint8_t>(Action::Back) ? static_cast<uint8_t>(action) : 0];
+  static const char* const kNames[] = {
+      "none", "next",  "prev",    "next_chapter", "prev_chapter", "reader_menu", "save_quote", "confirm",
+      "back", "sleep", "refresh", "toggle_light", "night_mode",   "bookmark",    "footnotes",  "dictionary"};
+  static_assert(std::size(kNames) == static_cast<size_t>(kLastAction) + 1);
+  return kNames[action <= kLastAction ? static_cast<uint8_t>(action) : 0];
 }
 
 // "3:1=02" (report id 3, byte 1, value 0x02); "1=02" for an any-report default slot;

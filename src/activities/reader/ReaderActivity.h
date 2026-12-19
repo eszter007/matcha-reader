@@ -99,8 +99,8 @@ class ReaderActivity : public Activity {
   // would. Called from the loop task while the render task may hold the RenderLock.
   virtual void interruptBackgroundWork() {}
   virtual bool skipPages(int amount) { return pageTurn(amount > 0); }
-  // A Bluetooth remote asks for the reader menu (true) or a new clipping (false).
-  virtual bool remoteShortcut(bool /*readerMenu*/) { return false; }
+  virtual bool supportsRemoteShortcuts() const { return false; }
+  virtual bool remoteShortcut(RemoteShortcut /*shortcut*/) { return false; }
   virtual bool isAtEndOfBook() const { return false; }
   virtual void onReturnFromEndOfBook() {}
 

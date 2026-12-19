@@ -1633,12 +1633,7 @@ void EpubReaderActivity::readerLoop() {
   if (!endOfBookMenuOpen) {
     switch (mappedInput.homeButtonAction()) {
       case HomeButtonAction::Bookmark:
-        if (!showBookmarkMessage) {
-          addBookmark();
-          showBookmarkMessage = true;
-          bookmarkMessageTime = millis();
-          requestUpdate();
-        }
+        toggleBookmarkWithMessage();
         return;
       case HomeButtonAction::Sync:
         launchKOReaderSync();
@@ -1789,12 +1784,7 @@ void EpubReaderActivity::readerLoop() {
       (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FOOTNOTES && mappedInput.wasPowerSingleClick() &&
        !gpio.wasReleased(HalGPIO::BTN_DOWN)) ||
       (!endOfBookMenuOpen && mappedInput.sideActionFired(CrossPointSettings::SIDE_BTN_FOOTNOTES))) {
-    // Inside a followed footnote the press jumps back to the reference it was read from.
-    if (footnoteDepth > 0) {
-      restoreSavedPosition();
-    } else {
-      openFootnotesPanel();
-    }
+    toggleFootnotes();
     return;
   }
 
@@ -3216,15 +3206,29 @@ void EpubReaderActivity::beginLoanTimeSync() {
   });
 }
 
-bool EpubReaderActivity::remoteShortcut(const bool readerMenu) {
+bool EpubReaderActivity::remoteShortcut(const RemoteShortcut shortcut) {
   if (!section && !verticalSection) return false;
   automaticPageTurnActive = false;
-  if (readerMenu) {
-    openReaderMenu();
-  } else {
-    startClipSelection();
+  switch (shortcut) {
+    case RemoteShortcut::ReaderMenu:
+      openReaderMenu();
+      return true;
+    case RemoteShortcut::SaveQuote:
+      startClipSelection();
+      return true;
+    case RemoteShortcut::Bookmark:
+      toggleBookmarkWithMessage();
+      return true;
+    case RemoteShortcut::Footnotes:
+      toggleFootnotes();
+      return true;
+    case RemoteShortcut::Dictionary:
+      openDictionaryWordSelect(/*pageOnScreen=*/true);
+      return true;
+    case RemoteShortcut::None:
+      return false;
   }
-  return true;
+  return false;
 }
 
 bool EpubReaderActivity::isAtEndOfBook() const { return epub && currentSpineIndex >= epub->getSpineItemsCount(); }
@@ -7325,6 +7329,14 @@ void EpubReaderActivity::openTranslationFor(std::string text, const StrId title)
 // over the page that is already on screen, so there is no menu to return to on cancel.
 void EpubReaderActivity::openFootnoteSelect(const bool /*reopenMenuOnCancel*/) { openFootnotesPanel(); }
 
+void EpubReaderActivity::toggleFootnotes() {
+  if (footnoteDepth > 0) {
+    restoreSavedPosition();
+  } else {
+    openFootnotesPanel();
+  }
+}
+
 void EpubReaderActivity::openFootnotesPanel() {
   refreshSectionFootnotesIfBuilt();
   // Prefer the chapter-wide list (section file v32+); fall back to the current page's own
@@ -9210,6 +9222,14 @@ void EpubReaderActivity::addBookmark() {
   if (!BookmarkFile::save(epub->getPath(), cachedBookmarks)) {
     LOG_ERR("ERS", "Failed to save bookmarks");
   }
+  requestUpdate();
+}
+
+void EpubReaderActivity::toggleBookmarkWithMessage() {
+  if (showBookmarkMessage) return;
+  addBookmark();
+  showBookmarkMessage = true;
+  bookmarkMessageTime = millis();
   requestUpdate();
 }
 

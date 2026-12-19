@@ -95,13 +95,18 @@ class ActivityManager {
   uint32_t screenVisit = 0;
   // Remote input waiting for the drawing to end, for the screen visit it came in: net page turns
   // (+ forward), the latest click, and a long-press shortcut.
-  enum class QueuedShortcut : uint8_t { None, ReaderMenu, SaveQuote };
   int8_t queuedRemoteTurns = 0;
   RemoteButton queuedRemoteClick = RemoteButton::None;
-  QueuedShortcut queuedRemoteShortcut = QueuedShortcut::None;
+  RemoteShortcut queuedRemoteShortcut = RemoteShortcut::None;
+  // Turns pressed before a waiting bookmark: replayed first, so it marks the page they lead to.
+  int8_t queuedTurnsBeforeBookmark = 0;
   uint32_t queuedRemoteTurnVisit = 0;
   unsigned long queuedRemoteTurnAtMs = 0;
   void noteQueuedRemoteInput();
+  // A bookmark still waits for its page: later presses queue behind it, also once the drawing is done.
+  bool remoteBookmarkWaiting() const {
+    return queuedRemoteTurnVisit == screenVisit && queuedRemoteShortcut == RemoteShortcut::Bookmark;
+  }
   // The screen visit whose frame the render task painted last.
   std::atomic<uint32_t> paintedVisit{0};
 
@@ -167,8 +172,7 @@ class ActivityManager {
   // Replays what a remote sent while a page was still drawing: a click, a shortcut, or page turns.
   // Call every loop; true when something acted.
   bool applyQueuedRemoteInput();
-  // A remote button mapped to the reader menu (true) or to a new clipping (false).
-  bool remoteShortcut(bool readerMenu);
+  bool remoteShortcut(RemoteShortcut shortcut);
   bool handleForcedRefresh();
   // Applies the front screen's wantsGlyphSlab(). The render task does before each render; a screen
   // that draws outside it (the reader's panels) calls it itself.

@@ -588,23 +588,31 @@ bool ActivityManager::isOnlyHomeOrReader() const {
          (currentActivity->name == "Home" || currentActivity->isReaderActivity());
 }
 
-bool ActivityManager::remoteShortcut(const bool readerMenu) {
-  auto* reader = foregroundReader();
-  if (!reader) return false;
-  const bool shown = reader->pageRendered.load(std::memory_order_acquire);
-  if (!remoteTurnAccepted(shown, RenderLock::peek(), reader->inputOverPage())) {
-    if (!shown || reader->inputOverPage()) return false;
-    queuedRemoteShortcut = readerMenu ? QueuedShortcut::ReaderMenu : QueuedShortcut::SaveQuote;
-    noteQueuedRemoteInput();
-    return true;
-  }
-  return reader->remoteShortcut(readerMenu);
-}
-
 namespace {
 constexpr int MAX_QUEUED_REMOTE_TURNS = 3;
 constexpr unsigned long QUEUED_REMOTE_TURN_MAX_AGE_MS = 4000;
 }  // namespace
+
+bool ActivityManager::remoteShortcut(const RemoteShortcut shortcut) {
+  auto* reader = foregroundReader();
+  if (!reader || !reader->supportsRemoteShortcuts()) return false;
+  const bool shown = reader->pageRendered.load(std::memory_order_acquire);
+  const bool turnsWaiting = queuedRemoteTurnVisit == screenVisit && queuedRemoteTurns != 0;
+  const bool inOrder = shortcut == RemoteShortcut::Bookmark && (turnsWaiting || remoteBookmarkWaiting());
+  if (inOrder || !remoteTurnAccepted(shown, RenderLock::peek(), reader->inputOverPage())) {
+    if (!shown || reader->inputOverPage()) return false;
+    noteQueuedRemoteInput();
+    if (shortcut == RemoteShortcut::Bookmark) {
+      const int before = queuedRemoteShortcut == shortcut ? queuedTurnsBeforeBookmark : 0;
+      queuedTurnsBeforeBookmark = static_cast<int8_t>(
+          std::clamp(before + queuedRemoteTurns, -MAX_QUEUED_REMOTE_TURNS, MAX_QUEUED_REMOTE_TURNS));
+      queuedRemoteTurns = 0;
+    }
+    queuedRemoteShortcut = shortcut;
+    return true;
+  }
+  return reader->remoteShortcut(shortcut);
+}
 
 bool ActivityManager::remoteTurn(const bool forward, const bool chapter) {
   if (!isRemoteReaderContext() || mappedInput.hasRemoteClick()) return false;
@@ -613,7 +621,7 @@ bool ActivityManager::remoteTurn(const bool forward, const bool chapter) {
     return !chapter && remoteClick(forward ? RemoteButton::Next : RemoteButton::Previous);
   }
   const bool shown = reader->pageRendered.load(std::memory_order_acquire);
-  if (!remoteTurnAccepted(shown, RenderLock::peek(), reader->inputOverPage())) {
+  if (remoteBookmarkWaiting() || !remoteTurnAccepted(shown, RenderLock::peek(), reader->inputOverPage())) {
     // A press during a page draw or a background slice is kept, not lost: a remote has no held
     // state to read back later, so a dropped press is simply gone.
     if (!shown || chapter) return false;
@@ -635,7 +643,7 @@ void ActivityManager::noteQueuedRemoteInput() {
   if (queuedRemoteTurnVisit != screenVisit) {
     queuedRemoteTurns = 0;
     queuedRemoteClick = RemoteButton::None;
-    queuedRemoteShortcut = QueuedShortcut::None;
+    queuedRemoteShortcut = RemoteShortcut::None;
   }
   queuedRemoteTurnVisit = screenVisit;
   queuedRemoteTurnAtMs = millis();
@@ -643,13 +651,13 @@ void ActivityManager::noteQueuedRemoteInput() {
 }
 
 bool ActivityManager::applyQueuedRemoteInput() {
-  if (queuedRemoteTurns == 0 && queuedRemoteClick == RemoteButton::None && queuedRemoteShortcut == QueuedShortcut::None)
+  if (queuedRemoteTurns == 0 && queuedRemoteClick == RemoteButton::None && queuedRemoteShortcut == RemoteShortcut::None)
     return false;
   // Another screen, or a wait so long the reader would no longer expect it.
   if (queuedRemoteTurnVisit != screenVisit || millis() - queuedRemoteTurnAtMs > QUEUED_REMOTE_TURN_MAX_AGE_MS) {
     queuedRemoteTurns = 0;
     queuedRemoteClick = RemoteButton::None;
-    queuedRemoteShortcut = QueuedShortcut::None;
+    queuedRemoteShortcut = RemoteShortcut::None;
     return false;
   }
   if (!isRemoteReaderContext() || RenderLock::peek() || requestedUpdate.load()) return false;
@@ -662,17 +670,25 @@ bool ActivityManager::applyQueuedRemoteInput() {
   auto* reader = foregroundReader();
   if (!reader || reader->inputOverPage()) {
     queuedRemoteTurns = 0;
-    queuedRemoteShortcut = QueuedShortcut::None;
+    queuedRemoteShortcut = RemoteShortcut::None;
     return false;
   }
-  if (queuedRemoteShortcut != QueuedShortcut::None) {
-    const bool readerMenu = queuedRemoteShortcut == QueuedShortcut::ReaderMenu;
-    queuedRemoteShortcut = QueuedShortcut::None;
-    queuedRemoteTurns = 0;  // the shortcut opens something over the page
-    return reader->remoteShortcut(readerMenu);
+  const bool bookmark = queuedRemoteShortcut == RemoteShortcut::Bookmark;
+  if (bookmark && queuedTurnsBeforeBookmark == 0) {
+    // Refused while the chapter a replayed turn led to is still loading; tried again next loop.
+    if (!reader->remoteShortcut(RemoteShortcut::Bookmark)) return false;
+    queuedRemoteShortcut = RemoteShortcut::None;
+    return true;
   }
-  const bool forward = queuedRemoteTurns > 0;
-  queuedRemoteTurns = static_cast<int8_t>(queuedRemoteTurns + (forward ? -1 : 1));
+  if (!bookmark && queuedRemoteShortcut != RemoteShortcut::None) {
+    const RemoteShortcut shortcut = queuedRemoteShortcut;
+    queuedRemoteShortcut = RemoteShortcut::None;
+    queuedRemoteTurns = 0;  // the shortcut opens something over the page
+    return reader->remoteShortcut(shortcut);
+  }
+  int8_t& turns = bookmark ? queuedTurnsBeforeBookmark : queuedRemoteTurns;
+  const bool forward = turns > 0;
+  turns = static_cast<int8_t>(turns + (forward ? -1 : 1));
   queuedRemoteTurnAtMs = millis();
   const bool turned = reader->pageTurn(forward);
   if (turned) {
