@@ -800,6 +800,8 @@ The rows are grouped by the control they change. Each one is described further d
   - **Bookmark** adds a bookmark to the page, or removes it. **Links and footnotes** shows the links and footnotes of the chapter, if it has any. After you follow one, the same button takes you back to the page you came from.
   - The remote does not work while the footnotes or the dictionary are open. Use the screen or the buttons of the device there. The remote works again when you are back on the page.
   - **Bookmark**, **Links and footnotes**, **Dictionary**, **Reader Menu** and **Create Clipping** work in EPUB, TXT and Markdown books.
+  - In EPUB, TXT and Markdown books, **Next Chapter** goes to the next chapter. **Previous Chapter** goes to the start of the current chapter first. Press it again there for the chapter before.
+  - In manga and XTC books, **Next Page** and **Previous Page** turn the page. In manga they also step through the panels. **Reversed Page Turn** does not change them. **Next Chapter** and **Previous Chapter** move 10 pages.
   - **Sync Progress** does the same as in the reader menu and works in every book. It needs a sync account (see [KOReader Sync Quick Setup](#3611-koreader-sync-quick-setup)); without one the button does nothing. The remote does not work during the sync: if the device asks which position to use, choose it on the device. The remote connects again when the book is back.
   - Each button can do one thing. Mapping it again replaces the old action.
   - The device saves up to 8 mappings for each remote. When they are used up, clear one before you add another.

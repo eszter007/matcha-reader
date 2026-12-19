@@ -63,6 +63,14 @@ class PagedReaderActivity : public ReaderActivity {
   bool startShortcutSync() override;
   bool startProgressSync() override { return launchSync(false); }
   bool isAtEndOfBook() const override { return hasBook() && currentPage >= pageCount(); }
+  // One turn, as the page keys do it; false when there was nowhere to go.
+  bool pageTurn(bool forward) override;
+  // Moves SKIP_PAGE_COUNT pages; only the sign of amount counts.
+  bool skipPages(int amount) override;
+  // The turn itself, for readers that step through more than pages.
+  virtual bool stepPage(bool forward);
+
+  static constexpr uint32_t SKIP_PAGE_COUNT = 10;
 
  public:
   ScreenshotInfo getScreenshotInfo() const override;

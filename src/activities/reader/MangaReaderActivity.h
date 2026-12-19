@@ -44,6 +44,10 @@ class MangaReaderActivity final : public PagedReaderActivity {
   void onReaderEnter() override;
   void onReaderExit() override;
   void readerLoop() override;
+  bool stepPage(bool forward) override;
+  bool skipPages(int amount) override;
+  // The word selection takes the page keys, from a remote too.
+  bool inputOverPage() const override { return wordSelect_ || ReaderActivity::inputOverPage(); }
   // Manga renders no book text, so the reader font is not loaded for it.
   bool usesReaderFonts() const override { return false; }
   // A manga book is a folder, so its document id comes from the panel index inside it: one file
@@ -407,7 +411,6 @@ class MangaReaderActivity final : public PagedReaderActivity {
 
   void nextPanel();
   void prevPanel();
-  static constexpr uint32_t SKIP_PAGE_COUNT = 10;  // pages a held turn skips
   void nextPage(bool keepPanelMode = false);
   void prevPage(bool keepPanelMode = false);
   int findPanelWithCrop(int start, int step) const;

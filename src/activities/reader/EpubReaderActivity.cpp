@@ -1872,36 +1872,10 @@ void EpubReaderActivity::readerLoop() {
   const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
   const bool longPress = !fromTilt && heldMs >= ReaderUtils::SKIP_HOLD_MS;
   if (longPress && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP) {
-    const int curPage = shownPage(0);
-    // Holding Prev on the book's first page goes nowhere and must not replace a useful origin.
-    if (nextTriggered || ((section || verticalSection) && curPage > 0) || currentSpineIndex > 0) {
-      rememberJumpOrigin();
-    }
-    if (!nextTriggered && (section || verticalSection) && curPage > 0) {
-      if (verticalSection)
-        verticalSection->currentPage = 0;
-      else
-        section->currentPage = 0;
-      requestUpdate();
-      return;
-    }
-
-    // We don't want to delete the section mid-render, so grab the semaphore
-    {
-      RenderLock lock(*this);
-      nextPageNumber = 0;
-      if (nextTriggered) {
-        currentSpineIndex++;
-      } else if (currentSpineIndex > 0) {
-        currentSpineIndex--;
-      }
-      section.reset();
-      dropVerticalSection();
-    }
+    const bool moved = skipPages(prevTriggered ? -1 : 1);
     // A skip is navigation, not reading: it never counts toward session dwell.
-    notePageTurn(false, true);
-    if (touch.prev || touch.next) haptic_feedback::touchAction(true);
-    requestUpdate();
+    notePageTurn(false, moved);
+    if (moved && (touch.prev || touch.next)) haptic_feedback::touchAction(true);
     return;
   }
 
@@ -3253,6 +3227,45 @@ std::string EpubReaderActivity::prepareEndOfBookCover(const int height) {
   return made ? path : "";
 }
 
+bool EpubReaderActivity::skipPages(const int amount) {
+  if (!epub) return false;
+  bleturner::acknowledgeLinkNote();
+  const bool forward = amount > 0;
+  if (isAtEndOfBook()) {
+    if (forward) return false;
+    onReturnFromEndOfBook();
+    requestUpdate();
+    return true;
+  }
+  const bool insideChapter = (section || verticalSection) && shownPage(0) > 0;
+  // Back on the book's first page goes nowhere and must not replace a useful origin.
+  if (!forward && !insideChapter && currentSpineIndex == 0) return false;
+  if (!forward && insideChapter && verticalBuildInProgress_.load(std::memory_order_relaxed)) {
+    // The build ends on the page it showed and would undo this: refused until then, as in pageTurn().
+    const std::lock_guard<std::mutex> turnGuard(buildTurnMutex_);
+    if (verticalSection) verticalSection->requestBuildNotice();
+    return false;
+  }
+  rememberJumpOrigin();
+  lastPageTurnTime = millis();
+  if (!forward && insideChapter) {
+    if (verticalSection) {
+      verticalSection->currentPage = 0;
+    } else {
+      section->currentPage = 0;
+    }
+  } else {
+    // We don't want to delete the section mid-render, so grab the semaphore
+    RenderLock lock(*this);
+    nextPageNumber = 0;
+    currentSpineIndex += forward ? 1 : -1;
+    section.reset();
+    dropVerticalSection();
+  }
+  requestUpdate();
+  return true;
+}
+
 void EpubReaderActivity::onReturnFromEndOfBook() {
   currentSpineIndex = std::max(epub->getSpineItemsCount() - 1, 0);
   nextPageNumber = 0;
@@ -3486,6 +3499,10 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         LOG_DBG("ERS", "Loading vertical section, index: %d", currentSpineIndex);
         prewarmedVPage_ = -1;     // fresh section: whatever sits in the mini-font cache is stale
         lastRenderedVPage_ = -1;  // its first page is a new page for the post-render warm
+        // A build dropped with its section leaves its early page and its flags: not this chapter's.
+        earlyPageActuallyDisplayed_ = false;
+        earlyDisplayedPage_.store(-1, std::memory_order_relaxed);
+        verticalBuildInProgress_.store(false, std::memory_order_relaxed);
         // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
         // instead of returning null, and this allocation can land on a badly fragmented heap.
         verticalSection = makeUniqueNoThrow<VerticalSection>(epub, currentSpineIndex, renderer);
@@ -3703,6 +3720,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount, verticalOverride,
                    furiganaOverride);
       LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
+      markPageRendered();
       // The build lent the framebuffer after the page was drawn and handed it back white. The panel
       // still shows the page, but a transparent sleep screen draws over the buffer: repaint it.
       if (renderer.frameBufferLoanCount() != earlyPageLoanCount_) earlyPageNeedsRepaint_ = true;

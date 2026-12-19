@@ -604,61 +604,55 @@ void MangaReaderActivity::readerLoop() {
 
   if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
 
-  // What the turn below may change, to tell a turn that happened from one that was refused
-  // (Previous on the first page).
+  // Long-Press Button Behavior "Chapter Skip": a held turn skips 10 pages, as in XTC.
+  const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
+  const bool skipHeld =
+      !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
+
+  const bool forward = !prevTriggered;
+  const bool moved = skipHeld ? skipPages(forward ? 1 : -1) : pageTurn(forward);
+  // A panel step is reading, the same as a page turn; a skip is navigation.
+  notePageTurn(!skipHeld && forward, moved);
+  if (moved && (touch.prev || touch.next)) haptic_feedback::touchAction(skipHeld);
+}
+
+bool MangaReaderActivity::skipPages(const int amount) {
+  // A skip back on the first page can still leave a panel.
+  const int panelBefore = currentPanel;
+  lastPageTurnTime = millis();
+  const bool moved = PagedReaderActivity::skipPages(amount);
+  return moved || currentPanel != panelBefore;
+}
+
+bool MangaReaderActivity::stepPage(const bool forward) {
+  // To tell a step that happened from one that was refused (Previous on the first page).
   const uint32_t pageBefore = currentPage;
   const int panelBefore = currentPanel;
   const ViewMode modeBefore = viewMode;
+  lastPageTurnTime = millis();  // a remote can turn while auto page turn runs
 
-  // Long-Press Button Behavior "Chapter Skip": a held turn skips 10 pages, as in XTC.
-  const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
-  const bool skipPages =
-      !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
-
-  if (skipPages) {
-    const uint32_t count = pageCount();
-    if (prevTriggered) {
-      goToPage(currentPage >= SKIP_PAGE_COUNT ? currentPage - SKIP_PAGE_COUNT : 0);
-    } else if (currentPage + SKIP_PAGE_COUNT < count) {
-      goToPage(currentPage + SKIP_PAGE_COUNT);
+  if (viewMode == ViewMode::PanelZoom) {
+    if (forward) {
+      nextPanel();
     } else {
-      // Past the last page: the end-of-book screen, as a single turn from the last page.
-      currentPage = count;
-      currentPanel = -1;
-      viewMode = ViewMode::FullPage;
-      automaticPageTurnActive = false;
+      prevPanel();
     }
+  } else if (!forward) {
+    prevPage();
+  } else if (pageHasPanelCrops) {
+    // Only enter panel-zoom if a real crop file exists: full-page panels (cover, splash pages) have
+    // none and would show the same full image again. Probed once per page in loadCurrentPagePanels().
+    // Clear any deferred gray flags left over from a prior panel-zoom session (see nextPanel()), so
+    // the first panel renders BW then defers rather than being upgraded before its BW pass runs.
+    panelGrayPending = false;
+    panelGrayUpgrade = false;
+    currentPanel = firstPanelWithCrop;
+    viewMode = ViewMode::PanelZoom;
     requestUpdate();
-  } else if (viewMode == ViewMode::PanelZoom) {
-    if (nextTriggered) nextPanel();
-    if (prevTriggered) prevPanel();
   } else {
-    if (nextTriggered) {
-      // Only enter panel-zoom if a real crop file exists for the first panel.
-      // Full-page panels (cover, splash pages) have no crop -- they'd just
-      // render the same full image in panel-zoom, requiring an extra click.
-      // Probed once per page in loadCurrentPagePanels(); the old per-press
-      // Storage.exists() here was an SD transaction inside the input path.
-      if (pageHasPanelCrops) {
-        // Fresh panel-zoom entry: clear any deferred gray flags left over from a prior panel-zoom
-        // session (see nextPanel()), so the first panel renders BW then defers rather than being
-        // upgraded before its BW pass runs.
-        panelGrayPending = false;
-        panelGrayUpgrade = false;
-        currentPanel = firstPanelWithCrop;
-        viewMode = ViewMode::PanelZoom;
-        requestUpdate();
-      } else {
-        nextPage();
-      }
-    }
-    if (prevTriggered) prevPage();
+    nextPage();
   }
-
-  const bool moved = currentPage != pageBefore || currentPanel != panelBefore || viewMode != modeBefore;
-  // A panel step is reading, the same as a page turn; a skip is navigation.
-  notePageTurn(!skipPages && nextTriggered && !prevTriggered, moved);
-  if (moved && (touch.prev || touch.next)) haptic_feedback::touchAction(skipPages);
+  return currentPage != pageBefore || currentPanel != panelBefore || viewMode != modeBefore;
 }
 
 int MangaReaderActivity::getProgressBasisPoints() const {
@@ -2104,9 +2098,13 @@ bool MangaReaderActivity::handleWordSelectInput() {
   // reader gives them, Reversed Page Turn included. Asking the reader's own detector is what makes
   // that hold: a hand-picked button list reacted on release, while the page turn had already
   // fired on the press and moved on to the next panel.
-  const auto turn =
-      ReaderUtils::detectPageTurnForOrientation(mappedInput, SETTINGS.reversePageTurn != 0, SETTINGS.orientation);
-  int step = turn.next ? 1 : (turn.prev ? -1 : 0);
+  // A remote's Next is always forward, as on the page, so its click skips the detector.
+  int step = 0;
+  if (!mappedInput.hasRemoteClick()) {
+    const auto turn =
+        ReaderUtils::detectPageTurnForOrientation(mappedInput, SETTINGS.reversePageTurn != 0, SETTINGS.orientation);
+    step = turn.next ? 1 : (turn.prev ? -1 : 0);
+  }
   if (step == 0) {
     // The other axis steps too, so the pair that is not the page-turn pair is not a dead end.
     using B = MappedInputManager::Button;
