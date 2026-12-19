@@ -238,7 +238,10 @@ int main() {
 """
 harness = harness.replace("POWER_ACTIONS", power_actions)
 manager_source = (ROOT / "src/activities/ActivityManager.cpp").read_text()
-remote_turn = "bool ActivityManager::remoteTurn(" + manager_source.split(
+remote_shortcut = "bool ActivityManager::remoteShortcut(" + manager_source.split(
+    "bool ActivityManager::remoteShortcut(", 1
+)[1].split("bool ActivityManager::remoteTurn(", 1)[0]
+remote_turn = remote_shortcut + "bool ActivityManager::remoteTurn(" + manager_source.split(
     "bool ActivityManager::remoteTurn(", 1
 )[1].split("bool ActivityManager::handleForcedRefresh()", 1)[0]
 harness = harness.replace("int main() {", r"""
@@ -260,7 +263,15 @@ struct ReaderActivity {
   bool inputOverPage() const { return menu; }
   void interruptBackgroundWork() { interrupts++; }
   int menus = 0;
-  bool remoteShortcut(bool readerMenu) { menus += readerMenu ? 1 : 0; return true; }
+  int bookmarkedPage = -1;
+  bool loading = false, shortcuts = true;
+  bool supportsRemoteShortcuts() const { return shortcuts; }
+  bool remoteShortcut(RemoteShortcut shortcut) {
+    if (loading) return false;
+    if (shortcut == RemoteShortcut::Bookmark) bookmarkedPage = pages;
+    menus += shortcut == RemoteShortcut::ReaderMenu ? 1 : 0;
+    return true;
+  }
   bool pageTurn(bool forward) { pages += forward ? 1 : -1; return true; }
   bool skipPages(int step) { chapters += step; return true; }
 };
@@ -270,19 +281,23 @@ struct ActivityManager {
   bool context = true, foregroundReaderShown = true;
   std::atomic<bool> requestedUpdate{false};
   uint32_t screenVisit = 1;
-  enum class QueuedShortcut : uint8_t { None, ReaderMenu, SaveQuote };
   int8_t queuedRemoteTurns = 0;
   RemoteButton queuedRemoteClick = RemoteButton::None;
-  QueuedShortcut queuedRemoteShortcut = QueuedShortcut::None;
+  RemoteShortcut queuedRemoteShortcut = RemoteShortcut::None;
+  int8_t queuedTurnsBeforeBookmark = 0;
   uint32_t queuedRemoteTurnVisit = 0;
   unsigned long queuedRemoteTurnAtMs = 0;
   void noteQueuedRemoteInput();
+  bool remoteBookmarkWaiting() const {
+    return queuedRemoteTurnVisit == screenVisit && queuedRemoteShortcut == RemoteShortcut::Bookmark;
+  }
   bool isRemoteReaderContext() const { return context; }
   bool isForegroundReader() const { return foregroundReaderShown; }
   ReaderActivity* foregroundReader() const { return foregroundReaderShown ? currentActivity.get() : nullptr; }
   bool remoteClick(RemoteButton button) { return mappedInput.injectRemoteClick(button); }
   void requestUpdate() {}
   bool remoteTurn(bool forward, bool chapter);
+  bool remoteShortcut(RemoteShortcut shortcut);
   bool applyQueuedRemoteInput();
 };
 """ + remote_turn + r"""
@@ -334,9 +349,36 @@ void checkQueue(MappedInputManager& input) {
   manager.queuedRemoteTurnVisit = manager.screenVisit;
   manager.queuedRemoteTurnAtMs = millis();
   manager.queuedRemoteTurns = 2;
-  manager.queuedRemoteShortcut = ActivityManager::QueuedShortcut::ReaderMenu;
+  manager.queuedRemoteShortcut = RemoteShortcut::ReaderMenu;
   assert(manager.applyQueuedRemoteInput() && manager.currentActivity->menus == 1);
   assert(!manager.applyQueuedRemoteInput() && manager.currentActivity->pages == 3);
+  // A held bookmark stays on the page: next, next, bookmark, next marks page 5 and ends on page 6.
+  RenderLock::busy = true;
+  assert(manager.remoteTurn(true, false) && manager.remoteTurn(true, false));
+  assert(manager.remoteShortcut(RemoteShortcut::Bookmark) && manager.remoteTurn(true, false));
+  RenderLock::busy = false;
+  assert(manager.applyQueuedRemoteInput() && manager.applyQueuedRemoteInput());
+  manager.currentActivity->loading = true;  // the turn crossed into a chapter that is not loaded yet
+  assert(!manager.applyQueuedRemoteInput() && manager.currentActivity->bookmarkedPage == -1);
+  manager.currentActivity->loading = false;
+  assert(manager.applyQueuedRemoteInput() && manager.currentActivity->bookmarkedPage == 5);
+  assert(manager.applyQueuedRemoteInput() && manager.currentActivity->pages == 6);
+  assert(!manager.applyQueuedRemoteInput());
+  // Presses that arrive after the drawing ended do not overtake the ones still waiting.
+  RenderLock::busy = true;
+  assert(manager.remoteTurn(true, false));
+  RenderLock::busy = false;
+  assert(manager.remoteShortcut(RemoteShortcut::Bookmark) && manager.remoteTurn(true, false));
+  assert(manager.currentActivity->pages == 6 && manager.currentActivity->bookmarkedPage == 5);
+  while (manager.applyQueuedRemoteInput()) {
+  }
+  assert(manager.currentActivity->bookmarkedPage == 7 && manager.currentActivity->pages == 8);
+  // A book without shortcuts refuses the bookmark at once, so it cannot hold back the turns.
+  manager.currentActivity->shortcuts = false;
+  RenderLock::busy = true;
+  assert(!manager.remoteShortcut(RemoteShortcut::Bookmark) && manager.remoteTurn(true, false));
+  RenderLock::busy = false;
+  assert(manager.applyQueuedRemoteInput() && manager.currentActivity->pages == 9);
 }
 int main() {
 """)

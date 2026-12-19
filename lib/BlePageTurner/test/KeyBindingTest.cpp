@@ -22,10 +22,29 @@ TEST(BleActionNumbersTest, ActionValuesNeverChange) {
   EXPECT_EQ(static_cast<int>(Action::Sleep), 9);
   EXPECT_EQ(static_cast<int>(Action::Refresh), 10);
   EXPECT_EQ(static_cast<int>(Action::ToggleLight), 11);
+  EXPECT_EQ(static_cast<int>(Action::NightMode), 12);
+  EXPECT_EQ(static_cast<int>(Action::Bookmark), 13);
+  EXPECT_EQ(static_cast<int>(Action::Footnotes), 14);
+  EXPECT_EQ(static_cast<int>(Action::Dictionary), 15);
   EXPECT_STREQ(actionName(Action::Sleep), "sleep");
-  EXPECT_STREQ(actionName(Action::ToggleLight), "toggle_light");
+  EXPECT_STREQ(actionName(Action::Dictionary), "dictionary");
   EXPECT_EQ(makeBinding(0x030102, false, Action::NextChapter), 0x30030102u);
   EXPECT_EQ(makeBinding(0x030008, true, Action::PrevChapter), 0x41030008u);
+}
+
+// Actions 0-15 keep the slot they had when an action was four bits; higher ones use bits 26-27.
+TEST(BleActionNumbersTest, SixBitActionsKeepOldSlots) {
+  for (uint32_t action = 0; action <= 63; ++action) {
+    for (const bool hold : {false, true}) {
+      const Binding b = makeBinding(0x0301FF, hold, static_cast<Action>(action));
+      EXPECT_EQ(static_cast<uint32_t>(actionOf(b)), action);
+      EXPECT_EQ(b & kCodeMask, 0x0301FFu);
+      EXPECT_EQ((b & kHoldBit) != 0, hold);
+      EXPECT_EQ(b & kAnyReportBit, 0u);
+      EXPECT_EQ(valid(b), action != 0 && action <= static_cast<uint32_t>(kLastAction));
+      if (action <= 15) EXPECT_EQ(b, 0x0301FFu | (hold ? 1u << 24 : 0u) | action << 28);
+    }
+  }
 }
 
 TEST(BleBindingTableTest, KeyIdentityReadsAsTheKeyCode) {
@@ -61,9 +80,8 @@ TEST(BleBindingTableTest, FullTableRefusesAndGarbageIsNotValid) {
 
   EXPECT_TRUE(valid(makeBinding(0x030102, true, Action::PrevChapter)));
   EXPECT_FALSE(valid(makeBinding(0x030102, false, Action::None)));
-  EXPECT_TRUE(valid(makeBinding(0x030102, false, Action::ToggleLight)));
-  EXPECT_FALSE(valid(0xC0030102u)) << "action out of range";
-  EXPECT_FALSE(valid(0x18030102u)) << "unknown bit";
+  EXPECT_TRUE(valid(makeBinding(0x030102, false, kLastAction)));
+  EXPECT_FALSE(valid(0x18030102u)) << "action out of range";
   EXPECT_FALSE(valid(makeBinding(0x030100, false, Action::NextPage))) << "a zero value is a release, not a button";
 }
 

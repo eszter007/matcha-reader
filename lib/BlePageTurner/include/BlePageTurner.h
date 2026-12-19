@@ -109,9 +109,8 @@ struct Host {
   // Frees rebuildable caches (fonts from the card) under the host's render lock. Only
   // TRIES the lock: false when it is busy, and the start tries again 10 ms later.
   bool (*releaseCaches)();
-  // A remote press for the book in front: NextPage, PrevPage, NextChapter, PrevChapter,
-  // ReaderMenu, SaveQuote, Confirm, Back, Sleep, Refresh or ToggleLight. False when the book did
-  // not take it. ReaderMenu and SaveQuote count as user activity whatever the answer. Called inside
+  // A remote press for the book in front, any action but None. False when the book did not take
+  // it. Page shortcuts (isPageShortcut) count as user activity whatever the answer. Called inside
   // tick(): an action that stops the radio, such as Sleep, must wait until tick() has returned.
   bool (*deliver)(Action);
   // Asked right before the radio starts on a shown page: the book frees what it can build

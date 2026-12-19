@@ -889,11 +889,15 @@ class EpubReaderActivity final : public ReaderActivity {
   void interruptBackgroundWork() override { imageWarmInputStamp_.fetch_add(1, std::memory_order_relaxed); }
   void loadCachedBookmarks();
   void addBookmark();
+  // Adds or removes the page's bookmark and shows the message; ignored while a message is up.
+  void toggleBookmarkWithMessage();
   void updateBookmarkFlag();
 
   // Footnote navigation
   void navigateToHref(const std::string& href, bool savePosition = false);
   void openFootnotesPanel();
+  // Opens the footnotes, or goes back to the reference when a footnote is open.
+  void toggleFootnotes();
   void openWordLookupPanel(bool pageOnScreen, int lookupAtX = -1, int lookupAtY = -1,
                            const std::string& selectionText = "");
   // The next page's opening characters as lookup context (and, when asked, the longer mining
@@ -1211,7 +1215,8 @@ class EpubReaderActivity final : public ReaderActivity {
            (section && section->isBuilding() && !buildHeapPaused &&
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }
-  bool remoteShortcut(bool readerMenu) override;
+  bool supportsRemoteShortcuts() const override { return true; }
+  bool remoteShortcut(RemoteShortcut shortcut) override;
   // Auto page turn is reading without input, so it must not trip the sleep timeout. An open toolbar
   // panel pauses it.
   bool preventAutoSleep() override { return automaticPageTurnActive && overlay == Overlay::None; }

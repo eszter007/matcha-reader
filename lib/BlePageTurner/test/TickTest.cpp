@@ -591,12 +591,21 @@ TEST_F(TickTest, ShortcutsCountAsActivityWhateverTheBookSays) {
   running();
   link("Some Remote");
   auto* t = bleturner::editableTable(config.remotes, config.remoteCount, "7d:de:5c:bd:ae:ca", "Some Remote");
-  ASSERT_TRUE(t && bleturner::learn(*t, Action::ReaderMenu, 0x030001, false));
+  ASSERT_NE(t, nullptr);
+  const std::vector<Action> shortcuts = {Action::ReaderMenu, Action::SaveQuote, Action::Bookmark, Action::Footnotes,
+                                         Action::Dictionary};
+  for (size_t i = 0; i < shortcuts.size(); ++i) {
+    ASSERT_TRUE(bleturner::learn(*t, shortcuts[i], 0x030001 + i, false));
+  }
   pass(fake::reading());
   host().deliverResult = false;
-  edge(0x030001, true);
-  EXPECT_TRUE(pass(fake::reading()));
-  EXPECT_EQ(host().delivered, (std::vector<Action>{Action::ReaderMenu}));
+  for (size_t i = 0; i < shortcuts.size(); ++i) {
+    edge(0x030001 + i, true);
+    EXPECT_TRUE(pass(fake::reading()));
+    edge(0x030001 + i, false);
+    pass(fake::reading());
+  }
+  EXPECT_EQ(host().delivered, shortcuts);
 }
 
 TEST_F(TickTest, SleepRefreshAndLightReachTheHostOncePerPress) {

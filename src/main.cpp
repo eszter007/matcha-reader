@@ -460,15 +460,26 @@ bool deliver(const bleturner::Action action) {
     case bleturner::Action::Back:
       return activityManager.remoteClick(RemoteButton::Back);
     case bleturner::Action::ReaderMenu:
-      return activityManager.remoteShortcut(true);
+      return activityManager.remoteShortcut(RemoteShortcut::ReaderMenu);
     case bleturner::Action::SaveQuote:
-      return activityManager.remoteShortcut(false);
+      return activityManager.remoteShortcut(RemoteShortcut::SaveQuote);
+    case bleturner::Action::Bookmark:
+      return activityManager.remoteShortcut(RemoteShortcut::Bookmark);
+    case bleturner::Action::Footnotes:
+      return activityManager.remoteShortcut(RemoteShortcut::Footnotes);
+    case bleturner::Action::Dictionary:
+      return activityManager.remoteShortcut(RemoteShortcut::Dictionary);
     case bleturner::Action::Sleep:
     case bleturner::Action::Refresh:
       if (pendingAction != bleturner::Action::Sleep) pendingAction = action;
       return true;
     case bleturner::Action::ToggleLight:
       toggleFrontlight();
+      return true;
+    case bleturner::Action::NightMode:
+      SETTINGS.screenInverted = SETTINGS.screenInverted ? 0 : 1;
+      SETTINGS.saveToFile();
+      activityManager.requestUpdate();
       return true;
     case bleturner::Action::None:
       return false;

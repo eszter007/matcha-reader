@@ -212,12 +212,12 @@ bool startSync() {
 
 bool busy() { return attemptInFlight.load(std::memory_order_acquire) || port::running() || port::stopping(); }
 
-// A remote press: page and chapter moves count only when the book took them; the two
+// A remote press: page and chapter moves count only when the book took them; page
 // shortcuts count as soon as they are asked for.
 bool act(const Action a) {
   if (a == Action::None) return false;
   const bool taken = host->deliver(a);
-  return taken || a == Action::ReaderMenu || a == Action::SaveQuote;
+  return taken || isPageShortcut(a);
 }
 
 // The book in front with the radio up: arm bonded reconnect, drain both queues.
