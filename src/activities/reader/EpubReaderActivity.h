@@ -362,7 +362,7 @@ class EpubReaderActivity final : public ReaderActivity {
   uint16_t buildViewportWidth = 0;
   uint16_t buildViewportHeight = 0;
   // Set when the lazy extension start failed, so loop() doesn't retry (and log) every
-  // tick; the blocking extension in render() remains the fallback past the watermark.
+  // tick; the blocking extension in layOutPageToShow() remains the fallback past the watermark.
   bool partialRebuildStartFailed = false;
   // Lazy restarts still allowed in this section after a heap stall suspended its build. Each
   // waits until the heap is back above the build floors.
@@ -1185,6 +1185,21 @@ class EpubReaderActivity final : public ReaderActivity {
   // follows between frames.
   bool loadVerticalChapter(uint16_t viewportWidth, uint16_t viewportHeight, bool finishedBetweenFrames,
                            bool reflowingInPlace);
+  // Loads the current horizontal chapter, or builds it up to the page to open, and puts it on
+  // placeToOpen. False when the load failed and the error is already on screen.
+  bool loadHorizontalChapter(const ReaderRenderSpec& renderSpec);
+  // The part of loadHorizontalChapter() that runs without a complete cache. `textTarget`: lay out until
+  // this text has a page. `textPastPartial`: a partial cache ends before the text to open.
+  // Leaves a partial cache as it is when that already has the page. False as in loadHorizontalChapter().
+  bool buildHorizontalChapter(const ReaderRenderSpec& renderSpec, std::optional<uint32_t> textTarget,
+                              bool textPastPartial);
+  // Builds the open horizontal chapter on until section->currentPage exists, or clamps it to the last
+  // page. False as in loadHorizontalChapter().
+  bool layOutPageToShow(const ReaderRenderSpec& renderSpec);
+  // The chapter could not be built; `message` replaces the default text.
+  void showBuildError(const char* message = nullptr);
+  // The chapter failed earlier in this visit, or there is no memory to open it.
+  void showPageLoadError();
   // Full CPU speed + fast loop ticks while a section build runs: at the low-power
   // frequency a giant chapter's background rebuild stretches from ~40s to many
   // minutes, so the reader exits before it can finalize and the next open restarts

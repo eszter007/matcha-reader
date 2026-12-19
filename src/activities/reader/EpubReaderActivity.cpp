@@ -1346,7 +1346,7 @@ void EpubReaderActivity::readerLoop() {
   // Lazily resume a partial's extension build once the reader nears its watermark. Far from
   // it the rebuild is all cost (whole-chapter re-layout from page 0) and no benefit this
   // session, so reopening a partial deliberately does NOT start it (see the deferral in
-  // render()); crossing this margin is the signal that the reader will actually need pages
+  // buildHorizontalChapter()); crossing this margin is the signal that the reader will actually need pages
   // past the watermark soon. Uses the last render's viewport so pagination matches the
   // partial being extended.
   //
@@ -1369,7 +1369,7 @@ void EpubReaderActivity::readerLoop() {
       }
       if (!started) {
         // Not fatal: the partial keeps serving its pages; crossing the watermark falls back to
-        // the blocking extension in render(). Don't retry every tick.
+        // the blocking extension in layOutPageToShow(). Don't retry every tick.
         partialRebuildStartFailed = true;
         LOG_ERR("ERS", "Failed to start deferred partial extension build");
       } else {
@@ -2961,7 +2961,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   if (isForwardTurn) {
     // Advance within the section while there are (or may still be) more pages: either a built
     // page ahead, or the section is still building (windowed), in which case more pages exist
-    // beyond the current watermark and render()'s ensure-built pump will lay them out. Only when
+    // beyond the current watermark and layOutPageToShow() will lay them out. Only when
     // the section is fully built AND we're on its last page do we move to the next spine -- using
     // the live pageCount alone would mistake the build watermark for the end of a giant spine.
     if (curPage < pgCount - 1 || (section && !verticalSection && section->isBuilding())) {
@@ -3193,6 +3193,369 @@ void EpubReaderActivity::showPendingSyncSaveError() {
   GUI.drawPopup(renderer, tr(STR_SAVE_PROGRESS_FAILED));
 }
 
+void EpubReaderActivity::showBuildError(const char* message) {
+  // Cleared first, so the error does not sit on top of the stale "Indexing" popup.
+  renderer.clearScreen();
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  GUI.drawPopup(renderer, message ? message : tr(STR_INDEX_FAILED));
+  automaticPageTurnActive = false;
+}
+
+void EpubReaderActivity::showPageLoadError() {
+  renderer.clearScreen();
+  renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
+  renderStatusBar();
+  renderer.displayBuffer();
+  automaticPageTurnActive = false;
+  showPendingSyncSaveError();
+}
+
+bool EpubReaderActivity::loadHorizontalChapter(const ReaderRenderSpec& renderSpec) {
+  idlePrewarmOffset = 0;
+  const auto filepath = epub->getSpineItem(currentSpineIndex).href;
+  LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
+  prewarmedHPage_ = -1;  // fresh section: any page warmed for the previous one is stale
+  // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
+  // instead of returning null, and this allocation can land on a badly fragmented heap.
+  section = makeUniqueNoThrow<Section>(epub, currentSpineIndex, renderer);
+  buildGeneration_++;
+  if (!section) {
+    LOG_ERR("ERS", "OOM allocating Section");
+    // Mark this spine failed so render() stops retrying the same allocation every frame --
+    // the same guard the build-failure path uses to avoid an infinite indexing/error loop.
+    failedSectionSpineIndex = currentSpineIndex;
+    showPageLoadError();
+    return false;
+  }
+
+  // Fresh section, fresh chance: a failed lazy extension start in a previous
+  // section must not suppress watermark-triggered rebuilds for this one.
+  partialRebuildStartFailed = false;
+  stallRestartsLeft = MAX_STALL_RESTARTS;
+
+  // A finalized cache serves every page as-is. A partial cache (suspended build from a
+  // previous session) serves its pages instantly too, but a build must still run to lay
+  // out the rest -- it re-parses from the top in the background (HTML already cached,
+  // pages are deterministic) and finalizes, so the partial machinery retires itself.
+  const bool cacheLoaded = section->loadSectionFile(renderSpec);
+  const bool exactText = placeToOpen.is(PlaceToOpen::Target::Text);
+  // The text looked for lies past the pages of a partial cache: only a build can find its page.
+  bool textPastPartial = false;
+  if (cacheLoaded && section->isPartial() && placeToOpen.followsText()) {
+    const auto lastStart =
+        section->pageCount > 0 ? section->getVisibleTextOffsetForPage(section->pageCount - 1) : std::nullopt;
+    textPastPartial = !lastStart || *placeToOpen.text() > *lastStart;
+  }
+  if (cacheLoaded && !exactText) {
+    // Matching render params means identical pagination, so the saved page number is valid
+    // as-is: consume any pending settings-change reposition. Without this, a chapter total
+    // saved while the section was still building (i.e. a watermark, not the real count)
+    // would remap the resume page against the finalized count and teleport the reader.
+    // The page can still be numbered in the vertical layout, which has a cache of its own, so it
+    // has to hold the text.
+    if (textPastPartial) {
+      placeToOpen.settleOn(placeToOpen.page(), /*keepText=*/true);
+    } else {
+      if (placeToOpen.followsText()) {
+        const uint32_t text = *placeToOpen.text();
+        if (section->getVisibleTextOffsetForPage(placeToOpen.buildTarget()) != text) {
+          if (const auto textPage = section->getPageForVisibleTextOffset(text)) placeToOpen.setPage(*textPage);
+        }
+      }
+      placeToOpen.forgetLayout();
+    }
+  }
+  const bool cacheComplete = cacheLoaded && !section->isPartial();
+  // Land this render by text position when one applies: an exact one from a sync always does, a saved
+  // one only when the pages are laid out anew (see the cache hit above).
+  const std::optional<uint32_t> textTarget = placeToOpen.followsText() ? placeToOpen.text() : std::nullopt;
+  if (cacheComplete) {
+    LOG_DBG("ERS", "Cache found, skipping build...");
+  } else if (!buildHorizontalChapter(renderSpec, textTarget, textPastPartial)) {
+    return false;
+  }
+
+  section->loadSectionFootnotes(sectionFootnotes);
+  if (!sectionFootnotes.empty()) {
+    LOG_DBG("ERS", "Chapter footnotes: %u", static_cast<unsigned>(sectionFootnotes.size()));
+  }
+
+  // A page past the watermark of a still-building section is legitimate -- layOutPageToShow() lays
+  // out the rest. Only a finished section can name its last page.
+  section->currentPage = placeToOpen.is(PlaceToOpen::Target::LastPage) && !section->isBuilding()
+                             ? std::max(0, section->pageCount - 1)
+                             : placeToOpen.buildTarget();
+
+  // The chapter re-paginated, so the page above is numbered in the old pagination. The build loop
+  // stopped once this text was laid out, so resolve it now, before the first draw, and
+  // forget it: applied again when the background build ends, it would undo page turns made meanwhile.
+  if (textTarget.has_value()) {
+    if (const auto textPage = section->getPageForVisibleTextOffset(*textTarget)) {
+      section->currentPage = *textPage;
+      placeToOpen.forgetLayout();
+    }
+  }
+
+  if (placeToOpen.is(PlaceToOpen::Target::Link)) {
+    // Resolve from the pages laid out so far and/or the on-disk map (finalized or partial).
+    const char* link = placeToOpen.link().c_str();
+    if (const auto page = section->findAnchor(placeToOpen.link())) {
+      section->currentPage = *page;
+      LOG_DBG("ERS", "Resolved anchor '%s' to page %d", link, *page);
+    } else {
+      LOG_DBG("ERS", "Anchor '%s' not found in section %d", link, currentSpineIndex);
+    }
+  }
+  if (placeToOpen.is(PlaceToOpen::Target::Fraction)) {
+    section->currentPage = placeToOpen.pageAtFraction(section->pageCount);
+  }
+  placeToOpen.targetReached();
+  return true;
+}
+
+bool EpubReaderActivity::buildHorizontalChapter(const ReaderRenderSpec& renderSpec,
+                                                const std::optional<uint32_t> textTarget, const bool textPastPartial) {
+  if (section->isPartial()) {
+    LOG_DBG("ERS", "Partial cache found (%d pages), resuming build...", section->pageCount);
+  } else {
+    LOG_DBG("ERS", "Cache not found, building...");
+  }
+
+  // Jumps that need the final pagination or the anchor map -- explicit page jumps,
+  // fragment anchors, percent jumps, and cross-setting progress repositioning -- can't
+  // resolve their landing page until the whole chapter is laid out, so they take the full
+  // (blocking) build with the indexing popup. Everything else -- plain forward reads, resume,
+  // and explicit page jumps -- only needs a specific page, so it builds incrementally to that
+  // page and finishes the rest in loop(). The settings-change reposition (PlaceToOpen::total())
+  // is NOT a full-build trigger: it's deferred to applyDeferredReposition() once the real page
+  // count is known, so it never blocks the first page.
+  // Only a percent jump truly needs the whole chapter up front (percent -> page needs the final
+  // page count). Anchor jumps (TOC / chapter select / footnotes) resolve incrementally below --
+  // the anchor is recorded as its page is laid out, so a chapter-top anchor lands on page 0
+  // without indexing the whole chapter.
+  const bool needsFullBuild = placeToOpen.is(PlaceToOpen::Target::Fraction);
+  if (needsFullBuild) {
+    GUI.drawPopup(renderer, tr(STR_INDEXING));
+    // The popup's own refresh is a plain FAST, so force the page that replaces it onto the HALF
+    // ghost-cleanup path -- otherwise the "INDEXING" text ghosts under the rendered page.
+    pagesUntilFullRefresh = 1;
+    // No popup redraws while the framebuffer is lent to the build below;
+    // the panel holds the popup displayed above (e-ink is persistent).
+    const auto popupFn = [this]() {
+      if (renderer.hasFrameBuffer()) GUI.drawPopup(renderer, tr(STR_INDEXING));
+    };
+    if (!makeRoomForChapterBuild()) {
+      section.reset();
+      showBuildError(tr(STR_BT_BUILD_REFUSED));
+      return false;
+    }
+    // Lend the framebuffer's 48 KB to the blocking full build; restored
+    // (white) at scope exit, and render() then redraws everything.
+    GfxRenderer::FrameBufferLoan loan(renderer);
+    if (!section->createSectionFile(renderSpec, popupFn)) {
+      LOG_ERR("ERS", "Failed to persist page data to SD");
+      section.reset();
+      loan.end();  // restore before anything draws
+      showBuildError();
+      return false;
+    }
+    loan.end();
+  } else {
+    // Lay out just enough to show the landing page; loop() builds the rest behind it. Show the
+    // indexing popup up front only when the build will actually be slow: a large spine (its
+    // whole HTML must be inflated before page 1 can lay out -- the giant single-spine case), or
+    // a deep resume/jump that must lay out many pages to reach the landing page. Tiny sections
+    // build in a blink and stay popup-free.
+    const int target = placeToOpen.buildTarget();
+    const bool anchorJump = placeToOpen.is(PlaceToOpen::Target::Link);
+
+    // Landing well inside a partial: the page (or anchor, via the on-disk map) is already
+    // servable, so don't restart the extension build now -- it re-lays out the WHOLE chapter
+    // from page 0 (minutes of background CPU + SD writes on a giant spine), pure waste when
+    // the reader never nears the watermark this session. loop() starts it lazily once the
+    // reader is within partialRebuildStartMargin() pages of the watermark.
+    if (section->isPartial() && !textPastPartial &&
+        (anchorJump ? section->getPageForAnchor(placeToOpen.link()).has_value()
+                    : target + partialRebuildStartMargin(section->pageCount) < static_cast<int>(section->pageCount))) {
+      LOG_DBG("ERS", "Partial covers target %d of %d; deferring extension build", target, section->pageCount);
+    } else {
+      const size_t spineBytes = currentSpineBytes();
+      // Popup only when the build will actually be slow: a big spine whose HTML still needs
+      // inflating (the multi-second cost), or a deep page target. A reopen with cached HTML builds
+      // fast, so no popup -- that's what made an already-indexed book look like it was reindexing.
+      // A partial cache that already covers the target page shows it instantly: never popup.
+      const bool willInflate = !section->hasHtmlCache();
+      bool showPopup;
+      if (anchorJump) {
+        // An anchor jump's cost is bounded by the anchor's page, not `target`. An anchor already
+        // in the on-disk map (partial or finalized cache) lands instantly: no popup. Otherwise it
+        // lies beyond the indexed watermark and the build may lay out the whole spine to find it,
+        // so gate on spine size alone -- laying out a big spine takes seconds even with cached
+        // HTML. Ordinary chapter-top TOC jumps resolve on page 0 and stay popup-free.
+        showPopup = !section->findAnchor(placeToOpen.link()).has_value() && spineBytes > BUILD_POPUP_BYTE_THRESHOLD;
+      } else {
+        const bool targetAvailable = target < static_cast<int>(section->pageCount);
+        showPopup = !targetAvailable &&
+                    ((spineBytes > BUILD_POPUP_BYTE_THRESHOLD && willInflate) || target > BUILD_POPUP_PAGE_THRESHOLD);
+      }
+      if (showPopup) {
+        GUI.drawPopup(renderer, tr(STR_INDEXING));
+        // HALF-clear the popup when the page replaces it, else "INDEXING" ghosts under the page.
+        pagesUntilFullRefresh = 1;
+      }
+      // Mid-build popup surfacing for slow builds the predictive gates can't
+      // see (image extraction/probing inside a single page, or any chunk
+      // overrunning the deadline). The parser fires the callback before the
+      // first image probe; buildPopupPending gates it to this blocking phase
+      // so a background build in loop() can never draw over a displayed page.
+      buildPopupPending = !showPopup;
+      // Building can need a large single contiguous allocation (e.g. the zip inflate window) --
+      // free the font decompressor's buffers (hot group + glyph slab) first to hand that
+      // headroom to the build, as loadVerticalChapter() does.
+      releaseReloadableMemory();
+
+      if (!makeRoomForChapterBuild()) {
+        section.reset();
+        buildPopupPending = false;
+        showBuildError(tr(STR_BT_BUILD_REFUSED));
+        return false;
+      }
+
+      const unsigned long buildStartMs = millis();
+      bool started;
+      {
+        // Lend the framebuffer's 48 KB to startBuild only (the spine HTML
+        // inflation peak). The chunk loop below runs without it so the popup
+        // can draw mid-build; background chunks never had the loan either.
+        GfxRenderer::FrameBufferLoan loan(renderer);
+        started = startSectionBuild(renderSpec, [this] { showBuildPopup(); });
+      }
+      if (!started) {
+        LOG_ERR("ERS", "Failed to start section build");
+        failedSectionSpineIndex = currentSpineIndex;
+        section.reset();
+        buildPopupPending = false;
+        showBuildError();
+        return false;
+      }
+      while (!section->isBuildComplete() &&
+             (anchorJump               ? !section->findAnchorDuringBuild(placeToOpen.link())
+              : textTarget.has_value() ? !section->buildReachedVisibleTextOffset(*textTarget)
+                                       : static_cast<int>(section->pageCount) <= target)) {
+        // Anchor jump: build until the anchor's page is laid out (usually page 0), checking a
+        // partial's on-disk anchor map too so an already-indexed anchor resolves immediately.
+        // Re-pagination: build until the content the reader was on has been laid out. Costs the
+        // same parse work as the old page target did -- it is the same content -- but it stops
+        // at the right place, so the landing page is known before anything is drawn.
+        // Otherwise: build until the target page exists. loop() builds the rest behind it.
+        if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
+          // The predictive gates guessed fast but the build blew the silent budget.
+          showBuildPopup();
+        }
+        // The render lock is held for the whole build, so the main loop
+        // cannot power the EEGO A4 panel down; left powered it fuzzes.
+        if (BoardConfig::isEegoA4()) display.controllerIdle();
+        if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+          LOG_ERR("ERS", "Failed during incremental section build");
+          failedSectionSpineIndex = currentSpineIndex;
+          section.reset();
+          buildPopupPending = false;
+          showBuildError();
+          return false;
+        }
+      }
+      buildPopupPending = false;
+    }
+  }
+  return true;
+}
+
+bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
+  if ((section->isPartial() || section->isBuilding()) && section->currentPage >= static_cast<int>(section->pageCount) &&
+      !makeRoomForChapterBuild()) {
+    section.reset();
+    showBuildError(tr(STR_BT_BUILD_REFUSED));
+    return false;
+  }
+
+  // Extend the build to the requested page if needed (for partials and in-progress builds).
+  // This runs every render, so it covers both the first page and any forward turn that gets
+  // ahead of the background builder; pages already built do no work here.
+  //
+  // Crossing a partial's watermark before the extension rebuild has caught up means a
+  // synchronous re-layout of the chapter from its start. With cached HTML that is usually quick,
+  // so the indexing popup shows only once the wait passes BUILD_POPUP_DEADLINE_MS. When no
+  // background build will follow, build a window ahead so the next turns don't wait again.
+  if (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
+    const bool noBackgroundBuild = partialRebuildStartFailed || buildHeapBelowFloors() || bleturner::holdsHeap();
+    const int extendTo = section->currentPage + (noBackgroundBuild ? BUILD_WINDOW_AHEAD : 0);
+    const unsigned long extendStartMs = millis();
+    bool popupArmed = false;
+    while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
+      // Start a build to extend a partial toward the requested page.
+      if (!section->isBuilding() && !startSectionBuild(renderSpec, [this] { showBuildPopup(); })) {
+        LOG_ERR("ERS", "Failed to start partial extension build");
+        buildPopupPending = false;
+        section.reset();
+        showBuildError();
+        return false;
+      }
+      // Armed after the start: the parser's size-based popup call inside startBuild stays silent.
+      if (!popupArmed) {
+        buildPopupPending = true;
+        popupArmed = true;
+      }
+      while (!section->isBuildComplete() && extendTo >= static_cast<int>(section->pageCount)) {
+        if (buildPopupPending && millis() - extendStartMs >= BUILD_POPUP_DEADLINE_MS) showBuildPopup();
+        if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+          LOG_ERR("ERS", "Failed during incremental section build");
+          buildPopupPending = false;
+          section.reset();
+          showBuildError();
+          return false;
+        }
+      }
+    }
+    buildPopupPending = false;
+  }
+  // For an in-progress incremental build, make sure the page we're about to show has been laid out.
+  if (section->isBuilding()) {
+    // Same reasoning as the partial extension above: a catch-up of a page or two is quick and
+    // stays silent, but a long one is a multi-second freeze on a blank screen and needs to say
+    // what it is doing. Toggling a book between vertical and horizontal is exactly that case:
+    // the two modes use different viewport heights, so the cache fails its parameter check and
+    // the rebuild starts at page 0 while the reader is deep in the chapter. That path showed no
+    // indexing popup at all.
+    constexpr int kSilentCatchUpPages = 4;
+    if (section->currentPage - static_cast<int>(section->pageCount) > kSilentCatchUpPages) {
+      GUI.drawPopup(renderer, tr(STR_INDEXING));
+      // The popup refreshes FAST, so force the page replacing it onto the HALF ghost-cleanup
+      // path or "INDEXING" ghosts under the text.
+      pagesUntilFullRefresh = 1;
+    }
+    while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
+      if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+        LOG_ERR("ERS", "Failed during incremental section build");
+        section.reset();
+        showBuildError();
+        return false;
+      }
+    }
+  }
+
+  // The requested page is now as built as it will get. If it still lands past the end,
+  // clamp to the last real page: the UINT16_MAX "last page" sentinel from backward chapter
+  // navigation, an explicit jump beyond a finished chapter, or a stale saved position.
+  // Guarded on !isBuilding() because a still-building section's pageCount is only the current
+  // watermark (not the final count) and has already been driven far enough by the loops above.
+  if (!section->isBuilding() && section->pageCount > 0 &&
+      section->currentPage >= static_cast<int>(section->pageCount)) {
+    section->currentPage = section->pageCount - 1;
+  }
+  return true;
+}
+
 bool EpubReaderActivity::loadVerticalChapter(const uint16_t viewportWidth, const uint16_t viewportHeight,
                                              const bool finishedBetweenFrames, const bool reflowingInPlace) {
   if (!finishedBetweenFrames) {
@@ -3207,12 +3570,7 @@ bool EpubReaderActivity::loadVerticalChapter(const uint16_t viewportWidth, const
       // Mark this spine failed so render() stops retrying the same allocation every frame --
       // the same guard the build-failure path uses to avoid an infinite indexing/error loop.
       failedVerticalSpineIndex = currentSpineIndex;
-      renderer.clearScreen();
-      renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
-      renderStatusBar();
-      renderer.displayBuffer();
-      automaticPageTurnActive = false;
-      showPendingSyncSaveError();
+      showPageLoadError();
       return false;
     }
     sectionFootnotes.clear();  // vertical sections don't collect footnotes
@@ -3433,17 +3791,6 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // An open overlay gets a fresh snapshot after the new page is rendered.
   discardOverlayPage();
 
-  // A section build failure (e.g. an invalid/corrupt EPUB that fails XML parsing) leaves the
-  // "Indexing" popup on screen with no way forward. Surface an explicit error instead of hanging.
-  // clearScreen first so the error popup doesn't overlay the stale "Indexing" popup.
-  const auto showBuildError = [this](const char* message = nullptr) {
-    renderer.clearScreen();
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-    GUI.drawPopup(renderer, message ? message : tr(STR_INDEX_FAILED));
-    automaticPageTurnActive = false;
-  };
-
   // edge case handling for sub-zero spine index
   if (currentSpineIndex < 0) {
     currentSpineIndex = 0;
@@ -3550,12 +3897,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       // This spine index already failed to build this session (typically a transient low-heap
       // allocation failure) -- show a real error instead of silently re-attempting the same
       // expensive (multi-second) build every render, which looks like an infinite "Indexing" hang.
-      renderer.clearScreen();
-      renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
-      renderStatusBar();
-      renderer.displayBuffer();
-      automaticPageTurnActive = false;
-      showPendingSyncSaveError();
+      showPageLoadError();
       return;
     }
 
@@ -3827,357 +4169,12 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   if (failedSectionSpineIndex == currentSpineIndex) {
     // This spine index already failed to build this session -- show a real error instead of
     // silently re-attempting the same expensive build every render (see failedVerticalSpineIndex).
-    renderer.clearScreen();
-    renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
-    renderStatusBar();
-    renderer.displayBuffer();
-    automaticPageTurnActive = false;
-    showPendingSyncSaveError();
+    showPageLoadError();
     return;
   }
 
-  if (!section) {
-    idlePrewarmOffset = 0;
-    const auto filepath = epub->getSpineItem(currentSpineIndex).href;
-    LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
-    prewarmedHPage_ = -1;  // fresh section: any page warmed for the previous one is stale
-    // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
-    // instead of returning null, and this allocation can land on a badly fragmented heap.
-    section = makeUniqueNoThrow<Section>(epub, currentSpineIndex, renderer);
-    buildGeneration_++;
-    if (!section) {
-      LOG_ERR("ERS", "OOM allocating Section");
-      // Mark this spine failed so render() stops retrying the same allocation every frame --
-      // the same guard the build-failure path uses to avoid an infinite indexing/error loop.
-      failedSectionSpineIndex = currentSpineIndex;
-      renderer.clearScreen();
-      renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
-      renderStatusBar();
-      renderer.displayBuffer();
-      automaticPageTurnActive = false;
-      showPendingSyncSaveError();
-      return;
-    }
-
-    // Fresh section, fresh chance: a failed lazy extension start in a previous
-    // section must not suppress watermark-triggered rebuilds for this one.
-    partialRebuildStartFailed = false;
-    stallRestartsLeft = MAX_STALL_RESTARTS;
-
-    // A finalized cache serves every page as-is. A partial cache (suspended build from a
-    // previous session) serves its pages instantly too, but a build must still run to lay
-    // out the rest -- it re-parses from the top in the background (HTML already cached,
-    // pages are deterministic) and finalizes, so the partial machinery retires itself.
-    const bool cacheLoaded = section->loadSectionFile(renderSpec);
-    const bool exactText = placeToOpen.is(PlaceToOpen::Target::Text);
-    // The text looked for lies past the pages of a partial cache: only a build can find its page.
-    bool textPastPartial = false;
-    if (cacheLoaded && section->isPartial() && placeToOpen.followsText()) {
-      const auto lastStart =
-          section->pageCount > 0 ? section->getVisibleTextOffsetForPage(section->pageCount - 1) : std::nullopt;
-      textPastPartial = !lastStart || *placeToOpen.text() > *lastStart;
-    }
-    if (cacheLoaded && !exactText) {
-      // Matching render params means identical pagination, so the saved page number is valid
-      // as-is: consume any pending settings-change reposition. Without this, a chapter total
-      // saved while the section was still building (i.e. a watermark, not the real count)
-      // would remap the resume page against the finalized count and teleport the reader.
-      // The page can still be numbered in the vertical layout, which has a cache of its own, so it
-      // has to hold the text.
-      if (textPastPartial) {
-        placeToOpen.settleOn(placeToOpen.page(), /*keepText=*/true);
-      } else {
-        if (placeToOpen.followsText()) {
-          const uint32_t text = *placeToOpen.text();
-          if (section->getVisibleTextOffsetForPage(placeToOpen.buildTarget()) != text) {
-            if (const auto textPage = section->getPageForVisibleTextOffset(text)) placeToOpen.setPage(*textPage);
-          }
-        }
-        placeToOpen.forgetLayout();
-      }
-    }
-    const bool cacheComplete = cacheLoaded && !section->isPartial();
-    // Land this render by text position when one applies: an exact one from a sync always does, a saved
-    // one only when the pages are laid out anew (see the cache hit above).
-    const std::optional<uint32_t> textTarget = placeToOpen.followsText() ? placeToOpen.text() : std::nullopt;
-    if (!cacheComplete) {
-      if (section->isPartial()) {
-        LOG_DBG("ERS", "Partial cache found (%d pages), resuming build...", section->pageCount);
-      } else {
-        LOG_DBG("ERS", "Cache not found, building...");
-      }
-
-      // Jumps that need the final pagination or the anchor map -- explicit page jumps,
-      // fragment anchors, percent jumps, and cross-setting progress repositioning -- can't
-      // resolve their landing page until the whole chapter is laid out, so they take the full
-      // (blocking) build with the indexing popup. Everything else -- plain forward reads, resume,
-      // and explicit page jumps -- only needs a specific page, so it builds incrementally to that
-      // page and finishes the rest in loop(). The settings-change reposition (PlaceToOpen::total())
-      // is NOT a full-build trigger: it's deferred to applyDeferredReposition() once the real page
-      // count is known, so it never blocks the first page.
-      // Only a percent jump truly needs the whole chapter up front (percent -> page needs the final
-      // page count). Anchor jumps (TOC / chapter select / footnotes) resolve incrementally below --
-      // the anchor is recorded as its page is laid out, so a chapter-top anchor lands on page 0
-      // without indexing the whole chapter.
-      const bool needsFullBuild = placeToOpen.is(PlaceToOpen::Target::Fraction);
-      if (needsFullBuild) {
-        GUI.drawPopup(renderer, tr(STR_INDEXING));
-        // The popup's own refresh is a plain FAST, so force the page that replaces it onto the HALF
-        // ghost-cleanup path -- otherwise the "INDEXING" text ghosts under the rendered page.
-        pagesUntilFullRefresh = 1;
-        // No popup redraws while the framebuffer is lent to the build below;
-        // the panel holds the popup displayed above (e-ink is persistent).
-        const auto popupFn = [this]() {
-          if (renderer.hasFrameBuffer()) GUI.drawPopup(renderer, tr(STR_INDEXING));
-        };
-        if (!makeRoomForChapterBuild()) {
-          section.reset();
-          showBuildError(tr(STR_BT_BUILD_REFUSED));
-          return;
-        }
-        // Lend the framebuffer's 48 KB to the blocking full build; restored
-        // (white) at scope exit, and the page render below redraws everything.
-        GfxRenderer::FrameBufferLoan loan(renderer);
-        if (!section->createSectionFile(renderSpec, popupFn)) {
-          LOG_ERR("ERS", "Failed to persist page data to SD");
-          section.reset();
-          loan.end();  // restore before anything draws
-          showBuildError();
-          return;
-        }
-        loan.end();
-      } else {
-        // Lay out just enough to show the landing page; loop() builds the rest behind it. Show the
-        // indexing popup up front only when the build will actually be slow: a large spine (its
-        // whole HTML must be inflated before page 1 can lay out -- the giant single-spine case), or
-        // a deep resume/jump that must lay out many pages to reach the landing page. Tiny sections
-        // build in a blink and stay popup-free.
-        const int target = placeToOpen.buildTarget();
-        const bool anchorJump = placeToOpen.is(PlaceToOpen::Target::Link);
-
-        // Landing well inside a partial: the page (or anchor, via the on-disk map) is already
-        // servable, so don't restart the extension build now -- it re-lays out the WHOLE chapter
-        // from page 0 (minutes of background CPU + SD writes on a giant spine), pure waste when
-        // the reader never nears the watermark this session. loop() starts it lazily once the
-        // reader is within partialRebuildStartMargin() pages of the watermark.
-        if (section->isPartial() && !textPastPartial &&
-            (anchorJump
-                 ? section->getPageForAnchor(placeToOpen.link()).has_value()
-                 : target + partialRebuildStartMargin(section->pageCount) < static_cast<int>(section->pageCount))) {
-          LOG_DBG("ERS", "Partial covers target %d of %d; deferring extension build", target, section->pageCount);
-        } else {
-          const size_t spineBytes = currentSpineBytes();
-          // Popup only when the build will actually be slow: a big spine whose HTML still needs
-          // inflating (the multi-second cost), or a deep page target. A reopen with cached HTML builds
-          // fast, so no popup -- that's what made an already-indexed book look like it was reindexing.
-          // A partial cache that already covers the target page shows it instantly: never popup.
-          const bool willInflate = !section->hasHtmlCache();
-          bool showPopup;
-          if (anchorJump) {
-            // An anchor jump's cost is bounded by the anchor's page, not `target`. An anchor already
-            // in the on-disk map (partial or finalized cache) lands instantly: no popup. Otherwise it
-            // lies beyond the indexed watermark and the build may lay out the whole spine to find it,
-            // so gate on spine size alone -- laying out a big spine takes seconds even with cached
-            // HTML. Ordinary chapter-top TOC jumps resolve on page 0 and stay popup-free.
-            showPopup = !section->findAnchor(placeToOpen.link()).has_value() && spineBytes > BUILD_POPUP_BYTE_THRESHOLD;
-          } else {
-            const bool targetAvailable = target < static_cast<int>(section->pageCount);
-            showPopup = !targetAvailable && ((spineBytes > BUILD_POPUP_BYTE_THRESHOLD && willInflate) ||
-                                             target > BUILD_POPUP_PAGE_THRESHOLD);
-          }
-          if (showPopup) {
-            GUI.drawPopup(renderer, tr(STR_INDEXING));
-            // HALF-clear the popup when the page replaces it, else "INDEXING" ghosts under the page.
-            pagesUntilFullRefresh = 1;
-          }
-          // Mid-build popup surfacing for slow builds the predictive gates can't
-          // see (image extraction/probing inside a single page, or any chunk
-          // overrunning the deadline). The parser fires the callback before the
-          // first image probe; buildPopupPending gates it to this blocking phase
-          // so a background build in loop() can never draw over a displayed page.
-          buildPopupPending = !showPopup;
-          // Building can need a large single contiguous allocation (e.g. the zip inflate window) --
-          // free the font decompressor's buffers (hot group + glyph slab) first to hand that
-          // headroom to the build, same rationale as the identical call on the vertical-mode build
-          // path above.
-          releaseReloadableMemory();
-
-          if (!makeRoomForChapterBuild()) {
-            section.reset();
-            buildPopupPending = false;
-            showBuildError(tr(STR_BT_BUILD_REFUSED));
-            return;
-          }
-
-          const unsigned long buildStartMs = millis();
-          bool started;
-          {
-            // Lend the framebuffer's 48 KB to startBuild only (the spine HTML
-            // inflation peak). The chunk loop below runs without it so the popup
-            // can draw mid-build; background chunks never had the loan either.
-            GfxRenderer::FrameBufferLoan loan(renderer);
-            started = startSectionBuild(renderSpec, [this] { showBuildPopup(); });
-          }
-          if (!started) {
-            LOG_ERR("ERS", "Failed to start section build");
-            failedSectionSpineIndex = currentSpineIndex;
-            section.reset();
-            buildPopupPending = false;
-            showBuildError();
-            return;
-          }
-          while (!section->isBuildComplete() &&
-                 (anchorJump               ? !section->findAnchorDuringBuild(placeToOpen.link())
-                  : textTarget.has_value() ? !section->buildReachedVisibleTextOffset(*textTarget)
-                                           : static_cast<int>(section->pageCount) <= target)) {
-            // Anchor jump: build until the anchor's page is laid out (usually page 0), checking a
-            // partial's on-disk anchor map too so an already-indexed anchor resolves immediately.
-            // Re-pagination: build until the content the reader was on has been laid out. Costs the
-            // same parse work as the old page target did -- it is the same content -- but it stops
-            // at the right place, so the landing page is known before anything is drawn.
-            // Otherwise: build until the target page exists. loop() builds the rest behind it.
-            if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
-              // The predictive gates guessed fast but the build blew the silent budget.
-              showBuildPopup();
-            }
-            // The render lock is held for the whole build, so the main loop
-            // cannot power the EEGO A4 panel down; left powered it fuzzes.
-            if (BoardConfig::isEegoA4()) display.controllerIdle();
-            if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
-              LOG_ERR("ERS", "Failed during incremental section build");
-              failedSectionSpineIndex = currentSpineIndex;
-              section.reset();
-              buildPopupPending = false;
-              showBuildError();
-              return;
-            }
-          }
-          buildPopupPending = false;
-        }
-      }
-    } else {
-      LOG_DBG("ERS", "Cache found, skipping build...");
-    }
-
-    section->loadSectionFootnotes(sectionFootnotes);
-    if (!sectionFootnotes.empty()) {
-      LOG_DBG("ERS", "Chapter footnotes: %u", static_cast<unsigned>(sectionFootnotes.size()));
-    }
-
-    // A page past the watermark of a still-building section is legitimate -- render()'s build pump lays
-    // out the rest. Only a finished section can name its last page.
-    section->currentPage = placeToOpen.is(PlaceToOpen::Target::LastPage) && !section->isBuilding()
-                               ? std::max(0, section->pageCount - 1)
-                               : placeToOpen.buildTarget();
-
-    // The chapter re-paginated, so the page above is numbered in the old pagination. The build loop
-    // stopped once this text was laid out, so resolve it now, before the first draw, and
-    // forget it: applied again when the background build ends, it would undo page turns made meanwhile.
-    if (textTarget.has_value()) {
-      if (const auto textPage = section->getPageForVisibleTextOffset(*textTarget)) {
-        section->currentPage = *textPage;
-        placeToOpen.forgetLayout();
-      }
-    }
-
-    if (placeToOpen.is(PlaceToOpen::Target::Link)) {
-      // Resolve from the pages laid out so far and/or the on-disk map (finalized or partial).
-      const char* link = placeToOpen.link().c_str();
-      if (const auto page = section->findAnchor(placeToOpen.link())) {
-        section->currentPage = *page;
-        LOG_DBG("ERS", "Resolved anchor '%s' to page %d", link, *page);
-      } else {
-        LOG_DBG("ERS", "Anchor '%s' not found in section %d", link, currentSpineIndex);
-      }
-    }
-    if (placeToOpen.is(PlaceToOpen::Target::Fraction)) {
-      section->currentPage = placeToOpen.pageAtFraction(section->pageCount);
-    }
-    placeToOpen.targetReached();
-  }
-
-  // The two loops below build on until the page to show exists.
-  if ((section->isPartial() || section->isBuilding()) && section->currentPage >= static_cast<int>(section->pageCount) &&
-      !makeRoomForChapterBuild()) {
-    section.reset();
-    showBuildError(tr(STR_BT_BUILD_REFUSED));
-    return;
-  }
-
-  // Extend the build to the requested page if needed (for partials and in-progress builds).
-  // This runs every render, so it covers both the first page and any forward turn that gets
-  // ahead of the background builder; pages already built do no work here.
-  //
-  // Crossing a partial's watermark before the extension rebuild has caught up means a
-  // synchronous re-layout of the chapter from its start. With cached HTML that is usually quick,
-  // so the indexing popup shows only once the wait passes BUILD_POPUP_DEADLINE_MS. When no
-  // background build will follow, build a window ahead so the next turns don't wait again.
-  if (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
-    const bool noBackgroundBuild = partialRebuildStartFailed || buildHeapBelowFloors() || bleturner::holdsHeap();
-    const int extendTo = section->currentPage + (noBackgroundBuild ? BUILD_WINDOW_AHEAD : 0);
-    const unsigned long extendStartMs = millis();
-    bool popupArmed = false;
-    while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
-      // Start a build to extend a partial toward the requested page.
-      if (!section->isBuilding() && !startSectionBuild(renderSpec, [this] { showBuildPopup(); })) {
-        LOG_ERR("ERS", "Failed to start partial extension build");
-        buildPopupPending = false;
-        section.reset();
-        showBuildError();
-        return;
-      }
-      // Armed after the start: the parser's size-based popup call inside startBuild stays silent.
-      if (!popupArmed) {
-        buildPopupPending = true;
-        popupArmed = true;
-      }
-      while (!section->isBuildComplete() && extendTo >= static_cast<int>(section->pageCount)) {
-        if (buildPopupPending && millis() - extendStartMs >= BUILD_POPUP_DEADLINE_MS) showBuildPopup();
-        if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
-          LOG_ERR("ERS", "Failed during incremental section build");
-          buildPopupPending = false;
-          section.reset();
-          showBuildError();
-          return;
-        }
-      }
-    }
-    buildPopupPending = false;
-  }
-  // For an in-progress incremental build, make sure the page we're about to show has been laid out.
-  if (section->isBuilding()) {
-    // Same reasoning as the partial extension above: a catch-up of a page or two is quick and
-    // stays silent, but a long one is a multi-second freeze on a blank screen and needs to say
-    // what it is doing. Toggling a book between vertical and horizontal is exactly that case:
-    // the two modes use different viewport heights, so the cache fails its parameter check and
-    // the rebuild starts at page 0 while the reader is deep in the chapter. That path showed no
-    // indexing popup at all.
-    constexpr int kSilentCatchUpPages = 4;
-    if (section->currentPage - static_cast<int>(section->pageCount) > kSilentCatchUpPages) {
-      GUI.drawPopup(renderer, tr(STR_INDEXING));
-      // The popup refreshes FAST, so force the page replacing it onto the HALF ghost-cleanup
-      // path or "INDEXING" ghosts under the text.
-      pagesUntilFullRefresh = 1;
-    }
-    while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
-      if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
-        LOG_ERR("ERS", "Failed during incremental section build");
-        section.reset();
-        showBuildError();
-        return;
-      }
-    }
-  }
-
-  // The requested page is now as built as it will get. If it still lands past the end,
-  // clamp to the last real page: the UINT16_MAX "last page" sentinel from backward chapter
-  // navigation, an explicit jump beyond a finished chapter, or a stale saved position.
-  // Guarded on !isBuilding() because a still-building section's pageCount is only the current
-  // watermark (not the final count) and has already been driven far enough by the loops above.
-  if (!section->isBuilding() && section->pageCount > 0 &&
-      section->currentPage >= static_cast<int>(section->pageCount)) {
-    section->currentPage = section->pageCount - 1;
-  }
+  if (!section && !loadHorizontalChapter(renderSpec)) return;
+  if (!layOutPageToShow(renderSpec)) return;
 
   // Apply a deferred settings-change reposition now that the real page count is known (a no-op for
   // a plain resume / unchanged pagination). If still building, this defers to loop() on completion.
