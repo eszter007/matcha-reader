@@ -417,8 +417,16 @@ void EpubReaderActivity::applyBookTextProfile() {
   memcpy(latinTextProfile_.sdFontFamilyName, globalPrefsSnapshot.sdFontFamilyName,
          sizeof(latinTextProfile_.sdFontFamilyName));
   bookTextProfile_ = textprofile::forBook(bookScript(), effectiveLanguage());
-  if (bookTextProfile_ != CrossPointSettings::TextProfileId::Latin) {
-    CrossPointSettings::TextProfile profile = SETTINGS.textProfile(bookTextProfile_);
+  const bool latin = bookTextProfile_ == CrossPointSettings::TextProfileId::Latin;
+  CrossPointSettings::TextProfile profile = latin ? latinTextProfile_ : SETTINGS.textProfile(bookTextProfile_);
+  // A v2 book with a card font other than its profile's keeps that font.
+  if (bookPrefsApplied_ && !bookFontPinned_ && SETTINGS.sdFontFamilyName[0] != '\0' &&
+      strcmp(SETTINGS.sdFontFamilyName, profile.sdFontFamilyName) != 0) {
+    SETTINGS.publisherFonts = 0;
+    bookFontPinned_ = true;
+    syncBookFonts();
+  }
+  if (!latin) {
     if (bookPrefsApplied_) {
       const auto pinned = SETTINGS.liveTextProfile();
       profile.fontPointSize = pinned.fontPointSize;

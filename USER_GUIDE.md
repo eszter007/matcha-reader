@@ -525,7 +525,8 @@ to that book only.
         larger than 4 MB (common for full Japanese or Chinese fonts), the list leaves **Book Font** out.
       - Text the book sets larger or smaller is drawn by scaling the font, so it can look slightly softer.
       - It replaces the **Publisher Fonts** switch. The update selects **Book Font** once, also for books you have
-        already opened and even if that switch was off.
+        already opened. If you had picked a font from the SD card and that switch was off, your font stays selected.
+        A book you had given its own SD card font keeps it.
   - **Size**: the font size. Built-in fonts and plain TTF/OTF/TTC files offer 12, 14, 16 and 18 pt. A `.cpfont`
     family offers the sizes installed for it. When **Noto Sans** on your card consists only of Chinese or Japanese
     versions, a book offers the sizes of the version it uses, e.g. `NotoSansSC` for a simplified-Chinese book.

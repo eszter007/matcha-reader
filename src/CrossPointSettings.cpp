@@ -46,6 +46,13 @@ uint8_t legacyLineSpacing(JsonVariantConst value) {
                                                                  : CrossPointSettings::LINE_SPACING_120;
 }
 
+// Book Font as saved. Older files lack the key: on, unless a card font was picked and the old
+// "publisherFonts" switch is off. That switch alone says nothing: it was off by default.
+uint8_t loadBookFont(JsonVariantConst o, const char* sdFamily) {
+  const bool fallback = sdFamily[0] == '\0' || (o["publisherFonts"] | 0) != 0;
+  return (o["bookFont"] | (fallback ? 1 : 0)) != 0 ? 1 : 0;
+}
+
 }  // namespace
 
 CrossPointSettings::TextProfile CrossPointSettings::liveTextProfile() const {
@@ -425,8 +432,6 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   }
 
   // SD card font family name — not in SettingsList, load manually
-  // Not the older "publisherFonts" key: it holds 0 for everyone who never touched that switch.
-  publisherFonts = (doc["bookFont"] | 1) != 0 ? 1 : 0;
   const char* sfn = doc["sdFontFamilyName"] | "";
   strncpy(sdFontFamilyName, sfn, sizeof(sdFontFamilyName) - 1);
   sdFontFamilyName[sizeof(sdFontFamilyName) - 1] = '\0';
@@ -444,6 +449,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     }
   }
   if (storedFontFamily >= BUILTIN_FONT_COUNT) needsResave = true;
+  publisherFonts = loadBookFont(doc, sdFontFamilyName);
   // Dictionary folder name — uses dynamic getter/setter in SettingsList, load manually
   copyToField(dictionaryName, doc["dictionaryName"] | "", sizeof(dictionaryName));
 
@@ -480,7 +486,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
         if (words >= WORD_SPACING_MIN && words <= WORD_SPACING_MAX) p.wordSpacing = words;
         p.fontFamily = clamp(o["fontFamily"] | p.fontFamily, BUILTIN_FONT_COUNT, (uint8_t)0);
         copyToField(p.sdFontFamilyName, o["sdFontFamilyName"] | "", sizeof(p.sdFontFamilyName));
-        p.publisherFonts = (o["bookFont"] | 1) != 0 ? 1 : 0;
+        p.publisherFonts = loadBookFont(o, p.sdFontFamilyName);
         p.lookupWordMarks = (o["lookupWordMarks"] | 0) != 0 ? 1 : 0;
         p.furigana = clamp(o["furigana"] | uint8_t{CrossPointSettings::FURIGANA_ALL},
                            uint8_t{CrossPointSettings::FURIGANA_MODE_COUNT}, uint8_t{CrossPointSettings::FURIGANA_ALL});
