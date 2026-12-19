@@ -5,6 +5,7 @@
 #include <Logging.h>
 #include <Memory.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <tuple>
 
@@ -39,10 +40,10 @@ void formatMinutes(char* buf, const size_t size, const uint32_t minutes) {
 }
 
 uint16_t bookMinutesOnDay(const void* ctx, const uint16_t year, const uint8_t month, const uint8_t day) {
-  for (const BookDay& d : static_cast<const BookStats*>(ctx)->getDays()) {
-    if (d.year == year && d.month == month && d.day == day) return d.minutes;
-  }
-  return 0;
+  const auto& days = static_cast<const BookStats*>(ctx)->getDays();
+  const auto it = std::find_if(days.begin(), days.end(),
+                               [&](const BookDay& d) { return d.year == year && d.month == month && d.day == day; });
+  return it != days.end() ? it->minutes : 0;
 }
 }  // namespace
 
