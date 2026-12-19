@@ -1469,26 +1469,7 @@ bool EpubReaderActivity::runBackgroundWork() {
   return false;
 }
 
-void EpubReaderActivity::readerLoop() {
-  if (panelPageReady.exchange(false, std::memory_order_acquire)) {
-    const auto panel = panelAfterRender.exchange(PanelAfterRender::None, std::memory_order_relaxed);
-    if (panel == PanelAfterRender::Footnotes) openFootnotesPanel();
-    if (panel == PanelAfterRender::Translation) openTranslationPanel();
-    return;
-  }
-  // Cancel any in-flight background image warm the moment the user touches a button -- BEFORE
-  // any handler below can request a render, push a subactivity, or pop this activity (push/pop
-  // block on the RenderLock the warm's render() call is still holding; the warm polls this
-  // stamp per decode block, so the wait stays in the milliseconds).
-  if (mappedInput.wasAnyPressed()) cancelImageWork();
-  if (runBackgroundWork()) return;
-
-  // End-of-Book screen reached (currentSpineIndex == spine count) means the book is
-  // finished. Two independent finished-book features key off this same condition.
-  const bool atEndOfBook = currentSpineIndex > 0 && currentSpineIndex >= epub->getSpineItemsCount();
-
-  clearEndOfBookOptionsIfNeeded();
-
+void EpubReaderActivity::trackFinishedBook(const bool atEndOfBook) {
   // Drop this book from the Recent Books list; if the reader then pages back into the book,
   // re-add it. So removal only sticks if the reader leaves while still on the End-of-Book
   // screen. Acts only on the transition (guarded by recentsEntryRemoved) — no per-frame writes.
@@ -1513,48 +1494,9 @@ void EpubReaderActivity::readerLoop() {
   } else {
     pendingReadFolderMove = false;
   }
+}
 
-  const auto touch = ReaderUtils::detectTouchPageTurn(
-      renderer, mappedInput, ReaderUtils::isRtlBookLanguage(epub->getLanguage()), useReversedPageTurn());
-
-  if (showBookmarkMessage && (millis() - bookmarkMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
-    showBookmarkMessage = false;
-    requestUpdate();
-  }
-
-  if (showFontDamagedMessage && (millis() - fontDamagedMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
-    showFontDamagedMessage = false;
-    requestUpdate();
-  }
-
-  // The toolbar reader menu owns all input while shown, ahead of the automatic page turn
-  // below: the More panel's rate popup switches automatic turning on and leaves the panel
-  // open, so the timer must neither flip the page under it nor eat the panel's next
-  // Confirm/Back release.
-  applyPendingOverlayClose();
-  // Input while a close is owed goes to the page; a page it turns must be rendered, not the snapshot.
-  if (overlayClosePending_ && (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased())) {
-    closeSnapshotStale_ = true;
-  }
-  if (overlay != Overlay::None && !overlayClosePending_) {
-    if (usesToolbarMenu()) {
-      // Hold the interval at zero elapsed so closing the panel starts a fresh one.
-      lastPageTurnTime = millis();
-      handleOverlayInput();
-      return;
-    }
-    // The style was switched off while an overlay was up (Settings reached via
-    // the More panel); fall back to the clean page.
-    {
-      RenderLock lock;  // the render task may be inside renderOverlay()
-      overlay = Overlay::None;
-      toolbarUi.reset();
-    }
-    discardOverlayPage();
-    requestUpdate();
-    return;
-  }
-
+bool EpubReaderActivity::stepAutoPageTurn() {
   switch (mappedInput.homeButtonAction()) {
     case HomeButtonAction::FileBrowser:
     case HomeButtonAction::ReaderMenu:
@@ -1577,109 +1519,94 @@ void EpubReaderActivity::readerLoop() {
       if (touchStopsAutoTurn) haptic_feedback::touchAction();
       // updates chapter title space to indicate page turn disabled
       requestUpdate();
-      return;
+      return true;
     }
 
     if (!section) {
       requestUpdate();
-      return;
+      return true;
     }
 
     // Skips page turn if renderingMutex is busy
     if (RenderLock::peek()) {
       lastPageTurnTime = millis();
-      return;
+      return true;
     }
 
     if ((millis() - lastPageTurnTime) >= pageTurnDuration) {
       notePageTurn(true, pageTurn(true));
-      return;
+      return true;
     }
   }
 
-  if (showClippingMessage && (millis() - clippingMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
-    showClippingMessage = false;
-    requestUpdate();
-  }
+  return false;
+}
 
-  // While the end-of-book suggestion menu is up it owns Confirm/Back/navigation, so it
-  // gets this tick's input first and the long-press shortcuts below stay inert behind it
-  // -- a hold there must not drop a bookmark onto the suggestion screen or paint the
-  // dictionary word picker over it. Anything the menu does not handle (long-press Back to
-  // the file browser, say) still falls through to the regular handlers.
-  if (handleEndOfBookMenu()) {
-    return;
+bool EpubReaderActivity::handleConfirmLongPress() {
+  switch (SETTINGS.longPressMenuFunction) {
+    case CrossPointSettings::LP_MENU_BOOKMARK:
+      addBookmark();
+      showBookmarkMessage = true;
+      bookmarkMessageTime = millis();
+      requestUpdate();
+      break;
+    case CrossPointSettings::LP_MENU_KOSYNC:
+      if (launchKOReaderSync()) {
+        return true;
+      }
+      break;
+    case CrossPointSettings::LP_MENU_DICTIONARY:
+      openDictionaryWordSelect(/*pageOnScreen=*/true);
+      return true;
+    case CrossPointSettings::LP_MENU_CREATE_CLIPPING:
+      startClipSelection();
+      return true;
+    case CrossPointSettings::LP_MENU_FOOTNOTES:
+      if (footnoteDepth > 0) {
+        restoreSavedPosition();
+      } else {
+        openFootnoteSelect(false);
+      }
+      return true;
+    case CrossPointSettings::LP_MENU_READER_MENU:
+    case CrossPointSettings::LP_MENU_DISABLED:
+    default:
+      break;
   }
-  const bool endOfBookMenuOpen = endOfBookMenuActive();
+  return false;
+}
 
-  const unsigned long confirmHoldMs = confirmLongPressThreshold();
-  // wasLongPressed() suppresses the release that follows it, so leave it unpolled while
-  // the end-of-book menu owns Confirm -- otherwise the menu never sees that release.
-  const bool confirmLongPressed = !endOfBookMenuOpen && confirmHoldMs != 0 &&
-                                  mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, confirmHoldMs);
-  const bool confirmReleased = mappedInput.wasReleased(MappedInputManager::Button::Confirm);
-  if (confirmLongPressed) {
-    switch (SETTINGS.longPressMenuFunction) {
-      case CrossPointSettings::LP_MENU_BOOKMARK:
-        addBookmark();
-        showBookmarkMessage = true;
-        bookmarkMessageTime = millis();
-        requestUpdate();
-        break;
-      case CrossPointSettings::LP_MENU_KOSYNC:
-        if (launchKOReaderSync()) {
-          return;
-        }
-        break;
-      case CrossPointSettings::LP_MENU_DICTIONARY:
-        openDictionaryWordSelect(/*pageOnScreen=*/true);
-        return;
-      case CrossPointSettings::LP_MENU_CREATE_CLIPPING:
-        startClipSelection();
-        return;
-      case CrossPointSettings::LP_MENU_FOOTNOTES:
-        if (footnoteDepth > 0) {
-          restoreSavedPosition();
-        } else {
-          openFootnoteSelect(false);
-        }
-        return;
-      case CrossPointSettings::LP_MENU_READER_MENU:
-      case CrossPointSettings::LP_MENU_DISABLED:
-      default:
-        break;
-    }
+bool EpubReaderActivity::handleHomeButtonAction() {
+  switch (mappedInput.homeButtonAction()) {
+    case HomeButtonAction::Bookmark:
+      toggleBookmarkWithMessage();
+      return true;
+    case HomeButtonAction::Sync:
+      launchKOReaderSync();
+      return true;
+    case HomeButtonAction::Dictionary:
+      // The page is on screen for a Home-key hold exactly as it is for a Confirm hold, so
+      // word selection starts on it rather than re-rendering (upstream calls this with no
+      // argument; this fork's overload takes the flag).
+      openDictionaryWordSelect(/*pageOnScreen=*/true);
+      return true;
+    case HomeButtonAction::CreateClipping:
+      startClipSelection();
+      return true;
+    case HomeButtonAction::ReaderMenu:
+      if (usesToolbarMenu() && (section || verticalSection)) {
+        openOverlay(Overlay::Toolbar);
+      } else {
+        openReaderMenu();
+      }
+      return true;
+    default:
+      break;
   }
+  return false;
+}
 
-  if (!endOfBookMenuOpen) {
-    switch (mappedInput.homeButtonAction()) {
-      case HomeButtonAction::Bookmark:
-        toggleBookmarkWithMessage();
-        return;
-      case HomeButtonAction::Sync:
-        launchKOReaderSync();
-        return;
-      case HomeButtonAction::Dictionary:
-        // The page is on screen for a Home-key hold exactly as it is for a Confirm hold, so
-        // word selection starts on it rather than re-rendering (upstream calls this with no
-        // argument; this fork's overload takes the flag).
-        openDictionaryWordSelect(/*pageOnScreen=*/true);
-        return;
-      case HomeButtonAction::CreateClipping:
-        startClipSelection();
-        return;
-      case HomeButtonAction::ReaderMenu:
-        if (usesToolbarMenu() && (section || verticalSection)) {
-          openOverlay(Overlay::Toolbar);
-        } else {
-          openReaderMenu();
-        }
-        return;
-      default:
-        break;
-    }
-  }
-
+bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool tapLooksUp) {
   // A long press on a word looks it up. Deliberately not behind
   // longPressMenuFunction: that setting assigns the *key* hold (Confirm, or the
   // Home key on boards without one), and a press on the glass is a different
@@ -1687,7 +1614,6 @@ void EpubReaderActivity::readerLoop() {
   // a hold never reads as the tap those handle. Japanese books go the same way
   // (#278): their own vertical panel opens on the word under the finger, which
   // segments rather than splitting on spaces.
-  const bool tapLooksUp = ReaderUtils::tapLooksUp(mappedInput);
   if (!atEndOfBook && mappedInput.hasTouch()) {
     int pressX = 0;
     int pressY = 0;
@@ -1700,7 +1626,7 @@ void EpubReaderActivity::readerLoop() {
         if (page && clippingAtPoint(*page, pressX, pressY) >= 0) {
           haptic_feedback::touchAction(/*longPress=*/true);
           startClipSelection(pressX, pressY);
-          return;
+          return true;
         }
       }
       if (verticalSection && CLIPPINGS.hasClippings()) {
@@ -1713,7 +1639,7 @@ void EpubReaderActivity::readerLoop() {
         if (onClipping) {
           haptic_feedback::touchAction(/*longPress=*/true);
           startClipSelection(pressX, pressY);
-          return;
+          return true;
         }
       }
       if (tapLooksUp) {
@@ -1725,10 +1651,13 @@ void EpubReaderActivity::readerLoop() {
         haptic_feedback::touchAction(/*longPress=*/true);
         openDictionaryWordSelect(/*pageOnScreen=*/true, pressX, pressY);
       }
-      return;
+      return true;
     }
   }
+  return false;
+}
 
+bool EpubReaderActivity::handlePageTap(const bool atEndOfBook, const bool tapLooksUp, bool& tapUnanswered) {
   // Link taps take priority over the reader-menu and page-turn zones.
   if (!atEndOfBook && !currentPageLinks.empty() && SETTINGS.touchReaderControls && mappedInput.hasTouch()) {
     int touchX = 0;
@@ -1739,7 +1668,7 @@ void EpubReaderActivity::readerLoop() {
       if (link) {
         navigateToHref(link->href, true);
         haptic_feedback::touchAction();
-        return;
+        return true;
       }
     }
   }
@@ -1749,55 +1678,46 @@ void EpubReaderActivity::readerLoop() {
   // clearly empty space opens the menu.
   // A tap the page could not answer for in time may have been on a word, so it does not open the
   // menu. A lookup is not opened either: it would wait for the render lock through a chapter build.
-  bool tapUnanswered = false;
   if (!atEndOfBook && tapLooksUp) {
     int tapX = 0;
     int tapY = 0;
     if (mappedInput.wasScreenTapped(tapX, tapY) &&
         textAtPoint(tapX, tapY, ReaderUtils::isInTouchMenuZone(renderer, tapX, tapY) ? 2 : 1, &tapUnanswered)) {
       openDictionaryWordSelect(/*pageOnScreen=*/true, tapX, tapY);
-      return;
+      return true;
     }
   }
+  return false;
+}
 
-  const bool touchMenu = !tapUnanswered && ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
-  if (confirmReleased || touchMenu) {
-    if (touchMenu && !ignoreNextConfirmRelease) haptic_feedback::touchAction();
-    if (ignoreNextConfirmRelease) {
-      // Entered the reader with Confirm still held (opened from the file browser); the
-      // release ending that press must not also open the menu.
-      ignoreNextConfirmRelease = false;
-    } else if (usesToolbarMenu() && (section || verticalSection)) {
-      // Toolbar style: the page is on screen and in the framebuffer, so paint the
-      // toolbar over it (one refresh) instead of pushing a full-screen menu.
-      pendingManualTurn = 0;
-      openOverlay(Overlay::Toolbar);
-    } else {
-      openReaderMenu();
-    }
-    return;  // no build step before the menu shows
+void EpubReaderActivity::handleMenuRequest(const bool touchMenu) {
+  if (touchMenu && !ignoreNextConfirmRelease) haptic_feedback::touchAction();
+  if (ignoreNextConfirmRelease) {
+    // Entered the reader with Confirm still held (opened from the file browser); the
+    // release ending that press must not also open the menu.
+    ignoreNextConfirmRelease = false;
+  } else if (usesToolbarMenu() && (section || verticalSection)) {
+    // Toolbar style: the page is on screen and in the framebuffer, so paint the
+    // toolbar over it (one refresh) instead of pushing a full-screen menu.
+    pendingManualTurn = 0;
+    openOverlay(Overlay::Toolbar);
+  } else {
+    openReaderMenu();
   }
+}
 
-  // Short press Back restores position when viewing a footnote (takes priority over navigation)
-  if (footnoteDepth > 0 && mappedInput.wasReleased(MappedInputManager::Button::Back) &&
-      mappedInput.getHeldTime() < ReaderUtils::GO_BACK_OR_HOME_MS) {
-    restoreSavedPosition();
-    return;
-  }
-
-  if (handleBackNavigation()) return;
-
+bool EpubReaderActivity::handleShortcutButtons(const bool endOfBookMenuOpen) {
   if (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::CREATE_CLIPPING && mappedInput.wasPowerSingleClick() &&
       !mappedInput.wasReleased(MappedInputManager::Button::Down)) {
     startClipSelection();
-    return;
+    return true;
   }
 
   // auto [prevTriggered, nextTriggered] = ReaderUtils::detectPageTurn(mappedInput);
 
   if (!endOfBookMenuOpen && mappedInput.sideActionFired(CrossPointSettings::SIDE_BTN_CREATE_CLIPPING)) {
     startClipSelection();
-    return;
+    return true;
   }
 
   // Handle short power button press for footnotes
@@ -1806,75 +1726,57 @@ void EpubReaderActivity::readerLoop() {
        !gpio.wasReleased(HalGPIO::BTN_DOWN)) ||
       (!endOfBookMenuOpen && mappedInput.sideActionFired(CrossPointSettings::SIDE_BTN_FOOTNOTES))) {
     toggleFootnotes();
-    return;
+    return true;
   }
 
-  // Manual turns can't outrun the panel, so the guard below refuses to start a
-  // turn while a render is in flight or inside a short post-turn gap. But the
-  // press itself shouldn't be lost: it's latched into pendingManualTurn and
-  // executed here, on the first idle tick after the guard clears.
-  constexpr unsigned long kMinManualTurnGapMs = 200;
-  // A vertical chapter build holds the RenderLock for its whole duration (seconds), so the guard
-  // below would latch every press for that entire window and replay it only once the build ends.
-  // That shadowed the build's own mid-build page-request path -- reachable in principle from
-  // pageTurn(), but unreachable in practice for a button press, which is the only way a reader
-  // turns a page. Let presses through while a build runs; pageTurn() routes them to the build,
-  // which serves each page as it is laid out.
-  const bool buildServingTurns = verticalLoad_.loading();
-  const bool turnGuardActive =
-      !buildServingTurns && (RenderLock::peek() || (millis() - lastPageTurnTime) < kMinManualTurnGapMs);
-  if (pendingManualTurn != 0 && !turnGuardActive) {
-    if (!section && !verticalSection) {
-      // The section was dropped after the latch (re-layout, build failure,
-      // bookmark jump): the queued turn no longer names a page. Both kinds must be
-      // tested -- a vertical book leaves `section` null always, so testing it alone
-      // discarded EVERY latched turn in vertical mode, which is every turn pressed
-      // while a render (or the chapter index that runs in its tail) was in flight.
-      pendingManualTurn = 0;
-      return;
-    }
-    const bool forward = pendingManualTurn > 0;
-    int queued = forward ? pendingManualTurn : -pendingManualTurn;
+  return false;
+}
+
+void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
+  if (!section && !verticalSection) {
+    // The section was dropped after the latch (re-layout, build failure,
+    // bookmark jump): the queued turn no longer names a page. Both kinds must be
+    // tested -- a vertical book leaves `section` null always, so testing it alone
+    // discarded EVERY latched turn in vertical mode, which is every turn pressed
+    // while a render (or the chapter index that runs in its tail) was in flight.
     pendingManualTurn = 0;
-    // Presses queued while the panel was busy collapse into one refresh: the lock keeps the render
-    // task off until the last turn, and pageTurn() takes it nested. A run stops at a chapter edge;
-    // the rest of it is dropped. In a chapter still being laid out, turns past its first unbuilt
-    // page wait for the render that builds it.
-    // A vertical build holds the lock for its whole run, so a turn it serves takes one press.
-    bool succeeded = false;
-    if (buildServingTurns) {
-      succeeded = pageTurn(forward);
-    } else {
-      RenderLock lock(*this);
-      int held = 0;
-      if (forward && section) {
-        const auto turns = splitQueuedForwardTurns(queued, section->isBuilding(), section->currentPage,
-                                                   static_cast<int>(section->pageCount));
-        queued = turns.now;
-        held = turns.held;
-      }
-      const int startSpine = currentSpineIndex;
-      while (queued > 0 && pageTurn(forward)) {
-        succeeded = true;
-        --queued;
-        if (currentSpineIndex != startSpine) break;
-      }
-      if (succeeded && queued == 0 && currentSpineIndex == startSpine) pendingManualTurn = static_cast<int8_t>(held);
+    return;
+  }
+  const bool forward = pendingManualTurn > 0;
+  int queued = forward ? pendingManualTurn : -pendingManualTurn;
+  pendingManualTurn = 0;
+  // Presses queued while the panel was busy collapse into one refresh: the lock keeps the render
+  // task off until the last turn, and pageTurn() takes it nested. A run stops at a chapter edge;
+  // the rest of it is dropped. In a chapter still being laid out, turns past its first unbuilt
+  // page wait for the render that builds it.
+  // A vertical build holds the lock for its whole run, so a turn it serves takes one press.
+  bool succeeded = false;
+  if (buildServingTurns) {
+    succeeded = pageTurn(forward);
+  } else {
+    RenderLock lock(*this);
+    int held = 0;
+    if (forward && section) {
+      const auto turns = splitQueuedForwardTurns(queued, section->isBuilding(), section->currentPage,
+                                                 static_cast<int>(section->pageCount));
+      queued = turns.now;
+      held = turns.held;
     }
-    notePageTurn(forward, succeeded);
-    if (succeeded && pendingManualTurnTouch) haptic_feedback::touchAction();
-    // Held turns keep the flag, so their replay buzzes too.
-    if (pendingManualTurn == 0) pendingManualTurnTouch = false;
-    return;
+    const int startSpine = currentSpineIndex;
+    while (queued > 0 && pageTurn(forward)) {
+      succeeded = true;
+      --queued;
+      if (currentSpineIndex != startSpine) break;
+    }
+    if (succeeded && queued == 0 && currentSpineIndex == startSpine) pendingManualTurn = static_cast<int8_t>(held);
   }
+  notePageTurn(forward, succeeded);
+  if (succeeded && pendingManualTurnTouch) haptic_feedback::touchAction();
+  // Held turns keep the flag, so their replay buzzes too.
+  if (pendingManualTurn == 0) pendingManualTurnTouch = false;
+}
 
-  // Handle short power button press for word lookup
-  if (mappedInput.wasPowerAction(CrossPointSettings::SHORT_PWRBTN::WORD_LOOKUP) ||
-      ReaderUtils::wordLookupSideToggle(mappedInput)) {
-    openDictionaryWordSelect(/*pageOnScreen=*/true);
-    return;
-  }
-
+void EpubReaderActivity::handlePageTurn(const ReaderUtils::TouchPageTurn& touch, const bool turnGuardActive) {
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput, useReversedPageTurn());
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
@@ -1927,7 +1829,7 @@ void EpubReaderActivity::readerLoop() {
   // through there, which is what still triggered after slow image pages. The
   // lastPageTurnTime gap bridges that startup latency; after it, peek() takes
   // over for the rest of the (variable-length) render. The press is latched, not
-  // dropped: the consume block above runs it on the first idle tick, so one
+  // dropped: playQueuedTurns() runs it on the first idle tick, so one
   // eager tap during a slow render still turns the page. Up to four presses
   // either way are counted and applied together.
   if (turnGuardActive) {
@@ -1939,6 +1841,147 @@ void EpubReaderActivity::readerLoop() {
   const bool succeeded = pageTurn(!prevTriggered);
   notePageTurn(!prevTriggered, succeeded);
   if (succeeded && (touch.prev || touch.next)) haptic_feedback::touchAction();
+}
+
+void EpubReaderActivity::readerLoop() {
+  if (panelPageReady.exchange(false, std::memory_order_acquire)) {
+    const auto panel = panelAfterRender.exchange(PanelAfterRender::None, std::memory_order_relaxed);
+    if (panel == PanelAfterRender::Footnotes) openFootnotesPanel();
+    if (panel == PanelAfterRender::Translation) openTranslationPanel();
+    return;
+  }
+  // Cancel any in-flight background image warm the moment the user touches a button -- BEFORE
+  // any handler below can request a render, push a subactivity, or pop this activity (push/pop
+  // block on the RenderLock the warm's render() call is still holding; the warm polls this
+  // stamp per decode block, so the wait stays in the milliseconds).
+  if (mappedInput.wasAnyPressed()) cancelImageWork();
+  if (runBackgroundWork()) return;
+
+  // End-of-Book screen reached (currentSpineIndex == spine count) means the book is
+  // finished. Two independent finished-book features key off this same condition.
+  const bool atEndOfBook = currentSpineIndex > 0 && currentSpineIndex >= epub->getSpineItemsCount();
+
+  clearEndOfBookOptionsIfNeeded();
+
+  trackFinishedBook(atEndOfBook);
+
+  const auto touch = ReaderUtils::detectTouchPageTurn(
+      renderer, mappedInput, ReaderUtils::isRtlBookLanguage(epub->getLanguage()), useReversedPageTurn());
+
+  if (showBookmarkMessage && (millis() - bookmarkMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
+    showBookmarkMessage = false;
+    requestUpdate();
+  }
+
+  if (showFontDamagedMessage && (millis() - fontDamagedMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
+    showFontDamagedMessage = false;
+    requestUpdate();
+  }
+
+  // The toolbar reader menu owns all input while shown, ahead of the automatic page turn
+  // below: the More panel's rate popup switches automatic turning on and leaves the panel
+  // open, so the timer must neither flip the page under it nor eat the panel's next
+  // Confirm/Back release.
+  applyPendingOverlayClose();
+  // Input while a close is owed goes to the page; a page it turns must be rendered, not the snapshot.
+  if (overlayClosePending_ && (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased())) {
+    closeSnapshotStale_ = true;
+  }
+  if (overlay != Overlay::None && !overlayClosePending_) {
+    if (usesToolbarMenu()) {
+      // Hold the interval at zero elapsed so closing the panel starts a fresh one.
+      lastPageTurnTime = millis();
+      handleOverlayInput();
+      return;
+    }
+    // The style was switched off while an overlay was up (Settings reached via
+    // the More panel); fall back to the clean page.
+    {
+      RenderLock lock;  // the render task may be inside renderOverlay()
+      overlay = Overlay::None;
+      toolbarUi.reset();
+    }
+    discardOverlayPage();
+    requestUpdate();
+    return;
+  }
+
+  if (stepAutoPageTurn()) return;
+
+  if (showClippingMessage && (millis() - clippingMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
+    showClippingMessage = false;
+    requestUpdate();
+  }
+
+  // While the end-of-book suggestion menu is up it owns Confirm/Back/navigation, so it
+  // gets this tick's input first and the long-press shortcuts below stay inert behind it
+  // -- a hold there must not drop a bookmark onto the suggestion screen or paint the
+  // dictionary word picker over it. Anything the menu does not handle (long-press Back to
+  // the file browser, say) still falls through to the regular handlers.
+  if (handleEndOfBookMenu()) {
+    return;
+  }
+  const bool endOfBookMenuOpen = endOfBookMenuActive();
+
+  const unsigned long confirmHoldMs = confirmLongPressThreshold();
+  // wasLongPressed() suppresses the release that follows it, so leave it unpolled while
+  // the end-of-book menu owns Confirm -- otherwise the menu never sees that release.
+  const bool confirmLongPressed = !endOfBookMenuOpen && confirmHoldMs != 0 &&
+                                  mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, confirmHoldMs);
+  const bool confirmReleased = mappedInput.wasReleased(MappedInputManager::Button::Confirm);
+  if (confirmLongPressed && handleConfirmLongPress()) return;
+  if (!endOfBookMenuOpen && handleHomeButtonAction()) return;
+
+  const bool tapLooksUp = ReaderUtils::tapLooksUp(mappedInput);
+  if (handleTouchLongPress(atEndOfBook, tapLooksUp)) return;
+
+  bool tapUnanswered = false;
+  if (handlePageTap(atEndOfBook, tapLooksUp, tapUnanswered)) return;
+
+  const bool touchMenu = !tapUnanswered && ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+  if (confirmReleased || touchMenu) {
+    handleMenuRequest(touchMenu);
+    return;  // no build step before the menu shows
+  }
+
+  // Short press Back restores position when viewing a footnote (takes priority over navigation)
+  if (footnoteDepth > 0 && mappedInput.wasReleased(MappedInputManager::Button::Back) &&
+      mappedInput.getHeldTime() < ReaderUtils::GO_BACK_OR_HOME_MS) {
+    restoreSavedPosition();
+    return;
+  }
+
+  if (handleBackNavigation()) return;
+
+  if (handleShortcutButtons(endOfBookMenuOpen)) return;
+
+  // Manual turns can't outrun the panel, so handlePageTurn() refuses to start a
+  // turn while a render is in flight or inside a short post-turn gap. But the
+  // press itself shouldn't be lost: it's latched into pendingManualTurn and
+  // playQueuedTurns() runs it on the first idle tick after the guard clears.
+  constexpr unsigned long kMinManualTurnGapMs = 200;
+  // A vertical chapter build holds the RenderLock for its whole duration (seconds), so the guard
+  // below would latch every press for that entire window and replay it only once the build ends.
+  // That shadowed the build's own mid-build page-request path -- reachable in principle from
+  // pageTurn(), but unreachable in practice for a button press, which is the only way a reader
+  // turns a page. Let presses through while a build runs; pageTurn() routes them to the build,
+  // which serves each page as it is laid out.
+  const bool buildServingTurns = verticalLoad_.loading();
+  const bool turnGuardActive =
+      !buildServingTurns && (RenderLock::peek() || (millis() - lastPageTurnTime) < kMinManualTurnGapMs);
+  if (pendingManualTurn != 0 && !turnGuardActive) {
+    playQueuedTurns(buildServingTurns);
+    return;
+  }
+
+  // Handle short power button press for word lookup
+  if (mappedInput.wasPowerAction(CrossPointSettings::SHORT_PWRBTN::WORD_LOOKUP) ||
+      ReaderUtils::wordLookupSideToggle(mappedInput)) {
+    openDictionaryWordSelect(/*pageOnScreen=*/true);
+    return;
+  }
+
+  handlePageTurn(touch, turnGuardActive);
 }
 
 // Translate an absolute percent into a spine index plus a normalized position
