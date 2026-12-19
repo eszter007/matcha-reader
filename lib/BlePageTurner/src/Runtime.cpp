@@ -69,8 +69,12 @@ uint32_t idleSinceMs = 0;
 bool idleClockRunning = false;
 uint32_t idleAdvertisements = 0;
 // The linked remote's button table (learned, or the built-in default for its kind) and the
-// tap/hold decision still waiting.
+// tap/hold/double decision still waiting.
 Router router;
+// The press that ended the wait of another button's tap. The host takes one input per pass, so it
+// is read in the next one. Main loop only.
+port::RawEdge laterEdge;
+bool hasLaterEdge = false;
 Scene lastScene{};
 // The remote the settings screen is pairing: it becomes the chosen one once it links. Main loop only.
 struct Pairing {
@@ -222,6 +226,7 @@ bool act(const Action a) {
 
 // The book in front with the radio up: arm bonded reconnect, drain both queues.
 void drainRemote() {
+  hasLaterEdge = false;
   port::RawEdge edge;
   port::KeyPress key;
   while (port::popRaw(edge)) {
@@ -244,7 +249,7 @@ bool serveReader() {
   readerStartDeferred.store(false, std::memory_order_relaxed);
   armReconnectOnce();
   port::poll();
-  // A remote with a table goes by RAW edges: each edge checks at most 8 slots of the linked
+  // A remote with a table goes by RAW edges: each edge checks at most 12 slots of the linked
   // remote's table, and a button the table does not name falls back to the key mapping.
   // Without a table the raw ring is only drained and the key path below decides.
   port::RawEdge raw;
@@ -260,8 +265,18 @@ bool serveReader() {
     router.chosen = true;
   }
   const bool viaTable = routes(router.table);
-  while (port::popRaw(raw)) {
+  while (hasLaterEdge || port::popRaw(raw)) {
+    if (hasLaterEdge) raw = laterEdge;
+    hasLaterEdge = false;
     if (!viaTable) continue;
+    const Action waited = settleTap(router.wait, raw.code(), raw.pressed, raw.atMs);
+    if (waited != Action::None) {
+      acted = act(waited) || acted;
+      say(false, "raw tap -> %s\n", actionName(waited));
+      laterEdge = raw;
+      hasLaterEdge = true;
+      break;
+    }
     const Action a = onRawEdge(*router.table, raw.code(), raw.pressed, raw.atMs,
                                pageActionFor(*config, raw.keycode, raw.mods), router.wait);
     acted = act(a) || acted;  // act first, log after: the log line is not on the page's clock
@@ -269,9 +284,9 @@ bool serveReader() {
         actionName(a));
   }
   if (viaTable) {
-    const Action held = pollHold(router.wait, port::nowMs());
-    acted = act(held) || acted;
-    if (held != Action::None) say(false, "raw hold -> %s\n", actionName(held));
+    const Action waited = pollPress(router.wait, port::nowMs());
+    acted = act(waited) || acted;
+    if (waited != Action::None) say(false, "raw wait -> %s\n", actionName(waited));
   }
   while (port::popKey(key)) {
     // With a table the raw edge already decided this frame: its key event is only logged.
@@ -390,6 +405,7 @@ void resetForTests() {
   idleClockRunning = false;
   idleAdvertisements = 0;
   router = Router();
+  hasLaterEdge = false;
   lastScene = Scene{};
   pairing = Pairing{};
   linkNoteNow.store(LinkNote::None);

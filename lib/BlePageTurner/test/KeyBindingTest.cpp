@@ -72,7 +72,7 @@ TEST(BleBindingTableTest, FullTableRefusesAndGarbageIsNotValid) {
   EXPECT_TRUE(learn(t, Action::NextPage, 0x030000 + 32 + 2, false));
   EXPECT_EQ(lookup(t, 0x030000 + 32 + 2, false), Action::NextPage);
   EXPECT_EQ(t.count, 3);
-  // A full table (eight slots read back from the card) says so instead of overwriting.
+  // A full table (every slot read back from the card) says so instead of overwriting.
   t.count = kMaxBindings;
   for (uint8_t i = 0; i < t.count; ++i) {
     t.bindings[i] = makeBinding(0x010000 + i + 1, (i & 1) != 0, Action::NextPage);
@@ -163,6 +163,33 @@ TEST(BleBindingTableTest, MappingOneActionPreservesOtherButtonsAndRemotes) {
   Binding binding;
   EXPECT_FALSE(find(*first, Action::NextPage, binding));
   EXPECT_EQ(lookup(*second, 0x030001, false), Action::NextPage);
+}
+
+TEST(BleBindingTableTest, DoublePressIsItsOwnSlotAndShowsItsButton) {
+  for (const uint32_t code : {0x030004u, 0x000102u, 0x010701u, 0xFFFF43u}) {
+    EXPECT_FALSE(isDouble(code));
+    EXPECT_TRUE(isDouble(doubleCode(code)));
+    EXPECT_EQ(doubleCode(doubleCode(code)), code);
+    RemoteTable t{};
+    ASSERT_TRUE(learn(t, Action::NextPage, code, false));
+    ASSERT_TRUE(learn(t, Action::Sleep, code, true));
+    ASSERT_TRUE(learn(t, Action::Sync, doubleCode(code), false));
+    EXPECT_EQ(t.count, 3);
+    EXPECT_EQ(lookup(t, code, false), Action::NextPage);
+    EXPECT_EQ(lookup(t, code, true), Action::Sleep);
+    EXPECT_EQ(lookup(t, doubleCode(code), false), Action::Sync);
+    Binding b;
+    ASSERT_TRUE(find(t, Action::Sync, b));
+    EXPECT_TRUE(valid(b));
+    char tap[16], twice[16];
+    formatCode(tap, sizeof tap, makeBinding(code, false, Action::Sync));
+    formatCode(twice, sizeof twice, b);
+    EXPECT_STREQ(tap, twice);
+  }
+  // A built-in slot that takes any report id still means a tap only.
+  const auto* free3 = defaultTableFor("Free3");
+  ASSERT_NE(free3, nullptr);
+  EXPECT_EQ(lookup(*free3, doubleCode(0x010102), false), Action::None);
 }
 
 TEST(BlePageActionTest, DefaultKeysTurnUntilADirectionIsLearned) {

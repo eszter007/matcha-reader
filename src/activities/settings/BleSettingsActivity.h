@@ -35,7 +35,7 @@ class BleSettingsActivity final : public UiListActivity {
   // Button mapping reads the linked remote's button edges and stores them in its table.
   void startLearning(int index);
   void stepLearning();
-  void keepLearned(bool hold);
+  void keepLearned(uint32_t code, bool hold);
   void onRowLongPress(int index) override;
   void clearMapping(int index);
 
@@ -50,9 +50,12 @@ class BleSettingsActivity final : public UiListActivity {
   bleturner::Action learnAction = bleturner::Action::None;
   char learnAddr[18]{};
   static constexpr size_t MAP_ACTION_COUNT = 16;
-  char mappingValues[MAP_ACTION_COUNT][24]{};
+  char mappingValues[MAP_ACTION_COUNT][32]{};
   uint32_t learnCode = 0;     // the pressed button, kept until its release
   uint32_t learnPressMs = 0;  // when it went down (the remote's clock), to tell a hold from a tap
+  uint32_t learnUpMs = 0;     // when a short press came up: a second one may follow
+  bool learnReleased = false;
   unsigned long learnSinceMs = 0;
   const char* learnNote = nullptr;
+  char learnPrompt[192]{};  // what to press, shown under the row being mapped
 };

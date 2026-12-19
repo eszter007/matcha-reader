@@ -792,8 +792,8 @@ The rows are grouped by the control they change. Each one is described further d
 
   The remote works right away with its default buttons. To choose what each button does, open **Map Buttons** (it needs a connected remote):
   1. Select an action: **Next Page**, **Previous Page**, **Next Chapter**, **Previous Chapter**, **Confirm**, **Back**, **Reader Menu**, **Create Clipping**, **Bookmark**, **Links and footnotes**, **Dictionary**, **Sync Progress**, **Sleep**, **Refresh Screen**, **Night Mode** or **Toggle Frontlight** (only on devices with a light).
-  2. Press the remote button you want for it within 15 seconds.
-  3. A short tap and a hold (0.7 seconds or longer) count as two different buttons, so one remote button can do two jobs. Some remotes never report that the button was let go. In that case the device waits the full 15 seconds and saves the press as a tap.
+  2. Within 15 seconds, tap, hold or double press the remote button you want for it.
+  3. A short tap, a hold (0.7 seconds or longer) and a double press count as three different buttons, so one remote button can do three jobs. For a double press, press the button twice quickly. Some remotes never report that the button was let go. In that case the device waits the full 15 seconds and saves the press as a tap.
 
   Good to know:
   - Remote buttons work only while a book is open.
@@ -803,8 +803,9 @@ The rows are grouped by the control they change. Each one is described further d
   - In EPUB, TXT and Markdown books, **Next Chapter** goes to the next chapter. **Previous Chapter** goes to the start of the current chapter first. Press it again there for the chapter before.
   - In manga and XTC books, **Next Page** and **Previous Page** turn the page. In manga they also step through the panels. **Reversed Page Turn** does not change them. **Next Chapter** and **Previous Chapter** move 10 pages.
   - **Sync Progress** does the same as in the reader menu and works in every book. It needs a sync account (see [KOReader Sync Quick Setup](#3611-koreader-sync-quick-setup)); without one the button does nothing. The remote does not work during the sync: if the device asks which position to use, choose it on the device. The remote connects again when the book is back.
-  - Each button can do one thing. Mapping it again replaces the old action.
-  - The device saves up to 8 mappings for each remote. When they are used up, clear one before you add another.
+  - Each tap, hold or double press can do one thing. Mapping the same one again replaces the old action.
+  - On a button with a double press, a single tap works about 0.3 seconds later, because the device waits for a second press. If the remote never reports that the button was let go, it takes about 0.7 seconds. Your other buttons stay as fast as before.
+  - The device saves up to 12 mappings for each remote. When they are used up, clear one before you add another.
   - A remote can put the device to sleep but cannot wake it, because Bluetooth is off during sleep. Hold the power button for about half a second to wake it.
   - To clear an action, hold **Confirm** on it (or long-press the row on a touch screen).
   - **Back** cancels a mapping in progress, or returns to the Bluetooth menu.
