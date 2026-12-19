@@ -21,6 +21,7 @@
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
+#include "PlaceToOpen.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
@@ -53,9 +54,6 @@ class EpubReaderActivity final : public ReaderActivity {
   std::optional<uint32_t> visibleOffsetForPage(int page) const;
   // Saves the page on screen while a vertical chapter loads: the autosave starts once it has loaded.
   void savePageOfUnfinishedLoad();
-  // Call before dropping a chapter that may still load: turns made during the load do not move the
-  // offset it started from, so the page number carries the position. Keeps the offset of a preview.
-  void forgetOffsetOfUnfinishedLoad();
   // The page on screen is the preview drawn after a size change; currentPage is still its old number.
   bool showsAnchorPreview() const;
   // Spine index whose vertical section last failed to build (e.g. transient low-heap allocation
@@ -71,13 +69,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // allocation, e.g. the zip inflate window, failing under a tight/fragmented heap).
   int failedSectionSpineIndex = -1;
   int currentSpineIndex = 0;
-  int nextPageNumber = 0;
-  std::optional<uint16_t> pendingPageJump;
-  // Set when navigating to a footnote href with a fragment (e.g. #note1).
-  // Cleared on the next render after the new section loads and resolves it to a page.
-  std::string pendingAnchor;
-  int cachedSpineIndex = 0;
-  int cachedChapterTotalPageCount = 0;
+  // Where the next load of the current chapter lands; also the reader's place while no chapter is loaded.
+  PlaceToOpen placeToOpen;
 
   // Snapshot of the layout-affecting settings the currently-resident section was
   // built with. The reader menu is pushed on top of this activity, so editing a
@@ -136,14 +129,9 @@ class EpubReaderActivity final : public ReaderActivity {
   static void applyPrefsToSettings(const ReaderPrefs& prefs);
   bool loadBookPrefs(ReaderPrefs& out) const;
   void saveBookPrefs(const ReaderPrefs& prefs) const;
-  std::optional<uint32_t> cachedVisibleTextOffset;
   // Visible-codepoint offset of the page currently on screen, captured when the page is loaded
   // (Page::visibleTextOffset). Lets saveProgress persist the offset without reopening section.bin.
   std::optional<uint32_t> currentPageVisibleOffset;
-  // Explicit "land at this visible-codepoint offset in the target spine" request (bookmark open).
-  // Resolved in render() once the section is loaded/built far enough, then cleared. Unlike a
-  // settings-change reposition it always resolves by content, so it survives any re-pagination.
-  std::optional<uint32_t> pendingOffsetJump;
   unsigned long lastPageTurnTime = 0UL;
   unsigned long pageTurnDuration = 0UL;
   // A turn that arrived while a render was in flight (or inside the debounce
@@ -152,13 +140,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // executed by loop() once the render task is idle again.
   int8_t pendingManualTurn = 0;
   bool pendingManualTurnTouch = false;
-  // Signals that the next render should reposition within the newly loaded section
-  // based on a cross-book percentage jump.
-  bool pendingPercentJump = false;
-  // Normalized 0.0-1.0 progress within the target spine item, computed from book percentage.
-  float pendingSpineProgress = 0.0f;
   bool pendingScreenshot = false;
   bool pendingSyncSaveError = false;
+  void showPendingSyncSaveError();
   // Consecutive page-load failures. Each failure drops the section and rebuilds on the next render,
   // which recovers a transiently corrupt cache; capped so a persistently bad page can't spin forever.
   uint8_t pageLoadRetryCount = 0;
@@ -699,15 +683,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // settings change re-paginates a chapter). Returns true if currentPage moved.
   // No-op while the section is still building or when the pagination is unchanged (plain resume).
   bool applyDeferredReposition();
-  // The saved resume/reflow anchor is only valid until it has established the
-  // initial landing page. Later user navigation must never be overwritten when
-  // a background section build finishes.
-  void clearDeferredReposition();
   // Every move to a page that is not loaded: unloads the current one, and the next render loads
-  // spineIndex and shows `page`. Drops all older jump targets, so a caller sets its own (pendingAnchor,
-  // pendingPageJump, ...) afterwards. Needs the RenderLock and a render request.
-  void moveTo(int spineIndex, int page = 0);
-  void rememberCurrentContentOffset();
+  // spineIndex and lands on `place`, which replaces any target still open. Needs the RenderLock and a
+  // render request.
+  void moveTo(int spineIndex, PlaceToOpen place = {});
   // Where the last explicit jump (chapter, percent, bookmark, clipping, chapter skip) started.
   // Jump Back returns there and records the page it leaves, so a second Jump Back undoes it.
   struct JumpOrigin {
@@ -1131,8 +1110,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void sniffLanguageIfNeeded();
   void loadLanguageChoice();
   void saveLanguageChoice() const;
-  // Drop the laid-out sections, keeping the reading position for the rebuild (a layout-affecting
-  // per-book setting changed).
+  // Drops the loaded chapter and keeps the reading position in placeToOpen, for a chapter that may come
+  // back in a different layout. Failed builds and Word Lookup set placeToOpen themselves.
   void dropSectionsKeepingPosition();
 
   bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
@@ -1201,6 +1180,11 @@ class EpubReaderActivity final : public ReaderActivity {
   ~EpubReaderActivity() override;
   void prepareForSleep() override;
   void render(RenderLock&& lock) override;
+  // Loads or builds the current vertical chapter and puts it on placeToOpen. False when this render is
+  // over: the load failed, the reader is leaving, or the page is on screen and the rest of the chapter
+  // follows between frames.
+  bool loadVerticalChapter(uint16_t viewportWidth, uint16_t viewportHeight, bool finishedBetweenFrames,
+                           bool reflowingInPlace);
   // Full CPU speed + fast loop ticks while a section build runs: at the low-power
   // frequency a giant chapter's background rebuild stretches from ~40s to many
   // minutes, so the reader exits before it can finalize and the next open restarts
