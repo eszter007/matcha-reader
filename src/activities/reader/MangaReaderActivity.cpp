@@ -57,17 +57,6 @@ constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
 // after a brief pause is what makes that transition feel instant.
 constexpr unsigned long PREFETCH_DWELL_MS = 400;
 constexpr unsigned long FIRST_PANEL_PREFETCH_DWELL_MS = 150;
-
-// Heap floor before a background decode starts. The old in-loop prefetch also needed a ~48KB
-// framebuffer snapshot; the cache-only worker doesn't (it never touches the framebuffer), but
-// the decoder (~20KB JPEG / ~44KB PNG) plus the streaming cache band (<=24KB) still want real
-// headroom -- and a foreground render may now allocate concurrently. Keep the old conservative
-// floor rather than shaving it.
-constexpr uint32_t PREFETCH_HEAP_FLOOR = 60000;
-
-// Prefetch worker stack, in bytes. Mirrors the render task (ActivityManager::begin), which runs
-// these same JPEG/PNG decode paths -- the one stack size proven for them on hardware.
-constexpr uint32_t PREFETCH_TASK_STACK = 8192;
 }  // namespace
 
 namespace {
@@ -141,21 +130,7 @@ void MangaReaderActivity::onReaderEnter() {
   loadProgress();
   loadCachedBookmarks();
 
-  // Background prefetch worker (see the header doc block). Same priority as the loop and render
-  // tasks so it timeslices instead of starving either; stack mirrors the render task, which runs
-  // these same decode paths. Creation failure (OOM) just disables prefetching -- postPrefetchJob
-  // no-ops on a null handle and every render path decodes on demand exactly as before.
-  // Do not spend an 8 KB task stack when that would push a foreground PNG decode below its
-  // 60 KB allocation floor. Prefetch is optional; page rendering always has an on-demand path.
-  constexpr uint32_t prefetchStartupFloor = PREFETCH_HEAP_FLOOR + PREFETCH_TASK_STACK + 8 * 1024;
-  if (ESP.getFreeHeap() < prefetchStartupFloor) {
-    prefetchTaskHandle = nullptr;
-    LOG_INF("MRA", "Low heap (%u); prefetch disabled to reserve image decoder memory", ESP.getFreeHeap());
-  } else if (xTaskCreate(&prefetchTaskTrampoline, "MangaPrefetch", PREFETCH_TASK_STACK, this, 1, &prefetchTaskHandle) !=
-             pdPASS) {
-    prefetchTaskHandle = nullptr;
-    LOG_ERR("MRA", "Failed to create prefetch worker; prefetch disabled");
-  }
+  prefetchWorker.start();
 
   loadCurrentPagePanels();
 }
@@ -163,20 +138,8 @@ void MangaReaderActivity::onReaderEnter() {
 void MangaReaderActivity::onReaderExit() {
   // The base's exit steps before this one may not free what the worker reads (book, panels, cache
   // paths) nor wait on it.
-  // Join the prefetch worker FIRST, before any teardown below: it may be mid-decode against book
-  // paths and activity members. The exit flag makes the decode's cancel probe abort within one
-  // MCU block/scanline (partial tmp dropped by the converter), so this spin is short -- worst
-  // case one in-flight SD transaction plus cleanup. Deadlock-free even though ActivityManager's
-  // pop path calls onExit() while holding RenderLock: the worker never takes that lock (see the
-  // header doc block).
-  if (prefetchTaskHandle) {
-    prefetchExitRequested = true;
-    xTaskNotifyGive(prefetchTaskHandle);  // wake it if idle-blocked on the notification
-    while (!prefetchTaskExited) {
-      vTaskDelay(1);
-    }
-    prefetchTaskHandle = nullptr;
-  }
+  // Join the prefetch worker before any teardown below.
+  prefetchWorker.stop();
 
   dropLookupPrescan();
   saveProgress();
@@ -422,33 +385,28 @@ void MangaReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOptio
   automaticPageTurnActive = true;
 }
 
-void MangaReaderActivity::readerLoop() {
-  // Publish any finished prefetch-worker result (panelDims slot + done flags) under the loop
-  // task's normal locking rules. Runs before everything else so a completed warm is visible to
-  // this very tick's input handling, and so the single job slot frees up for the next post.
-  applyPrefetchResult();
+// What the touch screen asks for this tick.
+struct MangaReaderActivity::PageTouch {
+  ReaderUtils::TouchPageTurn turn{};
+  bool menu = false;
+  // A hold on a word: the view's text and the character under the finger, -1 without one.
+  std::string holdText;
+  int holdGlyph = -1;
+};
 
-  if (panelPageReady.exchange(false, std::memory_order_acquire)) {
-    const MenuPanel panel = panelAfterRender.exchange(MenuPanel::None, std::memory_order_relaxed);
-    if (panel == MenuPanel::WordLookup) {
-      launchWordLookupCurrentView();
-      return;
-    }
-    auto translation = std::make_unique<EpubReaderTranslationActivity>(
-        renderer, mappedInput, std::move(pendingTranslationSource), std::move(pendingTranslation));
-    translation->setPageTurnReversed(SETTINGS.reversePageTurn != 0);
-    startActivityForResult(std::move(translation), [this](const ActivityResult&) { requestUpdate(); });
+void MangaReaderActivity::openRequestedPanel() {
+  const MenuPanel panel = panelAfterRender.exchange(MenuPanel::None, std::memory_order_relaxed);
+  if (panel == MenuPanel::WordLookup) {
+    launchWordLookupCurrentView();
     return;
   }
+  auto translation = std::make_unique<EpubReaderTranslationActivity>(
+      renderer, mappedInput, std::move(pendingTranslationSource), std::move(pendingTranslation));
+  translation->setPageTurnReversed(SETTINGS.reversePageTurn != 0);
+  startActivityForResult(std::move(translation), [this](const ActivityResult&) { requestUpdate(); });
+}
 
-  clearEndOfBookOptionsIfNeeded();
-  if (handleEndOfBookMenu()) return;
-
-  // Same touch contract as every other reader (EpubReaderActivity, XtcReaderActivity,
-  // TxtReaderActivity): outer-third taps or horizontal swipes turn the page, a centre tap opens
-  // the menu. Both helpers gate on SETTINGS.touchReaderControls and hasTouch(), so tap-vs-swipe
-  // mode and the global opt-out are inherited and non-touch boards see no change. Read once per
-  // tick, before any early return can swallow the gesture.
+MangaReaderActivity::PageTouch MangaReaderActivity::readPageTouch() {
   // Resolve touch in the orientation the page is actually displayed in. A page or
   // panel whose aspect does not match the screen is drawn rotated, and the render
   // path restores the base orientation before returning -- so without this the
@@ -460,12 +418,8 @@ void MangaReaderActivity::readerLoop() {
   // Under a Try lock, because render() runs on its own task: flipping the renderer's orientation
   // while a frame is in flight would tear it, and displayedRotated_ is written by that same task.
   // Taking the lock makes both safe, and taking it non-blocking keeps the input loop off the
-  // render's critical path -- on a miss this tick simply resolves in the base orientation, which
-  // is what it did before.
-  ReaderUtils::TouchPageTurn touch{};
-  bool touchMenu = false;
-  std::string holdText;
-  int holdGlyph = -1;
+  // render's critical path -- on a miss this tick simply resolves in the base orientation.
+  PageTouch touch;
   {
     RenderLock touchLock{RenderLock::Try{}};
     const bool rotateTouch = touchLock.held() && displayedRotated_;
@@ -482,60 +436,43 @@ void MangaReaderActivity::readerLoop() {
     int holdX = 0;
     int holdY = 0;
     if (touchLock.held() && mappedInput.hasTouch() && DictIndex::isAvailable() &&
-        mappedInput.wasScreenLongPress(holdX, holdY) && !holdTarget(holdX, holdY, holdText, holdGlyph)) {
-      holdGlyph = -1;
+        mappedInput.wasScreenLongPress(holdX, holdY) && !holdTarget(holdX, holdY, touch.holdText, touch.holdGlyph)) {
+      touch.holdGlyph = -1;
     }
-    touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput, false, SETTINGS.reversePageTurn != 0);
-    touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+    touch.turn = ReaderUtils::detectTouchPageTurn(renderer, mappedInput, false, SETTINGS.reversePageTurn != 0);
+    touch.menu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
     if (rotateTouch) {
       renderer.setOrientation(baseOrientation);
     }
   }
+  return touch;
+}
 
-  if (holdGlyph >= 0) {
-    haptic_feedback::touchAction(/*longPress=*/true);
-    launchWordLookupAt(std::move(holdText), holdGlyph);
+void MangaReaderActivity::stepAutoPageTurn(const bool touchMenu) {
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
+      mappedInput.wasReleased(MappedInputManager::Button::Back) || touchMenu) {
+    automaticPageTurnActive = false;
+    requestUpdate();
     return;
   }
-
-  if (wordSelect_ && handleWordSelectInput()) return;
-
-  if (expireBookmarkMessage()) requestUpdate();
-
-  if (automaticPageTurnActive) {
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Back) || touchMenu) {
-      automaticPageTurnActive = false;
-      requestUpdate();
-      return;
-    }
-    if (RenderLock::peek()) {
-      lastPageTurnTime = millis();
-      return;
-    }
-    if ((millis() - lastPageTurnTime) >= pageTurnDuration) {
-      if (viewMode == ViewMode::PanelZoom) {
-        nextPanel();
-      } else {
-        nextPage();
-      }
-      lastPageTurnTime = millis();
-      return;
-    }
+  if (RenderLock::peek()) {
+    lastPageTurnTime = millis();
     return;
   }
-
-  // Handle short power button press for word lookup (mirrors the EPUB reader's shortcut).
-  // Skipped when Down is also released so the screenshot combo doesn't trigger it.
-  if (mappedInput.wasPowerAction(CrossPointSettings::SHORT_PWRBTN::WORD_LOOKUP) ||
-      ReaderUtils::wordLookupSideToggle(mappedInput)) {
-    launchWordLookupCurrentView();
-    return;
+  if ((millis() - lastPageTurnTime) >= pageTurnDuration) {
+    if (viewMode == ViewMode::PanelZoom) {
+      nextPanel();
+    } else {
+      nextPage();
+    }
+    lastPageTurnTime = millis();
   }
+}
 
+bool MangaReaderActivity::handleBackButton() {
   if (mappedInput.isPressed(MappedInputManager::Button::Back) && mappedInput.getHeldTime() >= ReaderUtils::GO_HOME_MS) {
     activityManager.goToFileBrowser(book ? book->getFolder() : "");
-    return;
+    return true;
   }
 
   // The reading surface ignores the left-edge Back swipe, as ReaderUtils::handleBackNavigation
@@ -550,13 +487,90 @@ void MangaReaderActivity::readerLoop() {
       } else {
         onGoHome();
       }
-      return;
+      return true;
     }
     onGoHome();
+    return true;
+  }
+  return false;
+}
+
+void MangaReaderActivity::warmNextCache() {
+  // After a dwell, warm the pixel cache the user is most likely to need next so the
+  // render hits it instead of a fresh JPEG decode. Dwell gates and ordering rationale live with
+  // the PREFETCH_DWELL_MS / FIRST_PANEL_PREFETCH_DWELL_MS constants above. In short: on a paneled
+  // full page warm the first panel first (shorter dwell), then the next page; pages without crops
+  // go straight to the next page; inside panel-zoom warm the next panel.
+  if (viewMode == ViewMode::FullPage) {
+    const unsigned long dwell = millis() - fullPageRenderedMs;
+    if (pageHasPanelCrops && !firstPanelPrefetched && dwell > FIRST_PANEL_PREFETCH_DWELL_MS) {
+      prefetchPanelCache(firstPanelWithCrop);
+    } else if (!nextPagePrefetched && dwell > PREFETCH_DWELL_MS) {
+      prefetchNextPageCache();
+    }
+  } else if (viewMode == ViewMode::PanelZoom && (millis() - panelRenderedMs) > PREFETCH_DWELL_MS) {
+    if (panelGrayPending) {
+      // Dwelled on a panel still showing the fast BW-only image: upgrade it to full 4-level gray.
+      // Clear panelGrayPending as we hand off so this issues requestUpdate() exactly once per
+      // dwell instead of every idle tick until the render task starts the upgrade. Takes priority
+      // over the speculative next-panel prefetch below -- this is the panel the reader is actually
+      // looking at. (Shares the PREFETCH_DWELL_MS gate; tunable.)
+      panelGrayPending = false;
+      panelGrayUpgrade = true;
+      requestUpdate();
+    } else if (!nextPanelPrefetched) {
+      prefetchPanelCache(currentPanel + 1);
+    }
+  }
+}
+
+void MangaReaderActivity::readerLoop() {
+  // Publish any finished prefetch-worker result (panelDims slot + done flags) under the loop
+  // task's normal locking rules. Runs before everything else so a completed warm is visible to
+  // this very tick's input handling, and so the single job slot frees up for the next post.
+  applyPrefetchResult();
+
+  if (panelPageReady.exchange(false, std::memory_order_acquire)) {
+    openRequestedPanel();
     return;
   }
 
-  if (handleMenuInput(touchMenu)) return;
+  clearEndOfBookOptionsIfNeeded();
+  if (handleEndOfBookMenu()) return;
+
+  // Same touch contract as every other reader (EpubReaderActivity, XtcReaderActivity,
+  // TxtReaderActivity): outer-third taps or horizontal swipes turn the page, a centre tap opens
+  // the menu. Both helpers gate on SETTINGS.touchReaderControls and hasTouch(), so tap-vs-swipe
+  // mode and the global opt-out are inherited and non-touch boards see no change. Read once per
+  // tick, before any early return can swallow the gesture.
+  PageTouch touch = readPageTouch();
+
+  if (touch.holdGlyph >= 0) {
+    haptic_feedback::touchAction(/*longPress=*/true);
+    launchWordLookupAt(std::move(touch.holdText), touch.holdGlyph);
+    return;
+  }
+
+  if (wordSelect_ && handleWordSelectInput()) return;
+
+  if (expireBookmarkMessage()) requestUpdate();
+
+  if (automaticPageTurnActive) {
+    stepAutoPageTurn(touch.menu);
+    return;
+  }
+
+  // Handle short power button press for word lookup (mirrors the EPUB reader's shortcut).
+  // Skipped when Down is also released so the screenshot combo doesn't trigger it.
+  if (mappedInput.wasPowerAction(CrossPointSettings::SHORT_PWRBTN::WORD_LOOKUP) ||
+      ReaderUtils::wordLookupSideToggle(mappedInput)) {
+    launchWordLookupCurrentView();
+    return;
+  }
+
+  if (handleBackButton()) return;
+
+  if (handleMenuInput(touch.menu)) return;
 
   // Resolve against the reader's OWN orientation, not the live one: a panel whose aspect does not
   // match the screen is displayed rotated 90 degrees, and that rotation stays applied while the
@@ -569,35 +583,10 @@ void MangaReaderActivity::readerLoop() {
   const bool reversedTurn = SETTINGS.reversePageTurn != 0;
   auto [prevTriggered, nextTriggered, fromTilt] =
       ReaderUtils::detectPageTurnForOrientation(mappedInput, reversedTurn, SETTINGS.orientation);
-  prevTriggered = prevTriggered || touch.prev;
-  nextTriggered = nextTriggered || touch.next;
+  prevTriggered = prevTriggered || touch.turn.prev;
+  nextTriggered = nextTriggered || touch.turn.next;
   if (!prevTriggered && !nextTriggered) {
-    // Idle tick: after a dwell, warm the pixel cache the user is most likely to need next so the
-    // render hits it instead of a fresh JPEG decode. Dwell gates and ordering rationale live with
-    // the PREFETCH_DWELL_MS / FIRST_PANEL_PREFETCH_DWELL_MS constants above. In short: on a paneled
-    // full page warm the first panel first (shorter dwell), then the next page; pages without crops
-    // go straight to the next page; inside panel-zoom warm the next panel.
-    if (viewMode == ViewMode::FullPage) {
-      const unsigned long dwell = millis() - fullPageRenderedMs;
-      if (pageHasPanelCrops && !firstPanelPrefetched && dwell > FIRST_PANEL_PREFETCH_DWELL_MS) {
-        prefetchPanelCache(firstPanelWithCrop);
-      } else if (!nextPagePrefetched && dwell > PREFETCH_DWELL_MS) {
-        prefetchNextPageCache();
-      }
-    } else if (viewMode == ViewMode::PanelZoom && (millis() - panelRenderedMs) > PREFETCH_DWELL_MS) {
-      if (panelGrayPending) {
-        // Dwelled on a panel still showing the fast BW-only image: upgrade it to full 4-level gray.
-        // Clear panelGrayPending as we hand off so this issues requestUpdate() exactly once per
-        // dwell instead of every idle tick until the render task starts the upgrade. Takes priority
-        // over the speculative next-panel prefetch below -- this is the panel the reader is actually
-        // looking at. (Shares the PREFETCH_DWELL_MS gate; tunable.)
-        panelGrayPending = false;
-        panelGrayUpgrade = true;
-        requestUpdate();
-      } else if (!nextPanelPrefetched) {
-        prefetchPanelCache(currentPanel + 1);
-      }
-    }
+    warmNextCache();
     stepLookupPrescan();
     return;
   }
@@ -605,7 +594,8 @@ void MangaReaderActivity::readerLoop() {
   if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
 
   // Long-Press Button Behavior "Chapter Skip": a held turn skips 10 pages, as in XTC.
-  const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
+  const bool touchTurn = touch.turn.prev || touch.turn.next;
+  const unsigned long heldMs = touchTurn ? touch.turn.heldMs : mappedInput.getHeldTime();
   const bool skipHeld =
       !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
 
@@ -613,7 +603,7 @@ void MangaReaderActivity::readerLoop() {
   const bool moved = skipHeld ? skipPages(forward ? 1 : -1) : pageTurn(forward);
   // A panel step is reading, the same as a page turn; a skip is navigation.
   notePageTurn(!skipHeld && forward, moved);
-  if (moved && (touch.prev || touch.next)) haptic_feedback::touchAction(skipHeld);
+  if (moved && touchTurn) haptic_feedback::touchAction(skipHeld);
 }
 
 bool MangaReaderActivity::skipPages(const int amount) {
@@ -705,55 +695,7 @@ void MangaReaderActivity::render(RenderLock&&) {
   }
 }
 
-MangaReaderActivity::FullPageGeom MangaReaderActivity::computeFullPageGeom(const int imgWidth, const int imgHeight,
-                                                                           int screenW, int screenH) {
-  FullPageGeom g;
-
-  // Rotate when the page's aspect doesn't match the screen's -- same
-  // fill-the-screen behavior as panel-zoom (renderPanelZoom): this lets a
-  // portrait manga page fill a landscape-oriented screen edge-to-edge
-  // instead of shrinking to a small centered box. The user tilts the
-  // device to read a rotated page. Pure math (no renderer access, so the
-  // lock-free prefetch worker can call it): a 90-degree orientation change
-  // is exactly a screen-dim swap, which is what the applying wrapper's
-  // setOrientation((o+3)%4) produces via getScreenWidth/Height.
-  const bool screenIsPortrait = screenH > screenW;
-  const bool pageIsLandscape = imgWidth > imgHeight;
-  g.rotated = screenIsPortrait == pageIsLandscape;
-  if (g.rotated) {
-    std::swap(screenW, screenH);
-  }
-  g.screenW = screenW;
-  g.screenH = screenH;
-
-  g.destWidth = imgWidth;
-  g.destHeight = imgHeight;
-  const float ratio = static_cast<float>(imgWidth) / static_cast<float>(imgHeight);
-  const float screenRatio = static_cast<float>(g.screenW) / static_cast<float>(g.screenH);
-  if (imgWidth > g.screenW || imgHeight > g.screenH) {
-    // Derive the fitted size from the aspect ratio, then centre with whatever is left over.
-    // Doing it the other way round -- truncating the margin and calling "screen minus twice the
-    // margin" the size -- made the box up to 2px LARGER than the real fit, because the truncated
-    // margin is counted twice. The decoder fits properly, so it wrote a pixel cache the reader
-    // then rejected on every read (device log: "Cache dimension mismatch: 480x682 vs 480x684"),
-    // and every page decoded from scratch three times per turn instead of once ever.
-    if (ratio > screenRatio) {
-      g.destWidth = g.screenW;
-      g.destHeight = std::min(g.screenH, static_cast<int>(g.screenW / ratio + 0.5f));
-      g.y = (g.screenH - g.destHeight) / 2;
-    } else {
-      g.destHeight = g.screenH;
-      g.destWidth = std::min(g.screenW, static_cast<int>(g.screenH * ratio + 0.5f));
-      g.x = (g.screenW - g.destWidth) / 2;
-    }
-  } else {
-    g.x = (g.screenW - imgWidth) / 2;
-    g.y = (g.screenH - imgHeight) / 2;
-  }
-  return g;
-}
-
-MangaReaderActivity::FullPageGeom MangaReaderActivity::adoptFullPageGeom(FullPageGeom g) {
+FullPageGeom MangaReaderActivity::adoptFullPageGeom(FullPageGeom g) {
   g.savedOrientation = renderer.getOrientation();
   if (g.rotated) {
     renderer.setOrientation(static_cast<GfxRenderer::Orientation>((g.savedOrientation + 3) % 4));
@@ -761,7 +703,7 @@ MangaReaderActivity::FullPageGeom MangaReaderActivity::adoptFullPageGeom(FullPag
   return g;
 }
 
-MangaReaderActivity::FullPageGeom MangaReaderActivity::applyFullPageGeometry(const int imgWidth, const int imgHeight) {
+FullPageGeom MangaReaderActivity::applyFullPageGeometry(const int imgWidth, const int imgHeight) {
   return adoptFullPageGeom(
       computeFullPageGeom(imgWidth, imgHeight, renderer.getScreenWidth(), renderer.getScreenHeight()));
 }
@@ -769,33 +711,99 @@ MangaReaderActivity::FullPageGeom MangaReaderActivity::applyFullPageGeometry(con
 bool MangaReaderActivity::fullPageGeomFromCache(const PixelCacheIO::Reader& cache, FullPageGeom& out) {
   if (!cache.isOpen()) return false;
   const int cw = cache.width(), ch = cache.height();
-
-  // The header holds the fitted on-screen size, not the source size -- so the geometry has to be
-  // re-derived from it, and only accepted when the derivation is provably the same one the
-  // decode made. Two properties make that possible:
-  //
-  //  * The fit preserves aspect, and rounding is monotonic, so destWidth > destHeight exactly
-  //    when imgWidth > imgHeight -- which is the only thing computeFullPageGeom needs the source
-  //    for (its rotate test). A square cache is the one case that loses the answer (a rotated
-  //    landscape page can fit to a square), so bail there.
-  //  * Feeding the fitted size back through computeFullPageGeom is a fixed point when the cache
-  //    belongs to this screen: it already fits, so it comes back unscaled and centred the same
-  //    way. A cache fitted to different screen dimensions generally is not.
-  //
-  // The fixed point alone would also accept a cache that is merely smaller than the screen (a
-  // stale one written under a different fit rule would sit centred and undersized forever), so
-  // require it to touch a screen edge as well -- i.e. to actually be a fill. A page whose source
-  // is smaller than the screen legitimately does not, and simply falls back to the probe.
-  if (cw == ch) return false;
-
-  const FullPageGeom g = computeFullPageGeom(cw, ch, renderer.getScreenWidth(), renderer.getScreenHeight());
-  if (g.destWidth != cw || g.destHeight != ch) return false;
-  if (cw != g.screenW && ch != g.screenH) return false;
+  FullPageGeom g;
+  if (!fullPageGeomFromCachedSize(cw, ch, renderer.getScreenWidth(), renderer.getScreenHeight(), g)) return false;
 
   LOG_DBG("MANGA", "Geometry from cache header: %dx%d at %d,%d (rot %d) -- source header not read", cw, ch, g.x, g.y,
           (int)g.rotated);
   out = adoptFullPageGeom(g);
   return true;
+}
+
+namespace {
+void showPageLoadError(GfxRenderer& renderer) {
+  renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, tr(STR_PAGE_LOAD_ERROR), true);
+  renderer.displayBuffer();
+}
+
+// A line of small text on a white box in a bottom corner of the screen.
+void drawCornerLabel(GfxRenderer& renderer, const char* text, const int screenW, const int screenH,
+                     const bool rightCorner) {
+  const int width = renderer.getTextWidth(SMALL_FONT_ID, text);
+  const int lineHeight = renderer.getLineHeight(SMALL_FONT_ID);
+  const int x = rightCorner ? screenW - width - 4 : 4;
+  const int y = screenH - lineHeight - 2;
+  renderer.fillRect(x - 2, y - 1, width + 4, lineHeight + 2, false);
+  renderer.drawText(SMALL_FONT_ID, x, y, text, true);
+}
+}  // namespace
+
+// A page or panel crop as both render functions draw it: from its pixel cache when that is warm,
+// else by decoding the source file. Borrows everything from the render function that fills it in.
+struct MangaReaderActivity::CachedImage {
+  const std::string& path;
+  ImageToFramebufferDecoder& decoder;
+  const RenderConfig& config;  // position, and the cache path (empty when the format has no cache)
+  PixelCacheIO::Reader& cache;
+  int width;  // size on screen
+  int height;
+
+  // The black-and-white pass. A cold image leaves the cache open for the gray passes.
+  void drawBase(GfxRenderer& renderer) const {
+    if (cache.render(renderer, config.x, config.y, width, height)) return;
+    // The decode also streams the cache to disk. Open it afterwards so the two grayscale passes
+    // read pixels instead of decoding the JPEG twice more. Any handle from a failed read is stale
+    // by now (the decode just rewrote the file), hence the close first.
+    cache.close();
+    decoder.decodeToFramebuffer(path, renderer, config);
+    if (!config.cachePath.empty()) cache.open(config.cachePath);
+  }
+
+  // Both gray planes over the stored black-and-white buffer, which this restores. Decodes again
+  // only when the cache could not be written (e.g. under memory pressure) or the format has none.
+  void drawGrayPlanes(GfxRenderer& renderer) const {
+    auto drawPlane = [&](GfxRenderer::RenderMode) {
+      if (!cache.render(renderer, config.x, config.y, width, height)) {
+        decoder.decodeToFramebuffer(path, renderer, config);
+      }
+      return true;
+    };
+    renderer.drawGrayPlanes(drawPlane, 0x00);
+    renderer.restoreBwBuffer();
+  }
+};
+
+bool MangaReaderActivity::resolveFullPageGeom(const std::string& imgPath, const ImageToFramebufferDecoder& decoder,
+                                              const PixelCacheIO::Reader& cache, FullPageGeom& out) {
+  // A warm cache (a revisited page, or the next page warmed by the idle prefetch) already knows
+  // the on-screen size, so the source image never has to be opened for its dimensions -- that
+  // probe is an SD open plus a JPEG marker walk, ~86ms of every page turn. Falls through
+  // to the probe whenever the cache can't prove its geometry (see fullPageGeomFromCachedSize).
+  if (fullPageGeomFromCache(cache, out)) return true;
+  ImageDimensions dims = {static_cast<int16_t>(currentPageBmpWidth), static_cast<int16_t>(currentPageBmpHeight)};
+  if ((dims.width <= 0 || dims.height <= 0) &&
+      (!decoder.getDimensions(imgPath, dims) || dims.width <= 0 || dims.height <= 0)) {
+    return false;
+  }
+  out = applyFullPageGeometry(dims.width, dims.height);
+  return true;
+}
+
+void MangaReaderActivity::showFullPageInGray(const CachedImage& image) {
+  // Display with grayscale: BW first, then LSB/MSB planes for 4-level gray.
+#ifdef BOARD_HAS_PSRAM
+  // The BW refresh leaves the framebuffer intact (the one-pass path relies on it too), so the
+  // fallback may store it afterwards.
+  ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
+  const bool grayDone =
+      showGrayFromCacheOnePass(image.cache, image.config.x, image.config.y, image.width, image.height);
+  if (!grayDone) renderer.storeBwBuffer();
+#else
+  renderer.storeBwBuffer();
+  ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
+  constexpr bool grayDone = false;
+#endif
+  if (!grayDone) image.drawGrayPlanes(renderer);
 }
 
 void MangaReaderActivity::renderFullPage() {
@@ -809,16 +817,14 @@ void MangaReaderActivity::renderFullPage() {
 
   std::string imgPath = book->getPageImagePath(currentPage);
   if (imgPath.empty()) {
-    renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, tr(STR_PAGE_LOAD_ERROR), true);
-    renderer.displayBuffer();
+    showPageLoadError(renderer);
     return;
   }
 
   // Use the image decoder (supports JPG/PNG/BMP) for proper grayscale rendering.
   ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(imgPath);
   if (!decoder) {
-    renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, tr(STR_PAGE_LOAD_ERROR), true);
-    renderer.displayBuffer();
+    showPageLoadError(renderer);
     return;
   }
 
@@ -838,26 +844,13 @@ void MangaReaderActivity::renderFullPage() {
   PixelCacheIO::Reader cache;
   if (useCache) cache.open(cachePath);
 
-  // A warm cache (a revisited page, or the next page warmed by the idle prefetch) already knows
-  // the on-screen size, so the source image never has to be opened for its dimensions -- that
-  // probe is an SD open plus a JPEG marker walk, measured at 86ms of every page turn, spent to
-  // recompute a number the passes below then go on to supply themselves for free. Falls through
-  // to the probe whenever the cache can't prove its geometry (see fullPageGeomFromCache).
   FullPageGeom g;
-  if (!fullPageGeomFromCache(cache, g)) {
-    ImageDimensions dims = {static_cast<int16_t>(currentPageBmpWidth), static_cast<int16_t>(currentPageBmpHeight)};
-    if ((dims.width <= 0 || dims.height <= 0) &&
-        (!decoder->getDimensions(imgPath, dims) || dims.width <= 0 || dims.height <= 0)) {
-      renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2, tr(STR_PAGE_LOAD_ERROR), true);
-      renderer.displayBuffer();
-      return;
-    }
-    g = applyFullPageGeometry(dims.width, dims.height);
+  if (!resolveFullPageGeom(imgPath, *decoder, cache, g)) {
+    showPageLoadError(renderer);
+    return;
   }
 
-  const auto savedOrientation = static_cast<GfxRenderer::Orientation>(g.savedOrientation);
-  const bool rotatePage = g.rotated;
-  displayedRotated_ = rotatePage;
+  displayedRotated_ = g.rotated;
   displayedMap_ = HoldMap{true,
                           g.x,
                           g.y,
@@ -868,103 +861,47 @@ void MangaReaderActivity::renderFullPage() {
                           book ? book->getPageImgWidth(currentPage) : 0,
                           book ? book->getPageImgHeight(currentPage) : 0};
   displayedMap_.valid = displayedMap_.sw > 0 && displayedMap_.sh > 0;
-  const int x = g.x, y = g.y;
-  const int destWidth = g.destWidth, destHeight = g.destHeight;
-  const int screenW = g.screenW, screenH = g.screenH;
 
   RenderConfig config;
-  config.x = x;
-  config.y = y;
-  config.maxWidth = screenW;
-  config.maxHeight = screenH;
+  config.x = g.x;
+  config.y = g.y;
+  config.maxWidth = g.screenW;
+  config.maxHeight = g.screenH;
   config.useGrayscale = true;
   config.useDithering = true;
   config.whitenPaper = true;
   config.cachePath = cachePath;
 
+  const CachedImage image{imgPath, *decoder, config, cache, g.destWidth, g.destHeight};
+
   // 1-bit BMP fast path: pure black/white content needs no 4-level gray refresh, so render a
   // single BW pass and one FAST wave -- no grayscale planes, no displayGrayBuffer, no pixel
   // cache. Roughly halves the page render for line-art manga (the whole point of BMP support).
-  if (currentPageBwOnly) {
+  const bool bwOnly = currentPageBwOnly;
+  if (bwOnly) {
     renderer.setRenderMode(GfxRenderer::BW);
     decoder->decodeToFramebuffer(imgPath, renderer, config);
-
-    drawWordOutline();
-
-    char bwStatus[32];
-    snprintf(bwStatus, sizeof(bwStatus), "%u/%u", currentPage + 1, book->getPageCount());
-    const int bwStatusW = renderer.getTextWidth(SMALL_FONT_ID, bwStatus);
-    const int bwStatusX = screenW - bwStatusW - 4;
-    const int bwStatusY = screenH - renderer.getLineHeight(SMALL_FONT_ID) - 2;
-    renderer.fillRect(bwStatusX - 2, bwStatusY - 1, bwStatusW + 4, renderer.getLineHeight(SMALL_FONT_ID) + 2, false);
-    renderer.drawText(SMALL_FONT_ID, bwStatusX, bwStatusY, bwStatus, true);
-
-    ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-    if (rotatePage) renderer.setOrientation(savedOrientation);
-    // Arm the next-page prefetch like the grayscale path (prefetch itself skips BMP -- see there).
-    nextPagePrefetched = false;
-    fullPageRenderedMs = millis();
-    return;
-  }
-
-  // BW pass — a page visited before (or warmed by the idle prefetch) has its decoded pixels
-  // cached on SD; render those directly and skip the JPEG decode entirely. Otherwise decode to
-  // framebuffer AND stream the pixel cache to disk (config.cachePath) so the two grayscale passes
-  // below can read the already-decoded pixels back instead of re-running the full JPEG decode.
-  // Confirmed on a real device: without the cache, every manga page turn ran the decode 3 times
-  // (BW + LSB + MSB), each a full JPEG parse/IDCT/scale -- the dominant cost of "turning pages in
-  // manga is slow". ImageBlock (regular EPUB images) already had this same cache-read
-  // optimization; manga bypassed ImageBlock entirely and never got it.
-  if (!cache.render(renderer, x, y, destWidth, destHeight)) {
-    // Cold page (or a cache that failed to open or read): decode, which also streams the cache to
-    // disk. Open it afterwards so the two grayscale passes still read pixels instead of decoding
-    // the JPEG twice more -- that hand-off is the entire reason the cache exists. Any handle from
-    // a failed read is stale by now (the decode just rewrote the file), hence the close first.
-    cache.close();
-    decoder->decodeToFramebuffer(imgPath, renderer, config);
-    if (useCache) cache.open(cachePath);
+  } else {
+    image.drawBase(renderer);
   }
 
   drawWordOutline();
 
-  // Status bar: page number
-  char statusBuf[32];
-  snprintf(statusBuf, sizeof(statusBuf), "%u/%u", currentPage + 1, book->getPageCount());
-  int statusW = renderer.getTextWidth(SMALL_FONT_ID, statusBuf);
-  int statusX = screenW - statusW - 4;
-  int statusY = screenH - renderer.getLineHeight(SMALL_FONT_ID) - 2;
-  renderer.fillRect(statusX - 2, statusY - 1, statusW + 4, renderer.getLineHeight(SMALL_FONT_ID) + 2, false);
-  renderer.drawText(SMALL_FONT_ID, statusX, statusY, statusBuf, true);
+  char pageNumber[32];
+  snprintf(pageNumber, sizeof(pageNumber), "%u/%u", currentPage + 1, book->getPageCount());
+  drawCornerLabel(renderer, pageNumber, g.screenW, g.screenH, /*rightCorner=*/true);
 
-  // Display with grayscale: BW first, then LSB/MSB planes for 4-level gray.
-#ifdef BOARD_HAS_PSRAM
-  // The BW refresh leaves the framebuffer intact (the one-pass path relies on it too), so the
-  // fallback may store it afterwards.
-  ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
-  const bool grayDone = showGrayFromCacheOnePass(cache, x, y, destWidth, destHeight);
-  if (!grayDone) renderer.storeBwBuffer();
-#else
-  renderer.storeBwBuffer();
-  ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
-  constexpr bool grayDone = false;
-#endif
-
-  // Read the pixels the BW pass just cached instead of re-decoding the JPEG. Falls back to a
-  // real decode if the cache write failed (e.g. under memory pressure) or wasn't enabled.
-  auto drawPlane = [&](GfxRenderer::RenderMode) {
-    if (!cache.render(renderer, x, y, destWidth, destHeight)) decoder->decodeToFramebuffer(imgPath, renderer, config);
-    return true;
-  };
-  if (!grayDone) {
-    renderer.drawGrayPlanes(drawPlane, 0x00);
-    renderer.restoreBwBuffer();
+  if (bwOnly) {
+    ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
+  } else {
+    showFullPageInGray(image);
   }
 
-  if (rotatePage) {
-    renderer.setOrientation(savedOrientation);
+  if (g.rotated) {
+    renderer.setOrientation(static_cast<GfxRenderer::Orientation>(g.savedOrientation));
   }
 
-  // Arm the idle prefetch of the next page's pixel cache (see loop()).
+  // Arm the idle prefetch of the next page's pixel cache (see warmNextCache()).
   nextPagePrefetched = false;
   fullPageRenderedMs = millis();
 }
@@ -990,15 +927,62 @@ void MangaReaderActivity::prefetchNextPageCache() {
     nextPagePrefetched = true;
     return;
   }
-  // Everything that touches the SD or decodes runs on the prefetch worker -- this used to decode
-  // synchronously right here on the input-polling task, which starved gpio.update() and dropped
-  // button presses for the whole ~1s decode (see the worker doc block in the header).
-  PrefetchJob job;
+  // Everything that touches the SD or decodes runs on the prefetch worker: a ~1s decode on this
+  // input-polling task would drop button presses (see MangaPrefetchWorker.h).
+  MangaPrefetchWorker::Job job;
   job.isPanel = false;
   job.gen = pageGeneration;
   job.imgPath = imgPath;
   job.cachePath = book->getCachePath() + "/page_" + std::to_string(upcomingPage) + ".2bp";
   postPrefetchJob(std::move(job));  // screen dims for the geometry math are captured in the post
+}
+
+ImageToFramebufferDecoder* MangaReaderActivity::openCurrentPanelCrop(std::string& cropPath) {
+  if (currentPanel < 0 || currentPanel >= static_cast<int>(panels.size())) return nullptr;
+
+  // Crop known missing/invalid from an earlier probe: fall back without touching the SD.
+  if (panelDims[currentPanel].w < 0) return nullptr;
+
+  cropPath = panelCropPath(currentPanel);
+  ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(cropPath);
+  // Defensive: getDecoder returns null only for an unsupported extension, and crop paths are
+  // always .jpg/.bmp -- shouldn't happen. Fall back without poisoning the dims slot.
+  if (!decoder) return nullptr;
+
+  // Crop dimensions are static per file: probe the JPEG header only the first time; a failure
+  // is cached as -1 so a missing/corrupt crop doesn't re-probe on every entry. Prefetch fills
+  // this slot too, so a prefetched panel enters without any header parse.
+  if (panelDims[currentPanel].w == 0) {
+    ImageDimensions dims = {0, 0};
+    if (!decoder->getDimensions(cropPath, dims) || dims.width <= 0 || dims.height <= 0) {
+      panelDims[currentPanel] = {-1, -1};
+      return nullptr;
+    }
+    panelDims[currentPanel] = {dims.width, dims.height};
+  }
+  return decoder;
+}
+
+void MangaReaderActivity::showPanelGrayUpgrade(const CachedImage& image) {
+  // Deferred upgrade: the BW image is already on screen (initial entry showed it), so skip the BW
+  // wave entirely. Store the BW framebuffer, rebuild the LSB/MSB planes from the now-warm pixel
+  // cache, and show the combined 4-level gray in one wave.
+#ifdef BOARD_HAS_PSRAM
+  const bool grayDone =
+      showGrayFromCacheOnePass(image.cache, image.config.x, image.config.y, image.width, image.height);
+#else
+  constexpr bool grayDone = false;
+#endif
+  if (grayDone) {
+    // Planes were built from the pixel cache in one read.
+  } else if (!renderer.storeBwBuffer()) {
+    // OOM saving the BW framebuffer. Unlike a full page, a panel can degrade cleanly here: the
+    // fast BW panel is already on screen, so just skip the gray upgrade (no clearScreen, no plane
+    // build, no restoreBwBuffer of chunks that were never stored) and leave the BW image up.
+    LOG_ERR("MRA", "storeBwBuffer OOM; keeping on-screen BW panel, skipping gray upgrade");
+  } else {
+    image.drawGrayPlanes(renderer);
+  }
 }
 
 void MangaReaderActivity::renderPanelZoom() {
@@ -1018,57 +1002,26 @@ void MangaReaderActivity::renderPanelZoom() {
 
   renderer.clearScreen();
 
-  if (currentPanel < 0 || currentPanel >= static_cast<int>(panels.size())) {
-    renderFullPage();
-    return;
-  }
-
-  // Crop known missing/invalid from an earlier probe: fall back without touching the SD.
-  if (panelDims[currentPanel].w < 0) {
-    renderFullPage();
-    return;
-  }
-
-  const std::string panelImgPath = panelCropPath(currentPanel);
-  ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(panelImgPath);
+  std::string panelImgPath;
+  ImageToFramebufferDecoder* decoder = openCurrentPanelCrop(panelImgPath);
   if (!decoder) {
-    // Defensive: getDecoder returns null only for an unsupported extension, and crop paths are
-    // always .jpg/.bmp -- shouldn't happen. Fall back to the full page without poisoning the
-    // dims slot.
     renderFullPage();
     return;
-  }
-
-  // Crop dimensions are static per file: probe the JPEG header only the first time; a failure
-  // is cached as -1 so a missing/corrupt crop doesn't re-probe on every entry. Prefetch fills
-  // this slot too, so a prefetched panel enters without any header parse.
-  if (panelDims[currentPanel].w == 0) {
-    ImageDimensions dims = {0, 0};
-    if (!decoder->getDimensions(panelImgPath, dims) || dims.width <= 0 || dims.height <= 0) {
-      panelDims[currentPanel] = {-1, -1};
-      renderFullPage();
-      return;
-    }
-    panelDims[currentPanel] = {dims.width, dims.height};
   }
 
   // Panel-zoom is genuinely in use (a crop resolved and will render): arm the idle prefetches
-  // (see loop()). Armed only here so books whose crops never render don't trigger speculative
+  // (see warmNextCache()). Armed only here so books whose crops never render don't trigger speculative
   // prefetch work.
   panelPrefetchArmed = true;
 
   const PanelGeom g = applyPanelGeometry(panelDims[currentPanel].w, panelDims[currentPanel].h);
-  const bool rotatePanel = g.rotated;
-  displayedRotated_ = rotatePanel;
+  displayedRotated_ = g.rotated;
   {
     const auto& p = panels[currentPanel];
     displayedMap_ = HoldMap{p.cropW > 0 && p.cropH > 0, g.x, g.y, g.fitW, g.fitH, p.cropX, p.cropY, p.cropW, p.cropH};
   }
-  const auto savedOrientation = static_cast<GfxRenderer::Orientation>(g.savedOrientation);
   const int screenW = renderer.getScreenWidth();
   const int screenH = renderer.getScreenHeight();
-  const int fitW = g.fitW, fitH = g.fitH;
-  const int x = g.x, y = g.y;
 
   // 1-bit BMP panels render BW-only (single fast wave, no gray planes, no .2bp cache) -- the same
   // fast path a mono full page uses. Grayscale (JPEG or >=8-bit BMP) panels take the cached
@@ -1082,10 +1035,10 @@ void MangaReaderActivity::renderPanelZoom() {
       useCache ? book->getCachePath() + "/p" + std::to_string(currentPage) + "_" + std::to_string(currentPanel) + ".2bp"
                : std::string();
   RenderConfig config;
-  config.x = x;
-  config.y = y;
-  config.maxWidth = fitW;
-  config.maxHeight = fitH;
+  config.x = g.x;
+  config.y = g.y;
+  config.maxWidth = g.fitW;
+  config.maxHeight = g.fitH;
   config.useExactDimensions = true;
   config.allowUpscale = true;  // panel zoom: a small mono crop should fill the screen
   config.useGrayscale = !bwOnly;
@@ -1100,18 +1053,16 @@ void MangaReaderActivity::renderPanelZoom() {
   PixelCacheIO::Reader cache;
   if (useCache && !bwOnly) cache.open(cachePath);
 
+  const CachedImage image{panelImgPath, *decoder, config, cache, g.fitW, g.fitH};
+
   // Populate the BW framebuffer. BW-only decodes the 1-bit BMP straight to BW; the grayscale path
   // renders from the .2bp pixel cache when warm (revisited/prefetched JPEG panel) and only decodes
   // on a cold pass (or always, for a cacheless BMP crop), same as renderFullPage().
   if (bwOnly) {
     renderer.setRenderMode(GfxRenderer::BW);
     decoder->decodeToFramebuffer(panelImgPath, renderer, config);
-  } else if (!cache.render(renderer, x, y, fitW, fitH)) {
-    // Cold crop: the decode streams the cache, so reopen it for the plane passes below (same
-    // hand-off as renderFullPage()).
-    cache.close();
-    decoder->decodeToFramebuffer(panelImgPath, renderer, config);
-    if (useCache) cache.open(cachePath);
+  } else {
+    image.drawBase(renderer);
   }
 
   drawWordOutline();
@@ -1120,20 +1071,11 @@ void MangaReaderActivity::renderPanelZoom() {
   char statusBuf[48];
   snprintf(statusBuf, sizeof(statusBuf), "%d/%d  %u/%u", currentPanel + 1, (int)panels.size(), currentPage + 1,
            book->getPageCount());
-  int statusW = renderer.getTextWidth(SMALL_FONT_ID, statusBuf);
-  int statusX = screenW - statusW - 4;
-  int statusY = screenH - renderer.getLineHeight(SMALL_FONT_ID) - 2;
-  renderer.fillRect(statusX - 2, statusY - 1, statusW + 4, renderer.getLineHeight(SMALL_FONT_ID) + 2, false);
-  renderer.drawText(SMALL_FONT_ID, statusX, statusY, statusBuf, true);
+  drawCornerLabel(renderer, statusBuf, screenW, screenH, /*rightCorner=*/true);
 
-  // "Panels" hint — always shown in panel-zoom, indicates this mode and
+  // "Panels" hint: always shown in panel-zoom, indicates this mode and
   // that Confirm opens the full reader menu (with Word Lookup, Translate, etc.)
-  {
-    const char* hint = tr(STR_PANELS_MODE_HINT);
-    renderer.fillRect(2, statusY - 1, renderer.getTextWidth(SMALL_FONT_ID, hint) + 4,
-                      renderer.getLineHeight(SMALL_FONT_ID) + 2, false);
-    renderer.drawText(SMALL_FONT_ID, 4, statusY, hint, true);
-  }
+  drawCornerLabel(renderer, tr(STR_PANELS_MODE_HINT), screenW, screenH, /*rightCorner=*/false);
 
   if (bwOnly) {
     // Single black-and-white wave; no grayscale planes, nothing to defer. A panel step counts as a
@@ -1151,39 +1093,14 @@ void MangaReaderActivity::renderPanelZoom() {
     }
     panelGrayPending = true;
   } else {
-    // Deferred upgrade: the BW image is already on screen (initial entry showed it), so skip the BW
-    // wave entirely. Store the BW framebuffer, rebuild the LSB/MSB planes from the now-warm pixel
-    // cache, and show the combined 4-level gray in one wave. Identical plane-build to the old
-    // non-deferred path, minus that first BW wave.
-#ifdef BOARD_HAS_PSRAM
-    const bool grayDone = showGrayFromCacheOnePass(cache, x, y, fitW, fitH);
-#else
-    constexpr bool grayDone = false;
-#endif
-    if (grayDone) {
-      // Planes were built from the pixel cache in one read.
-    } else if (!renderer.storeBwBuffer()) {
-      // OOM saving the BW framebuffer. Unlike the non-deferred path we can degrade cleanly here: the
-      // fast BW panel is already on screen, so just skip the gray upgrade (no clearScreen, no plane
-      // build, no restoreBwBuffer of chunks that were never stored) and leave the BW image up.
-      LOG_ERR("MRA", "storeBwBuffer OOM; keeping on-screen BW panel, skipping gray upgrade");
-    } else {
-      // Read back the pixels the BW pass cached instead of re-decoding the JPEG for each grayscale
-      // plane -- same approach as renderFullPage(), see the comment there for the full rationale.
-      auto drawPlane = [&](GfxRenderer::RenderMode) {
-        if (!cache.render(renderer, x, y, fitW, fitH)) decoder->decodeToFramebuffer(panelImgPath, renderer, config);
-        return true;
-      };
-      renderer.drawGrayPlanes(drawPlane, 0x00);
-      renderer.restoreBwBuffer();
-    }
+    showPanelGrayUpgrade(image);
   }
 
-  if (rotatePanel) {
-    renderer.setOrientation(savedOrientation);
+  if (g.rotated) {
+    renderer.setOrientation(static_cast<GfxRenderer::Orientation>(g.savedOrientation));
   }
 
-  // Arm the idle prefetch/upgrade dwell for the panel the user steps to next (see loop()) -- but
+  // Arm the idle prefetch/upgrade dwell for the panel the user steps to next (see warmNextCache()) -- but
   // only from a fresh render. Re-arming on the deferred gray upgrade would restart the 400ms window
   // and needlessly delay the next-panel prefetch, which is gated on the same panelRenderedMs;
   // leaving it lets prefetch start as soon as the upgrade finishes.
@@ -1193,32 +1110,7 @@ void MangaReaderActivity::renderPanelZoom() {
   }
 }
 
-MangaReaderActivity::PanelGeom MangaReaderActivity::computePanelGeom(const int imgWidth, const int imgHeight,
-                                                                     int screenW, int screenH,
-                                                                     const bool rotatePanels) {
-  PanelGeom g;
-
-  // With Rotate Panels enabled, rotate when the crop's aspect does not match the screen. This
-  // maximizes readable panel size on the small display; users rotate the physical device to read
-  // it. When disabled, fit every crop inside the reader's configured orientation.
-  const bool screenIsPortrait = screenH > screenW;
-  const bool panelIsLandscape = imgWidth > imgHeight;
-  g.rotated = rotatePanels && screenIsPortrait == panelIsLandscape;
-  if (g.rotated) {
-    std::swap(screenW, screenH);
-  }
-
-  // Panel crops always upscale to use as much of the available screen as their aspect allows.
-  // Exact dimensions make the decoder bypass its normal upscale-disabled fit-or-shrink logic.
-  const float scale = std::min(static_cast<float>(screenW) / imgWidth, static_cast<float>(screenH) / imgHeight);
-  g.fitW = std::max(1, static_cast<int>(imgWidth * scale + 0.5f));
-  g.fitH = std::max(1, static_cast<int>(imgHeight * scale + 0.5f));
-  g.x = (screenW - g.fitW) / 2;
-  g.y = (screenH - g.fitH) / 2;
-  return g;
-}
-
-MangaReaderActivity::PanelGeom MangaReaderActivity::applyPanelGeometry(const int imgWidth, const int imgHeight) {
+PanelGeom MangaReaderActivity::applyPanelGeometry(const int imgWidth, const int imgHeight) {
   const int savedOrientation = renderer.getOrientation();
   PanelGeom g = computePanelGeom(imgWidth, imgHeight, renderer.getScreenWidth(), renderer.getScreenHeight(),
                                  SETTINGS.rotateMangaPanels != 0);
@@ -1247,7 +1139,7 @@ void MangaReaderActivity::prefetchPanelCache(const int panelIdx) {
     doneFlag = true;
     return;
   }
-  PrefetchJob job;
+  MangaPrefetchWorker::Job job;
   job.isPanel = true;
   job.isFirstPanel = (viewMode == ViewMode::FullPage);
   job.panelIdx = panelIdx;
@@ -1260,236 +1152,45 @@ void MangaReaderActivity::prefetchPanelCache(const int panelIdx) {
   postPrefetchJob(std::move(job));
 }
 
-// ---- Background prefetch worker (see the doc block in the header for the design invariants) ----
-
-void MangaReaderActivity::prefetchTaskTrampoline(void* param) {
-  static_cast<MangaReaderActivity*>(param)->prefetchTaskLoop();
-}
-
-void MangaReaderActivity::prefetchTaskLoop() {
-  while (true) {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    if (prefetchExitRequested) break;
-    if (!prefetchBusy) continue;  // spurious/coalesced notification with no job posted
-    if (prefetchJob.isPanel) {
-      workerWarmPanel();
-    } else {
-      workerWarmNextPage();
-    }
-    // Release the job slot LAST: the loop task treats busy==false as "job+result are mine".
-    prefetchBusy = false;
-  }
-  // Self-terminate. The exited flag is the join signal for onExit(); nothing on this task may
-  // touch the activity after setting it.
-  prefetchTaskExited = true;
-  vTaskDelete(nullptr);
-}
-
-bool MangaReaderActivity::prefetchShouldCancel(const void* selfPtr) {
-  const auto* self = static_cast<const MangaReaderActivity*>(selfPtr);
-  // Exit: the activity is tearing down. renderActive_: a real render is running -- the
-  // foreground work the background warm must never compete with.
-  if (!self->prefetchExitRequested && !self->renderActive_) return false;
-  self->prefetchCancelled_ = true;
-  return true;
-}
-
-void MangaReaderActivity::postPrefetchJob(PrefetchJob&& job) {
-  // Single-slot queue: refuse while the worker owns the slot (busy) or a finished result hasn't
-  // been applied yet (pending) -- overwriting either would break the ownership ping-pong. The
-  // caller's done-flag stays false, so the dwell logic simply retries on a later idle tick.
-  // No worker (task creation failed at onEnter): prefetching is disabled; mark nothing.
-  if (!prefetchTaskHandle || prefetchBusy || prefetchResult.pending) return;
-  prefetchJob = std::move(job);
-  // Base dims captured once at onEnter -- no renderer read here, so posting can never race a
-  // render task's transient orientation change (see the header note on baseScreenW/baseScreenH).
-  prefetchJob.screenW = baseScreenW;
-  prefetchJob.screenH = baseScreenH;
-  prefetchJob.rotatePanels = SETTINGS.rotateMangaPanels != 0;
-  prefetchResult = PrefetchResult{};
-  prefetchBusy = true;
-  xTaskNotifyGive(prefetchTaskHandle);
+void MangaReaderActivity::postPrefetchJob(MangaPrefetchWorker::Job&& job) {
+  // Base dims captured at onEnter -- no renderer read here, so posting can never race a render
+  // task's transient orientation change (see the header note on baseScreenW/baseScreenH).
+  job.screenW = baseScreenW;
+  job.screenH = baseScreenH;
+  job.rotatePanels = SETTINGS.rotateMangaPanels != 0;
+  prefetchWorker.post(std::move(job));
 }
 
 void MangaReaderActivity::applyPrefetchResult() {
   // Loop task only. Worker results are applied here -- never by the worker itself -- so every
   // panelDims write keeps the established "loop task writes under RenderLock" discipline, and
-  // the worker can stay lock-free (see the header: onExit() joins it while HOLDING RenderLock).
-  if (prefetchBusy || !prefetchResult.pending) return;
-  const bool genOk = (prefetchJob.gen == pageGeneration);
-  if (prefetchResult.dimsValid && genOk) {
+  // the worker can stay lock-free (see MangaPrefetchWorker.h).
+  if (!prefetchWorker.hasResult()) return;
+  const auto& job = prefetchWorker.job();
+  const auto& result = prefetchWorker.result();
+  const bool genOk = (job.gen == pageGeneration);
+  if (result.dimsValid && genOk) {
     // NEVER block the input task on the rendering mutex: a blocking acquire here stalls loop()
     // -- and button polling with it -- for a render's whole duration (observed on-device: a
     // 2.7s loop stall when a cancelled warm's dims were applied during a 3.3s panel decode).
     // A peek()-then-lock guard still had a TOCTOU window (the render task can take the mutex
     // between the check and the constructor), so use the non-blocking acquire: either we hold
     // the lock right now, or the whole application defers to a later tick -- the result stays
-    // pending, and postPrefetchJob refuses new jobs while it is, so nothing is lost.
+    // pending, and the worker refuses new jobs while it is, so nothing is lost.
     RenderLock lock{RenderLock::Try{}};
     if (!lock.held()) return;
-    if (prefetchJob.panelIdx >= 0 && prefetchJob.panelIdx < static_cast<int>(panelDims.size())) {
-      panelDims[prefetchJob.panelIdx] = prefetchResult.dims;
+    if (job.panelIdx >= 0 && job.panelIdx < static_cast<int>(panelDims.size())) {
+      panelDims[job.panelIdx] = result.dims;
     }
   }
-  if (prefetchResult.completed && genOk) {
-    std::atomic<bool>& doneFlag = prefetchJob.isPanel
-                                      ? (prefetchJob.isFirstPanel ? firstPanelPrefetched : nextPanelPrefetched)
-                                      : nextPagePrefetched;
+  if (result.completed && genOk) {
+    std::atomic<bool>& doneFlag =
+        job.isPanel ? (job.isFirstPanel ? firstPanelPrefetched : nextPanelPrefetched) : nextPagePrefetched;
     doneFlag = true;
   }
   // A stale-generation or deferred (cancelled) job marks nothing: the flags for the current page
   // are still false, so the dwell logic naturally re-posts a fresh job.
-  prefetchResult.pending = false;
-}
-
-void MangaReaderActivity::workerWarmNextPage() {
-  prefetchCancelled_ = false;
-  prefetchResult.pending = true;  // every exit path below hands a result (possibly a deferral) back
-  // Defer, don't consume, while a render is active or teardown started: completed stays false,
-  // so the loop retries after the next dwell.
-  if (prefetchShouldCancel(this)) return;
-  if (Storage.exists(prefetchJob.cachePath.c_str())) {
-    prefetchResult.completed = true;  // already warm (e.g. persisted from a prior session)
-    return;
-  }
-  if (ESP.getMaxAllocHeap() < PREFETCH_HEAP_FLOOR) {
-    // Under memory pressure skip permanently for this page (the page-turn decode handles it as
-    // before) -- same policy as the old in-loop prefetch.
-    prefetchResult.completed = true;
-    return;
-  }
-  ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(prefetchJob.imgPath);
-  ImageDimensions dims = {0, 0};
-  if (!decoder || !decoder->getDimensions(prefetchJob.imgPath, dims) || dims.width <= 0 || dims.height <= 0) {
-    prefetchResult.completed = true;  // undecodable page: give up like the old code did
-    return;
-  }
-  LOG_DBG("MRA", "Prefetch worker: warming page cache %s", prefetchJob.cachePath.c_str());
-  const FullPageGeom g = computeFullPageGeom(dims.width, dims.height, prefetchJob.screenW, prefetchJob.screenH);
-  RenderConfig config;
-  config.x = g.x;
-  config.y = g.y;
-  config.maxWidth = g.screenW;
-  config.maxHeight = g.screenH;
-  config.useGrayscale = true;
-  config.useDithering = true;
-  config.whitenPaper = true;
-  config.cacheOnly = true;
-  config.shouldCancel = &prefetchShouldCancel;
-  config.cancelCtx = this;
-  // Decode into a private tmp and publish by rename -- see the header doc block for why writing
-  // the real path directly could collide with a foreground render caching the same asset.
-  const std::string tmpPath = prefetchJob.cachePath + ".tmp";
-  config.cachePath = tmpPath;
-  if (decoder->decodeToFramebuffer(prefetchJob.imgPath, renderer, config)) {
-    // SdFat rename fails (O_CREAT|O_EXCL) if the destination exists -- exactly what we want when
-    // a foreground render published the real cache first. Losing the race just drops our tmp.
-    // Any OTHER rename failure (I/O error, card full) leaves no cache; the job is still marked
-    // completed rather than retried: the done flags mean "stop warming this asset", NOT "cache
-    // guaranteed present" -- every render path probes the cache file itself and falls back to an
-    // on-demand decode, and retrying on a failing/full card would churn the worker forever.
-    // Same give-up-once policy as a decode failure below; log it so it isn't silent.
-    if (!Storage.rename(tmpPath.c_str(), prefetchJob.cachePath.c_str())) {
-      if (!Storage.exists(prefetchJob.cachePath.c_str())) {
-        LOG_ERR("MRA", "Prefetch cache publish failed: %s", prefetchJob.cachePath.c_str());
-      }
-      Storage.remove(tmpPath.c_str());
-    }
-    prefetchResult.completed = true;
-  } else if (!prefetchCancelled_) {
-    // Genuine decode failure (not a cancellation): give up for this page, old-code policy.
-    // The converter already dropped its partial tmp.
-    prefetchResult.completed = true;
-  }
-  // Cancelled: completed stays false -> the loop re-posts after the next dwell.
-}
-
-void MangaReaderActivity::workerWarmPanel() {
-  prefetchCancelled_ = false;
-  prefetchResult.pending = true;  // every exit path below hands a result (possibly a deferral) back
-  if (prefetchShouldCancel(this)) return;
-
-  if (Storage.exists(prefetchJob.cachePath.c_str())) {
-    // Pixel cache already warm (commonly persisted from a prior session), but the panelDims slot
-    // may still be unprobed -- so the eventual panel entry would parse the crop header on the
-    // render hot path even though the pixels are cached. Probe the header once here and hand the
-    // dims back for the loop task to publish, so entry is a pure cache read. (Reading the slot to
-    // skip an already-done probe would need RenderLock, which this task must never take -- so we
-    // probe unconditionally: at worst one redundant header parse per panel per page, off-hot-path.)
-    const ImageToFramebufferDecoder* warmDecoder = ImageDecoderFactory::getDecoder(prefetchJob.imgPath);
-    // Defensive: getDecoder returns null only for an unsupported extension (decoder instances
-    // are static, no allocation involved) -- leave the slot unprobed. Only a non-null decoder
-    // whose header parse fails is a genuinely bad crop worth caching as -1.
-    if (warmDecoder) {
-      ImageDimensions warmDims = {0, 0};
-      const bool warmOk =
-          warmDecoder->getDimensions(prefetchJob.imgPath, warmDims) && warmDims.width > 0 && warmDims.height > 0;
-      prefetchResult.dims = warmOk ? PanelCropDims{warmDims.width, warmDims.height} : PanelCropDims{-1, -1};
-      prefetchResult.dimsValid = true;
-    }
-    prefetchResult.completed = true;
-    return;
-  }
-  if (!Storage.exists(prefetchJob.imgPath.c_str())) {
-    // Confirmed missing crop file (full-page panel like a cover/splash): cache -1 so a later
-    // render entry falls back without re-probing the SD.
-    prefetchResult.dims = {-1, -1};
-    prefetchResult.dimsValid = true;
-    prefetchResult.completed = true;
-    return;
-  }
-  ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(prefetchJob.imgPath);  // non-const: decodes
-  if (!decoder) {
-    // Defensive: getDecoder returns null only for an unsupported extension. Finish the job
-    // without poisoning the dims slot; the panel-entry render re-probes if ever hit.
-    prefetchResult.completed = true;
-    return;
-  }
-  if (ESP.getMaxAllocHeap() < PREFETCH_HEAP_FLOOR) {
-    prefetchResult.completed = true;  // memory pressure: skip for this slot, old-code policy
-    return;
-  }
-  ImageDimensions dims = {0, 0};
-  const bool dimsOk = decoder->getDimensions(prefetchJob.imgPath, dims) && dims.width > 0 && dims.height > 0;
-  prefetchResult.dims = dimsOk ? PanelCropDims{dims.width, dims.height} : PanelCropDims{-1, -1};
-  prefetchResult.dimsValid = true;
-  if (!dimsOk) {
-    prefetchResult.completed = true;
-    return;
-  }
-  LOG_DBG("MRA", "Prefetch worker: warming panel cache %s", prefetchJob.cachePath.c_str());
-  const PanelGeom g =
-      computePanelGeom(dims.width, dims.height, prefetchJob.screenW, prefetchJob.screenH, prefetchJob.rotatePanels);
-  RenderConfig config;
-  config.x = g.x;
-  config.y = g.y;
-  config.maxWidth = g.fitW;
-  config.maxHeight = g.fitH;
-  config.useExactDimensions = true;
-  config.allowUpscale = true;  // same panel geometry as the on-screen render above
-  config.useGrayscale = true;
-  config.useDithering = true;
-  config.whitenPaper = true;
-  config.cacheOnly = true;
-  config.shouldCancel = &prefetchShouldCancel;
-  config.cancelCtx = this;
-  const std::string tmpPath = prefetchJob.cachePath + ".tmp";
-  config.cachePath = tmpPath;
-  if (decoder->decodeToFramebuffer(prefetchJob.imgPath, renderer, config)) {
-    // See workerWarmNextPage: rename-fails-because-destination-exists is the by-design lost
-    // race; any other failure still completes the job (done flags mean "stop warming", not
-    // "cache present" -- renders probe the file and fall back to decoding) but gets logged.
-    if (!Storage.rename(tmpPath.c_str(), prefetchJob.cachePath.c_str())) {
-      if (!Storage.exists(prefetchJob.cachePath.c_str())) {
-        LOG_ERR("MRA", "Prefetch cache publish failed: %s", prefetchJob.cachePath.c_str());
-      }
-      Storage.remove(tmpPath.c_str());
-    }
-    prefetchResult.completed = true;
-  } else if (!prefetchCancelled_) {
-    prefetchResult.completed = true;  // genuine failure: give up for this slot, old-code policy
-  }
-  // Cancelled: completed stays false (dims, if probed, still get published) -> retried later.
+  prefetchWorker.releaseResult();
 }
 
 void MangaReaderActivity::openPanelAfterRender(const MenuPanel panel) {
