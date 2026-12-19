@@ -3499,6 +3499,10 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         LOG_DBG("ERS", "Loading vertical section, index: %d", currentSpineIndex);
         prewarmedVPage_ = -1;     // fresh section: whatever sits in the mini-font cache is stale
         lastRenderedVPage_ = -1;  // its first page is a new page for the post-render warm
+        // A build dropped with its section leaves its early page and its flags: not this chapter's.
+        earlyPageActuallyDisplayed_ = false;
+        earlyDisplayedPage_.store(-1, std::memory_order_relaxed);
+        verticalBuildInProgress_.store(false, std::memory_order_relaxed);
         // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
         // instead of returning null, and this allocation can land on a badly fragmented heap.
         verticalSection = makeUniqueNoThrow<VerticalSection>(epub, currentSpineIndex, renderer);
@@ -3716,6 +3720,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount, verticalOverride,
                    furiganaOverride);
       LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
+      markPageRendered();
       // The build lent the framebuffer after the page was drawn and handed it back white. The panel
       // still shows the page, but a transparent sleep screen draws over the buffer: repaint it.
       if (renderer.frameBufferLoanCount() != earlyPageLoanCount_) earlyPageNeedsRepaint_ = true;
