@@ -2920,6 +2920,7 @@ void EpubReaderActivity::applyOrientation(const uint8_t orientation) {
       cachedSpineIndex = currentSpineIndex;
       cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
       nextPageNumber = verticalSection->currentPage;
+      cachedVisibleTextOffset.reset();  // of an unfinished load: turns made since do not move it
     } else if (section) {
       rememberCurrentContentOffset();
       cachedSpineIndex = currentSpineIndex;
@@ -2964,6 +2965,7 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
       cachedSpineIndex = currentSpineIndex;
       cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
       nextPageNumber = verticalSection->currentPage;
+      cachedVisibleTextOffset.reset();  // of an unfinished load: turns made since do not move it
     } else if (section) {
       rememberCurrentContentOffset();
       cachedSpineIndex = currentSpineIndex;
@@ -3533,14 +3535,12 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         // path. Rebuilds with saved progress carry cachedChapterTotalPageCount; the remap
         // below only moves the page when the final count actually differs (a reflow), so the
         // saved page number is an exact early target for unchanged layouts and a close
-        // estimate otherwise -- the post-build render corrects the rare off-by-a-few case
-        // with its one refresh. A target beyond the final page count (e.g. the "last page"
-        // sentinel when paging backwards) simply never fires the hook -- classic path again.
-        // Seed the load with the target page BEFORE the build starts, so a
-        // page turn pressed in the first seconds -- before the early-render hook has fired --
-        // still has a valid baseline to offset from and records its request, instead of being
-        // silently dropped. Percent jumps set no hook (they need the final pageCount), so they
-        // have no page and mid-build turns stay inert there, matching the classic wait path.
+        // estimate otherwise; a saved text position replaces it with the page holding the text. A target beyond the
+        // final page count (e.g. the "last page" sentinel when paging backwards) simply never fires the hook -- classic
+        // path again. Seed the load with the target page BEFORE the build starts, so a page turn pressed in the first
+        // seconds -- before the early-render hook has fired -- still has a valid baseline to offset from and records
+        // its request, instead of being silently dropped. Percent jumps set no hook (they need the final pageCount), so
+        // they have no page and mid-build turns stay inert there, matching the classic wait path.
         int earlyTarget = -1;
         if (!pendingPercentJump) {
           earlyTarget = landingPage;
@@ -3562,6 +3562,14 @@ void EpubReaderActivity::render(RenderLock&& lock) {
                               cachedVisibleTextOffset.has_value() && HalMemory::hasPsram();
         anchorPreviewShown_.store(false, std::memory_order_relaxed);
         anchorRealPage_.store(-1, std::memory_order_relaxed);
+        // Any other load with a saved text position: the saved page number may come from another font
+        // size, so the page holding the text is the one shown.
+        const bool findText = !anchored && earlyTarget >= 0 && !pendingPageJump.has_value() && pendingAnchor.empty() &&
+                              cachedVisibleTextOffset.has_value() && cachedSpineIndex == currentSpineIndex;
+        if (findText) {
+          anchorSeedPage_ = earlyTarget;
+          verticalSection->setTargetOffset(*cachedVisibleTextOffset, &anchorPageThunk);
+        }
         if (anchored) {
           anchorSeedPage_ = earlyTarget;
           verticalSection->setAnchor(*cachedVisibleTextOffset, /*previewOnly=*/true, nullptr);
@@ -3597,12 +3605,12 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         // The page after it too, briefly, so the first forward turn is served from a written page.
         const uint32_t aheadStart = millis();
         while (step == VerticalSection::BuildStep::InProgress && earlyTarget >= 0 &&
-               verticalSection->pageCount < earlyTarget + 2 && millis() - aheadStart < 200 && !inputHeld() &&
+               verticalSection->pageCount < verticalLoad_.page() + 2 && millis() - aheadStart < 200 && !inputHeld() &&
                !leavingReader()) {
           step = verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &inputHeld);
         }
         if (step == VerticalSection::BuildStep::InProgress) {
-          LOG_DBG("ERS", "Page %d shown; laying out the rest of chapter %d between frames", earlyTarget,
+          LOG_DBG("ERS", "Page %d shown; laying out the rest of chapter %d between frames", verticalLoad_.page(),
                   currentSpineIndex);
           showPendingSyncSaveError();
           return;
@@ -5966,11 +5974,13 @@ void EpubReaderActivity::tickVerticalBuild() {
   // A forward turn the build had not served yet still counts: land on the page it asked for.
   const int shown = verticalLoad_.finishBetweenFrames(verticalSection->pendingPageRequest());
   if (shown >= 0) {
+    const bool hadPageJump = pendingPageJump.has_value();
     pendingPageJump.reset();
     nextPageNumber = shown;
     // Numbered in THIS pagination already: nothing to carry across a re-pagination. The offset
     // saved when the book opened would otherwise win and undo the turns made during the build.
-    cachedVisibleTextOffset.reset();
+    // Kept only when low memory made the layout show another page than the one holding the text.
+    if (hadPageJump || !verticalLoad_.strayedTo(shown)) cachedVisibleTextOffset.reset();
     cachedChapterTotalPageCount = 0;
   }
   // Under an open toolbar or panel the page on screen is already right; render() places the finished
@@ -7287,7 +7297,8 @@ void EpubReaderActivity::openTranslationFor(std::string text, const StrId title)
   // return -- same pattern as the page-turn/spine-change call sites in this file.
   nextPageNumber = shownPage(nextPageNumber);
   {
-    RenderLock lock(*this);  // the render task may still be in its warm tail
+    RenderLock lock(*this);                                // the render task may still be in its warm tail
+    if (verticalSection) cachedVisibleTextOffset.reset();  // of an unfinished load, as in applyOrientation()
     section.reset();
     dropVerticalSection();
     releaseReloadableMemory();
@@ -8895,7 +8906,6 @@ void EpubReaderActivity::jumpBack() {
   target.spineIndex = jumpOrigin->spineIndex;
   target.page = jumpOrigin->page;
   target.totalPages = jumpOrigin->totalPages;
-  // applyProgressChange() resolves content offsets only for the horizontal layout.
   target.hasVisibleTextOffset = jumpOrigin->visibleTextOffset.has_value();
   target.visibleTextOffset = jumpOrigin->visibleTextOffset.value_or(0);
   // Records the current page as the new origin, so Jump Back toggles between the two.
@@ -9068,7 +9078,6 @@ void EpubReaderActivity::goToRecentPage(const int index) {
     target.spineIndex = place.spineIndex;
     target.page = place.page;
     target.totalPages = place.totalPages;
-    // applyProgressChange() resolves content offsets only for the horizontal layout.
     target.hasVisibleTextOffset = place.hasOffset;
     target.visibleTextOffset = place.offset;
   }
