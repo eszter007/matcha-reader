@@ -148,7 +148,7 @@ namespace {
 // v165: the furigana byte is half the ruby scale when furigana is on (was 1); ruby size
 // sets the ruby length, the column gap and the first-column ruby room.
 // v166: page records hold their links, glyphs the id of their link, and a link table sits between the
-// page index and the anchor table.
+// page index and the anchor table. Runs over 170 characters keep their CSS size, font and indent.
 constexpr uint8_t VSECTION_FILE_VERSION = 166;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
@@ -1902,11 +1902,8 @@ struct LayoutPageSink final : ParagraphSink {
             }
             end++;
           }
-          RubyRun slice;
+          RubyRun slice = run;  // its text is in base
           slice.baseText = base.substr(pos, end - pos);
-          slice.style = run.style;
-          slice.emphasis = run.emphasis;
-          slice.linkId = run.linkId;
           slice.visibleTextOffset = run.visibleTextOffset + cpConsumed;
           cpConsumed += static_cast<uint32_t>(chars);
           pushRun(std::move(slice));

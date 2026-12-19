@@ -749,8 +749,10 @@ bytes). Each glyph record gains a `u8` after its publisher font: the id of the l
 
 The trailer gains a link table between the page index and the anchor table: a `u16` count (at most 128), then
 one `u16` page number (from 0) per link in the chapter's list. A link is listed once, with the page it
-starts on; links without a label are not listed. The anchor table starts right after it. Cached
-chapters are laid out again.
+starts on; links without a label are not listed. The anchor table starts right after it.
+
+Text of more than 170 characters without a change of formatting keeps its CSS text size, publisher font
+and indent. Cached chapters are laid out again.
 
 ### Version 165
 
