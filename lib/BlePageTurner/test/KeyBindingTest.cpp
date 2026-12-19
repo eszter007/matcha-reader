@@ -42,7 +42,9 @@ TEST(BleActionNumbersTest, SixBitActionsKeepOldSlots) {
       EXPECT_EQ((b & kHoldBit) != 0, hold);
       EXPECT_EQ(b & kAnyReportBit, 0u);
       EXPECT_EQ(valid(b), action != 0 && action <= static_cast<uint32_t>(kLastAction));
-      if (action <= 15) EXPECT_EQ(b, 0x0301FFu | (hold ? 1u << 24 : 0u) | action << 28);
+      if (action <= 15) {
+        EXPECT_EQ(b, 0x0301FFu | (hold ? 1u << 24 : 0u) | action << 28);
+      }
     }
   }
 }
