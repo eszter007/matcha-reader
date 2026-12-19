@@ -1526,11 +1526,13 @@ struct LayoutPageSink final : ParagraphSink {
   // own starved measurements to judge whether its layout is approximate; a draw's misses are not
   // layout, and counting them stamped a correct chapter stale for a rebuild on the next open.
   uint32_t starvedWhileDrawing = 0;
+  bool pageShown = false;  // this layout has drawn a page for the reader
   void renderEarly(const VerticalPage& page, const int pageIndex) {
     FontDecompressor* fd = nullptr;
     if (auto* fcm = renderer.getFontCacheManager()) fd = fcm->getDecompressor();
     const uint32_t before = fd ? fd->getStarvedGlyphCount() : 0;
     earlyRenderFn(earlyRenderCtx, page, pageIndex);
+    pageShown = true;
     if (fd) starvedWhileDrawing += fd->getStarvedGlyphCount() - before;
   }
 
@@ -1947,11 +1949,13 @@ struct LayoutPageSink final : ParagraphSink {
   }
 
   // Same rule as getPageForVisibleTextOffset(): the last page starting at or before the offset. An
-  // image page shares the offset of the text page after it, which wins.
+  // image page shares the offset of the text page after it, which wins unless the image page has the
+  // saved number, as in getPageForSavedText().
   bool findTargetOffset(const VerticalPage& justWritten, const int lastBuilt) {
     if (targetOffset == UINT32_MAX) return true;
     const uint32_t start = justWritten.visibleTextOffset;
-    if (start < targetOffset || (start == targetOffset && justWritten.isImagePage())) return false;
+    if (start < targetOffset || (start == targetOffset && justWritten.isImagePage() && lastBuilt != seedTarget))
+      return false;
     const int page = start == targetOffset ? lastBuilt : std::max(0, lastBuilt - 1);
     targetOffset = UINT32_MAX;
     if (anchorPageFn) anchorPageFn(earlyRenderCtx, page);
@@ -2044,7 +2048,7 @@ struct LayoutPageSink final : ParagraphSink {
         if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
         return;
       }
-      if (okRead == ReadResult::HeapRefused) {
+      if (okRead == ReadResult::HeapRefused && !pageShown) {
         // Even after the font release there is not enough contiguous heap, and there will not
         // be until the build ends -- the layout's working set is what is holding it. Leaving
         // the request here strands the reader on a blank screen for the whole chapter (device
@@ -2054,6 +2058,8 @@ struct LayoutPageSink final : ParagraphSink {
         pageRequest->store(lastBuilt + 1, std::memory_order_relaxed);
         return;
       }
+      // A turn stays pending: another page would skip the text between. It is served when the heap
+      // allows, or lands when the layout ends.
       lastRefusedAttemptKey = attemptKey;
       return;
     }
@@ -2521,6 +2527,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   b.sink.cancelCtx = cancelCtx_;
   b.sink.anchorOffset = anchorOffset_;
   b.sink.anchorPreviewOnly = anchorPreviewOnly_;
+  b.sink.pageShown = anchorPageShown_;
   b.sink.targetOffset = targetOffset_;
   b.sink.seedTarget = earlyRenderFn_ ? earlyRenderTargetPage_ : -1;
   b.sink.anchorPageFn = anchorPageFn_;
@@ -2528,6 +2535,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   anchorOffset_ = UINT32_MAX;
   targetOffset_ = UINT32_MAX;
   anchorPreviewOnly_ = false;
+  anchorPageShown_ = false;
   anchorPageFn_ = nullptr;
 
   // Styled blocks (borders, start offsets, hanging indents, centering, gaps): collect the
@@ -2997,14 +3005,34 @@ std::optional<uint32_t> VerticalSection::getVisibleTextOffsetForPage(const int p
   // Already resident: the loaded page carries the value, no SD access at all. This is the
   // common case (the reader asks about the page it is showing, on every progress save).
   if (loadedPageIndex_ == page) return loadedPage_.visibleTextOffset;
+  uint32_t offset = 0;
+  if (build_) {
+    // Through the handle the layout writes with, as in getPage().
+    HalFile& out = build_->out;
+    if (!build_->sink.flushPages()) return std::nullopt;
+    const size_t endPos = out.position();
+    out.flush();
+    const bool ok = out.seek(pageOffsets_[static_cast<size_t>(page)]) &&
+                    out.read(reinterpret_cast<uint8_t*>(&offset), sizeof(offset)) == static_cast<int>(sizeof(offset));
+    if (!out.seek(endPos)) {
+      LOG_ERR("VSC", "Failed to seek back to build position after offset read-back");
+      build_->sink.failed = true;
+      return std::nullopt;
+    }
+    return ok ? std::optional<uint32_t>(offset) : std::nullopt;
+  }
   HalFile file;
   if (!Storage.openFileForRead("VSC", filePath, file)) return std::nullopt;
   if (!file.seek(pageOffsets_[static_cast<size_t>(page)])) return std::nullopt;
-  uint32_t offset = 0;
   if (file.read(reinterpret_cast<uint8_t*>(&offset), sizeof(offset)) != static_cast<int>(sizeof(offset))) {
     return std::nullopt;
   }
   return offset;
+}
+
+std::optional<int> VerticalSection::getPageForSavedText(const uint32_t offset, const int savedPage) const {
+  if (getVisibleTextOffsetForPage(savedPage) == offset) return savedPage;
+  return getPageForVisibleTextOffset(offset);
 }
 
 std::optional<int> VerticalSection::getPageForAnchor(const std::string& anchor) const {

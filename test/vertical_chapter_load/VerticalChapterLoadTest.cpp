@@ -220,3 +220,25 @@ TEST(VerticalChapterLoad, AnAskedForPageIsNotStray) {
   load.markPageDrawn();
   EXPECT_FALSE(load.strayedTo(11));
 }
+
+TEST(VerticalChapterLoad, ATurnDecidesWhenTheLayoutEndsInsideRender) {
+  VerticalChapterLoad load;
+  load.begin(3);
+  load.reachPage(3);
+  load.markPageDrawn();
+  turn(load);
+  EXPECT_EQ(load.finishInsideRender(NONE), 4);
+  EXPECT_FALSE(load.loading());
+  EXPECT_FALSE(load.finished());
+}
+
+TEST(VerticalChapterLoad, TheSavedPlaceDecidesWithoutATurnOrADrawnPage) {
+  VerticalChapterLoad load;
+  load.begin(3);
+  load.reachPage(3);
+  load.markPageDrawn();
+  EXPECT_EQ(load.finishInsideRender(NONE), NONE);
+  load.begin(3);
+  turn(load);  // counted from an estimate that no drawn page confirmed
+  EXPECT_EQ(load.finishInsideRender(4), NONE);
+}

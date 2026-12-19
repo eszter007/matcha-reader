@@ -79,6 +79,7 @@ class VerticalSection {
   // See setAnchor().
   uint32_t anchorOffset_ = UINT32_MAX;
   bool anchorPreviewOnly_ = false;
+  bool anchorPageShown_ = false;
   void (*anchorPageFn_)(void*, int) = nullptr;
   uint32_t targetOffset_ = UINT32_MAX;  // see setTargetOffset()
   // See requestPageDuringBuild(). Written by the loop() task, read by the build on the
@@ -130,10 +131,11 @@ class VerticalSection {
   // as the early-render hook) gets the real anchor page index and moves pending requests from
   // the early target estimate onto it. With previewOnly, the build skips the text before the anchor, draws the
   // anchor page through the early-render hook at the target index, and stops: a quick first
-  // page, before the full build lays out the same page again.
-  void setAnchor(uint32_t offset, bool previewOnly, void (*pageFn)(void*, int)) {
+  // page, before the full build lays out the same page again. `pageShown`: the preview drew its page.
+  void setAnchor(uint32_t offset, bool previewOnly, void (*pageFn)(void*, int), bool pageShown = false) {
     anchorOffset_ = offset;
     anchorPreviewOnly_ = previewOnly;
+    anchorPageShown_ = pageShown;
     anchorPageFn_ = pageFn;
   }
 
@@ -206,6 +208,9 @@ class VerticalSection {
   bool abandonBuildKeepingPage(int pageIndex, VerticalPage& page);
   // The page a mid-build turn asked for and the build has not served yet, or -1.
   int pendingPageRequest() const { return buildPageRequest_.load(std::memory_order_relaxed); }
+  // The page for a place saved as a text offset and a page number. An image page has the offset of the
+  // text page after it, so `savedPage` wins while it still starts at the offset.
+  std::optional<int> getPageForSavedText(uint32_t offset, int savedPage) const;
   // Frees the single-page read cache (getPage()); the next getPage() reads the page again.
   void releasePageCache() const {
     loadedPage_ = VerticalPage();  // move-assigning an empty page frees its buffers

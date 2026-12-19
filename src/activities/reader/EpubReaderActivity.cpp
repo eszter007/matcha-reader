@@ -810,8 +810,10 @@ void EpubReaderActivity::onReaderExit() {
     READING_STATS_STORE.record(update);
   }
 
-  // The per-page autosave already saved the page on screen. Keep the link back-stack too, so Back
-  // still returns to the link when the book reopens (see loadLinkStack()).
+  // The per-page autosave already saved the page on screen, except in a chapter that is still loading.
+  savePageOfUnfinishedLoad();
+  // Keep the link back-stack too, so Back still returns to the link when the book reopens (see
+  // loadLinkStack()).
   if (footnoteDepth > 0 && epub) saveLinkStack();
   if (jumpOrigin && epub) saveJumpOrigin();
   if (epub) saveRecentPages();
@@ -2142,6 +2144,7 @@ void EpubReaderActivity::dropSectionsKeepingPosition() {
   RenderLock lock(*this);
   // Already dropped: the position recorded then is still the one to restore.
   if (!section && !verticalSection) return;
+  savePageOfUnfinishedLoad();
   // Carry the reading position across the mode change; the rebuild on the other side has
   // nothing else to resume from. A page NUMBER does not survive: the two modes paginate the
   // same chapter differently. Two things that do are recorded here, in order of preference:
@@ -2150,7 +2153,6 @@ void EpubReaderActivity::dropSectionsKeepingPosition() {
   //   - page + chapter total, whose ratio the rebuild remaps proportionally when no offset
   //     can be read (vertical: the cachedChapterTotalPageCount block in render();
   //     horizontal: applyDeferredReposition()).
-  cachedVisibleTextOffset.reset();
   if (verticalSection) {
     cachedSpineIndex = currentSpineIndex;
     nextPageNumber = verticalSection->currentPage;
@@ -2345,7 +2347,7 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
     clearDeferredReposition();
     if (useVerticalText()) {
       if (verticalSection && !verticalLoading() && currentSpineIndex == sync.spineIndex) {
-        const auto page = verticalSection->getPageForVisibleTextOffset(sync.visibleTextOffset);
+        const auto page = verticalSection->getPageForSavedText(sync.visibleTextOffset, sync.page);
         verticalSection->currentPage = page.value_or(std::max(0, sync.page));
       } else {
         // The vertical load resolves the offset as it does a saved position.
@@ -2818,6 +2820,7 @@ bool EpubReaderActivity::launchKOReaderSync(const bool withClockAndInsights) {
     return true;
   }
 
+  RenderLock positionLock(*this);  // the page and its offset must not change until they are saved
   const int currentPage = shownPage(nextPageNumber);
   const int totalPages = chapterPageTotal(cachedChapterTotalPageCount);
 
@@ -2838,6 +2841,7 @@ bool EpubReaderActivity::launchKOReaderSync(const bool withClockAndInsights) {
     requestUpdate();
     return true;  // acted: surfaced a save error to the user
   }
+  positionLock.unlock();
 
   // Release Epub and Section to free ~65KB RAM for the TLS handshake.
   LOG_DBG("KOSync", "Releasing epub for sync (heap before: %u)", (unsigned)ESP.getFreeHeap());
@@ -2901,10 +2905,11 @@ void EpubReaderActivity::applyOrientation(const uint8_t orientation) {
   {
     RenderLock lock(*this);
     if (verticalSection) {
+      savePageOfUnfinishedLoad();
       cachedSpineIndex = currentSpineIndex;
       cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
       nextPageNumber = verticalSection->currentPage;
-      cachedVisibleTextOffset.reset();  // of an unfinished load: turns made since do not move it
+      forgetOffsetOfUnfinishedLoad();
     } else if (section) {
       rememberCurrentContentOffset();
       cachedSpineIndex = currentSpineIndex;
@@ -2946,10 +2951,11 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
     // Preserve current reading position so we can restore after reflow.
     RenderLock lock(*this);
     if (verticalSection) {
+      savePageOfUnfinishedLoad();
       cachedSpineIndex = currentSpineIndex;
       cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
       nextPageNumber = verticalSection->currentPage;
-      cachedVisibleTextOffset.reset();  // of an unfinished load: turns made since do not move it
+      forgetOffsetOfUnfinishedLoad();
     } else if (section) {
       rememberCurrentContentOffset();
       cachedSpineIndex = currentSpineIndex;
@@ -3379,6 +3385,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       // Anchor the position by content before the sections go: a reflow re-paginates, so the
       // page number about to be recorded below is only the fallback. Vertical can answer this
       // now too, so a font or spacing change no longer costs vertical readers their place.
+      savePageOfUnfinishedLoad();
       rememberCurrentContentOffset();
       if (verticalSection) {
         cachedSpineIndex = currentSpineIndex;
@@ -3566,7 +3573,8 @@ void EpubReaderActivity::render(RenderLock&& lock) {
           }
           anchorPreviewBuild_ = false;
           anchorPreviewShown_.store(verticalLoad_.pageDrawn(), std::memory_order_relaxed);
-          verticalSection->setAnchor(*cachedVisibleTextOffset, /*previewOnly=*/false, &anchorPageThunk);
+          verticalSection->setAnchor(*cachedVisibleTextOffset, /*previewOnly=*/false, &anchorPageThunk,
+                                     /*pageShown=*/verticalLoad_.pageDrawn());
           if (leavingReader()) {
             verticalLoad_.stop();
             return;
@@ -3599,9 +3607,9 @@ void EpubReaderActivity::render(RenderLock&& lock) {
           showPendingSyncSaveError();
           return;
         }
-        verticalLoad_.stop();
         const bool built = step == VerticalSection::BuildStep::Done;
         if (!built) {
+          verticalLoad_.stop();
           LOG_ERR("ERS", "Failed to build vertical section");
           failedVerticalSpineIndex = currentSpineIndex;
           dropVerticalSection();
@@ -3615,6 +3623,13 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         if (shown >= 0) {
           pendingPageJump.reset();
           nextPageNumber = shown;
+        }
+        const int turnedTo = verticalLoad_.finishInsideRender(verticalSection->pendingPageRequest());
+        if (turnedTo >= 0) {
+          nextPageNumber = turnedTo;
+          // Already numbered in this pagination, as in tickVerticalBuild().
+          cachedVisibleTextOffset.reset();
+          cachedChapterTotalPageCount = 0;
         }
       } else {
         LOG_DBG("ERS", "Vertical cache found");
@@ -3653,7 +3668,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         verticalSection->currentPage =
             repaginatedPage(verticalSection->currentPage, verticalSection->pageCount,
                             useOffset && cachedVisibleTextOffset
-                                ? verticalSection->getPageForVisibleTextOffset(*cachedVisibleTextOffset)
+                                ? verticalSection->getPageForSavedText(*cachedVisibleTextOffset, nextPageNumber)
                                 : std::nullopt,
                             cachedChapterTotalPageCount);
       } else {
@@ -5015,6 +5030,26 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
   lastSavedPage = currentPage;
   lastSavedPageCount = pageCount;
   return true;
+}
+
+void EpubReaderActivity::savePageOfUnfinishedLoad() {
+  if (!epub || !verticalSection || !(verticalLoad_.loading() || verticalLoad_.finished()) ||
+      !verticalLoad_.pageDrawn()) {
+    return;
+  }
+  const int page = verticalSection->currentPage;
+  if (verticalLoad_.strayedTo(page)) return;  // shown only for lack of memory
+  // The preview after a size change is the place already saved, and has no page number yet.
+  if (showsAnchorPreview()) return;
+  saveProgress(currentSpineIndex, page, verticalSection->estimatedTotalPages(), verticalOverride, furiganaOverride);
+}
+
+void EpubReaderActivity::forgetOffsetOfUnfinishedLoad() {
+  if (!showsAnchorPreview()) cachedVisibleTextOffset.reset();
+}
+
+bool EpubReaderActivity::showsAnchorPreview() const {
+  return verticalLoad_.loading() && anchorPreviewShown_.load(std::memory_order_relaxed);
 }
 
 void EpubReaderActivity::rememberCurrentContentOffset() {
@@ -7129,6 +7164,7 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
       // page; render() lays the chapter out again, in the background, at this page once the panel
       // closes.
       if (verticalLoad_.loading() && verticalSection->isBuilding()) {
+        savePageOfUnfinishedLoad();  // the reader can go Home or sleep from the panel
         lookupSpan_ = sectionPageSpan();
         lookupPageHeld_ = verticalSection->abandonBuildKeepingPage(pageIndex, lookupPage_);
         if (lookupPageHeld_) {
@@ -7137,11 +7173,9 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
           lookupPage_ = VerticalPage();  // a failed read can leave a partial page behind
           LOG_ERR("ERS", "Word lookup: page %d not readable after dropping the build", pageIndex);
         }
+        forgetOffsetOfUnfinishedLoad();
         dropVerticalSection();
         nextPageNumber = pageIndex;
-        // pageIndex is in the dropped build's pagination; the offset saved at open would undo
-        // turns made during it, as tickVerticalBuild() notes.
-        cachedVisibleTextOffset.reset();
         cachedChapterTotalPageCount = 0;
         releaseReloadableMemory();
         LOG_INF("ERS", "Word lookup: dropped the vertical build at page %d (maxAlloc=%u)", pageIndex,
@@ -7282,8 +7316,9 @@ void EpubReaderActivity::openTranslationFor(std::string text, const StrId title)
   // return -- same pattern as the page-turn/spine-change call sites in this file.
   nextPageNumber = shownPage(nextPageNumber);
   {
-    RenderLock lock(*this);                                // the render task may still be in its warm tail
-    if (verticalSection) cachedVisibleTextOffset.reset();  // of an unfinished load, as in applyOrientation()
+    RenderLock lock(*this);  // the render task may still be in its warm tail
+    savePageOfUnfinishedLoad();
+    if (verticalSection) forgetOffsetOfUnfinishedLoad();
     section.reset();
     dropVerticalSection();
     releaseReloadableMemory();
@@ -8853,12 +8888,10 @@ void EpubReaderActivity::rememberJumpOrigin() {
   origin.totalPages = position.totalPages;
   origin.bookPercent = bookPercentFor(position);
   // The content offset survives re-pagination; a child screen may have released the section,
-  // leaving the offset rememberCurrentContentOffset() cached. Vertical text returns by page.
-  if (section) {
-    if (origin.page < section->pageCount) {
-      origin.visibleTextOffset = section->getVisibleTextOffsetForPage(static_cast<uint16_t>(origin.page));
-    }
-  } else if (!verticalSection && cachedSpineIndex == currentSpineIndex) {
+  // leaving the offset rememberCurrentContentOffset() cached.
+  if (section || verticalSection) {
+    origin.visibleTextOffset = visibleOffsetForPage(origin.page);
+  } else if (cachedSpineIndex == currentSpineIndex) {
     origin.visibleTextOffset = cachedVisibleTextOffset;
   }
   jumpOrigin = origin;
@@ -9243,8 +9276,13 @@ int EpubReaderActivity::getProgressBasisPoints() const {
 }
 
 std::optional<uint32_t> EpubReaderActivity::visibleOffsetForPage(const int page) const {
+  if (verticalSection) {
+    RenderLock lock;  // a layout in progress is read through its own file handle
+    if (!verticalSection) return std::nullopt;
+    if (showsAnchorPreview() && page == verticalSection->currentPage) return cachedVisibleTextOffset;
+    return page < verticalSection->pageCount ? verticalSection->getVisibleTextOffsetForPage(page) : std::nullopt;
+  }
   if (page < 0 || page >= builtPageCount(0)) return std::nullopt;
-  if (verticalSection) return verticalSection->getVisibleTextOffsetForPage(page);
   // The page on screen had its offset captured at load; reuse it rather than reopen the section file.
   if (page == section->currentPage && currentPageVisibleOffset.has_value()) return currentPageVisibleOffset;
   return section->getVisibleTextOffsetForPage(static_cast<uint16_t>(page));
