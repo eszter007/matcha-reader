@@ -183,6 +183,12 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
       return JSON_ERROR;
     }
 
+    // The reference server's answer for a document it has nothing for: an object without a position.
+    if (doc["progress"].isNull() && doc["percentage"].isNull() && doc["position"].isNull()) {
+      LOG_DBG("KOSync", "No progress stored");
+      return NOT_FOUND;
+    }
+
     outProgress.document = documentHash;
     outProgress.progress = doc["progress"].as<std::string>();
     normalizeEpubBodies(outProgress.progress);
