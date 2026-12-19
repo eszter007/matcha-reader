@@ -51,6 +51,15 @@ class VerticalChapterLoad {
     return requested >= 0 ? requested : page();
   }
 
+  // The layout ended inside render(), which places the chapter itself. Returns the page the reader
+  // turned to after a page was drawn, NO_PAGE when the saved position still decides.
+  int finishInsideRender(const int pendingRequest) {
+    const bool turnDecides = pageDrawn() && turned.load(std::memory_order_relaxed);
+    const int landing = finishBetweenFrames(pendingRequest);
+    takeFinished();
+    return turnDecides ? landing : NO_PAGE;
+  }
+
   // True once after finishBetweenFrames().
   bool takeFinished() {
     State expected = State::Finished;
@@ -79,6 +88,7 @@ class VerticalChapterLoad {
     const int shown = page();
     if (shown < 0) return false;
     turnTarget = shown + 1;
+    turned.store(true, std::memory_order_relaxed);
     request(turnTarget);
     return true;
   }
@@ -130,13 +140,15 @@ class VerticalChapterLoad {
     drawn.store(false, std::memory_order_relaxed);
     turnTarget = NO_PAGE;
     strayPage = NO_PAGE;
+    turned.store(false, std::memory_order_relaxed);
   }
 
   std::atomic<State> state{State::Idle};
   std::atomic<int> currentPage{NO_PAGE};
   std::atomic<bool> drawn{false};
-  int turnTarget = NO_PAGE;  // the page the last unserved forward turn asked for; under turnMutex
-  int strayPage = NO_PAGE;   // see strayedTo(); under turnMutex
+  std::atomic<bool> turned{false};  // a forward turn was made during this layout
+  int turnTarget = NO_PAGE;         // the page the last unserved forward turn asked for; under turnMutex
+  int strayPage = NO_PAGE;          // see strayedTo(); under turnMutex
   // Orders a turn (loop task) against the layout's page (render or loop task). Held for a few stores.
   std::mutex turnMutex;
 };

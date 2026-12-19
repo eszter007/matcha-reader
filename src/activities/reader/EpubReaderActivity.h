@@ -51,6 +51,13 @@ class EpubReaderActivity final : public ReaderActivity {
   int chapterPageTotal(int fallback) const;
   // Content offset of a page of the current chapter in the active layout; nullopt past the built pages.
   std::optional<uint32_t> visibleOffsetForPage(int page) const;
+  // Saves the page on screen while a vertical chapter loads: the autosave starts once it has loaded.
+  void savePageOfUnfinishedLoad();
+  // Call before dropping a chapter that may still load: turns made during the load do not move the
+  // offset it started from, so the page number carries the position. Keeps the offset of a preview.
+  void forgetOffsetOfUnfinishedLoad();
+  // The page on screen is the preview drawn after a size change; currentPage is still its old number.
+  bool showsAnchorPreview() const;
   // Spine index whose vertical section last failed to build (e.g. transient low-heap allocation
   // failure). Prevents an immediate automatic retry loop: without this, verticalSection.reset()
   // on failure leaves `!verticalSection` true, so the very next render() call retries the same
