@@ -742,6 +742,27 @@ class EpubReaderActivity final : public ReaderActivity {
   void closeOverlayToPage();
   void discardOverlayPage();
   void handleOverlayInput();
+  // The option picker over a panel.
+  void handleOverlayPopupInput();
+  // The touch handlers return true when the frame is used up and the buttons must not be checked.
+  bool handleToolbarTouch(const ReaderToolbarUi::Routed& routed);
+  void handleToolbarButtons();
+  struct PanelRows;
+  PanelRows currentPanelRows() const;
+  bool handlePanelTouch(const ReaderToolbarUi::Routed& routed, const PanelRows& rows);
+  void handlePanelButtons(const PanelRows& rows);
+  void activatePanelRow(const PanelRows& rows);
+  void pagePanelList(const PanelRows& rows, int direction);
+  // Left/Right on a row: changes a Page value or flips a Text toggle. On any other row it opens the
+  // next or previous panel.
+  void changeRowOrPanel(const PanelRows& rows, bool nextPanel);
+  void movePanelCursor(int count, bool pressedUp, bool pressedDown);
+  // The tool row below a panel's rows.
+  void stepPanelToolRow(bool nextPanel);
+  void confirmPanelToolRow();
+  void dismissPanel();
+  void scrubToSpine(int target);
+  void redrawOverlay();
   void renderOverlay();
   std::string currentChapterTitle() const;
   int currentTocIndex() const;
@@ -769,6 +790,14 @@ class EpubReaderActivity final : public ReaderActivity {
   };
   static constexpr int kMaxTextControls = 11;
   int textControls(TextControl* out) const;
+  // What the input handlers need to know about the open panel's rows. Read once per input frame: a
+  // row's action can change the panel.
+  struct PanelRows {
+    TextControl textCtl[kMaxTextControls] = {};  // Text and Page panels only
+    int textCount = 0;
+    int count = 0;
+    int pageRows = 1;
+  };
   // The open panel's rows, kept here rather than on the render task's stack.
   ReaderToolbarUi::TextRow panelRows_[kMaxTextControls];
   TextControl panelControls_[kMaxTextControls];

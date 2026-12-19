@@ -8047,259 +8047,253 @@ void EpubReaderActivity::renderOverlay() {
   toolbarUi->render();
 }
 
-void EpubReaderActivity::handleOverlayInput() {
-  if (!toolbarUi) return;
-
-  // A modal option picker over the panel owns all input while open.
-  if (overlayPopup.isActive()) {
-    overlayPopup.handleInput(mappedInput, [this] {
-      if (overlayPopup.isActive()) {
-        paintOverlayPopup();  // highlight moved
-        return;
-      }
-      // Dismissed or selected: erase the dialog -- clean page back, then the
-      // panel over it (the dialog can overhang the sheet onto the page).
-      RenderLock lock;
-      settleOverlayRefresh();
-      if (overlayPageStored) {
-        renderer.restoreBwBuffer(/*resyncPanelBaseline=*/false);
-        overlayPageStored = renderer.storeBwBuffer(OVERLAY_SNAPSHOT_HEADROOM);
-        renderOverlay();
-        pushOverlayRefresh();
-      } else {
-        requestUpdate();
-      }
-    });
+// Redraws the open overlay. Never waits for the render task (it holds the lock through a whole
+// refresh): a busy one paints the chrome itself next, over the snapshot when there is one.
+void EpubReaderActivity::redrawOverlay() {
+  RenderLock lock{RenderLock::Try{}};  // the render task shares the framebuffer
+  if (!lock.held()) {
+    oweOverlayPaint(/*firstOpen=*/false);
+    requestUpdate();
     return;
   }
-  // Never waits for the render task (it holds the lock through a whole refresh): a busy one paints
-  // the chrome itself next, over the snapshot when there is one.
-  const auto fastRedraw = [this] {
+  settleOverlayRefresh();
+  renderOverlay();
+  pushOverlayRefresh();
+}
+
+// Jump to another spine item (chapter scrub). The overlay stays up and is
+// re-drawn over the new page by renderBook().
+void EpubReaderActivity::scrubToSpine(int target) {
+  const int spineCount = epub->getSpineItemsCount();
+  target = std::clamp(target, 0, spineCount - 1);
+  if (target != currentSpineIndex) {
+    RenderLock lock;
+    moveTo(target);
+    // The snapshot shows the old chapter; holding its ~48 KB through the
+    // section load starves the new page's font caches and gray pass.
+    discardOverlayPage();
+  }
+  requestUpdate();
+}
+
+void EpubReaderActivity::handleOverlayPopupInput() {
+  overlayPopup.handleInput(mappedInput, [this] {
+    if (overlayPopup.isActive()) {
+      paintOverlayPopup();  // highlight moved
+      return;
+    }
+    // Dismissed or selected: erase the dialog -- clean page back, then the
+    // panel over it (the dialog can overhang the sheet onto the page).
+    RenderLock lock;
+    settleOverlayRefresh();
+    if (overlayPageStored) {
+      renderer.restoreBwBuffer(/*resyncPanelBaseline=*/false);
+      overlayPageStored = renderer.storeBwBuffer(OVERLAY_SNAPSHOT_HEADROOM);
+      renderOverlay();
+      pushOverlayRefresh();
+    } else {
+      requestUpdate();
+    }
+  });
+}
+
+bool EpubReaderActivity::handleToolbarTouch(const ReaderToolbarUi::Routed& routed) {
+  switch (routed.event) {
+    case ReaderToolbarUi::Event::Dismiss:
+      closeOverlayToPage();
+      return true;
+    case ReaderToolbarUi::Event::Tool:
+      toolbarControl = ReaderToolbarUi::kFocusFirstTool + routed.value;
+      openTool(routed.value);
+      return true;
+    case ReaderToolbarUi::Event::Bookmark:
+      addBookmark();
+      redrawOverlay();
+      return true;
+    case ReaderToolbarUi::Event::PrevChapter:
+      scrubToSpine(currentSpineIndex - 1);
+      return true;
+    case ReaderToolbarUi::Event::NextChapter:
+      scrubToSpine(currentSpineIndex + 1);
+      return true;
+    case ReaderToolbarUi::Event::Scrub:
+      scrubToSpine(static_cast<int>(
+          (static_cast<float>(routed.permille) / 1000.0f) * static_cast<float>(epub->getSpineItemsCount() - 1) + 0.5f));
+      return true;
+    default:
+      break;
+  }
+  return routed.routed;  // a touch frame the chrome consumed (or dead space)
+}
+
+void EpubReaderActivity::handleToolbarButtons() {
+  if (mappedInput.wasLongPressed(MappedInputManager::Button::Back, 0)) {
+    closeOverlayToPage();
+    return;
+  }
+  const bool previousControl = mappedInput.wasLongPressed(MappedInputManager::Button::ScreenLeft, 0) ||
+                               mappedInput.wasLongPressed(MappedInputManager::Button::ScreenUp, 0);
+  const bool nextControl = mappedInput.wasLongPressed(MappedInputManager::Button::ScreenRight, 0) ||
+                           mappedInput.wasLongPressed(MappedInputManager::Button::ScreenDown, 0);
+  if (previousControl || nextControl) {
+    constexpr int kCount = ReaderToolbarUi::kFocusCount;
+    do {
+      toolbarControl = (toolbarControl + (nextControl ? 1 : kCount - 1)) % kCount;
+    } while (toolbarControl >= ReaderToolbarUi::kFocusFirstTool &&
+             !toolShown(toolbarControl - ReaderToolbarUi::kFocusFirstTool));
+    panelCursorShown = true;
+    redrawOverlay();
+    return;
+  }
+  if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 0)) {
+    if (toolbarControl == ReaderToolbarUi::kFocusPrevChapter) {
+      scrubToSpine(currentSpineIndex - 1);
+    } else if (toolbarControl == ReaderToolbarUi::kFocusNextChapter) {
+      scrubToSpine(currentSpineIndex + 1);
+    } else if (toolbarControl == ReaderToolbarUi::kFocusBookmark) {
+      addBookmark();
+      redrawOverlay();
+    } else {
+      openTool(toolbarControl - ReaderToolbarUi::kFocusFirstTool);
+    }
+    return;
+  }
+}
+
+EpubReaderActivity::PanelRows EpubReaderActivity::currentPanelRows() const {
+  PanelRows rows;
+  rows.textCount = controlPanelOpen() ? textControls(rows.textCtl) : 0;
+  rows.count = overlay == Overlay::Contents ? epub->getTocItemsCount()
+               : controlPanelOpen()         ? rows.textCount
+                                            : static_cast<int>(moreItems.size());
+  rows.pageRows = std::max(1, toolbarUi->visibleRows());
+  return rows;
+}
+
+// Activate the highlighted row: change a value / jump to a chapter / run an
+// action. Shared by the Confirm button and a row tap.
+void EpubReaderActivity::activatePanelRow(const PanelRows& rows) {
+  if (panelIndex < 0 || panelIndex >= rows.count) return;
+  if (controlPanelOpen()) {
+    // Select: a picker for Size and Font, More opens the text settings, a toggle flips. On the
+    // Page panel it applies what Left/Right drafted.
+    const TextControl control = rows.textCtl[panelIndex];
+    if (control == TextControl::Size) {
+      showSizePopup();
+    } else if (overlay == Overlay::Page && pageDraft_.active) {
+      // Applied on the way out: a vertical chapter re-lays out without the panel on top.
+      closeOverlayToPage();
+    } else if (overlay == Overlay::Page && panelCursorShown) {
+      // Buttons with nothing drafted: Left/Right choose, Confirm only applies.
+    } else {
+      changeTextControl(control, -1, 1);
+    }
+  } else if (overlay == Overlay::Contents) {
+    applyPageDraft();
+    const auto item = epub->getTocItem(panelIndex);
+    if (item.spineIndex != -1) {
+      rememberJumpOrigin();
+      RenderLock lock;
+      moveTo(item.spineIndex, PlaceToOpen::atLink(item.anchor));
+    }
+    {
+      RenderLock lock;  // the render task may be inside renderOverlay()
+      overlay = Overlay::None;
+      toolbarUi.reset();
+    }
+    discardOverlayPage();
+    requestUpdate();
+  } else if (overlay == Overlay::More) {
+    activateMoreRow(panelIndex);
+  }
+}
+
+// Steps up to the toolbar -- the Back button and a tap on the page above
+// the sheet.
+void EpubReaderActivity::dismissPanel() {
+  if (pageDraft_.active) {
+    closeOverlayToPage();  // applies the draft, see activatePanelRow()
+    return;
+  }
+  panelToolRowFocused = false;
+  overlay = Overlay::Toolbar;
+  toolbarControl = ReaderToolbarUi::kFocusFirstTool + focusedTool;
+  // Restore the snapshotted page under the toolbar instead of re-rendering
+  // it (2+ refreshes -> one FAST). Re-store right away so another panel
+  // round-trip can restore again.
+  if (overlayPageStored) {
     RenderLock lock{RenderLock::Try{}};  // the render task shares the framebuffer
     if (!lock.held()) {
+      // The render task paints it next: snapshot restore and chrome, as below.
       oweOverlayPaint(/*firstOpen=*/false);
       requestUpdate();
       return;
     }
-    settleOverlayRefresh();
-    renderOverlay();
-    pushOverlayRefresh();
-  };
-
-  // Jump to another spine item (chapter scrub). The overlay stays up and is
-  // re-drawn over the new page by renderBook().
-  const auto gotoSpine = [this](int target) {
-    const int spineCount = epub->getSpineItemsCount();
-    target = std::clamp(target, 0, spineCount - 1);
-    if (target != currentSpineIndex) {
-      RenderLock lock;
-      moveTo(target);
-      // The snapshot shows the old chapter; holding its ~48 KB through the
-      // section load starves the new page's font caches and gray pass.
-      discardOverlayPage();
-    }
-    requestUpdate();
-  };
-
-  // Touch first: FreeInkUI routes the frame against the tap targets the last
-  // render registered and hands back the action it mapped to.
-  const auto routed = toolbarUi->route(mappedInput);
-
-  // --- Toolbar ---
-  if (overlay == Overlay::Toolbar) {
-    switch (routed.event) {
-      case ReaderToolbarUi::Event::Dismiss:
-        closeOverlayToPage();
-        return;
-      case ReaderToolbarUi::Event::Tool:
-        toolbarControl = ReaderToolbarUi::kFocusFirstTool + routed.value;
-        openTool(routed.value);
-        return;
-      case ReaderToolbarUi::Event::Bookmark:
-        addBookmark();
-        fastRedraw();
-        return;
-      case ReaderToolbarUi::Event::PrevChapter:
-        gotoSpine(currentSpineIndex - 1);
-        return;
-      case ReaderToolbarUi::Event::NextChapter:
-        gotoSpine(currentSpineIndex + 1);
-        return;
-      case ReaderToolbarUi::Event::Scrub:
-        gotoSpine(static_cast<int>((static_cast<float>(routed.permille) / 1000.0f) *
-                                       static_cast<float>(epub->getSpineItemsCount() - 1) +
-                                   0.5f));
-        return;
-      default:
-        break;
-    }
-    if (routed.routed) return;  // a touch frame the chrome consumed (or dead space)
-
-    if (mappedInput.wasLongPressed(MappedInputManager::Button::Back, 0)) {
-      closeOverlayToPage();
-      return;
-    }
-    const bool previousControl = mappedInput.wasLongPressed(MappedInputManager::Button::ScreenLeft, 0) ||
-                                 mappedInput.wasLongPressed(MappedInputManager::Button::ScreenUp, 0);
-    const bool nextControl = mappedInput.wasLongPressed(MappedInputManager::Button::ScreenRight, 0) ||
-                             mappedInput.wasLongPressed(MappedInputManager::Button::ScreenDown, 0);
-    if (previousControl || nextControl) {
-      constexpr int kCount = ReaderToolbarUi::kFocusCount;
-      do {
-        toolbarControl = (toolbarControl + (nextControl ? 1 : kCount - 1)) % kCount;
-      } while (toolbarControl >= ReaderToolbarUi::kFocusFirstTool &&
-               !toolShown(toolbarControl - ReaderToolbarUi::kFocusFirstTool));
-      panelCursorShown = true;
-      fastRedraw();
-      return;
-    }
-    if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 0)) {
-      if (toolbarControl == ReaderToolbarUi::kFocusPrevChapter) {
-        gotoSpine(currentSpineIndex - 1);
-      } else if (toolbarControl == ReaderToolbarUi::kFocusNextChapter) {
-        gotoSpine(currentSpineIndex + 1);
-      } else if (toolbarControl == ReaderToolbarUi::kFocusBookmark) {
-        addBookmark();
-        fastRedraw();
-      } else {
-        openTool(toolbarControl - ReaderToolbarUi::kFocusFirstTool);
-      }
-      return;
-    }
+    paintOverlayOnPage(/*firstOpen=*/false);  // restores the snapshot under the toolbar
     return;
   }
+  requestUpdate();
+}
 
-  // --- Panels (Contents / Text / More) ---
-  TextControl textCtl[kMaxTextControls];
-  const int textCount = controlPanelOpen() ? textControls(textCtl) : 0;
-  const int count = overlay == Overlay::Contents ? epub->getTocItemsCount()
-                    : controlPanelOpen()         ? textCount
-                                                 : static_cast<int>(moreItems.size());
-  const int pageRows = std::max(1, toolbarUi->visibleRows());
+// Pages the list by one screen of rows through the nav (measured page size,
+// no-op at the ends). A shown cursor rides along so the buttons continue
+// from what is visible; on touch boards only the viewport moves.
+void EpubReaderActivity::pagePanelList(const PanelRows& rows, const int direction) {
+  if (rows.count <= 0) return;
+  if (controlPanelOpen()) return;  // shown whole, never paged
+  const bool moved = toolbarUi->nav().scrollBy(direction * rows.pageRows, rows.count);
+  if (panelCursorShown) {
+    panelIndex = std::clamp(panelIndex + direction * rows.pageRows, 0, rows.count - 1);
+    redrawOverlay();
+    return;
+  }
+  if (moved) redrawOverlay();
+}
 
-  // Activate the highlighted row: change a value / jump to a chapter / run an
-  // action. Shared by the Confirm button and a row tap.
-  const auto activateRow = [this, count, &textCtl] {
-    if (panelIndex < 0 || panelIndex >= count) return;
-    if (controlPanelOpen()) {
-      // Select: a picker for Size and Font, More opens the text settings, a toggle flips. On the
-      // Page panel it applies what Left/Right drafted.
-      const TextControl control = textCtl[panelIndex];
-      if (control == TextControl::Size) {
-        showSizePopup();
-      } else if (overlay == Overlay::Page && pageDraft_.active) {
-        // Applied on the way out: a vertical chapter re-lays out without the panel on top.
-        closeOverlayToPage();
-      } else if (overlay == Overlay::Page && panelCursorShown) {
-        // Buttons with nothing drafted: Left/Right choose, Confirm only applies.
-      } else {
-        changeTextControl(control, -1, 1);
-      }
-    } else if (overlay == Overlay::Contents) {
-      applyPageDraft();
-      const auto item = epub->getTocItem(panelIndex);
-      if (item.spineIndex != -1) {
-        rememberJumpOrigin();
-        RenderLock lock;
-        moveTo(item.spineIndex, PlaceToOpen::atLink(item.anchor));
-      }
-      {
-        RenderLock lock;  // the render task may be inside renderOverlay()
-        overlay = Overlay::None;
-        toolbarUi.reset();
-      }
-      discardOverlayPage();
-      requestUpdate();
-    } else if (overlay == Overlay::More) {
-      activateMoreRow(panelIndex);
-    }
-  };
-
-  // Steps up to the toolbar -- the Back button and a tap on the page above
-  // the sheet.
-  const auto dismissPanel = [this, &fastRedraw] {
-    if (pageDraft_.active) {
-      closeOverlayToPage();  // applies the draft, see activateRow
-      return;
-    }
-    panelToolRowFocused = false;
-    overlay = Overlay::Toolbar;
-    toolbarControl = ReaderToolbarUi::kFocusFirstTool + focusedTool;
-    // Restore the snapshotted page under the toolbar instead of re-rendering
-    // it (2+ refreshes -> one FAST). Re-store right away so another panel
-    // round-trip can restore again.
-    if (overlayPageStored) {
-      RenderLock lock{RenderLock::Try{}};  // the render task shares the framebuffer
-      if (!lock.held()) {
-        // The render task paints it next: snapshot restore and chrome, as below.
-        oweOverlayPaint(/*firstOpen=*/false);
-        requestUpdate();
-        return;
-      }
-      paintOverlayOnPage(/*firstOpen=*/false);  // restores the snapshot under the toolbar
-      return;
-    }
-    requestUpdate();
-  };
-
-  // Pages the list by one screen of rows through the nav (measured page size,
-  // no-op at the ends). A shown cursor rides along so the buttons continue
-  // from what is visible; on touch boards only the viewport moves.
-  const auto pageList = [this, count, pageRows, &fastRedraw](int direction) {
-    if (count <= 0) return;
-    if (controlPanelOpen()) return;  // shown whole, never paged
-    const bool moved = toolbarUi->nav().scrollBy(direction * pageRows, count);
-    if (panelCursorShown) {
-      panelIndex = std::clamp(panelIndex + direction * pageRows, 0, count - 1);
-      fastRedraw();
-      return;
-    }
-    if (moved) fastRedraw();
-  };
-
+bool EpubReaderActivity::handlePanelTouch(const ReaderToolbarUi::Routed& routed, const PanelRows& rows) {
   switch (routed.event) {
     case ReaderToolbarUi::Event::Dismiss:
       dismissPanel();
-      return;
+      return true;
     case ReaderToolbarUi::Event::Tool:
       // Sheet-bottom tool switcher: hop straight to another panel (or translate).
       if (routed.value != focusedTool) openTool(routed.value);
-      return;
+      return true;
     case ReaderToolbarUi::Event::Option: {
       const int row = routed.value / ReaderToolbarUi::kOptionStride;
-      if (controlPanelOpen() && row >= 0 && row < textCount) {
+      if (controlPanelOpen() && row >= 0 && row < rows.textCount) {
         panelIndex = row;
         panelToolRowFocused = false;
         // The Size stepper only drafts the number; the toolbar closing lays the book out once.
-        if (textCtl[row] == TextControl::Size) {
+        if (rows.textCtl[row] == TextControl::Size) {
           stepPageDraft(TextControl::Size, routed.value % ReaderToolbarUi::kOptionStride == 0 ? -1 : 1);
-          fastRedraw();
-          return;
+          redrawOverlay();
+          return true;
         }
         applyPageDraft();  // a tap applies at once; buttons' pending edits go first
-        changeTextControl(textCtl[row], routed.value % ReaderToolbarUi::kOptionStride, 0);
+        changeTextControl(rows.textCtl[row], routed.value % ReaderToolbarUi::kOptionStride, 0);
       }
-      return;
+      return true;
     }
     case ReaderToolbarUi::Event::Row:
       panelToolRowFocused = false;
       if (controlPanelOpen()) {
         panelIndex = routed.value;
         panelCursorShown = false;
-        activateRow();
-        return;
+        activatePanelRow(rows);
+        return true;
       }
       // A tap on the right-edge strip pages the sheet instead (upper half =
       // previous page, lower half = next): swipes are unreliable on etched
       // glass, and a long contents list needs a fast way through.
       if (routed.x >= renderer.getScreenWidth() - 44) {
-        pageList(routed.y >= renderer.getScreenHeight() - (renderer.getScreenHeight() * 62) / 200 ? 1 : -1);
-        return;
+        pagePanelList(rows, routed.y >= renderer.getScreenHeight() - (renderer.getScreenHeight() * 62) / 200 ? 1 : -1);
+        return true;
       }
       panelIndex = routed.value;
       panelCursorShown = false;
-      activateRow();
-      return;
+      activatePanelRow(rows);
+      return true;
     default:
       break;
   }
@@ -8309,11 +8303,90 @@ void EpubReaderActivity::handleOverlayInput() {
   // would otherwise never be seen.
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
-    pageList(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
-    return;
+    pagePanelList(rows, swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
+    return true;
   }
-  if (routed.routed) return;  // consumed by the chrome (title band, dead space)
+  return routed.routed;  // consumed by the chrome (title band, dead space)
+}
 
+void EpubReaderActivity::stepPanelToolRow(const bool nextPanel) {
+  constexpr int kTools = ReaderToolbarUi::kToolCount;
+  int tool = toolbarControl - ReaderToolbarUi::kFocusFirstTool;
+  do {
+    tool = (tool + (nextPanel ? 1 : kTools - 1)) % kTools;
+  } while (!toolShown(tool));
+  toolbarControl = ReaderToolbarUi::kFocusFirstTool + tool;
+  redrawOverlay();
+}
+
+void EpubReaderActivity::confirmPanelToolRow() {
+  const int tool = toolbarControl - ReaderToolbarUi::kFocusFirstTool;
+  if (tool == focusedTool) {
+    panelToolRowFocused = false;
+    redrawOverlay();
+  } else {
+    openTool(tool);
+  }
+}
+
+void EpubReaderActivity::changeRowOrPanel(const PanelRows& rows, const bool nextPanel) {
+  if (controlPanelOpen() && panelIndex >= 0 && panelIndex < rows.textCount) {
+    const TextControl control = rows.textCtl[panelIndex];
+    // Page rows: Left/Right draft the value; only the panel redraws until it is applied.
+    if (overlay == Overlay::Page) {
+      panelCursorShown = true;
+      stepPageDraft(control, nextPanel ? 1 : -1);
+      redrawOverlay();
+      return;
+    }
+    // Text toggles flip; Size and Font take Confirm and their picker.
+    if (control == TextControl::Furigana || control == TextControl::FocusReading) {
+      panelCursorShown = true;
+      changeTextControl(control, -1, 1);
+      return;
+    }
+  }
+  // Otherwise they switch to the next tool with a panel (Translate has none).
+  int tool = focusedTool;
+  do {
+    tool = (tool + (nextPanel ? 1 : ReaderToolbarUi::kToolCount - 1)) % ReaderToolbarUi::kToolCount;
+  } while (kToolPanels[tool] == Overlay::None);
+  openTool(tool);
+}
+
+// Up/Down (side) move the cursor; past either end it reaches the tool row. A tap steps one row,
+// holding past PANEL_HOLD_MS jumps PANEL_HOLD_STEP rows in one go, which is how you cross a
+// hundreds-of-chapters contents list without a press per row. The jump fires once on the hold
+// and swallows the release that ends it, so it never doubles up with the tap step.
+void EpubReaderActivity::movePanelCursor(const int count, const bool pressedUp, const bool pressedDown) {
+  if (count > 0) {
+    if (pressedUp || pressedDown) {
+      panelCursorShown = true;
+      if ((pressedDown && panelIndex >= count - 1) || (pressedUp && panelIndex <= 0)) {
+        panelToolRowFocused = true;
+        toolbarControl = ReaderToolbarUi::kFocusFirstTool + focusedTool;
+      } else {
+        panelIndex += pressedUp ? -1 : 1;
+      }
+      redrawOverlay();
+      return;
+    }
+
+    const bool up = mappedInput.isPressed(MappedInputManager::Button::ScreenUp);
+    const bool down = mappedInput.isPressed(MappedInputManager::Button::ScreenDown);
+    if (!up && !down) panelHoldJumped = false;
+    if (!panelHoldJumped && (up || down) && mappedInput.getHeldTime() >= PANEL_HOLD_MS) {
+      const int step = down ? PANEL_HOLD_STEP : -PANEL_HOLD_STEP;
+      panelIndex = std::clamp(panelIndex + step, 0, count - 1);
+      panelHoldJumped = true;
+      panelCursorShown = true;
+      redrawOverlay();
+      return;
+    }
+  }
+}
+
+void EpubReaderActivity::handlePanelButtons(const PanelRows& rows) {
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Back, 0)) {
     dismissPanel();
     return;
@@ -8328,94 +8401,55 @@ void EpubReaderActivity::handleOverlayInput() {
   // The tool row below the rows: Left/Right pick a tool, Confirm opens it, Up/Down go back to the rows.
   if (panelToolRowFocused) {
     if (previousPanel || nextPanel) {
-      constexpr int kTools = ReaderToolbarUi::kToolCount;
-      int tool = toolbarControl - ReaderToolbarUi::kFocusFirstTool;
-      do {
-        tool = (tool + (nextPanel ? 1 : kTools - 1)) % kTools;
-      } while (!toolShown(tool));
-      toolbarControl = ReaderToolbarUi::kFocusFirstTool + tool;
-      fastRedraw();
+      stepPanelToolRow(nextPanel);
     } else if (confirm) {
-      const int tool = toolbarControl - ReaderToolbarUi::kFocusFirstTool;
-      if (tool == focusedTool) {
-        panelToolRowFocused = false;
-        fastRedraw();
-      } else {
-        openTool(tool);
-      }
-    } else if ((pressedUp || pressedDown) && count > 0) {
+      confirmPanelToolRow();
+    } else if ((pressedUp || pressedDown) && rows.count > 0) {
       panelToolRowFocused = false;
-      panelIndex = pressedUp ? count - 1 : 0;
-      fastRedraw();
+      panelIndex = pressedUp ? rows.count - 1 : 0;
+      redrawOverlay();
     }
     return;
   }
 
   if (previousPanel || nextPanel) {
-    if (controlPanelOpen() && panelIndex >= 0 && panelIndex < textCount) {
-      const TextControl control = textCtl[panelIndex];
-      // Page rows: Left/Right draft the value; only the panel redraws until it is applied.
-      if (overlay == Overlay::Page) {
-        panelCursorShown = true;
-        stepPageDraft(control, nextPanel ? 1 : -1);
-        fastRedraw();
-        return;
-      }
-      // Text toggles flip; Size and Font take Confirm and their picker.
-      if (control == TextControl::Furigana || control == TextControl::FocusReading) {
-        panelCursorShown = true;
-        changeTextControl(control, -1, 1);
-        return;
-      }
-    }
-    // Otherwise they switch to the next tool with a panel (Translate has none).
-    int tool = focusedTool;
-    do {
-      tool = (tool + (nextPanel ? 1 : ReaderToolbarUi::kToolCount - 1)) % ReaderToolbarUi::kToolCount;
-    } while (kToolPanels[tool] == Overlay::None);
-    openTool(tool);
+    changeRowOrPanel(rows, nextPanel);
     return;
   }
 
   if (confirm) {
-    activateRow();
+    activatePanelRow(rows);
     return;
   }
 
-  // Up/Down (side) move the cursor; past either end it reaches the tool row. A tap steps one row,
-  // holding past PANEL_HOLD_MS jumps PANEL_HOLD_STEP rows in one go, which is how you cross a
-  // hundreds-of-chapters contents list without a press per row. The jump fires once on the hold
-  // and swallows the release that ends it, so it never doubles up with the tap step.
-  if (count > 0) {
-    if (pressedUp || pressedDown) {
-      panelCursorShown = true;
-      if ((pressedDown && panelIndex >= count - 1) || (pressedUp && panelIndex <= 0)) {
-        panelToolRowFocused = true;
-        toolbarControl = ReaderToolbarUi::kFocusFirstTool + focusedTool;
-      } else {
-        panelIndex += pressedUp ? -1 : 1;
-      }
-      fastRedraw();
-      return;
-    }
+  movePanelCursor(rows.count, pressedUp, pressedDown);
+}
 
-    const bool up = mappedInput.isPressed(MappedInputManager::Button::ScreenUp);
-    const bool down = mappedInput.isPressed(MappedInputManager::Button::ScreenDown);
-    if (!up && !down) panelHoldJumped = false;
-    if (!panelHoldJumped && (up || down) && mappedInput.getHeldTime() >= PANEL_HOLD_MS) {
-      const int step = down ? PANEL_HOLD_STEP : -PANEL_HOLD_STEP;
-      panelIndex = std::clamp(panelIndex + step, 0, count - 1);
-      panelHoldJumped = true;
-      panelCursorShown = true;
-      fastRedraw();
-      return;
-    }
+void EpubReaderActivity::handleOverlayInput() {
+  if (!toolbarUi) return;
+
+  // A modal option picker over the panel owns all input while open.
+  if (overlayPopup.isActive()) {
+    handleOverlayPopupInput();
+    return;
   }
+
+  // Touch first: FreeInkUI routes the frame against the tap targets the last
+  // render registered and hands back the action it mapped to.
+  const auto routed = toolbarUi->route(mappedInput);
+  if (overlay == Overlay::Toolbar) {
+    if (!handleToolbarTouch(routed)) handleToolbarButtons();
+    return;
+  }
+
+  // --- Panels (Contents / Text / Page / More) ---
+  const PanelRows rows = currentPanelRows();
+  if (!handlePanelTouch(routed, rows)) handlePanelButtons(rows);
 }
 
 // First paint of the option picker over the panel (and highlight repaints).
 // The dialog draws over the current framebuffer without clearing; erasing it
-// on dismissal is the popup gate's restore in handleOverlayInput().
+// on dismissal is the restore in handleOverlayPopupInput().
 void EpubReaderActivity::paintOverlayPopup() {
   RenderLock lock;
   settleOverlayRefresh();
