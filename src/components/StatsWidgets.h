@@ -105,7 +105,8 @@ struct DayMarks {
   uint16_t bestYear = 0;
   uint8_t bestMonth = 0, bestDay = 0;
   const char* note = nullptr;
-  // A day of the drawn month picked by a tap: underlined, and its date and minutes replace the days-read line.
+  // A day of the drawn month picked by a tap: drawn as a thick outline, and its date and minutes replace the days-read
+  // line.
   uint8_t selectedDay = 0;
 };
 

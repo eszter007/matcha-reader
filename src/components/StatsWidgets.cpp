@@ -385,17 +385,18 @@ int drawMonthCalendar(const GfxRenderer& renderer, const int x, const int y, con
       }
     }
 
-    if (monthStatus[d]) {
+    const bool selected = marks && d == marks->selectedDay;
+    if (selected) {
+      // A thick outline, white inside. It covers a finish, best-day or start ring.
+      fillDisc(renderer, cx, cy, ringR, true);
+      fillDisc(renderer, cx, cy, ringR - 5, false);
+    } else if (monthStatus[d]) {
       fillDisc(renderer, cx, cy, circR, true);
     } else if (isToday) {
       fillDisc(renderer, cx, cy, circR, true);
       fillDisc(renderer, cx, cy, circR - 1, false);
     }
-    renderer.drawText(SMALL_FONT_ID, cx - dw / 2, dy, dayBuf, !monthStatus[d], style);
-    // Inside the circle under the number, in the number's colour: a finish or best-day ring leaves no gap below it.
-    if (marks && d == marks->selectedDay) {
-      renderer.fillRect(cx - circR / 2, cy + smallLH / 2 + 2, circR, 2, !monthStatus[d]);
-    }
+    renderer.drawText(SMALL_FONT_ID, cx - dw / 2, dy, dayBuf, !monthStatus[d] || selected, style);
   }
 
   return calH;

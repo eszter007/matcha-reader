@@ -1978,9 +1978,9 @@ shows the language code, such as `KO`. Books with no language tag (TXT, XTC and 
 
 On a touch device, tap the title to open the language menu. Tap the arrows next to the month to change it.
 Tap a day you read to see how long you read that day, in the language shown. The time replaces the line under the
-month, for example "Dec 16 · 1h 12m", and the day is underlined. With **All devices** on, the time is what this
+month, for example "Dec 16 · 1h 12m", and the day gets a thick outline. With **All devices** on, the time is what this
 reader has stored, so a day that only the sync server knows you read shows the date without a time. Tap the day
-again, or a day you did not read, to hide it; changing the month or the language hides it too.
+again, or anywhere outside the days you read, to hide it; changing the month or the language hides it too.
 
 **Refresh Insights** at the bottom of the page syncs your insights with the CrossPoint sync server and uploads the
 reading position of every book you opened on this device; see
@@ -1996,8 +1996,8 @@ day you started the book and the day you finished it, or "since" the start while
 calendar the start day has a dotted ring and the finish day a solid one.
 
 On a touch screen, tap a day you read to see how long you read the book that day. The time replaces the "days
-read" line under the month, for example "Dec 16 · 42m", and the day is underlined. Tap the day again, or a day you
-did not read, to hide it. Tap the arrows beside the month, or press Left / Right, to see the previous or next
+read" line under the month, for example "Dec 16 · 42m", and the day gets a thick outline. Tap the day again, or
+anywhere outside the days you read, to hide it. Tap the arrows beside the month, or press Left / Right, to see the previous or next
 month; changing the month hides the selected day.
 
 Dates are shown the way your interface language writes them, e.g. 17.10.2026 in German or 2026年10月17日 in

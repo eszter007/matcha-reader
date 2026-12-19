@@ -101,7 +101,7 @@ void BookStatsActivity::loop() {
 }
 
 void BookStatsActivity::stepMonth(const int delta) {
-  // Cleared first, so a frame drawn in between is less likely to underline the day in the new month.
+  // Cleared first, so a frame drawn in between is less likely to mark the day in the new month.
   selectedDay = 0;
   StatsWidgets::stepMonth(calYear, calMonth, delta);
   requestUpdate();
@@ -114,7 +114,14 @@ bool BookStatsActivity::handleCalendarTap() {
   if (!mappedInput.wasScreenTapped(tx, ty) || ty < tapTop) return false;
   const StatsWidgets::MonthSource source{&stats, bookMonthStatus, bookDaysReadInMonth, bookMinutesOnDay};
   const auto tap = StatsWidgets::calendarTapAt(monthNav, source, calYear, calMonth, selectedDay, tx, ty);
-  if (!tap.used) return false;
+  if (!tap.used) {
+    // A tap beside the days hides the selected one, and still reaches what it landed on.
+    if (selectedDay != 0) {
+      selectedDay = 0;
+      requestUpdate();
+    }
+    return false;
+  }
   if (tap.monthStep != 0) {
     haptic_feedback::touchAction();
     stepMonth(tap.monthStep);
