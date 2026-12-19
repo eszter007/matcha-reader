@@ -2334,6 +2334,9 @@ void EpubReaderActivity::saveLanguageChoice() const {
 
 void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   rememberJumpOrigin();
+  // A vertical chapter still loading lands on the page its layout showed, so a page set here would be
+  // lost: such a chapter is loaded again at the target, like another chapter.
+  const auto verticalLoading = [this] { return verticalLoad_.loading() || verticalLoad_.finished(); };
   // Preferred path: a bookmark carrying an exact content offset. It is immune to
   // re-pagination, so resolve by content instead of trusting a page number saved under
   // possibly-different settings.
@@ -2341,11 +2344,11 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
     RenderLock lock(*this);
     clearDeferredReposition();
     if (useVerticalText()) {
-      if (verticalSection && currentSpineIndex == sync.spineIndex) {
+      if (verticalSection && !verticalLoading() && currentSpineIndex == sync.spineIndex) {
         const auto page = verticalSection->getPageForVisibleTextOffset(sync.visibleTextOffset);
         verticalSection->currentPage = page.value_or(std::max(0, sync.page));
       } else {
-        // Another chapter: the vertical load resolves the offset as it does a saved position.
+        // The vertical load resolves the offset as it does a saved position.
         moveTo(sync.spineIndex, std::max(0, sync.page));  // the page is a hint until the offset resolves
         cachedSpineIndex = sync.spineIndex;
         cachedVisibleTextOffset = sync.visibleTextOffset;
@@ -2387,15 +2390,14 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   RenderLock lock(*this);
   clearDeferredReposition();
 
-  if (currentSpineIndex != targetSpineIndex || (!section && !verticalSection)) {
+  if (currentSpineIndex != targetSpineIndex || (!section && !verticalSection) || verticalLoading()) {
     moveTo(targetSpineIndex, targetPage);
   } else if (verticalSection && verticalSection->currentPage != targetPage) {
     RenderLock lock(*this);
-    // A page saved under another layout can be past this chapter's end. A still-building
-    // section lays out the rest on demand; a finished one must clamp.
-    const int lastPage = verticalSection->isBuilding() ? targetPage : verticalSection->pageCount - 1;
-    verticalSection->currentPage = std::max(0, std::min(targetPage, lastPage));
+    // A page saved under another layout can be past this chapter's end.
+    verticalSection->currentPage = std::max(0, std::min(targetPage, verticalSection->pageCount - 1));
   } else if (section && section->currentPage != targetPage) {
+    // As above, but a still-building section lays out the rest on demand.
     const int lastPage = section->isBuilding() ? targetPage : section->pageCount - 1;
     section->currentPage = std::max(0, std::min(targetPage, lastPage));
   }
