@@ -61,18 +61,39 @@ struct MonthSource {
   const void* ctx;
   void (*monthStatus)(const void* ctx, uint16_t year, uint8_t month, bool out[32]);
   int (*daysReadInMonth)(const void* ctx, uint16_t year, uint8_t month);
+  // Minutes read on a day, for a selected day's caption.
+  uint16_t (*minutesOnDay)(const void* ctx, uint16_t year, uint8_t month, uint8_t day);
 };
 
-// Tap targets for the two month chevrons, filled in by drawMonthCalendar for callers that route
-// touch. The chevrons themselves are 6px glyphs, far under a finger; these are padded out to
-// MONTH_CHEVRON_TOUCH_SIZE around each one. Left zeroed when the caller passes no out-parameter.
+// Tap targets for the two month chevrons and the day grid, filled in by drawMonthCalendar for
+// callers that route touch. The chevrons themselves are 6px glyphs, far under a finger; these are
+// padded out to MONTH_CHEVRON_TOUCH_SIZE around each one. Left zeroed when the caller passes no
+// out-parameter.
 constexpr int MONTH_CHEVRON_TOUCH_SIZE = 44;
 struct MonthNav {
   // Braced defaults, not bare members: Rect's constructor is explicit, so a MonthNav{} would
   // otherwise fail to copy-initialise them.
   Rect prev{};
   Rect next{};
+  // Day grid: column 0's centre, the span to column 6's centre, the top of the first row, the row
+  // height, the first day's column and the days in the month. Read through calendarTapAt().
+  int col0 = 0;
+  int colSpan = 0;
+  int gridTop = 0;
+  int rowH = 0;
+  int firstDow = 0;
+  int days = 0;
 };
+
+// What a tap on the calendar does. monthStep: -1 or +1 on a chevron. Otherwise, on a day, `day` is the new
+// selection: a reading day toggles, any other day clears it. `used` is false outside both.
+struct CalendarTap {
+  bool used = false;
+  int monthStep = 0;
+  uint8_t day = 0;
+};
+CalendarTap calendarTapAt(const MonthNav& nav, const MonthSource& source, uint16_t year, uint8_t month,
+                          uint8_t selectedDay, int x, int y);
 
 // Days marked on a calendar: a book's first reading day (dotted ring) and finish day (ring), or the best
 // reading day (ring). A zero year leaves a mark out. `note` follows the days-read line when it fits.
@@ -84,6 +105,9 @@ struct DayMarks {
   uint16_t bestYear = 0;
   uint8_t bestMonth = 0, bestDay = 0;
   const char* note = nullptr;
+  // A day of the drawn month picked by a tap: drawn as a thick outline, and its date and minutes replace the days-read
+  // line.
+  uint8_t selectedDay = 0;
 };
 
 // Month card: title with chevrons, subtitle, weekday headers, grid. Returns height consumed.

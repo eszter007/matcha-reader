@@ -120,6 +120,44 @@ void fillDisc(const GfxRenderer& renderer, const int cx, const int cy, const int
     renderer.fillRect(cx - half, cy - 1 - row, 2 * half, 1, black);
   }
 }
+
+// The day of the month a tap lands on, or 0 outside the grid.
+int dayAt(const MonthNav& nav, const int x, const int y) {
+  if (nav.days == 0 || nav.rowH <= 0 || y < nav.gridTop) return 0;
+  const int row = (y - nav.gridTop) / nav.rowH;
+  if (row >= (nav.firstDow + nav.days + 6) / 7) return 0;
+  // Nearest column, so the whole width between two circles is a target rather than the circles alone.
+  const int pitch = nav.colSpan / 6;
+  if (pitch <= 0 || x < nav.col0 - pitch / 2 || x > nav.col0 + nav.colSpan + pitch / 2) return 0;
+  const int col = std::clamp((6 * (x - nav.col0) + nav.colSpan / 2) / nav.colSpan, 0, 6);
+  const int d = row * 7 + col - nav.firstDow + 1;
+  return d >= 1 && d <= nav.days ? d : 0;
+}
+
+// -1 or +1 when a tap lands on a month chevron, 0 elsewhere.
+int monthStepAt(const MonthNav& nav, const int x, const int y) {
+  const auto hit = [&](const Rect& r) { return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height; };
+  if (nav.prev.width > 0 && hit(nav.prev)) return -1;
+  if (nav.next.width > 0 && hit(nav.next)) return +1;
+  return 0;
+}
+
+// "Dec 16 · 1h 12m"; the date alone without minutes (a day only the sync server knows was read).
+void formatDayCaption(char* out, const size_t size, const uint16_t year, const uint8_t month, const uint8_t day,
+                      const uint16_t minutes) {
+  char abbrev[16];
+  char date[32];
+  formatDate(date, sizeof(date), tr(STR_DAY_MONTH_FORMAT), year, month, day,
+             monthAbbrev(month, abbrev, sizeof(abbrev)));
+  if (minutes == 0) {
+    snprintf(out, size, "%s", date);
+  } else if (minutes >= 60) {
+    snprintf(out, size, "%s · %uh %um", date, minutes / 60u, minutes % 60u);
+  } else {
+    snprintf(out, size, "%s · %um", date, static_cast<unsigned>(minutes));
+  }
+}
+
 }  // namespace
 
 int drawStreakCard(const GfxRenderer& renderer, const int x, const int y, const int w, const int streak,
@@ -203,6 +241,23 @@ int drawTileGrid(const GfxRenderer& renderer, const int x, const int y, const in
   return (count + 1) / 2 * (TILE_HEIGHT + CARD_GAP);
 }
 
+CalendarTap calendarTapAt(const MonthNav& nav, const MonthSource& source, const uint16_t year, const uint8_t month,
+                          const uint8_t selectedDay, const int x, const int y) {
+  CalendarTap tap;
+  if (nav.days == 0) return tap;
+  if ((tap.monthStep = monthStepAt(nav, x, y)) != 0) {
+    tap.used = true;
+    return tap;
+  }
+  const int d = dayAt(nav, x, y);
+  if (d == 0) return tap;
+  bool read[32] = {};
+  source.monthStatus(source.ctx, year, month, read);
+  tap.used = true;
+  tap.day = read[d] && d != selectedDay ? static_cast<uint8_t>(d) : 0;
+  return tap;
+}
+
 int drawMonthCalendar(const GfxRenderer& renderer, const int x, const int y, const int w, const uint16_t calYear,
                       const uint8_t calMonth, const Today& today, const MonthSource& source, MonthNav* navOut,
                       const DayMarks* marks) {
@@ -261,7 +316,10 @@ int drawMonthCalendar(const GfxRenderer& renderer, const int x, const int y, con
   const int daysReadMonth = source.daysReadInMonth(source.ctx, calYear, calMonth);
   char caption[120];
   I18N.formatCount(caption, sizeof(caption), StrId::STR_DAYS_READ_IN_MONTH_FORMAT, daysReadMonth);
-  if (marks && marks->note) {
+  if (marks && marks->selectedDay >= 1 && marks->selectedDay <= dim) {
+    formatDayCaption(caption, sizeof(caption), calYear, calMonth, marks->selectedDay,
+                     source.minutesOnDay(source.ctx, calYear, calMonth, marks->selectedDay));
+  } else if (marks && marks->note) {
     const size_t daysLen = strlen(caption);
     const int n = snprintf(caption + daysLen, sizeof(caption) - daysLen, " · %s", marks->note);
     // Clear of the chevrons on both sides; otherwise the days-read count alone.
@@ -286,6 +344,14 @@ int drawMonthCalendar(const GfxRenderer& renderer, const int x, const int y, con
   bool monthStatus[32] = {};
   source.monthStatus(source.ctx, calYear, calMonth, monthStatus);
   const int gridY = headerY + smallLH + 4;
+  if (navOut) {
+    navOut->col0 = dayColumnCenter(renderer, x, w, 0);
+    navOut->colSpan = dayColumnCenter(renderer, x, w, 6) - navOut->col0;
+    navOut->gridTop = gridY;
+    navOut->rowH = calRowH;
+    navOut->firstDow = firstDow;
+    navOut->days = dim;
+  }
 
   for (int d = 1; d <= dim; d++) {
     const int pos = firstDow + d - 1;
@@ -319,13 +385,18 @@ int drawMonthCalendar(const GfxRenderer& renderer, const int x, const int y, con
       }
     }
 
-    if (monthStatus[d]) {
+    const bool selected = marks && d == marks->selectedDay;
+    if (selected) {
+      // A thick outline, white inside. It covers a finish, best-day or start ring.
+      fillDisc(renderer, cx, cy, ringR, true);
+      fillDisc(renderer, cx, cy, ringR - 5, false);
+    } else if (monthStatus[d]) {
       fillDisc(renderer, cx, cy, circR, true);
     } else if (isToday) {
       fillDisc(renderer, cx, cy, circR, true);
       fillDisc(renderer, cx, cy, circR - 1, false);
     }
-    renderer.drawText(SMALL_FONT_ID, cx - dw / 2, dy, dayBuf, !monthStatus[d], style);
+    renderer.drawText(SMALL_FONT_ID, cx - dw / 2, dy, dayBuf, !monthStatus[d] || selected, style);
   }
 
   return calH;
