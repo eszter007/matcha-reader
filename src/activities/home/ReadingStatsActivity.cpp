@@ -46,6 +46,11 @@ int statsDaysReadInMonth(const void* ctx, const uint16_t year, const uint8_t mon
   return ctx ? READING_STATS_STORE.getDaysReadInMonth(static_cast<const char*>(ctx), year, month)
              : READING_STATS_STORE.getDaysReadInMonth(year, month);
 }
+// This card's minutes only: with All devices on, a day another device read can show none.
+uint16_t statsMinutesOnDay(const void* ctx, const uint16_t year, const uint8_t month, const uint8_t day) {
+  return ctx ? READING_STATS_STORE.getMinutesForDay(static_cast<const char*>(ctx), year, month, day)
+             : READING_STATS_STORE.getMinutesForDay(year, month, day);
+}
 
 // "best 1h 12m on Nov 8"; the year is shown when it is not this one.
 void formatBestDay(char* out, const size_t size, const ReadingStatsStore::BestDay& best, const uint16_t thisYear) {
@@ -86,6 +91,7 @@ void ReadingStatsActivity::openLanguageMenu() {
     if (choice != selectedLanguage) {
       selectedLanguage = choice;
       scrollOffset = 0;
+      selectedDay = 0;
     }
     requestUpdate();
   });
@@ -130,22 +136,29 @@ void ReadingStatsActivity::onExit() {
   Activity::onExit();
 }
 
-// Shared by both stats screens in spirit, but each owns its own calendar rect.
-bool ReadingStatsActivity::stepMonthFromTap() {
-  if (monthNav.next.width == 0) return false;
+void ReadingStatsActivity::stepMonth(const int delta) {
+  // Cleared first, so a frame drawn in between is less likely to underline the day in the new month.
+  selectedDay = 0;
+  StatsWidgets::stepMonth(calYear, calMonth, delta);
+  requestUpdate();
+}
+
+bool ReadingStatsActivity::handleCalendarTap() {
   int tx = 0;
   int ty = 0;
-  if (!mappedInput.wasScreenTapped(tx, ty)) return false;
-  const auto hit = [&](const Rect& r) { return tx >= r.x && tx < r.x + r.width && ty >= r.y && ty < r.y + r.height; };
-  if (hit(monthNav.prev)) {
-    StatsWidgets::stepMonth(calYear, calMonth, -1);
-  } else if (hit(monthNav.next)) {
-    StatsWidgets::stepMonth(calYear, calMonth, +1);
-  } else {
-    return false;
+  // Under the header or the tab bar the calendar is scrolled out of sight.
+  if (!mappedInput.wasScreenTapped(tx, ty) || ty < tapTop || ty >= tapBottom) return false;
+  const StatsWidgets::MonthSource source{selectedCode(), statsMonthStatus, statsDaysReadInMonth, statsMinutesOnDay};
+  const auto tap = StatsWidgets::calendarTapAt(monthNav, source, calYear, calMonth, selectedDay, tx, ty);
+  if (!tap.used) return false;
+  if (tap.monthStep != 0) {
+    haptic_feedback::touchAction();
+    stepMonth(tap.monthStep);
+  } else if (tap.day != selectedDay) {
+    selectedDay = tap.day;
+    haptic_feedback::touchAction();
+    requestUpdate();
   }
-  haptic_feedback::touchAction();
-  requestUpdate();
   return true;
 }
 
@@ -202,8 +215,8 @@ void ReadingStatsActivity::loop() {
     }
   }
   // Tapping a chevron steps the month, the touch equivalent of the Left/Right keys
-  // below -- which resolve to front buttons a touch board does not have.
-  if (stepMonthFromTap()) return;
+  // below -- which resolve to front buttons a touch board does not have. Tapping a day shows its time.
+  if (handleCalendarTap()) return;
   {
     int tx = 0;
     int ty = 0;
@@ -215,14 +228,8 @@ void ReadingStatsActivity::loop() {
     }
   }
   // Left/Right to navigate calendar months
-  if (mappedInput.wasReleased(MappedInputManager::Button::ScreenLeft)) {
-    StatsWidgets::stepMonth(calYear, calMonth, -1);
-    requestUpdate();
-  }
-  if (mappedInput.wasReleased(MappedInputManager::Button::ScreenRight)) {
-    StatsWidgets::stepMonth(calYear, calMonth, +1);
-    requestUpdate();
-  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::ScreenLeft)) stepMonth(-1);
+  if (mappedInput.wasReleased(MappedInputManager::Button::ScreenRight)) stepMonth(+1);
   // Swipe to scroll, a page at a time — the same gesture and direction the
   // lists use (swipe up to go forward). The keys below stay the fine control.
   const auto swipe = mappedInput.wasSwipe();
@@ -360,7 +367,7 @@ void ReadingStatsActivity::render(RenderLock&&) {
   y += StatsWidgets::drawTileGrid(renderer, cardX, y, cardW, tiles) + 8;
 
   // ==================== CALENDAR ====================
-  const StatsWidgets::MonthSource source{code, statsMonthStatus, statsDaysReadInMonth};
+  const StatsWidgets::MonthSource source{code, statsMonthStatus, statsDaysReadInMonth, statsMinutesOnDay};
   const auto best = READING_STATS_STORE.getBestDay(code);
   StatsWidgets::DayMarks marks;
   char bestNote[64];
@@ -371,6 +378,7 @@ void ReadingStatsActivity::render(RenderLock&&) {
     formatBestDay(bestNote, sizeof(bestNote), best, today.year);
     marks.note = bestNote;
   }
+  marks.selectedDay = selectedDay;
   y += StatsWidgets::drawMonthCalendar(renderer, cardX, y, cardW, calYear, calMonth, today, source, &monthNav, &marks);
 
   // ==================== REFRESH STATS ====================
@@ -400,6 +408,8 @@ void ReadingStatsActivity::render(RenderLock&&) {
   // unable to scroll clear of the bar.
   const int visibleBottom = HomeTabBar::enabled() ? HomeTabBar::top(renderer) : renderer.getScreenHeight() - 50;
   const int visibleHeight = visibleBottom - headerBottom;
+  tapTop = headerBottom + 8;  // where the content clip starts
+  tapBottom = visibleBottom;
   // Under the header or the bar a tap must not reach it.
   if (refreshRow.y < headerBottom || refreshRow.y + refreshRow.height > visibleBottom) refreshRow = Rect{};
   maxScrollOffset = contentEndY - headerBottom - visibleHeight + scrollOffset;

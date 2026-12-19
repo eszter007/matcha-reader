@@ -9,6 +9,7 @@
 #include <tuple>
 
 #include "BookActivity.h"
+#include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "components/StatsWidgets.h"
@@ -35,6 +36,13 @@ void formatMinutes(char* buf, const size_t size, const uint32_t minutes) {
   } else {
     snprintf(buf, size, "%dm", static_cast<int>(minutes));
   }
+}
+
+uint16_t bookMinutesOnDay(const void* ctx, const uint16_t year, const uint8_t month, const uint8_t day) {
+  for (const BookDay& d : static_cast<const BookStats*>(ctx)->getDays()) {
+    if (d.year == year && d.month == month && d.day == day) return d.minutes;
+  }
+  return 0;
 }
 }  // namespace
 
@@ -74,14 +82,9 @@ void BookStatsActivity::loop() {
     finish();
     return;
   }
-  if (mappedInput.wasReleased(MappedInputManager::Button::ScreenLeft)) {
-    StatsWidgets::stepMonth(calYear, calMonth, -1);
-    requestUpdate();
-  }
-  if (mappedInput.wasReleased(MappedInputManager::Button::ScreenRight)) {
-    StatsWidgets::stepMonth(calYear, calMonth, +1);
-    requestUpdate();
-  }
+  if (handleCalendarTap()) return;
+  if (mappedInput.wasReleased(MappedInputManager::Button::ScreenLeft)) stepMonth(-1);
+  if (mappedInput.wasReleased(MappedInputManager::Button::ScreenRight)) stepMonth(+1);
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::ScreenDown}, [this] {
     if (scrollOffset < maxScrollOffset) {
       scrollOffset = std::min(scrollOffset + 40, maxScrollOffset);
@@ -96,6 +99,32 @@ void BookStatsActivity::loop() {
   });
 }
 
+void BookStatsActivity::stepMonth(const int delta) {
+  // Cleared first, so a frame drawn in between is less likely to underline the day in the new month.
+  selectedDay = 0;
+  StatsWidgets::stepMonth(calYear, calMonth, delta);
+  requestUpdate();
+}
+
+bool BookStatsActivity::handleCalendarTap() {
+  int tx = 0;
+  int ty = 0;
+  // Under the header the calendar is scrolled out of sight.
+  if (!mappedInput.wasScreenTapped(tx, ty) || ty < tapTop) return false;
+  const StatsWidgets::MonthSource source{&stats, bookMonthStatus, bookDaysReadInMonth, bookMinutesOnDay};
+  const auto tap = StatsWidgets::calendarTapAt(monthNav, source, calYear, calMonth, selectedDay, tx, ty);
+  if (!tap.used) return false;
+  if (tap.monthStep != 0) {
+    haptic_feedback::touchAction();
+    stepMonth(tap.monthStep);
+  } else if (tap.day != selectedDay) {
+    selectedDay = tap.day;
+    haptic_feedback::touchAction();
+    requestUpdate();
+  }
+  return true;
+}
+
 void BookStatsActivity::render(RenderLock&&) {
   renderer.clearScreen();
 
@@ -107,6 +136,7 @@ void BookStatsActivity::render(RenderLock&&) {
   const int headerLineY = metrics.topPadding + metrics.headerHeight - 3;
   const int headerBottom = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
   const int contentTop = headerBottom - scrollOffset;
+  tapTop = headerBottom;
 
   const int cardMargin = 20 - UITheme::sideMarginTrim();
   const int cardX = screen.x + cardMargin;
@@ -122,6 +152,7 @@ void BookStatsActivity::render(RenderLock&&) {
     const int mw = renderer.getTextWidth(SMALL_FONT_ID, msg);
     renderer.drawText(SMALL_FONT_ID, cardX + (cardW - mw) / 2, y + 40, msg, true);
     maxScrollOffset = 0;
+    monthNav = {};
   } else {
     char sessionsBuf[16], timeBuf[16], avgBuf[16], daysBuf[16], lookupsBuf[16], sentencesBuf[16];
     snprintf(sessionsBuf, sizeof(sessionsBuf), "%lu", static_cast<unsigned long>(stats.getSessions()));
@@ -169,8 +200,11 @@ void BookStatsActivity::render(RenderLock&&) {
 
     y += StatsWidgets::drawTileGrid(renderer, cardX, y, cardW, tiles, 6) + 8;
 
-    const StatsWidgets::MonthSource source{&stats, bookMonthStatus, bookDaysReadInMonth};
-    y += StatsWidgets::drawMonthCalendar(renderer, cardX, y, cardW, calYear, calMonth, today, source, nullptr, &marks);
+    marks.selectedDay = selectedDay;
+
+    const StatsWidgets::MonthSource source{&stats, bookMonthStatus, bookDaysReadInMonth, bookMinutesOnDay};
+    y +=
+        StatsWidgets::drawMonthCalendar(renderer, cardX, y, cardW, calYear, calMonth, today, source, &monthNav, &marks);
 
     // Content bottom minus the visible band, leaving room for the button hints.
     const int contentEndY = y + 10;
