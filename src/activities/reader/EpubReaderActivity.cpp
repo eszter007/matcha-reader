@@ -1958,11 +1958,8 @@ void EpubReaderActivity::jumpToPercent(int percent) {
             : 0.0f;
     pendingSpineProgress = std::clamp(pendingSpineProgress, 0.0f, 1.0f);
     RenderLock lock(*this);
-    currentSpineIndex = targetSpine;
-    nextPageNumber = 0;
+    moveTo(targetSpine);
     pendingPercentJump = true;
-    section.reset();
-    dropVerticalSection();
     return;
   }
 
@@ -2003,12 +2000,8 @@ void EpubReaderActivity::jumpToPercent(int percent) {
   // Reset state so render() reloads and repositions on the target spine.
   {
     RenderLock lock(*this);
-    clearDeferredReposition();
-    currentSpineIndex = targetSpineIndex;
-    nextPageNumber = 0;
+    moveTo(targetSpineIndex);
     pendingPercentJump = true;
-    section.reset();
-    dropVerticalSection();
   }
 }
 
@@ -2353,13 +2346,10 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
         verticalSection->currentPage = page.value_or(std::max(0, sync.page));
       } else {
         // Another chapter: the vertical load resolves the offset as it does a saved position.
-        currentSpineIndex = sync.spineIndex;
+        moveTo(sync.spineIndex, std::max(0, sync.page));  // the page is a hint until the offset resolves
         cachedSpineIndex = sync.spineIndex;
         cachedVisibleTextOffset = sync.visibleTextOffset;
         cachedChapterTotalPageCount = sync.totalPages;
-        nextPageNumber = std::max(0, sync.page);  // hint until the offset resolves
-        section.reset();
-        dropVerticalSection();
       }
       requestUpdate();
       return;
@@ -2370,10 +2360,8 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
       section->currentPage = page.value_or(std::max(0, sync.page));
     } else {
       // Different chapter: reload and let render() build to the offset before drawing.
-      currentSpineIndex = sync.spineIndex;
+      moveTo(sync.spineIndex, std::max(0, sync.page));  // the page is a hint until the offset resolves
       pendingOffsetJump = sync.visibleTextOffset;
-      nextPageNumber = std::max(0, sync.page);  // hint until the offset resolves
-      section.reset();
     }
     requestUpdate();
     return;
@@ -2399,11 +2387,8 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   RenderLock lock(*this);
   clearDeferredReposition();
 
-  if (currentSpineIndex != targetSpineIndex) {
-    currentSpineIndex = targetSpineIndex;
-    nextPageNumber = targetPage;
-    section.reset();
-    dropVerticalSection();
+  if (currentSpineIndex != targetSpineIndex || (!section && !verticalSection)) {
+    moveTo(targetSpineIndex, targetPage);
   } else if (verticalSection && verticalSection->currentPage != targetPage) {
     RenderLock lock(*this);
     // A page saved under another layout can be past this chapter's end. A still-building
@@ -2413,8 +2398,6 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   } else if (section && section->currentPage != targetPage) {
     const int lastPage = section->isBuilding() ? targetPage : section->pageCount - 1;
     section->currentPage = std::max(0, std::min(targetPage, lastPage));
-  } else if (!section && !verticalSection) {
-    nextPageNumber = targetPage;
   }
   requestUpdate();
 }
@@ -2513,17 +2496,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
                                rememberJumpOrigin();
                                RenderLock lock(*this);
 
-                               clearDeferredReposition();
-                               currentSpineIndex = chapterResult.spineIndex;
-
-                               // If anchor is not empty, it will be used later to calculate the page number.
-                               pendingAnchor = chapterResult.anchor;
-
-                               // Otherwise page 0 will be used.
-                               nextPageNumber = 0;
-
-                               section.reset();
-                               dropVerticalSection();
+                               moveTo(chapterResult.spineIndex);
+                               pendingAnchor = chapterResult.anchor;  // empty: the chapter's first page
                              });
       break;
     }
@@ -3054,11 +3028,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
       // We don't want to delete the section mid-render, so grab the semaphore
       {
         RenderLock lock(*this);
-        nextPageNumber = 0;
-        currentSpineIndex++;
-        chapterChanging.store(true, std::memory_order_release);
-        section.reset();
-        dropVerticalSection();
+        moveTo(currentSpineIndex + 1);
       }
     }
   } else {
@@ -3071,12 +3041,8 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
       // We don't want to delete the section mid-render, so grab the semaphore
       {
         RenderLock lock(*this);
-        nextPageNumber = 0;
+        moveTo(currentSpineIndex - 1);
         pendingPageJump = std::numeric_limits<uint16_t>::max();
-        currentSpineIndex--;
-        chapterChanging.store(true, std::memory_order_release);
-        section.reset();
-        dropVerticalSection();
       }
     } else {
       moved = false;  // already on the first page of the book
@@ -3256,21 +3222,16 @@ bool EpubReaderActivity::skipPages(const int amount) {
   } else {
     // We don't want to delete the section mid-render, so grab the semaphore
     RenderLock lock(*this);
-    nextPageNumber = 0;
-    currentSpineIndex += forward ? 1 : -1;
-    chapterChanging.store(true, std::memory_order_release);
-    section.reset();
-    dropVerticalSection();
+    moveTo(currentSpineIndex + (forward ? 1 : -1));
   }
   requestUpdate();
   return true;
 }
 
 void EpubReaderActivity::onReturnFromEndOfBook() {
-  currentSpineIndex = std::max(epub->getSpineItemsCount() - 1, 0);
-  nextPageNumber = 0;
+  RenderLock lock(*this);
+  moveTo(std::max(epub->getSpineItemsCount() - 1, 0));
   pendingPageJump = std::numeric_limits<uint16_t>::max();
-  chapterChanging.store(true, std::memory_order_release);
 }
 
 // Whether a background build tick has anything to do. No look-ahead window: this fork keeps
@@ -4658,6 +4619,19 @@ bool EpubReaderActivity::applyDeferredReposition() {
   }
   clearDeferredReposition();
   return changed;
+}
+
+void EpubReaderActivity::moveTo(const int spineIndex, const int page) {
+  clearDeferredReposition();
+  pendingPageJump.reset();
+  pendingAnchor.clear();
+  pendingOffsetJump.reset();
+  pendingPercentJump = false;
+  currentSpineIndex = spineIndex;
+  nextPageNumber = page;
+  chapterChanging.store(true, std::memory_order_release);
+  section.reset();
+  dropVerticalSection();
 }
 
 void EpubReaderActivity::clearDeferredReposition() {
@@ -8209,11 +8183,7 @@ void EpubReaderActivity::handleOverlayInput() {
     target = std::clamp(target, 0, spineCount - 1);
     if (target != currentSpineIndex) {
       RenderLock lock;
-      clearDeferredReposition();
-      nextPageNumber = 0;
-      currentSpineIndex = target;
-      section.reset();
-      dropVerticalSection();
+      moveTo(target);
       // The snapshot shows the old chapter; holding its ~48 KB through the
       // section load starves the new page's font caches and gray pass.
       discardOverlayPage();
@@ -8321,12 +8291,8 @@ void EpubReaderActivity::handleOverlayInput() {
       if (item.spineIndex != -1) {
         rememberJumpOrigin();
         RenderLock lock;
-        clearDeferredReposition();
-        currentSpineIndex = item.spineIndex;
+        moveTo(item.spineIndex);
         pendingAnchor = item.anchor;
-        nextPageNumber = 0;
-        section.reset();
-        dropVerticalSection();
       }
       {
         RenderLock lock;  // the render task may be inside renderOverlay()
@@ -8797,13 +8763,8 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
 
   {
     RenderLock lock(*this);
-    clearDeferredReposition();
+    moveTo(targetSpineIndex);
     pendingAnchor = std::move(anchor);
-    currentSpineIndex = targetSpineIndex;
-    chapterChanging.store(true, std::memory_order_release);
-    nextPageNumber = 0;
-    section.reset();
-    dropVerticalSection();
   }
   requestUpdate();
   LOG_DBG("ERS", "Navigated to spine %d for href: %s", targetSpineIndex, hrefStr.c_str());
@@ -8863,12 +8824,7 @@ void EpubReaderActivity::restoreSavedPosition() {
 
   {
     RenderLock lock(*this);
-    clearDeferredReposition();
-    currentSpineIndex = pos.spineIndex;
-    nextPageNumber = pos.pageNumber;
-    chapterChanging.store(true, std::memory_order_release);
-    section.reset();
-    dropVerticalSection();
+    moveTo(pos.spineIndex, pos.pageNumber);
   }
   requestUpdate();
 }
