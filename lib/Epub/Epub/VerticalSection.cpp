@@ -1513,6 +1513,7 @@ struct LayoutPageSink final : ParagraphSink {
   uint32_t anchorOffset = UINT32_MAX;
   bool anchorPreviewOnly = false;
   bool anchorReached = false;
+  uint32_t targetOffset = UINT32_MAX;  // see VerticalSection::setTargetOffset(); cleared once found
   int seedTarget = -1;
   void (*anchorPageFn)(void*, int) = nullptr;
   int fontReleasedForReq_ = -1;  // one font-cache release per starved request; see servePageRequest()
@@ -1945,6 +1946,18 @@ struct LayoutPageSink final : ParagraphSink {
     servePageRequest(p, static_cast<int>(pageOffsets.size()) - 1);
   }
 
+  // Same rule as getPageForVisibleTextOffset(): the last page starting at or before the offset. An
+  // image page shares the offset of the text page after it, which wins.
+  bool findTargetOffset(const VerticalPage& justWritten, const int lastBuilt) {
+    if (targetOffset == UINT32_MAX) return true;
+    const uint32_t start = justWritten.visibleTextOffset;
+    if (start < targetOffset || (start == targetOffset && justWritten.isImagePage())) return false;
+    const int page = start == targetOffset ? lastBuilt : std::max(0, lastBuilt - 1);
+    targetOffset = UINT32_MAX;
+    if (anchorPageFn) anchorPageFn(earlyRenderCtx, page);
+    return true;
+  }
+
   // Show-the-page-during-the-build engine, shared by the initial early first render (the
   // request is seeded with the reader's target page at build start) and mid-build page
   // turns: whenever a page finishes writing, serve the newest request -- directly if it IS
@@ -1962,6 +1975,7 @@ struct LayoutPageSink final : ParagraphSink {
       buildNoticeFn(buildNoticeCtx);
     }
     if (anchorOffset != UINT32_MAX && !anchorReached) return;  // requests are still estimates
+    if (!findTargetOffset(justWritten, lastBuilt)) return;     // the same
     const int req = pageRequest->load(std::memory_order_relaxed);
     if (req < 0 || req > lastBuilt) return;
     // Serving renders a page mid-build, and parts of that path allocate bare -- under
@@ -2507,10 +2521,12 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   b.sink.cancelCtx = cancelCtx_;
   b.sink.anchorOffset = anchorOffset_;
   b.sink.anchorPreviewOnly = anchorPreviewOnly_;
+  b.sink.targetOffset = targetOffset_;
   b.sink.seedTarget = earlyRenderFn_ ? earlyRenderTargetPage_ : -1;
   b.sink.anchorPageFn = anchorPageFn_;
   // One build only: a later startBuild() without setAnchor() lays out from the start.
   anchorOffset_ = UINT32_MAX;
+  targetOffset_ = UINT32_MAX;
   anchorPreviewOnly_ = false;
   anchorPageFn_ = nullptr;
 
