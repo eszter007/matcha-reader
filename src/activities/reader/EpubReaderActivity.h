@@ -690,6 +690,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // initial landing page. Later user navigation must never be overwritten when
   // a background section build finishes.
   void clearDeferredReposition();
+  // Every move to a page that is not loaded: unloads the current one, and the next render loads
+  // spineIndex and shows `page`. Drops all older jump targets, so a caller sets its own (pendingAnchor,
+  // pendingPageJump, ...) afterwards. Needs the RenderLock and a render request.
+  void moveTo(int spineIndex, int page = 0);
   void rememberCurrentContentOffset();
   // Where the last explicit jump (chapter, percent, bookmark, clipping, chapter skip) started.
   // Jump Back returns there and records the page it leaves, so a second Jump Back undoes it.
