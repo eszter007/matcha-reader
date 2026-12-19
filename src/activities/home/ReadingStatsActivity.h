@@ -32,6 +32,11 @@ class ReadingStatsActivity final : public Activity, public TabRing::Host {
   // Calendar month navigation
   uint16_t calYear = 0;
   uint8_t calMonth = 1;
+  // Day of calMonth whose reading time the calendar shows; 0 for none.
+  uint8_t selectedDay = 0;
+  // The band between the header and the tab bar, where calendar taps count. Recomputed every render.
+  int tapTop = 0;
+  int tapBottom = 0;
   // Cursor in the bottom tab band, or -1 while it is on the page. Left/Right step the month on
   // this screen, so the band cannot own them all the time: Down past the end of the scroll moves
   // the cursor into it, Up takes it back out.
@@ -56,7 +61,9 @@ class ReadingStatsActivity final : public Activity, public TabRing::Host {
   bool hasLanguageMenu() const { return languageLabels.size() > 1; }
   void openLanguageMenu();
   static std::string makeLanguageLabel(const char* code);
-  bool stepMonthFromTap();
+  // Month chevrons and days. True when the tap was used.
+  bool handleCalendarTap();
+  void stepMonth(int delta);
   void startRefresh();
 
   // TabRing::Host. The page is one scrolling view, so the cursor is either on the page (Confirm
