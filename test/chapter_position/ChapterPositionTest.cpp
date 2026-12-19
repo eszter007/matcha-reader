@@ -13,7 +13,7 @@ TEST(ChapterPositionTest, DisplayPageIsOneBased) {
 }
 
 TEST(ChapterPositionTest, CachedPositionKeepsChapterClause) {
-  // nextPageNumber / cachedChapterTotalPageCount as saved before a child
+  // The page and total placeToOpen remembers before a child
   // screen released the section. The header only shows "Chapter: X/Y" when a
   // total is known, so this is the guard that #3434 tripped.
   const ChapterPosition cached{10, 48};

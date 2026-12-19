@@ -173,33 +173,6 @@ constexpr uint32_t IMAGE_WARM_LOAN_MIN_ALLOC = 12 * 1024;
 // The page's framebuffer bytes, parked here while a decode borrows the framebuffer.
 constexpr char FRAMEBUFFER_STASH_PATH[] = "/.crosspoint/fbstash.bin";
 
-// A page index kept inside a chapter of pageCount pages (0 for an empty chapter).
-int clampPage(const int page, const int pageCount) {
-  if (pageCount <= 0 || page < 0) return 0;
-  return page >= pageCount ? pageCount - 1 : page;
-}
-
-// The page a saved position lands on after a (re)pagination, horizontal or vertical. offsetPage is
-// the page the saved content offset resolves to, if any: it follows the text across re-pagination,
-// though an image-only page shares its offset with neighbouring text and may resolve beside it.
-// Failing that, the saved page scaled by how the chapter's page count changed -- a guess that lands
-// up to a page away and drifts a little further on every switch. Clamped to the chapter.
-int repaginatedPage(const int savedPage, const int pageCount, const std::optional<int> offsetPage,
-                    const int savedPageCount) {
-  if (offsetPage.has_value()) return clampPage(*offsetPage, pageCount);
-  int page = savedPage;
-  if (savedPageCount > 0 && pageCount != savedPageCount) {
-    page = static_cast<int>(static_cast<float>(savedPage) / static_cast<float>(savedPageCount) *
-                            static_cast<float>(pageCount));
-  }
-  return clampPage(page, pageCount);
-}
-
-// The page a percent jump within a chapter (0..1 of it) lands on.
-int pageForSpineProgress(const float progress, const int pageCount) {
-  return clampPage(static_cast<int>(progress * static_cast<float>(pageCount)), pageCount);
-}
-
 constexpr int CLIP_SELECTION_PAGE_WINDOW = 3;
 
 Rect clippingWordRect(const GfxRenderer& renderer, const int fontId, const PageLine& line, const uint16_t i,
@@ -653,18 +626,20 @@ void EpubReaderActivity::onReaderEnter() {
     if (dataSize >= 4) {
       progressLoaded = true;
       currentSpineIndex = data[0] + (data[1] << 8);
-      nextPageNumber = data[2] + (data[3] << 8);
-      if (nextPageNumber == UINT16_MAX) {
+      int page = data[2] + (data[3] << 8);
+      if (page == UINT16_MAX) {
         LOG_DBG("ERS", "Ignoring stale last-page sentinel from progress cache");
-        nextPageNumber = 0;
+        page = 0;
       }
-      cachedSpineIndex = currentSpineIndex;
+      const int total = dataSize >= 6 ? data[4] + (data[5] << 8) : 0;
+      std::optional<uint32_t> text;
+      if (stockLayout && dataSize == 10) text = readLe32(6);
+      if (!stockLayout && dataSize >= 13) text = readLe32(9);
+      placeToOpen = PlaceToOpen::saved(page, total, text);
     }
-    if (dataSize >= 6) cachedChapterTotalPageCount = data[4] + (data[5] << 8);
     if (stockLayout) {
       // Stock keeps no per-book vertical or furigana choice; the overrides stay on auto.
-      if (dataSize == 10) cachedVisibleTextOffset = readLe32(6);
-      LOG_DBG("ERS", "Loaded stock-layout cache: spine=%d page=%d", currentSpineIndex, nextPageNumber);
+      LOG_DBG("ERS", "Loaded stock-layout cache: spine=%d page=%d", currentSpineIndex, placeToOpen.page());
     } else if (dataSize >= 8) {
       verticalOverride = static_cast<int8_t>(data[6]);
       EpubReaderUtils::unpackFurigana(data[7], furiganaOverride, furiganaSizeOverride);
@@ -674,8 +649,7 @@ void EpubReaderActivity::onReaderEnter() {
       // keeps the stored state honest, so the reader menu shows what is in effect.
       // Rewritten to progress.bin by the next save.
       // Checked again below once the book's language (override, tag or sniff) is settled.
-      if (dataSize >= 13) cachedVisibleTextOffset = readLe32(9);
-      LOG_DBG("ERS", "Loaded cache: spine=%d page=%d vertical=%d furigana=%d", currentSpineIndex, nextPageNumber,
+      LOG_DBG("ERS", "Loaded cache: spine=%d page=%d vertical=%d furigana=%d", currentSpineIndex, placeToOpen.page(),
               verticalOverride, furiganaOverride);
     }
   }
@@ -686,7 +660,6 @@ void EpubReaderActivity::onReaderEnter() {
     int textSpineIndex = epub->getSpineIndexForTextReference();
     if (textSpineIndex != 0) {
       currentSpineIndex = textSpineIndex;
-      cachedVisibleTextOffset.reset();
       LOG_DBG("ERS", "Opened for first time, navigating to text reference at index %d", textSpineIndex);
     }
   }
@@ -712,7 +685,7 @@ void EpubReaderActivity::onReaderEnter() {
 ChapterPosition EpubReaderActivity::chapterPosition() const {
   if (verticalSection) return {verticalSection->currentPage, verticalSection->pageCount};
   if (section) return {section->currentPage, section->estimatedTotalPages()};
-  return {nextPageNumber, cachedChapterTotalPageCount};
+  return {placeToOpen.page(), placeToOpen.total()};
 }
 
 int EpubReaderActivity::bookPercentFor(const ChapterPosition& position) const {
@@ -848,8 +821,8 @@ void EpubReaderActivity::onReaderExit() {
     followTextProfileChanges();
     if (verticalOverride != vertical || furiganaOverride != furigana || furiganaSizeOverride != furiganaSize) {
       // Text Settings freed the layout; the offset recorded then keeps the exact position.
-      saveProgress(currentSpineIndex, shownPage(nextPageNumber), chapterPageTotal(cachedChapterTotalPageCount),
-                   verticalOverride, furiganaOverride, cachedVisibleTextOffset);
+      saveProgress(currentSpineIndex, shownPage(placeToOpen.page()), chapterPageTotal(placeToOpen.total()),
+                   verticalOverride, furiganaOverride, placeToOpen.text());
     }
   }
 
@@ -944,6 +917,7 @@ bool EpubReaderActivity::suspendSectionBuild() {
   buildGeneration_++;
   if (pagesLeft) return true;
   LOG_ERR("ERS", "Suspended build kept no pages; laying the chapter out again");
+  placeToOpen.setPage(section->currentPage);
   section.reset();
   requestUpdate();
   return false;
@@ -1457,7 +1431,7 @@ void EpubReaderActivity::readerLoop() {
         if (!built) {
           LOG_ERR("ERS", "Background section build failed");
           backgroundBuildFailedSpine = currentSpineIndex;
-          nextPageNumber = section->currentPage;
+          placeToOpen.setPage(section->currentPage);
           section.reset();
           requestUpdate();
         } else if (section->isBuildComplete() && applyDeferredReposition()) {
@@ -1977,14 +1951,12 @@ void EpubReaderActivity::jumpToPercent(int percent) {
     }
     // Fraction within the spine; the real page resolves after the section loads (estimated
     // counts may differ slightly from the built section's).
-    pendingSpineProgress =
+    const float fraction =
         (spinePagesEffective[targetSpine] > 0)
             ? static_cast<float>(pageInSpine - 1) / static_cast<float>(spinePagesEffective[targetSpine])
             : 0.0f;
-    pendingSpineProgress = std::clamp(pendingSpineProgress, 0.0f, 1.0f);
     RenderLock lock(*this);
-    moveTo(targetSpine);
-    pendingPercentJump = true;
+    moveTo(targetSpine, PlaceToOpen::atFraction(fraction));
     return;
   }
 
@@ -2014,19 +1986,13 @@ void EpubReaderActivity::jumpToPercent(int percent) {
   const size_t cumulative = epub->getCumulativeSpineItemSize(targetSpineIndex);
   const size_t spineSize = (cumulative > prevCumulative) ? (cumulative - prevCumulative) : 0;
   // Store a normalized position within the spine so it can be applied once loaded.
-  pendingSpineProgress =
+  const float fraction =
       (spineSize == 0) ? 0.0f : static_cast<float>(targetSize - prevCumulative) / static_cast<float>(spineSize);
-  if (pendingSpineProgress < 0.0f) {
-    pendingSpineProgress = 0.0f;
-  } else if (pendingSpineProgress > 1.0f) {
-    pendingSpineProgress = 1.0f;
-  }
 
   // Reset state so render() reloads and repositions on the target spine.
   {
     RenderLock lock(*this);
-    moveTo(targetSpineIndex);
-    pendingPercentJump = true;
+    moveTo(targetSpineIndex, PlaceToOpen::atFraction(fraction));
   }
 }
 
@@ -2161,34 +2127,24 @@ void EpubReaderActivity::followTextProfileChanges() {
 }
 
 void EpubReaderActivity::dropSectionsKeepingPosition() {
-  // Every other section reset in this file takes the render lock: the render task can
-  // still be inside its (multi-second, section-touching) warm tail when this result
-  // lands, and freeing the section under it is a use-after-free.
+  // The render task can still be using the section in its (multi-second) warm tail. Nests when the
+  // caller already holds the lock.
   RenderLock lock(*this);
   // Already dropped: the position recorded then is still the one to restore.
   if (!section && !verticalSection) return;
   savePageOfUnfinishedLoad();
-  // Carry the reading position across the mode change; the rebuild on the other side has
-  // nothing else to resume from. A page NUMBER does not survive: the two modes paginate the
-  // same chapter differently. Two things that do are recorded here, in order of preference:
-  //   - the content offset, an exact anchor, since both layouts count source positions
-  //     identically (VerticalPage::visibleTextOffset);
-  //   - page + chapter total, whose ratio the rebuild remaps proportionally when no offset
-  //     can be read (vertical: the cachedChapterTotalPageCount block in render();
-  //     horizontal: applyDeferredReposition()).
-  if (verticalSection) {
-    cachedSpineIndex = currentSpineIndex;
-    nextPageNumber = verticalSection->currentPage;
-    cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
-    cachedVisibleTextOffset = visibleOffsetForPage(verticalSection->currentPage);
-  } else if (section) {
-    cachedSpineIndex = currentSpineIndex;
-    nextPageNumber = section->currentPage;
-    // estimatedTotalPages(), not pageCount: mid-build the watermark sits barely ahead of
-    // currentPage, so the ratio would be ~1.0 and land the reader at the chapter's end.
-    cachedChapterTotalPageCount = section->estimatedTotalPages();
-    cachedVisibleTextOffset = visibleOffsetForPage(section->currentPage);
-  }
+  // A page number does not survive a new layout, so two things that do go with it, in order of
+  // preference: the text position, which both reading directions count the same way, and the chapter's
+  // total, which scales the page when no text position can be read.
+  const int page = shownPage(0);
+  // chapterPageTotal(), not the pages laid out so far: while a chapter builds those end just past the
+  // reader's page, and the scaled page would be the chapter's end.
+  auto nextText = visibleOffsetForPage(page + 1);
+  // Only a finished chapter's last built page is its last one.
+  const bool finished =
+      verticalSection ? !verticalSection->isBuilding() : !section->isBuilding() && !section->isPartial();
+  if (finished && page + 1 >= builtPageCount(0)) nextText = PlaceToOpen::CHAPTER_END;
+  placeToOpen.remember(page, chapterPageTotal(0), visibleOffsetForPage(page), nextText);
   section.reset();
   dropVerticalSection();
 }
@@ -2367,17 +2323,15 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   // possibly-different settings.
   if (sync.hasVisibleTextOffset && sync.spineIndex >= 0 && sync.spineIndex < epub->getSpineItemsCount()) {
     RenderLock lock(*this);
-    clearDeferredReposition();
+    placeToOpen.forgetLayout();
+    // The page is a hint until the text position resolves.
+    const auto target = PlaceToOpen::atText(sync.visibleTextOffset, std::max(0, sync.page), sync.totalPages);
     if (useVerticalText()) {
       if (verticalSection && !verticalLoading() && currentSpineIndex == sync.spineIndex) {
         const auto page = verticalSection->getPageForSavedText(sync.visibleTextOffset, sync.page);
         verticalSection->currentPage = page.value_or(std::max(0, sync.page));
       } else {
-        // The vertical load resolves the offset as it does a saved position.
-        moveTo(sync.spineIndex, std::max(0, sync.page));  // the page is a hint until the offset resolves
-        cachedSpineIndex = sync.spineIndex;
-        cachedVisibleTextOffset = sync.visibleTextOffset;
-        cachedChapterTotalPageCount = sync.totalPages;
+        moveTo(sync.spineIndex, target);
       }
       requestUpdate();
       return;
@@ -2388,8 +2342,7 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
       section->currentPage = page.value_or(std::max(0, sync.page));
     } else {
       // Different chapter: reload and let render() build to the offset before drawing.
-      moveTo(sync.spineIndex, std::max(0, sync.page));  // the page is a hint until the offset resolves
-      pendingOffsetJump = sync.visibleTextOffset;
+      moveTo(sync.spineIndex, target);
     }
     requestUpdate();
     return;
@@ -2403,7 +2356,7 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
                                               sync.page < sync.totalPages && activeTotalPages == sync.totalPages;
 
   if (!cachedPageMatchesActiveSection && sync.hasSavedProgress) {
-    const int totalPages = activeTotalPages > 0 ? activeTotalPages : cachedChapterTotalPageCount;
+    const int totalPages = activeTotalPages > 0 ? activeTotalPages : placeToOpen.total();
     CrossPointPosition fallback =
         ProgressMapper::toCrossPoint(epub, {sync.xpath, sync.percentage}, renderer, currentSpineIndex, totalPages);
     targetSpineIndex = fallback.spineIndex;
@@ -2413,10 +2366,10 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   // Any explicit selection supersedes the session-start resume/reflow anchor,
   // including a selection that is already active.
   RenderLock lock(*this);
-  clearDeferredReposition();
+  placeToOpen.forgetLayout();
 
   if (currentSpineIndex != targetSpineIndex || (!section && !verticalSection) || verticalLoading()) {
-    moveTo(targetSpineIndex, targetPage);
+    moveTo(targetSpineIndex, PlaceToOpen::atPage(targetPage));
   } else if (verticalSection && verticalSection->currentPage != targetPage) {
     RenderLock lock(*this);
     // A page saved under another layout can be past this chapter's end.
@@ -2503,15 +2456,10 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       // holding its CJK glyph arena (RAM-only repaints) and re-reading
       // glyphs from SD on every row step. Cancel restores via the same
       // cached-position rebuild TEXT_SETTINGS uses.
+      // A vertical chapter stays: one still loading would have to start again.
       {
         RenderLock lock;
-        if (section) {
-          rememberCurrentContentOffset();
-          cachedSpineIndex = currentSpineIndex;
-          cachedChapterTotalPageCount = section->pageCount;
-          nextPageNumber = section->currentPage;
-        }
-        section.reset();
+        if (section) dropSectionsKeepingPosition();
       }
       startActivityForResult(std::make_unique<ChapterListActivity>(renderer, mappedInput,
                                                                    std::make_unique<EpubChapterSource>(epub, tocIdx)),
@@ -2524,8 +2472,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
                                rememberJumpOrigin();
                                RenderLock lock(*this);
 
-                               moveTo(chapterResult.spineIndex);
-                               pendingAnchor = chapterResult.anchor;  // empty: the chapter's first page
+                               moveTo(chapterResult.spineIndex, PlaceToOpen::atLink(chapterResult.anchor));
                              });
       break;
     }
@@ -2845,8 +2792,8 @@ bool EpubReaderActivity::launchKOReaderSync(const bool withClockAndInsights) {
   }
 
   RenderLock positionLock(*this);  // the page and its offset must not change until they are saved
-  const int currentPage = shownPage(nextPageNumber);
-  const int totalPages = chapterPageTotal(cachedChapterTotalPageCount);
+  const int currentPage = shownPage(placeToOpen.page());
+  const int totalPages = chapterPageTotal(placeToOpen.total());
 
   // Pre-compute local KO position and chapter name while Epub is still in RAM.
   // getCurrentPosition() carries the spine index, page, total, visible text offset and
@@ -2871,11 +2818,6 @@ bool EpubReaderActivity::launchKOReaderSync(const bool withClockAndInsights) {
   LOG_DBG("KOSync", "Releasing epub for sync (heap before: %u)", (unsigned)ESP.getFreeHeap());
   {
     RenderLock lock(*this);
-    if (verticalSection) {
-      nextPageNumber = verticalSection->currentPage;
-    } else if (section) {
-      nextPageNumber = section->currentPage;
-    }
     discardOverlayPage();
     ImageBlock::releaseRenderCache();
     // The image extractor holds a raw pointer into this epub (see onEnter);
@@ -2925,21 +2867,9 @@ void EpubReaderActivity::applyOrientation(const uint8_t orientation) {
     return;
   }
 
-  // Preserve current reading position so we can restore after reflow.
   {
     RenderLock lock(*this);
-    if (verticalSection) {
-      savePageOfUnfinishedLoad();
-      cachedSpineIndex = currentSpineIndex;
-      cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
-      nextPageNumber = verticalSection->currentPage;
-      forgetOffsetOfUnfinishedLoad();
-    } else if (section) {
-      rememberCurrentContentOffset();
-      cachedSpineIndex = currentSpineIndex;
-      cachedChapterTotalPageCount = section->pageCount;
-      nextPageNumber = section->currentPage;
-    }
+    dropSectionsKeepingPosition();
 
     // Persist the selection so the reader keeps the new orientation on next launch.
     // Already equal when an external change (the control center tile) got here first.
@@ -2951,10 +2881,6 @@ void EpubReaderActivity::applyOrientation(const uint8_t orientation) {
     // Update renderer orientation to match the new logical coordinate system.
     ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
     appliedOrientation = orientation;
-
-    // Reset section to force re-layout in the new orientation.
-    section.reset();
-    dropVerticalSection();
   }
 }
 
@@ -2972,22 +2898,7 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
   const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
   // resets cached section so that space is reserved for auto page turn indicator when None or progress bar only
   if (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight()) {
-    // Preserve current reading position so we can restore after reflow.
-    RenderLock lock(*this);
-    if (verticalSection) {
-      savePageOfUnfinishedLoad();
-      cachedSpineIndex = currentSpineIndex;
-      cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
-      nextPageNumber = verticalSection->currentPage;
-      forgetOffsetOfUnfinishedLoad();
-    } else if (section) {
-      rememberCurrentContentOffset();
-      cachedSpineIndex = currentSpineIndex;
-      cachedChapterTotalPageCount = section->pageCount;
-      nextPageNumber = section->currentPage;
-    }
-    section.reset();
-    dropVerticalSection();
+    dropSectionsKeepingPosition();
   }
 }
 
@@ -3034,7 +2945,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   // at session start snap the reader back after the incremental build completes.
   {
     RenderLock lock(*this);
-    clearDeferredReposition();
+    placeToOpen.forgetLayout();
   }
   // Tilt- and auto-page-turn calls reach here without a button press, so the loop()-side stamp
   // bump didn't fire -- cancel a running image warm before the chapter-boundary branches below
@@ -3075,8 +2986,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
       // We don't want to delete the section mid-render, so grab the semaphore
       {
         RenderLock lock(*this);
-        moveTo(currentSpineIndex - 1);
-        pendingPageJump = std::numeric_limits<uint16_t>::max();
+        moveTo(currentSpineIndex - 1, PlaceToOpen::atLastPage());
       }
     } else {
       moved = false;  // already on the first page of the book
@@ -3264,8 +3174,7 @@ bool EpubReaderActivity::skipPages(const int amount) {
 
 void EpubReaderActivity::onReturnFromEndOfBook() {
   RenderLock lock(*this);
-  moveTo(std::max(epub->getSpineItemsCount() - 1, 0));
-  pendingPageJump = std::numeric_limits<uint16_t>::max();
+  moveTo(std::max(epub->getSpineItemsCount() - 1, 0), PlaceToOpen::atLastPage());
 }
 
 // Whether a background build tick has anything to do. No look-ahead window: this fork keeps
@@ -3278,8 +3187,194 @@ bool EpubReaderActivity::backgroundBuildWanted() const {
 
 void EpubReaderActivity::onLeaving() { readerLeaving.store(true, std::memory_order_relaxed); }
 
-// TODO: Failure handling
+void EpubReaderActivity::showPendingSyncSaveError() {
+  if (!pendingSyncSaveError) return;
+  pendingSyncSaveError = false;
+  GUI.drawPopup(renderer, tr(STR_SAVE_PROGRESS_FAILED));
+}
 
+bool EpubReaderActivity::loadVerticalChapter(const uint16_t viewportWidth, const uint16_t viewportHeight,
+                                             const bool finishedBetweenFrames, const bool reflowingInPlace) {
+  if (!finishedBetweenFrames) {
+    LOG_DBG("ERS", "Loading vertical section, index: %d", currentSpineIndex);
+    prewarmedVPage_ = -1;     // fresh section: whatever sits in the mini-font cache is stale
+    lastRenderedVPage_ = -1;  // its first page is a new page for the post-render warm
+    // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
+    // instead of returning null, and this allocation can land on a badly fragmented heap.
+    verticalSection = makeUniqueNoThrow<VerticalSection>(epub, currentSpineIndex, renderer);
+    if (!verticalSection) {
+      LOG_ERR("ERS", "OOM allocating VerticalSection");
+      // Mark this spine failed so render() stops retrying the same allocation every frame --
+      // the same guard the build-failure path uses to avoid an infinite indexing/error loop.
+      failedVerticalSpineIndex = currentSpineIndex;
+      renderer.clearScreen();
+      renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
+      renderStatusBar();
+      renderer.displayBuffer();
+      automaticPageTurnActive = false;
+      showPendingSyncSaveError();
+      return false;
+    }
+    sectionFootnotes.clear();  // vertical sections don't collect footnotes
+  }
+
+  if (finishedBetweenFrames) {
+    LOG_DBG("ERS", "Vertical chapter finished between frames (%u pages)", verticalSection->pageCount);
+  } else if (!verticalSection->loadSectionFile(readerSpec(viewportWidth, viewportHeight),
+                                               /*retryDegraded=*/true)) {
+    LOG_DBG("ERS", "Vertical cache not found, building...");
+    const int landingPage = placeToOpen.buildTarget();
+    // Popup up front only when the first page is known to be slow; otherwise the build loop shows
+    // it after BUILD_POPUP_DEADLINE_MS. No inflate check as on the horizontal path: a vertical
+    // build always extracts the chapter text again. A relayout in place keeps the reader's page
+    // on screen until the early render replaces it, so it gets no popup.
+    const bool waitsForPageCount = placeToOpen.is(PlaceToOpen::Target::Fraction);
+    const bool relayout = reflowingInPlace && !waitsForPageCount && !placeToOpen.is(PlaceToOpen::Target::LastPage);
+    // The "last page" sentinel of a backward chapter turn is not a deep target: most chapters are
+    // short, and a long one gets the deadline popup.
+    const bool deepTarget = landingPage > BUILD_POPUP_PAGE_THRESHOLD && landingPage != PlaceToOpen::LAST_PAGE;
+    const bool slowFirstPage = waitsForPageCount || deepTarget || currentSpineBytes() > BUILD_POPUP_BYTE_THRESHOLD;
+    buildPopupPending = !relayout;
+    if (slowFirstPage) showBuildPopup();
+
+    // Building a chapter's vertical section is the single most memory-intensive step in the
+    // reader (whole-chapter text extraction + XML parsing + layout, observed on a real device
+    // needing 50-100+ KB of headroom for image-heavy Japanese chapters). FontDecompressor's
+    // "hot group" buffer (up to ~64KB, retained across renders for reuse -- see
+    // FontDecompressor.cpp) is dead weight at this exact moment since nothing has been drawn
+    // yet; free it (and the persistent glyph slab) to hand that headroom to the
+    // extraction/layout step that needs it most.
+    releaseReloadableMemory();
+
+    // Early first render: show the reader's page the moment it is laid out (a couple of
+    // seconds in) instead of after the whole chapter builds (~17s for a 431-page book).
+    // Percent jumps need the final pageCount and keep the classic wait-for-the-build
+    // path. Rebuilds with saved progress carry the chapter's old page total; the remap
+    // below only moves the page when the final count actually differs (a reflow), so the
+    // saved page number is an exact early target for unchanged layouts and a close
+    // estimate otherwise; a saved text position replaces it with the page holding the text. A target beyond the
+    // final page count (e.g. the "last page" sentinel when paging backwards) simply never fires the hook -- classic
+    // path again. Seed the load with the target page BEFORE the build starts, so a page turn pressed in the first
+    // seconds -- before the early-render hook has fired -- still has a valid baseline to offset from and records
+    // its request, instead of being silently dropped. Percent jumps set no hook (they need the final pageCount), so
+    // they have no page and mid-build turns stay inert there, matching the classic wait path.
+    int earlyTarget = -1;
+    if (!waitsForPageCount) {
+      earlyTarget = landingPage;
+      verticalSection->setEarlyRenderHook(this, &EpubReaderActivity::earlyRenderVerticalPageThunk, earlyTarget);
+      verticalSection->setBuildNoticeHook(this, &EpubReaderActivity::buildNoticeThunk);
+    }
+
+    verticalLoad_.begin(earlyTarget);
+    verticalTickCount_ = 0;
+    verticalTickBusyMs_ = 0;
+    // Lay out only until the reader's page is on screen (the early render fires inside a
+    // slice), then hand the rest to loop()'s ticks (tickVerticalBuild): between slices the
+    // menu and word lookup open at once instead of after the whole chapter. A percent jump has
+    // no early target and still waits here for the final page count.
+    // After a size change, first lay out only the page that starts where the reader was and
+    // show it; the full build below then breaks a page at the same offset, so its copy of that
+    // page matches and is not drawn again. PSRAM boards only: the preview repeats the setup.
+    const bool anchored = reflowingInPlace && earlyTarget >= 0 && !placeToOpen.is(PlaceToOpen::Target::LastPage) &&
+                          placeToOpen.text().has_value() && HalMemory::hasPsram();
+    anchorPreviewShown_.store(false, std::memory_order_relaxed);
+    anchorRealPage_.store(-1, std::memory_order_relaxed);
+    // Any other load with a saved text position: the saved page number may come from another font
+    // size, so the page holding the text is the one shown.
+    const bool findText = !anchored && placeToOpen.followsText();
+    if (findText) {
+      anchorSeedPage_ = earlyTarget;
+      verticalSection->setTargetOffset(*placeToOpen.text(), &anchorPageThunk);
+    }
+    if (anchored) {
+      anchorSeedPage_ = earlyTarget;
+      verticalSection->setAnchor(*placeToOpen.text(), /*previewOnly=*/true, nullptr);
+      anchorPreviewBuild_ = true;
+      if (verticalSection->startBuild(readerSpec(viewportWidth, viewportHeight))) {
+        while (verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &leavingReader) ==
+                   VerticalSection::BuildStep::InProgress &&
+               !leavingReader()) {
+        }
+      }
+      anchorPreviewBuild_ = false;
+      anchorPreviewShown_.store(verticalLoad_.pageDrawn(), std::memory_order_relaxed);
+      verticalSection->setAnchor(*placeToOpen.text(), /*previewOnly=*/false, &anchorPageThunk,
+                                 /*pageShown=*/verticalLoad_.pageDrawn());
+      if (leavingReader()) {
+        verticalLoad_.stop();
+        return false;
+      }
+    }
+    VerticalSection::BuildStep step = verticalSection->startBuild(readerSpec(viewportWidth, viewportHeight))
+                                          ? VerticalSection::BuildStep::InProgress
+                                          : VerticalSection::BuildStep::Failed;
+    const uint32_t buildStartMs = millis();
+    while (step == VerticalSection::BuildStep::InProgress && !(earlyTarget >= 0 && verticalLoad_.pageDrawn()) &&
+           !leavingReader()) {
+      if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
+        showBuildPopup();
+        // Drawing it may have loaded UI glyphs into the font memory released above for the build.
+        if (!buildPopupPending) releaseReloadableMemory();
+      }
+      step = verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &leavingReader);
+    }
+    buildPopupPending = false;
+    // The page after it too, briefly, so the first forward turn is served from a written page.
+    const uint32_t aheadStart = millis();
+    while (step == VerticalSection::BuildStep::InProgress && earlyTarget >= 0 &&
+           verticalSection->pageCount < verticalLoad_.page() + 2 && millis() - aheadStart < 200 && !inputHeld() &&
+           !leavingReader()) {
+      step = verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &inputHeld);
+    }
+    if (step == VerticalSection::BuildStep::InProgress) {
+      LOG_DBG("ERS", "Page %d shown; laying out the rest of chapter %d between frames", verticalLoad_.page(),
+              currentSpineIndex);
+      showPendingSyncSaveError();
+      return false;
+    }
+    const bool built = step == VerticalSection::BuildStep::Done;
+    if (!built) {
+      verticalLoad_.stop();
+      LOG_ERR("ERS", "Failed to build vertical section");
+      failedVerticalSpineIndex = currentSpineIndex;
+      dropVerticalSection();
+      showPendingSyncSaveError();
+      return false;
+    }
+
+    // Mid-build page turns moved the displayed page; the position the user READ to is
+    // the truth now, not the pre-build progress restore.
+    const int shown = verticalLoad_.page();
+    if (shown >= 0) placeToOpen.setPage(shown);
+    const int turnedTo = verticalLoad_.finishInsideRender(verticalSection->pendingPageRequest());
+    // Already numbered in this pagination, as in tickVerticalBuild().
+    if (turnedTo >= 0) placeToOpen.settleOn(turnedTo);
+  } else {
+    LOG_DBG("ERS", "Vertical cache found");
+  }
+
+  // The saved page number goes in unclamped: it is numbered in whatever layout saved it, and clamping
+  // "page 204 of 213" to a shorter vertical chapter first would scale its last page instead.
+  const auto& text = placeToOpen.text();
+  const auto textPage = text ? verticalSection->getPageForSavedText(*text, placeToOpen.page()) : std::nullopt;
+  verticalSection->currentPage = placeToOpen.pageIn(verticalSection->pageCount, textPage);
+
+  // A contents or footnote target inside the chapter.
+  if (placeToOpen.is(PlaceToOpen::Target::Link)) {
+    const char* link = placeToOpen.link().c_str();
+    if (const auto page = verticalSection->getPageForAnchor(placeToOpen.link())) {
+      LOG_DBG("ERS", "Resolved anchor '%s' to vertical page %d", link, *page);
+      verticalSection->currentPage = *page;
+    } else {
+      LOG_DBG("ERS", "Anchor '%s' not found in vertical section %d", link, currentSpineIndex);
+    }
+  }
+  placeToOpen.targetReached();
+  placeToOpen.forgetLayout();
+  return true;
+}
+
+// TODO: Failure handling
 void EpubReaderActivity::render(RenderLock&& lock) {
   // Recorded on every exit, after any vertical build this render starts has set its flag.
   struct RelayoutTaken {
@@ -3338,12 +3433,6 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // An open overlay gets a fresh snapshot after the new page is rendered.
   discardOverlayPage();
 
-  const auto showPendingSyncSaveError = [this]() {
-    if (!pendingSyncSaveError) return;
-    pendingSyncSaveError = false;
-    GUI.drawPopup(renderer, tr(STR_SAVE_PROGRESS_FAILED));
-  };
-
   // A section build failure (e.g. an invalid/corrupt EPUB that fails XML parsing) leaves the
   // "Indexing" popup on screen with no way forward. Surface an explicit error instead of hanging.
   // clearScreen first so the error popup doesn't overlay the stale "Indexing" popup.
@@ -3399,29 +3488,13 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // never null-resets the section: the new margin moves the draw origin (oL/oR) but
   // the cached line layout keeps the old viewport width, so justified text overflows
   // one side until the book is reopened. Detect the change and reflow in place,
-  // preserving the reading position the same way applyOrientation() does. This runs
-  // in the render task, which already holds the render lock, so no RenderLock here.
-  [[maybe_unused]] bool reflowingInPlace = false;
+  // preserving the reading position the same way applyOrientation() does.
+  bool reflowingInPlace = false;
   {
     if ((section || verticalSection) && renderSpec != sectionLayoutSpec) {
       LOG_DBG("ERS", "Layout params changed; reflowing section in place");
       reflowingInPlace = verticalSection != nullptr;
-      // Anchor the position by content before the sections go: a reflow re-paginates, so the
-      // page number about to be recorded below is only the fallback. Vertical can answer this
-      // now too, so a font or spacing change no longer costs vertical readers their place.
-      savePageOfUnfinishedLoad();
-      rememberCurrentContentOffset();
-      if (verticalSection) {
-        cachedSpineIndex = currentSpineIndex;
-        cachedChapterTotalPageCount = verticalSection->estimatedTotalPages();
-        nextPageNumber = verticalSection->currentPage;
-      } else if (section) {
-        cachedSpineIndex = currentSpineIndex;
-        cachedChapterTotalPageCount = section->pageCount;
-        nextPageNumber = section->currentPage;
-      }
-      section.reset();
-      dropVerticalSection();
+      dropSectionsKeepingPosition();
       verticalLoad_.renderStarted();  // this render draws the page again, maybe straight from the cache
       // The relayout repaints THIS page with its lines shifted under whatever the panel
       // already shows. A mid-cycle FAST erases the old glyphs with the weak DU transition
@@ -3487,233 +3560,11 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     }
 
     // A build that render() left running and loop() finished between frames: the section holds the
-    // finished chapter in RAM. It takes the positioning below exactly as a build that ran to the
-    // end here, rather than a reload -- a degraded build stamps its file stale for the NEXT open,
-    // and reloading it now would start the whole build over.
+    // finished chapter in RAM, and loadVerticalChapter() places it without a reload -- a degraded build
+    // stamps its file stale for the NEXT open, and reloading it now would start the whole build over.
     const bool finishedBetweenFrames = verticalLoad_.takeFinished();
     if (!verticalSection || (finishedBetweenFrames && !verticalSection->isBuilding())) {
-      if (!finishedBetweenFrames) {
-        LOG_DBG("ERS", "Loading vertical section, index: %d", currentSpineIndex);
-        prewarmedVPage_ = -1;     // fresh section: whatever sits in the mini-font cache is stale
-        lastRenderedVPage_ = -1;  // its first page is a new page for the post-render warm
-        // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
-        // instead of returning null, and this allocation can land on a badly fragmented heap.
-        verticalSection = makeUniqueNoThrow<VerticalSection>(epub, currentSpineIndex, renderer);
-        if (!verticalSection) {
-          LOG_ERR("ERS", "OOM allocating VerticalSection");
-          // Mark this spine failed so render() stops retrying the same allocation every frame --
-          // the same guard the build-failure path uses to avoid an infinite indexing/error loop.
-          failedVerticalSpineIndex = currentSpineIndex;
-          renderer.clearScreen();
-          renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
-          renderStatusBar();
-          renderer.displayBuffer();
-          automaticPageTurnActive = false;
-          showPendingSyncSaveError();
-          return;
-        }
-        sectionFootnotes.clear();  // vertical sections don't collect footnotes
-      }
-
-      const int fontId = effectiveReaderFontId();
-      if (finishedBetweenFrames) {
-        LOG_DBG("ERS", "Vertical chapter finished between frames (%u pages)", verticalSection->pageCount);
-      } else if (!verticalSection->loadSectionFile(readerSpec(viewportWidth, viewportHeight),
-                                                   /*retryDegraded=*/true)) {
-        LOG_DBG("ERS", "Vertical cache not found, building...");
-        const int landingPage =
-            pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber > 0 ? nextPageNumber : 0);
-        // Popup up front only when the first page is known to be slow; otherwise the build loop shows
-        // it after BUILD_POPUP_DEADLINE_MS. No inflate check as on the horizontal path: a vertical
-        // build always extracts the chapter text again. A relayout in place keeps the reader's page
-        // on screen until the early render replaces it, so it gets no popup.
-        const bool relayout = reflowingInPlace && !pendingPercentJump && !pendingPageJump.has_value();
-        // The "last page" sentinel of a backward chapter turn is not a deep target: most chapters are
-        // short, and a long one gets the deadline popup.
-        const bool deepTarget = landingPage > BUILD_POPUP_PAGE_THRESHOLD && landingPage != UINT16_MAX;
-        const bool slowFirstPage = pendingPercentJump || deepTarget || currentSpineBytes() > BUILD_POPUP_BYTE_THRESHOLD;
-        buildPopupPending = !relayout;
-        if (slowFirstPage) showBuildPopup();
-
-        // Building a chapter's vertical section is the single most memory-intensive step in the
-        // reader (whole-chapter text extraction + XML parsing + layout, observed on a real device
-        // needing 50-100+ KB of headroom for image-heavy Japanese chapters). FontDecompressor's
-        // "hot group" buffer (up to ~64KB, retained across renders for reuse -- see
-        // FontDecompressor.cpp) is dead weight at this exact moment since nothing has been drawn
-        // yet; free it (and the persistent glyph slab) to hand that headroom to the
-        // extraction/layout step that needs it most.
-        releaseReloadableMemory();
-
-        // Early first render: show the reader's page the moment it is laid out (a couple of
-        // seconds in) instead of after the whole chapter builds (~17s for a 431-page book).
-        // Percent jumps need the final pageCount and keep the classic wait-for-the-build
-        // path. Rebuilds with saved progress carry cachedChapterTotalPageCount; the remap
-        // below only moves the page when the final count actually differs (a reflow), so the
-        // saved page number is an exact early target for unchanged layouts and a close
-        // estimate otherwise; a saved text position replaces it with the page holding the text. A target beyond the
-        // final page count (e.g. the "last page" sentinel when paging backwards) simply never fires the hook -- classic
-        // path again. Seed the load with the target page BEFORE the build starts, so a page turn pressed in the first
-        // seconds -- before the early-render hook has fired -- still has a valid baseline to offset from and records
-        // its request, instead of being silently dropped. Percent jumps set no hook (they need the final pageCount), so
-        // they have no page and mid-build turns stay inert there, matching the classic wait path.
-        int earlyTarget = -1;
-        if (!pendingPercentJump) {
-          earlyTarget = landingPage;
-          verticalSection->setEarlyRenderHook(this, &EpubReaderActivity::earlyRenderVerticalPageThunk, earlyTarget);
-          verticalSection->setBuildNoticeHook(this, &EpubReaderActivity::buildNoticeThunk);
-        }
-
-        verticalLoad_.begin(earlyTarget);
-        verticalTickCount_ = 0;
-        verticalTickBusyMs_ = 0;
-        // Lay out only until the reader's page is on screen (the early render fires inside a
-        // slice), then hand the rest to loop()'s ticks (tickVerticalBuild): between slices the
-        // menu and word lookup open at once instead of after the whole chapter. A percent jump has
-        // no early target and still waits here for the final page count.
-        // After a size change, first lay out only the page that starts where the reader was and
-        // show it; the full build below then breaks a page at the same offset, so its copy of that
-        // page matches and is not drawn again. PSRAM boards only: the preview repeats the setup.
-        const bool anchored = reflowingInPlace && earlyTarget >= 0 && !pendingPageJump.has_value() &&
-                              cachedVisibleTextOffset.has_value() && HalMemory::hasPsram();
-        anchorPreviewShown_.store(false, std::memory_order_relaxed);
-        anchorRealPage_.store(-1, std::memory_order_relaxed);
-        // Any other load with a saved text position: the saved page number may come from another font
-        // size, so the page holding the text is the one shown.
-        const bool findText = !anchored && earlyTarget >= 0 && !pendingPageJump.has_value() && pendingAnchor.empty() &&
-                              cachedVisibleTextOffset.has_value() && cachedSpineIndex == currentSpineIndex;
-        if (findText) {
-          anchorSeedPage_ = earlyTarget;
-          verticalSection->setTargetOffset(*cachedVisibleTextOffset, &anchorPageThunk);
-        }
-        if (anchored) {
-          anchorSeedPage_ = earlyTarget;
-          verticalSection->setAnchor(*cachedVisibleTextOffset, /*previewOnly=*/true, nullptr);
-          anchorPreviewBuild_ = true;
-          if (verticalSection->startBuild(readerSpec(viewportWidth, viewportHeight))) {
-            while (verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &leavingReader) ==
-                       VerticalSection::BuildStep::InProgress &&
-                   !leavingReader()) {
-            }
-          }
-          anchorPreviewBuild_ = false;
-          anchorPreviewShown_.store(verticalLoad_.pageDrawn(), std::memory_order_relaxed);
-          verticalSection->setAnchor(*cachedVisibleTextOffset, /*previewOnly=*/false, &anchorPageThunk,
-                                     /*pageShown=*/verticalLoad_.pageDrawn());
-          if (leavingReader()) {
-            verticalLoad_.stop();
-            return;
-          }
-        }
-        VerticalSection::BuildStep step = verticalSection->startBuild(readerSpec(viewportWidth, viewportHeight))
-                                              ? VerticalSection::BuildStep::InProgress
-                                              : VerticalSection::BuildStep::Failed;
-        const uint32_t buildStartMs = millis();
-        while (step == VerticalSection::BuildStep::InProgress && !(earlyTarget >= 0 && verticalLoad_.pageDrawn()) &&
-               !leavingReader()) {
-          if (buildPopupPending && millis() - buildStartMs >= BUILD_POPUP_DEADLINE_MS) {
-            showBuildPopup();
-            // Drawing it may have loaded UI glyphs into the font memory released above for the build.
-            if (!buildPopupPending) releaseReloadableMemory();
-          }
-          step = verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &leavingReader);
-        }
-        buildPopupPending = false;
-        // The page after it too, briefly, so the first forward turn is served from a written page.
-        const uint32_t aheadStart = millis();
-        while (step == VerticalSection::BuildStep::InProgress && earlyTarget >= 0 &&
-               verticalSection->pageCount < verticalLoad_.page() + 2 && millis() - aheadStart < 200 && !inputHeld() &&
-               !leavingReader()) {
-          step = verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &inputHeld);
-        }
-        if (step == VerticalSection::BuildStep::InProgress) {
-          LOG_DBG("ERS", "Page %d shown; laying out the rest of chapter %d between frames", verticalLoad_.page(),
-                  currentSpineIndex);
-          showPendingSyncSaveError();
-          return;
-        }
-        const bool built = step == VerticalSection::BuildStep::Done;
-        if (!built) {
-          verticalLoad_.stop();
-          LOG_ERR("ERS", "Failed to build vertical section");
-          failedVerticalSpineIndex = currentSpineIndex;
-          dropVerticalSection();
-          showPendingSyncSaveError();
-          return;
-        }
-
-        // Mid-build page turns moved the displayed page; the position the user READ to is
-        // the truth now, not the pre-build progress restore.
-        const int shown = verticalLoad_.page();
-        if (shown >= 0) {
-          pendingPageJump.reset();
-          nextPageNumber = shown;
-        }
-        const int turnedTo = verticalLoad_.finishInsideRender(verticalSection->pendingPageRequest());
-        if (turnedTo >= 0) {
-          nextPageNumber = turnedTo;
-          // Already numbered in this pagination, as in tickVerticalBuild().
-          cachedVisibleTextOffset.reset();
-          cachedChapterTotalPageCount = 0;
-        }
-      } else {
-        LOG_DBG("ERS", "Vertical cache found");
-      }
-
-      // An explicit jump (bookmark, chapter list, percent) is a deliberate navigation and must
-      // outrank the position being carried across a re-pagination. Recorded before the branch
-      // below consumes it.
-      const bool hadExplicitPageJump = pendingPageJump.has_value();
-      if (pendingPageJump.has_value()) {
-        if (verticalSection->pageCount == 0) {
-          verticalSection->currentPage = 0;
-        } else if (*pendingPageJump >= verticalSection->pageCount) {
-          verticalSection->currentPage = verticalSection->pageCount - 1;
-        } else {
-          verticalSection->currentPage = *pendingPageJump;
-        }
-        pendingPageJump.reset();
-      } else {
-        // Left UNCLAMPED on purpose: nextPageNumber is numbered in whatever pagination saved it
-        // (a horizontal layout, or this one before a settings change), and vertical pagination is
-        // typically much shorter. Clamping first would collapse "page 204 of 213" onto the last
-        // vertical page and the remap below would then read that as ~96% of the OLD count -- the
-        // position drifted backwards on every switch. Clamp once, after the remap.
-        verticalSection->currentPage = nextPageNumber;
-      }
-      // A TOC or footnote target inside the chapter. Resolved after the position below, which it
-      // outranks like any explicit jump.
-      const std::string anchor = std::move(pendingAnchor);
-      pendingAnchor.clear();
-
-      // The carried position, for the chapter it was saved in. An explicit jump or a percent jump
-      // outranks the saved content offset (its page number still gets the page-count rescale).
-      if (currentSpineIndex == cachedSpineIndex) {
-        const bool useOffset = !hadExplicitPageJump && !pendingPercentJump;
-        verticalSection->currentPage =
-            repaginatedPage(verticalSection->currentPage, verticalSection->pageCount,
-                            useOffset && cachedVisibleTextOffset
-                                ? verticalSection->getPageForSavedText(*cachedVisibleTextOffset, nextPageNumber)
-                                : std::nullopt,
-                            cachedChapterTotalPageCount);
-      } else {
-        verticalSection->currentPage = clampPage(verticalSection->currentPage, verticalSection->pageCount);
-      }
-      cachedVisibleTextOffset.reset();
-      cachedChapterTotalPageCount = 0;
-
-      if (!anchor.empty()) {
-        if (const auto page = verticalSection->getPageForAnchor(anchor)) {
-          LOG_DBG("ERS", "Resolved anchor '%s' to vertical page %d", anchor.c_str(), *page);
-          verticalSection->currentPage = *page;
-        } else {
-          LOG_DBG("ERS", "Anchor '%s' not found in vertical section %d", anchor.c_str(), currentSpineIndex);
-        }
-      }
-
-      if (pendingPercentJump && verticalSection->pageCount > 0) {
-        verticalSection->currentPage = pageForSpineProgress(pendingSpineProgress, verticalSection->pageCount);
-      }
-      pendingPercentJump = false;
+      if (!loadVerticalChapter(viewportWidth, viewportHeight, finishedBetweenFrames, reflowingInPlace)) return;
     }
 
     // While the chapter is still building, the early page's bookkeeping is the baseline mid-build
@@ -4018,26 +3869,37 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     // out the rest -- it re-parses from the top in the background (HTML already cached,
     // pages are deterministic) and finalizes, so the partial machinery retires itself.
     const bool cacheLoaded = section->loadSectionFile(renderSpec);
-    if (cacheLoaded) {
+    const bool exactText = placeToOpen.is(PlaceToOpen::Target::Text);
+    // The text looked for lies past the pages of a partial cache: only a build can find its page.
+    bool textPastPartial = false;
+    if (cacheLoaded && section->isPartial() && placeToOpen.followsText()) {
+      const auto lastStart =
+          section->pageCount > 0 ? section->getVisibleTextOffsetForPage(section->pageCount - 1) : std::nullopt;
+      textPastPartial = !lastStart || *placeToOpen.text() > *lastStart;
+    }
+    if (cacheLoaded && !exactText) {
       // Matching render params means identical pagination, so the saved page number is valid
       // as-is: consume any pending settings-change reposition. Without this, a chapter total
       // saved while the section was still building (i.e. a watermark, not the real count)
       // would remap the resume page against the finalized count and teleport the reader.
-      cachedChapterTotalPageCount = 0;
-      cachedVisibleTextOffset.reset();
+      // The page can still be numbered in the vertical layout, which has a cache of its own, so it
+      // has to hold the text.
+      if (textPastPartial) {
+        placeToOpen.settleOn(placeToOpen.page(), /*keepText=*/true);
+      } else {
+        if (placeToOpen.followsText()) {
+          const uint32_t text = *placeToOpen.text();
+          if (section->getVisibleTextOffsetForPage(placeToOpen.buildTarget()) != text) {
+            if (const auto textPage = section->getPageForVisibleTextOffset(text)) placeToOpen.setPage(*textPage);
+          }
+        }
+        placeToOpen.forgetLayout();
+      }
     }
     const bool cacheComplete = cacheLoaded && !section->isPartial();
-    // Land this render by content offset when one applies. An explicit bookmark jump
-    // (pendingOffsetJump) always wins -- it is a deliberate navigation to a stored content anchor.
-    // Otherwise fall back to the settings-change reposition: read after the cache-hit reset above,
-    // a spec match means the saved page number still names the same content so there is nothing to
-    // reposition, while a page jump or fragment anchor is a deliberate navigation that outranks it.
-    const bool explicitOffsetJump = pendingOffsetJump.has_value();
-    const std::optional<uint32_t> offsetJump =
-        explicitOffsetJump ? pendingOffsetJump
-        : (pendingPageJump.has_value() || !pendingAnchor.empty() || currentSpineIndex != cachedSpineIndex)
-            ? std::nullopt
-            : cachedVisibleTextOffset;
+    // Land this render by text position when one applies: an exact one from a sync always does, a saved
+    // one only when the pages are laid out anew (see the cache hit above).
+    const std::optional<uint32_t> textTarget = placeToOpen.followsText() ? placeToOpen.text() : std::nullopt;
     if (!cacheComplete) {
       if (section->isPartial()) {
         LOG_DBG("ERS", "Partial cache found (%d pages), resuming build...", section->pageCount);
@@ -4050,14 +3912,14 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       // resolve their landing page until the whole chapter is laid out, so they take the full
       // (blocking) build with the indexing popup. Everything else -- plain forward reads, resume,
       // and explicit page jumps -- only needs a specific page, so it builds incrementally to that
-      // page and finishes the rest in loop(). The settings-change reposition (cachedChapterTotal*)
+      // page and finishes the rest in loop(). The settings-change reposition (PlaceToOpen::total())
       // is NOT a full-build trigger: it's deferred to applyDeferredReposition() once the real page
       // count is known, so it never blocks the first page.
       // Only a percent jump truly needs the whole chapter up front (percent -> page needs the final
       // page count). Anchor jumps (TOC / chapter select / footnotes) resolve incrementally below --
       // the anchor is recorded as its page is laid out, so a chapter-top anchor lands on page 0
       // without indexing the whole chapter.
-      const bool needsFullBuild = pendingPercentJump;
+      const bool needsFullBuild = placeToOpen.is(PlaceToOpen::Target::Fraction);
       if (needsFullBuild) {
         GUI.drawPopup(renderer, tr(STR_INDEXING));
         // The popup's own refresh is a plain FAST, so force the page that replaces it onto the HALF
@@ -4090,17 +3952,18 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         // whole HTML must be inflated before page 1 can lay out -- the giant single-spine case), or
         // a deep resume/jump that must lay out many pages to reach the landing page. Tiny sections
         // build in a blink and stay popup-free.
-        const int target = pendingPageJump.has_value() ? *pendingPageJump : (nextPageNumber < 0 ? 0 : nextPageNumber);
-        const bool anchorJump = !pendingAnchor.empty();
+        const int target = placeToOpen.buildTarget();
+        const bool anchorJump = placeToOpen.is(PlaceToOpen::Target::Link);
 
         // Landing well inside a partial: the page (or anchor, via the on-disk map) is already
         // servable, so don't restart the extension build now -- it re-lays out the WHOLE chapter
         // from page 0 (minutes of background CPU + SD writes on a giant spine), pure waste when
         // the reader never nears the watermark this session. loop() starts it lazily once the
         // reader is within partialRebuildStartMargin() pages of the watermark.
-        if (section->isPartial() && (anchorJump ? section->getPageForAnchor(pendingAnchor).has_value()
-                                                : target + partialRebuildStartMargin(section->pageCount) <
-                                                      static_cast<int>(section->pageCount))) {
+        if (section->isPartial() && !textPastPartial &&
+            (anchorJump
+                 ? section->getPageForAnchor(placeToOpen.link()).has_value()
+                 : target + partialRebuildStartMargin(section->pageCount) < static_cast<int>(section->pageCount))) {
           LOG_DBG("ERS", "Partial covers target %d of %d; deferring extension build", target, section->pageCount);
         } else {
           const size_t spineBytes = currentSpineBytes();
@@ -4116,7 +3979,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
             // lies beyond the indexed watermark and the build may lay out the whole spine to find it,
             // so gate on spine size alone -- laying out a big spine takes seconds even with cached
             // HTML. Ordinary chapter-top TOC jumps resolve on page 0 and stay popup-free.
-            showPopup = !section->findAnchor(pendingAnchor).has_value() && spineBytes > BUILD_POPUP_BYTE_THRESHOLD;
+            showPopup = !section->findAnchor(placeToOpen.link()).has_value() && spineBytes > BUILD_POPUP_BYTE_THRESHOLD;
           } else {
             const bool targetAvailable = target < static_cast<int>(section->pageCount);
             showPopup = !targetAvailable && ((spineBytes > BUILD_POPUP_BYTE_THRESHOLD && willInflate) ||
@@ -4164,8 +4027,8 @@ void EpubReaderActivity::render(RenderLock&& lock) {
             return;
           }
           while (!section->isBuildComplete() &&
-                 (anchorJump               ? !section->findAnchorDuringBuild(pendingAnchor)
-                  : offsetJump.has_value() ? !section->buildReachedVisibleTextOffset(*offsetJump)
+                 (anchorJump               ? !section->findAnchorDuringBuild(placeToOpen.link())
+                  : textTarget.has_value() ? !section->buildReachedVisibleTextOffset(*textTarget)
                                            : static_cast<int>(section->pageCount) <= target)) {
             // Anchor jump: build until the anchor's page is laid out (usually page 0), checking a
             // partial's on-disk anchor map too so an already-indexed anchor resolves immediately.
@@ -4201,64 +4064,36 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       LOG_DBG("ERS", "Chapter footnotes: %u", static_cast<unsigned>(sectionFootnotes.size()));
     }
 
-    if (pendingPageJump.has_value()) {
-      // A jump past the watermark of a still-building section is legitimate -- render()'s
-      // build pump lays out the rest. Only a finished section can clamp.
-      if (section->isBuilding()) {
-        section->currentPage = *pendingPageJump;
-      } else if (section->pageCount == 0) {
-        section->currentPage = 0;
-      } else if (*pendingPageJump >= section->pageCount) {
-        section->currentPage = section->pageCount - 1;
-      } else {
-        section->currentPage = *pendingPageJump;
-      }
-      pendingPageJump.reset();
-    } else {
-      section->currentPage = nextPageNumber;
-      if (section->currentPage < 0) {
-        section->currentPage = 0;
+    // A page past the watermark of a still-building section is legitimate -- render()'s build pump lays
+    // out the rest. Only a finished section can name its last page.
+    section->currentPage = placeToOpen.is(PlaceToOpen::Target::LastPage) && !section->isBuilding()
+                               ? std::max(0, section->pageCount - 1)
+                               : placeToOpen.buildTarget();
+
+    // The chapter re-paginated, so the page above is numbered in the old pagination. The build loop
+    // stopped once this text was laid out, so resolve it now, before the first draw, and
+    // forget it: applied again when the background build ends, it would undo page turns made meanwhile.
+    if (textTarget.has_value()) {
+      if (const auto textPage = section->getPageForVisibleTextOffset(*textTarget)) {
+        section->currentPage = *textPage;
+        placeToOpen.forgetLayout();
       }
     }
 
-    // The chapter re-paginated, so nextPageNumber above named the old pagination's page.
-    // The build loop stopped once this offset was laid out, so resolve it now, before the
-    // first draw. Leaving it to applyDeferredReposition() is what made the stale page paint
-    // first and then jump when the background build finished the chapter.
-    if (offsetJump.has_value()) {
-      if (const auto offsetPage = section->getPageForVisibleTextOffset(*offsetJump)) {
-        section->currentPage = *offsetPage;
-        // This anchor has now established the landing page. It must not be
-        // applied again by applyDeferredReposition() after a background build
-        // finishes, or it would undo page turns made during that build.
-        clearDeferredReposition();
-      }
-    }
-    if (explicitOffsetJump) {
-      // An explicit bookmark/sync target supersedes any stale session-start
-      // resume anchor even when its offset cannot be resolved (for example an
-      // empty chapter).
-      clearDeferredReposition();
-    }
-    pendingOffsetJump.reset();  // one-shot explicit jump: consumed on this render
-
-    if (!pendingAnchor.empty()) {
+    if (placeToOpen.is(PlaceToOpen::Target::Link)) {
       // Resolve from the pages laid out so far and/or the on-disk map (finalized or partial).
-      const auto page = section->findAnchor(pendingAnchor);
-      if (page) {
+      const char* link = placeToOpen.link().c_str();
+      if (const auto page = section->findAnchor(placeToOpen.link())) {
         section->currentPage = *page;
-        LOG_DBG("ERS", "Resolved anchor '%s' to page %d", pendingAnchor.c_str(), *page);
+        LOG_DBG("ERS", "Resolved anchor '%s' to page %d", link, *page);
       } else {
-        LOG_DBG("ERS", "Anchor '%s' not found in section %d", pendingAnchor.c_str(), currentSpineIndex);
+        LOG_DBG("ERS", "Anchor '%s' not found in section %d", link, currentSpineIndex);
       }
-      pendingAnchor.clear();
     }
-
-    if (pendingPercentJump && section->pageCount > 0) {
-      // Apply the pending percent jump now that we know the new section's page count.
-      section->currentPage = pageForSpineProgress(pendingSpineProgress, section->pageCount);
-      pendingPercentJump = false;
+    if (placeToOpen.is(PlaceToOpen::Target::Fraction)) {
+      section->currentPage = placeToOpen.pageAtFraction(section->pageCount);
     }
+    placeToOpen.targetReached();
   }
 
   // The two loops below build on until the page to show exists.
@@ -4646,46 +4481,33 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
 }
 
 bool EpubReaderActivity::applyDeferredReposition() {
-  if ((!cachedVisibleTextOffset.has_value() && cachedChapterTotalPageCount == 0) || !section || section->isBuilding()) {
+  if (!placeToOpen.hasLayout() || !section || section->isBuilding()) {
     return false;
   }
   bool changed = false;
   // Re-derive the page from the saved content offset after a settings reflow.
   // Older 4/6-byte progress files retain the page-fraction fallback.
-  if (currentSpineIndex == cachedSpineIndex) {
-    const int newPage = repaginatedPage(
-        section->currentPage, section->pageCount,
-        cachedVisibleTextOffset ? section->getPageForVisibleTextOffset(*cachedVisibleTextOffset) : std::nullopt,
-        cachedChapterTotalPageCount);
-    if (newPage != section->currentPage) {
-      section->currentPage = newPage;
-      changed = true;
-    }
-    // Repaginated: even an unmoved page NUMBER now holds shifted content, and the panel still
-    // shows the old layout. A mid-cycle FAST's weak DU erase leaves that old layout crisply
-    // superimposed under the new one (photographed on device); take the absolute HALF pass.
-    pagesUntilFullRefresh = 1;
+  const auto& text = placeToOpen.text();
+  const int newPage = placeToOpen.rescaled(section->currentPage, section->pageCount,
+                                           text ? section->getPageForVisibleTextOffset(*text) : std::nullopt);
+  if (newPage != section->currentPage) {
+    section->currentPage = newPage;
+    changed = true;
   }
-  clearDeferredReposition();
+  // Repaginated: even an unmoved page NUMBER now holds shifted content, and the panel still
+  // shows the old layout. A mid-cycle FAST's weak DU erase leaves that old layout crisply
+  // superimposed under the new one (photographed on device); take the absolute HALF pass.
+  pagesUntilFullRefresh = 1;
+  placeToOpen.forgetLayout();
   return changed;
 }
 
-void EpubReaderActivity::moveTo(const int spineIndex, const int page) {
-  clearDeferredReposition();
-  pendingPageJump.reset();
-  pendingAnchor.clear();
-  pendingOffsetJump.reset();
-  pendingPercentJump = false;
+void EpubReaderActivity::moveTo(const int spineIndex, PlaceToOpen place) {
   currentSpineIndex = spineIndex;
-  nextPageNumber = page;
+  placeToOpen = std::move(place);
   chapterChanging.store(true, std::memory_order_release);
   section.reset();
   dropVerticalSection();
-}
-
-void EpubReaderActivity::clearDeferredReposition() {
-  cachedChapterTotalPageCount = 0;
-  cachedVisibleTextOffset.reset();
 }
 
 // Speculative + bookkeeping work that runs while the finished page is on screen. Order and gating
@@ -5068,17 +4890,10 @@ void EpubReaderActivity::savePageOfUnfinishedLoad() {
   saveProgress(currentSpineIndex, page, verticalSection->estimatedTotalPages(), verticalOverride, furiganaOverride);
 }
 
-void EpubReaderActivity::forgetOffsetOfUnfinishedLoad() {
-  if (!showsAnchorPreview()) cachedVisibleTextOffset.reset();
-}
-
 bool EpubReaderActivity::showsAnchorPreview() const {
   return verticalLoad_.loading() && anchorPreviewShown_.load(std::memory_order_relaxed);
 }
 
-void EpubReaderActivity::rememberCurrentContentOffset() {
-  cachedVisibleTextOffset = visibleOffsetForPage(shownPage(-1));
-}
 void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int orientedMarginTop,
                                         const int orientedMarginRight, const int orientedMarginBottom,
                                         const int orientedMarginLeft, const bool glyphsAlreadyWarm,
@@ -5653,8 +5468,7 @@ EpubReaderActivity::SectionPageSpan EpubReaderActivity::sectionPageSpan() const 
     // Mid-build, pageCount is only how far the slices got, and the page on screen can be the one
     // the current slice just laid out. Count against the chapter's last known length or the
     // build's estimate, whichever is longer.
-    const bool knownLength = cachedChapterTotalPageCount > 0 && currentSpineIndex == cachedSpineIndex;
-    const int total = std::max({knownLength ? cachedChapterTotalPageCount : 0, rawCount, rawPage + 1});
+    const int total = std::max({placeToOpen.total(), rawCount, rawPage + 1});
     return {std::max(rawPage + 1, 1), total};
   }
   if (rawCount <= 0) {
@@ -5662,8 +5476,8 @@ EpubReaderActivity::SectionPageSpan EpubReaderActivity::sectionPageSpan() const 
     // switch. Publishing {1, 1} here is what made the status bar read "1/1 0%" for a reader who
     // was 95% through the chapter a moment earlier. Hold the position being carried into the
     // rebuild instead; the real span replaces it as soon as the section has pages.
-    if (cachedChapterTotalPageCount > 0 && currentSpineIndex == cachedSpineIndex) {
-      return {std::clamp(nextPageNumber + 1, 1, cachedChapterTotalPageCount), cachedChapterTotalPageCount};
+    if (const int total = placeToOpen.total(); total > 0) {
+      return {std::clamp(placeToOpen.page() + 1, 1, total), total};
     }
     return {1, 1};  // empty chapter: one skippable page beats 65536/0
   }
@@ -6017,14 +5831,10 @@ void EpubReaderActivity::tickVerticalBuild() {
   // A forward turn the build had not served yet still counts: land on the page it asked for.
   const int shown = verticalLoad_.finishBetweenFrames(verticalSection->pendingPageRequest());
   if (shown >= 0) {
-    const bool hadPageJump = pendingPageJump.has_value();
-    pendingPageJump.reset();
-    nextPageNumber = shown;
     // Numbered in THIS pagination already: nothing to carry across a re-pagination. The offset
     // saved when the book opened would otherwise win and undo the turns made during the build.
     // Kept only when low memory made the layout show another page than the one holding the text.
-    if (hadPageJump || !verticalLoad_.strayedTo(shown)) cachedVisibleTextOffset.reset();
-    cachedChapterTotalPageCount = 0;
+    placeToOpen.settleOn(shown, /*keepText=*/verticalLoad_.strayedTo(shown));
   }
   // Under an open toolbar or panel the page on screen is already right; render() places the finished
   // chapter when the overlay closes, so the overlay is not repainted from under the reader.
@@ -7196,10 +7006,9 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
           lookupPage_ = VerticalPage();  // a failed read can leave a partial page behind
           LOG_ERR("ERS", "Word lookup: page %d not readable after dropping the build", pageIndex);
         }
-        forgetOffsetOfUnfinishedLoad();
+        // The preview's page number is a guess; its text position is exact.
+        placeToOpen.settleOn(pageIndex, /*keepText=*/showsAnchorPreview());
         dropVerticalSection();
-        nextPageNumber = pageIndex;
-        cachedChapterTotalPageCount = 0;
         releaseReloadableMemory();
         LOG_INF("ERS", "Word lookup: dropped the vertical build at page %d (maxAlloc=%u)", pageIndex,
                 ESP.getMaxAllocHeap());
@@ -7334,16 +7143,10 @@ void EpubReaderActivity::openTranslationFor(std::string text, const StrId title)
   // The extracted text is all Translation needs -- the Section/VerticalSection object
   // itself (current page's resident glyphs, page index) is dead weight for the duration of
   // the activity, and Translation's TLS handshake needs every contiguous byte it can get
-  // (see MIN_HEAP_FOR_TLS in EpubReaderTranslationActivity.cpp). Sync nextPageNumber first
-  // so the normal reload-from-cache path in render() resumes on the same page when we
-  // return -- same pattern as the page-turn/spine-change call sites in this file.
-  nextPageNumber = shownPage(nextPageNumber);
+  // (see MIN_HEAP_FOR_TLS in EpubReaderTranslationActivity.cpp).
   {
     RenderLock lock(*this);  // the render task may still be in its warm tail
-    savePageOfUnfinishedLoad();
-    if (verticalSection) forgetOffsetOfUnfinishedLoad();
-    section.reset();
-    dropVerticalSection();
+    dropSectionsKeepingPosition();
     releaseReloadableMemory();
   }
   auto translation =
@@ -8377,8 +8180,7 @@ void EpubReaderActivity::handleOverlayInput() {
       if (item.spineIndex != -1) {
         rememberJumpOrigin();
         RenderLock lock;
-        moveTo(item.spineIndex);
-        pendingAnchor = item.anchor;
+        moveTo(item.spineIndex, PlaceToOpen::atLink(item.anchor));
       }
       {
         RenderLock lock;  // the render task may be inside renderOverlay()
@@ -8616,14 +8418,9 @@ void EpubReaderActivity::saveTextSettingsIfDirty() {
 void EpubReaderActivity::applyReaderTextSettings(const bool persist) {
   {
     RenderLock lock;
-    if (section) {
-      rememberCurrentContentOffset();
-      cachedSpineIndex = currentSpineIndex;
-      cachedChapterTotalPageCount = section->pageCount;
-      nextPageNumber = section->currentPage;
-    }
-    // Release the old parser and page table before settings serialization needs heap.
-    section.reset();  // force re-pagination with the new settings
+    // Release the old parser and page table before settings serialization needs heap. A vertical chapter
+    // stays: render() lays it out again in place, with the page still on screen.
+    if (section) dropSectionsKeepingPosition();
   }
   if (persist) SETTINGS.saveToFile();
   // (Re)load or unload the selected SD-card font for the current family/size.
@@ -8840,8 +8637,8 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
       footnoteDepth--;
     }
     // A child screen (menu, footnote list) may have released the section;
-    // nextPageNumber then holds the page it was on.
-    const int page = shownPage(nextPageNumber);
+    // placeToOpen then holds the page it was on.
+    const int page = shownPage(placeToOpen.page());
     savedPositions[footnoteDepth] = {currentSpineIndex, page};
     footnoteDepth++;
     LOG_DBG("ERS", "Saved position [%d]: spine %d, page %d", footnoteDepth, currentSpineIndex, page);
@@ -8849,8 +8646,7 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
 
   {
     RenderLock lock(*this);
-    moveTo(targetSpineIndex);
-    pendingAnchor = std::move(anchor);
+    moveTo(targetSpineIndex, PlaceToOpen::atLink(std::move(anchor)));
   }
   requestUpdate();
   LOG_DBG("ERS", "Navigated to spine %d for href: %s", targetSpineIndex, hrefStr.c_str());
@@ -8910,7 +8706,7 @@ void EpubReaderActivity::restoreSavedPosition() {
 
   {
     RenderLock lock(*this);
-    moveTo(pos.spineIndex, pos.pageNumber);
+    moveTo(pos.spineIndex, PlaceToOpen::atPage(pos.pageNumber));
   }
   requestUpdate();
 }
@@ -8926,11 +8722,11 @@ void EpubReaderActivity::rememberJumpOrigin() {
   origin.totalPages = position.totalPages;
   origin.bookPercent = bookPercentFor(position);
   // The content offset survives re-pagination; a child screen may have released the section,
-  // leaving the offset rememberCurrentContentOffset() cached.
+  // leaving the one in placeToOpen.
   if (section || verticalSection) {
     origin.visibleTextOffset = visibleOffsetForPage(origin.page);
-  } else if (cachedSpineIndex == currentSpineIndex) {
-    origin.visibleTextOffset = cachedVisibleTextOffset;
+  } else {
+    origin.visibleTextOffset = placeToOpen.text();
   }
   jumpOrigin = origin;
 }
@@ -9317,7 +9113,7 @@ std::optional<uint32_t> EpubReaderActivity::visibleOffsetForPage(const int page)
   if (verticalSection) {
     RenderLock lock;  // a layout in progress is read through its own file handle
     if (!verticalSection) return std::nullopt;
-    if (showsAnchorPreview() && page == verticalSection->currentPage) return cachedVisibleTextOffset;
+    if (showsAnchorPreview() && page == verticalSection->currentPage) return placeToOpen.text();
     return page < verticalSection->pageCount ? verticalSection->getVisibleTextOffsetForPage(page) : std::nullopt;
   }
   if (page < 0 || page >= builtPageCount(0)) return std::nullopt;
@@ -9339,8 +9135,8 @@ int EpubReaderActivity::chapterPageTotal(const int fallback) const {
 }
 
 CrossPointPosition EpubReaderActivity::getCurrentPosition() const {
-  const int currentPage = shownPage(nextPageNumber);
-  const int totalPages = chapterPageTotal(cachedChapterTotalPageCount);
+  const int currentPage = shownPage(placeToOpen.page());
+  const int totalPages = chapterPageTotal(placeToOpen.total());
   std::optional<uint16_t> paragraphIndex;
   if (section && currentPage >= 0 && currentPage < section->pageCount) {
     const uint16_t paragraphPage =
