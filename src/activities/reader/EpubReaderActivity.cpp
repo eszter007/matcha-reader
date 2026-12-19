@@ -3056,6 +3056,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
         RenderLock lock(*this);
         nextPageNumber = 0;
         currentSpineIndex++;
+        chapterChanging.store(true, std::memory_order_release);
         section.reset();
         dropVerticalSection();
       }
@@ -3073,6 +3074,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
         nextPageNumber = 0;
         pendingPageJump = std::numeric_limits<uint16_t>::max();
         currentSpineIndex--;
+        chapterChanging.store(true, std::memory_order_release);
         section.reset();
         dropVerticalSection();
       }
@@ -3256,6 +3258,7 @@ bool EpubReaderActivity::skipPages(const int amount) {
     RenderLock lock(*this);
     nextPageNumber = 0;
     currentSpineIndex += forward ? 1 : -1;
+    chapterChanging.store(true, std::memory_order_release);
     section.reset();
     dropVerticalSection();
   }
@@ -3267,6 +3270,7 @@ void EpubReaderActivity::onReturnFromEndOfBook() {
   currentSpineIndex = std::max(epub->getSpineItemsCount() - 1, 0);
   nextPageNumber = 0;
   pendingPageJump = std::numeric_limits<uint16_t>::max();
+  chapterChanging.store(true, std::memory_order_release);
 }
 
 // Whether a background build tick has anything to do. No look-ahead window: this fork keeps
@@ -3289,6 +3293,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     ~RelayoutTaken() { taken.store(seen); }
   } relayoutTaken{relayoutsTaken_, relayoutsRequested_.load()};
   if (leavingReader()) return;  // nobody will see this frame
+  chapterChanging.store(false, std::memory_order_release);
   verticalLoad_.renderStarted();
   // Here rather than in renderContents(), so vertical pages get the reading waveform too.
   const ReaderUtils::ReaderRefreshScope readerRefresh;
@@ -8795,6 +8800,7 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
     clearDeferredReposition();
     pendingAnchor = std::move(anchor);
     currentSpineIndex = targetSpineIndex;
+    chapterChanging.store(true, std::memory_order_release);
     nextPageNumber = 0;
     section.reset();
     dropVerticalSection();
@@ -8860,6 +8866,7 @@ void EpubReaderActivity::restoreSavedPosition() {
     clearDeferredReposition();
     currentSpineIndex = pos.spineIndex;
     nextPageNumber = pos.pageNumber;
+    chapterChanging.store(true, std::memory_order_release);
     section.reset();
     dropVerticalSection();
   }

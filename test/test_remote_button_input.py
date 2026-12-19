@@ -263,6 +263,7 @@ void requestConnect() { connects++; }
 }
 struct ReaderActivity {
   std::atomic<bool> pageRendered{true};
+  std::atomic<bool> chapterChanging{false};
   bool menu = false;
   int pages = 0, chapters = 0, interrupts = 0, remoteTurns = 0;
   void noteRemoteTurn() { remoteTurns++; }
@@ -282,7 +283,7 @@ struct ReaderActivity {
     return true;
   }
   bool pageTurn(bool forward) { pages += forward ? 1 : -1; return true; }
-  bool skipPages(int step) { chapters += step; return true; }
+  bool skipPages(int step) { chapters += step; chapterChanging = true; return true; }
 };
 struct ActivityManager {
   MappedInputManager& mappedInput;
@@ -353,6 +354,16 @@ void checkQueue(MappedInputManager& input) {
   assert(!manager.applyQueuedRemoteInput());
   assert(manager.currentActivity->pages == 3);
   assert(manager.currentActivity->remoteTurns == 3);  // replayed turns earn the session too
+  // Next chapter, then next page before the chapter is drawn: the turn waits for the new chapter.
+  assert(manager.remoteTurn(true, true) && manager.remoteTurn(true, false));
+  assert(!manager.applyQueuedRemoteInput() && manager.currentActivity->pages == 3);
+  manager.currentActivity->chapterChanging = false;
+  assert(manager.applyQueuedRemoteInput() && manager.currentActivity->pages == 4);
+  // A second skip needs no page, and drops the turn meant for the chapter it leaves.
+  assert(manager.remoteTurn(true, true) && manager.remoteTurn(true, false) && manager.remoteTurn(true, true));
+  manager.currentActivity->chapterChanging = false;
+  assert(!manager.applyQueuedRemoteInput() && manager.currentActivity->chapters == 3);
+  assert(manager.remoteTurn(false, false) && manager.currentActivity->pages == 3);
   // Opposite turns cancel; a changed screen drops what is left.
   RenderLock::busy = true;
   assert(manager.remoteTurn(true, false) && manager.remoteTurn(false, false) && manager.remoteTurn(false, false));

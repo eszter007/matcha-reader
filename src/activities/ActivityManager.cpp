@@ -597,9 +597,11 @@ bool ActivityManager::remoteShortcut(const RemoteShortcut shortcut) {
   auto* reader = foregroundReader();
   if (!reader || !reader->supportsRemoteShortcuts()) return false;
   const bool shown = reader->pageRendered.load(std::memory_order_acquire);
+  // Read before the render lock: the render clears it with the lock held.
+  const bool betweenChapters = reader->chapterChanging.load(std::memory_order_acquire);
   const bool turnsWaiting = queuedRemoteTurnVisit == screenVisit && queuedRemoteTurns != 0;
   const bool inOrder = shortcut == RemoteShortcut::Bookmark && (turnsWaiting || remoteBookmarkWaiting());
-  if (inOrder || !remoteTurnAccepted(shown, RenderLock::peek(), reader->inputOverPage())) {
+  if (inOrder || !remoteTurnAccepted(shown, RenderLock::peek(), betweenChapters, reader->inputOverPage())) {
     if (!shown || reader->inputOverPage()) return false;
     noteQueuedRemoteInput();
     if (shortcut == RemoteShortcut::Bookmark) {
@@ -630,7 +632,10 @@ bool ActivityManager::remoteTurn(const bool forward, const bool chapter) {
     return !chapter && remoteClick(forward ? RemoteButton::Next : RemoteButton::Previous);
   }
   const bool shown = reader->pageRendered.load(std::memory_order_acquire);
-  if (remoteBookmarkWaiting() || !remoteTurnAccepted(shown, RenderLock::peek(), reader->inputOverPage())) {
+  // Read before the render lock, as in remoteShortcut(). Another chapter skip needs no page.
+  const bool betweenChapters = !chapter && reader->chapterChanging.load(std::memory_order_acquire);
+  if (remoteBookmarkWaiting() ||
+      !remoteTurnAccepted(shown, RenderLock::peek(), betweenChapters, reader->inputOverPage())) {
     // A press during a page draw or a background slice is kept, not lost: a remote has no held
     // state to read back later, so a dropped press is simply gone.
     if (!shown || chapter) return false;
@@ -642,6 +647,7 @@ bool ActivityManager::remoteTurn(const bool forward, const bool chapter) {
   }
   const bool turned = chapter ? reader->skipPages(forward ? 1 : -1) : reader->pageTurn(forward);
   if (turned) {
+    if (chapter) queuedRemoteTurns = 0;  // meant for the chapter just left
     reader->noteRemoteTurn();
     requestUpdate();
   }
@@ -682,7 +688,9 @@ bool ActivityManager::applyQueuedRemoteInput() {
     queuedRemoteSync = false;
     return false;
   }
-  if (!isRemoteReaderContext() || RenderLock::peek() || requestedUpdate.load()) return false;
+  if (!isRemoteReaderContext()) return false;
+  if (auto* book = foregroundReader(); book && book->chapterChanging.load(std::memory_order_acquire)) return false;
+  if (RenderLock::peek() || requestedUpdate.load()) return false;
   if (queuedRemoteClick != RemoteButton::None) {
     // Refused while a device key is in this frame; tried again next loop.
     if (!mappedInput.injectRemoteClick(queuedRemoteClick)) return false;
