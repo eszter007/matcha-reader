@@ -76,7 +76,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // built with. The reader menu is pushed on top of this activity, so editing a
   // setting (e.g. screenMargin) never null-resets the section -- the new value
   // moves the draw origin but the cached line layout keeps the old width, so text
-  // overflows one side until the book is reopened. render() compares this against
+  // overflows one side until the book is reopened. reflowIfLayoutChanged() compares this against
   // the current settings and reflows in place on a mismatch.
   // The spec the resident section was laid out with: the same struct the section caches key on,
   // so a setting that invalidates the cache file also reflows the page in place.
@@ -464,9 +464,9 @@ class EpubReaderActivity final : public ReaderActivity {
   int prewarmedVPage_ = -1;
   // The vertical page index actually drawn by the last render, captured BEFORE the draw.
   // verticalSection->currentPage can advance mid-render (a button press during a 100-700ms
-  // render), so the post-render warm must not re-read it -- see the warm block in render().
+  // render), so the post-render warm must not re-read it -- see the warm block in runPostRenderTail().
   int renderedVPage_ = -1;
-  // Evidence gate for the pre-render font release (see RESUME_HEAP_FLOOR in render()), which costs a
+  // Evidence gate for the pre-render font release (see releaseFontsIfHeapLow()), which costs a
   // full font-cache rebuild on the next render -- kern classes, mini kern, advance table, glyph
   // groups, ~400ms. These track whether the PREVIOUS render ran short of glyph memory: a clean render
   // means the heap is adequate at this level, so do not release. Needed because vertical reading sits
@@ -1197,6 +1197,31 @@ class EpubReaderActivity final : public ReaderActivity {
   ~EpubReaderActivity() override;
   void prepareForSleep() override;
   void render(RenderLock&& lock) override;
+  // Does the overlay work the loop task handed over. True when that is all this render has to do.
+  bool paintOwedOverlay();
+  // Drops the open chapter, keeping the position, when its layout settings changed. True when that was a
+  // vertical chapter.
+  bool reflowIfLayoutChanged(const ReaderRenderSpec& renderSpec);
+  void releaseFontsIfHeapLow();
+  // The two page paths of render(): load the chapter if needed, draw the page, then the work after it.
+  void renderVerticalPage(uint16_t viewportWidth, uint16_t viewportHeight, int orientedMarginLeft,
+                          int orientedMarginTop, bool reflowingInPlace);
+  void renderHorizontalPage(const ReaderRenderSpec& renderSpec, int orientedMarginTop, int orientedMarginRight,
+                            int orientedMarginBottom, int orientedMarginLeft);
+  // True when the page drawn during the chapter build stays on screen and this render is over.
+  bool keepEarlyPage(bool stillBuilding);
+  // Draws a page that is one picture and starts its refresh. True while that refresh still runs.
+  bool drawVerticalImagePage(const VerticalPage& vpage, uint16_t viewportWidth, uint16_t viewportHeight,
+                             int orientedMarginLeft, int orientedMarginTop);
+  // Puts a page without pictures on the panel (one with pictures is already there), then runs the work
+  // after it.
+  void presentVerticalPage(bool imagePageDisplayed, bool textPageHasImages, bool imagePageRefreshAsync,
+                           uint16_t viewportWidth, uint16_t viewportHeight);
+  // The page could not be read: frees memory or clears the damaged cache, then asks for another render.
+  void handleVerticalPageReadFailure();
+  // A horizontal page could not be read: clears the cache and asks for another render, or shows an error
+  // after MAX_PAGE_LOAD_RETRIES.
+  void handleHorizontalPageReadFailure();
   // Loads or builds the current vertical chapter and puts it on placeToOpen. False when this render is
   // over: the load failed, the reader is leaving, or the page is on screen and the rest of the chapter
   // follows between frames.
