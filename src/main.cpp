@@ -170,7 +170,8 @@ constexpr uint32_t SILENT_REBOOT_TARGET_TAB = 4;
 // File Transfer > Join Network, entered through a reboot for a fresh heap (upstream's 3).
 constexpr uint32_t SILENT_REBOOT_TARGET_JOIN_NETWORK = 5;
 // 6 was the flashcard sync; above the max, a device restarted with it lands on Home.
-constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_JOIN_NETWORK;  // bounds the setup() range check
+// Upper bound for the range check in takeSilentReboot().
+constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_JOIN_NETWORK;
 // Bit in silentRebootPayload, which is a separate word from the target above -- the two
 // never share bits.
 constexpr uint32_t SILENT_REBOOT_LIGHT_ON = 1U << 0;
@@ -277,7 +278,7 @@ static bool finishWifiSessionWithoutRestart() {
 // legitimately diverges from the live state (a wake with Restore Light on Wake
 // off leaves the light off while the saved "was on" preference is kept), so
 // carry the live state across the reboot instead of re-deriving it from
-// settings. Cleared with the magic in setup().
+// settings. Cleared with the magic in takeSilentReboot().
 static void armSilentReboot(const uint32_t target) {
   silentRebootTarget = target;
   silentRebootPayload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
@@ -896,9 +897,7 @@ void setupDisplayAndFonts(bool seamless = false) {
   LOG_DBG("MAIN", "Fonts setup");
 }
 
-void setup() {
-  BoardConfig::holdPowerRails();
-
+static void beginSerialLog() {
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
   // Development builds preserve reliable early CDC logs; release builds let
@@ -910,30 +909,34 @@ void setup() {
   logSerial.setTxTimeoutMs(1);  // This is a load-bearing 1. Do not modify.
 #endif
 #endif
+}
 
-  HalSystem::begin();
-  // checkPanic() clears the watchdog capture marker after a successful SD
-  // dump, so retain the boot classification for the later activity route.
-  const bool rebootedFromPanic = HalSystem::isRebootFromPanic();
+// What silentRestartTo() left in RTC memory for this boot. All zero on any other boot.
+struct SilentReboot {
+  bool active;
+  uint32_t target;
+  uint32_t tab;
+  bool lightOn;
+  bool suppressPower;
+};
 
-  // Read-and-clear so a panic later in setup() doesn't loop into silent reboot.
-  // Bound the target range too — RTC_NOINIT memory is uninitialized on cold boot.
+// Read-and-clear so a panic later in setup() doesn't loop into silent reboot.
+// Bound the target range too — RTC_NOINIT memory is uninitialized on cold boot.
+static SilentReboot takeSilentReboot() {
   const bool isSilentReboot = (silentRebootMagic == SILENT_REBOOT_MAGIC);
-  const uint32_t snapshotTarget =
-      (isSilentReboot && silentRebootTarget <= SILENT_REBOOT_TARGET_MAX) ? silentRebootTarget : 0;
-  const bool silentRebootLightOn = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_LIGHT_ON) != 0;
-  const uint32_t silentRebootTab =
-      isSilentReboot ? (silentRebootPayload & SILENT_REBOOT_TAB_MASK) >> SILENT_REBOOT_TAB_SHIFT : 0;
-  const bool suppressRestartPower = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_SUPPRESS_POWER) != 0;
+  const uint32_t target = (isSilentReboot && silentRebootTarget <= SILENT_REBOOT_TARGET_MAX) ? silentRebootTarget : 0;
+  const bool lightOn = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_LIGHT_ON) != 0;
+  const uint32_t tab = isSilentReboot ? (silentRebootPayload & SILENT_REBOOT_TAB_MASK) >> SILENT_REBOOT_TAB_SHIFT : 0;
+  const bool suppressPower = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_SUPPRESS_POWER) != 0;
   silentRebootMagic = 0;
   silentRebootTarget = 0;
   silentRebootPayload = 0;
+  return {isSilentReboot, target, tab, lightOn, suppressPower};
+}
 
-  gpio.begin();
-  powerManager.begin();
-
-  // Board TX-power ceiling. It can only be set once WiFi has started, so it is
-  // applied on every STA/AP start rather than at each place that brings WiFi up.
+// Board TX-power ceiling. It can only be set once WiFi has started, so it is
+// applied on every STA/AP start rather than at each place that brings WiFi up.
+static void applyWifiTxPowerCap() {
   if (BoardConfig::ACTIVE.wifiMaxTxPower != 0) {
     const auto applyTxCap = [](arduino_event_id_t, arduino_event_info_t) {
       const esp_err_t err = esp_wifi_set_max_tx_power(static_cast<int8_t>(BoardConfig::ACTIVE.wifiMaxTxPower));
@@ -942,60 +945,31 @@ void setup() {
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_STA_START);
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_AP_START);
   }
+}
 
-  const auto wakeupReason = gpio.getWakeupReason();
-  // Sample the wake hold now — a click wake is released within milliseconds of
-  // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
-  // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
-  // only SD state survives to the next boot.
+// Unless a click is set to wake, a power-button wake needs the button held until a long press
+// has passed since boot. A released button ends the wait.
+constexpr unsigned long WAKE_HOLD_MS = PowerButtonInput::LONG_PRESS_MS;
+
+static bool verifyWakeHold(const HalGPIO::WakeupReason wakeupReason) {
   // A press during the last sleep sequence woke the device through a timer; it was already debounced.
   const bool pressedDuringSleep =
       esp_reset_reason() == ESP_RST_DEEPSLEEP && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
-  // Unless a click is set to wake, a power-button wake needs the button held until a long press
-  // has passed since boot. A released button ends the wait.
-  constexpr unsigned long WAKE_HOLD_MS = PowerButtonInput::LONG_PRESS_MS;
-  const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton || pressedDuringSleep ||
-                                gpio.verifyPowerButtonWakeup(WAKE_HOLD_MS);
+  return wakeupReason != HalGPIO::WakeupReason::PowerButton || pressedDuringSleep ||
+         gpio.verifyPowerButtonWakeup(WAKE_HOLD_MS);
+}
 
+static bool recoveryFirmwareRequested(const HalGPIO::WakeupReason wakeupReason) {
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
   const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
                                                                                      : MappedInputManager::Button::Up;
   // The Picco has no second app slot to flash into (partitions_picco.csv).
-  const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
-                                    !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
+  return wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() && !BoardConfig::isPicco() &&
+         mappedInputManager.isPressed(recoveryButton);
+}
 
-  halTiltSensor.begin();
-  halClock.begin();
-
-#if FREEINK_DEVICE_X4 || FREEINK_DEVICE_X3
-  LOG_INF("MAIN", "Hardware detect: %s", gpio.deviceIsX3() ? "X3" : "X4");
-#else
-  LOG_INF("MAIN", "Device: %s", BoardConfig::ACTIVE.name);
-#endif
-
-  // SD Card Initialization
-  // We need 6 open files concurrently when parsing a new chapter
-  if (!Storage.begin()) {
-    LOG_ERR("MAIN", "SD card initialization failed");
-    setupDisplayAndFonts(isSilentReboot);
-    activityManager.goToFullScreenMessage("SD card error", EpdFontFamily::BOLD);
-    return;
-  }
-
-  HalSystem::checkPanic();
-
-  APP_STATE.loadFromFile();
-  // Fold the reading-stats journal in while the heap is still whole; see ReadingStatsStore::record().
-  READING_STATS_STORE.compact();
-  const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
-  const bool isPersistedSleepWake = isSleepWake && !APP_STATE.showBootScreen;
-
-  if (recoveryFirmwareMode) {
-    LOG_INF("MAIN", "Recovery firmware mode (%s + POWER held at boot)",
-            (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? "DOWN" : "UP");
-  }
-
+static void loadSettingsAndStores() {
   // Touch boards default the reader menu to the toolbar overlay instead of the
   // full-screen list. Seeded before the load: fromJson() falls back to the
   // in-memory value only when the file carries no readerMenuStyle key, so a
@@ -1012,7 +986,7 @@ void setup() {
 
   // Seed the system clock on RTC-less devices (X4): after a full power-off, time(nullptr)
   // restarts at the 1970 epoch, which put reading stats and the Insights calendar in January
-  // 1970. Restores from the periodic SD stash below (or the firmware build date), so "today"
+  // 1970. Restores from the stash persistClock() writes (or the firmware build date), so "today"
   // stays plausible; a WiFi connection re-syncs it exactly via NTP.
   const bool clockWasLost = halClock.restoreSystemTime();
 
@@ -1045,7 +1019,10 @@ void setup() {
   trustedtime::init(clockWasLost && !rtcSetClock);
   pendingsessions::flush();
   bleturner::begin(pageturner::host, SETTINGS.ble);
+}
 
+// Does not return when the wake is rejected: the device goes back to sleep.
+static void sleepUnlessWakeAccepted(const HalGPIO::WakeupReason wakeupReason, const bool wakeHoldVerified) {
   switch (wakeupReason) {
     case HalGPIO::WakeupReason::PowerButton:
       // With Short Power Button Press = Sleep, a single click wakes on any
@@ -1084,14 +1061,16 @@ void setup() {
     default:
       break;
   }
+}
 
+static void restoreFrontlight(const SilentReboot& silentReboot) {
   // Restore the light only after accepting the wake, so rejected wakes stay dark.
   // Brightness and warmth are always restored. A normal wake starts with the
   // light off unless Restore Light on Wake is enabled; silent maintenance
   // reboots replay the live state captured at restart, so they neither go dark
   // nor light up against the user's wake preference. A slide switch bound to
   // the light decides it from its position instead.
-  const bool restoreLightOn = isSilentReboot ? silentRebootLightOn
+  const bool restoreLightOn = silentReboot.active ? silentReboot.lightOn
                               : slideSwitchOwnsLight()
                                   ? gpio.isToggleSwitchOn()
                                   : (SETTINGS.frontlightOn != 0 && SETTINGS.frontlightRestoreOnWake != 0);
@@ -1105,30 +1084,19 @@ void setup() {
   if (!Frontlight.present() && SETTINGS.doublePwrBtn == CrossPointSettings::PWR_FRONTLIGHT) {
     SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
   }
+}
 
-  LOG_DBG("MAIN", "Starting CrossPoint version " CROSSPOINT_VERSION);
-
-  // Apply a switch moved during sleep before the first paint, so the wake
-  // screen does not draw in the old night mode and then repaint.
-  handleSlideSwitch();
-
-  // Resolve the single boot-presentation decision. Skipping the splash also
-  // skips the panel-clearing pass and the X3 initial-full-sync arming (see
-  // HalDisplay::begin), so the first paint is FAST_REFRESH (~500ms) over the
-  // retained frame and input dispatches against a visible UI.
-  // Only a verified deep-sleep wake may use the one-shot persisted flag.
-  // Otherwise a stale flag could suppress the splash on a cold boot.
-  const BootResume resume = isSilentReboot         ? BootResume::Silent
-                            : isPersistedSleepWake ? BootResume::SplashlessWake
-                                                   : BootResume::Splash;
+// How the first screen after this boot may paint.
+struct FirstPaint {
   bool allowFastInitialReaderRefresh = false;
   bool cleanInitialHome = false;
+};
 
-  setupDisplayAndFonts(resume != BootResume::Splash);
-
+static FirstPaint prepareBootFrame(const BootResume resume) {
+  FirstPaint firstPaint;
   switch (resume) {
     case BootResume::Silent:
-      // Splash skipped: the routing block below picks the target activity; the
+      // Splash skipped: openFirstActivity() picks the target activity; the
       // panel keeps showing the pre-reboot popup until that first paint lands.
       break;
     case BootResume::SplashlessWake:
@@ -1142,27 +1110,46 @@ void setup() {
           // begin() clears the X3 controller RAM, so restore the saved frame as
           // the baseline for the first reader paint without refreshing the panel.
           renderer.cleanupGrayscaleWithFrameBuffer();
-          allowFastInitialReaderRefresh = true;
+          firstPaint.allowFastInitialReaderRefresh = true;
         }
       } else {
         // With the fading fix the X3 wake refresh is not promoted to HALF, and
         // controller RAM is white; clean the retained sleep image on the first Home paint.
-        cleanInitialHome = true;
+        firstPaint.cleanInitialHome = true;
       }
       break;
     case BootResume::Splash:
       activityManager.goToBoot();
 #if FREEINK_DEVICE_EEGO_A4
       // The A4 splash logo otherwise shows through the first Home selection.
-      cleanInitialHome = BoardConfig::isEegoA4();
+      firstPaint.cleanInitialHome = BoardConfig::isEegoA4();
 #endif
       break;
   }
+  return firstPaint;
+}
 
+// Left a Wi-Fi screen for another tab: land on that tab, not Home.
+static void openTabAfterSilentReboot(const uint32_t silentRebootTab) {
+  if (silentRebootTab == SILENT_REBOOT_OPDS_SERVERS) {
+    activityManager.goToOpdsServers();
+  } else if (silentRebootTab >= SILENT_REBOOT_LIBRARY_TAB_BASE &&
+             silentRebootTab < SILENT_REBOOT_LIBRARY_TAB_BASE + static_cast<uint32_t>(LibraryTabs::count())) {
+    LibraryTabs::activate(static_cast<int>(silentRebootTab - SILENT_REBOOT_LIBRARY_TAB_BASE));
+  } else if (silentRebootTab < static_cast<uint32_t>(HomeTab::Count) &&
+             silentRebootTab != static_cast<uint32_t>(HomeTab::Home)) {
+    HomeTabBar::activate(static_cast<HomeTab>(silentRebootTab), HomeTab::Count);
+  } else {
+    activityManager.goHome();
+  }
+}
+
+static void openFirstActivity(const bool recoveryFirmwareMode, const bool rebootedFromPanic, const BootResume resume,
+                              const SilentReboot& silentReboot, const FirstPaint& firstPaint) {
   // Consume (read + delete) the pending-translation stash BEFORE routing so a parse/boot problem
   // later can never replay a stale translation on some future silent reboot.
   std::string translateStashText;
-  if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_TRANSLATE) {
+  if (resume == BootResume::Silent && silentReboot.target == SILENT_REBOOT_TARGET_TRANSLATE) {
     translateStashText = Storage.readFile(translateStashPath().c_str()).c_str();
     Storage.remove(translateStashPath().c_str());
   }
@@ -1178,7 +1165,7 @@ void setup() {
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
-  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_TRANSLATE &&
+  } else if (resume == BootResume::Silent && silentReboot.target == SILENT_REBOOT_TARGET_TRANSLATE &&
              !translateStashText.empty()) {
     // Restarted specifically to run a translation on a pristine heap (the TLS/WiFi heap gates
     // failed mid-session; see EpubReaderTranslationActivity::stashAndRestart). The stash was
@@ -1187,32 +1174,22 @@ void setup() {
     activityManager.replaceActivity(std::make_unique<EpubReaderTranslationActivity>(
         renderer, mappedInputManager, std::move(translateStashText), "", /*resumedAfterRestart=*/true));
   } else if (resume == BootResume::Silent &&
-             (snapshotTarget == SILENT_REBOOT_TARGET_READER || snapshotTarget == SILENT_REBOOT_TARGET_TRANSLATE) &&
+             (silentReboot.target == SILENT_REBOOT_TARGET_READER ||
+              silentReboot.target == SILENT_REBOOT_TARGET_TRANSLATE) &&
              !APP_STATE.openEpubPath.empty()) {
     // Plain reader resume -- also the fallback for a translate target whose stash was
     // missing/unreadable: land back in the book rather than home.
     activityManager.goToReader(APP_STATE.openEpubPath);
-  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_TAB) {
-    // Left a Wi-Fi screen for another tab: land on that tab, not Home.
-    if (silentRebootTab == SILENT_REBOOT_OPDS_SERVERS) {
-      activityManager.goToOpdsServers();
-    } else if (silentRebootTab >= SILENT_REBOOT_LIBRARY_TAB_BASE &&
-               silentRebootTab < SILENT_REBOOT_LIBRARY_TAB_BASE + static_cast<uint32_t>(LibraryTabs::count())) {
-      LibraryTabs::activate(static_cast<int>(silentRebootTab - SILENT_REBOOT_LIBRARY_TAB_BASE));
-    } else if (silentRebootTab < static_cast<uint32_t>(HomeTab::Count) &&
-               silentRebootTab != static_cast<uint32_t>(HomeTab::Home)) {
-      HomeTabBar::activate(static_cast<HomeTab>(silentRebootTab), HomeTab::Count);
-    } else {
-      activityManager.goHome();
-    }
-  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_JOIN_NETWORK) {
+  } else if (resume == BootResume::Silent && silentReboot.target == SILENT_REBOOT_TARGET_TAB) {
+    openTabAfterSilentReboot(silentReboot.tab);
+  } else if (resume == BootResume::Silent && silentReboot.target == SILENT_REBOOT_TARGET_JOIN_NETWORK) {
     // Rebooted on the way *into* File Transfer > Join Network for a fresh heap;
     // resume that flow directly instead of landing on home.
     activityManager.goToJoinNetwork();
-  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_SETTINGS) {
+  } else if (resume == BootResume::Silent && silentReboot.target == SILENT_REBOOT_TARGET_SETTINGS) {
     // Back out of the WiFi rows (or Sync Stats) and the user is where they left off, not on Home.
-    const bool known = silentRebootTab >= 1 && silentRebootTab <= SETTINGS_SECTION_COUNT;
-    activityManager.goToSettings(known ? static_cast<SettingsSection>(silentRebootTab - 1)
+    const bool known = silentReboot.tab >= 1 && silentReboot.tab <= SETTINGS_SECTION_COUNT;
+    activityManager.goToSettings(known ? static_cast<SettingsSection>(silentReboot.tab - 1)
                                        : SettingsSection::Connectivity);
   } else if (resume == BootResume::Silent) {
     // target == home (or reader with no open book): land on home — don't fall
@@ -1224,32 +1201,117 @@ void setup() {
              APP_STATE.readerActivityLoadCount > 0) {
     // Boot to home screen if no book is open, last sleep was not from reader, back button is held, or reader activity
     // crashed (indicated by readerActivityLoadCount > 0)
-    activityManager.goHome(HomeMenuItem::NONE, cleanInitialHome);
+    activityManager.goHome(HomeMenuItem::NONE, firstPaint.cleanInitialHome);
   } else {
     // Clear app state to avoid getting into a boot loop if the epub doesn't load
     const auto path = APP_STATE.openEpubPath;
     APP_STATE.openEpubPath = "";
     APP_STATE.readerActivityLoadCount++;
     APP_STATE.saveToFile();
-    activityManager.goToReader(path, allowFastInitialReaderRefresh);
+    activityManager.goToReader(path, firstPaint.allowFastInitialReaderRefresh);
+  }
+}
+
+// Wait for the first paint before dispatching input. A boot-time
+// confirm edge could otherwise open the most recent book before Home is visible.
+static void waitForFirstPaintAndAbsorbInput() {
+  activityManager.requestUpdateAndWait();
+  // Absorb any button held at this point into currentState as a non-edge:
+  // two gpio.update() calls separated by > InputManager's 5ms debounce
+  // transition the held bit through lastDebounceTime into currentState
+  // without setting pressedEvents, so the first loop()'s own gpio.update()
+  // sees state == currentState and emits nothing.
+  gpio.update();
+  delay(10);
+  gpio.update();
+}
+
+void setup() {
+  BoardConfig::holdPowerRails();
+
+  beginSerialLog();
+
+  HalSystem::begin();
+  // checkPanic() clears the watchdog capture marker after a successful SD
+  // dump, so retain the boot classification for the later activity route.
+  const bool rebootedFromPanic = HalSystem::isRebootFromPanic();
+
+  const SilentReboot silentReboot = takeSilentReboot();
+
+  gpio.begin();
+  powerManager.begin();
+
+  applyWifiTxPowerCap();
+
+  const auto wakeupReason = gpio.getWakeupReason();
+  // Sample the wake hold now — a click wake is released within milliseconds of
+  // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
+  // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
+  // only SD state survives to the next boot.
+  const bool wakeHoldVerified = verifyWakeHold(wakeupReason);
+  const bool recoveryFirmwareMode = recoveryFirmwareRequested(wakeupReason);
+
+  halTiltSensor.begin();
+  halClock.begin();
+
+#if FREEINK_DEVICE_X4 || FREEINK_DEVICE_X3
+  LOG_INF("MAIN", "Hardware detect: %s", gpio.deviceIsX3() ? "X3" : "X4");
+#else
+  LOG_INF("MAIN", "Device: %s", BoardConfig::ACTIVE.name);
+#endif
+
+  // SD Card Initialization
+  // We need 6 open files concurrently when parsing a new chapter
+  if (!Storage.begin()) {
+    LOG_ERR("MAIN", "SD card initialization failed");
+    setupDisplayAndFonts(silentReboot.active);
+    activityManager.goToFullScreenMessage("SD card error", EpdFontFamily::BOLD);
+    return;
   }
 
-  if (resume == BootResume::Silent) {
-    // Wait for the first paint before dispatching input. A boot-time
-    // confirm edge could otherwise open the most recent book before Home is visible.
-    activityManager.requestUpdateAndWait();
-    // Absorb any button held at this point into currentState as a non-edge:
-    // two gpio.update() calls separated by > InputManager's 5ms debounce
-    // transition the held bit through lastDebounceTime into currentState
-    // without setting pressedEvents, so the first loop()'s own gpio.update()
-    // sees state == currentState and emits nothing.
-    gpio.update();
-    delay(10);
-    gpio.update();
+  HalSystem::checkPanic();
+
+  APP_STATE.loadFromFile();
+  // Fold the reading-stats journal in while the heap is still whole; see ReadingStatsStore::record().
+  READING_STATS_STORE.compact();
+  const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
+  const bool isPersistedSleepWake = isSleepWake && !APP_STATE.showBootScreen;
+
+  if (recoveryFirmwareMode) {
+    LOG_INF("MAIN", "Recovery firmware mode (%s + POWER held at boot)",
+            (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? "DOWN" : "UP");
   }
 
-  mappedInputManager.beginPowerInput(!isSilentReboot || suppressRestartPower, mappedInputManager.isPowerHeld());
-  allowSleepAt = millis() + (isSilentReboot ? 0 : 2000);
+  loadSettingsAndStores();
+
+  sleepUnlessWakeAccepted(wakeupReason, wakeHoldVerified);
+  restoreFrontlight(silentReboot);
+
+  LOG_DBG("MAIN", "Starting CrossPoint version " CROSSPOINT_VERSION);
+
+  // Apply a switch moved during sleep before the first paint, so the wake
+  // screen does not draw in the old night mode and then repaint.
+  handleSlideSwitch();
+
+  // Resolve the single boot-presentation decision. Skipping the splash also
+  // skips the panel-clearing pass and the X3 initial-full-sync arming (see
+  // HalDisplay::begin), so the first paint is FAST_REFRESH (~500ms) over the
+  // retained frame and input dispatches against a visible UI.
+  // Only a verified deep-sleep wake may use the one-shot persisted flag.
+  // Otherwise a stale flag could suppress the splash on a cold boot.
+  const BootResume resume = silentReboot.active    ? BootResume::Silent
+                            : isPersistedSleepWake ? BootResume::SplashlessWake
+                                                   : BootResume::Splash;
+
+  setupDisplayAndFonts(resume != BootResume::Splash);
+  const FirstPaint firstPaint = prepareBootFrame(resume);
+  openFirstActivity(recoveryFirmwareMode, rebootedFromPanic, resume, silentReboot, firstPaint);
+
+  if (resume == BootResume::Silent) waitForFirstPaintAndAbsorbInput();
+
+  mappedInputManager.beginPowerInput(!silentReboot.active || silentReboot.suppressPower,
+                                     mappedInputManager.isPowerHeld());
+  allowSleepAt = millis() + (silentReboot.active ? 0 : 2000);
 }
 
 // A two-button shortcut: Power held together with a side button. The action runs once per
@@ -1366,11 +1428,7 @@ static void runPowerUpAction() {
   }
 }
 
-void loop() {
-  static unsigned long maxLoopDuration = 0;
-  const unsigned long loopStartTime = millis();
-  static unsigned long lastMemPrint = 0;
-
+static void pollInput() {
   gpio.setSharedConfirmPowerShortPressEmitsPower(SETTINGS.shortPwrBtn !=
                                                      CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM &&
                                                  SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::IGNORE);
@@ -1379,9 +1437,10 @@ void loop() {
   // and the same physical buttons must go back to list navigation the moment the reader is gone.
   // The word-lookup panel sits on the reader's stack, so it counts as reader too.
   mappedInputManager.setSideActionsActive(activityManager.isReaderActivity());
+}
 
-  // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
-  // before anything else.
+// Returns true when the remote acted in this pass.
+static bool tickPageTurner() {
   bleturner::Scene scene{};
   // Home counts only for builds whose radio may start there (the S3 profile, RadioPolicy.h).
   const bool homeShown = activityManager.isForegroundHomeShown();
@@ -1393,45 +1452,39 @@ void loop() {
   scene.pageShown = homeShown || remoteContext;
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
-  const bool remoteActed = bleturner::tick(scene) | activityManager.applyQueuedRemoteInput();
+  return bleturner::tick(scene) | activityManager.applyQueuedRemoteInput();
+}
 
-  if (activityManager.requiresExclusiveStorageLoop()) {
-    // USB Drive handed the raw SD card to the host. Do not run screenshots,
-    // sleep, shortcuts, or normal navigation while its filesystem is detached.
-    activityManager.loop();
-    if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() || remoteActed) {
-      lastInputTime = millis();
-    }
-    idleDisplayWhileAwake();
-    if (activityManager.preventAutoSleep()) {
-      powerManager.setPowerSaving(false);
-      delay(10);
-    } else {
-      // No host is active, so a slower loop is safe. The activity itself times
-      // out the raw-storage handoff rather than entering deep sleep detached.
-      powerManager.setPowerSaving(true);
-      delay(50);
-    }
-    return;
+// USB Drive handed the raw SD card to the host. Do not run screenshots,
+// sleep, shortcuts, or normal navigation while its filesystem is detached.
+static void runExclusiveStorageLoop(const bool remoteActed) {
+  activityManager.loop();
+  if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() || remoteActed) {
+    lastInputTime = millis();
   }
+  idleDisplayWhileAwake();
+  if (activityManager.preventAutoSleep()) {
+    powerManager.setPowerSaving(false);
+    delay(10);
+  } else {
+    // No host is active, so a slower loop is safe. The activity itself times
+    // out the raw-storage handoff rather than entering deep sleep detached.
+    powerManager.setPowerSaving(true);
+    delay(50);
+  }
+}
 
-  // After the exclusive-storage return: both save settings to the SD card.
-  handleSlideSwitch();
-  if (nightlight::tick()) activityManager.requestUpdate();
-  halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
-
+static void loadGaugeCapacity() {
   // Under the render lock, so a step never overlaps the themes' gauge reads.
   static bool gaugeCapacityPending = true;
   if (gaugeCapacityPending) {
     RenderLock lock(RenderLock::Try{});
     if (lock.held()) gaugeCapacityPending = BatteryMonitor::loadDesignCapacity();
   }
+}
 
-  // The sunlight workaround was designed for X4. On X3, powering the panel off after
-  // every update forces the stronger wake waveform on the next refresh and causes severe
-  // grain/ghosting.
-  renderer.setFadingFix(SETTINGS.fadingFix && gpio.deviceIsX4());
-
+static void logHeapUsage() {
+  static unsigned long lastMemPrint = 0;
   // The ROM console does not depend on Arduino USB CDC's connection state.
   if ((Serial || FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF) && millis() - lastMemPrint >= 10000) {
     const auto heap = HalMemory::getInternalHeap();
@@ -1444,18 +1497,130 @@ void loop() {
 #endif
     lastMemPrint = millis();
   }
+}
 
-  // Stash the system clock to SD every 15 minutes so the next full power-off resumes from a
-  // recent epoch instead of January 1970 (see HalClock::restoreSystemTime). One tiny SD write
-  // per interval; skipped entirely while the clock is unset.
-  {
-    static unsigned long lastClockPersist = 0;
-    if (millis() - lastClockPersist >= 15UL * 60UL * 1000UL) {
-      halClock.persistSystemTime();
-      lastClockPersist = millis();
+// Stash the system clock to SD every 15 minutes so the next full power-off resumes from a
+// recent epoch instead of January 1970 (see HalClock::restoreSystemTime). One tiny SD write
+// per interval; skipped entirely while the clock is unset.
+static void persistClock() {
+  static unsigned long lastClockPersist = 0;
+  if (millis() - lastClockPersist >= 15UL * 60UL * 1000UL) {
+    halClock.persistSystemTime();
+    lastClockPersist = millis();
+  }
+}
+
+#if LOG_LEVEL >= 2
+// TAP:<x>,<y> taps the screen at logical (screenshot) coordinates; TOUCHHOLD:<x>,<y>,<ms>
+// keeps the finger down that long (500 ms or more is a long press).
+static void injectTouchFromCommand(const String& cmd) {
+  const bool hold = cmd.startsWith("TOUCHHOLD:");
+  const String args = cmd.substring(hold ? 10 : 4);
+  const int c1 = args.indexOf(',');
+  const int c2 = c1 >= 0 ? args.indexOf(',', c1 + 1) : -1;
+  const long x = c1 >= 0 ? args.substring(0, c1).toInt() : -1;
+  const long y = c1 >= 0 ? args.substring(c1 + 1, c2 >= 0 ? c2 : args.length()).toInt() : -1;
+  const long holdMs = hold && c2 >= 0 ? args.substring(c2 + 1).toInt() : 0;
+  if (!gpio.hasTouch() || x < 0 || y < 0 || x >= renderer.getScreenWidth() || y >= renderer.getScreenHeight() ||
+      holdMs < 0 || holdMs > 10000) {
+    LOG_ERR("CMD", "touch %s ignored: no touch panel or bad coordinates", args.c_str());
+  } else {
+    float nx = 0.0f;
+    float ny = 0.0f;
+    renderer.logicalToTap(static_cast<int>(x), static_cast<int>(y), nx, ny);
+    if (gpio.injectTouch(nx, ny, static_cast<uint16_t>(holdMs))) {
+      LOG_INF("CMD", "%s %ld,%ld %ld ms", hold ? "touchhold" : "tap", x, y, holdMs);
+    } else {
+      LOG_ERR("CMD", "touch %ld,%ld dropped: another touch is still down", x, y);
     }
   }
+}
 
+// PRESS:<BTN> is a tap; HOLD:<BTN>:<ms> keeps the button down that long (long presses,
+// key repeat). Hardware button index, not the logical (remappable) one.
+static void injectPressFromCommand(const String& cmd) {
+  static constexpr const char* kNames[] = {"BACK", "CONFIRM", "LEFT", "RIGHT", "UP", "DOWN", "POWER"};
+  static constexpr long kMaxHoldMs = 10000;
+  const bool hold = cmd.startsWith("HOLD:");
+  String name = cmd.substring(hold ? 5 : 6);
+  long holdMs = 0;
+  if (hold) {
+    const int sep = name.indexOf(':');
+    holdMs = sep >= 0 ? name.substring(sep + 1).toInt() : 0;
+    if (sep >= 0) name = name.substring(0, sep);
+    if (holdMs <= 0 || holdMs > kMaxHoldMs) {
+      LOG_ERR("CMD", "hold %s: duration must be 1..%ld ms", name.c_str(), kMaxHoldMs);
+      name = "";
+    }
+  }
+  for (uint8_t i = 0; i < 7; i++) {
+    if (name == kNames[i]) {
+      if (gpio.injectPress(i, static_cast<uint16_t>(holdMs))) {
+        LOG_INF("CMD", "%s %s %ld ms", hold ? "hold" : "press", kNames[i], holdMs);
+      } else {
+        LOG_ERR("CMD", "%s %s dropped: queue full", hold ? "hold" : "press", kNames[i]);
+      }
+    }
+  }
+}
+
+static void startDebugWifi(const String& cmd) {
+  const String rest = cmd.substring(5);
+  const int sep = rest.indexOf(':');
+  if (sep < 0) {
+    LOG_ERR("DEBUGHOOK", "Usage: CMD:WIFI:<ssid>:<password>");
+  } else {
+    const String ssid = rest.substring(0, sep);
+    const String password = rest.substring(sep + 1);
+    LOG_INF("DEBUGHOOK", "Connecting to WiFi SSID '%s'", ssid.c_str());
+    powerManager.setPowerSaving(false);  // avoid WiFi init during clock-scaled low-power mode
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(ssid.c_str(), password.c_str());
+    debugWifiConnecting = true;
+    debugWifiStartedAt = millis();
+  }
+}
+
+// Debug builds only: remote control for driving a test from the host (scripts/devctl.py).
+static void runDebugCommand(const String& cmd) {
+  if (cmd.startsWith("RMDIR:")) {
+    // Drop one book cache, e.g. /.crosspoint/epub_<hash>_<size>_<mtime>.
+    // Exactly one directory directly under /.crosspoint/: never the root itself, ".", "..", or
+    // anything nested.
+    const String path = cmd.substring(6);
+    const String name = path.startsWith("/.crosspoint/") ? path.substring(13) : String();
+    if (name.length() > 0 && name != "." && name != ".." && name.indexOf('/') < 0) {
+      LOG_INF("CMD", "rmdir %s -> %d", path.c_str(), Storage.removeDir(path.c_str()));
+    } else {
+      LOG_ERR("CMD", "rmdir refused (one /.crosspoint/<cache> directory only): %s", path.c_str());
+    }
+  } else if (cmd.startsWith("OPEN:")) {
+    LOG_INF("CMD", "open %s", cmd.substring(5).c_str());
+    activityManager.goToReader(std::string(cmd.substring(5).c_str()));
+  } else if (cmd == "HOME") {
+    LOG_INF("CMD", "home");
+    activityManager.goHome();
+  } else if (cmd == "MEM") {
+    // The heap now, rather than at the next ten-second tick: for measuring one screen.
+    const auto heap = HalMemory::getInternalHeap();
+    LOG_INF("CMD", "mem free=%zu min=%zu maxAlloc=%zu", heap.freeBytes, heap.minFreeBytes, heap.largestBlockBytes);
+  } else if (cmd == "CLOCKSYNC") {
+    // The Power + Up action; injected presses are queued one at a time, so the combination
+    // itself cannot be sent.
+    LOG_INF("CMD", "clock sync");
+    powerManager.setPowerSaving(false);  // as the button press would: Wi-Fi cannot start throttled
+    startClockSyncFromCombo();
+  } else if (cmd.startsWith("TAP:") || cmd.startsWith("TOUCHHOLD:")) {
+    injectTouchFromCommand(cmd);
+  } else if (cmd.startsWith("PRESS:") || cmd.startsWith("HOLD:")) {
+    injectPressFromCommand(cmd);
+  } else if (cmd.startsWith("WIFI:")) {
+    startDebugWifi(cmd);
+  }
+}
+#endif
+
+static void handleSerialCommand() {
   // Handle incoming serial commands,
   // nb: we use logSerial from logging to avoid deprecation warnings
   if (logSerial.available() > 0) {
@@ -1470,105 +1635,17 @@ void loop() {
         logSerial.write(buf, bufferSize);
         logSerial.printf("SCREENSHOT_END\n");
 #if LOG_LEVEL >= 2
-        // Debug builds only: remote control for driving a test from the host (scripts/devctl.py).
-      } else if (cmd.startsWith("RMDIR:")) {
-        // Drop one book cache, e.g. /.crosspoint/epub_<hash>_<size>_<mtime>.
-        // Exactly one directory directly under /.crosspoint/: never the root itself, ".", "..", or
-        // anything nested.
-        const String path = cmd.substring(6);
-        const String name = path.startsWith("/.crosspoint/") ? path.substring(13) : String();
-        if (name.length() > 0 && name != "." && name != ".." && name.indexOf('/') < 0) {
-          LOG_INF("CMD", "rmdir %s -> %d", path.c_str(), Storage.removeDir(path.c_str()));
-        } else {
-          LOG_ERR("CMD", "rmdir refused (one /.crosspoint/<cache> directory only): %s", path.c_str());
-        }
-      } else if (cmd.startsWith("OPEN:")) {
-        LOG_INF("CMD", "open %s", cmd.substring(5).c_str());
-        activityManager.goToReader(std::string(cmd.substring(5).c_str()));
-      } else if (cmd == "HOME") {
-        LOG_INF("CMD", "home");
-        activityManager.goHome();
-      } else if (cmd == "MEM") {
-        // The heap now, rather than at the next ten-second tick: for measuring one screen.
-        const auto heap = HalMemory::getInternalHeap();
-        LOG_INF("CMD", "mem free=%zu min=%zu maxAlloc=%zu", heap.freeBytes, heap.minFreeBytes, heap.largestBlockBytes);
-      } else if (cmd == "CLOCKSYNC") {
-        // The Power + Up action; injected presses are queued one at a time, so the combination
-        // itself cannot be sent.
-        LOG_INF("CMD", "clock sync");
-        powerManager.setPowerSaving(false);  // as the button press would: Wi-Fi cannot start throttled
-        startClockSyncFromCombo();
-      } else if (cmd.startsWith("TAP:") || cmd.startsWith("TOUCHHOLD:")) {
-        // TAP:<x>,<y> taps the screen at logical (screenshot) coordinates; TOUCHHOLD:<x>,<y>,<ms>
-        // keeps the finger down that long (500 ms or more is a long press).
-        const bool hold = cmd.startsWith("TOUCHHOLD:");
-        const String args = cmd.substring(hold ? 10 : 4);
-        const int c1 = args.indexOf(',');
-        const int c2 = c1 >= 0 ? args.indexOf(',', c1 + 1) : -1;
-        const long x = c1 >= 0 ? args.substring(0, c1).toInt() : -1;
-        const long y = c1 >= 0 ? args.substring(c1 + 1, c2 >= 0 ? c2 : args.length()).toInt() : -1;
-        const long holdMs = hold && c2 >= 0 ? args.substring(c2 + 1).toInt() : 0;
-        if (!gpio.hasTouch() || x < 0 || y < 0 || x >= renderer.getScreenWidth() || y >= renderer.getScreenHeight() ||
-            holdMs < 0 || holdMs > 10000) {
-          LOG_ERR("CMD", "touch %s ignored: no touch panel or bad coordinates", args.c_str());
-        } else {
-          float nx = 0.0f;
-          float ny = 0.0f;
-          renderer.logicalToTap(static_cast<int>(x), static_cast<int>(y), nx, ny);
-          if (gpio.injectTouch(nx, ny, static_cast<uint16_t>(holdMs))) {
-            LOG_INF("CMD", "%s %ld,%ld %ld ms", hold ? "touchhold" : "tap", x, y, holdMs);
-          } else {
-            LOG_ERR("CMD", "touch %ld,%ld dropped: another touch is still down", x, y);
-          }
-        }
-      } else if (cmd.startsWith("PRESS:") || cmd.startsWith("HOLD:")) {
-        // PRESS:<BTN> is a tap; HOLD:<BTN>:<ms> keeps the button down that long (long presses,
-        // key repeat). Hardware button index, not the logical (remappable) one.
-        static constexpr const char* kNames[] = {"BACK", "CONFIRM", "LEFT", "RIGHT", "UP", "DOWN", "POWER"};
-        static constexpr long kMaxHoldMs = 10000;
-        const bool hold = cmd.startsWith("HOLD:");
-        String name = cmd.substring(hold ? 5 : 6);
-        long holdMs = 0;
-        if (hold) {
-          const int sep = name.indexOf(':');
-          holdMs = sep >= 0 ? name.substring(sep + 1).toInt() : 0;
-          if (sep >= 0) name = name.substring(0, sep);
-          if (holdMs <= 0 || holdMs > kMaxHoldMs) {
-            LOG_ERR("CMD", "hold %s: duration must be 1..%ld ms", name.c_str(), kMaxHoldMs);
-            name = "";
-          }
-        }
-        for (uint8_t i = 0; i < 7; i++) {
-          if (name == kNames[i]) {
-            if (gpio.injectPress(i, static_cast<uint16_t>(holdMs))) {
-              LOG_INF("CMD", "%s %s %ld ms", hold ? "hold" : "press", kNames[i], holdMs);
-            } else {
-              LOG_ERR("CMD", "%s %s dropped: queue full", hold ? "hold" : "press", kNames[i]);
-            }
-          }
-        }
-      } else if (cmd.startsWith("WIFI:")) {
-        const String rest = cmd.substring(5);
-        const int sep = rest.indexOf(':');
-        if (sep < 0) {
-          LOG_ERR("DEBUGHOOK", "Usage: CMD:WIFI:<ssid>:<password>");
-        } else {
-          const String ssid = rest.substring(0, sep);
-          const String password = rest.substring(sep + 1);
-          LOG_INF("DEBUGHOOK", "Connecting to WiFi SSID '%s'", ssid.c_str());
-          powerManager.setPowerSaving(false);  // avoid WiFi init during clock-scaled low-power mode
-          WiFi.mode(WIFI_STA);
-          WiFi.begin(ssid.c_str(), password.c_str());
-          debugWifiConnecting = true;
-          debugWifiStartedAt = millis();
-        }
+      } else {
+        runDebugCommand(cmd);
 #endif
       }
     }
   }
+}
 
-  // Debug hook: poll WiFi connection state and start the web server once
-  // joined, then pump handleClient() every loop tick.
+// Debug hook: poll WiFi connection state and start the web server once
+// joined, then pump handleClient() every loop tick.
+static void pollDebugWebServer() {
   if (debugWifiConnecting) {
     if (WiFi.status() == WL_CONNECTED) {
       debugWifiConnecting = false;
@@ -1599,9 +1676,11 @@ void loop() {
       if ((i & 0x3F) == 0x3F) yield();
     }
   }
+}
 
-  // Check for any user activity (button press or release) or active background work
-  static unsigned long lastActivityTime = millis();
+// Records button, touch, tilt or remote input, and keeps the device awake while there is
+// input or active background work.
+static void trackActivity(const bool remoteActed, unsigned long& lastActivityTime) {
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed;
   if (userInput) lastInputTime = millis();
@@ -1611,22 +1690,30 @@ void loop() {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
+}
 
-  // Power + Down: screenshot. Power + Up: the action chosen in Shortcuts.
+// Power + Down: screenshot. Power + Up: the action chosen in Shortcuts.
+// Returns true when a combination owns this pass.
+static bool pollPowerCombos(const bool powerUpOn) {
   static PowerCombo screenshotCombo;
   static PowerCombo powerUpCombo;
   if (pollPowerCombo(screenshotCombo, HalGPIO::BTN_DOWN, [] {
         RenderLock lock;
         ScreenshotUtil::takeScreenshot(renderer);
       })) {
-    return;
+    return true;
   }
-  const bool powerUpOn = SETTINGS.powerUpAction != CrossPointSettings::SIDE_BTN_NONE;
-  if (powerUpOn && pollPowerCombo(powerUpCombo, HalGPIO::BTN_UP, runPowerUpAction)) return;
+  if (powerUpOn && pollPowerCombo(powerUpCombo, HalGPIO::BTN_UP, runPowerUpAction)) return true;
+  return false;
+}
 
+// Sleep from the power button, the idle timeout, a side button or the remote, in this order.
+// Returns true when this pass must end here.
+static bool handleSleepRequests(const unsigned long loopStartTime, const unsigned long lastActivityTime,
+                                const bool powerUpOn) {
   if (mappedInputManager.wasPowerReleaseConsumed()) {
     mappedInputManager.resetPowerButtonInput();
-    if (!mappedInputManager.powerSleepRequested()) return;
+    if (!mappedInputManager.powerSleepRequested()) return true;
   }
 
   if (loopStartTime < allowSleepAt && BoardConfig::isPaperMono()) {
@@ -1634,7 +1721,7 @@ void loop() {
     mappedInputManager.resetPowerButtonInput();
   } else if (mappedInputManager.powerSleepClick()) {
     enterDeepSleep();
-    return;
+    return true;
   }
   const bool powerDoubleClickEnabled =
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
@@ -1649,7 +1736,7 @@ void loop() {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
     enterDeepSleep(true);
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
-    return;
+    return true;
   }
 
   // With a double-click action and SLEEP, a press still within the click window is a
@@ -1662,12 +1749,12 @@ void loop() {
   if (!awaitingClickWindow && millis() >= allowSleepAt && mappedInputManager.powerSleepRequested()) {
     // If a power-button combination is potentially being pressed, don't sleep
     if (gpio.isPressed(HalGPIO::BTN_DOWN) || (powerUpOn && gpio.isPressed(HalGPIO::BTN_UP))) {
-      return;
+      return true;
     }
     LOG_DBG("MAIN", "Power button held %lums, sleeping", gpio.getPowerButtonHeldTime());
     enterDeepSleep();
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
-    return;
+    return true;
   }
 
   // Custom X3/X4 side-button Sleep action on the fixed physical pair.
@@ -1675,15 +1762,15 @@ void loop() {
     LOG_DBG("MAIN", "Side button sleep triggered");
     enterDeepSleep();
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
-    return;
+    return true;
   }
   if (pageturner::takePending(bleturner::Action::Sleep)) {
     LOG_DBG("MAIN", "Remote sleep triggered");
     enterDeepSleep();
-    return;
+    return true;
   }
   // A completed long hold stays consumed even when sleep is temporarily blocked.
-  if (mappedInputManager.wasPowerReleaseConsumed()) return;
+  if (mappedInputManager.wasPowerReleaseConsumed()) return true;
 
 #if FREEINK_DEVICE_PAPERMONO
   // Paper Mono reports the PMIC power button as a one-tick click, so the held
@@ -1693,10 +1780,13 @@ void loop() {
        SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::IGNORE) &&
       loopStartTime >= allowSleepAt && mappedInputManager.wasPowerSingleClick()) {
     enterDeepSleep();
-    return;
+    return true;
   }
 #endif
+  return false;
+}
 
+static void handleLightAndRefreshActions() {
   // Refresh screen when power button is short-pressed with FORCE_REFRESH setting.
   if (mappedInputManager.homeButtonAction() == HomeButtonAction::ToggleFrontlight) {
     toggleFrontlight();
@@ -1709,7 +1799,9 @@ void loop() {
       sideRefresh || pageturner::takePending(bleturner::Action::Refresh)) {
     forceScreenRefresh();
   }
+}
 
+static void handleSyncActions() {
   // Sync shortcuts: a short power click or the Home key (both arrive as a home action), or a side
   // button in a book -- outside one the side buttons navigate lists.
   const bool inBook = activityManager.isReaderActivity();
@@ -1726,17 +1818,22 @@ void loop() {
     deferredSyncShortcut = CrossPointSettings::SIDE_BTN_NONE;
     runSyncShortcut(action);
   }
+}
 
-  // Refresh the battery icon when USB is plugged or unplugged.
-  // Placed after sleep guards so we never queue a render that won't be processed.
-  // Not while reading: there a repaint is a full page re-render (visible
-  // flash, the AA pass re-running, and a frontlight dip under the refresh
-  // load); the reader's status bar picks the charging state up on the next
-  // page turn instead.
+// Refresh the battery icon when USB is plugged or unplugged.
+// Placed after sleep guards so we never queue a render that won't be processed.
+// Not while reading: there a repaint is a full page re-render (visible
+// flash, the AA pass re-running, and a frontlight dip under the refresh
+// load); the reader's status bar picks the charging state up on the next
+// page turn instead.
+static void repaintOnUsbChange() {
   if (gpio.wasUsbStateChanged() && !activityManager.isReaderActivity()) {
     activityManager.requestUpdate();
   }
+}
 
+static void runActivity(const unsigned long loopStartTime, unsigned long& lastActivityTime) {
+  static unsigned long maxLoopDuration = 0;
   const unsigned long activityStartTime = millis();
   activityManager.loop();
   const unsigned long activityDuration = millis() - activityStartTime;
@@ -1753,7 +1850,9 @@ void loop() {
       LOG_DBG("LOOP", "New max loop duration: %lu ms (activity: %lu ms)", maxLoopDuration, activityDuration);
     }
   }
+}
 
+static void waitForNextPass(const unsigned long lastActivityTime) {
   bool skipLoopDelay = false;
   {
     RenderLock lock{RenderLock::Try{}};
@@ -1794,4 +1893,49 @@ void loop() {
       delay(10);
     }
   }
+}
+
+void loop() {
+  const unsigned long loopStartTime = millis();
+
+  pollInput();
+  // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
+  // before anything else.
+  const bool remoteActed = tickPageTurner();
+
+  if (activityManager.requiresExclusiveStorageLoop()) {
+    runExclusiveStorageLoop(remoteActed);
+    return;
+  }
+
+  // After the exclusive-storage return: both save settings to the SD card.
+  handleSlideSwitch();
+  if (nightlight::tick()) activityManager.requestUpdate();
+  halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
+
+  loadGaugeCapacity();
+
+  // The sunlight workaround was designed for X4. On X3, powering the panel off after
+  // every update forces the stronger wake waveform on the next refresh and causes severe
+  // grain/ghosting.
+  renderer.setFadingFix(SETTINGS.fadingFix && gpio.deviceIsX4());
+
+  logHeapUsage();
+  persistClock();
+  handleSerialCommand();
+  pollDebugWebServer();
+
+  static unsigned long lastActivityTime = millis();
+  trackActivity(remoteActed, lastActivityTime);
+
+  const bool powerUpOn = SETTINGS.powerUpAction != CrossPointSettings::SIDE_BTN_NONE;
+  if (pollPowerCombos(powerUpOn)) return;
+  if (handleSleepRequests(loopStartTime, lastActivityTime, powerUpOn)) return;
+
+  handleLightAndRefreshActions();
+  handleSyncActions();
+  repaintOnUsbChange();
+
+  runActivity(loopStartTime, lastActivityTime);
+  waitForNextPass(lastActivityTime);
 }

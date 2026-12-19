@@ -562,6 +562,11 @@ wake_validation = main_source.index("  switch (wakeupReason) {")
 wake_validation_end = main_source.index("\n  }\n", wake_validation) + len("\n  }\n")
 frontlight_init = main_source.index("  Frontlight.begin(")
 assert wake_validation_end < frontlight_init < main_source.index("  handleSlideSwitch();", wake_validation_end)
+setup_body = main_source.split("\nvoid setup() {\n", 1)[1].split("\n}\n", 1)[0]
+setup_order = [setup_body.index(call) for call in (
+    "  loadSettingsAndStores();", "  sleepUnlessWakeAccepted(", "  restoreFrontlight(", "  handleSlideSwitch();",
+    "  setupDisplayAndFonts(resume")]
+assert setup_order == sorted(setup_order)
 release_guard = main_source.split("  if (mappedInputManager.wasPowerReleaseConsumed()) {", 1)[1].split(
     "  const bool powerDoubleClickEnabled =", 1)[0]
 sleep_dispatch = main_source.split("  const bool awaitingClickWindow =", 1)[1].split(
@@ -574,7 +579,7 @@ dispatch_harness = r"""
 bool slept = false, forwardedRelease = false;
 void enterDeepSleep() { slept = true; }
 #define LOG_DBG(...) ((void)0)
-void dispatchSleep(MappedInputManager& mappedInputManager, HalGPIO& gpio,
+bool dispatchSleep(MappedInputManager& mappedInputManager, HalGPIO& gpio,
                    bool powerDoubleClickEnabled, unsigned long allowSleepAt,
                    unsigned long loopStartTime = millis()) {
   slept = forwardedRelease = false;
@@ -582,6 +587,7 @@ void dispatchSleep(MappedInputManager& mappedInputManager, HalGPIO& gpio,
   if (mappedInputManager.wasPowerReleaseConsumed()) {
 """ + release_guard + "  const bool awaitingClickWindow =" + sleep_dispatch + r"""
   forwardedRelease = true;
+  return false;
 }
 void checkSleepDispatch(MappedInputManager& input, HalGPIO& gpio) {
   dispatchSleep(input, gpio, false, 0);
