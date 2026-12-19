@@ -39,8 +39,7 @@ constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
     StrId::STR_FURIGANA_LABEL, StrId::STR_FURIGANA_SIZE,         StrId::STR_LOOKUP_WORD_MARKS};
 // Only Focus Reading shows in the preview; the other Style rows say so in their label.
 constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_HYPHENATION_NO_PREVIEW,
-                                        StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_PUBLISHER_FONTS_NO_PREVIEW,
-                                        StrId::STR_TEXT_AA_NO_PREVIEW};
+                                        StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_TEXT_AA_NO_PREVIEW};
 
 // Position of the active family within the DISPLAYED list. The list hides the JP
 // extension families, so a registry index is not a list index -- match by name.
@@ -177,7 +176,7 @@ void TextSettingsActivity::onEnter() {
   styleHeading_ = upperHeading(tr(STR_STYLE));
   rebuildFamilyList();
   rebuildSizeList();
-  currentFamilyIndex_ = findCurrentFontIndex(fonts_, SETTINGS.sdFontFamilyName, SETTINGS.fontFamily);
+  currentFamilyIndex_ = selectedFontRow();
   rebuildRowItems();
 }
 
@@ -204,7 +203,7 @@ void TextSettingsActivity::onExit() {
 
 void TextSettingsActivity::rebuildFamilyList() {
   fonts_.clear();
-  fonts_.reserve(CrossPointSettings::BUILTIN_FONT_COUNT + (registry_ ? registry_->getFamilyCount() : 0) + 1);
+  fonts_.reserve(CrossPointSettings::BUILTIN_FONT_COUNT + (registry_ ? registry_->getFamilyCount() : 0) + 2);
   fonts_.push_back({I18N.get(StrId::STR_NOTO_SERIF), true, static_cast<uint8_t>(CrossPointSettings::NOTOSERIF)});
   if (registry_) {
     const auto& families = registry_->getFamilies();
@@ -226,10 +225,22 @@ void TextSettingsActivity::rebuildFamilyList() {
                         SdCardFontSystem::pickerLabel(families[i].name, registry_)});
     }
   }
-  // Built-in and SD families sort together by the label shown; Manage Fonts stays last.
+  // Built-in and SD families sort together by the label shown; Book Font goes first, Manage Fonts last.
   std::sort(fonts_.begin(), fonts_.end(),
             [](const FontEntry& a, const FontEntry& b) { return strcasecmp(a.displayName(), b.displayName()) < 0; });
+  if (hasBookFontRow()) {
+    fonts_.insert(fonts_.begin(), {I18N.get(StrId::STR_BOOK_FONT), false, BOOK_FONT_ROW});
+  }
   fonts_.push_back({I18N.get(StrId::STR_MANAGE_FONTS), false, MANAGE_FONTS_ROW});
+}
+
+bool TextSettingsActivity::hasBookFontRow() const {
+  return bookFontOffered_ && CrossPointSettings::bookFontAvailable();
+}
+
+int TextSettingsActivity::selectedFontRow() const {
+  if (hasBookFontRow() && SETTINGS.bookFontSelected()) return 0;
+  return findCurrentFontIndex(fonts_, SETTINGS.sdFontFamilyName, SETTINGS.fontFamily);
 }
 
 // Structural: call only when its backing data (fonts_/sizes_) changes, never from
@@ -312,14 +323,14 @@ void TextSettingsActivity::activateIndex(const int index) {
                    [](const FontEntry& font) { return std::string(font.displayName()); });
     optionPopup_.show(StrId::STR_FONT, std::move(options), currentFamilyIndex_, [this](const int idx) {
       if (isManageFontsRow(idx)) {
-        startActivityForResult(
-            std::make_unique<FontDownloadActivity>(renderer, mappedInput), [this](const ActivityResult&) {
-              // Fonts may have been installed or deleted while we were away.
-              rebuildFamilyList();
-              currentFamilyIndex_ = findCurrentFontIndex(fonts_, SETTINGS.sdFontFamilyName, SETTINGS.fontFamily);
-              rebuildSizeList();
-              requestUpdate();
-            });
+        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
+                               [this](const ActivityResult&) {
+                                 // Fonts may have been installed or deleted while we were away.
+                                 rebuildFamilyList();
+                                 currentFamilyIndex_ = selectedFontRow();
+                                 rebuildSizeList();
+                                 requestUpdate();
+                               });
       } else if (idx != currentFamilyIndex_ || (fonts_[idx].isBuiltin && SETTINGS.sdFontFamilyName[0] != '\0')) {
         // A builtin row can show while a saved SD family waits for a rescan: picking it clears that.
         applyFamily(idx);
@@ -460,6 +471,14 @@ void TextSettingsActivity::render(RenderLock&& lock) {
 void TextSettingsActivity::applyFamily(int listIndex) {
   RenderLock lock;
   const auto& font = fonts_[listIndex];
+  if (font.settingIndex == BOOK_FONT_ROW) {
+    // The family stays: it draws books that ship no fonts, and the preview.
+    SETTINGS.publisherFonts = 1;
+    currentFamilyIndex_ = listIndex;
+    return;
+  }
+  const uint8_t bookFontBefore = SETTINGS.publisherFonts;
+  SETTINGS.publisherFonts = 0;
   if (font.isBuiltin) {
     SETTINGS.fontFamily = font.settingIndex;
     SETTINGS.sdFontFamilyName[0] = '\0';
@@ -472,8 +491,10 @@ void TextSettingsActivity::applyFamily(int listIndex) {
     }
   }
   // A failed load clears the selection, so read back what is loaded rather than assume the pick.
-  currentFamilyIndex_ = findCurrentFontIndex(fonts_, SETTINGS.sdFontFamilyName, SETTINGS.fontFamily);
+  currentFamilyIndex_ = selectedFontRow();
   if (currentFamilyIndex_ != listIndex) {
+    SETTINGS.publisherFonts = bookFontBefore;
+    currentFamilyIndex_ = selectedFontRow();
     rebuildSizeList();
     return;
   }
@@ -640,9 +661,6 @@ bool TextSettingsActivity::styleRowIsSwitch(const int row, bool& checked) const 
     case StyleRow::EmbeddedStyle:
       checked = SETTINGS.embeddedStyle != 0;
       return true;
-    case StyleRow::PublisherFonts:
-      checked = SETTINGS.publisherFonts != 0;
-      return true;
     case StyleRow::AntiAliasing:
       checked = SETTINGS.textAntiAliasing != 0;
       return true;
@@ -713,9 +731,6 @@ void TextSettingsActivity::confirmStyleRow(int row) {
       break;
     case StyleRow::EmbeddedStyle:
       SETTINGS.embeddedStyle = !SETTINGS.embeddedStyle;
-      break;
-    case StyleRow::PublisherFonts:
-      SETTINGS.publisherFonts = !SETTINGS.publisherFonts;
       break;
     case StyleRow::AntiAliasing:
       SETTINGS.textAntiAliasing = !SETTINGS.textAntiAliasing;
@@ -794,9 +809,6 @@ int TextSettingsActivity::visibleStyleRows(StyleRow* out) const {
     add(StyleRow::Hyphenation);
   }
   add(StyleRow::EmbeddedStyle);
-#if CROSSPOINT_VECTOR_FONTS
-  add(StyleRow::PublisherFonts);
-#endif
   add(StyleRow::AntiAliasing);
   return count;
 }

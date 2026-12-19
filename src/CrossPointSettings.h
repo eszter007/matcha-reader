@@ -455,9 +455,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // available size (and persists the snap) whenever the family changes.
   uint8_t fontPointSize = DEFAULT_FONT_POINT_SIZE;
   uint8_t lineSpacing = LINE_SPACING_120;
-  // Draw a book in its own embedded fonts (@font-face) where it ships them; vector-font boards
-  // only. Per text profile like the font itself.
-  uint8_t publisherFonts = 0;
+  // "Book Font" in the font pickers: draw a book in its own embedded fonts (@font-face), with
+  // fontFamily/sdFontFamilyName where it has none. Per text profile, and per book like the font.
+  uint8_t publisherFonts = 1;
+  // Only boards with vector fonts can draw a book's own fonts; the others never offer the row.
+  static constexpr bool bookFontAvailable() { return CROSSPOINT_VECTOR_FONTS != 0; }
+  bool bookFontSelected() const { return bookFontAvailable() && publisherFonts != 0; }
   // Japanese/Chinese word lookup: a line under (horizontal) or beside (vertical) every word the
   // dictionary knows, while picking a word. Per text profile; the Latin value is never used.
   uint8_t lookupWordMarks = 0;
@@ -481,7 +484,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     uint8_t wordSpacing = 100;
     uint8_t fontFamily = NOTOSERIF;
     char sdFontFamilyName[32] = "";
-    uint8_t publisherFonts = 0;   // see CrossPointSettings::publisherFonts
+    uint8_t publisherFonts = 1;   // see CrossPointSettings::publisherFonts
     uint8_t lookupWordMarks = 0;  // see CrossPointSettings::lookupWordMarks
     uint8_t furigana = 1;         // see CrossPointSettings::furigana
     uint8_t furiganaSize = 1;     // see CrossPointSettings::furiganaSize

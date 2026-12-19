@@ -158,7 +158,8 @@ constexpr float bookmarkProgressEpsilon = 0.0001f;
 // Bump when ReaderPrefs gains/changes fields; stale files fall back to globals.
 // v2: reader font size is a point size, not a size-enum slot (upstream 1.5.0). A v1 file's
 // enum value would read as an absurdly small point size, so old per-book prefs are dropped.
-constexpr uint8_t READER_PREFS_VERSION = 2;
+// v3: adds publisherFonts at the end; a v2 file is still read.
+constexpr uint8_t READER_PREFS_VERSION = 3;
 constexpr char READER_PREFS_FILE[] = "/readerprefs.bin";
 
 // Largest-contiguous-block floor for the background image warm. The warm needs the same
@@ -401,6 +402,7 @@ EpubReaderActivity::ReaderPrefs EpubReaderActivity::capturePrefsFromSettings() {
   p.focusReadingEnabled = SETTINGS.focusReadingEnabled;
   p.imageRendering = SETTINGS.imageRendering;
   p.orientation = SETTINGS.orientation;
+  p.publisherFonts = SETTINGS.publisherFonts;
   return p;
 }
 
@@ -411,21 +413,32 @@ void EpubReaderActivity::applyBookTextProfile() {
   latinTextProfile_.fontPointSize = globalPrefsSnapshot.fontPointSize;
   latinTextProfile_.lineSpacing = globalPrefsSnapshot.lineSpacing;
   latinTextProfile_.fontFamily = globalPrefsSnapshot.fontFamily;
+  latinTextProfile_.publisherFonts = globalPrefsSnapshot.publisherFonts;
   memcpy(latinTextProfile_.sdFontFamilyName, globalPrefsSnapshot.sdFontFamilyName,
          sizeof(latinTextProfile_.sdFontFamilyName));
   bookTextProfile_ = textprofile::forBook(bookScript(), effectiveLanguage());
-  if (bookTextProfile_ != CrossPointSettings::TextProfileId::Latin) {
-    CrossPointSettings::TextProfile profile = SETTINGS.textProfile(bookTextProfile_);
+  const bool latin = bookTextProfile_ == CrossPointSettings::TextProfileId::Latin;
+  CrossPointSettings::TextProfile profile = latin ? latinTextProfile_ : SETTINGS.textProfile(bookTextProfile_);
+  // A v2 book with a card font other than its profile's keeps that font.
+  if (bookPrefsApplied_ && !bookFontPinned_ && SETTINGS.sdFontFamilyName[0] != '\0' &&
+      strcmp(SETTINGS.sdFontFamilyName, profile.sdFontFamilyName) != 0) {
+    SETTINGS.publisherFonts = 0;
+    bookFontPinned_ = true;
+    syncBookFonts();
+  }
+  if (!latin) {
     if (bookPrefsApplied_) {
       const auto pinned = SETTINGS.liveTextProfile();
       profile.fontPointSize = pinned.fontPointSize;
       profile.lineSpacing = pinned.lineSpacing;
       profile.fontFamily = pinned.fontFamily;
+      if (bookFontPinned_) profile.publisherFonts = pinned.publisherFonts;
       memcpy(profile.sdFontFamilyName, pinned.sdFontFamilyName, sizeof(profile.sdFontFamilyName));
     }
     SETTINGS.holdLatinTextProfile(latinTextProfile_);
     SETTINGS.setLiveTextProfile(profile);
     sdFontSystem.ensureLoaded(renderer);
+    syncBookFonts();  // the profile has its own Book Font choice and size
     LOG_DBG("ERS", "Text profile %d", static_cast<int>(bookTextProfile_));
   }
   openTextProfile_ = SETTINGS.liveTextProfile();
@@ -496,6 +509,7 @@ void EpubReaderActivity::applyPrefsToSettings(const ReaderPrefs& prefs) {
   SETTINGS.focusReadingEnabled = prefs.focusReadingEnabled;
   SETTINGS.imageRendering = prefs.imageRendering;
   SETTINGS.orientation = prefs.orientation;
+  if (prefs.publisherFonts != BOOK_FONT_UNSET) SETTINGS.publisherFonts = prefs.publisherFonts;
 }
 
 bool EpubReaderActivity::loadBookPrefs(ReaderPrefs& out) const {
@@ -506,9 +520,12 @@ bool EpubReaderActivity::loadBookPrefs(ReaderPrefs& out) const {
   if (!Storage.openFileForRead("ERS", path, f)) return false;
   uint8_t version = 0;
   serialization::readPod(f, version);
-  if (version != READER_PREFS_VERSION) return false;
+  if (version != 2 && version != READER_PREFS_VERSION) return false;
   ReaderPrefs p;
-  if (f.read(reinterpret_cast<uint8_t*>(&p), sizeof(p)) != sizeof(p)) return false;
+  p.publisherFonts = BOOK_FONT_UNSET;  // a v2 file does not say: the book follows its text profile
+  static_assert(offsetof(ReaderPrefs, publisherFonts) + 1 == sizeof(ReaderPrefs));
+  const size_t size = version == 2 ? offsetof(ReaderPrefs, publisherFonts) : sizeof(p);
+  if (f.read(reinterpret_cast<uint8_t*>(&p), size) != static_cast<int>(size)) return false;
   out = p;
   return true;
 }
@@ -544,7 +561,9 @@ bool EpubReaderActivity::loadBook() {
   const bool uncached = !Storage.exists((epub->getCachePath() + "/book.bin").c_str());
   // The CSS rebuild extracts each stylesheet through a 32 KB inflate window; lend it the
   // framebuffer as for a first index, so it never needs that block from a fragmented heap.
-  const bool cssUncached = SETTINGS.embeddedStyle != 0 && !epub->hasCssCache();
+  // Book Font needs the CSS too, for the book's @font-face rules.
+  const bool needsCss = SETTINGS.embeddedStyle != 0 || CrossPointSettings::bookFontAvailable();
+  const bool cssUncached = needsCss && !epub->hasCssCache();
   if (uncached || cssUncached) {
     disableFastInitialRefresh();
     GUI.drawPopup(renderer, tr(STR_INDEXING));
@@ -556,9 +575,12 @@ bool EpubReaderActivity::loadBook() {
     // sets up decryption on every open, each through a 32KB inflate window, and after a long
     // session the heap rarely has a free block that size. Nothing is drawn until the page renders.
     GfxRenderer::FrameBufferLoan loan(renderer);
-    loaded = epub->load(true, SETTINGS.embeddedStyle == 0);
+    loaded = epub->load(true, /*skipLoadingCss=*/!needsCss);
   }
-  if (loaded) return true;
+  if (loaded) {
+    bookHasFonts_ = CrossPointSettings::bookFontAvailable() && BookFonts::usableIn(*epub);
+    return true;
+  }
 
   {
     // Surfaced by handleLoadFailure() as a dialog; the Epub is released below, so the reason is
@@ -591,6 +613,7 @@ void EpubReaderActivity::onReaderEnter() {
   {
     ReaderPrefs bookPrefs;
     bookPrefsApplied_ = loadBookPrefs(bookPrefs);
+    bookFontPinned_ = bookPrefsApplied_ && bookPrefs.publisherFonts != BOOK_FONT_UNSET;
     if (bookPrefsApplied_ && !(bookPrefs == globalPrefsSnapshot)) {
       LOG_DBG("ERS", "Applying per-book reader prefs");
       applyPrefsToSettings(bookPrefs);
@@ -2441,6 +2464,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       readerSettings->setBookTextProfile(bookTextProfile_);
       readerSettings->setBookLayout(useVerticalText(), epub->pageProgressionRtl());
       readerSettings->setHyphenationPack(hyphpacks::packFor(epub->getLanguage()), epub->getPath());
+      readerSettings->setBookFontOffered(bookHasFonts_);
       rememberTextProfile();
       startActivityForResult(std::move(readerSettings), [this](const ActivityResult& result) {
         // Before Book Language, which can switch the book to another script and profile.
@@ -6750,8 +6774,7 @@ ReaderRenderSpec EpubReaderActivity::readerSpec(const uint16_t viewportWidth, co
 // Publisher fonts follow the reader font, its size and the setting, so they are synced wherever
 // those change: after every font reload, before the next layout reads bookFonts.signature().
 void EpubReaderActivity::syncBookFonts() {
-  // Only with the book's own CSS: their rules are part of it.
-  if (epub && SETTINGS.publisherFonts && SETTINGS.embeddedStyle) {
+  if (epub && SETTINGS.bookFontSelected()) {
     bookFonts.load(*epub, renderer, SETTINGS.fontPointSize, effectiveReaderFontId());
   } else {
     bookFonts.unload(renderer);
@@ -7730,6 +7753,7 @@ void EpubReaderActivity::showFontPopup() {
   const auto& families = registry.getFamilies();
   std::vector<Family> fonts;  // a handful of families, freed when the popup is set up
   fonts.reserve(families.size() + 1);
+  const int bookFontRows = CrossPointSettings::bookFontAvailable() && bookHasFonts_ ? 1 : 0;
   fonts.push_back({tr(STR_NOTO_SERIF), ""});
   for (const auto& f : families) {
     if (SdCardFontSystem::isHiddenCjkExtension(f.name, &registry)) continue;
@@ -7740,26 +7764,37 @@ void EpubReaderActivity::showFontPopup() {
             [](const Family& a, const Family& b) { return strcasecmp(a.label.c_str(), b.label.c_str()) < 0; });
   std::vector<std::string> labels;
   std::vector<std::string> names;
-  labels.reserve(fonts.size());
-  names.reserve(fonts.size());
-  int curIdx = 0;
+  labels.reserve(fonts.size() + bookFontRows);
+  names.reserve(fonts.size() + bookFontRows);
+  int curIdx = -1;  // stays when the chosen family is not installed
+  if (bookFontRows) {
+    labels.push_back(tr(STR_BOOK_FONT));
+    names.emplace_back();
+  }
   for (auto& f : fonts) {
     if (f.name == SETTINGS.sdFontFamilyName) curIdx = static_cast<int>(names.size());
     labels.push_back(std::move(f.label));
     names.push_back(std::move(f.name));
   }
-  overlayPopup.show(StrId::STR_FONT, std::move(labels), curIdx, [this, names = std::move(names)](int idx) {
-    if (idx < 0 || idx >= static_cast<int>(names.size())) return;
-    if (names[idx] == SETTINGS.sdFontFamilyName) return;
-    if (names[idx].empty()) {
-      SETTINGS.fontFamily = CrossPointSettings::NOTOSERIF;
-      SETTINGS.sdFontFamilyName[0] = '\0';
-    } else {
-      strncpy(SETTINGS.sdFontFamilyName, names[idx].c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
-      SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
-    }
-    applyTextSettingLive();  // loads the family; a failed load falls back to the built-in font
-  });
+  if (bookFontRows && SETTINGS.bookFontSelected()) curIdx = 0;
+  overlayPopup.show(StrId::STR_FONT, std::move(labels), std::max(curIdx, 0),
+                    [this, curIdx, names = std::move(names)](int idx) {
+                      if (idx < 0 || idx >= static_cast<int>(names.size()) || idx == curIdx) return;
+                      if (CrossPointSettings::bookFontAvailable() && bookHasFonts_ && idx == 0) {
+                        SETTINGS.publisherFonts = 1;  // the family stays, for books that ship no fonts
+                        applyTextSettingLive();
+                        return;
+                      }
+                      SETTINGS.publisherFonts = 0;
+                      if (names[idx].empty()) {
+                        SETTINGS.fontFamily = CrossPointSettings::NOTOSERIF;
+                        SETTINGS.sdFontFamilyName[0] = '\0';
+                      } else {
+                        strncpy(SETTINGS.sdFontFamilyName, names[idx].c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
+                        SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
+                      }
+                      applyTextSettingLive();  // loads the family; a failed load falls back to the built-in font
+                    });
   paintOverlayPopup();
 }
 
@@ -7780,6 +7815,7 @@ void EpubReaderActivity::openTextSettingsFromPanel() {
                                                              bookTextProfile_, bookScript(), useVerticalText(),
                                                              /*editStoredProfile=*/false, epub->pageProgressionRtl());
   textSettings->setHyphenationPack(hyphpacks::packFor(epub->getLanguage()), epub->getPath());
+  textSettings->setBookFontOffered(bookHasFonts_);
   startActivityForResult(std::move(textSettings), [this](const ActivityResult&) {
     followTextProfileChanges();
     applyReaderTextSettings();
@@ -8074,7 +8110,9 @@ void EpubReaderActivity::renderOverlay() {
     const uint8_t alignment = draft ? pageDraft_.paragraphAlignment : SETTINGS.paragraphAlignment;
     const uint8_t orientation = draft ? pageDraft_.orientation : SETTINGS.orientation;
     const bool vertical = draft ? pageDraft_.vertical == 1 : useVerticalText();
-    if (SETTINGS.sdFontFamilyName[0] != '\0') {
+    if (bookHasFonts_ && SETTINGS.bookFontSelected()) {
+      fontName = tr(STR_BOOK_FONT);
+    } else if (SETTINGS.sdFontFamilyName[0] != '\0') {
       fontName = SdCardFontSystem::pickerLabel(SETTINGS.sdFontFamilyName, &sdFontSystem.registry());
     } else {
       fontName = tr(STR_NOTO_SERIF);

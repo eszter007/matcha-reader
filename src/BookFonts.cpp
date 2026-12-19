@@ -21,6 +21,7 @@ BookFonts bookFonts;
 #include <ZipFile.h>
 #include <esp_heap_caps.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -101,6 +102,22 @@ struct BookFonts::Family {
 BookFonts::BookFonts() = default;
 BookFonts::~BookFonts() = default;
 
+namespace {
+// The font file is in the book and small enough to load. size is its length, 0 when missing.
+bool usableFile(const Epub& epub, const std::string& path, size_t& size) {
+  size = 0;
+  return epub.getItemSize(path, &size) && size > 0 && size <= MAX_FONT_BYTES;
+}
+}  // namespace
+
+bool BookFonts::usableIn(const Epub& epub) {
+  const std::vector<CssParser::FontFaceRule> faces = CssParser::loadFontFaces(epub.getCachePath());
+  return std::any_of(faces.begin(), faces.end(), [&epub](const CssParser::FontFaceRule& face) {
+    size_t size = 0;
+    return usableFile(epub, FsHelpers::normalisePath(face.href), size);
+  });
+}
+
 uint32_t BookFonts::load(const Epub& epub, GfxRenderer& renderer, const uint8_t pointSize, const int readerFontId) {
   const uint32_t want =
       fnv(fnv(fnvString(2166136261u, epub.getPath()), pointSize), static_cast<uint32_t>(readerFontId));
@@ -142,7 +159,7 @@ uint32_t BookFonts::load(const Epub& epub, GfxRenderer& renderer, const uint8_t 
       if (!bytes.empty()) continue;
       const std::string path = FsHelpers::normalisePath(face.href);
       size_t size = 0;
-      if (!epub.getItemSize(path, &size) || size == 0 || size > MAX_FONT_BYTES) {
+      if (!usableFile(epub, path, size)) {
         LOG_ERR("BFNT", "Font %s missing or too large (%u bytes)", path.c_str(), static_cast<unsigned>(size));
         continue;
       }
@@ -230,6 +247,7 @@ void BookFonts::unload(GfxRenderer& renderer) {
 BookFonts::BookFonts() = default;
 BookFonts::~BookFonts() = default;
 // Members, not statics, to keep one interface on every board: nothing ever loads here.
+bool BookFonts::usableIn(const Epub&) { return false; }
 uint32_t BookFonts::load(const Epub&, GfxRenderer&, uint8_t, int) { return signature_; }
 void BookFonts::unload(GfxRenderer&) { signature_ = 0; }
 

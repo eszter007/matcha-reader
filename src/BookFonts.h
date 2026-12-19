@@ -23,6 +23,10 @@ class BookFonts {
   BookFonts(const BookFonts&) = delete;
   BookFonts& operator=(const BookFonts&) = delete;
 
+  // Whether the book ships a font load() could use: TrueType/OpenType, not over the size limit.
+  // Needs the book's CSS cache.
+  static bool usableIn(const Epub& epub);
+
   // Loads the book's families at pointSize, with readerFontId as their fallback, and installs
   // them in bookfonts' map. Keeps what is loaded when the same book, size and fallback
   // ask again. Returns the signature of what loaded (0 = nothing) for the section caches.

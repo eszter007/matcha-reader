@@ -322,6 +322,12 @@ class CssParser {
       return startEm > 0 || beforeEm > 0 || afterEm > 0 || hangEm > 0 || alignCenter || alignEnd || blockAlign != 0 ||
              borderEdges != 0 || indentEm >= 0 || fontScale32 != 0 || fontSlot != 0;
     }
+    // This style with everything but font-family unset.
+    [[nodiscard]] VerticalBlockStyle fontSlotOnly() const {
+      VerticalBlockStyle only;
+      only.fontSlot = fontSlot;
+      return only;
+    }
   };
 
   // One styled-block rule, keyed by hashes rather than the selector text: the vertical engine only

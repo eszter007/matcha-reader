@@ -31,6 +31,7 @@ class ReaderSettingsActivity final : public UiTabListActivity, private SettingRo
   bool bookRtl = false;
   const LanguageEntry* hyphenationPack = nullptr;
   std::string hyphenationBookPath;
+  bool bookFontOffered = true;
   // Book Language: the per-book override (cjk::LanguageChoice) that re-tags a mis-tagged EPUB.
   // Shown for every text book pushed from the reader; -1 when the caller offers no such row.
   int8_t languageState = -1;
@@ -127,6 +128,8 @@ class ReaderSettingsActivity final : public UiTabListActivity, private SettingRo
     hyphenationPack = language;
     hyphenationBookPath = std::move(bookPath);
   }
+  // Passed to Text Settings: see TextSettingsActivity::setBookFontOffered().
+  void setBookFontOffered(const bool offered) { bookFontOffered = offered; }
   void setBookLayout(const bool verticalText, const bool rtl) {
     bookVerticalText = verticalText;
     bookRtl = rtl;

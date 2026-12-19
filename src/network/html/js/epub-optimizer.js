@@ -1939,7 +1939,7 @@ async function convertEpubFile(file, progressCallback) {
     log(`Removed ${removedFontCount} embedded font(s) and ${removedFontFaceRules} @font-face rule(s), ${formatBytes(removedFontBytes)} of font data`, '', 'INFO');
   }
   if (keptFontPaths.size > 0) {
-    log(`Kept ${keptFontPaths.size} embedded font(s) for Publisher Fonts`, '', 'INFO');
+    log(`Kept ${keptFontPaths.size} embedded font(s) for Book Font`, '', 'INFO');
   }
 
   if (progressCallback) progressCallback(100);
