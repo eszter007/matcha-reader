@@ -882,6 +882,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // because no KOReader credentials are stored.
   bool launchKOReaderSync(bool withClockAndInsights = false);
   bool startShortcutSync() override;
+  bool startProgressSync() override { return epub && launchKOReaderSync(); }
+  void stopAutoPageTurn() override { automaticPageTurnActive = false; }
   void applyOrientation(uint8_t orientation);
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   // True when the reader moved (or, mid-build, when the page was requested).

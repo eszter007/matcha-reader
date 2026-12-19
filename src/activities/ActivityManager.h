@@ -100,6 +100,8 @@ class ActivityManager {
   RemoteShortcut queuedRemoteShortcut = RemoteShortcut::None;
   // Turns pressed before a waiting bookmark: replayed first, so it marks the page they lead to.
   int8_t queuedTurnsBeforeBookmark = 0;
+  bool queuedRemoteSync = false;
+  bool radioStoppedForSync = false;
   uint32_t queuedRemoteTurnVisit = 0;
   unsigned long queuedRemoteTurnAtMs = 0;
   void noteQueuedRemoteInput();
@@ -173,6 +175,8 @@ class ActivityManager {
   // Call every loop; true when something acted.
   bool applyQueuedRemoteInput();
   bool remoteShortcut(RemoteShortcut shortcut);
+  // Always queued: it runs after the presses before it, and once the radio has given its heap back.
+  bool remoteSync();
   bool handleForcedRefresh();
   // Applies the front screen's wantsGlyphSlab(). The render task does before each render; a screen
   // that draws outside it (the reader's panels) calls it itself.

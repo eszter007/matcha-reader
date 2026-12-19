@@ -61,6 +61,7 @@ class PagedReaderActivity : public ReaderActivity {
   bool writeSyncedPosition() override;
   int syncedPositionPercent() override;
   bool startShortcutSync() override;
+  bool startProgressSync() override { return launchSync(false); }
   bool isAtEndOfBook() const override { return hasBook() && currentPage >= pageCount(); }
 
  public:

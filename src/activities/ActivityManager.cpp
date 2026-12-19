@@ -614,6 +614,15 @@ bool ActivityManager::remoteShortcut(const RemoteShortcut shortcut) {
   return reader->remoteShortcut(shortcut);
 }
 
+bool ActivityManager::remoteSync() {
+  auto* reader = foregroundReader();
+  if (!reader || !reader->pageRendered.load(std::memory_order_acquire) || reader->inputOverPage()) return false;
+  reader->stopAutoPageTurn();
+  noteQueuedRemoteInput();
+  queuedRemoteSync = true;
+  return true;
+}
+
 bool ActivityManager::remoteTurn(const bool forward, const bool chapter) {
   if (!isRemoteReaderContext() || mappedInput.hasRemoteClick()) return false;
   auto* reader = foregroundReader();
@@ -644,6 +653,7 @@ void ActivityManager::noteQueuedRemoteInput() {
     queuedRemoteTurns = 0;
     queuedRemoteClick = RemoteButton::None;
     queuedRemoteShortcut = RemoteShortcut::None;
+    queuedRemoteSync = false;
   }
   queuedRemoteTurnVisit = screenVisit;
   queuedRemoteTurnAtMs = millis();
@@ -651,13 +661,25 @@ void ActivityManager::noteQueuedRemoteInput() {
 }
 
 bool ActivityManager::applyQueuedRemoteInput() {
-  if (queuedRemoteTurns == 0 && queuedRemoteClick == RemoteButton::None && queuedRemoteShortcut == RemoteShortcut::None)
+  if (radioStoppedForSync && !queuedRemoteSync && pendingAction == PendingAction::None) {
+    // The sync was dropped or could not start, and the book is still in front: the remote comes back.
+    // A new screen visit starts the radio by itself.
+    const bool sameVisit = queuedRemoteTurnVisit == screenVisit;
+    if (sameVisit && !bleturner::beforeScreenChange(0, false)) return false;
+    radioStoppedForSync = false;
+    if (sameVisit) bleturner::requestConnect();
+  }
+  if (queuedRemoteTurns == 0 && queuedRemoteClick == RemoteButton::None &&
+      queuedRemoteShortcut == RemoteShortcut::None && !queuedRemoteSync)
     return false;
-  // Another screen, or a wait so long the reader would no longer expect it.
-  if (queuedRemoteTurnVisit != screenVisit || millis() - queuedRemoteTurnAtMs > QUEUED_REMOTE_TURN_MAX_AGE_MS) {
+  // Another screen, or a wait so long the reader would no longer expect it. A sync already stopping the
+  // radio goes on: a remote that fell silent can hold its link for several seconds.
+  if (queuedRemoteTurnVisit != screenVisit ||
+      (!radioStoppedForSync && millis() - queuedRemoteTurnAtMs > QUEUED_REMOTE_TURN_MAX_AGE_MS)) {
     queuedRemoteTurns = 0;
     queuedRemoteClick = RemoteButton::None;
     queuedRemoteShortcut = RemoteShortcut::None;
+    queuedRemoteSync = false;
     return false;
   }
   if (!isRemoteReaderContext() || RenderLock::peek() || requestedUpdate.load()) return false;
@@ -671,6 +693,7 @@ bool ActivityManager::applyQueuedRemoteInput() {
   if (!reader || reader->inputOverPage()) {
     queuedRemoteTurns = 0;
     queuedRemoteShortcut = RemoteShortcut::None;
+    queuedRemoteSync = false;
     return false;
   }
   const bool bookmark = queuedRemoteShortcut == RemoteShortcut::Bookmark;
@@ -685,6 +708,13 @@ bool ActivityManager::applyQueuedRemoteInput() {
     queuedRemoteShortcut = RemoteShortcut::None;
     queuedRemoteTurns = 0;  // the shortcut opens something over the page
     return reader->remoteShortcut(shortcut);
+  }
+  if (!bookmark && queuedRemoteTurns == 0) {
+    // The sync maps the position and opens TLS: the radio's heap first. Its stop can take several loops.
+    radioStoppedForSync = true;
+    if (!bleturner::beforeScreenChange(0, false)) return false;
+    queuedRemoteSync = false;
+    return reader->startProgressSync();
   }
   int8_t& turns = bookmark ? queuedTurnsBeforeBookmark : queuedRemoteTurns;
   const bool forward = turns > 0;

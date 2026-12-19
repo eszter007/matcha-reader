@@ -26,8 +26,9 @@ TEST(BleActionNumbersTest, ActionValuesNeverChange) {
   EXPECT_EQ(static_cast<int>(Action::Bookmark), 13);
   EXPECT_EQ(static_cast<int>(Action::Footnotes), 14);
   EXPECT_EQ(static_cast<int>(Action::Dictionary), 15);
+  EXPECT_EQ(static_cast<int>(Action::Sync), 16);
   EXPECT_STREQ(actionName(Action::Sleep), "sleep");
-  EXPECT_STREQ(actionName(Action::Dictionary), "dictionary");
+  EXPECT_STREQ(actionName(Action::Sync), "sync");
   EXPECT_EQ(makeBinding(0x030102, false, Action::NextChapter), 0x30030102u);
   EXPECT_EQ(makeBinding(0x030008, true, Action::PrevChapter), 0x41030008u);
 }
