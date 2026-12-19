@@ -106,7 +106,9 @@ class ClippingStore {
 
   bool reserveClippings(size_t count);
   bool readFromFile();
-  bool writeToFile(const std::string* replacementText = nullptr, size_t replacementIndex = SIZE_MAX);
+  // Writes the first recordCount records, which may include one that is not counted yet.
+  bool writeToFile(size_t recordCount, const std::string* replacementText = nullptr,
+                   size_t replacementIndex = SIZE_MAX);
 };
 
 inline bool clippingStoredRangeMatchesLayout(const Clipping& clipping, const uint16_t currentPageCount,
