@@ -63,8 +63,7 @@ class ReaderIdleWork {
   // Counts one uncounted file, so the status bar's book total becomes exact without opening every
   // chapter. inputHeld stops the count; the file is counted again later. True when every file is known
   // and the last counts were just saved: the page should be drawn again.
-  bool stepCharCount(const PageRest& rest, const std::shared_ptr<Epub>& epub, size_t minFreeHeap,
-                     bool (*inputHeld)());
+  bool stepCharCount(const PageRest& rest, const std::shared_ptr<Epub>& epub, size_t minFreeHeap, bool (*inputHeld)());
 
  private:
   const MappedInputManager& input;
