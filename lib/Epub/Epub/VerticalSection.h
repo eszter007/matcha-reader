@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Epub.h"
+#include "FootnoteEntry.h"
 #include "ReaderRenderSpec.h"
 #include "VerticalParsedText.h"
 
@@ -30,7 +31,9 @@ class VerticalSection {
 
   // File offset of each serialized page record within the cache file.
   std::vector<uint32_t> pageOffsets_;
-  // File offset of the anchor table (id -> visible text offset), right after the page index.
+  // File offset of the link table (the page of each link in the chapter's list), right after the
+  // page index, and of the anchor table (id -> visible text offset) after it.
+  uint32_t linkTableOffset_ = 0;
   uint32_t anchorTableOffset_ = 0;
   // Filled by the build's parser, written after the page index, then released.
   std::vector<std::pair<std::string, uint32_t>> buildAnchors_;
@@ -245,6 +248,9 @@ class VerticalSection {
   // getPageForAnchor() for several ids in one pass over the anchor table: pages[i] is the page of
   // anchors[i], or -1 if the chapter has no such anchor.
   void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const;
+  // The chapter's links with the page each starts on, as Section::loadSectionFootnotes(). False, and an
+  // empty list, while the chapter is still being laid out or when the list could not be read now.
+  bool loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const;
   const VerticalPage* getPage() const;
   const VerticalPage* getPage(int pageIndex) const;
   // True when the most recent getPage() returned nullptr only because the page's glyph vector

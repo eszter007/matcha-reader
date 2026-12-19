@@ -119,3 +119,41 @@ void forEachVerticalClipCell(const GfxRenderer& renderer, const VerticalPage& pa
   }
   emit(nullptr);
 }
+
+void forEachVerticalLinkSpan(const GfxRenderer& renderer, const VerticalPage& page, const int fontId,
+                             const int marginLeft, const int marginTop, void* ctx,
+                             const VerticalLinkSpanVisitor visit) {
+  if (page.links.empty()) return;
+  struct State {
+    const VerticalPage& page;
+    void* ctx;
+    VerticalLinkSpanVisitor visit;
+    VerticalLinkSpan span;
+    uint16_t column = 0;
+    void emit() {
+      if (span.link) visit(ctx, span);
+      span.link = nullptr;
+    }
+  } state{page, ctx, visit, {}};
+  forEachVerticalClipCell(
+      renderer, page, fontId, marginLeft, marginTop, &state, [](void* ctx, const VerticalClipCell& cell) {
+        State& s = *static_cast<State*>(ctx);
+        const uint8_t id = s.page.glyphs[cell.glyphIndex].linkId;
+        if (s.span.link && (s.span.link->id != id || s.column != cell.column)) s.emit();
+        if (id == 0) return true;
+        if (!s.span.link) {
+          const auto& links = s.page.links;
+          const auto link =
+              std::find_if(links.begin(), links.end(), [id](const VerticalPageLink& l) { return l.id == id; });
+          if (link == links.end()) return true;
+          s.span = {&*link, cell.x, cell.y, cell.width, cell.height};
+          s.column = cell.column;
+          return true;
+        }
+        s.span.x = std::min(s.span.x, cell.x);
+        s.span.width = std::max(s.span.width, cell.width);
+        s.span.height = static_cast<int16_t>(cell.y + cell.height - s.span.y);
+        return true;
+      });
+  state.emit();
+}

@@ -1192,7 +1192,7 @@ A large image gets a page to itself. If it is wider than it is tall, it is turne
 
 ### Links and footnotes
 
-Books can link to other places in the same book: chapter links, cross-references and footnotes. On a touch device, tap a link to follow it. Press **Back** to return to where you were. When a button is set to **Footnotes**, pressing it again after following a link also takes you back.
+Books can link to other places in the same book: chapter links, cross-references and footnotes. These links are underlined. In vertical text the line runs down the left side of the link. On a touch device, tap a link to follow it. Press **Back** to return to where you were. When a button is set to **Footnotes**, pressing it again after following a link also takes you back.
 
 The book remembers your way back. If the device goes to sleep, or you close the book after following a link, it reopens on the page you were reading, and **Back** still takes you to the link. It keeps up to three of these return points.
 

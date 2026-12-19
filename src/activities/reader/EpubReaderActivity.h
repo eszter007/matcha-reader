@@ -412,6 +412,11 @@ class EpubReaderActivity final : public ReaderActivity {
   // prewarm when the page's glyphs were pre-loaded during idle (see prewarmedVPage_).
   // imagesOnly: just the page's inline images, for their grayscale refine while the text stays B/W.
   void renderVerticalPageBody(const VerticalPage& vpage, bool glyphsAlreadyWarm = false, bool imagesOnly = false);
+  // Draws the line beside each link of the page.
+  void drawVerticalPageLinks(const VerticalPage& vpage, int marginTop, int marginLeft) const;
+  // Makes the page's links tappable and listable.
+  void collectVerticalPageLinks(const VerticalPage& vpage);
+  void releaseFootnoteLists();
   // Gray planes of the vertical text page over its B/W base, then the gray waveform: the text when
   // anti-aliasing is on, the inline images always. Reads the page afresh (the post-render tail's
   // warm reuses the single-page cache). Cancelled by input; controller RAM is re-synced either way.

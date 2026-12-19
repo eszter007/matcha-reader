@@ -38,3 +38,15 @@ using VerticalClipCellVisitor = bool (*)(void* ctx, const VerticalClipCell& cell
 // released, the reference glyph reports the line height and every cell comes out too narrow.
 void forEachVerticalClipCell(const GfxRenderer& renderer, const VerticalPage& page, int fontId, int marginLeft,
                              int marginTop, void* ctx, VerticalClipCellVisitor visit, int cellPx = 0);
+
+// Visits the part of each link in each column of `page`: the rect around its characters.
+struct VerticalLinkSpan {
+  const VerticalPageLink* link = nullptr;
+  int16_t x = 0;  // screen rect, margins applied
+  int16_t y = 0;
+  int16_t width = 0;
+  int16_t height = 0;
+};
+using VerticalLinkSpanVisitor = void (*)(void* ctx, const VerticalLinkSpan& span);
+void forEachVerticalLinkSpan(const GfxRenderer& renderer, const VerticalPage& page, int fontId, int marginLeft,
+                             int marginTop, void* ctx, VerticalLinkSpanVisitor visit);

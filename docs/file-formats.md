@@ -739,6 +739,19 @@ if (parsedSize != fileSize) {
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 166
+
+Links inside the book are stored. Each page record gains a link list right after its text offset: a
+`u8` count (at most 32), then per link a `u8` id, a `u8` that is 1 when the link started on an earlier
+page, the label (`u8` length and text, at most 31 bytes) and the target (`u32` length and text, at most 255
+bytes). Each glyph record gains a `u8` after its publisher font: the id of the link the character is in,
+0 for none.
+
+The trailer gains a link table between the page index and the anchor table: a `u16` count (at most 128), then
+one `u16` page number (from 0) per link in the chapter's list. A link is listed once, with the page it
+starts on; links without a label are not listed. The anchor table starts right after it. Cached
+chapters are laid out again.
+
 ### Version 165
 
 The furigana byte is 0 when furigana is off and half the ruby scale when it is on (8.8 fixed

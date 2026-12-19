@@ -3657,7 +3657,9 @@ bool EpubReaderActivity::loadVerticalChapter(const uint16_t viewportWidth, const
       showPageLoadError();
       return false;
     }
-    sectionFootnotes.clear();  // vertical sections don't collect footnotes
+    // The layout needs the memory; the chapter's own list is read when it is needed
+    // (refreshSectionFootnotesIfBuilt).
+    releaseFootnoteLists();
   }
 
   if (finishedBetweenFrames) {
@@ -3924,8 +3926,8 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // Overlay work the loop task could not do while this task held the lock.
   if (paintOwedOverlay()) return;
   // Cleared before the epub guard: a page without links must not leave the previous
-  // page's rectangles tappable.
-  currentPageLinks.clear();
+  // page's rectangles tappable. A vertical page may stay on screen: renderVerticalPage() clears those.
+  if (!verticalSection) currentPageLinks.clear();
   // The book did not open: the only thing to draw is the dialog saying why.
   if (loadFailurePopup.isActive()) {
     renderer.clearScreen();
@@ -4123,7 +4125,14 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
   // While the chapter is still building, the early page's bookkeeping is the baseline mid-build
   // turns offset from: a render then (the menu opening over the page) draws normally and leaves it.
   const bool stillBuilding = verticalSection->isBuilding();
-  if (keepEarlyPage(stillBuilding)) return;
+  if (keepEarlyPage(stillBuilding)) {
+    if (!stillBuilding) {
+      if (const auto* vpage = verticalSection->getPage()) collectVerticalPageLinks(*vpage);
+    }
+    return;
+  }
+  currentPageLinks.clear();
+  currentPageFootnotes.clear();
   // A page drawn between build slices (the menu over it) is the early render's situation: the
   // build's working set is resident, so the glyph prewarm keeps the build-phase floor.
   duringEarlyBuildRender_ = stillBuilding;
@@ -4161,8 +4170,8 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
       handleVerticalPageReadFailure();
       return;
     }
+    collectVerticalPageLinks(*vpage);
 
-    currentPageFootnotes.clear();
     // The overlay and the full-frame gray pass share the renderer's single stored-BW slot, and
     // finishPageRender() snapshots the new page for an open toolbar. Release the old snapshot
     // first, as the horizontal path does: a low-heap re-store returns before freeing it, which
@@ -5726,6 +5735,80 @@ void EpubReaderActivity::renderVerticalPageBody(const VerticalPage& vpage, const
   } else {
     block.render(renderer, effectiveReaderFontId(), marginLeft, marginTop, true);
   }
+  drawVerticalPageLinks(vpage, marginTop, marginLeft);
+}
+
+void EpubReaderActivity::releaseFootnoteLists() {
+  std::vector<FootnoteEntry>().swap(currentPageFootnotes);
+  std::vector<std::pair<uint16_t, FootnoteEntry>>().swap(sectionFootnotes);
+  std::vector<FootnoteEntry>().swap(footnotePanelEntries);
+  std::vector<PageLink>().swap(currentPageLinks);
+}
+
+void EpubReaderActivity::collectVerticalPageLinks(const VerticalPage& vpage) {
+  currentPageLinks.clear();
+  currentPageFootnotes.clear();
+  // Without PSRAM the paused layout needs this memory; the kept page collects them when it is done.
+  if (verticalSection && verticalSection->isBuilding() && !HalMemory::hasPsram()) {
+    releaseFootnoteLists();
+    return;
+  }
+  if (vpage.links.empty()) return;
+  constexpr size_t HEADROOM = 4 * 1024;
+  const auto fits = [](const size_t bytes) { return ESP.getMaxAllocHeap() >= bytes + HEADROOM; };
+  if (fits(vpage.links.size() * (sizeof(FootnoteEntry) + FOOTNOTE_HREF_LEN))) {
+    currentPageFootnotes.reserve(vpage.links.size());
+    for (const VerticalPageLink& link : vpage.links) {
+      if (link.entry.number[0] != '\0') currentPageFootnotes.push_back(link.entry);
+    }
+  }
+  if (!mappedInput.hasTouch()) return;
+
+  int marginTop, marginLeft;
+  [[maybe_unused]] int marginRight, marginBottom;
+  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
+  currentPageLinkMarginTop = marginTop + SETTINGS.screenMargin;
+  currentPageLinkMarginLeft = marginLeft + SETTINGS.screenMargin;
+  const int fontId = effectiveReaderFontId();
+  // An SD font measures a sideways run as 0 until its advances are loaded.
+  for (const VerticalGlyph& g : vpage.glyphs) {
+    if (g.linkId == 0 || g.renderKind != VerticalGlyph::RotatedRun) continue;
+    renderer.ensureSdCardFontReady(fontId, vpage.glyphTextStr(g).c_str(), static_cast<uint8_t>(1u << (g.style & 0x03)));
+  }
+  // One rectangle per column of a link.
+  size_t spans = 0;
+  forEachVerticalLinkSpan(renderer, vpage, fontId, 0, 0, &spans,
+                          [](void* ctx, const VerticalLinkSpan&) { ++*static_cast<size_t*>(ctx); });
+  spans = std::min<size_t>(spans, MAX_LINKS_PER_PAGE);
+  if (spans > currentPageLinks.capacity() && !fits(spans * sizeof(PageLink))) {
+    LOG_ERR("ERS", "Page links need %u bytes, maxAlloc=%u; not tappable",
+            static_cast<unsigned>(spans * sizeof(PageLink)), ESP.getMaxAllocHeap());
+    return;
+  }
+  currentPageLinks.reserve(spans);
+  forEachVerticalLinkSpan(renderer, vpage, fontId, 0, 0, &currentPageLinks,
+                          [](void* ctx, const VerticalLinkSpan& span) {
+                            auto& links = *static_cast<std::vector<PageLink>*>(ctx);
+                            if (links.size() >= MAX_LINKS_PER_PAGE) return;
+                            PageLink& link = links.emplace_back();
+                            snprintf(link.href, sizeof(link.href), "%s", span.link->entry.href.c_str());
+                            link.x = static_cast<int16_t>(span.x);
+                            link.y = static_cast<int16_t>(span.y);
+                            link.width = span.width;
+                            link.height = span.height;
+                          });
+}
+
+void EpubReaderActivity::drawVerticalPageLinks(const VerticalPage& vpage, const int marginTop,
+                                               const int marginLeft) const {
+  if (vpage.links.empty()) return;
+  forEachVerticalLinkSpan(renderer, vpage, effectiveReaderFontId(), marginLeft, marginTop, &renderer,
+                          [](void* ctx, const VerticalLinkSpan& span) {
+                            // Left of the column, the side furigana and emphasis marks leave free.
+                            const int lineX = std::max(0, span.x - 2);
+                            static_cast<GfxRenderer*>(ctx)->drawLine(lineX, span.y, lineX, span.y + span.height - 1,
+                                                                     true);
+                          });
 }
 
 template <typename Draw, typename Cancel>
@@ -6064,6 +6147,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   // glyphsAlreadyWarm only skips the prewarm; unwarmed glyphs then load on demand.
   renderVerticalPageBody(page, /*glyphsAlreadyWarm=*/skipPrewarm);
   duringEarlyBuildRender_ = false;
+  collectVerticalPageLinks(page);
   // Into the SAME buffer as the page and before the single displayBuffer() below, so it costs no extra
   // refresh. Safe mid-build: renderStatusBar() reads estimatedTotalPages() and marks an estimate with
   // "~". Without it the bar is absent for a vertical chapter's first pages, until the build ends and
@@ -7245,11 +7329,15 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
 }
 
 void EpubReaderActivity::refreshSectionFootnotesIfBuilt() {
-  // Nothing to re-read while the build is still running (the table is written last), and a
-  // vertical section never has one. An empty list on a finished section is also the normal
-  // "chapter has no notes" case -- the retry costs one small read on menu/panel open.
-  if (!section || section->isBuilding() || !sectionFootnotes.empty()) return;
-  section->loadSectionFootnotes(sectionFootnotes);
+  // Nothing to re-read while the build is still running (the table is written last). An empty list
+  // on a finished section is also the normal "chapter has no notes" case -- the retry costs one
+  // small read on menu/panel open.
+  if (!sectionFootnotes.empty()) return;
+  if (verticalSection && !verticalLoad_.loading()) {
+    verticalSection->loadSectionFootnotes(sectionFootnotes);
+  } else if (section && !section->isBuilding()) {
+    section->loadSectionFootnotes(sectionFootnotes);
+  }
 }
 
 void EpubReaderActivity::openPanelAfterRender(const PanelAfterRender panel) {
@@ -7312,11 +7400,25 @@ void EpubReaderActivity::openFootnotesPanel() {
   // footnotes for sections built by older firmware. The panel opens at the footnote nearest
   // the current page: the first one ON the page, else the most recently passed one.
   footnotePanelEntries.clear();
+  const auto fits = [](const size_t entries, const size_t hrefBytes) {
+    constexpr size_t HEADROOM = 4 * 1024;
+    const size_t tableBytes = entries * sizeof(FootnoteEntry);
+    if (ESP.getMaxAllocHeap() >= tableBytes + HEADROOM && ESP.getFreeHeap() >= tableBytes + hrefBytes + HEADROOM) {
+      return true;
+    }
+    LOG_ERR("ERS", "Link panel needs %u bytes, maxAlloc=%u; not opened", static_cast<unsigned>(tableBytes + hrefBytes),
+            ESP.getMaxAllocHeap());
+    return false;
+  };
   int startIndex = 0;
   if (!sectionFootnotes.empty()) {
-    const int curPage = section ? section->currentPage : 0;
+    const int curPage = verticalSection ? verticalSection->currentPage : section ? section->currentPage : 0;
     int lastBefore = -1;
     int onPage = -1;
+    const size_t hrefBytes =
+        std::accumulate(sectionFootnotes.begin(), sectionFootnotes.end(), size_t{0},
+                        [](const size_t n, const auto& note) { return n + note.second.href.capacity() + 16; });
+    if (!fits(sectionFootnotes.size(), hrefBytes)) return;
     footnotePanelEntries.reserve(sectionFootnotes.size());
     for (size_t i = 0; i < sectionFootnotes.size(); i++) {
       const auto& [pageIdx, fn] = sectionFootnotes[i];
@@ -7326,6 +7428,7 @@ void EpubReaderActivity::openFootnotesPanel() {
     }
     startIndex = onPage >= 0 ? onPage : (lastBefore >= 0 ? lastBefore : 0);
   } else if (!currentPageFootnotes.empty()) {
+    if (!fits(currentPageFootnotes.size(), currentPageFootnotes.size() * FOOTNOTE_HREF_LEN)) return;
     footnotePanelEntries = currentPageFootnotes;
   }
   if (footnotePanelEntries.empty()) return;
@@ -8610,6 +8713,7 @@ void EpubReaderActivity::applyReaderTextSettings(const bool persist) {
 // translation (Translate) and the page bookmark (the dock's bookmark toggle).
 void EpubReaderActivity::buildMoreActions() {
   using MA = EpubReaderMenuActivity::MenuAction;
+  refreshSectionFootnotesIfBuilt();
   // Mirrors the full menu's row set -- this fork's buildMenuItems takes the Japanese-reading
   // flags -- minus the two rows the toolbar's own Contents and Text panels already cover.
   const bool isCjkContent = isCjkBook() || verticalOverride == 1;

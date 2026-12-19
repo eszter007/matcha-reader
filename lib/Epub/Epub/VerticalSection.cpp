@@ -19,6 +19,7 @@
 #include <string>
 
 #include "BookFontMap.h"
+#include "Epub/EpubLink.h"
 #include "Epub/RubyGlossary.h"
 #include "Epub/VerticalBatch.h"
 #include "Epub/blocks/ImageBlock.h"
@@ -146,7 +147,9 @@ namespace {
 // bezel inset, so columns move and ruby stays visible.
 // v165: the furigana byte is half the ruby scale when furigana is on (was 1); ruby size
 // sets the ruby length, the column gap and the first-column ruby room.
-constexpr uint8_t VSECTION_FILE_VERSION = 165;
+// v166: page records hold their links, glyphs the id of their link, and a link table sits between the
+// page index and the anchor table.
+constexpr uint8_t VSECTION_FILE_VERSION = 166;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -184,6 +187,11 @@ struct ParagraphSink {
   // The open block, before any of its text, takes these params (a nested element merged in or out).
   virtual void onBlockStyleSet(const VerticalBlockParams& /*params*/) {}
   virtual void onBlockStyleEnd() {}
+  // A link inside the book opens at visibleTextOffset. Returns the id its characters carry
+  // (RubyRun::linkId), 0 when the link is not kept.
+  virtual uint8_t onLinkStart(const char* /*href*/, uint32_t /*visibleTextOffset*/) { return 0; }
+  virtual void onLinkText(const char* /*s*/, int /*len*/) {}
+  virtual void onLinkEnd() {}
 };
 
 struct TextExtractor {
@@ -257,6 +265,12 @@ struct TextExtractor {
   bool generatedRubyHidden = false;
   bool rubyDropped = false;
   bool inRp = false;
+  // The open <a> (its sink id, 0 = none, and its elementDepth) and the link the ruby base is in.
+  uint8_t linkId = 0;
+  int linkDepth = -1;
+  uint8_t rubyLinkId = 0;
+  // currentText was cut for a link only: the text goes on, so its leading space stays.
+  bool textContinues = false;
   std::string rubyBase;
   std::string rubyAnnotation;
 
@@ -296,7 +310,14 @@ struct TextExtractor {
     if (currentText.empty()) currentTextOffset = visibleTextOffset;
   }
   void beginRubyBaseIfEmpty() {
+    noteRubyBaseLink();
     if (rubyBase.empty()) rubyBaseOffset = visibleTextOffset;
+  }
+  void noteRubyBaseLink() {
+    if (rubyBase.empty() || linkId != 0) rubyLinkId = linkId;
+  }
+  void addLinkText(const char* s, const int len) {
+    if (linkId != 0 && sink) sink->onLinkText(s, len);
   }
 
   // Furigana-glossary harvest (owned by the layout sink; see RubyGlossary). Mono-ruby
@@ -503,6 +524,7 @@ struct TextExtractor {
     run.indentQuarters = currentIndent();
     run.scale8 = currentScale8();
     run.fontSlot = currentFontSlot();
+    run.linkId = inRuby ? rubyLinkId : linkId;
     currentRuns.push_back(std::move(run));
   }
 
@@ -518,7 +540,9 @@ struct TextExtractor {
     bool longer = false;
     for (size_t i = first; i < currentRuns.size(); i++) {
       const RubyRun& r = currentRuns[i];
-      if (r.rubyText.empty() || r.style != currentRuns[first].style) return;
+      if (r.rubyText.empty() || r.style != currentRuns[first].style || r.linkId != currentRuns[first].linkId) {
+        return;
+      }
       if (chars(r.rubyText) > 2 * chars(r.baseText)) longer = true;
     }
     if (!longer) return;
@@ -530,7 +554,17 @@ struct TextExtractor {
     currentRuns.erase(currentRuns.begin() + static_cast<std::ptrdiff_t>(first + 1), currentRuns.end());
   }
 
+  // Closes the run where a link starts or ends. The text goes on, as if the link were not there.
+  void flushCurrentTextAtLink() {
+    const bool continues = !currentText.empty() || textContinues;
+    flushCurrentText();
+    // Each link leaves runs behind without currentText ever growing (see SOFT_FLUSH_RUNS).
+    if (currentRuns.size() >= SOFT_FLUSH_RUNS) emitRuns(false);
+    textContinues = continues;
+  }
+
   void flushCurrentText() {
+    textContinues = false;
     if (currentText.empty()) return;
     // COPY, don't move, while the heap allows it: moving handed currentText's grown buffer to a
     // transient RubyRun and restarted this one at TEXT_RESERVE_HINT, so every paragraph re-grew it
@@ -866,6 +900,17 @@ struct TextExtractor {
         }
       }
     }
+    if (self->linkDepth < 0 && strcasecmp(name, "a") == 0 && self->sink) {
+      const char* href = nullptr;
+      for (int i = 0; atts[i] && !href; i += 2) {
+        if (strcmp(atts[i], "href") == 0) href = atts[i + 1];
+      }
+      if (epub_link::isInternal(href)) {
+        self->flushCurrentTextAtLink();
+        self->linkId = self->sink->onLinkStart(href, self->visibleTextOffset);
+        self->linkDepth = self->elementDepth;
+      }
+    }
     if (isBoldTag(name) || hasClass(atts, "bold")) {
       if (self->boldStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
@@ -911,7 +956,9 @@ struct TextExtractor {
         // replacement text instead (alt / filename codepoint / geta mark).
         self->beginTextRunIfEmpty();
         self->anchorsPending = 0;
-        self->currentText += gaijiReplacementText(src ? src : "", alt ? alt : "");
+        const std::string replacement = gaijiReplacementText(src ? src : "", alt ? alt : "");
+        self->addLinkText(replacement.data(), static_cast<int>(replacement.size()));
+        self->currentText += replacement;
       } else if (src && src[0] != '\0') {
         // Complete the paragraph built so far, then emit the image in document order. (For the
         // rare mid-paragraph image this places the partial text before the image, where the old
@@ -1030,6 +1077,12 @@ struct TextExtractor {
     }
     self->closeFontScaleAt(self->elementDepth);
     self->closeFontSlotAt(self->elementDepth);
+    if (self->linkDepth >= 0 && self->linkDepth - 1 == self->elementDepth) {
+      self->flushCurrentTextAtLink();
+      if (self->linkId != 0) self->sink->onLinkEnd();
+      self->linkId = 0;
+      self->linkDepth = -1;
+    }
     if (self->boldStack.closesHere(self->elementDepth)) {
       self->flushCurrentText();
       self->boldStack.close();
@@ -1087,12 +1140,14 @@ struct TextExtractor {
     }
     if (self->skipDepth >= 0) return;
     if (self->inRp) return;
+    if (!self->inRt) self->addLinkText(s, len);
     if (self->inRt) {
       self->anchorsPending = 0;
       self->appendChecked(self->rubyAnnotation, s, static_cast<size_t>(len));
     } else if (self->inRuby) {
       self->anchorsPending = 0;
       if (self->boxOpenedAtDepth >= 0) self->boxHasText = true;  // a ruby word is the block's text too
+      self->noteRubyBaseLink();
       if (self->rubyBase.empty()) self->rubyBaseOffset = offsetOfThisRun;
       self->appendChecked(self->rubyBase, s, static_cast<size_t>(len));
     } else {
@@ -1107,7 +1162,9 @@ struct TextExtractor {
       // empty page BEFORE a cover chapter's image page. Only leading whitespace is dropped;
       // intentional blank lines arrive as explicit '\n' from <br/> in startElement, and
       // whitespace inside running text lands with currentText already non-empty.
-      if (self->currentText.empty()) {
+      if (self->currentText.empty() && self->textContinues) {
+        self->currentTextOffset = offsetOfThisRun;
+      } else if (self->currentText.empty()) {
         int firstInk = 0;
         while (firstInk < len &&
                (s[firstInk] == '\n' || s[firstInk] == '\r' || s[firstInk] == '\t' || s[firstInk] == ' ')) {
@@ -1161,6 +1218,7 @@ struct TextExtractor {
       }
 
       if (self->inRp) return;
+      if (!self->inRt) self->addLinkText(resolved.data(), static_cast<int>(resolved.size()));
       self->anchorsPending = 0;
       if (self->inRt) {
         self->rubyAnnotation.append(resolved);
@@ -1186,6 +1244,8 @@ namespace {
 //           patched post-stream)
 //   page records (variable length, written as pages are laid out)
 //   footer at indexOffset: pageCount x u32 file offset of each page record
+//   link table: u16 count, count x u16 page number
+//   anchor table
 // The footer lets loadSectionFile() open a chapter by reading only the header + 4 bytes/page,
 // and getPage() seek straight to one page -- pages are never all resident in RAM.
 
@@ -1224,6 +1284,7 @@ void visitGlyphFields(Ar& ar, G& g) {
   uint8_t lineHeadFlush = g.lineHeadFlush;
   uint8_t scale8 = g.scale8;
   uint8_t fontSlot = g.fontSlot;
+  uint8_t linkId = g.linkId;
   ar(codepoint);
   ar(column);
   ar(row);
@@ -1237,6 +1298,7 @@ void visitGlyphFields(Ar& ar, G& g) {
   ar(lineHeadFlush);
   ar(scale8);
   ar(fontSlot);
+  ar(linkId);
   ar(g.textId);
   if constexpr (!std::is_const_v<G>) {
     g.codepoint = codepoint;
@@ -1249,6 +1311,7 @@ void visitGlyphFields(Ar& ar, G& g) {
     g.lineHeadFlush = lineHeadFlush;
     g.scale8 = scale8;
     g.fontSlot = fontSlot;
+    g.linkId = linkId;
   }
 }
 
@@ -1261,6 +1324,21 @@ void visitBoxFields(Ar& ar, R& r) {
   ar(r.edges);
 }
 
+template <typename Sink>
+void writeLinks(Sink& file, const std::vector<VerticalPageLink>& links) {
+  const auto count = static_cast<uint8_t>(std::min<size_t>(links.size(), MAX_LINKS_PER_PAGE));
+  serialization::writePod(file, count);
+  for (uint8_t i = 0; i < count; i++) {
+    const VerticalPageLink& link = links[i];
+    serialization::writePod(file, link.id);
+    serialization::writePod(file, link.continued);
+    const auto labelLen = static_cast<uint8_t>(strnlen(link.entry.number, FOOTNOTE_NUMBER_LEN - 1));
+    serialization::writePod(file, labelLen);
+    file.write(reinterpret_cast<const uint8_t*>(link.entry.number), labelLen);
+    serialization::writeString(file, link.entry.href);
+  }
+}
+
 // Sink is HalFile (direct, the historical path) or serialization::BufWriter
 // (whole page into RAM, flushed with one file.write) -- identical byte layout.
 template <typename Sink>
@@ -1269,6 +1347,8 @@ bool writePage(Sink& file, const VerticalPage& page) {
   // learn the current page's source position from the page it already loaded, with no extra
   // seek per turn (the reverse direction uses the index table -- see readPageStartOffsets).
   serialization::writePod(file, page.visibleTextOffset);
+  // Second, so loadSectionFootnotes() reads a page's links without the glyphs after them.
+  writeLinks(file, page.links);
   const bool isImg = page.isImagePage();
   serialization::writePod(file, isImg);
   if (isImg) {
@@ -1314,8 +1394,39 @@ bool writePage(Sink& file, const VerticalPage& page) {
 // cache and trigger an expensive rebuild loop.
 enum class ReadResult { Ok, HeapRefused, Corrupt };
 
+ReadResult readLinks(HalFile& file, std::vector<VerticalPageLink>& links) {
+  links.clear();
+  uint8_t count = 0;
+  if (!serialization::readPod(file, count) || count > MAX_LINKS_PER_PAGE) return ReadResult::Corrupt;
+  if (count == 0) return ReadResult::Ok;
+  const uint32_t bytes = count * static_cast<uint32_t>(sizeof(VerticalPageLink));
+  if (links.capacity() < count && ESP.getMaxAllocHeap() < bytes + 2 * 1024) {
+    LOG_ERR("VSC", "Page links need %u bytes, maxAlloc=%u; refusing read", bytes, ESP.getMaxAllocHeap());
+    return ReadResult::HeapRefused;
+  }
+  links.reserve(count);
+  for (uint8_t i = 0; i < count; i++) {
+    if (ESP.getMaxAllocHeap() < FOOTNOTE_HREF_LEN + 2 * 1024) {
+      LOG_ERR("VSC", "Link %u needs an href, maxAlloc=%u; refusing read", i, ESP.getMaxAllocHeap());
+      return ReadResult::HeapRefused;
+    }
+    VerticalPageLink& link = links.emplace_back();
+    uint8_t labelLen = 0;
+    if (!serialization::readPod(file, link.id) || !serialization::readPod(file, link.continued) ||
+        !serialization::readPod(file, labelLen) || labelLen >= FOOTNOTE_NUMBER_LEN ||
+        file.read(reinterpret_cast<uint8_t*>(link.entry.number), labelLen) != labelLen ||
+        !serialization::tryReadString(file, link.entry.href, FOOTNOTE_HREF_LEN - 1)) {
+      LOG_ERR("VSC", "Corrupt page record: link %u of %u", i, count);
+      return ReadResult::Corrupt;
+    }
+    link.entry.number[labelLen] = '\0';
+  }
+  return ReadResult::Ok;
+}
+
 ReadResult readPage(HalFile& file, VerticalPage& page) {
   serialization::readPod(file, page.visibleTextOffset);
+  if (const ReadResult links = readLinks(file, page.links); links != ReadResult::Ok) return links;
   page.glyphs.clear();
   page.boxes.clear();
   page.texts.clear();
@@ -1472,6 +1583,91 @@ struct LayoutPageSink final : ParagraphSink {
   // RubyGlossary's per-section cap, so worst case is a few KB of short strings.
   std::vector<RubyGlossary::Pair> rubyHarvest;
 
+  // Links opened and not yet on a finished page for good, oldest first: an id on a glyph only means
+  // something next to its entry here, which writeOne() copies into the page. Bounded by the text in
+  // flight between the parser and the page writer.
+  struct PendingLink {
+    VerticalPageLink link;
+    uint32_t start = 0;  // visible text offset
+    int labelLen = 0;
+  };
+  // Larger batches have more text in flight. Below the 255 ids there are, so none repeats in here.
+  static constexpr size_t MAX_PENDING_LINKS = std::min<size_t>(64 * vertical_batch::kScale, 240);
+  // Text is laid out early from here on, so that short links close together do not reach the limit.
+  static constexpr size_t FLUSH_PENDING_LINKS = MAX_PENDING_LINKS * 3 / 4;
+  std::vector<PendingLink> pendingLinks;
+  uint8_t lastLinkId = 0;
+  // Page of each link for the chapter's list, in order.
+  std::vector<uint16_t> listedLinkPages;
+  bool droppedLinkForHeap = false;
+
+  template <typename T>
+  bool canGrow(const std::vector<T>& v) {
+    if (v.size() < v.capacity()) return true;
+    if (TextExtractor::canAllocate(std::max<size_t>(4, v.capacity() * 2) * sizeof(T))) return true;
+    droppedLinkForHeap = true;
+    return false;
+  }
+
+  uint8_t onLinkStart(const char* href, const uint32_t visibleTextOffset) override {
+    const size_t hrefLen = strnlen(href, FOOTNOTE_HREF_LEN);
+    // A cut target would lead somewhere else.
+    if (failed || hrefLen == FOOTNOTE_HREF_LEN) return 0;
+    if (pendingLinks.size() >= MAX_PENDING_LINKS) {
+      LOG_DBG("VSC", "Too many links close together; '%s' left out", href);
+      return 0;
+    }
+    if (!canGrow(pendingLinks)) return 0;
+    if (!TextExtractor::canAllocate(hrefLen + 1)) {
+      droppedLinkForHeap = true;
+      return 0;
+    }
+    lastLinkId = lastLinkId == UINT8_MAX ? 1 : static_cast<uint8_t>(lastLinkId + 1);
+    PendingLink& pending = pendingLinks.emplace_back();
+    pending.link.id = lastLinkId;
+    pending.link.entry.href.assign(href, hrefLen);
+    pending.start = visibleTextOffset;
+    return lastLinkId;
+  }
+  void onLinkText(const char* s, const int len) override {
+    if (pendingLinks.empty()) return;
+    PendingLink& pending = pendingLinks.back();
+    pending.labelLen = epub_link::appendLabel(pending.link.entry.number, pending.labelLen, s, len);
+  }
+
+  // Gives a finished page the links its characters are in, and forgets the links that end before it.
+  void attachLinks(VerticalPage& p) {
+    p.links.clear();
+    if (pendingLinks.empty()) return;
+    // A link whose successor starts before this page is over before it.
+    size_t done = 0;
+    while (done + 1 < pendingLinks.size() && pendingLinks[done + 1].start < p.visibleTextOffset) done++;
+    pendingLinks.erase(pendingLinks.begin(), pendingLinks.begin() + static_cast<std::ptrdiff_t>(done));
+    size_t last = 0;
+    for (size_t i = 0; i < pendingLinks.size(); i++) {
+      PendingLink& pending = pendingLinks[i];
+      const uint8_t id = pending.link.id;
+      if (std::none_of(p.glyphs.begin(), p.glyphs.end(), [id](const VerticalGlyph& g) { return g.linkId == id; })) {
+        continue;
+      }
+      last = i;
+      if (p.links.size() >= MAX_LINKS_PER_PAGE) continue;
+      if (!canGrow(p.links) || !TextExtractor::canAllocate(pending.link.entry.href.size() + 1)) {
+        droppedLinkForHeap = true;
+        continue;
+      }
+      VerticalPageLink& link = p.links.emplace_back(pending.link);
+      epub_link::trimLabel(link.entry.number);
+      if (link.continued || link.entry.number[0] == '\0') continue;
+      pending.link.continued = true;
+      if (listedLinkPages.size() < MAX_LINKS_PER_CHAPTER && canGrow(listedLinkPages)) {
+        listedLinkPages.push_back(static_cast<uint16_t>(pageOffsets.size()));
+      }
+    }
+    // Only the last link on the page can go on into the next one.
+    pendingLinks.erase(pendingLinks.begin(), pendingLinks.begin() + static_cast<std::ptrdiff_t>(last));
+  }
+
   void onBlockStyleStart(const VerticalBlockParams& params) override { layout.markBlockStart(params); }
   void onBlockStyleSet(const VerticalBlockParams& params) override { layout.setOpenBlockParams(params); }
   void onBlockStyleEnd() override { layout.markBlockEnd(); }
@@ -1581,6 +1777,8 @@ struct LayoutPageSink final : ParagraphSink {
       if (last.visibleTextOffset + utf8Count(last.baseText) <= anchorOffset) {
         if (anchorPreviewOnly) {
           runs.clear();
+          // No page comes of this text to drop its links. The last one may go on past the anchor.
+          if (pendingLinks.size() > 1) pendingLinks.erase(pendingLinks.begin(), pendingLinks.end() - 1);
           return;
         }
       } else {
@@ -1708,6 +1906,7 @@ struct LayoutPageSink final : ParagraphSink {
           slice.baseText = base.substr(pos, end - pos);
           slice.style = run.style;
           slice.emphasis = run.emphasis;
+          slice.linkId = run.linkId;
           slice.visibleTextOffset = run.visibleTextOffset + cpConsumed;
           cpConsumed += static_cast<uint32_t>(chars);
           pushRun(std::move(slice));
@@ -1722,7 +1921,10 @@ struct LayoutPageSink final : ParagraphSink {
       layout.addAnnotatedParagraph(chunk, !firstChunkOfParagraph);
     }
     runs.clear();  // free this paragraph's text now -- layout owns its own copy in the stream
-    if (layout.pendingCount() >= BATCH_CHARS) flushText();
+    if (layout.pendingCount() >= BATCH_CHARS ||
+        (pendingLinks.size() >= FLUSH_PENDING_LINKS && layout.pendingCount() > 0)) {
+      flushText();
+    }
   }
 
   void onImage(const std::string& src, const uint32_t visibleTextOffset) override {
@@ -1764,9 +1966,7 @@ struct LayoutPageSink final : ParagraphSink {
     writeOne(imagePage);
   }
 
-  static void writePageCallback(void* ctx, const VerticalPage& page) {
-    static_cast<LayoutPageSink*>(ctx)->writeOne(page);
-  }
+  static void writePageCallback(void* ctx, VerticalPage& page) { static_cast<LayoutPageSink*>(ctx)->writeOne(page); }
 
   // isFinalFlush must be true ONLY for the chapter's true last flush (see the caller in
   // streamParseAndLayout(), after extractor.flushParagraph()) -- every mid-chapter call (the
@@ -1862,8 +2062,9 @@ struct LayoutPageSink final : ParagraphSink {
 #endif
   }
 
-  void writeOne(const VerticalPage& p) {
+  void writeOne(VerticalPage& p) {
     if (failed) return;  // a cancel latched mid-batch: the rest of this batch is discarded too
+    attachLinks(p);
     if (anchorPreviewOnly) {
       // The first page from the anchor is all a preview build makes: draw it and stop.
       if (!anchorReached) return;
@@ -2638,6 +2839,10 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
       ESP.getFreeHeap() >= kInitialAnchorBytes + kOffsetHeadroom) {
     buildAnchors_.reserve(kInitialAnchorCapacity);
   }
+  constexpr size_t kInitialLinkCapacity = 16;
+  if (TextExtractor::canAllocate(kInitialLinkCapacity * sizeof(LayoutPageSink::PendingLink))) {
+    b.sink.pendingLinks.reserve(kInitialLinkCapacity);
+  }
 
   b.parser = XML_ParserCreate(nullptr);
   if (!b.parser) {
@@ -2792,7 +2997,8 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   // arbitrary fill levels, so the same usable-now/rebuild-next-open path applies (and the same
   // rebuildingFromStale_ guard breaks the loop when a retry degrades again).
   lastBuildDroppedForHeap_ = lastBuildDroppedForHeap_ || b.layout.everDroppedForHeap() || b.layout.everSplitForHeap() ||
-                             b.extractor.droppedTextForHeap;
+                             b.extractor.droppedTextForHeap || b.sink.droppedLinkForHeap;
+  if (b.sink.droppedLinkForHeap) LOG_ERR("VSC", "Link dropped on low heap; chapter is incomplete");
   if (b.extractor.droppedTextForHeap) LOG_ERR("VSC", "Text dropped on low heap; chapter is incomplete");
   // A page drawn between slices leaves the layout unchanged; only starved measurements make it stale.
   if (b.starvedInLayout > 0) {
@@ -2811,6 +3017,10 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   for (const uint32_t off : pageOffsets_) {
     serialization::writePod(file, off);
   }
+  linkTableOffset_ = static_cast<uint32_t>(file.position());
+  const auto listedLinks = static_cast<uint16_t>(b.sink.listedLinkPages.size());
+  serialization::writePod(file, listedLinks);
+  for (const uint16_t page : b.sink.listedLinkPages) serialization::writePod(file, page);
   anchorTableOffset_ = static_cast<uint32_t>(file.position());
   const auto anchorCount = static_cast<uint16_t>(buildAnchors_.size());
   serialization::writePod(file, anchorCount);
@@ -2992,9 +3202,18 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
     }
   }
 
+  linkTableOffset_ = indexOffset + static_cast<uint32_t>(cachedPageCount) * sizeof(uint32_t);
+  uint16_t listedLinks = 0;
+  if (!file.seek(linkTableOffset_) || !serialization::readPod(file, listedLinks)) {
+    pageOffsets_.clear();
+    file.close();
+    LOG_ERR("VSC", "Truncated link table in cache");
+    clearCache();
+    return false;
+  }
+  anchorTableOffset_ = linkTableOffset_ + sizeof(listedLinks) + listedLinks * sizeof(uint16_t);
   file.close();
   pageCount = cachedPageCount;
-  anchorTableOffset_ = indexOffset + static_cast<uint32_t>(cachedPageCount) * sizeof(uint32_t);
   LOG_DBG("VSC", "Opened cache: %u vertical pages (index only, %u bytes resident)", pageCount,
           static_cast<unsigned>(pageOffsets_.size() * sizeof(uint32_t)));
   return true;
@@ -3046,6 +3265,45 @@ std::optional<uint32_t> VerticalSection::getVisibleTextOffsetForPage(const int p
 std::optional<int> VerticalSection::getPageForSavedText(const uint32_t offset, const int savedPage) const {
   if (getVisibleTextOffsetForPage(savedPage) == offset) return savedPage;
   return getPageForVisibleTextOffset(offset);
+}
+
+bool VerticalSection::loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const {
+  out.clear();
+  if (build_ || linkTableOffset_ == 0 || pageCount == 0) return false;
+  HalFile file;
+  if (!Storage.openFileForRead("VSC", filePath, file) || !file.seek(linkTableOffset_)) return false;
+  uint16_t count = 0;
+  if (!serialization::readPod(file, count) || count > MAX_LINKS_PER_CHAPTER) return false;
+  if (count == 0) return true;
+  std::vector<VerticalPageLink> links;  // of the page read last
+  const size_t bytes = count * sizeof(out[0]);
+  if (!TextExtractor::canAllocate(bytes)) {
+    LOG_ERR("VSC", "Link list needs %u bytes, maxAlloc=%u", static_cast<unsigned>(bytes), ESP.getMaxAllocHeap());
+    return false;
+  }
+  out.reserve(count);
+  // One table entry per link, so a page with several is named several times in a row.
+  int lastPage = -1;
+  for (uint16_t i = 0; i < count; i++) {
+    uint16_t page = 0;
+    if (!file.seek(linkTableOffset_ + sizeof(count) + i * sizeof(page)) || !serialization::readPod(file, page) ||
+        page >= pageOffsets_.size()) {
+      break;
+    }
+    if (page == lastPage) continue;
+    lastPage = page;
+    if (!file.seek(pageOffsets_[page] + sizeof(VerticalPage::visibleTextOffset)) ||
+        readLinks(file, links) != ReadResult::Ok) {
+      break;
+    }
+    for (VerticalPageLink& link : links) {
+      if (link.continued || link.entry.number[0] == '\0' || out.size() >= count) continue;
+      out.emplace_back(page, std::move(link.entry));
+    }
+  }
+  if (out.size() == count) return true;
+  out.clear();  // the next menu or panel tries again
+  return false;
 }
 
 std::optional<int> VerticalSection::getPageForAnchor(const std::string& anchor) const {
