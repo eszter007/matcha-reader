@@ -115,6 +115,8 @@ class ReaderActivity : public Activity {
   bool renderEndOfBook(const char* logTag);
   void disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
   void notePageTurn(bool forward, bool succeeded);
+  // A Bluetooth remote turn: ActivityManager calls pageTurn() directly, bypassing notePageTurn().
+  void noteRemoteTurn() { pageTurned.store(true, std::memory_order_release); }
   void flushReaderSession();
 
  public:
@@ -136,6 +138,12 @@ class ReaderActivity : public Activity {
  private:
   unsigned long readingSessionStartMs = 0;
   int enterPercent = -1;  // the book's saved progress when it was opened
+  // An open counts as a session only once a page was turned or a minute passed (BookStats).
+  static constexpr unsigned long SESSION_MIN_MS = 60000;
+  unsigned long openedMs = 0;
+  std::atomic<bool> pageTurned{false};
+  bool sessionCounted = false;
+  void countSessionIfEarned(bool byTime);
   bool syncedPositionOffered = false;
   bool hyphenationPackOffered = false;
 };

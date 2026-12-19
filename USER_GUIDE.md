@@ -1999,9 +1999,9 @@ so switching language changes only how they look.
 back and forth over the same word does not count it twice. **Sentences saved** counts the cards added to your
 sentence-mining file.
 
-A session is one opening of the book. Opening the reader menu or settings in between does not start a new one.
-Waking the device from sleep back into the book does, so an evening with a few sleeps in it shows as several
-sessions.
+A session is one opening of the book in which you turned a page or stayed on it for a minute. Opening the reader
+menu or settings in between does not start a new one. Waking the device into the book and leaving without reading
+does not count, but waking it and reading on does, so an evening with a few sleeps in it can show as several sessions.
 
 Books you read before per-book insights existed show "No reading recorded yet" until you open them again. Your
 Insights totals still include that reading.

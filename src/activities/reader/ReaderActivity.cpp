@@ -54,6 +54,7 @@ std::unique_ptr<Activity> ReaderActivity::create(GfxRenderer& renderer, MappedIn
 }
 
 void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
+  if (succeeded) pageTurned.store(true, std::memory_order_release);
   sessionReporter.noteTurn(forward, succeeded);
   paceForwardPending.store(forward && succeeded, std::memory_order_release);
 }
@@ -127,6 +128,7 @@ void ReaderActivity::onEnter() {
   }
 
   readingSessionStartMs = millis();
+  openedMs = readingSessionStartMs;
   enterPercent = loadOwnBookProgress(bookPath);
   onReaderEnter();
   BookStats::recordOpen(bookPath.c_str());
@@ -147,6 +149,7 @@ void ReaderActivity::rememberBookOnceRendered() {
 
 void ReaderActivity::onExit() {
   Activity::onExit();
+  countSessionIfEarned(false);
   ReaderUtils::flushReadingStats(readingSessionStartMs, true, hasBook() ? bookPath.c_str() : nullptr,
                                  hasBook() ? getBookLanguage() : nullptr);
   // The book's CJK companion policy ends with the book: Home asks again, at the UI size, if a
@@ -194,7 +197,20 @@ void ReaderActivity::onExit() {
   endOfBookOptionsReady.store(false, std::memory_order_release);
 }
 
-void ReaderActivity::prepareForSleep() { flushReaderSession(); }
+void ReaderActivity::prepareForSleep() {
+  countSessionIfEarned(false);
+  flushReaderSession();
+}
+
+// Loop task only. A wake into the open book that leaves at once is not a session. byTime: the
+// reader is on screen (loop), so time since opening is time on the page.
+void ReaderActivity::countSessionIfEarned(const bool byTime) {
+  if (sessionCounted || !hasBook()) return;
+  const bool earned = pageTurned.load(std::memory_order_acquire) || (byTime && millis() - openedMs >= SESSION_MIN_MS);
+  if (!earned) return;
+  sessionCounted = true;
+  BookStats::recordSession(bookPath.c_str());
+}
 
 // Home and the next reader need the user's font again after a reader that released it.
 void ReaderActivity::restoreReaderFonts() {
@@ -221,6 +237,7 @@ void ReaderActivity::loop() {
   // Here rather than in each format's readerLoop(): every reader routes through this, and the
   // write it defers (APP_STATE + Recent Books) belongs on the loop task, not the render task.
   rememberBookOnceRendered();
+  countSessionIfEarned(true);
   // Once per open, after the first page is up; enterPercent is this reader's own saved progress.
   if (!syncedPositionOffered && pageRendered.load(std::memory_order_acquire) && !isAtEndOfBook()) {
     syncedPositionOffered = true;
