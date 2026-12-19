@@ -26,7 +26,6 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <ResidentFiles.h>
 #include <Serialization.h>
 #include <TrustedTime.h>
 #include <Utf8.h>
@@ -716,80 +715,25 @@ int EpubReaderActivity::bookmarkPercent(const void* ctx, const BookmarkEntry& bo
                                   bookmark.computedChapterPageCount);
 }
 
-// Counts one uncounted spine file while the page sits idle, so the status bar's book total becomes
-// exact without opening every chapter. Any input stops the count; the file is counted again later.
-void EpubReaderActivity::stepCharScan() {
-  constexpr unsigned long CHAR_SCAN_IDLE_MS = 3000;
-  constexpr int SAVE_EVERY = 8;
-  // Decompressing a file needs a 32 KB window plus chunk buffers in one block.
-  constexpr size_t CHAR_SCAN_MIN_MAX_ALLOC = 34 * 1024;
+PageRest EpubReaderActivity::pageRest() const {
+  return {verticalLoad_.loading() || (section && section->isBuilding()), overlay != Overlay::None,
+          lastRenderCompleteMs};
+}
+
+void EpubReaderActivity::stepCharCount() {
   if (!wantCharCounts() || !epub) return;
-  if (storedCharsLoadFailed) return;
-  if (!storedChars.loaded()) {
-    if (!storedChars.load(*epub)) {
-      storedCharsLoadFailed = true;
-      return;
-    }
+  if (!idleWork_.charCountsLoaded()) {
+    if (!idleWork_.loadCharCounts(*epub)) return;
     // The first page was drawn before the stored counts were read: show them.
-    storedCharsChanged.store(true, std::memory_order_relaxed);
     requestUpdate();
   }
-  // A laid-out file's own count is the reference and replaces the stored one.
-  {
-    const uint32_t live = verticalSection ? verticalSection->readableChars : section ? section->readableChars : 0;
-    if (live > 0 && storedChars.get(currentSpineIndex) != live) {
-      storedChars.set(currentSpineIndex, live);
-      storedCharsChanged.store(true, std::memory_order_relaxed);
-    }
-  }
-  if (overlay != Overlay::None || lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < CHAR_SCAN_IDLE_MS) {
-    return;
-  }
-  if (verticalLoad_.loading() || (section && section->isBuilding()) || RenderLock::peek() || inputHeld() ||
-      charScanErrors > epub->getSpineItemsCount()) {
-    return;
-  }
-  if (ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP || ESP.getMaxAllocHeap() <= CHAR_SCAN_MIN_MAX_ALLOC) return;
-  const int spine = storedChars.nextUnknown(charScanNext);
-  if (spine < 0) {
-    if (charScanUnsaved > 0) {
-      storedChars.save(*epub);
-      charScanUnsaved = 0;
-      // The book is fully counted: one redraw drops the "~". Single counts wait for the next page.
-      requestUpdate();
-    }
-    return;
-  }
-  bool cancelled = false;
-  uint32_t chars = 0;
-  const auto t0 = millis();
-  HalPowerManager::Lock powerLock;
-  const bool ok = BookCharCounts::count(
-      epub, spine,
-      [](void* ctx) {
-        if (!inputHeld()) return false;
-        *static_cast<bool*>(ctx) = true;
-        return true;
-      },
-      &cancelled, chars);
-  if (ok) {
-    storedChars.set(spine, chars);
-    charScanNext = spine + 1;
-    storedCharsChanged.store(true, std::memory_order_relaxed);
-    LOG_DBG("ERS", "Counted spine %d: %u chars in %lums", spine, static_cast<unsigned>(chars), millis() - t0);
-    if (++charScanUnsaved >= SAVE_EVERY) {
-      storedChars.save(*epub);
-      charScanUnsaved = 0;
-    }
-  } else if (!cancelled) {
-    // Unreadable this session: move on. Not stored, so the next session tries it again.
-    charScanNext = spine + 1;
-    charScanErrors++;
-  }
+  const uint32_t live = verticalSection ? verticalSection->readableChars : section ? section->readableChars : 0;
+  if (live > 0) idleWork_.setCharCount(currentSpineIndex, live);
+  if (idleWork_.stepCharCount(pageRest(), epub, RENDER_MIN_FREE_HEAP, &inputHeld)) requestUpdate();
 }
 
 void EpubReaderActivity::onReaderExit() {
-  if (epub) storedChars.save(*epub);
+  if (epub) idleWork_.saveCharCounts(*epub);
   savePageGlyphSnapshot();
   bookFonts.unload(renderer);
   saveTextSettingsIfDirty();  // a Text/Page change made with a panel still open
@@ -958,7 +902,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
     return;
   }
   std::vector<std::string> dictionaryFolders;
-  lookupDictionaryFolders(dictionaryFolders);
+  ReaderIdleWork::dictionaryFolders(effectiveLanguage(), dictionaryFolders);
   // The StarDict picker only reads horizontal pages, so in vertical text it counts as no dictionary.
   if (dictionaryFolders.empty() || verticalSection) {
     // No usable dictionary for this language: a hold on a word is then a clipping on that word, finger
@@ -1460,10 +1404,12 @@ bool EpubReaderActivity::runBackgroundWork() {
   stepRemote();
   if (stepOrientation()) return true;
   if (stepImageRefine()) return true;
-  stepSpxBuild();
-  stepLookupPrescan();
-  stepDictionaryIndexing();
-  stepCharScan();
+  idleWork_.stepSpxBuild(pageRest(), epub.get(), isJapaneseBook() || isChineseBook());
+  idleWork_.stepLookupScan(pageRest(), epub.get(), isJapaneseBook() || isChineseBook(), currentSpineIndex,
+                           shownPage(-1), {this, &fillLookupScan});
+  // Japanese, and Chinese with its converted dictionary, look up through the scan panel instead.
+  if (epub && !hideGenericLookup()) idleWork_.stepDictionaryIndexing(pageRest(), effectiveLanguage_);
+  stepCharCount();
   stepGlyphPrewarm();
   stepPartialExtension();
   stepVerticalBuild();
@@ -2249,10 +2195,7 @@ void EpubReaderActivity::applyLanguageOverride(const int8_t choice) {
 
 void EpubReaderActivity::applyLanguageState() {
   // The book's language picks its dictionaries: index the new ones, not the old.
-  dictIndexer_.reset();
-  dictIndexFolders_.clear();
-  dictIndexNext_ = 0;
-  dictIndexListed_ = false;
+  idleWork_.restartDictionaryIndexing();
   refreshBookScript();
   // A forced-vertical flag left over from a different language no longer applies.
   if (verticalOverride == 1 && !isCjkBook()) {
@@ -5388,8 +5331,7 @@ void EpubReaderActivity::updateChapterPageSpan(const uint16_t viewportWidth, con
   const bool wantChars = wantCharCounts();
   if (chapterSpanSpine == currentSpineIndex && chapterSpanLivePages == livePages &&
       chapterSpanLiveTotal == liveTotalPages && chapterSpanVertical == vertical &&
-      chapterSpanBuildActive == buildActive && chapterSpanChars == wantChars &&
-      !storedCharsChanged.exchange(false, std::memory_order_relaxed)) {
+      chapterSpanBuildActive == buildActive && chapterSpanChars == wantChars && !idleWork_.takeCharCountsChanged()) {
     return;
   }
   chapterSpanChars = wantChars;
@@ -5519,8 +5461,8 @@ void EpubReaderActivity::updateChapterPageSpan(const uint16_t viewportWidth, con
       prevCumulative = cumulative;
       uint32_t chars = spineCharsReal[i];
       bool known = chars > 0;
-      if (!known && storedChars.get(i) != BookCharCounts::UNKNOWN) {
-        chars = storedChars.get(i);
+      if (!known && idleWork_.charCount(i) != BookCharCounts::UNKNOWN) {
+        chars = idleWork_.charCount(i);
         known = true;
       }
       const auto add = [&](Sum& sum) {
@@ -6965,120 +6907,28 @@ bool EpubReaderActivity::repaintPageForPanel() {
   return true;
 }
 
-void EpubReaderActivity::stepDictionaryIndexing() {
-  constexpr unsigned long INDEX_REST_MS = 1500;  // after the page is up: past a run of turns
-  constexpr uint32_t INDEX_SLICE_MS = 20;
-  constexpr uint32_t INDEX_MIN_ALLOC = 40 * 1024;    // to start: the build holds ~5 KB for over a minute
-  constexpr uint32_t INDEX_SLICE_ALLOC = 20 * 1024;  // to keep going: page and section work come first
-  // Japanese, and Chinese with its converted dictionary, look up through the scan panel instead.
-  if (!epub || hideGenericLookup() || prescan_ || ESP.getMaxAllocHeap() < INDEX_SLICE_ALLOC ||
-      verticalLoad_.loading() || (section && section->isBuilding()) || overlay != Overlay::None ||
-      lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < INDEX_REST_MS || mappedInput.anyButtonDownRaw() ||
-      RenderLock::peek()) {
-    return;
+bool EpubReaderActivity::fillLookupScan(void* ctx, const int page, WordSelectionScan& scan) {
+  auto* self = static_cast<EpubReaderActivity*>(ctx);
+  // Built exactly as the panel builds its scan, or the cache would not match it.
+  std::string tail;
+  uint32_t tailParagraph = 0;
+  if (self->verticalSection) {
+    const VerticalPage* vpage = self->verticalSection->getPage();
+    if (!vpage || vpage->isImagePage()) return false;
+    tailParagraph = self->verticalLookupTail(tail, nullptr);
+    vpage = self->verticalSection->getPage();  // the tail's getPage() may have re-faulted the slot
+    if (!vpage) return false;
+    scan.initFromVerticalPage(*vpage, verticalCellPx(self->renderer, self->effectiveReaderFontId()));
+  } else {
+    const auto hpage = self->section->loadPage(page);
+    if (!hpage) return false;
+    std::string miningTail;
+    self->horizontalLookupTail(page, tail, miningTail);
+    // The panel adds line geometry; the cache keys on the text alone, so it matches without it.
+    scan.initFromPage(*hpage, nullptr);
   }
-  if (!dictIndexListed_) {
-    dictIndexListed_ = true;
-    lookupDictionaryFolders(dictIndexFolders_);
-  }
-  if (!dictIndexer_) {
-    if (dictIndexNext_ >= dictIndexFolders_.size() || ESP.getMaxAllocHeap() < INDEX_MIN_ALLOC) return;
-    auto builder = makeUniqueNoThrow<Dictionary::IndexBuilder>();
-    if (!builder) return;
-    const std::string& folder = dictIndexFolders_[dictIndexNext_++];
-    if (!builder->start(folder.c_str())) return;  // already indexed, or could not start: next tick tries the next
-    LOG_INF("ERS", "Indexing dictionary %s in the background", folder.c_str());
-    dictIndexer_ = std::move(builder);
-  }
-  if (dictIndexer_->step(INDEX_SLICE_MS) != Dictionary::IndexStep::Running) dictIndexer_.reset();
-}
-
-void EpubReaderActivity::stepSpxBuild() {
-  constexpr unsigned long SPX_REST_MS = 1500;  // after the page is up: past a run of turns
-  constexpr uint32_t SPX_SLICE_MS = 20;
-  constexpr uint32_t SPX_MIN_ALLOC = 20 * 1024;
-  if (spxChecked_ && !spxBuilder_) return;
-  if (!epub || !(isJapaneseBook() || isChineseBook()) || !DictIndex::isAvailable() || prescan_ ||
-      verticalLoad_.loading() || (section && section->isBuilding()) || overlay != Overlay::None ||
-      lastRenderCompleteMs == 0 || millis() - lastRenderCompleteMs < SPX_REST_MS || mappedInput.anyButtonDownRaw() ||
-      RenderLock::peek() || ESP.getMaxAllocHeap() < SPX_MIN_ALLOC) {
-    return;
-  }
-  if (!spxBuilder_) {
-    spxChecked_ = true;
-    auto builder = makeUniqueNoThrow<DictIndex::SpxBuilder>();
-    if (!builder || !builder->startNext()) return;
-    spxBuilder_ = std::move(builder);
-  }
-  const auto result = spxBuilder_->step(SPX_SLICE_MS);
-  if (result == DictIndex::SpxBuilder::Step::Running) return;
-  // Done or failed: go on with the next dictionary that needs one. A failure is not recorded, so
-  // the next time the book opens tries again.
-  if (!spxBuilder_->startNext()) spxBuilder_.reset();
-}
-
-void EpubReaderActivity::stepLookupPrescan() {
-  const ResidentFiles::LoadLimit oneLoad(1);       // one index load per slice, not a long stall
-  constexpr unsigned long PRESCAN_REST_MS = 1500;  // after the page is up: past a run of turns
-  constexpr uint32_t PRESCAN_SLICE_MS = 25;
-  constexpr uint32_t PRESCAN_MIN_ALLOC = 40 * 1024;
-  const int page = shownPage(-1);
-  if (prescan_ && (prescanSpine_ != currentSpineIndex || prescanPage_ != page)) {
-    prescan_.reset();  // the reader moved on
-    DictIndex::releaseCaches();
-  }
-  // Only where it is cheap to hold: the scan and the dictionary caches need internal heap the
-  // X3/X4 cannot spare in the background, and a lookup there still scans on open.
-  // Without a current .spx a page's scan takes tens of seconds: check for it first.
-  if (page < 0 || !epub || !spxChecked_ || spxBuilder_ || HalMemory::getPsramHeap().totalBytes == 0 ||
-      !DictIndex::isAvailable() || !(isJapaneseBook() || isChineseBook()) || verticalLoad_.loading() ||
-      (section && section->isBuilding()) || overlay != Overlay::None || lastRenderCompleteMs == 0 ||
-      millis() - lastRenderCompleteMs < PRESCAN_REST_MS || mappedInput.anyButtonDownRaw()) {
-    return;
-  }
-  const std::string cachePath = epub->getCachePath() + "/wlscan.bin";
-  if (!prescan_) {
-    if (prescanSpine_ == currentSpineIndex && prescanPage_ == page) return;  // done (or tried) here
-    if (ESP.getMaxAllocHeap() < PRESCAN_MIN_ALLOC) return;
-    RenderLock lock{RenderLock::Try{}};
-    if (!lock.held()) return;
-    auto scan = makeUniqueNoThrow<WordSelectionScan>();
-    if (!scan) return;
-    // Built exactly as the panel builds its scan, or the cache would not match it.
-    std::string tail;
-    uint32_t tailParagraph = 0;
-    if (verticalSection) {
-      const VerticalPage* vpage = verticalSection->getPage();
-      if (!vpage || vpage->isImagePage()) return;
-      tailParagraph = verticalLookupTail(tail, nullptr);
-      vpage = verticalSection->getPage();  // the tail's getPage() may have re-faulted the slot
-      if (!vpage) return;
-      scan->initFromVerticalPage(*vpage, verticalCellPx(renderer, effectiveReaderFontId()));
-    } else {
-      const auto hpage = section->loadPage(page);
-      if (!hpage) return;
-      std::string miningTail;
-      horizontalLookupTail(page, tail, miningTail);
-      // The panel adds line geometry; the cache keys on the text alone, so it matches without it.
-      scan->initFromPage(*hpage, nullptr);
-    }
-    if (!tail.empty()) scan->appendLookupContext(tail, tailParagraph);
-    prescanSpine_ = currentSpineIndex;
-    prescanPage_ = page;
-    scan->setBookGlossary(epub->getCachePath());
-    if (scan->tryLoadCache(cachePath, static_cast<uint16_t>(currentSpineIndex), static_cast<uint16_t>(page))) return;
-    prescan_ = std::move(scan);
-    prescanStartMs_ = millis();
-    return;
-  }
-  if (!prescan_->step(PRESCAN_SLICE_MS)) return;
-  // A truncated scan is refused by saveCache() itself; the panel then scans on open as before.
-  prescan_->saveCache(cachePath, static_cast<uint16_t>(currentSpineIndex), static_cast<uint16_t>(page),
-                      WordSelectionScan::kNoRestoredCursor);
-  LOG_DBG("ERS", "Lookup prescan of spine=%d page=%d done in %lu ms", currentSpineIndex, page,
-          millis() - prescanStartMs_);
-  prescan_.reset();
-  DictIndex::releaseCaches();
+  if (!tail.empty()) scan.appendLookupContext(tail, tailParagraph);
+  return true;
 }
 
 void EpubReaderActivity::horizontalLookupTail(const int pageIndex, std::string& lookupTail, std::string& miningTail) {
@@ -7149,7 +6999,7 @@ uint32_t EpubReaderActivity::verticalLookupTail(std::string& lookupTail, std::st
 
 void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int lookupAtX, const int lookupAtY,
                                              const std::string& selectionText) {
-  prescan_.reset();  // the panel scans (or loads the cache) itself; give it the heap
+  idleWork_.dropLookupScan();  // the panel scans (or loads the cache) itself; give it the heap
   requestVerticalBuildNotice();
   if (!epub) return;
   if (!DictIndex::isAvailable()) {
@@ -9462,11 +9312,6 @@ bool EpubReaderActivity::isChineseBook() const { return cjk::isChinese(bookScrip
 
 // The generic (StarDict) lookup row is redundant where the scan-based panel serves the book:
 // always for Japanese, and for Chinese once its converted dictionary is present.
-void EpubReaderActivity::lookupDictionaryFolders(std::vector<std::string>& out) const {
-  DictionaryRegistry::foldersForLanguage(effectiveLanguage(), SETTINGS.dictionaryName,
-                                         DictionaryWordSelectActivity::MAX_DICTIONARIES, out);
-}
-
 bool EpubReaderActivity::hideGenericLookup() const {
   return isJapaneseBook() || (isChineseBook() && DictIndex::isAvailable());
 }

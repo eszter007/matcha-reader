@@ -1,5 +1,4 @@
 #pragma once
-#include <DictIndex.h>
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
@@ -15,7 +14,6 @@
 #include <string>
 #include <vector>
 
-#include "BookCharCounts.h"
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
@@ -24,12 +22,11 @@
 #include "PlaceToOpen.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
+#include "ReaderIdleWork.h"
 #include "ReaderToolbarUi.h"
 #include "VerticalChapterLoad.h"
-#include "WordSelectionScan.h"
 #include "components/OptionPopup.h"
 #include "util/CjkScript.h"
-#include "util/Dictionary.h"
 #include "util/RecentPages.h"
 #include "util/SentenceMining.h"
 
@@ -936,27 +933,12 @@ class EpubReaderActivity final : public ReaderActivity {
   uint32_t verticalLookupTail(std::string& lookupTail, std::string* miningTail);
   // The next page's opening characters, flattened as initFromPage() flattens a page.
   void horizontalLookupTail(int pageIndex, std::string& lookupTail, std::string& miningTail);
-  // Word Lookup's page scan, run while the reader rests on a vertical page and saved to the scan
-  // cache, so the first lookup there opens without the multi-second dictionary walk.
-  std::unique_ptr<WordSelectionScan> prescan_;
-  int prescanSpine_ = -1;
-  int prescanPage_ = -1;
-  unsigned long prescanStartMs_ = 0;
-  void stepLookupPrescan();
-  // Builds the index of each dictionary this book looks words up in, a slice at a time while the
-  // reader rests on a page, so the first lookup does not wait for it.
-  std::unique_ptr<Dictionary::IndexBuilder> dictIndexer_;
-  std::vector<std::string> dictIndexFolders_;
-  size_t dictIndexNext_ = 0;
-  bool dictIndexListed_ = false;
-  void stepDictionaryIndexing();
-  // The StarDict folders a lookup in this book asks, in order.
-  void lookupDictionaryFolders(std::vector<std::string>& out) const;
-  // Builds a missing or stale .spx sidecar for the Japanese/Chinese dictionaries while the reader
-  // rests on a page; the prescan waits for it, since it is slow without one.
-  std::unique_ptr<DictIndex::SpxBuilder> spxBuilder_;
-  bool spxChecked_ = false;
-  void stepSpxBuild();
+  // The page on screen as Word Lookup's panel would scan it. Called with the render lock held.
+  static bool fillLookupScan(void* ctx, int page, WordSelectionScan& scan);
+  // Dictionary indexes, Word Lookup's page scan and character counts, made while the reader rests on
+  // a page. Each step gets a new pageRest().
+  ReaderIdleWork idleWork_{mappedInput};
+  PageRest pageRest() const;
   // Footnotes and translation float over the page. Picked from the reader menu, the framebuffer
   // still holds the menu, so they wait for render() to put the page back first: render() sets
   // panelPageReady once the page is drawn, and the next readerLoop() opens the panel.
@@ -1050,16 +1032,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Counted characters per spine file from its cached layout, 0 = not known. Filled only
   // while the status bar shows the character count.
   mutable std::vector<uint32_t> spineCharsReal;
-  // Every spine file's character count, kept across sessions and layout settings (chars.bin).
-  BookCharCounts storedChars;
-  // Set by the loop task when storedChars changed; the next status bar draw recomputes the totals.
-  mutable std::atomic<bool> storedCharsChanged{false};
-  // Where the idle character count goes on, and the files it could not read this session.
-  int charScanNext = 0;
-  int charScanErrors = 0;
-  bool storedCharsLoadFailed = false;  // no heap for the table this session: not retried
-  int charScanUnsaved = 0;
-  void stepCharScan();
+  void stepCharCount();
   // Characters in the files ahead of the one on screen and in all files, for the ToC chapter and
   // for the book. A file with no known count is scaled from its size, which marks it estimated.
   struct CharTotals {
@@ -1325,7 +1298,7 @@ class EpubReaderActivity final : public ReaderActivity {
     // A vertical chapter build left running by render() advances one slice per loop pass: no delay
     // between passes, or the chapter takes several times as long to finish.
     // A lookup prescan runs in slices too; idle pacing would stretch a 2 s scan to minutes.
-    return overlay != Overlay::None || verticalLoad_.loading() || prescan_ ||
+    return overlay != Overlay::None || verticalLoad_.loading() || idleWork_.lookupScanRunning() ||
            (section && section->isBuilding() && !buildHeapPaused &&
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }
