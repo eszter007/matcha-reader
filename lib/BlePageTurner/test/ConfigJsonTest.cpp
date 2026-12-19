@@ -126,7 +126,7 @@ TEST(BleConfigJsonTest, GarbageSlotsAreDroppedAndOversizedTablesCut) {
   binds.add(0x18030102u);                                     // unknown bit
   binds.add("text");                                          // not a number
   binds.add(makeBinding(0x030100, false, Action::NextPage));  // zero value
-  for (uint32_t i = 1; i <= 12; ++i) binds.add(makeBinding(0x020000 + i, false, Action::NextPage));
+  for (uint32_t i = 1; i <= kMaxBindings + 4; ++i) binds.add(makeBinding(0x020000 + i, false, Action::NextPage));
   JsonObject noAddr = remotes.add<JsonObject>();
   noAddr["binds"].to<JsonArray>().add(kNextChapterTap);
   for (int i = 0; i < 5; ++i) {

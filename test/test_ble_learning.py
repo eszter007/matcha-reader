@@ -28,18 +28,20 @@ bool pollEvent(Event& ev) {
 struct BleSettingsActivity {
   bleturner::Action learnAction = bleturner::Action::NextPage;
   char learnAddr[18] = "01:02:03:04:05:06";
-  uint32_t learnCode = 0, learnPressMs = 0, learnSinceMs = clockMs;
+  uint32_t learnCode = 0, learnPressMs = 0, learnSinceMs = clockMs, learnUpMs = 0;
+  bool learnReleased = false;
+  uint32_t savedCode = 0;
   const char* learnNote = nullptr;
   int saved = -1;
   void refresh() {}
   void requestUpdate() {}
-  void keepLearned(bool hold) { saved = hold; learnAction = bleturner::Action::None; }
+  void keepLearned(uint32_t code, bool hold) { savedCode = code; saved = hold; learnAction = bleturner::Action::None; }
   void stepLearning();
 };
 """ + method + r"""
-void press(BleSettingsActivity& screen) {
+void press(BleSettingsActivity& screen, uint32_t code = 0x030002) {
   bleturner::Event event{};
-  event.code = 0x030002; event.pressed = true; event.atMs = clockMs;
+  event.code = code; event.pressed = true; event.atMs = clockMs;
   bleturner::events.push_back(event);
   screen.stepLearning();
 }
@@ -55,12 +57,29 @@ int main() {
   clockMs += 2100; hold.stepLearning();
   assert(hold.saved == -1);
   clockMs += 900; release(hold);
-  assert(hold.saved == 1);
+  assert(hold.saved == 1 && hold.savedCode == 0x030002);
 
   BleSettingsActivity tap;
   press(tap);
   clockMs += 100; release(tap);
-  assert(tap.saved == 0);
+  assert(tap.saved == -1);
+  clockMs += bleturner::kDoubleMs; tap.stepLearning();
+  assert(tap.saved == -1);
+  ++clockMs; tap.stepLearning();
+  assert(tap.saved == 0 && tap.savedCode == 0x030002);
+
+  BleSettingsActivity twice;
+  press(twice);
+  clockMs += 100; release(twice);
+  clockMs += bleturner::kDoubleMs; press(twice);
+  assert(twice.saved == 0 && twice.savedCode == bleturner::doubleCode(0x030002));
+
+  // Another button, or a second press that came too late: the first press is the answer.
+  BleSettingsActivity other;
+  press(other);
+  clockMs += 100; release(other);
+  clockMs += 50; press(other, 0x030004);
+  assert(other.saved == 0 && other.savedCode == 0x030002);
 
   BleSettingsActivity noRelease;
   press(noRelease);

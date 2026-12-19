@@ -587,6 +587,106 @@ TEST_F(TickTest, HoldSlotTapActsOnReleaseHoldAtTheThreshold) {
   EXPECT_EQ(host().delivered.size(), 2u) << "the release after a hold does nothing";
 }
 
+TEST_F(TickTest, DoublePressWaitsOnlyOnItsOwnButton) {
+  running();
+  link("Some Remote");
+  constexpr uint32_t a = 0x030004, b = 0x030008;
+  auto* t = bleturner::editableTable(config.remotes, config.remoteCount, "7d:de:5c:bd:ae:ca", "Some Remote");
+  ASSERT_TRUE(t && bleturner::learn(*t, Action::NextPage, a, false) &&
+              bleturner::learn(*t, Action::Sync, bleturner::doubleCode(a), false) &&
+              bleturner::learn(*t, Action::PrevPage, b, false));
+  pass(fake::reading());
+  auto& got = host().delivered;
+  const auto tap = [&](const uint32_t code) {
+    edge(code, true);
+    radio().now += 80;
+    edge(code, false);
+  };
+  // One tap: the page turns once no second press can come any more.
+  tap(a);
+  pass(fake::reading());
+  radio().now += bleturner::kDoubleMs;
+  pass(fake::reading());
+  EXPECT_TRUE(got.empty());
+  radio().now += 1;
+  pass(fake::reading());
+  EXPECT_EQ(got, (std::vector<Action>{Action::NextPage}));
+  // Two taps: the double press alone, at the second press.
+  tap(a);
+  radio().now += bleturner::kDoubleMs;
+  edge(a, true);
+  pass(fake::reading());
+  EXPECT_EQ(got, (std::vector<Action>{Action::NextPage, Action::Sync}));
+  radio().now += 2000;
+  edge(a, false);
+  pass(fake::reading());
+  EXPECT_EQ(got.size(), 2u) << "its release does nothing";
+  // Too late, read after a slow frame: two single taps.
+  got.clear();
+  tap(a);
+  radio().now += bleturner::kDoubleMs + 1;
+  tap(a);
+  pass(fake::reading());
+  pass(fake::reading());
+  radio().now += bleturner::kDoubleMs + 1;
+  pass(fake::reading());
+  EXPECT_EQ(got, (std::vector<Action>{Action::NextPage, Action::NextPage}));
+  // Another button in between: both act, in order, one per pass (the host takes one input a pass).
+  got.clear();
+  tap(a);
+  edge(b, true);
+  pass(fake::reading());
+  EXPECT_EQ(got, (std::vector<Action>{Action::NextPage}));
+  pass(fake::reading());
+  EXPECT_EQ(got, (std::vector<Action>{Action::NextPage, Action::PrevPage}));
+  edge(b, false);
+  // Held long with no hold slot: one tap while it is still down.
+  got.clear();
+  edge(a, true);
+  radio().now += bleturner::kHoldMs;
+  pass(fake::reading());
+  EXPECT_EQ(got, (std::vector<Action>{Action::NextPage}));
+  edge(a, false);
+  radio().now += bleturner::kDoubleMs + 1;
+  pass(fake::reading());
+  EXPECT_EQ(got.size(), 1u);
+}
+
+TEST_F(TickTest, TapHoldAndDoubleOnOneButton) {
+  running();
+  link("Some Remote");
+  constexpr uint32_t a = 0x030004;
+  auto* t = bleturner::editableTable(config.remotes, config.remoteCount, "7d:de:5c:bd:ae:ca", "Some Remote");
+  ASSERT_TRUE(t && bleturner::learn(*t, Action::NextPage, a, false) && bleturner::learn(*t, Action::Sleep, a, true) &&
+              bleturner::learn(*t, Action::Sync, bleturner::doubleCode(a), false));
+  pass(fake::reading());
+  auto& got = host().delivered;
+  edge(a, true);
+  radio().now += bleturner::kHoldMs;
+  pass(fake::reading());
+  EXPECT_EQ(got, (std::vector<Action>{Action::Sleep}));
+  edge(a, false);
+  pass(fake::reading());
+  edge(a, true);
+  radio().now += 80;
+  edge(a, false);
+  radio().now += 100;
+  edge(a, true);
+  pass(fake::reading());
+  edge(a, false);
+  radio().now += 1000;
+  pass(fake::reading());
+  EXPECT_EQ(got, (std::vector<Action>{Action::Sleep, Action::Sync}));
+  edge(a, true);
+  radio().now += 80;
+  edge(a, false);
+  pass(fake::reading());
+  radio().now += bleturner::kDoubleMs + 1;
+  pass(fake::reading());
+  EXPECT_EQ(got.back(), Action::NextPage);
+  EXPECT_EQ(got.size(), 3u);
+}
+
 TEST_F(TickTest, ShortcutsCountAsActivityWhateverTheBookSays) {
   running();
   link("Some Remote");
