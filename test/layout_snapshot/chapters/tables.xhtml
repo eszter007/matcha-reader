@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>tables</title>
+<style>
+table.framed { border: 2px dotted black }
+td.framed { border: 1px solid black }
+td.right { text-align: right }
+td.bold { font-weight: bold }
+td.italic { font-style: italic }
+tr.center { text-align: center }
+th.light { font-weight: normal }
+th.heavy { font-weight: bold }
+table.line { text-decoration: underline }
+span.right { text-align: right }
+.gone { display: none }
+.no-frame { border: none }
+p.framed { border: 1px solid black }
+</style>
+</head>
+<body>
+Text before<table id="table-1"><caption>The caption</caption><tr><th>Name</th><th class="light">Light</th><th class="heavy">Heavy</th></tr>
+<tr><td>one</td><td class="right">right</td><td class="bold">bold</td></tr>
+<tr class="center"><td>both</td><td class="italic">italic</td><td>a cell with more words than fit on a single line</td></tr></table>
+<p>Between the tables.</p>
+<table border="1"><tr><td>framed</td><td>by attribute</td></tr></table>
+<table border="9"><tr><td>a wide</td><td>frame</td></tr></table>
+<table border="0"><tr><td>no</td><td>frame</td></tr></table>
+<table class="framed"><tr><td>framed</td><td>by CSS</td></tr></table>
+<table class="framed"><tr><td class="framed">both</td><td>framed</td></tr></table>
+<table><tr><td class="framed">framed</td><td>by a cell</td></tr><tr><td>second</td><td>row</td></tr></table>
+<table><tr><td colspan="2">two columns</td><td>one</td></tr><tr><td>a</td><td>b</td><td>c</td></tr></table>
+<table><tr><td rowspan="2">two rows</td><td>one</td></tr><tr><td>beside</td></tr><tr><td>after</td><td>them</td></tr></table>
+<table><tr><td rowspan="0">all rows</td><td>one</td></tr><tr><td>x</td><td>y</td></tr><tr><td>z</td><td>w</td></tr></table>
+<table><tr><td rowspan="70000">huge</td><td>span</td></tr><tr><td>p</td><td>q</td></tr></table>
+<table><tr><td colspan="x">not a number</td><td colspan="">empty</td><td colspan="1">one</td></tr></table>
+<table><tr><td>1</td><td>2</td><td>3</td><td>4</td><td>five columns are stacked</td></tr></table>
+<table><tr><td><p>Blocks</p><p>in a</p><ul><li>cell</li></ul></td><td>run<div>together</div></td><td>a<hr/>rule</td></tr></table>
+<table><tr><td>pic<img src="60x40.png" alt="alt text"/></td><td><img src="60x40.png"/>no alt</td><td><img src="60x40.png" alt=""/>empty alt</td></tr></table>
+<table><tr><td>outer<table><tr><td>nested</td><td>table</td></tr></table>outer again</td><td>beside</td></tr></table>
+<table><tr><td>A <a href="#note">link</a> in a cell</td><td>stacks the row</td></tr><tr><td><b>bold</b></td><td><span class="right">span</span></td></tr></table>
+<table dir="rtl"><tr><td>first</td><td>second</td></tr><tr dir="ltr"><td>left</td><td dir="rtl">to right</td></tr></table>
+<table><tr dir="rtl"><td>row</td><td>rtl</td></tr></table>
+<table class="line"><tr><td>under</td><td>lined</td></tr></table>
+<table class="gone"><tr><td>not shown</td></tr></table>
+<table><tr><td class="gone">not shown</td><td>shown</td></tr><tr class="gone"><td>not shown</td></tr></table>
+<table><tr><td>A cell with so many words in it that the text of the cell goes on for longer than the limit for one cell of a grid, which is thirty two words, and then the row is laid out one cell below the other instead of side by side.</td><td>short</td></tr></table>
+<table class="no-frame" dir="ltr"><tr>stray<td class="no-frame">no</td><td>frame</td></tr></table>
+<table><caption><p class="framed">Framed <a href="#c">caption</a></p></caption><table><tr><td>table in a table</td></tr></table><tr><td>a <a href="#1">1</a> <a href="#2">2</a></td><td><table><tr><td><table><tr><td>third</td></tr></table></td></tr></table></td></tr></table>
+<table><tr>stray <ruby>漢<rt>かん</rt></ruby><a href="#s">link</a><br/><img src="60x40.png"/><td>cell</td></tr></table>
+<table><tr><img src="60x40.png"/><td>cell</td></tr><tr><img src="440x600.png"/><td>cell</td></tr><tr><a href="#t">link</a><td>cell</td></tr><tr><br/><td>cell</td></tr><tr><ruby>漢<rt>かん</rt></ruby><td>cell</td></tr></table>
+<h3><table><tr><th>Bold</th><td>and still bold</td></tr></table></h3>
+<table>stray text<tr><td>after</td><td>stray</td></tr>tail text</table>
+<hr/><table><hr/><tr><td>rule in a table</td></tr></table>
+<p>After the tables.</p>
+</body>
+</html>

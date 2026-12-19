@@ -1,0 +1,89 @@
+page 0 paragraph=2 item=0 text=0
+  style reader left
+  line 0,0
+    ¶14:cell@1+4
+  rule 0,40 440x1
+  line 0,43
+    ¶14:a@5+1  36:second@7+6  141:table@14+5
+  rule 0,83 440x1
+  line 0,86
+    ¶14:cell@20+4
+  rule 0,126 440x1
+  style reader justify? margin=38,0,0,0
+  line 0,167
+    ¶14:break@24+5
+  style reader left
+  line 0,206
+    ¶14:cell@30+4
+  rule 0,246 440x1
+  rule 165,268 110x2
+  style reader justify?
+  line 0,289
+    ¶14:rule@34+4
+  style reader left
+  line 0,328
+    ¶14:cell@39+4
+  rule 0,368 440x1
+  image 190,371 60x40 img_0.png from text/60x40.png
+  line 0,411
+    ¶14:cell@44+4
+  rule 0,451 440x1
+page 1 paragraph=2 item=0 text=48
+  image 0,0 440x600 img_1.png from text/440x600.png
+page 2 paragraph=2 item=0 text=49
+  style reader left
+  line 0,0
+    ¶14:cell@49+4
+  rule 0,40 440x1
+page 3 paragraph=2 item=0 text=53
+  image 0,0 440x600 img_2.png from text/440x600.png
+page 4 paragraph=2 item=1 text=53
+  style reader justify?
+  line 0,0
+    ¶14:text@53+4
+  style reader left
+  line 0,39
+    ¶14:cell@58+4
+  rule 0,79 440x1
+  style reader justify?
+  line 0,82
+    ¶14:漢@62+1{かん}
+  style reader left
+  line 0,134
+    ¶14:cell@66+4
+  rule 0,174 440x1
+  style reader justify?
+  line 0,177
+    ¶14:link@70+4/u
+  style reader left
+  line 0,216
+    ¶14:cell@75+4
+  rule 0,256 440x1
+  style reader justify?
+  line 0,259
+    ¶14:span@79+4/b
+  style reader left
+  line 0,298
+    ¶14:cell@84+4
+  rule 0,338 440x1
+  style reader justify?
+  line 0,341
+    ¶14:•@88+1  37:item@88+4
+  style reader left
+  line 0,380
+    ¶14:cell@93+4
+  rule 0,420 440x1
+  line 0,423
+    ¶14:heading@97+7/b
+  line 0,462
+    ¶14:cell@105+4
+  rule 0,502 440x1
+  style reader justify?
+  line 0,505
+    ¶14:text@109+4
+  link 14,177 57x38 #x
+  note "link" #x
+chapter
+  note "link" #x page=4
+  reading 漢 かん
+  characters=114 readable=97 popups=0

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>rtl_text</title>
+<style>
+p.left { text-align: left }
+p.right { text-align: right }
+p.center { text-align: center }
+p.justify { text-align: justify }
+.ltr { direction: ltr }
+.rtl { direction: rtl }
+.big { font-size: 1.3em }
+.indent { text-indent: 2em }
+</style>
+</head>
+<body dir="rtl">
+<p>هذه فقرة عربية طويلة بما يكفي لتملأ أكثر من سطر واحد في الصفحة، وفيها كلمة English وأرقام 2026 ثم نص عربي آخر حتى النهاية.</p>
+<p class="left">محاذاة إلى اليسار في نص عربي يمتد على أكثر من سطر واحد، حتى يظهر الطرف الأيمن غير المتساوي.</p>
+<p class="right">محاذاة إلى اليمين في نص عربي يمتد على أكثر من سطر واحد، حتى يظهر الطرف الأيسر غير المتساوي.</p>
+<p class="center">نص في الوسط يمتد على أكثر من سطر واحد، حتى يظهر الطرفان غير المتساويين في هذه الفقرة.</p>
+<p class="justify">نص مضبوط من الجانبين يمتد على أكثر من سطر واحد، حتى تظهر المسافات بين الكلمات فيه.</p>
+<p class="indent">فقرة تبدأ بمسافة في السطر الأول وتستمر على السطر الثاني من دون مسافة في أوله.</p>
+<p>كَلِمَاتٌ مُشَكَّلَةٌ بِالحَرَكَاتِ، و<b>غام</b>قة و<i>مائ</i>لة و<u>مسطرة</u>، ورقم 12&#160;كيلومتر&#160;تقريبا.</p>
+<p>עברית עם <b>הדגשה</b> ועם <span class="big">גודל אחר</span>, סוגריים (כאלה) ומספר 42, וגם <a href="#he">קישור אחד</a> עד סוף השורה ועוד קצת.</p>
+<p dir="ltr">An English paragraph with العربية in it, and עברית too, in a left to right paragraph of the book that is long enough for lines.</p>
+<p dir="LTR" class="center">Centered with العربية in it, long enough for two lines of the page, or a bit more.</p>
+<p dir="ltr" class="right">Right with العربية in it, long enough for two lines of the page, or a bit more.</p>
+<p dir="ltr" class="justify">Justified with&#160;العربية&#160;in it, long enough for two lines of the page, or a bit more <span class="big">big</span> words.</p>
+<p dir="ltr" class="left">Left with نص&#160;عربي&#160;طويل in it, and <a href="#en">a link نص عربي</a> too.</p>
+<p dir="ltr" class="justify">نص عربي&#160;</p>
+<p>نهاية بمسافة&#160;</p>
+<p dir="ltr"><span dir="rtl">عربي</span> then <span class="rtl">English set to rtl</span> and <span class="ltr">ltr</span>.</p>
+<p dir="auto">An unknown direction keeps the inherited one.</p>
+<p dir="rtl">Only English words in a right to left paragraph, long enough to fill more than one line of it.</p>
+<p dir="rtl" class="left">Only&#160;English words aligned left in a right to left paragraph, long enough for two lines.</p>
+<p dir="rtl" class="center">Only&#160;English words centered in a right to left paragraph, long enough for two lines.</p>
+<p dir="rtl" class="justify">123 456&#160;789 012 345 678 901 234 567&#160;890 123 456 789 012 345 678 901 234 567 890</p>
+<ul><li>عنصر أول</li><li>عنصر ثان</li></ul>
+<div class="ltr"><p>Left to right by CSS.</p><p class="rtl">وهذا بالعكس</p></div>
+<p>日本語と العربية と漢字が混ざった長い文章は、行の終わりまで続いて、次の行へ進みます。</p>
+</body>
+</html>

@@ -1,0 +1,86 @@
+page 0 paragraph=2 item=13 text=0
+  style reader justify? margin=0,0,0,27
+  line 27,0
+    ¶14:•@1+1  37:First@1+5  119:item@7+4
+  line 27,39
+    ¶14:•@11+1  42:Second@11+6  146:item,@18+5  224:which@24+5  305:is@30+2  348:long@33+4
+  line 27,78
+    0:enough@38+6  94:to@45+2  129:take@48+4  190:a@53+1  212:second@55+6  316:line@62+4  376:on@67+2
+  line 27,117
+    0:the@70+3  40:page.@74+5
+  line 27,156
+    ¶14:•@80+1  38:With@80+4  87:a@85+1  108:list@87+4  164:in@92+2  200:it@95+2
+  line 27,195
+    ¶14:1.@97+2  50:one@97+3
+  line 27,234
+    ¶14:2.@100+2  39:two@100+3
+  style reader justify? margin=0,0,0,54
+  line 54,273
+    ¶14:○@103+1  34:circle@103+6
+  style reader justify? margin=0,0,0,27
+  line 27,312
+    ¶14:3.@109+2  44:three@109+5
+  line 27,351
+    ¶14:•@114+1  35:After@114+5  116:the@120+3  155:list@124+4
+  style reader justify?
+  line 0,390
+    ¶14:1.@129+2  50:Decimal@129+7
+  line 0,429
+    ¶14:2.@136+2  37:A@136+1  66:paragraph@138+9  192:in@148+2  226:an@151+2  263:item@154+4
+  line 0,468
+    ¶14:and@158+3  58:a@162+1  80:second@164+6  185:one@171+3
+  line 0,507
+    ¶14:■@174+1  42:Own@174+3  96:marker@178+6
+  line 0,546
+    ¶14:3.@184+2  44:Number@184+6  146:three@191+5
+page 1 paragraph=2 item=28 text=197
+  style reader justify? margin=0,0,0,27
+  line 27,0
+    ¶14:■@197+1  42:Square@197+6
+  line 27,39
+    ¶14:■@203+1  42:Bold@203+4/b  120:item@208+4
+  line 27,78
+    ¶14:No@213+2  61:marker@216+6
+  style reader justify?
+  line 0,117
+    ¶14:•@223+1  37:Discs@223+5  133:in@229+2  167:a@232+1  189:numbered@234+8  307:list@243+4
+  line 0,156
+    ¶14:•@248+1  35:An@248+2  79:item@251+4  133:outside@256+7  233:a@264+1  254:list@266+4
+  line 0,195
+    ¶14:•@271+1  35:A@271+1  64:numbered@273+8  183:one@282+3  241:outside@286+7  341:a@294+1  362:list@296+4
+  line 0,234
+    ¶14:1.@301+2  48:1@301+1
+  line 0,273
+    ¶14:1.@302+2  50:2@302+1
+  line 0,312
+    ¶14:1.@303+2  50:3@303+1
+  line 0,351
+    ¶14:1.@304+2  50:4@304+1
+  line 0,390
+    ¶14:1.@305+2  50:5@305+1
+  line 0,429
+    ¶14:1.@306+2  50:6@306+1
+  line 0,468
+    ¶14:1.@307+2  51:7@307+1
+  line 0,507
+    ¶14:1.@308+2  50:8@308+1
+  line 0,546
+    ¶14:2.@309+2  39:9@309+1
+page 2 paragraph=3 item=33 text=310
+  style reader justify?
+  line 0,0
+    ¶14:3.@310+2  42:10@310+2
+  line 0,39
+    ¶14:4.@312+2  47:nine@312+4  112:again@317+5
+  line 0,78
+    ¶14:2.@322+2  37:1@322+1  62:again@324+5
+  line 0,117
+    ¶14:1.@330+2
+  line 0,156
+    ¶14:2.@330+2  39:Span@330+4
+  line 0,195
+    ¶14:3.@334+2  44:Break@334+5  137:first@340+5
+  line 0,234
+    ¶14:After@346+5  95:the@352+3  134:lists.@356+6
+chapter
+  characters=363 readable=302 popups=0

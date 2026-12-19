@@ -1,0 +1,160 @@
+page 0 paragraph=5 item=0 text=0
+  style reader justify?
+  line 0,0
+    ¶14:A@1+1  44:note@3+4  98:1@7+1/u  117:,@8+1  142:one@10+3  201:in@14+2  238:brackets@17+8  374:[2]@26+3/u  419:,@29+1
+  line 0,39
+    0:raised@31+6  86:3@37+1/u^  90:,@38+1  113:lowered@40+7  213:4@47+1/u_  221:,@48+1  245:5@50+1/u  269:and@52+3  315:6@56+1/u^  319:.@57+1
+  line 0,78
+    ¶14:Links@59+5  108:with@65+4  167:CSS:@70+4  225:bold@75+4/bu  299:light@80+5/u  367:italic@86+6/iu
+  line 0,117
+    0:upright@93+7/u  94:UPPER@101+5/u  196:caps@107+4/uc  250:rtl@112+3/u  290:end.@116+4
+  line 0,156
+    ¶14:A@121+1  51:link@123+4  124:over@128+4  201:a@133+1  231:line@135+4  300:break:@140+6  405:the@147+3/u
+  line 0,195
+    0:second@151+6/u  121:chapter@158+7/u  234:of@166+2/u  293:the@169+3/u  349:book,@173+5/u
+  line 0,234
+    0:which@179+5/u  84:has@185+3/u  140:a@189+1/u  169:long@191+4/u  247:title@196+5/u  301:,@201+1  331:and@203+3  385:one@207+3/u
+  line 0,273
+    0:bold@211+4/bu  75:and@216+3/u  126:up@220+2/u^  149:word@223+4/u  212:;@227+1  236:the@229+3  281:same@233+4  353:target@238+6
+  line 0,312
+    0:twice@245+5/u  72:.@250+1
+  line 0,351
+    ¶14:Not@252+3  82:links@256+5  179:in@262+2  229:the@265+3  283:book:@269+5  389:web@275+3
+  line 0,390
+    0:secure@279+6  102:mail@286+4  158:script@291+6  252:no@298+2  293:target@301+6  382:empty@308+5
+  line 0,429
+    0:web@314+3/i  52:italic@318+6/i  124:.@324+1
+  line 0,468
+    ¶14:In@326+2  50:side@328+4/u  104:a@332+1  127:word.@334+5  206:nested@340+6/u  294:styles@347+6/iu
+  link 98,0 19x38 notes.xhtml#n1
+  link 374,0 44x38 notes.xhtml#n2
+  link 86,29 6x48 notes.xhtml#n3
+  link 213,39 8x38 #n4
+  link 245,39 19x38 #n5
+  link 315,29 4x48 #n6
+  link 225,78 63x38 #b
+  link 299,78 60x38 #l
+  link 367,78 72x38 #i
+  link 0,117 88x38 #u
+  link 94,117 95x38 #up
+  link 196,117 47x38 #c
+  link 250,117 33x38 #r
+  link 405,156 33x38 chapter2.xhtml
+  link 0,195 440x38 chapter2.xhtml
+  link 0,234 301x38 chapter2.xhtml
+  link 385,234 51x38 chapter3.xhtml
+  link 0,263 211x48 chapter3.xhtml
+  link 0,312 74x38 chapter3.xhtml
+  link 50,468 54x38 #mid
+  link 206,468 160x38 #nested
+  note "1" notes.xhtml#n1
+  note "2" notes.xhtml#n2
+  note "3" notes.xhtml#n3
+  note "4" #n4
+  note "5" #n5
+  note "6" #n6
+  note "bold" #b
+  note "light" #l
+  note "italic" #i
+  note "upright" #u
+  note "upper" #up
+  note "caps" #c
+  note "rtl" #r
+  note "the second chapter of the book," chapter2.xhtml
+  note "one bold and up word" chapter3.xhtml
+  note "twice" chapter3.xhtml
+page 1 paragraph=8 item=0 text=354
+  style reader left
+  line 0,0
+    ¶14:A@354+1/b  44:chapter@356+7/b  155:starts@364+6/b
+  style reader justify?
+  line 0,39
+    ¶14:Anchor@371+6  123:one@378+3
+  line 0,78
+    ¶14:aside@381+5  89:two@387+3
+  line 0,117
+    ¶14:aside@390+5  89:three@396+5
+  line 0,156
+    ¶14:no@402+2  68:anchor@405+6  186:for@412+3  258:a@416+1  296:span@418+4  375:bold@423+4/b
+  line 0,195
+    0:anchor@428+6/b  113:two@435+3  166:in@439+2  200:a@442+1  222:row@444+3
+  line 0,234
+    ¶14:Text@448+4  77:a@453+1  101:span@455+4  166:the@460+3  208:contents@464+8  336:point@473+5  410:to@479+2
+  line 0,273
+    0:goes@482+4  79:on.@487+3
+page 2 paragraph=11 item=0 text=491
+  style reader justify?
+  line 0,0
+    ¶14:Every@491+5  102:line@497+4  167:of@502+2  215:this@505+4  276:paragraph@510+9  407:is@520+2
+  line 0,39
+    0:plain@523+5  71:text@529+4  131:that@534+4  183:only@539+4  250:fills@544+5  329:the@550+3  373:page.@554+5
+  line 0,78
+    0:Every@560+5  91:line@566+4  159:of@571+2  210:this@574+4  274:paragraph@579+9  408:is@589+2
+  line 0,117
+    0:plain@592+5  71:text@598+4  131:that@603+4  183:only@608+4  250:fills@613+5  329:the@619+3  373:page.@623+5
+  line 0,156
+    0:Every@629+5  91:line@635+4  159:of@640+2  210:this@643+4  274:paragraph@648+9  408:is@658+2
+  line 0,195
+    0:plain@661+5  71:text@667+4  131:that@672+4  183:only@677+4  250:fills@682+5  329:the@688+3  373:page.@692+5
+  line 0,234
+    0:Every@698+5  91:line@704+4  159:of@709+2  210:this@712+4  274:paragraph@717+9  408:is@727+2
+  line 0,273
+    0:plain@730+5  71:text@736+4  131:that@741+4  183:only@746+4  250:fills@751+5  329:the@757+3  373:page.@761+5
+  line 0,312
+    0:Every@767+5  91:line@773+4  159:of@778+2  210:this@781+4  274:paragraph@786+9  408:is@796+2
+  line 0,351
+    0:plain@799+5  71:text@805+4  131:that@810+4  183:only@815+4  250:fills@820+5  329:the@826+3  373:page.@830+5
+  line 0,390
+    0:late@836+4/u  50:link@841+4/u
+  rule 165,448 110x2
+  style reader left margin=0,0,0,4
+  line 4,469
+    ¶14:cell@847+4
+  style reader left margin=0,0,0,224
+  line 224,469
+    ¶14:two@851+3
+  rule 0,508 440x1
+  style reader justify? rtl dir-set
+  line 0,511
+    1:one@881+3/u
+    66:ועוד@876+4
+    143:כאן@872+3
+    206:הטקסט@866+5/u
+    278:בתוך@861+4/u
+    ¶349:קישור@855+5
+  line 0,550
+    343:סוף@889+3
+    394:two@885+3/u
+  link 0,390 107x38 #late
+  link 1,511 51x38 #he2
+  link 206,511 128x38 #he
+  link 394,550 46x38 #he2
+  note "late link" #late
+  note "בתוך הטקסט" #he
+  note "one two" #he2
+chapter
+  anchors on page 0: start
+  anchors on page 1: toc-1 a1 a2 a3 bold-id i1 i2
+  anchors on page 2: toc-2 over rule t row cell last
+  note "1" notes.xhtml#n1 page=0
+  note "2" notes.xhtml#n2 page=0
+  note "3" notes.xhtml#n3 page=0
+  note "4" #n4 page=0
+  note "5" #n5 page=0
+  note "6" #n6 page=0
+  note "bold" #b page=0
+  note "light" #l page=0
+  note "italic" #i page=0
+  note "upright" #u page=0
+  note "upper" #up page=0
+  note "caps" #c page=0
+  note "rtl" #r page=0
+  note "the second chapter of the book," chapter2.xhtml page=0
+  note "one bold and up word" chapter3.xhtml page=0
+  note "twice" chapter3.xhtml page=0
+  note "side" #mid page=0
+  note "nested styles" #nested page=0
+  note "late link" #late page=2
+  note "בתוך הטקסט" #he page=2
+  note "one two" #he2 page=2
+  characters=894 readable=721 popups=0

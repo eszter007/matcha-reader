@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>preformatted</title>
+<style>
+.pre { white-space: pre }
+.wrap { white-space: pre-wrap; margin-left: 1em }
+.normal { white-space: normal }
+pre.center { text-align: center; text-indent: 2em }
+</style>
+</head>
+<body>
+<p>Before.</p>
+<pre>
+int main() {
+    return  0;	// tab
+
+    <b>bold</b>  <i class="normal">not   kept</i>
+}
+</pre>
+<pre class="center">one
+  two</pre>
+<p class="pre">kept   spaces
+and lines</p>
+<div class="wrap">wrapped   text that is longer than one line of the page, so it goes on below<p>an  inner</p></div>
+<p class="wrap">a  b <span class="normal">c   d
+e</span>  f</p>
+<pre class="normal">not   kept
+here</pre>
+<div class="wrap"><div class="wrap"><div class="wrap"><div class="wrap"><div class="wrap"><div class="wrap"><div class="wrap"><div class="wrap"><div class="wrap">nine   deep</div></div></div></div></div></div></div></div></div>
+<p>After   it.</p>
+</body>
+</html>

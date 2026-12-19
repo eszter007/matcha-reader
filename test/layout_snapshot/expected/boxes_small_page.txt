@@ -1,0 +1,126 @@
+page 0 paragraph=1 item=0 text=0
+  style reader justify
+  line 0,0
+    ¶14:Text@1+4  77:running@6+7  188:into@14+4
+  style reader justify? margin=10,0,0,0 padding=6,0,0,0
+  line 0,55
+    ¶14:a@18+1  36:box@20+3  99:with@24+4  156:one@29+3  213:line@33+4
+  box 2,43 435x51 top=1/0 right=1/0 bottom=1/0 left=1/0
+  style reader justify? margin=10,0,10,0 padding=6,0,6,0
+  line 0,132
+    ¶14:and@37+3  58:after@41+5  132:it@47+2
+  style reader justify? margin=10,0,10,0 padding=12,0,6,0
+  line 0,209
+    ¶14:A@50+1  48:paragraph@52+9  179:in@62+2  218:a@65+1  245:box@67+3  312:that@71+4  365:takes@76+5
+  box 2,197 435x62 top=1/0 right=1/0 left=1/0
+page 1 paragraph=2 item=0 text=82
+  style reader justify? margin=10,0,10,0 padding=12,0,6,0
+  line 0,0
+    0:two@82+3  55:lines@86+5  137:of@92+2  183:the@95+3  226:page,@99+5  306:at@105+2  338:the@108+3  381:very@112+4
+  line 0,39
+    0:least.@117+6
+  style reader justify?
+  line 0,94
+    ¶14:And@123+3  65:another.@127+8
+  box 2,0 435x133 right=1/0 bottom=1/0 left=1/0
+  style reader justify? margin=10,0,10,0 padding=6,0,6,0
+  line 0,171
+    ¶14:one@136+3
+  box 2,159 435x100 top=1/0 right=1/0 left=1/0
+page 2 paragraph=3 item=0 text=139
+  style reader justify? margin=10,0,10,0 padding=6,21,6,20
+  line 20,0
+    ¶14:two@139+3
+  style reader center margin=10,0,10,0 padding=6,30,6,29
+  line 29,71
+    ¶159:three@142+5
+  style reader center margin=10,0,10,0 padding=12,39,6,38
+  line 38,148
+    ¶150:four@147+4
+  style reader center margin=10,0,10,0 padding=6,39,6,38
+  line 38,219
+    ¶44:five,@151+5  128:without@157+7  224:a@165+1  246:frame@167+5
+  box 29,136 381x123 top=1/0 right=1/0 bottom=1/0 left=1/0
+  box 20,59 399x200 top=2/1 right=2/1 bottom=2/1 left=2/1
+  box 11,0 417x259 top=3/3 right=3/3 bottom=3/3 left=3/3
+  box 2,0 435x259 right=1/0 bottom=1/0 left=1/0
+page 3 paragraph=7 item=0 text=173
+  style reader justify? margin=0,0,10,0 padding=0,0,12,0
+  line 0,0
+    ¶14:A@173+1  42:line@175+4  100:above@180+5  186:this@186+4  242:paragraph@191+9  368:only.@201+5
+  box 2,0 435x49 top=2/2
+  style reader justify? margin=27,0,10,0 padding=0,0,12,0
+  line 0,88
+    ¶14:A@207+1  42:line@209+4  102:below@214+5  184:this@220+4  240:one@225+3  298:only.@229+5
+  box 2,76 435x61 bottom=1/0
+  box 2,137 435x27 bottom=1/0
+  box 2,164 435x27 bottom=1/0
+page 4 paragraph=10 item=0 text=237
+  style reader justify? margin=27,0,27,0 padding=0,0,12,0
+  line 0,0
+    ¶14:No@237+2  60:line@240+4  118:at@245+2  145:all.@248+4
+  style reader justify? margin=10,0,0,0 padding=6,0,0,0
+  line 0,94
+    ¶14:Every@253+5  102:line@259+4  167:of@264+2  215:this@267+4  276:paragraph@272+9  407:is@282+2
+  line 0,133
+    0:plain@285+5  67:text@291+4  123:that@296+4  171:only@301+4  234:fills@306+5  309:the@312+3  349:page.@316+5
+  style reader justify?
+  line 0,172
+    ¶14:Every@321+5  102:line@327+4  167:of@332+2  215:this@335+4  276:paragraph@340+9  407:is@350+2
+  line 0,211
+    0:plain@353+5  67:text@359+4  123:that@364+4  171:only@369+4  234:fills@374+5  309:the@380+3  349:page.@384+5
+  box 2,82 435x177 top=1/0 right=1/0 left=1/0
+page 5 paragraph=12 item=1 text=389
+  style reader justify?
+  line 0,0
+    ¶14:Every@389+5  102:line@395+4  167:of@400+2  215:this@403+4  276:paragraph@408+9  407:is@418+2
+  line 0,39
+    0:plain@421+5  67:text@427+4  123:that@432+4  171:only@437+4  234:fills@442+5  309:the@448+3  349:page.@452+5
+  line 0,78
+    ¶14:Every@457+5  102:line@463+4  167:of@468+2  215:this@471+4  276:paragraph@476+9  407:is@486+2
+  line 0,117
+    0:plain@489+5  67:text@495+4  123:that@500+4  171:only@505+4  234:fills@510+5  309:the@516+3  349:page.@520+5
+  line 0,156
+    ¶14:Every@525+5  102:line@531+4  167:of@536+2  215:this@539+4  276:paragraph@544+9  407:is@554+2
+  line 0,195
+    0:plain@557+5  67:text@563+4  123:that@568+4  171:only@573+4  234:fills@578+5  309:the@584+3  349:page.@588+5
+  box 2,0 435x234 right=1/0 bottom=1/0 left=1/0
+page 6 paragraph=12 item=2 text=594
+  style reader justify? margin=10,0,10,0 padding=6,0,6,0
+  line 0,0
+    ¶14:•@594+1  37:In@594+2  78:a@597+1  99:list@599+4
+  style reader center padding=0,21,0,20
+  line 20,55
+    ¶81:•@603+1  105:with@603+4  160:a@608+1  182:framed@610+6  271:item@617+4
+  box 11,43 417x51 top=2/1 right=2/1 bottom=2/1 left=2/1
+  box 2,0 435x104 top=1/0 right=1/0 bottom=1/0 left=1/0
+page 7 paragraph=12 item=2 text=622
+  style reader left margin=10,0,10,0 padding=6,21,6,20
+  line 20,37
+    ¶14:Both@622+4/b  89:frames@627+6/b  199:on@634+2/b  244:a@637+1/b  267:new@639+3/b  327:page@643+4/b
+  box 11,25 417x55 top=1/0 right=1/0 bottom=1/0 left=1/0
+  box 2,0 435x102 top=1/0 right=1/0 bottom=1/0 left=1/0
+page 8 paragraph=13 item=2 text=648
+  style reader left margin=10,0,10,0 padding=6,0,18,0
+  line 0,16
+    ¶14:The@648+3/b  67:next@652+4/b  144:heading@657+7/b  261:breaks@665+6/b
+  line 0,55
+    0:again@672+5/b
+page 9 paragraph=14 item=2 text=678
+  style reader justify? margin=10,0,0,0 padding=6,21,0,20
+  line 20,37
+    ¶14:The@678+3  61:same@682+4  128:for@687+3  184:a@691+1  206:paragraph@693+9
+  box 11,25 417x51 top=1/0 right=1/0 bottom=1/0 left=1/0
+  box 2,0 435x86 top=1/0 right=1/0 bottom=1/0 left=1/0
+page 10 paragraph=14 item=2 text=703
+  style reader justify? margin=10,0,10,0 padding=6,0,12,0
+  line 0,16
+    ¶14:The@703+3  61:next@707+4  127:paragraph@712+9  253:breaks@722+6  356:again@729+5
+  rule 165,96 110x2
+  image 190,139 60x40 img_0.png from text/60x40.png
+  style reader justify?
+  line 0,179
+    ¶14:Text@735+4  77:under@740+5  145:an@746+2  182:image@749+5  261:in@755+2  295:a@758+1  317:box.@760+4
+  box 2,167 435x51 top=1/0 right=1/0 bottom=1/0 left=1/0
+chapter
+  characters=765 readable=621 popups=0
