@@ -80,6 +80,7 @@ class VerticalSection {
   uint32_t anchorOffset_ = UINT32_MAX;
   bool anchorPreviewOnly_ = false;
   void (*anchorPageFn_)(void*, int) = nullptr;
+  uint32_t targetOffset_ = UINT32_MAX;  // see setTargetOffset()
   // See requestPageDuringBuild(). Written by the loop() task, read by the build on the
   // render task; -1 = no pending request.
   std::atomic<int> buildPageRequest_{-1};
@@ -133,6 +134,14 @@ class VerticalSection {
   void setAnchor(uint32_t offset, bool previewOnly, void (*pageFn)(void*, int)) {
     anchorOffset_ = offset;
     anchorPreviewOnly_ = previewOnly;
+    anchorPageFn_ = pageFn;
+  }
+
+  // Finds the page holding the chapter text offset `offset` while the next startBuild() lays out
+  // normally. Until then page requests wait, and `pageFn` gets the page as in setAnchor(). It is not
+  // called when the last page holds the offset without starting at it: only a later page would show that.
+  void setTargetOffset(uint32_t offset, void (*pageFn)(void*, int)) {
+    targetOffset_ = offset;
     anchorPageFn_ = pageFn;
   }
 

@@ -87,8 +87,16 @@ class VerticalChapterLoad {
   // a press meanwhile asks for the page after it.
   void reachPage(const int index) {
     const std::lock_guard<std::mutex> guard(turnMutex);
+    if (!pageDrawn() && turnTarget == NO_PAGE && index != page()) strayPage = index;
     currentPage.store(index, std::memory_order_relaxed);
     if (index >= turnTarget) turnTarget = NO_PAGE;
+  }
+
+  // The first page shown was not the one asked for, which did not fit in memory, and the reader has not
+  // turned since.
+  bool strayedTo(const int index) {
+    const std::lock_guard<std::mutex> guard(turnMutex);
+    return index >= 0 && index == strayPage;
   }
 
   void markPageDrawn() { drawn.store(true, std::memory_order_relaxed); }
@@ -121,12 +129,14 @@ class VerticalChapterLoad {
     currentPage.store(NO_PAGE, std::memory_order_relaxed);
     drawn.store(false, std::memory_order_relaxed);
     turnTarget = NO_PAGE;
+    strayPage = NO_PAGE;
   }
 
   std::atomic<State> state{State::Idle};
   std::atomic<int> currentPage{NO_PAGE};
   std::atomic<bool> drawn{false};
   int turnTarget = NO_PAGE;  // the page the last unserved forward turn asked for; under turnMutex
+  int strayPage = NO_PAGE;   // see strayedTo(); under turnMutex
   // Orders a turn (loop task) against the layout's page (render or loop task). Held for a few stores.
   std::mutex turnMutex;
 };

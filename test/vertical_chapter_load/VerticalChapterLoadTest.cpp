@@ -189,3 +189,34 @@ TEST(VerticalChapterLoad, LoadsAgainRightAfterADrop) {
   load.stop();
   EXPECT_EQ(load.page(), 2);
 }
+
+TEST(VerticalChapterLoad, TellsAPageShownInPlaceOfTheOneAskedFor) {
+  VerticalChapterLoad load;
+  load.begin(5);
+  load.reachPage(8);
+  load.markPageDrawn();
+  EXPECT_TRUE(load.strayedTo(load.finishBetweenFrames(NONE)));
+}
+
+TEST(VerticalChapterLoad, ATurnAfterAStrayPageCounts) {
+  VerticalChapterLoad load;
+  load.begin(5);
+  load.reachPage(8);
+  load.markPageDrawn();
+  turn(load);
+  EXPECT_FALSE(load.strayedTo(load.finishBetweenFrames(NONE)));
+}
+
+TEST(VerticalChapterLoad, AnAskedForPageIsNotStray) {
+  VerticalChapterLoad load;
+  load.begin(10);
+  load.shiftPages(-3, [](const auto&) {});
+  load.reachPage(7);
+  load.markPageDrawn();
+  EXPECT_FALSE(load.strayedTo(7));
+  load.begin(10);
+  turn(load);  // before any page was drawn
+  load.reachPage(11);
+  load.markPageDrawn();
+  EXPECT_FALSE(load.strayedTo(11));
+}
