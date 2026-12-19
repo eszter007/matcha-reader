@@ -914,6 +914,7 @@ STR_PINYIN_SIZE_HELP: "Grotere pinyin vergroot de ruimte tussen regels, waardoor
 STR_UI_FONT: "UI-lettertype"
 STR_UI_FONT_LOAD_FAILED: "Kan UI-lettertype niet laden"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Er is geen woordenboek voor deze taal geïnstalleerd. Download er nu een of kopieer er een naar %s op de SD-kaart."
+STR_DICT_MISSING_VERTICAL: "Het woordenboek op de SD-kaart werkt niet met verticale tekst. Download een woordenboek dat wel werkt."
 STR_DICT_MISSING_NO_LANGUAGE: "Dit boek heeft geen taal. Kies een woordenboek in Woordenboekinstellingen, Reserve voor andere talen."
 STR_DICT_MISSING_COPY_FORMAT: "Kopieer een StarDict-woordenboek voor deze taal naar %s op de SD-kaart."
 STR_DICT_LOADING_LIST: "Woordenboeklijst laden..."

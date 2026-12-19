@@ -959,14 +959,15 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
   }
   std::vector<std::string> dictionaryFolders;
   lookupDictionaryFolders(dictionaryFolders);
-  if (dictionaryFolders.empty()) {
-    // No dictionary for this language: a hold on a word is then a clipping on that word, finger
+  // The StarDict picker only reads horizontal pages, so in vertical text it counts as no dictionary.
+  if (dictionaryFolders.empty() || verticalSection) {
+    // No usable dictionary for this language: a hold on a word is then a clipping on that word, finger
     // still down so it can be dragged out at once, rather than a message that leads nowhere.
     if (lookupAtX >= 0 && lookupAtY >= 0 && lookupText.empty()) {
       startClipSelection(lookupAtX, lookupAtY, lookupAtX, lookupAtY);
       return;
     }
-    offerDictionaryDownload();
+    offerDictionaryDownload(/*unusableInstalled=*/!dictionaryFolders.empty());
     return;
   }
   if (!section) return;
@@ -1245,6 +1246,7 @@ bool EpubReaderActivity::stepOrientation() {
 // and a button press cancels the pending refinement first (cancelImageWork()).
 bool EpubReaderActivity::stepImageRefine() {
   constexpr unsigned long IMAGE_REFINE_IDLE_MS = 150;
+  if (autoPageTurnDue()) return false;  // the page is about to go
   uint32_t pendingRefine = pendingImageRefine_.load(std::memory_order_relaxed);
   // Held back while a vertical chapter still builds between frames: the refine decodes the image
   // again in the heap the layout needs. It runs once the chapter is done.
@@ -1388,7 +1390,10 @@ void EpubReaderActivity::stepVerticalBuild() {
     if (lock.held() && (overlay == Overlay::None || drawsNothing)) {
       const Overlay overlayBefore = overlay;
       const uint32_t loansBefore = renderer.frameBufferLoanCount();
+      const int pageBefore = verticalLoad_.page();
       tickVerticalBuild();
+      // The build drew a page itself: its automatic-turn interval starts now, not at the request.
+      if (verticalLoad_.page() > pageBefore) lastPageTurnTime = millis();
       // An image probe that lent the framebuffer hands it back white. Under an overlay nothing is
       // repainted now: the page is redrawn when the overlay closes (closeOverlayToPage()).
       if (overlayBefore != Overlay::None && renderer.frameBufferLoanCount() != loansBefore) {
@@ -1496,6 +1501,10 @@ void EpubReaderActivity::trackFinishedBook(const bool atEndOfBook) {
   }
 }
 
+bool EpubReaderActivity::autoPageTurnDue() const {
+  return automaticPageTurnActive && (millis() - lastPageTurnTime) >= pageTurnDuration;
+}
+
 bool EpubReaderActivity::stepAutoPageTurn() {
   switch (mappedInput.homeButtonAction()) {
     case HomeButtonAction::FileBrowser:
@@ -1522,18 +1531,26 @@ bool EpubReaderActivity::stepAutoPageTurn() {
       return true;
     }
 
-    if (!section) {
+    if (!section && !verticalSection) {
       requestUpdate();
       return true;
     }
 
-    // Skips page turn if renderingMutex is busy
+    // A page is being drawn: its reading time starts when it is done. Pictures prepared for later pages
+    // only use the time left over, and stop when the turn is due.
     if (RenderLock::peek()) {
-      lastPageTurnTime = millis();
+      if (!imageWarmAhead_.load(std::memory_order_relaxed)) {
+        lastPageTurnTime = millis();
+      } else if (autoPageTurnDue()) {
+        interruptBackgroundWork();
+      }
       return true;
     }
 
-    if ((millis() - lastPageTurnTime) >= pageTurnDuration) {
+    // A vertical chapter that just finished loading: the queued render takes it over first.
+    if (verticalLoad_.finished()) return true;
+
+    if (autoPageTurnDue()) {
       notePageTurn(true, pageTurn(true));
       return true;
     }
@@ -2208,9 +2225,7 @@ void EpubReaderActivity::dropSectionsKeepingPosition() {
   // reader's page, and the scaled page would be the chapter's end.
   auto nextText = visibleOffsetForPage(page + 1);
   // Only a finished chapter's last built page is its last one.
-  const bool finished =
-      verticalSection ? !verticalSection->isBuilding() : !section->isBuilding() && !section->isPartial();
-  if (finished && page + 1 >= builtPageCount(0)) nextText = PlaceToOpen::CHAPTER_END;
+  if (chapterLaidOut() && page + 1 >= builtPageCount(0)) nextText = PlaceToOpen::CHAPTER_END;
   placeToOpen.remember(page, chapterPageTotal(0), visibleOffsetForPage(page), nextText);
   section.reset();
   dropVerticalSection();
@@ -2728,9 +2743,9 @@ bool EpubReaderActivity::mapSyncedPosition(CrossPointPosition& out, int& percent
   return true;
 }
 
-// A lookup found no dictionary for the book's language. Japanese, Mandarin and Cantonese have a
+// A lookup found no dictionary it can use for the book's language. Japanese, Mandarin and Cantonese have a
 // download; any language can use a StarDict dictionary copied to its folder on the card.
-void EpubReaderActivity::offerDictionaryDownload() {
+void EpubReaderActivity::offerDictionaryDownload(const bool unusableInstalled) {
   if (!epub) return;
   static constexpr StrId TITLES[] = {StrId::STR_DICT_STATUS_JA, StrId::STR_DICT_STATUS_ZH, StrId::STR_DICT_STATUS_YUE};
   static_assert(sizeof(TITLES) / sizeof(TITLES[0]) == sizeof(dictinstall::FOLDERS) / sizeof(dictinstall::FOLDERS[0]),
@@ -2749,6 +2764,8 @@ void EpubReaderActivity::offerDictionaryDownload() {
   if (lang.empty()) {
     // No language tag: lookup uses the fallback dictionary, not a language folder.
     snprintf(body, sizeof(body), "%s", tr(STR_DICT_MISSING_NO_LANGUAGE));
+  } else if (folder && unusableInstalled) {
+    snprintf(body, sizeof(body), "%s", tr(STR_DICT_MISSING_VERTICAL));
   } else {
     char dir[48];
     dictLanguageDir(lang.c_str(), dir, sizeof(dir));
@@ -3903,6 +3920,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // refreshing came before the tail began, and the tail then warmed the next page for seconds
   // while the menu waited (device log: 6.4s from press to menu).
   renderInputStamp_ = imageWarmInputStamp_.load(std::memory_order_relaxed);
+  imageWarmAhead_.store(false, std::memory_order_relaxed);
   // Overlay work the loop task could not do while this task held the lock.
   if (paintOwedOverlay()) return;
   // Cleared before the epub guard: a page without links must not leave the previous
@@ -4410,7 +4428,9 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
   // illustration is a cache read + FAST pass instead of a multi-second decode. Cancellable per
   // decode block the moment any input or queued render arrives.
   // Not while a vertical chapter is still building between frames: a decode needs the heap it lays out in.
-  if (!verticalLoad_.loading()) warmNextPageImageCache(viewportWidth, viewportHeight);
+  if (!verticalLoad_.loading()) {
+    warmNextPageImageCache(viewportWidth, viewportHeight);
+  }
 
   // Glyphs of a damaged .cpfont draw as blanks; say why, once per loaded font.
   if (SdCardFont::takeCorruptGlyphNotice()) {
@@ -4793,6 +4813,7 @@ void EpubReaderActivity::warmNextPageImageCache(const uint16_t viewportWidth, co
   const bool currentPageDeferred = ImageBlock::consumeDeferredDecode();
   if (!currentPageDeferred) lastDeferredRedraw_ = {};
   int warmedCount = 0;
+  bool skippedForHeap = false;
   // Redraw once per page: a cache the render then rejects anyway must not loop render -> warm.
   const auto redrawAfterDeferredDecode = [&](const int page, const bool vertical) {
     if (warmedCount == 0) return;
@@ -4806,13 +4827,14 @@ void EpubReaderActivity::warmNextPageImageCache(const uint16_t viewportWidth, co
   // Returns false to stop iterating (cancelled). The MOST RECENT failed target is remembered
   // (single path, not a list): the warm targets one page at a time, so one slot is enough to
   // stop the common retry churn of re-attempting the same broken image on every render tail.
-  const auto warmBlock = [this, &warmedCount](const ImageBlock& block) -> bool {
+  const auto warmBlock = [this, &warmedCount, &skippedForHeap](const ImageBlock& block) -> bool {
     if (block.getImagePath() == imageWarmFailedPath_) {
       return true;
     }
     const bool needsLoan = block.needsFramebufferLoanToDecode();
     // The lower IMAGE_WARM_LOAN_MIN_ALLOC floor only covers a decoder parked in the framebuffer.
     if (!needsLoan && ESP.getMaxAllocHeap() < IMAGE_WARM_MIN_ALLOC) {
+      skippedForHeap = true;
       return true;
     }
     const auto res =
@@ -4928,6 +4950,7 @@ void EpubReaderActivity::warmNextPageImageCache(const uint16_t viewportWidth, co
     return;
   }
 
+  imageWarmAhead_.store(true, std::memory_order_relaxed);
   // Building a full-page image cache takes seconds on device (~4.4 s for 464x717), so meeting one
   // cold stalls the turn. Warm in the reader's turn direction first, then one page the other way
   // for a turn back, then the rest of the chapter once, then across the chapter boundary in the turn
@@ -4946,15 +4969,21 @@ void EpubReaderActivity::warmNextPageImageCache(const uint16_t viewportWidth, co
     if (!imageWarmHeapOk() || imageWarmShouldCancel(this)) return;
     if (!warmPage(behind)) return;
   }
-  // The rest of the chapter, once per chapter: repeated only after a cancel or a change of chapter
-  // or page size. The shown page's grayscale refine goes first; the next render tail resumes.
+  // The rest of the chapter, once per chapter or page size. A cancelled pass goes on where it stopped:
+  // a long chapter would otherwise be read from its first page again after every turn. The shown page's
+  // grayscale refine goes first; the next render tail resumes.
   const ImageWarmScope scope{currentSpineIndex, viewportWidth, viewportHeight, fontId, pageCount, vertical};
-  if (imageWarmChapterDone_ != scope && !imageRefinePending()) {
-    for (int page = 0; page < pageCount; page++) {
+  if (imageWarmScope_ != scope) {
+    imageWarmScope_ = scope;
+    imageWarmNextPage_ = 0;
+  }
+  if (!imageRefinePending()) {
+    for (; imageWarmNextPage_ < pageCount; imageWarmNextPage_++) {
       if (!imageWarmHeapOk() || imageWarmShouldCancel(this) || imageRefinePending()) return;
-      if (!warmPage(page)) return;
+      skippedForHeap = false;
+      if (!warmPage(imageWarmNextPage_)) return;
+      if (skippedForHeap) break;  // not prepared: a later pass tries this page again
     }
-    imageWarmChapterDone_ = scope;
   }
   const int adjacentSpine = currentSpineIndex + direction;
   if (warmedAhead < IMAGE_WARM_LOOKAHEAD_PAGES && adjacentSpine >= 0 && adjacentSpine < epub->getSpineItemsCount()) {
@@ -9225,8 +9254,8 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
       info.progressPercent = bookPercentFor(position);
       // 100 only on the last page of a fully laid-out chapter: rounding must not
       // report a long book finished early. Without the section that is unknown.
-      const bool lastPage = section && currentSpineIndex == epub->getSpineItemsCount() - 1 && !section->isBuilding() &&
-                            !section->isPartial() && position.displayPage() >= position.totalPages;
+      const bool lastPage = chapterLaidOut() && currentSpineIndex == epub->getSpineItemsCount() - 1 &&
+                            position.displayPage() >= position.totalPages;
       const float chapterEnd = static_cast<float>(position.displayPage()) / static_cast<float>(position.totalPages);
       const int endPct = static_cast<int>(epub->calculateProgress(currentSpineIndex, chapterEnd) * 100.0f);
       info.endProgressPercent = lastPage ? 100 : std::clamp(endPct, 0, 99);
@@ -9276,6 +9305,11 @@ int EpubReaderActivity::builtPageCount(const int fallback) const {
 
 int EpubReaderActivity::chapterPageTotal(const int fallback) const {
   return verticalSection ? verticalSection->estimatedTotalPages() : section ? section->estimatedTotalPages() : fallback;
+}
+
+bool EpubReaderActivity::chapterLaidOut() const {
+  if (verticalSection) return !verticalSection->isBuilding();
+  return section && !section->isBuilding() && !section->isPartial();
 }
 
 CrossPointPosition EpubReaderActivity::getCurrentPosition() const {

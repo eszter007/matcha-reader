@@ -914,6 +914,7 @@ STR_PINYIN_SIZE_HELP: "Nagyobb pinyin esetén nő a sorköz, és egy sorral keve
 STR_UI_FONT: "Felület betűtípusa"
 STR_UI_FONT_LOAD_FAILED: "Nem sikerült betölteni a felület betűtípusát"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Ehhez a nyelvhez nincs szótár telepítve. Tölts le egyet most, vagy másolj egyet az SD-kártya %s mappájába."
+STR_DICT_MISSING_VERTICAL: "Az SD-kártyán lévő szótár nem működik függőleges szöveggel. Tölts le egy olyat, amelyik igen."
 STR_DICT_MISSING_NO_LANGUAGE: "Ennek a könyvnek nincs megadva a nyelve. Válassz szótárt itt: Szótárbeállítások, Tartalék más nyelvekhez."
 STR_DICT_MISSING_COPY_FORMAT: "Másolj egy StarDict szótárt ehhez a nyelvhez az SD-kártya %s mappájába."
 STR_DICT_LOADING_LIST: "Szótárlista betöltése..."

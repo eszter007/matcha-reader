@@ -914,6 +914,7 @@ STR_PINYIN_SIZE_HELP: "Pinyin mai mare mărește spațiul dintre rânduri și po
 STR_UI_FONT: "Font UI"
 STR_UI_FONT_LOAD_FAILED: "Fontul UI nu a putut fi încărcat"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Nu este instalat niciun dicționar pentru această limbă. Descarcă unul acum sau copiază unul în %s pe cardul SD."
+STR_DICT_MISSING_VERTICAL: "Dicționarul de pe cardul SD nu funcționează cu text vertical. Descarcă unul care funcționează."
 STR_DICT_MISSING_NO_LANGUAGE: "Această carte nu are setată limba. Alege un dicționar în Setări dicționar, Rezervă pentru alte limbi."
 STR_DICT_MISSING_COPY_FORMAT: "Copiază un dicționar StarDict pentru această limbă în %s pe cardul SD."
 STR_DICT_LOADING_LIST: "Se încarcă lista de dicționare..."

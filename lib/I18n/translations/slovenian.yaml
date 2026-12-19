@@ -914,6 +914,7 @@ STR_PINYIN_SIZE_HELP: "Večji pinjin poveča razmik med vrsticami, zato je na st
 STR_UI_FONT: "Pisava vmesnika"
 STR_UI_FONT_LOAD_FAILED: "Pisave vmesnika ni bilo mogoče naložiti"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Za ta jezik ni nameščen noben slovar. Prenesite ga zdaj ali ga kopirajte v %s na kartici SD."
+STR_DICT_MISSING_VERTICAL: "Slovar na kartici SD ne deluje z navpičnim besedilom. Prenesite slovar, ki ga podpira."
 STR_DICT_MISSING_NO_LANGUAGE: "Ta knjiga nima nastavljenega jezika. Izberite slovar v Nastavitve slovarja, Rezervni za druge jezike."
 STR_DICT_MISSING_COPY_FORMAT: "Kopirajte slovar StarDict za ta jezik v %s na kartici SD."
 STR_DICT_LOADING_LIST: "Nalaganje seznama slovarjev..."

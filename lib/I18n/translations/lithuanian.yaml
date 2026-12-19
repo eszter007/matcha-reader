@@ -917,6 +917,7 @@ STR_PINYIN_SIZE_HELP: "Didesnis pinyin padidina tarpą tarp eilučių, todėl ga
 STR_UI_FONT: "UI šriftas"
 STR_UI_FONT_LOAD_FAILED: "Nepavyko įkelti UI šrifto"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Šiai kalbai neįdiegtas joks žodynas. Atsisiųskite jį dabar arba nukopijuokite į %s SD kortelėje."
+STR_DICT_MISSING_VERTICAL: "SD kortelėje esantis žodynas neveikia su vertikaliu tekstu. Atsisiųskite žodyną, kuris veikia."
 STR_DICT_MISSING_NO_LANGUAGE: "Šiai knygai nenurodyta kalba. Pasirinkite žodyną skiltyje Žodyno nustatymai, Atsarginis kitoms kalboms."
 STR_DICT_MISSING_COPY_FORMAT: "Nukopijuokite šios kalbos StarDict žodyną į %s SD kortelėje."
 STR_DICT_LOADING_LIST: "Įkeliamas žodynų sąrašas..."
