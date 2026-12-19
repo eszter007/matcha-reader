@@ -415,3 +415,45 @@ TEST(VerticalPageBreak, LargerFuriganaSpacesALongReadingFurtherDownTheColumn) {
   ASSERT_GE(half, 0);
   EXPECT_GT(seventy, half);
 }
+
+namespace {
+
+VerticalParsedText::RubyRun linkRun(const char* text, const uint8_t linkId) {
+  VerticalParsedText::RubyRun run;
+  run.baseText = text;
+  run.linkId = linkId;
+  return run;
+}
+
+std::vector<VerticalPage> layoutRuns(const std::vector<VerticalParsedText::RubyRun>& runs) {
+  GfxRenderer renderer;
+  VerticalParsedText text(renderer, 0, VIEWPORT_W, VIEWPORT_H);
+  text.addAnnotatedParagraph(runs);
+  return text.layoutPages();
+}
+
+}  // namespace
+
+TEST(VerticalLinks, CharactersCarryTheirLink) {
+  const auto pages = layoutRuns({linkRun("本文", 0), linkRun("注釈", 7), linkRun("後", 0)});
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(pages[0].glyphs.size(), 5u);
+  const std::vector<unsigned> expected = {0, 0, 7, 7, 0};
+  for (size_t i = 0; i < expected.size(); i++) EXPECT_EQ(pages[0].glyphs[i].linkId, expected[i]) << i;
+}
+
+TEST(VerticalLinks, NoteNumberStaysJoinedToItsWord) {
+  const auto pages = layoutRuns({linkRun("word", 0), linkRun("5", 3), linkRun("後", 0)});
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(pages[0].glyphs.size(), 2u);
+  EXPECT_EQ(pages[0].glyphTextStr(pages[0].glyphs[0]), "word5");
+  EXPECT_EQ(pages[0].glyphs[0].linkId, 3u);
+}
+
+TEST(VerticalLinks, LinksSideBySideAreSeparateRuns) {
+  const auto pages = layoutRuns({linkRun("ab", 3), linkRun("cd", 4)});
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(pages[0].glyphs.size(), 2u);
+  EXPECT_EQ(pages[0].glyphs[0].linkId, 3u);
+  EXPECT_EQ(pages[0].glyphs[1].linkId, 4u);
+}

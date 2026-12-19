@@ -293,7 +293,6 @@ class ChapterHtmlSlimParser {
   // small chunks, so a long chapter never needs one large free block (a vector doubling past 512
   // anchors needs ~28 KB contiguous, and a failed allocation aborts).
   int completedPageCount = 0;
-  static constexpr size_t MAX_SECTION_FOOTNOTES = 128;
   std::vector<std::pair<uint16_t, FootnoteEntry>> sectionFootnoteData;
   std::deque<std::pair<std::string, uint16_t>> anchorData;
   std::string pendingAnchorId;          // deferred until after previous text block is flushed

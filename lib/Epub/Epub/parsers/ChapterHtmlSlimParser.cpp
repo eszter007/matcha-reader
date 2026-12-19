@@ -23,6 +23,7 @@
 #include "../../../../src/fontIds.h"
 #include "../../../../src/util/InflectionRules.h"
 #include "Epub.h"
+#include "Epub/EpubLink.h"
 #include "Epub/Page.h"
 #include "Epub/ReaderFontScale.h"
 #include "Epub/TextTransform.h"
@@ -174,16 +175,6 @@ uint16_t parseTableSpan(const char* value) {
 // as a navigation anchor exhausts the heap on memory-constrained devices.
 // Block-level, sectioning, and structural elements are always considered navigable.
 bool isNonNavigableInlineElement(const char* name) { return strcmp(name, "span") == 0; }
-
-bool isInternalEpubLink(const char* href) {
-  if (!href || href[0] == '\0') return false;
-  if (strncmp(href, "http://", 7) == 0 || strncmp(href, "https://", 8) == 0) return false;
-  if (strncmp(href, "mailto:", 7) == 0) return false;
-  if (strncmp(href, "ftp://", 6) == 0) return false;
-  if (strncmp(href, "tel:", 4) == 0) return false;
-  if (strncmp(href, "javascript:", 11) == 0) return false;
-  return true;
-}
 
 bool isHeaderOrBlock(const char* name) {
   return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS));
@@ -2439,7 +2430,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
   if (strcmp(name, "a") == 0) {
     const char* href = getAttribute(atts, "href");
 
-    bool isInternalLink = isInternalEpubLink(href);
+    bool isInternalLink = epub_link::isInternal(href);
 
     // Special case: javascript:void(0) links with data attributes
     // Example: <a href="javascript:void(0)"
@@ -2946,21 +2937,10 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     self->wordsExtractedInBlock = 0;
   }
 
-  // Collect footnote link display text (for the number label). The text can arrive in several
-  // pieces ("Chapter " then "II"), so whitespace runs fold to one space here and the ends are
-  // trimmed when the link closes: "[ 12 ]" -> "12", "Chapter II" stays "Chapter II".
+  // Collect footnote link display text (for the number label).
   if (self->insideFootnoteLink) {
-    auto& linkTextLen = self->currentFootnoteLinkTextLen;
-    char* const linkText = self->currentFootnote.number;
-    for (int i = 0; i < len && linkTextLen < sizeof(self->currentFootnote.number) - 1; ++i) {
-      const char c = s[i];
-      if (isWhitespace(c)) {
-        if (linkTextLen > 0 && linkText[linkTextLen - 1] != ' ') linkText[linkTextLen++] = ' ';
-      } else if (!(c == '[' && linkTextLen == 0)) {
-        linkText[linkTextLen++] = c;
-      }
-    }
-    linkText[linkTextLen] = '\0';
+    self->currentFootnoteLinkTextLen =
+        epub_link::appendLabel(self->currentFootnote.number, self->currentFootnoteLinkTextLen, s, len);
   }
 
   uint32_t nextCodepointOffset = callbackVisibleOffset;
@@ -3304,12 +3284,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
 
   // Closing a footnote link — create entry from collected text and href
   if (self->insideFootnoteLink && self->depth == self->footnoteLinkDepth) {
-    {
-      auto& linkTextLen = self->currentFootnoteLinkTextLen;
-      char* const linkText = self->currentFootnote.number;
-      while (linkTextLen > 0 && (linkText[linkTextLen - 1] == ' ' || linkText[linkTextLen - 1] == ']')) --linkTextLen;
-      linkText[linkTextLen] = '\0';
-    }
+    epub_link::trimLabel(self->currentFootnote.number);
     if (self->currentFootnote.number[0] != '\0' && !self->currentFootnote.href.empty()) {
       FootnoteEntry entry;
       strncpy(entry.number, self->currentFootnote.number, sizeof(entry.number) - 1);
@@ -3751,7 +3726,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   auto footnoteIt = pendingFootnotes.begin();
   while (footnoteIt != pendingFootnotes.end() && footnoteIt->first <= wordsExtractedInBlock) {
     currentPage->addFootnote(footnoteIt->second.number, footnoteIt->second.href.c_str());
-    if (sectionFootnoteData.size() < MAX_SECTION_FOOTNOTES) {
+    if (sectionFootnoteData.size() < MAX_LINKS_PER_CHAPTER) {
       sectionFootnoteData.push_back({static_cast<uint16_t>(completedPageCount), footnoteIt->second});
     }
     ++footnoteIt;
@@ -3907,7 +3882,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine) {
     if (!pendingFootnotes.empty() && currentPage) {
       for (const auto& [idx, fn] : pendingFootnotes) {
         currentPage->addFootnote(fn.number, fn.href.c_str());
-        if (sectionFootnoteData.size() < MAX_SECTION_FOOTNOTES) {
+        if (sectionFootnoteData.size() < MAX_LINKS_PER_CHAPTER) {
           sectionFootnoteData.push_back({static_cast<uint16_t>(completedPageCount), fn});
         }
       }

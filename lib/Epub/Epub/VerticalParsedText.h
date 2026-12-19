@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "BookFontMap.h"
+#include "FootnoteEntry.h"
 
 class GfxRenderer;
 
@@ -81,8 +82,9 @@ struct VerticalGlyph {
   uint32_t codepoint : 21 = 0;  // up to U+10FFFF
   uint32_t style : 7 = 0;       // EpdFontFamily::Style flags (BOLD, ITALIC, etc.)
   uint32_t renderKind : 3 = Upright;
-  uint32_t emphasis : 1 = 0;  // text-emphasis (sesame dots beside character)
-  uint32_t paragraphIndex : 20 = 0;
+  uint32_t emphasis : 1 = 0;         // text-emphasis (sesame dots beside character)
+  uint32_t paragraphIndex : 12 = 0;  // counted within one streamed batch, a few hundred characters
+  uint32_t linkId : 8 = 0;           // the VerticalPageLink of the owning page this belongs to; 0 = none
   // CSS font-family as a bookfonts slot: 0 = the layout's font, else a publisher family.
   uint32_t fontSlot : 5 = 0;
   // CSS font-size in eighths of the body size (8 = as is), snapped as horizontal text snaps it
@@ -170,6 +172,13 @@ inline void mergeBlockParams(VerticalBlockParams& into, const VerticalBlockParam
   into.borderEdges = static_cast<uint8_t>(into.borderEdges | nested.borderEdges);
 }
 
+// A link inside the book with text on this page.
+struct VerticalPageLink {
+  uint8_t id = 0;          // VerticalGlyph::linkId of its characters
+  bool continued = false;  // it started on an earlier page, whose record lists it
+  FootnoteEntry entry;
+};
+
 struct VerticalPage {
   // Codepoint index, within the chapter's visible character data, of this page's first
   // character -- the vertical counterpart of Page::visibleTextOffset, counted by the same rule
@@ -178,6 +187,7 @@ struct VerticalPage {
   uint32_t visibleTextOffset = 0;
   std::vector<VerticalGlyph> glyphs;
   std::vector<VerticalBoxRect> boxes;
+  std::vector<VerticalPageLink> links;
   // Variable-length glyph texts (ruby annotations, rotated/upright run strings), referenced
   // by VerticalGlyph::textId. Pooled per page so the glyph array stays fixed-size POD.
   std::vector<std::string> texts;
@@ -270,6 +280,7 @@ class VerticalParsedText {
     // CSS font-size in eighths of the body size; see VerticalGlyph::scale8.
     uint8_t scale8 = 8;
     uint8_t fontSlot = 0;  // see VerticalGlyph::fontSlot
+    uint8_t linkId = 0;    // see VerticalGlyph::linkId
   };
 
   // continuesPreviousParagraph: pass true when this call carries the NEXT CHUNK of a paragraph
@@ -285,8 +296,8 @@ class VerticalParsedText {
   // Called for a page as soon as it's confirmed safe to write -- i.e. one page has already been
   // completed after it, so the "oikomi" pull-back check (which only ever looks at the single most
   // recently completed page) can no longer touch it. ctx is caller-supplied context.
-  // Read only: the layout reuses the page's buffers once the callback returns.
-  using PageReadyCallback = void (*)(void* ctx, const VerticalPage& page);
+  // The callback may complete the page's links; the layout reuses its buffers once it returns.
+  using PageReadyCallback = void (*)(void* ctx, VerticalPage& page);
 
   // Runs the column-fill layout algorithm over everything added since the last layoutPages() call
   // (i.e. since construction, or since the most recent call) and returns one VerticalPage per
@@ -460,8 +471,9 @@ class VerticalParsedText {
 
   struct PendingChar {
     uint32_t codepoint{};
-    uint32_t paragraphIndex : 27 = 0;
+    uint32_t paragraphIndex : 19 = 0;
     uint32_t fontSlot : 5 = 0;  // see VerticalGlyph::fontSlot
+    uint32_t linkId : 8 = 0;    // see VerticalGlyph::linkId
     uint32_t byteOffset{};
     uint8_t style{};
     uint8_t emphasis : 1 = 0;

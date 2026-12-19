@@ -720,6 +720,7 @@ struct VerticalParsedText::LayoutCursor {
     g.renderKind = VerticalGlyph::RotatedPunct;
     g.paragraphIndex = pc.paragraphIndex;
     g.fontSlot = pc.fontSlot;
+    g.linkId = pc.linkId;
     g.byteOffset = pc.byteOffset;
     g.style = pc.style;
     g.emphasis = pc.emphasis;
@@ -838,6 +839,7 @@ struct VerticalParsedText::LayoutCursor {
     g.row = rowIdx;
     g.paragraphIndex = pc.paragraphIndex;
     g.fontSlot = pc.fontSlot;
+    g.linkId = pc.linkId;
     g.byteOffset = pc.byteOffset;
     g.style = pc.style;
     g.emphasis = pc.emphasis;
@@ -990,6 +992,7 @@ struct VerticalParsedText::LayoutCursor {
     g.y = static_cast<uint16_t>(rowY);
     g.paragraphIndex = o.stream_[i0].paragraphIndex;
     g.fontSlot = o.stream_[i0].fontSlot;
+    g.linkId = o.stream_[i0].linkId != 0 ? o.stream_[i0].linkId : o.stream_[i0 + 1].linkId;
     g.byteOffset = o.stream_[i0].byteOffset;
     g.style = o.stream_[i0].style;
     g.renderKind = VerticalGlyph::UprightRun;
@@ -1251,8 +1254,19 @@ struct VerticalParsedText::LayoutCursor {
     return true;
   }
 
+  // A run is one glyph, so it takes one link: the first one its characters are in. False when the
+  // character at `at` is in another, which ends the run. Plain text never does: a note number stays
+  // joined to its word.
+  bool joinsRunLink(const size_t at, uint8_t& runLink) const {
+    const auto link = static_cast<uint8_t>(o.stream_[at].linkId);
+    if (link == 0 || link == runLink) return true;
+    if (runLink != 0) return false;
+    runLink = link;
+    return true;
+  }
+
   // Places a sideways run glyph at the current column and row, starting at startY.
-  void pushRotatedRun(const PendingChar& pc, const int startY, const std::string& text) {
+  void pushRotatedRun(const PendingChar& pc, const uint8_t linkId, const int startY, const std::string& text) {
     lastCellTop = rowY;
     VerticalGlyph g;
     g.codepoint = 0;
@@ -1262,6 +1276,7 @@ struct VerticalParsedText::LayoutCursor {
     g.y = static_cast<uint16_t>(startY);
     g.paragraphIndex = pc.paragraphIndex;
     g.fontSlot = pc.fontSlot;
+    g.linkId = linkId;
     g.byteOffset = pc.byteOffset;
     g.style = pc.style;
     g.renderKind = VerticalGlyph::RotatedRun;
@@ -1275,7 +1290,10 @@ struct VerticalParsedText::LayoutCursor {
     const PendingChar& pc = o.stream_[idx];
     if (!isAsciiDigit(pc.codepoint)) return false;
     size_t digitEnd = idx;
-    while (digitEnd < limit && isAsciiDigit(o.stream_[digitEnd].codepoint)) digitEnd++;
+    uint8_t runLink = 0;
+    while (digitEnd < limit && isAsciiDigit(o.stream_[digitEnd].codepoint) && joinsRunLink(digitEnd, runLink)) {
+      digitEnd++;
+    }
     const uint32_t after = digitEnd < limit ? o.stream_[digitEnd].codepoint : 0;
     const bool numberInWord = digitEnd < limit && o.stream_[digitEnd].paragraphIndex == pc.paragraphIndex &&
                               ((after >= 'A' && after <= 'Z') || (after >= 'a' && after <= 'z') || after == '%');
@@ -1319,7 +1337,7 @@ struct VerticalParsedText::LayoutCursor {
         startY = rotatedRunStartY(column, rowY);
         rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, row, nextInkOffset);
       }
-      pushRotatedRun(pc, startY, runUtf8);
+      pushRotatedRun(pc, runLink, startY, runUtf8);
       const uint16_t digitColumn = column;
       advanceRows(rowsNeeded);
       takeUpRunSlack(startY, digitInkWidth, row, digitColumn, nextInkOffset,
@@ -1343,10 +1361,12 @@ struct VerticalParsedText::LayoutCursor {
     const PendingChar& pc = o.stream_[idx];
     if (!Kinsoku::isRotatedRunCharacter(pc.codepoint) && !isAsciiDigit(pc.codepoint)) return false;
     size_t runEnd = idx;
+    uint8_t runLink = 0;
     std::string runUtf8;
     while (runEnd < limit &&
            (Kinsoku::isRotatedRunCharacter(o.stream_[runEnd].codepoint) || isAsciiDigit(o.stream_[runEnd].codepoint)) &&
-           o.stream_[runEnd].paragraphIndex == pc.paragraphIndex && o.stream_[runEnd].fontSlot == pc.fontSlot) {
+           o.stream_[runEnd].paragraphIndex == pc.paragraphIndex && o.stream_[runEnd].fontSlot == pc.fontSlot &&
+           joinsRunLink(runEnd, runLink)) {
       utf8AppendCodepoint(o.stream_[runEnd].codepoint, runUtf8);
       runEnd++;
       if (runEnd - idx > 64) break;
@@ -1408,7 +1428,7 @@ struct VerticalParsedText::LayoutCursor {
 
       if (remRows <= availRows) {
         // Fits in the current column.
-        pushRotatedRun(pc, startY, remaining);
+        pushRotatedRun(pc, runLink, startY, remaining);
         const uint16_t runColumn = column;
         advanceRows(remRows);
         takeUpRunSlack(startY, inkOf(remaining), row, runColumn, nextInkOffset,
@@ -1445,7 +1465,7 @@ struct VerticalParsedText::LayoutCursor {
         // At (or above) a fresh column's start row and still doesn't fit -- force-place the whole
         // thing at the CURRENT row to guarantee progress. It may overrun the column bottom (the
         // renderer clips); an unbreakable over-long run has no better placement.
-        pushRotatedRun(pc, startY, remaining);
+        pushRotatedRun(pc, runLink, startY, remaining);
         setRow(static_cast<uint16_t>(row + std::min<int>(remRows, std::max(0, rowsLeft()))));
         if (rowsLeft() <= 0) nextColumn();
         break;
@@ -1463,7 +1483,7 @@ struct VerticalParsedText::LayoutCursor {
       }
       const int chunkInk = inkOf(chunk);
       const uint16_t chunkRows = rotatedRunRows(geom.rowPitchPx, startY, chunkInk, row, nextInkOffset);
-      pushRotatedRun(pc, startY, chunk);
+      pushRotatedRun(pc, runLink, startY, chunk);
       advanceRows(chunkRows);
       if (rowsLeft() <= 0) {
         nextColumn();
@@ -1755,6 +1775,7 @@ struct VerticalParsedText::LayoutCursor {
       }
       g.paragraphIndex = pc.paragraphIndex;
       g.fontSlot = pc.fontSlot;
+      g.linkId = pc.linkId;
       g.byteOffset = pc.byteOffset;
       g.scale8 = static_cast<uint8_t>(scale8);
       if (o.prevPageColWidened_) g.x = static_cast<uint16_t>(std::max(0, g.x + o.columnXDelta(o.prevPageColW_, g)));

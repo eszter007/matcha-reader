@@ -1575,8 +1575,7 @@ bool Section::loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry
   f.seek(tableOffset);
   uint16_t count = 0;
   serialization::readPod(f, count);
-  constexpr uint16_t MAX_ENTRIES = 128;  // mirrors the parser-side cap
-  if (count > MAX_ENTRIES) return false;
+  if (count > MAX_LINKS_PER_CHAPTER) return false;
   out.reserve(count);
   for (uint16_t i = 0; i < count; i++) {
     uint16_t pageIdx = 0;
