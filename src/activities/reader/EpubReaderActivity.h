@@ -24,6 +24,9 @@
 #include "PlaceToOpen.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
+#include "ReaderControlRows.h"
+#include "ReaderMenuCursor.h"
+#include "ReaderPanelControls.h"
 #include "ReaderToolbarUi.h"
 #include "VerticalChapterLoad.h"
 #include "WordSelectionScan.h"
@@ -203,32 +206,20 @@ class EpubReaderActivity final : public ReaderActivity {
   // Each dock tool's panel; Translate is an action and has none.
   static constexpr Overlay kToolPanels[] = {Overlay::Contents, Overlay::Text, Overlay::Page, Overlay::None,
                                             Overlay::More};
-  static_assert(std::size(kToolPanels) == ReaderToolbarUi::kToolCount, "one panel entry per dock tool");
+  static_assert(std::size(kToolPanels) == ReaderMenuCursor::kToolCount, "one panel entry per dock tool");
+  static_assert(kToolPanels[ReaderMenuCursor::kTranslateTool] == Overlay::None, "Translate has no panel");
   // The Text and Page panels: control rows instead of a list.
   bool controlPanelOpen() const { return overlay == Overlay::Text || overlay == Overlay::Page; }
   // The glyph slab only while a panel is up: page text is prewarmed and never uses it, and its
   // 24KB split the heap the page and Word Lookup need; panels keep their fast redraws.
   bool wantsGlyphSlab() const override { return overlay != Overlay::None; }
   Overlay overlay = Overlay::None;
-  int focusedTool = 0;  // the open panel's tool: 0=Contents, 1=Text, 2=Page, 4=More
-  // Dock button cursor, a ReaderToolbarUi::kFocus* value: chapter steps, bookmark, then the tools.
-  int toolbarControl = ReaderToolbarUi::kFocusFirstTool;
-  // Whether the dock shows Translate: a Gemini key is set. Checked when the dock opens.
-  bool translateAvailable_ = false;
-  bool toolShown(const int tool) const { return tool != ReaderToolbarUi::kTranslateTool || translateAvailable_; }
-  int panelIndex = 0;  // selected row within the active panel
-  // Panel list navigation: a tap steps one row, a hold jumps PANEL_HOLD_STEP rows in one go
-  // (a contents list runs to hundreds of chapters). One jump per hold, not a repeat -- every
+  ReaderMenuCursor cursor_;
+  // Panel list navigation: a tap steps one row, a hold jumps ReaderMenuCursor::kHoldRows rows
+  // in one go (a contents list runs to hundreds of chapters). One jump per hold, not a repeat -- every
   // step repaints the panel, so repeating is bounded by the e-ink refresh anyway and reads as
-  // sluggish. True once a hold has jumped, so the release that ends it is swallowed.
+  // sluggish.
   static constexpr unsigned long PANEL_HOLD_MS = 1500;
-  static constexpr int PANEL_HOLD_STEP = 10;
-  bool panelHoldJumped = false;
-  // Whether the panel draws its cursor row. Button boards always do; touch
-  // boards only once a button has moved it, so a tapped row is not left inverted.
-  bool panelCursorShown = false;
-  // The panel's button cursor is on its tool row (toolbarControl names the tool), below the rows.
-  bool panelToolRowFocused = false;
   // FreeInkUI chrome + tap targets for the overlay; created when it opens,
   // released when it closes.
   std::unique_ptr<ReaderToolbarUi> toolbarUi;
@@ -773,9 +764,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // next or previous panel.
   void changeRowOrPanel(const PanelRows& rows, bool nextPanel);
   void movePanelCursor(int count, bool pressedUp, bool pressedDown);
-  // The tool row below a panel's rows.
-  void stepPanelToolRow(bool nextPanel);
-  void confirmPanelToolRow();
   void dismissPanel();
   void scrubToSpine(int target);
   void redrawOverlay();
@@ -788,35 +776,23 @@ class EpubReaderActivity final : public ReaderActivity {
   // The book's series, read once for vocabulary history; for the Epub it was read from.
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
   const Epub* vocabularyMetadataBook = nullptr;
-  // The open control panel's controls, in the order shown. Text: size, font, Focus Reading or
-  // Furigana, more settings; Page: spacing, margins, alignment, orientation, writing. Alignment and
-  // Focus Reading are for non-CJK books; Writing and Furigana for books that can be read vertically.
-  enum class TextControl : uint8_t {
-    Size,
-    Font,
-    LineSpacing,
-    Margins,
-    Alignment,
-    Orientation,
-    Writing,
-    Furigana,
-    FuriganaSize,
-    FocusReading,
-    MoreSettings
-  };
-  static constexpr int kMaxTextControls = 11;
-  int textControls(TextControl* out) const;
+  using TextControl = panelcontrols::Control;
+  // Which control panel is open; only for controlPanelOpen().
+  panelcontrols::Panel controlPanel() const {
+    return overlay == Overlay::Text ? panelcontrols::Panel::Text : panelcontrols::Panel::Page;
+  }
+  panelcontrols::Book panelBook() const;
+  // The values in effect, which the Page panel shows and a draft starts from.
+  panelcontrols::PageValues pageValues() const;
   // What the input handlers need to know about the open panel's rows. Read once per input frame: a
   // row's action can change the panel.
   struct PanelRows {
-    TextControl textCtl[kMaxTextControls] = {};  // Text and Page panels only
+    TextControl textCtl[panelcontrols::kMaxControls] = {};  // Text and Page panels only
     int textCount = 0;
     int count = 0;
     int pageRows = 1;
   };
-  // The open panel's rows, kept here rather than on the render task's stack.
-  ReaderToolbarUi::TextRow panelRows_[kMaxTextControls];
-  TextControl panelControls_[kMaxTextControls];
+  ReaderControlRows controlRows_;
   // A Text or Page change applied live but not yet written to the SD card: written once the
   // panel closes, not on every step.
   bool textSettingsDirty = false;
@@ -829,24 +805,11 @@ class EpubReaderActivity final : public ReaderActivity {
   // option >= 0: the tapped option cell (a stepper's 0 = smaller, 1 = larger); otherwise step
   // the value by `step` (a tap on the row's label, or a button on a Text toggle).
   void changeTextControl(TextControl control, int option, int step);
-  // Page panel on button boards (Left/Right) and the Size stepper's taps edit this draft and only
-  // the panel redraws. It is applied in one re-layout when the toolbar closes (Confirm on a Page
-  // row, Back, or leaving).
-  struct PageDraft {
-    bool active = false;
-    uint8_t fontPointSize = 0;
-    uint8_t lineSpacing = 0;
-    uint8_t screenMargin = 0;
-    uint8_t paragraphAlignment = 0;
-    uint8_t orientation = 0;
-    int8_t vertical = 0;
-  };
-  PageDraft pageDraft_;
+  panelcontrols::PageDraft pageDraft_;
   void stepPageDraft(TextControl control, int step);
   void applyPageDraft();
   void showSizePopup();
   void showFuriganaSizePopup();
-  char furiganaSizeLabel_[8] = {};  // the Furigana Size row's value
   void showFontPopup();
   void openTextSettingsFromPanel();
   // The text on the page on screen, empty for an image-only page.
