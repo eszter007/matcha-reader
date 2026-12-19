@@ -513,6 +513,19 @@ to that book only.
   shows sample text in that profile's script with the current settings, and the options sit below it.
   - **Font**: the reading font. **Noto Serif** is built in. Fonts you add to the SD card are listed with it, and
     **Manage Fonts** is at the bottom. The list scrolls when it does not fit on the screen.
+    - **Book Font** (the default, X4 Pro and other boards with PSRAM) is at the top of the list. It draws a book in
+      the fonts it ships, in horizontal and vertical text, at the sizes the book sets for headings and inline text.
+      With **Embedded Style** off, the book's fonts are still used, at your size and layout.
+      - Pick another font to use that one instead. In Settings this applies to the profile's books you have not
+        opened yet. While reading, it applies to that book only.
+      - A book without its own fonts, and any character a book font lacks, uses the font you picked before
+        **Book Font** (**Noto Serif** if you never picked one). The preview shows that font too.
+      - All of a book's font families are used while memory lasts (up to 30). TrueType and OpenType fonts work,
+        OpenType with CFF outlines included. Inside a book that ships no fonts, only WOFF fonts, or only font files
+        larger than 4 MB (common for full Japanese or Chinese fonts), the list leaves **Book Font** out.
+      - Text the book sets larger or smaller is drawn by scaling the font, so it can look slightly softer.
+      - It replaces the **Publisher Fonts** switch. The update selects **Book Font** once, also for books you have
+        already opened and even if that switch was off.
   - **Size**: the font size. Built-in fonts and plain TTF/OTF/TTC files offer 12, 14, 16 and 18 pt. A `.cpfont`
     family offers the sizes installed for it. When **Noto Sans** on your card consists only of Chinese or Japanese
     versions, a book offers the sizes of the version it uses, e.g. `NotoSansSC` for a simplified-Chinese book.
@@ -568,23 +581,16 @@ to that book only.
       Polish, Portuguese, Swedish, Finnish, Russian and Ukrainian rules built in: after updating, books in these
       languages have no hyphenation until you download the rules, and each book's pages are laid out again the first
       time you open it.
-    - **Embedded Style** (on by default): uses the book's own formatting (its CSS).
-    - **Publisher Fonts** (off by default, X4 Pro and other boards with PSRAM): draws a book in the fonts it
-      ships, in horizontal and vertical text, at the sizes the book sets for headings and inline text. All
-      of a book's font families are used while memory lasts (up to 30); any character a book font lacks
-      uses your font. Works
-      only with **Embedded Style** on. TrueType and OpenType fonts only (OpenType with CFF outlines included): books that ship only WOFF fonts keep
-      your font, and so does a font file larger than 4 MB (common for full Japanese or Chinese fonts). Text
-      the book sets larger or smaller is drawn by scaling the font, so it can look slightly softer.
+    - **Embedded Style** (on by default): uses the book's own formatting (its CSS), in horizontal and vertical text.
     - **Text Anti-Aliasing** (on by default): smooth grey edges on letters, furigana included. The grey appears
       about half a second after a page turns. Turning pages faster than that skips it.
-  - The Japanese and Chinese profiles list only **Embedded Style**, **Publisher Fonts** and **Text Anti-Aliasing**
+  - The Japanese and Chinese profiles list only **Embedded Style** and **Text Anti-Aliasing**
     under **STYLE**.
   - While a book is shown vertically, **LAYOUT** lists only **Line Spacing**, **Character spacing** and
     **Screen Margin**, the settings vertical text uses, plus the vertical text setting, **Furigana** and
     **Underline Dictionary Words**.
 
-- **Text profiles**: each of the five profiles keeps its own **font**, **Publisher Fonts** choice, **font size**,
+- **Text profiles**: each of the five profiles keeps its own **font** (**Book Font** included), **font size**,
   **line spacing**, **character spacing** and **word spacing** (the Japanese and Chinese profiles also their
   vertical text setting, **Furigana** and **Underline Dictionary Words**), so a font that suits Japanese leaves your
   English books alone. A book uses the profile of its language: Japanese, traditional Chinese (Cantonese too), simplified Chinese, or Korean (a book

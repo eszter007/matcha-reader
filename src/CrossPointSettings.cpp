@@ -6,6 +6,7 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <ObfuscationUtils.h>
+#include <VectorFontSupport.h>
 
 #include <algorithm>
 #include <cstring>
@@ -168,7 +169,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   // option lists depend on the SD font registry), so the generic loop skips them.
   doc["fontFamily"] = fontFamily;
   doc["fontSize"] = fontPointSize;
-  doc["publisherFonts"] = publisherFonts;
+  doc["bookFont"] = publisherFonts;
   // SD card font family name — not in SettingsList, save manually
   if (sdFontFamilyName[0] != '\0') {
     doc["sdFontFamilyName"] = sdFontFamilyName;
@@ -180,7 +181,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
     doc["lineHeight"] = latinHeld.lineSpacing;
     doc["characterSpacing"] = latinHeld.characterSpacing;
     doc["wordSpacing"] = latinHeld.wordSpacing;
-    doc["publisherFonts"] = latinHeld.publisherFonts;
+    doc["bookFont"] = latinHeld.publisherFonts;
     if (latinHeld.sdFontFamilyName[0] != '\0') {
       doc["sdFontFamilyName"] = latinHeld.sdFontFamilyName;
     } else {
@@ -197,7 +198,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
     o["wordSpacing"] = p.wordSpacing;
     o["fontFamily"] = p.fontFamily;
     if (p.sdFontFamilyName[0] != '\0') o["sdFontFamilyName"] = p.sdFontFamilyName;
-    o["publisherFonts"] = p.publisherFonts;
+    o["bookFont"] = p.publisherFonts;
     o["lookupWordMarks"] = p.lookupWordMarks;
     o["furigana"] = p.furigana;
     o["furiganaSize"] = p.furiganaSize;
@@ -424,7 +425,8 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   }
 
   // SD card font family name — not in SettingsList, load manually
-  publisherFonts = (doc["publisherFonts"] | 0) != 0 ? 1 : 0;
+  // Not the older "publisherFonts" key: it holds 0 for everyone who never touched that switch.
+  publisherFonts = (doc["bookFont"] | 1) != 0 ? 1 : 0;
   const char* sfn = doc["sdFontFamilyName"] | "";
   strncpy(sdFontFamilyName, sfn, sizeof(sdFontFamilyName) - 1);
   sdFontFamilyName[sizeof(sdFontFamilyName) - 1] = '\0';
@@ -478,7 +480,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
         if (words >= WORD_SPACING_MIN && words <= WORD_SPACING_MAX) p.wordSpacing = words;
         p.fontFamily = clamp(o["fontFamily"] | p.fontFamily, BUILTIN_FONT_COUNT, (uint8_t)0);
         copyToField(p.sdFontFamilyName, o["sdFontFamilyName"] | "", sizeof(p.sdFontFamilyName));
-        p.publisherFonts = (o["publisherFonts"] | 0) != 0 ? 1 : 0;
+        p.publisherFonts = (o["bookFont"] | 1) != 0 ? 1 : 0;
         p.lookupWordMarks = (o["lookupWordMarks"] | 0) != 0 ? 1 : 0;
         p.furigana = clamp(o["furigana"] | uint8_t{CrossPointSettings::FURIGANA_ALL},
                            uint8_t{CrossPointSettings::FURIGANA_MODE_COUNT}, uint8_t{CrossPointSettings::FURIGANA_ALL});

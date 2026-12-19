@@ -748,6 +748,9 @@ column gap (at least the ruby width) and the ruby room beside the first column, 
 size may cost a column. The header length
 is unchanged. Cached chapters are laid out again.
 
+The top bit of the line spacing byte is set when the chapter was laid out with Embedded Style off. The
+version stays 165: chapters cached with it on never had the bit and stay valid.
+
 ### Version 164
 
 No format change. The room for furigana beside the first column no longer counts the part of the

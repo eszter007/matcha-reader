@@ -90,6 +90,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // globalPrefsSnapshot are restored (RAM and, if a mid-session save leaked
   // book values into the global file, re-saved) on exit. Vertical/furigana
   // overrides already live per-book in progress.bin and are untouched.
+  static constexpr uint8_t BOOK_FONT_UNSET = 0xFF;
   struct ReaderPrefs {
     uint8_t fontFamily = 0;
     char sdFontFamilyName[32] = {};
@@ -104,15 +105,20 @@ class EpubReaderActivity final : public ReaderActivity {
     uint8_t focusReadingEnabled = 0;
     uint8_t imageRendering = 0;
     uint8_t orientation = 0;
+    // Last: a v2 file is this struct without it, and loads as BOOK_FONT_UNSET.
+    uint8_t publisherFonts = 1;
     bool operator==(const ReaderPrefs&) const = default;
   };
   std::string paceFilePath() const override { return epub ? epub->getCachePath() + "/pace.bin" : std::string(); }
   ReaderPrefs globalPrefsSnapshot;
+  // The book ships a font Book Font can draw with; without one the font lists leave the row out.
+  bool bookHasFonts_ = false;
   // Text profiles: a book reads with its script's profile (CrossPointSettings::textProfile).
   // latinTextProfile_ is the Latin profile as it was on open; openTextProfile_ the values the book
   // opened with, so on close only what the reader changed goes back into the book's profile.
   CrossPointSettings::TextProfileId bookTextProfile_ = CrossPointSettings::TextProfileId::Latin;
   bool bookPrefsApplied_ = false;
+  bool bookFontPinned_ = false;  // the book's prefs say whether it uses Book Font
   CrossPointSettings::TextProfile latinTextProfile_{};
   CrossPointSettings::TextProfile openTextProfile_{};
   void applyBookTextProfile();

@@ -42,6 +42,8 @@ class TextSettingsActivity final : public UiListActivity {
   // In a book whose hyphenation rules are a download not yet made, the Hyphenation row offers it.
   // The reader closes for the download and bookPath reopens afterwards.
   void setHyphenationPack(const LanguageEntry* language, std::string bookPath);
+  // In a book that ships no usable font, the font list has no Book Font row.
+  void setBookFontOffered(const bool offered) { bookFontOffered_ = offered; }
 
   void onEnter() override;
   void onExit() override;
@@ -64,7 +66,7 @@ class TextSettingsActivity final : public UiListActivity {
     WordMarks,     // Japanese and Chinese: lines in word lookup
     Count
   };
-  enum class StyleRow { FocusReading, Hyphenation, EmbeddedStyle, PublisherFonts, AntiAliasing, Count };
+  enum class StyleRow { FocusReading, Hyphenation, EmbeddedStyle, AntiAliasing, Count };
   // The rows before Layout.
   static constexpr int FONT_ROW = 0;
   static constexpr int SIZE_ROW = 1;
@@ -108,17 +110,21 @@ class TextSettingsActivity final : public UiListActivity {
   // CJK books hide FocusReading/Hyphenation.
   StyleRow styleRowAt(int visibleIndex) const;
   int styleRowCount() const { return visibleStyleRows(nullptr); }
-  // Like visibleLayoutRows(): a CJK book hides the Latin-only rows, and boards without vector
-  // fonts cannot draw publisher fonts.
+  // Like visibleLayoutRows(): a CJK book hides the Latin-only rows.
   int visibleStyleRows(StyleRow* out) const;
   // Sentinel settingIndex for the "Manage Fonts" row appended to the family list. It opens
   // FontDownloadActivity instead of selecting a font, so "the font I want isn't here" is one press away.
   static constexpr uint8_t MANAGE_FONTS_ROW = 0xFF;
+  // Sentinel settingIndex for "Book Font", the first row where hasBookFontRow().
+  static constexpr uint8_t BOOK_FONT_ROW = 0xFE;
   bool isManageFontsRow(int row) const {
     return row >= 0 && row < static_cast<int>(fonts_.size()) && fonts_[row].settingIndex == MANAGE_FONTS_ROW;
   }
   // Rebuilds fonts_ (families installed on the card can change while this screen is open).
   void rebuildFamilyList();
+  // Position in fonts_ of the row that is selected in SETTINGS.
+  int selectedFontRow() const;
+  bool hasBookFontRow() const;
 
   const CrossPointSettings::TextProfileId profile_;
   // Script of the book these settings apply to (the profile's script outside a book). CJK books
@@ -131,6 +137,7 @@ class TextSettingsActivity final : public UiListActivity {
   const LanguageEntry* hyphenationPack_ = nullptr;
   std::string bookPath_;
   bool hyphenationPackMissing_ = false;
+  bool bookFontOffered_ = true;
   // The vertical-text setting on entry: until it changes, the book keeps its own direction.
   uint8_t initialVerticalMode_ = 0;
   // Another profile is swapped into the live fields for editing (Settings holds the Latin ones).

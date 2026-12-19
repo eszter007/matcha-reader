@@ -773,7 +773,8 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   ctx->contentBase = (lastSlash != std::string::npos) ? localPath.substr(0, lastSlash + 1) : "";
   ctx->imageBasePath = epub->getCachePath() + "/img_" + std::to_string(spineIndex) + "_";
 
-  if (spec.embeddedStyle) {
+  // Publisher fonts need the rules too: font-family says which text each one draws.
+  if (spec.embeddedStyle || spec.bookFontsSignature != 0) {
     ctx->cssParser = epub->getCssParser();
     if (ctx->cssParser) {
       // The rule map needs tens of KB of small allocations; mid-session the font caches

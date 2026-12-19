@@ -435,6 +435,14 @@ struct CssStyle {
 
   CssPropertyFlags defined;  // Tracks which properties were explicitly set
 
+  // This style with every property but font-family unset.
+  [[nodiscard]] CssStyle fontFamilyOnly() const {
+    CssStyle only;
+    only.fontFamilyKey = fontFamilyKey;
+    only.defined.fontFamily = defined.fontFamily;
+    return only;
+  }
+
   // Apply properties from another style, only overwriting if the other style
   // has that property explicitly defined
   void applyOver(const CssStyle& base) {

@@ -538,6 +538,7 @@ void ReaderSettingsActivity::toggleCurrentSetting() {
             std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(), bookTextProfile,
                                                    bookScript, bookVerticalText, /*editStoredProfile=*/false, bookRtl);
         textSettings->setHyphenationPack(hyphenationPack, hyphenationBookPath);
+        textSettings->setBookFontOffered(bookFontOffered);
         next = std::move(textSettings);
       } else {
         next = std::make_unique<TextProfileMenuActivity>(renderer, mappedInput);

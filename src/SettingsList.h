@@ -67,6 +67,13 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
     allStringValues.insert(allStringValues.end(), enumStringValues.begin(), enumStringValues.end());
   }
 
+  // Book Font goes last, so the families keep their indices.
+  const uint8_t bookFontIndex = static_cast<uint8_t>(CrossPointSettings::BUILTIN_FONT_COUNT + sdFontCount);
+  if (CrossPointSettings::bookFontAvailable()) {
+    enumValues.push_back(StrId::STR_BOOK_FONT);
+    if (!allStringValues.empty()) allStringValues.push_back(I18N.get(StrId::STR_BOOK_FONT));
+  }
+
   SettingInfo s;
   s.nameId = StrId::STR_FONT_FAMILY;
   s.type = SettingType::ENUM;
@@ -76,7 +83,8 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
   s.category = StrId::STR_CAT_READER;
   s.inTextSettings = true;  // matches the static font-family entry it replaces
 
-  s.valueGetter = [sdFamilyNames]() -> uint8_t {
+  s.valueGetter = [sdFamilyNames, bookFontIndex]() -> uint8_t {
+    if (SETTINGS.bookFontSelected()) return bookFontIndex;
     // If an SD card font is selected, find its index
     if (SETTINGS.sdFontFamilyName[0] != '\0') {
       for (int i = 0; i < static_cast<int>(sdFamilyNames.size()); i++) {
@@ -89,7 +97,12 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
     return SETTINGS.fontFamily < CrossPointSettings::BUILTIN_FONT_COUNT ? SETTINGS.fontFamily : 0;
   };
 
-  s.valueSetter = [sdFamilyNames](uint8_t v) {
+  s.valueSetter = [sdFamilyNames, bookFontIndex](uint8_t v) {
+    if (CrossPointSettings::bookFontAvailable()) {
+      if (v > bookFontIndex) return;
+      SETTINGS.publisherFonts = v == bookFontIndex ? 1 : 0;
+      if (v == bookFontIndex) return;
+    }
     if (v < CrossPointSettings::BUILTIN_FONT_COUNT) {
       SETTINGS.fontFamily = v;
       SETTINGS.sdFontFamilyName[0] = '\0';
@@ -490,7 +503,8 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
 // Replaces the font family and size entries with options built from the fonts
 // present; other entries are left unchanged.
 inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry) {
-  if (s.nameId == StrId::STR_FONT_FAMILY && registry && registry->getFamilyCount() > 0) {
+  const bool hasFamilies = registry && registry->getFamilyCount() > 0;
+  if (s.nameId == StrId::STR_FONT_FAMILY && (hasFamilies || CrossPointSettings::bookFontAvailable())) {
     s = buildFontFamilySetting(registry);
   } else if (s.nameId == StrId::STR_FONT_SIZE) {
     // Unconditional: even with no SD fonts installed the sizes come from the

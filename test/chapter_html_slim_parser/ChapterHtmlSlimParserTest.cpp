@@ -480,13 +480,14 @@ class DropCapTest : public ::testing::Test {
     return dir.string();
   }
 
-  void makeParser(const std::string& css, const CssTextAlign alignment = CssTextAlign::Justify) {
+  void makeParser(const std::string& css, const CssTextAlign alignment = CssTextAlign::Justify,
+                  const bool embeddedStyle = true) {
     ASSERT_TRUE(loadCss(css));
     parser = std::make_unique<ChapterHtmlSlimParser>(
         nullptr, filepath, renderer, 0, 1.0f, false, static_cast<uint8_t>(alignment),
         static_cast<uint16_t>(renderer.getScreenWidth()), static_cast<uint16_t>(renderer.getScreenHeight()), false,
-        false, false, std::function<void(std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t)>{}, true, "", "", 0,
-        std::vector<std::string>{}, std::function<void()>{}, &cssParser);
+        false, false, std::function<void(std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t)>{}, embeddedStyle, "", "",
+        0, std::vector<std::string>{}, std::function<void()>{}, &cssParser);
     parser->currentTextBlock = std::make_unique<ParsedText>(false);
     // The root entry beginParse() would have pushed: block elements read the enclosing style
     // off the top of this stack, and these tests drive startElement without a full parse.
@@ -757,6 +758,27 @@ TEST_F(DropCapTest, ScalesABlockFontSizeTheLadderCannotServe) {
   feedWord("Body");
   const auto& bodyFonts = parser->currentTextBlock->wordFonts;
   EXPECT_TRUE(bodyFonts.empty() || bodyFonts[0] == 0) << "the heading's scale must not leak past it";
+}
+
+// Embedded Style off with Book Font on: the rules are loaded for the font, nothing else applies.
+TEST_F(DropCapTest, EmbeddedStyleOffKeepsOnlyTheFontFamily) {
+  const uint16_t key = fontFamilyKeyOf("Body");
+  const int fontId = 4242;
+  bookfonts::setFamilies(&key, &fontId, 1);
+  const std::string css =
+      "p { font-family: Body; margin-left: 40px; text-align: right; } p::first-letter { font-size: 300%; }";
+
+  makeParser(css, CssTextAlign::Left, /*embeddedStyle=*/false);
+  openParagraph();
+  const BlockStyle& plain = parser->currentTextBlock->getBlockStyle();
+  EXPECT_EQ(plain.fontId, fontId);
+  EXPECT_EQ(plain.marginLeft, 0);
+  EXPECT_EQ(plain.alignment, CssTextAlign::Left);
+  feedParagraph(20);
+  layout();
+  ASSERT_FALSE(lines.empty());
+  EXPECT_EQ(stubLineWords.front().front(), "Le");
+  bookfonts::clear();
 }
 
 TEST_F(DropCapTest, TheLetterLeavesTheTextFlow) {

@@ -228,6 +228,8 @@ struct TextExtractor {
   // Styled-block detection: (selector -> vertical layout params) distilled from the CSS cache.
   // boxOpenedAtDepth is the elementDepth of the styled element while inside one, else -1.
   const std::vector<CssParser::VerticalBlockRule>* blockStyles = nullptr;
+  // Embedded Style. Off: a style="" counts for its font-family only, as blockStyles do.
+  bool embeddedStyle = true;
   // The text-indent of the block elements open now, innermost last (CSS inherits it). Runs carry it
   // so the layout can indent each paragraph's first column.
   struct IndentLevel {
@@ -685,10 +687,11 @@ struct TextExtractor {
   }
 
   // The element's style="" attribute, as the vertical engine reads styles. False without one.
-  static bool inlineBlockStyle(const char** atts, CssParser::VerticalBlockStyle& out) {
+  bool inlineBlockStyle(const char** atts, CssParser::VerticalBlockStyle& out) const {
     for (int i = 0; atts && atts[i]; i += 2) {
       if (strcasecmp(atts[i], "style") != 0 || !atts[i + 1] || !*atts[i + 1]) continue;
       out = CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle(atts[i + 1]));
+      if (!embeddedStyle) out = out.fontSlotOnly();
       return true;
     }
     return false;
@@ -2209,6 +2212,11 @@ constexpr size_t HEADER_PAGECOUNT_OFFSET = sizeof(uint8_t)      // version
                                            + sizeof(uint16_t)   // rightMarginPx
                                            + sizeof(uint32_t);  // bookFontsSignature
 
+// The line spacing byte, with the top bit set when Embedded Style is off.
+uint8_t lineSpacingCacheByte(const ReaderRenderSpec& spec) {
+  return static_cast<uint8_t>(spec.lineSpacingLevel | (spec.embeddedStyle ? 0 : 0x80));
+}
+
 }  // namespace
 
 // Largest block the styled-block table needs before it is attempted. The table is all-or-nothing
@@ -2437,7 +2445,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   serialization::writePod(b.out, fontId);
   serialization::writePod(b.out, viewportWidth);
   serialization::writePod(b.out, viewportHeight);
-  serialization::writePod(b.out, lineSpacing);
+  serialization::writePod(b.out, lineSpacingCacheByte(spec));
   const uint8_t furiganaFlag = furiganaCacheByte(spec);
   serialization::writePod(b.out, furiganaFlag);
   serialization::writePod(b.out, spec.characterSpacing);
@@ -2519,7 +2527,8 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   // rule map (heap!). The table lives for the whole build (~10-15KB for a full EBPAJ book),
   // so under heap pressure it is bounded down or skipped entirely: correct TEXT layout beats
   // styling fidelity on a tight (X3) heap, and the release below reclaims font memory first.
-  if (epub->getCssParser()) {
+  // With Embedded Style off only the rules that pick a publisher font count.
+  if (epub->getCssParser() && (spec.embeddedStyle || spec.bookFontsSignature != 0)) {
     if (ESP.getMaxAllocHeap() < 64 * 1024) {
       if (auto* fcm = renderer.getFontCacheManager()) {
         LOG_INF("VSC", "Low heap before styled-block collect (maxAlloc=%u); releasing font memory",
@@ -2550,6 +2559,10 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
         // The chapter's own <style> blocks, after the book's stylesheets.
         LOG_DBG("VSC", "%u styled-block selectors from the chapter's <style>", static_cast<unsigned>(own));
       }
+      if (!spec.embeddedStyle) {
+        std::erase_if(b.blockStyles, [](const auto& rule) { return rule.style.fontSlot == 0; });
+        for (auto& rule : b.blockStyles) rule.style = rule.style.fontSlotOnly();
+      }
       if (!b.blockStyles.empty()) {
         LOG_DBG("VSC", "%u styled-block selectors active", static_cast<unsigned>(b.blockStyles.size()));
       }
@@ -2560,6 +2573,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   b.extractor.rubyHarvest = &b.sink.rubyHarvest;
   b.extractor.generatedRubyHidden = spec.furiganaEnabled && spec.generatedRubyHidden;
   b.extractor.blockStyles = &b.blockStyles;
+  b.extractor.embeddedStyle = spec.embeddedStyle;
   buildAnchors_.clear();
   b.extractor.anchors = &buildAnchors_;
   // This spine's TOC targets (a handful: one per TOC entry pointing into the file).
@@ -2849,7 +2863,6 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
   const int fontId = spec.fontId;
   const uint16_t viewportWidth = spec.viewportWidth;
   const uint16_t viewportHeight = spec.viewportHeight;
-  const uint8_t lineSpacing = spec.lineSpacingLevel;
   const bool furiganaEnabled = spec.furiganaEnabled;
   // A missing cache file is the NORMAL case here, not an error: the book-progress counter probes
   // every spine's section on each page turn, and unbuilt chapters simply don't have one yet.
@@ -2907,7 +2920,7 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
   serialization::readPod(file, cachedBookFonts);
 
   if (cachedFontId != fontId || cachedWidth != viewportWidth || cachedHeight != viewportHeight ||
-      cachedLineSpacing != lineSpacing || cachedFurigana != furiganaCacheByte(spec) ||
+      cachedLineSpacing != lineSpacingCacheByte(spec) || cachedFurigana != furiganaCacheByte(spec) ||
       cachedCharacterSpacing != spec.characterSpacing || cachedRightMargin != spec.rightMarginPx ||
       cachedBookFonts != spec.bookFontsSignature) {
     file.close();

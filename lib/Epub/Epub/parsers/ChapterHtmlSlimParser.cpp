@@ -1135,7 +1135,7 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
 }
 
 void ChapterHtmlSlimParser::applyDropCap(const char* tagName, const std::string& classAttr) {
-  if (!cssParser || !currentTextBlock || !currentTextBlock->isEmpty()) {
+  if (!cssParser || !embeddedStyle || !currentTextBlock || !currentTextBlock->isEmpty()) {
     return;
   }
 
@@ -1603,6 +1603,8 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       CssStyle inlineStyle = CssParser::parseInlineStyle(styleAttr);
       cssStyle.applyOver(inlineStyle);
     }
+    // Embedded Style off, Book Font on: the CSS is here only to say which font draws what.
+    if (!self->embeddedStyle) cssStyle = cssStyle.fontFamilyOnly();
   }
 
   // Resolve explicit inheritance after the cascade, before this element changes the active style.
@@ -1864,7 +1866,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       }
 
       // Skip image if CSS display:none
-      if (self->cssParser) {
+      if (self->cssParser && self->embeddedStyle) {
         CssStyle imgDisplayStyle = self->cssParser->resolveStyle("img", classAttr, &self->cssPath);
         if (!styleAttr.empty()) {
           imgDisplayStyle.applyOver(CssParser::parseInlineStyle(styleAttr));
