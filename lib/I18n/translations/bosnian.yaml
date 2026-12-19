@@ -912,6 +912,7 @@ STR_PINYIN_SIZE_HELP: "Veći pinyin povećava razmak između redova i može stat
 STR_UI_FONT: "Pismo sučelja"
 STR_UI_FONT_LOAD_FAILED: "Nije moguće učitati pismo sučelja"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Za ovaj jezik nije instaliran nijedan rječnik. Preuzmite ga sada ili ga kopirajte u %s na SD kartici."
+STR_DICT_MISSING_VERTICAL: "Rječnik na SD kartici ne radi s okomitim tekstom. Preuzmite rječnik koji ga podržava."
 STR_DICT_MISSING_NO_LANGUAGE: "Ova knjiga nema postavljen jezik. Odaberite rječnik u Postavke rječnika, Rezervni za ostale jezike."
 STR_DICT_MISSING_COPY_FORMAT: "Kopirajte StarDict rječnik za ovaj jezik u %s na SD kartici."
 STR_DICT_LOADING_LIST: "Učitavanje liste rječnika..."

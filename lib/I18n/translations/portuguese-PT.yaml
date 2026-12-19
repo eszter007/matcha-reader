@@ -918,6 +918,7 @@ STR_PINYIN_SIZE_HELP: "Pinyin maior aumenta o espaço entre linhas e pode caber 
 STR_UI_FONT: "Tipo de letra da interface"
 STR_UI_FONT_LOAD_FAILED: "Não foi possível carregar o tipo de letra da interface"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Nenhum dicionário instalado para esta língua. Transfira um agora ou copie um para %s no cartão SD."
+STR_DICT_MISSING_VERTICAL: "O dicionário no cartão SD não funciona com texto vertical. Transfira um que funcione."
 STR_DICT_MISSING_NO_LANGUAGE: "Este livro não tem língua definida. Escolha um dicionário em Definições do dicionário, Reserva para outras línguas."
 STR_DICT_MISSING_COPY_FORMAT: "Copie um dicionário StarDict desta língua para %s no cartão SD."
 STR_DICT_LOADING_LIST: "A carregar lista de dicionários..."

@@ -913,6 +913,7 @@ STR_PINYIN_SIZE_HELP: "Større pinyin gir mer plass mellom linjene og kan gi én
 STR_UI_FONT: "Skrifttype i grensesnitt"
 STR_UI_FONT_LOAD_FAILED: "Kunne ikke laste skrifttype for grensesnitt"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Ingen ordbok er installert for dette språket. Last ned en nå, eller kopier en til %s på SD-kortet."
+STR_DICT_MISSING_VERTICAL: "Ordboken på SD-kortet fungerer ikke med vertikal tekst. Last ned en som gjør det."
 STR_DICT_MISSING_NO_LANGUAGE: "Denne boken har ikke noe språk. Velg en ordbok under Ordbokinnstillinger, Reserve for andre språk."
 STR_DICT_MISSING_COPY_FORMAT: "Kopier en StarDict-ordbok for dette språket til %s på SD-kortet."
 STR_DICT_LOADING_LIST: "Laster ordbokliste..."

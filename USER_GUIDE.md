@@ -1665,8 +1665,9 @@ The `zh/` folder serves both scripts, because every word is stored in its simpli
 a simplified book works with the traditional pack, and the other way round. Install the one that matches what you
 study. Cantonese has its own folder because it has words a Mandarin dictionary does not list.
 
-Without a converted Chinese dictionary, the reader falls back to the basic StarDict lookup, which picks only one
-character at a time. Install or convert the dictionary first (see 6.7).
+Without a converted Chinese dictionary, the reader uses the basic StarDict lookup in horizontal text. It picks only
+one character at a time. In vertical text the lookup offers to download a dictionary instead. Install or convert the
+dictionary first (see 6.7).
 
 #### Book Language
 

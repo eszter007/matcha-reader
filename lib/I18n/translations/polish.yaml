@@ -915,6 +915,7 @@ STR_PINYIN_SIZE_HELP: "Większy pinyin zwiększa odstęp między wierszami i mo�
 STR_UI_FONT: "Czcionka interfejsu"
 STR_UI_FONT_LOAD_FAILED: "Nie można wczytać czcionki interfejsu"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Brak zainstalowanego słownika dla tego języka. Pobierz go teraz lub skopiuj do %s na karcie SD."
+STR_DICT_MISSING_VERTICAL: "Słownik na karcie SD nie działa z tekstem pionowym. Pobierz słownik, który go obsługuje."
 STR_DICT_MISSING_NO_LANGUAGE: "Ta książka nie ma ustawionego języka. Wybierz słownik w Ustawienia słownika, Zapasowy dla innych języków."
 STR_DICT_MISSING_COPY_FORMAT: "Skopiuj słownik StarDict dla tego języka do %s na karcie SD."
 STR_DICT_LOADING_LIST: "Wczytywanie listy słowników..."

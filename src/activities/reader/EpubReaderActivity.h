@@ -54,6 +54,8 @@ class EpubReaderActivity final : public ReaderActivity {
   int builtPageCount(int fallback) const;
   // The chapter's page total: estimated while the chapter builds, exact otherwise.
   int chapterPageTotal(int fallback) const;
+  // Every page of the loaded chapter is laid out, so its last built page is its last one.
+  bool chapterLaidOut() const;
   // Content offset of a page of the current chapter in the active layout; nullopt past the built pages.
   std::optional<uint32_t> visibleOffsetForPage(int page) const;
   // Saves the page on screen while a vertical chapter loads: the autosave starts once it has loaded.
@@ -293,10 +295,13 @@ class EpubReaderActivity final : public ReaderActivity {
   //      already requested, requestUpdateAndWait from another task) cancels the warm even
   //      when no new button press is involved.
   std::atomic<uint32_t> imageWarmInputStamp_{0};
+  // Set from when the render tail prepares pictures of pages not on screen until the next render: an automatic
+  // turn may stop it.
+  std::atomic<bool> imageWarmAhead_{false};
   uint32_t imageWarmStampSnapshot_ = 0;  // render task only: stamp value at warm start
   uint32_t renderInputStamp_ = 0;        // render task only: stamp value when render() began
-  // The chapter whose every image cache the idle warm has already visited, so later render tails
-  // only check the pages around the reader. Render task only.
+  // The chapter whose image caches the idle warm visits page by page, so later render tails only check
+  // the pages around the reader. Render task only.
   struct ImageWarmScope {
     int spine = -1;
     uint16_t width = 0;
@@ -310,7 +315,8 @@ class EpubReaderActivity final : public ReaderActivity {
     }
     bool operator!=(const ImageWarmScope& o) const { return !(*this == o); }
   };
-  ImageWarmScope imageWarmChapterDone_;
+  ImageWarmScope imageWarmScope_;
+  int imageWarmNextPage_ = 0;        // first page of that chapter not visited yet
   std::string imageWarmFailedPath_;  // render task only: give-up-once decode-failure target
   struct DeferredRedrawKey {
     int spine = -1;
@@ -726,7 +732,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool writeSyncedPosition() override;
   int syncedPositionPercent() override;
   bool offerHyphenationPack() override;
-  void offerDictionaryDownload();
+  // unusableInstalled: the card has a dictionary, but vertical text cannot use it.
+  void offerDictionaryDownload(bool unusableInstalled = false);
   // The book position an Insights-synced position maps to, and its percent here; false when the book has
   // none, or has been read past it here (then it is dismissed).
   bool mapSyncedPosition(CrossPointPosition& out, int& percent);
@@ -1205,6 +1212,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void cancelImageWork();
   // Updates Recent Books and the pending move to /Read/ when the end of the book is reached or left.
   void trackFinishedBook(bool atEndOfBook);
+  // Automatic page turn is on and the page on screen has had its time.
+  bool autoPageTurnDue() const;
   // The input steps of one loop tick, in the order readerLoop() calls them. The order decides what a press or touch
   // means. A step that returns true ended the tick; it also ends after each step that returns nothing.
   bool stepAutoPageTurn();

@@ -914,6 +914,7 @@ STR_PINYIN_SIZE_HELP: "Pinyin الأكبر يزيد المسافة بين الأ
 STR_UI_FONT: "خط الواجهة"
 STR_UI_FONT_LOAD_FAILED: "تعذر تحميل خط الواجهة"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "لا يوجد قاموس مثبت لهذه اللغة. نزّل واحدًا الآن أو انسخ واحدًا إلى %s على بطاقة SD."
+STR_DICT_MISSING_VERTICAL: "القاموس الموجود على بطاقة SD لا يعمل مع النص العمودي. نزّل قاموسًا يدعمه."
 STR_DICT_MISSING_NO_LANGUAGE: "لا توجد لغة محددة لهذا الكتاب. اختر قاموسًا من إعدادات القاموس، احتياطي للغات الأخرى."
 STR_DICT_MISSING_COPY_FORMAT: "انسخ قاموس StarDict لهذه اللغة إلى %s على بطاقة SD."
 STR_DICT_LOADING_LIST: "جارٍ تحميل قائمة القواميس..."

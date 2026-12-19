@@ -914,6 +914,7 @@ STR_PINYIN_SIZE_HELP: "Büyük pinyin satır aralığını artırır, sayfaya bi
 STR_UI_FONT: "Arayüz Yazı Tipi"
 STR_UI_FONT_LOAD_FAILED: "Arayüz yazı tipi yüklenemedi"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Bu dil için yüklü sözlük yok. Şimdi bir tane indirin veya SD karttaki %s klasörüne kopyalayın."
+STR_DICT_MISSING_VERTICAL: "SD karttaki sözlük dikey metinde çalışmıyor. Dikey metni destekleyen bir sözlük indirin."
 STR_DICT_MISSING_NO_LANGUAGE: "Bu kitabın dili belirtilmemiş. Sözlük ayarları, Diğer diller için yedek bölümünden bir sözlük seçin."
 STR_DICT_MISSING_COPY_FORMAT: "Bu dil için bir StarDict sözlüğünü SD karttaki %s klasörüne kopyalayın."
 STR_DICT_LOADING_LIST: "Sözlük listesi yükleniyor..."

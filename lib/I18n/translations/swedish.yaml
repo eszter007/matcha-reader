@@ -918,6 +918,7 @@ STR_PINYIN_SIZE_HELP: "Större pinyin ökar radavståndet och kan ge en rad mind
 STR_UI_FONT: "Gränssnittets typsnitt"
 STR_UI_FONT_LOAD_FAILED: "Kunde inte läsa in gränssnittets typsnitt"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Ingen ordbok är installerad för det här språket. Ladda ner en nu eller kopiera en till %s på SD-kortet."
+STR_DICT_MISSING_VERTICAL: "Ordboken på SD-kortet fungerar inte med vertikal text. Ladda ner en som gör det."
 STR_DICT_MISSING_NO_LANGUAGE: "Den här boken har inget språk angivet. Välj en ordbok under Ordboksinställningar, Reserv för andra språk."
 STR_DICT_MISSING_COPY_FORMAT: "Kopiera en StarDict-ordbok för det här språket till %s på SD-kortet."
 STR_DICT_LOADING_LIST: "Läser in ordbokslista..."

@@ -915,6 +915,7 @@ STR_PINYIN_SIZE_HELP: "Väčší pinyin zväčší medzery medzi riadkami a na s
 STR_UI_FONT: "Písmo rozhrania"
 STR_UI_FONT_LOAD_FAILED: "Písmo rozhrania sa nepodarilo načítať"
 STR_DICT_MISSING_DOWNLOAD_FORMAT: "Pre tento jazyk nie je nainštalovaný žiadny slovník. Stiahnite si ho teraz alebo ho skopírujte do %s na SD karte."
+STR_DICT_MISSING_VERTICAL: "Slovník na SD karte nefunguje so zvislým textom. Stiahnite si slovník, ktorý ho podporuje."
 STR_DICT_MISSING_NO_LANGUAGE: "Táto kniha nemá nastavený jazyk. Vyberte slovník v Nastavenia slovníka, Záložný pre ostatné jazyky."
 STR_DICT_MISSING_COPY_FORMAT: "Skopírujte slovník StarDict pre tento jazyk do %s na SD karte."
 STR_DICT_LOADING_LIST: "Načítava sa zoznam slovníkov..."
