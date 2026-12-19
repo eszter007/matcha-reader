@@ -126,8 +126,8 @@ void forEachVerticalLinkSpan(const GfxRenderer& renderer, const VerticalPage& pa
   if (page.links.empty()) return;
   struct State {
     const VerticalPage& page;
-    void* ctx;
-    VerticalLinkSpanVisitor visit;
+    void* ctx = nullptr;
+    VerticalLinkSpanVisitor visit = nullptr;
     VerticalLinkSpan span;
     uint16_t column = 0;
     void emit() {
