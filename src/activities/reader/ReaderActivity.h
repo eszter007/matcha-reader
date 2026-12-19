@@ -93,18 +93,21 @@ class ReaderActivity : public Activity {
     return -1;
   }
 
-  // Entry points for a Bluetooth remote. A reader without them ignores the remote's turns.
-  virtual bool pageTurn(bool /*isForward*/) { return false; }
+  // Entry points for a Bluetooth remote. Pure, so every book type has to answer for each action: one
+  // it does not offer says so in its own class and in the user guide.
+  virtual bool pageTurn(bool isForward) = 0;
   // A remote turn is waiting on the render task: cut its background work short, as a key press
   // would. Called from the loop task while the render task may hold the RenderLock.
   virtual void interruptBackgroundWork() {}
   // Next/Previous Chapter on a remote, and a held page key with Chapter Skip.
-  virtual bool skipPages(int /*amount*/) { return false; }
+  virtual bool skipPages(int amount) = 0;
   // Sync Progress, as from the reader menu. False when there is no book to sync.
-  virtual bool startProgressSync() { return false; }
+  virtual bool startProgressSync() = 0;
+  // Before a sync or the end of the book; nothing to do in a reader without auto page turn.
   virtual void stopAutoPageTurn() {}
-  virtual bool supportsRemoteShortcuts() const { return false; }
-  virtual bool remoteShortcut(RemoteShortcut /*shortcut*/) { return false; }
+  // False when the book type offers no RemoteShortcut at all.
+  virtual bool supportsRemoteShortcuts() const = 0;
+  virtual bool remoteShortcut(RemoteShortcut shortcut) = 0;
   virtual bool isAtEndOfBook() const { return false; }
   virtual void onReturnFromEndOfBook() {}
 

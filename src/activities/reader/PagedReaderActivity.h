@@ -67,6 +67,11 @@ class PagedReaderActivity : public ReaderActivity {
   bool pageTurn(bool forward) override;
   // Moves SKIP_PAGE_COUNT pages; only the sign of amount counts.
   bool skipPages(int amount) override;
+  // The Reader Menu, Create Clipping, Bookmark, Links and footnotes and Dictionary actions do nothing
+  // in these books (remote Confirm still opens the menu). A new shortcut needs its own answer here.
+  static_assert(kLastRemoteShortcut == RemoteShortcut::Dictionary);
+  bool supportsRemoteShortcuts() const override { return false; }
+  bool remoteShortcut(RemoteShortcut /*shortcut*/) override { return false; }
   // The turn itself, for readers that step through more than pages.
   virtual bool stepPage(bool forward);
 
