@@ -255,7 +255,8 @@ constexpr unsigned long QUEUED_REMOTE_TURN_MAX_AGE_MS = 4000;
 struct ReaderActivity {
   std::atomic<bool> pageRendered{true};
   bool menu = false;
-  int pages = 0, chapters = 0, interrupts = 0;
+  int pages = 0, chapters = 0, interrupts = 0, remoteTurns = 0;
+  void noteRemoteTurn() { remoteTurns++; }
   bool inputOverPage() const { return menu; }
   void interruptBackgroundWork() { interrupts++; }
   int menus = 0;
@@ -290,6 +291,7 @@ void checkRouting(MappedInputManager& input) {
   input.update();
   assert(manager.remoteTurn(true, false));
   assert(manager.currentActivity->pages == 1 && !input.hasRemoteClick());
+  assert(manager.currentActivity->remoteTurns == 1);  // the turn earns the book's session
   for (bool reader : {true, false}) {
     manager.foregroundReaderShown = reader;
     manager.currentActivity->menu = true;
@@ -321,6 +323,7 @@ void checkQueue(MappedInputManager& input) {
   for (int i = 0; i < 3; i++) assert(manager.applyQueuedRemoteInput());
   assert(!manager.applyQueuedRemoteInput());
   assert(manager.currentActivity->pages == 3);
+  assert(manager.currentActivity->remoteTurns == 3);  // replayed turns earn the session too
   // Opposite turns cancel; a changed screen drops what is left.
   RenderLock::busy = true;
   assert(manager.remoteTurn(true, false) && manager.remoteTurn(false, false) && manager.remoteTurn(false, false));

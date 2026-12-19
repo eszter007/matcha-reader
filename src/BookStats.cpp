@@ -139,11 +139,13 @@ std::string BookStats::findMovedHistory(const char* bookPath) {
 }
 
 bool BookStats::load(const char* path, const bool withServerCopy) {
+  serverMerged = false;
   restoredFinished = false;
   if (!loadLocal(path)) return false;
   if (withServerCopy) {
     bool finishedOnServer = false;
-    restoredFinished = mergeDownloaded(finishedOnServer) && finishedOnServer;
+    serverMerged = mergeDownloaded(finishedOnServer);
+    restoredFinished = serverMerged && finishedOnServer;
   }
   return true;
 }
@@ -354,20 +356,31 @@ bool BookStats::recordOpen(const char* path) {
   if (!path || !*path) return false;
   std::lock_guard<std::mutex> lock(fileMutex());
   // A book with no history yet may have been moved outside the reader: its insights come along.
+  bool moved = false;
   if (!Storage.exists(filePathFor(path).c_str())) {
     const std::string movedFrom = findMovedHistory(path);
     if (!movedFrom.empty() && movePathLocked(movedFrom.c_str(), path)) {
       ReadingStatsStore::renameBooks({{movedFrom, path}});
+      moved = true;
     }
   }
   BookStats b;
   if (!b.load(path, /*withServerCopy=*/true)) return false;
+  if (!moved && !b.serverMerged) return true;  // nothing new to write
   // A book the server knows as finished, opened here for the first time since: finished here too.
   if (b.restoredFinished) {
     ReadingStatsStore::Change change;
     change.finishedPath = path;
     ReadingStatsStore::record(change);
   }
+  return b.save();
+}
+
+bool BookStats::recordSession(const char* path) {
+  if (!path || !*path) return false;
+  std::lock_guard<std::mutex> lock(fileMutex());
+  BookStats b;
+  if (!b.load(path)) return false;
   b.sessions++;
   return b.save();
 }

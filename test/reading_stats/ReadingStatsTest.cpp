@@ -42,6 +42,9 @@ class StatsTest : public ::testing::Test {
 constexpr uint16_t Y = 2026;
 constexpr uint8_t M = 8;
 
+// What a reader does for an open in which a page was turned or a minute passed.
+bool readSession(const char* path) { return BookStats::recordOpen(path) && BookStats::recordSession(path); }
+
 }  // namespace
 
 TEST_F(StatsTest, StreakCountsConsecutiveDaysEndingToday) {
@@ -306,7 +309,7 @@ TEST_F(StatsTest, BookWithNoHistoryLoadsCleanly) {
 
 TEST_F(StatsTest, SessionsCountOpeningsNotHeartbeats) {
   const char* path = "/Japanese/test.epub";
-  ASSERT_TRUE(BookStats::recordOpen(path));
+  ASSERT_TRUE(readSession(path));
 
   BookStats b;
   ASSERT_TRUE(b.load(path));
@@ -320,23 +323,38 @@ TEST_F(StatsTest, SessionsCountOpeningsNotHeartbeats) {
   EXPECT_EQ(b.getTotalMinutes(), 15u);
   EXPECT_EQ(b.getDaysRead(), 1);
 
-  ASSERT_TRUE(BookStats::recordOpen(path));
+  ASSERT_TRUE(readSession(path));
   ASSERT_TRUE(b.load(path));
   EXPECT_EQ(b.getSessions(), 2u) << "reopening the same day counts again";
   EXPECT_EQ(b.getDaysRead(), 1);
 }
 
-// An open too short to bank a minute is still a session; it stays in the average's divisor.
+// A wake into the open book that leaves without reading: the reader calls recordOpen only.
+TEST_F(StatsTest, OpenWithoutReadingIsNotASession) {
+  const char* path = "/Japanese/wake.epub";
+  ASSERT_TRUE(BookStats::recordOpen(path));
+  EXPECT_FALSE(std::filesystem::exists(testRoot() + BookStats::filePathFor(path))) << "nothing new to write";
+  BookStats b;
+  ASSERT_TRUE(b.load(path));
+  EXPECT_EQ(b.getSessions(), 0u);
+
+  ASSERT_TRUE(BookStats::recordSession(path));
+  ASSERT_TRUE(b.load(path));
+  EXPECT_EQ(b.getSessions(), 1u);
+  EXPECT_FALSE(BookStats::recordSession(""));
+}
+
+// A session earned by a page turn with no minute banked stays in the average's divisor.
 TEST_F(StatsTest, ZeroMinuteOpenStillCounts) {
   const char* path = "/Japanese/avg.epub";
-  ASSERT_TRUE(BookStats::recordOpen(path));
+  ASSERT_TRUE(readSession(path));
   BookStats b;
   ASSERT_TRUE(b.load(path));
   b.recordMinutes(Y, M, 8, 15);
   ASSERT_TRUE(b.save());
 
-  ASSERT_TRUE(BookStats::recordOpen(path));
-  ASSERT_TRUE(BookStats::recordOpen(path));
+  ASSERT_TRUE(readSession(path));
+  ASSERT_TRUE(readSession(path));
   ASSERT_TRUE(b.load(path));
   EXPECT_EQ(b.getSessions(), 3u);
   EXPECT_EQ(b.getAverageSessionMinutes(), 5u);
@@ -358,7 +376,7 @@ TEST_F(StatsTest, BookRejectsUnsetClockAndSeparatesBooks) {
 // An older layout must reset rather than error, or the screen stays blank with no way back.
 TEST_F(StatsTest, OldFormatFileIsTreatedAsNoHistory) {
   const char* path = "/Japanese/ver.epub";
-  ASSERT_TRUE(BookStats::recordOpen(path));
+  ASSERT_TRUE(readSession(path));
 
   const std::string f = testRoot() + BookStats::filePathFor(path);
   FILE* fp = fopen(f.c_str(), "r+b");
@@ -408,7 +426,7 @@ TEST_F(StatsTest, MonthViewMarksOnlyDaysRead) {
 
 TEST_F(StatsTest, DictionaryCountersPersistAlongsideHistory) {
   const char* path = "/Japanese/count.epub";
-  ASSERT_TRUE(BookStats::recordOpen(path));
+  ASSERT_TRUE(readSession(path));
   ASSERT_TRUE(BookStats::addCounts(path, 12, 0));
   ASSERT_TRUE(BookStats::addCounts(path, 0, 1));
   ASSERT_TRUE(BookStats::addCounts(path, 3, 2));
@@ -446,7 +464,7 @@ TEST_F(StatsTest, Version2FileLoadsWithZeroCounters) {
   bytes += static_cast<char>(8);
   bytes.append(reinterpret_cast<const char*>(&minutes), 2);
 
-  BookStats::recordOpen("/Japanese/mkdir.epub");  // creates the stats folder
+  readSession("/Japanese/mkdir.epub");  // creates the stats folder
   FILE* fp = fopen(file.c_str(), "wb");
   ASSERT_NE(fp, nullptr);
   ASSERT_EQ(fwrite(bytes.data(), 1, bytes.size(), fp), bytes.size());
@@ -794,7 +812,7 @@ TEST_F(StatsTest, CompactFoldsBookDownload) {
 // A book on the card takes in its server days when loaded, keeping the larger value per day, and its
 // first open since marks it finished if the server says so.
 TEST_F(StatsTest, BookStatsTakeInDownload) {
-  BookStats::recordOpen("/books/a.epub");  // one local session, no days yet
+  readSession("/books/a.epub");  // one local session, no days yet
   {
     BookStats b;
     ASSERT_TRUE(b.load("/books/a.epub"));
@@ -815,7 +833,7 @@ TEST_F(StatsTest, BookStatsTakeInDownload) {
   ASSERT_TRUE(other.load("/books/unknown.epub", /*withServerCopy=*/true));
   EXPECT_EQ(other.getTotalMinutes(), 0u);
 
-  ASSERT_TRUE(BookStats::recordOpen("/books/a.epub"));
+  ASSERT_TRUE(readSession("/books/a.epub"));
   ASSERT_TRUE(READING_STATS_STORE.compact());
   ASSERT_TRUE(READING_STATS_STORE.loadFromFile());
   EXPECT_TRUE(READING_STATS_STORE.isFinished("/books/a.epub"));
@@ -892,7 +910,7 @@ TEST_F(StatsTest, FinishDayIsKeptAcrossReopens) {
   // Reopened the next day, after reading more and a dictionary lookup.
   ASSERT_TRUE(BookStats::addMinutes(path, Y, M, 8, 5));
   ASSERT_TRUE(BookStats::addCounts(path, 1, 0));
-  ASSERT_TRUE(BookStats::recordOpen(path));
+  ASSERT_TRUE(readSession(path));
   ASSERT_TRUE(BookStats::recordFinish(path, Y, M, 8, false, b));
   ASSERT_TRUE(b.getFinishDay(y, m, d));
   EXPECT_EQ(d, 7);
@@ -1313,8 +1331,8 @@ void putBook(const std::string& path) {
 void removeBook(const std::string& path) { std::filesystem::remove(testRoot() + path); }
 
 void openTwiceAndRead(const char* path) {
-  ASSERT_TRUE(BookStats::recordOpen(path));
-  ASSERT_TRUE(BookStats::recordOpen(path));
+  ASSERT_TRUE(readSession(path));
+  ASSERT_TRUE(readSession(path));
   ASSERT_TRUE(BookStats::addMinutes(path, Y, M, 5, 30));
 }
 }  // namespace
@@ -1343,7 +1361,7 @@ TEST_F(StatsTest, BookHistoryFollowsAMove) {
 TEST_F(StatsTest, MoveKeepsHistoryAlreadyAtTheNewPath) {
   putBook("/books/a.epub");
   openTwiceAndRead("/books/a.epub");
-  ASSERT_TRUE(BookStats::recordOpen("/read/a.epub"));
+  ASSERT_TRUE(readSession("/read/a.epub"));
   EXPECT_FALSE(BookStats::movePath("/books/a.epub", "/read/a.epub"));
   BookStats b;
   ASSERT_TRUE(b.load("/read/a.epub"));
@@ -1357,7 +1375,7 @@ TEST_F(StatsTest, MoveKeepsHistoryAlreadyAtTheNewPath) {
 TEST_F(StatsTest, HistoryFollowsABookMovedOutsideTheReader) {
   openTwiceAndRead("/books/a.epub");
   readAndFinish("/books/a.epub", 30);
-  ASSERT_TRUE(BookStats::recordOpen("/本/a.epub"));
+  ASSERT_TRUE(readSession("/本/a.epub"));
   BookStats b;
   ASSERT_TRUE(b.load("/本/a.epub"));
   EXPECT_EQ(b.getSessions(), 3u);
@@ -1371,7 +1389,7 @@ TEST_F(StatsTest, HistoryFollowsABookMovedOutsideTheReader) {
 TEST_F(StatsTest, ACopyStartsItsOwnHistory) {
   putBook("/books/a.epub");  // the original stays
   openTwiceAndRead("/books/a.epub");
-  ASSERT_TRUE(BookStats::recordOpen("/copy/a.epub"));
+  ASSERT_TRUE(readSession("/copy/a.epub"));
   BookStats b;
   ASSERT_TRUE(b.load("/copy/a.epub"));
   EXPECT_EQ(b.getSessions(), 1u);
@@ -1386,7 +1404,7 @@ TEST_F(StatsTest, TwoGoneBooksOfTheSameNameAreNotGuessed) {
   openTwiceAndRead("/two/a.epub");
   removeBook("/one/a.epub");
   removeBook("/two/a.epub");
-  ASSERT_TRUE(BookStats::recordOpen("/three/a.epub"));
+  ASSERT_TRUE(readSession("/three/a.epub"));
   BookStats b;
   ASSERT_TRUE(b.load("/three/a.epub"));
   EXPECT_EQ(b.getSessions(), 1u);

@@ -46,14 +46,16 @@ class BookStats {
   bool load(const char* bookPath, bool withServerCopy = false);
   bool save() const;
 
-  // One session = one opening. Called from each reader's onEnter, which runs once per open:
-  // readers survive their own menus (startActivityForResult), so those do not re-count.
-  //
-  // Accepted inaccuracy: a sleep-wake re-enters the reader (main.cpp, lastSleepFromReader) and
-  // counts again, so a read broken by sleep reads as several sessions.
+  // Called from each reader's onEnter: brings a moved book's history along and takes in a finished
+  // state the server knows. It does not count a session; recordSession() does.
   static bool recordOpen(const char* bookPath);
 
-  // Sessions are counted by recordOpen, not here: an opening counts even if it banks no minute.
+  // One session = one opening in which a page was turned or a minute passed. Called at most once per
+  // open: readers survive their own menus (startActivityForResult), so those do not re-count, and a
+  // sleep-wake that leaves without reading counts nothing.
+  static bool recordSession(const char* bookPath);
+
+  // Sessions are counted by recordSession, not here: a page turn earns one even with no minute banked.
   void recordMinutes(uint16_t year, uint8_t month, uint8_t day, uint16_t minutes);
 
   // Adds to the dictionary counters and saves: words whose definition was shown, and sentences
@@ -121,7 +123,8 @@ class BookStats {
   // A book moved outside the reader (over USB, on a computer) arrives with no history under its new
   // path; returns the old path of its history: the only one whose book has the same name and is gone.
   static std::string findMovedHistory(const char* bookPath);
-  // Set by load(): the server's copy changed this book and calls it finished.
+  // Set by load(withServerCopy): the server's copy changed this book; restoredFinished: and calls it finished.
+  bool serverMerged = false;
   bool restoredFinished = false;
   bool everyDevice = false;  // showEveryDevice() ran: not this card's history any more
 
