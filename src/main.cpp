@@ -421,6 +421,16 @@ void waitForPowerRelease() {
 namespace pageturner {
 std::atomic<bool> holdsCpu{false};
 
+// Sleep or Refresh from a remote, run later in loop(): deliver() is called inside
+// bleturner::tick(), and sleep stops the radio. Main loop only.
+bleturner::Action pendingAction = bleturner::Action::None;
+
+bool takePending(const bleturner::Action action) {
+  if (pendingAction != action) return false;
+  pendingAction = bleturner::Action::None;
+  return true;
+}
+
 bleturner::Heap heap() {
   const auto h = HalMemory::getInternalHeap();
   return {h.freeBytes, h.largestBlockBytes};
@@ -453,6 +463,13 @@ bool deliver(const bleturner::Action action) {
       return activityManager.remoteShortcut(true);
     case bleturner::Action::SaveQuote:
       return activityManager.remoteShortcut(false);
+    case bleturner::Action::Sleep:
+    case bleturner::Action::Refresh:
+      if (pendingAction != bleturner::Action::Sleep) pendingAction = action;
+      return true;
+    case bleturner::Action::ToggleLight:
+      toggleFrontlight();
+      return true;
     case bleturner::Action::None:
       return false;
   }
@@ -1647,6 +1664,11 @@ void loop() {
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
     return;
   }
+  if (pageturner::takePending(bleturner::Action::Sleep)) {
+    LOG_DBG("MAIN", "Remote sleep triggered");
+    enterDeepSleep();
+    return;
+  }
   // A completed long hold stays consumed even when sleep is temporarily blocked.
   if (mappedInputManager.wasPowerReleaseConsumed()) return;
 
@@ -1671,7 +1693,7 @@ void loop() {
   if (mappedInputManager.homeButtonAction() == HomeButtonAction::Refresh ||
       (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FORCE_REFRESH &&
        mappedInputManager.wasPowerSingleClick()) ||
-      sideRefresh) {
+      sideRefresh || pageturner::takePending(bleturner::Action::Refresh)) {
     forceScreenRefresh();
   }
 

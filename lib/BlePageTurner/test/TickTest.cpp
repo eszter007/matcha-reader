@@ -599,6 +599,29 @@ TEST_F(TickTest, ShortcutsCountAsActivityWhateverTheBookSays) {
   EXPECT_EQ(host().delivered, (std::vector<Action>{Action::ReaderMenu}));
 }
 
+TEST_F(TickTest, SleepRefreshAndLightReachTheHostOncePerPress) {
+  running();
+  link("Some Remote");
+  auto* t = bleturner::editableTable(config.remotes, config.remoteCount, "7d:de:5c:bd:ae:ca", "Some Remote");
+  ASSERT_TRUE(t && bleturner::learn(*t, Action::Sleep, 0x030001, true) &&
+              bleturner::learn(*t, Action::Refresh, 0x030002, false) &&
+              bleturner::learn(*t, Action::ToggleLight, 0x030004, false));
+  pass(fake::reading());
+  for (const uint32_t code : {0x030002u, 0x030004u}) {
+    edge(code, true);
+    EXPECT_TRUE(pass(fake::reading()));
+    edge(code, false);
+    pass(fake::reading());
+  }
+  edge(0x030001, true);
+  pass(fake::reading());
+  radio().now += bleturner::kHoldMs;
+  EXPECT_TRUE(pass(fake::reading()));
+  edge(0x030001, false);
+  pass(fake::reading());
+  EXPECT_EQ(host().delivered, (std::vector<Action>{Action::Refresh, Action::ToggleLight, Action::Sleep}));
+}
+
 TEST_F(TickTest, HeapRestartOnlyFromAQuietShownPage) {
   host().heap = {87308, 23540};
   for (int i = 0; i < 3; ++i) EXPECT_FALSE(bleturner::switchOn());

@@ -2,6 +2,7 @@
 
 #include <BlePageTurner.h>
 #include <GfxRenderer.h>
+#include <HalFrontlight.h>
 #include <I18n.h>
 
 #include <cstring>
@@ -17,13 +18,16 @@ namespace fui = freeink::ui;
 
 namespace {
 enum class MenuAction : int16_t { Enable, Scan, Paired, Mapping };
-constexpr bleturner::Action MAP_ACTIONS[] = {bleturner::Action::NextPage,    bleturner::Action::PrevPage,
-                                             bleturner::Action::NextChapter, bleturner::Action::PrevChapter,
-                                             bleturner::Action::Confirm,     bleturner::Action::Back,
-                                             bleturner::Action::ReaderMenu,  bleturner::Action::SaveQuote};
-constexpr StrId MAP_LABELS[] = {StrId::STR_NEXT_PAGE,       StrId::STR_PREV_PAGE,    StrId::STR_BT_NEXT_CHAPTER,
-                                StrId::STR_BT_PREV_CHAPTER, StrId::STR_CONFIRM,      StrId::STR_BACK,
-                                StrId::STR_READER_MENU,     StrId::STR_SAVE_CLIPPING};
+// Row order of Map Buttons. The light comes last: devices without one leave that row out.
+constexpr bleturner::Action MAP_ACTIONS[] = {
+    bleturner::Action::NextPage,    bleturner::Action::PrevPage,   bleturner::Action::NextChapter,
+    bleturner::Action::PrevChapter, bleturner::Action::Confirm,    bleturner::Action::Back,
+    bleturner::Action::ReaderMenu,  bleturner::Action::SaveQuote,  bleturner::Action::Sleep,
+    bleturner::Action::Refresh,     bleturner::Action::ToggleLight};
+constexpr StrId MAP_LABELS[] = {StrId::STR_NEXT_PAGE,       StrId::STR_PREV_PAGE,        StrId::STR_BT_NEXT_CHAPTER,
+                                StrId::STR_BT_PREV_CHAPTER, StrId::STR_CONFIRM,          StrId::STR_BACK,
+                                StrId::STR_READER_MENU,     StrId::STR_SAVE_CLIPPING,    StrId::STR_SLEEP,
+                                StrId::STR_FORCE_REFRESH,   StrId::STR_TOGGLE_FRONTLIGHT};
 static_assert(std::size(MAP_ACTIONS) == std::size(MAP_LABELS));
 constexpr uint32_t SCAN_MS = 15000;
 constexpr unsigned long CLEAR_HOLD_MS = 700;
@@ -180,7 +184,9 @@ void BleSettingsActivity::refresh() {
     case View::Mapping: {
       const auto peer = bleturner::linked();
       const auto* table = bleturner::tableFor(SETTINGS.ble.remotes, SETTINGS.ble.remoteCount, peer.addr, peer.name);
-      for (uint8_t i = 0; i < std::size(MAP_ACTIONS); ++i) {
+      static_assert(std::size(MAP_ACTIONS) == MAP_ACTION_COUNT);
+      for (uint8_t i = 0; i < MAP_ACTION_COUNT; ++i) {
+        if (MAP_ACTIONS[i] == bleturner::Action::ToggleLight && !Frontlight.present()) continue;
         auto& row = add(I18N.get(MAP_LABELS[i]), i, st.connected && learnAction == bleturner::Action::None);
         bleturner::Binding binding;
         if (table && bleturner::find(*table, MAP_ACTIONS[i], binding)) {

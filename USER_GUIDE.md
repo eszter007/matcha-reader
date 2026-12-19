@@ -791,12 +791,15 @@ The rows are grouped by the control they change. Each one is described further d
   3. **Paired Remotes** lists the remotes you have saved. Select a row marked **Forget** to remove that remote.
 
   The remote works right away with its default buttons. To choose what each button does, open **Map Buttons** (it needs a connected remote):
-  1. Select an action: **Next Page**, **Previous Page**, **Next Chapter**, **Previous Chapter**, **Confirm**, **Back**, **Reader Menu** or **Create Clipping**.
+  1. Select an action: **Next Page**, **Previous Page**, **Next Chapter**, **Previous Chapter**, **Confirm**, **Back**, **Reader Menu**, **Create Clipping**, **Sleep**, **Refresh Screen** or **Toggle Frontlight** (only on devices with a light).
   2. Press the remote button you want for it within 15 seconds.
   3. A short tap and a hold (0.7 seconds or longer) count as two different buttons, so one remote button can do two jobs. Some remotes never report that the button was let go. In that case the device waits the full 15 seconds and saves the press as a tap.
 
   Good to know:
+  - Remote buttons work only while a book is open.
   - Each button can do one thing. Mapping it again replaces the old action.
+  - The device saves up to 8 mappings for each remote. When they are used up, clear one before you add another.
+  - A remote can put the device to sleep but cannot wake it, because Bluetooth is off during sleep. Hold the power button for about half a second to wake it.
   - To clear an action, hold **Confirm** on it (or long-press the row on a touch screen).
   - **Back** cancels a mapping in progress, or returns to the Bluetooth menu.
   - While reading, remote **Confirm** and **Back** work like the device buttons. With the reader menu open, the page buttons move through the menu items instead of turning pages.

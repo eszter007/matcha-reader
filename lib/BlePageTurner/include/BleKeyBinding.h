@@ -25,7 +25,7 @@ inline constexpr uint32_t kHoldMs = 700;
 
 // Stored by value in settings.json (bits 28-31 of a slot): new actions go last, and the
 // numbers never change (a test pins them). The four moves are the remote's own;
-// ReaderMenu and SaveQuote are handed to the host, which runs its own action of that name.
+// the others are handed to the host, which runs its own action of that name.
 enum class Action : uint8_t {
   None,
   NextPage,
@@ -35,8 +35,13 @@ enum class Action : uint8_t {
   ReaderMenu,
   SaveQuote,
   Confirm,
-  Back
+  Back,
+  Sleep,
+  Refresh,
+  ToggleLight
 };
+inline constexpr Action kLastAction = Action::ToggleLight;
+static_assert(static_cast<uint8_t>(kLastAction) <= 15, "an action has four bits in a slot");
 
 // One slot: bits 0-23 the button code (value | byte index << 8 | report id << 16),
 // bit 24 "hold", bit 25 "any report id" (built-in defaults only, since that remote's
@@ -66,7 +71,7 @@ constexpr Action actionOf(const Binding b) { return static_cast<Action>(b >> kAc
 // into a button that does something odd.
 constexpr bool valid(const Binding b) {
   return (b & ~(kCodeMask | kHoldBit | kAnyReportBit | 0xF0000000u)) == 0 && (b & 0xFFu) != 0 &&
-         actionOf(b) != Action::None && static_cast<uint8_t>(actionOf(b)) <= static_cast<uint8_t>(Action::Back);
+         actionOf(b) != Action::None && actionOf(b) <= kLastAction;
 }
 
 constexpr bool matches(const Binding b, const uint32_t code, const bool hold) {
@@ -93,9 +98,10 @@ inline bool find(const RemoteTable& t, const Action action, Binding& out) {
 }
 
 inline const char* actionName(const Action action) {
-  static const char* const kNames[] = {"none",        "next",       "prev",    "next_chapter", "prev_chapter",
-                                       "reader_menu", "save_quote", "confirm", "back"};
-  return kNames[static_cast<uint8_t>(action) <= static_cast<uint8_t>(Action::Back) ? static_cast<uint8_t>(action) : 0];
+  static const char* const kNames[] = {"none",       "next",    "prev", "next_chapter", "prev_chapter", "reader_menu",
+                                       "save_quote", "confirm", "back", "sleep",        "refresh",      "toggle_light"};
+  static_assert(std::size(kNames) == static_cast<size_t>(kLastAction) + 1);
+  return kNames[action <= kLastAction ? static_cast<uint8_t>(action) : 0];
 }
 
 // "3:1=02" (report id 3, byte 1, value 0x02); "1=02" for an any-report default slot;

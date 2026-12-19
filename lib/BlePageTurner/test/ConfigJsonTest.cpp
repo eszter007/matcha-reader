@@ -181,7 +181,7 @@ TEST(BleConfigJsonTest, ReaderShortcutActionsRoundTripAndOldSlotsStay) {
   ASSERT_EQ(c.remotes[0].count, 3);
   EXPECT_EQ(c.remotes[0].bindings[1], menuTap);
   EXPECT_EQ(c.remotes[0].bindings[2], quoteHold);
-  EXPECT_FALSE(valid(makeBinding(0x030001, false, static_cast<Action>(9))))
+  EXPECT_FALSE(valid(makeBinding(0x030001, false, static_cast<Action>(static_cast<uint8_t>(kLastAction) + 1))))
       << "an action past the list still reads as garbage";
 }
 

@@ -462,9 +462,9 @@ release_guard = main_source.split("  if (mappedInputManager.wasPowerReleaseConsu
     "  const bool powerDoubleClickEnabled =", 1)[0]
 sleep_dispatch = main_source.split("  const bool awaitingClickWindow =", 1)[1].split(
     "#if FREEINK_DEVICE_PAPERMONO", 1)[0]
-# This fork also sleeps from a side button there; that path is covered elsewhere.
+# This fork also sleeps from a side button or a Bluetooth remote there; neither belongs to this check.
 side_sleep = sleep_dispatch.index("  // Custom X3/X4 side-button Sleep action")
-side_sleep_end = sleep_dispatch.index("  }\n", side_sleep) + len("  }\n")
+side_sleep_end = sleep_dispatch.index("  // A completed long hold stays consumed", side_sleep)
 sleep_dispatch = sleep_dispatch[:side_sleep] + sleep_dispatch[side_sleep_end:]
 dispatch_harness = r"""
 bool slept = false, forwardedRelease = false;
