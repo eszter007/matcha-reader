@@ -33,6 +33,10 @@
 #include "util/RecentPages.h"
 #include "util/SentenceMining.h"
 
+namespace ReaderUtils {
+struct TouchPageTurn;
+}
+
 class EpubReaderActivity final : public ReaderActivity {
 #ifdef BOARD_HAS_PSRAM
   // Reused for this reader's lifetime; never consumes internal RAM.
@@ -1199,6 +1203,25 @@ class EpubReaderActivity final : public ReaderActivity {
   void stepSectionBuild();
   // A button press ends the image warm and drops the pending refine.
   void cancelImageWork();
+  // Updates Recent Books and the pending move to /Read/ when the end of the book is reached or left.
+  void trackFinishedBook(bool atEndOfBook);
+  // The input steps of one loop tick, in the order readerLoop() calls them. The order decides what a press or touch
+  // means. A step that returns true ended the tick; it also ends after each step that returns nothing.
+  bool stepAutoPageTurn();
+  bool handleConfirmLongPress();
+  bool handleHomeButtonAction();
+  // A long touch on a word or a clipping.
+  bool handleTouchLongPress(bool atEndOfBook, bool tapLooksUp);
+  // A tap on a link or a word. Sets tapUnanswered when the page could not be checked in time.
+  bool handlePageTap(bool atEndOfBook, bool tapLooksUp, bool& tapUnanswered);
+  // Confirm, or a tap in the menu zone.
+  void handleMenuRequest(bool touchMenu);
+  // Power and side button actions for clippings and footnotes, and the Home button action for footnotes.
+  bool handleShortcutButtons(bool endOfBookMenuOpen);
+  // Plays the presses that waited in pendingManualTurn.
+  void playQueuedTurns(bool buildServingTurns);
+  // A new page turn press, tap, swipe or tilt: turn, chapter skip, rotation, or a place in the queue.
+  void handlePageTurn(const ReaderUtils::TouchPageTurn& touch, bool turnGuardActive);
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
   bool handleLoadFailure() override;
