@@ -3882,12 +3882,17 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
   // turns offset from: a render then (the menu opening over the page) draws normally and leaves it.
   const bool stillBuilding = verticalSection->isBuilding();
   if (keepEarlyPage(stillBuilding)) {
-    if (!stillBuilding) {
-      if (const auto* vpage = verticalSection->getPage()) {
-        forgetPageReadFailures();
-        collectVerticalPageLinks(*vpage);
-      }
+    if (stillBuilding) return;
+    if (const auto* vpage = verticalSection->getPage()) {
+      forgetPageReadFailures();
+      collectVerticalPageLinks(*vpage);
     }
+    // The page is up and the chapter complete: the idle work starts, as after any page drawn.
+    lastRenderCompleteMs = millis();
+    renderedVPage_ = verticalSection->currentPage;
+    runPostRenderTail(viewportWidth, viewportHeight, /*vertical=*/true, 0, 0, /*keptEarlyPage=*/true);
+    warmNextPageImageCache(viewportWidth, viewportHeight);
+    pageBufferStale = renderer.frameBufferContentsStale();
     return;
   }
   currentPageLinks.clear();
@@ -4371,10 +4376,11 @@ void EpubReaderActivity::moveTo(const int spineIndex, PlaceToOpen place) {
 // Speculative + bookkeeping work that runs while the finished page is on screen. Order and gating
 // here are load-bearing; see nextTurnAlreadyRequested() in the header for the rule.
 void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const uint16_t viewportHeight,
-                                           const bool vertical, const int marginLeft, const int marginTop) {
+                                           const bool vertical, const int marginLeft, const int marginTop,
+                                           const bool keptEarlyPage) {
   const bool skimming = nextTurnAlreadyRequested();
 
-  // FIRST, and never gated. Builds the next chapter's section cache while the last pages of this
+  // FIRST, and not gated on `skimming`. Builds the next chapter's section cache while the last pages of this
   // one are on screen; without it a chapter transition pays a multi-second foreground build with
   // an Indexing popup. It only does work on a chapter's closing pages -- which are exactly the
   // pages a reader skims through, so gating it on `skimming` suppressed it whenever it mattered.
@@ -4386,7 +4392,11 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   // its working set is resident, and every allocation here fragments the heap it lays out in
   // (device log: a tail running between slices left the build dropping text, 636 pages for 368).
   const bool chapterBuilding = verticalLoad_.loading();
-  if (!chapterBuilding) silentIndexNextChapterIfNeeded(viewportWidth, viewportHeight);
+  // Nor under an open toolbar or panel: the build lends the framebuffer the chrome is painted on.
+  if (!chapterBuilding && !overlayDrawn()) silentIndexNextChapterIfNeeded(viewportWidth, viewportHeight);
+  // That build lent the framebuffer. Put the page back for what is drawn over it next: the toolbar, or a
+  // transparent sleep screen. Only with no refresh running, and before the warm, whose glyphs it would drop.
+  if (keptEarlyPage && renderer.frameBufferContentsStale() && !nextTurnAlreadyRequested()) drawVerticalPageIntoBuffer();
 
   // The build above can run for seconds. Input may have arrived after the first sample, so check
   // again before starting another speculative SD/font operation in front of that request.

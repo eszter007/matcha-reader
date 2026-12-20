@@ -327,7 +327,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // Shared tail of both render paths: next-chapter index, neighbour-page glyph warm, progress
   // save. `vertical` selects the section type; the margins are used by the horizontal warm only.
   // Safe to call inside an async refresh window -- nothing here touches the framebuffer.
-  void runPostRenderTail(uint16_t viewportWidth, uint16_t viewportHeight, bool vertical, int marginLeft, int marginTop);
+  // Except with `keptEarlyPage`: the page was already on the panel and no refresh is running.
+  void runPostRenderTail(uint16_t viewportWidth, uint16_t viewportHeight, bool vertical, int marginLeft, int marginTop,
+                         bool keptEarlyPage = false);
   // Viewport of the last render(), captured so loop()'s lazy partial-extension start
   // builds with IDENTICAL layout parameters to the pages already rendered (a mismatch
   // would paginate differently than the partial being extended). 0 = no render yet.
