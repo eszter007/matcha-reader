@@ -2870,6 +2870,7 @@ void EpubReaderActivity::showBuildError(const char* message) {
 
 void EpubReaderActivity::showPageLoadError() {
   renderer.clearScreen();
+  pageBufferStale = false;
   renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
   renderStatusBar();
   renderer.displayBuffer();
@@ -3705,6 +3706,7 @@ void EpubReaderActivity::giveUpOnVerticalPage(const bool lowHeap) {
     releaseReloadableMemory();
     verticalSection->releasePageCache();
     renderer.clearScreen();
+    pageBufferStale = false;
     const int margin = SETTINGS.screenMargin;
     const Rect bounds{margin, 300, renderer.getScreenWidth() - 2 * margin, 3 * renderer.getLineHeight(UI_12_FONT_ID)};
     UITheme::drawCenteredWrappedText(renderer, bounds, UI_12_FONT_ID, tr(STR_LOW_MEMORY_RETRY), 3, true,
@@ -3902,6 +3904,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
   duringEarlyBuildRender_ = stillBuilding;
 
   renderer.clearScreen();
+  pageBufferStale = false;
 
   if (verticalSection->pageCount == 0) {
     showChapterNotice(tr(STR_EMPTY_CHAPTER));
@@ -4065,11 +4068,11 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
   applyDeferredReposition();
 
   renderer.clearScreen();
+  pageBufferStale = false;
 
   if (section->pageCount == 0) {
     LOG_DBG("ERS", "No pages to render");
     showChapterNotice(tr(STR_EMPTY_CHAPTER));
-    pageBufferStale = false;
     automaticPageTurnActive = false;
     showPendingSyncSaveError();
     return;
@@ -4174,10 +4177,14 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
     GUI.drawPopup(renderer, I18N.get(clippings_.messageText()));
   }
 
-  pageBufferStale = false;  // the page is back in the framebuffer
+  // The page is back in the framebuffer, unless the next chapter's build lent it after the page was drawn.
+  pageBufferStale = renderer.frameBufferContentsStale();
 
   // Toolbar menu: overlay the toolbar / panel on top of the freshly rendered page.
-  if (overlayDrawn() && usesToolbarMenu()) {
+  const bool menuDrawn = overlayDrawn() && usesToolbarMenu();
+  if (menuDrawn && pageBufferStale) {
+    requestUpdate();  // opened while that build ran: the page must be drawn again first
+  } else if (menuDrawn) {
     // The page just re-rendered under the overlay: refresh the snapshot that
     // backs panel->toolbar restores (any previous copy is stale). Not while the
     // chapter is still being built in slices (a live Text/Page change) on a board
@@ -4508,6 +4515,7 @@ bool EpubReaderActivity::imageWarmHeapOk() const {
 ImageBlock::WarmResult EpubReaderActivity::warmImageWithFramebufferLoan(const ImageBlock& block) {
   // The panel keeps showing the page while its framebuffer is lent, but menus and popups drawn
   // over it later read those bytes, so they wait on SD and come back after the decode.
+  const bool pageInBuffer = !renderer.frameBufferContentsStale();
   uint8_t* frame = renderer.getFrameBuffer();
   const size_t frameSize = renderer.getBufferSize();
   if (!frame) return ImageBlock::WarmResult::Failed;  // already lent: the loan below would be inert
@@ -4530,7 +4538,7 @@ ImageBlock::WarmResult EpubReaderActivity::warmImageWithFramebufferLoan(const Im
   HalFile stash;
   if (frame && Storage.openFileForRead("IWARM", FRAMEBUFFER_STASH_PATH, stash) &&
       stash.read(frame, frameSize) == static_cast<int>(frameSize)) {
-    renderer.markFrameBufferContentsRestored();
+    if (pageInBuffer) renderer.markFrameBufferContentsRestored();
   } else {
     LOG_ERR("IWARM", "Could not restore the stashed framebuffer; redrawing the page");
     requestUpdate();
@@ -5394,6 +5402,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   // Renders between build slices (the menu opening over this page) draw the section's current page.
   if (verticalSection) verticalSection->currentPage = pageIndex;
   renderer.clearScreen();
+  pageBufferStale = false;
   duringEarlyBuildRender_ = true;  // the build is paused mid-layout; prewarm keeps its high floor
   // Without PSRAM the prewarm sits on top of the paused layout's working set: about 20 KB per font
   // style on the page (glyph buffers plus the kern tables it loads). When that would leave less than
@@ -6891,7 +6900,8 @@ void EpubReaderActivity::openOverlay(Overlay target) {
     return;
   }
   RenderLock lock{RenderLock::Try{}};
-  if (lock.held()) {
+  // Read again: a render that just ended can have left the framebuffer white.
+  if (lock.held() && !pageBufferStale) {
     paintOverlayOnPage(previous == Overlay::None);
     return;
   }
