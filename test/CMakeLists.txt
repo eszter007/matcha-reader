@@ -174,6 +174,6 @@ add_subdirectory(vertical_page_break)
 add_test(NAME button_remap_release COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_button_remap_release.py)
 add_test(NAME list_viewport COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_list_viewport.py)
 add_test(NAME wifi_scan_retry COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_wifi_scan_retry.py)
-# Upstream also registers test_selection_buttons.py, test_clipping_highlight_planes.py and
-# test_clipping_selection_text.py. They compile snippets cut out of upstream's reader and selection
-# activities, which this fork has rewritten, so they cannot build here.
+add_test(NAME clipping_selection_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_clipping_selection_text.py)
+# Upstream also registers test_selection_buttons.py and test_clipping_highlight_planes.py. They
+# compile snippets cut out of the reader and selection activities: moving code there breaks them.
