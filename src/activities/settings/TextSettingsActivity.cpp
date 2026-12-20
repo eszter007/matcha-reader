@@ -3,6 +3,7 @@
 #include <Epub/RubySize.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Logging.h>
 #include <Memory.h>
 #include <VectorFontSupport.h>
 
@@ -323,14 +324,18 @@ void TextSettingsActivity::activateIndex(const int index) {
                    [](const FontEntry& font) { return std::string(font.displayName()); });
     optionPopup_.show(StrId::STR_FONT, std::move(options), currentFamilyIndex_, [this](const int idx) {
       if (isManageFontsRow(idx)) {
-        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
-                               [this](const ActivityResult&) {
-                                 // Fonts may have been installed or deleted while we were away.
-                                 rebuildFamilyList();
-                                 currentFamilyIndex_ = selectedFontRow();
-                                 rebuildSizeList();
-                                 requestUpdate();
-                               });
+        auto fontDownload = makeUniqueNoThrow<FontDownloadActivity>(renderer, mappedInput);
+        if (!fontDownload) {
+          LOG_ERR("TXTSET", "OOM: font download screen");
+          return;
+        }
+        startActivityForResult(std::move(fontDownload), [this](const ActivityResult&) {
+          // Fonts may have been installed or deleted while we were away.
+          rebuildFamilyList();
+          currentFamilyIndex_ = selectedFontRow();
+          rebuildSizeList();
+          requestUpdate();
+        });
       } else if (idx != currentFamilyIndex_ || (fonts_[idx].isBuiltin && SETTINGS.sdFontFamilyName[0] != '\0')) {
         // A builtin row can show while a saved SD family waits for a rescan: picking it clears that.
         applyFamily(idx);

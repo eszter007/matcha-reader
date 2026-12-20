@@ -156,9 +156,15 @@ void FontDownloadActivity::onEnter() {
   // the abort() in lock_init_generic and panics the device. The manifest gates
   // below all run after WiFi is already up, so they cannot catch this. Refuse
   // the screen instead, while refusing is still possible.
+  std::unique_ptr<WifiSelectionActivity> wifiSelection;
   if (ESP.getFreeHeap() < std::max<size_t>(FONT_SCREEN_MIN_FREE_HEAP, HttpDownloader::MIN_TLS_FREE_HEAP) ||
       ESP.getMaxAllocHeap() < std::max<size_t>(FONT_SCREEN_MIN_MAX_ALLOC, HttpDownloader::MIN_TLS_MAX_ALLOC)) {
     LOG_ERR("FONT", "Low heap before WiFi start (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  } else {
+    wifiSelection = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
+    if (!wifiSelection) LOG_ERR("FONT", "OOM: Wi-Fi selection");
+  }
+  if (!wifiSelection) {
     {
       RenderLock lock(*this);
       // Put back what the reclaim above took. Every other exit from this screen
@@ -177,7 +183,7 @@ void FontDownloadActivity::onEnter() {
   }
 
   WiFi.mode(WIFI_STA);
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+  startActivityForResult(std::move(wifiSelection),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 
