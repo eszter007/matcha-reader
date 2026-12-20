@@ -544,7 +544,7 @@ void EpubReaderActivity::stepCharCount() {
     // The first page was drawn before the stored counts were read: show them.
     requestUpdate();
   }
-  const uint32_t live = verticalSection ? verticalSection->readableChars : section ? section->readableChars : 0;
+  const uint32_t live = chapter() ? chapter()->readableChars : 0;
   if (live > 0) idleWork_.setCharCount(currentSpineIndex, live);
   if (idleWork_.stepCharCount(pageRest(), epub, RENDER_MIN_FREE_HEAP, &inputHeld)) requestUpdate();
 }
@@ -3730,8 +3730,7 @@ bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
 
 // The section stays, so a turn still reaches its other pages and the next redraw tries this one again.
 void EpubReaderActivity::giveUpOnPage(const bool lowHeap) {
-  LOG_ERR("ERS", "Page %d: retry limit reached (%s)",
-          verticalSection ? verticalSection->currentPage : section->currentPage, lowHeap ? "low heap" : "unreadable");
+  LOG_ERR("ERS", "Page %d: retry limit reached (%s)", chapter()->currentPage, lowHeap ? "low heap" : "unreadable");
   forgetPageReadFailures();
   // A gray pass still due for this page would be drawn over the message.
   pendingImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
@@ -4227,8 +4226,7 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
     // chapter is still being built in slices (a live Text/Page change) on a board
     // without PSRAM: the copy would take the heap the build needs, and the panels
     // re-render the page without one. With PSRAM the copy lives there.
-    const bool building = verticalLoad_.loading() || (verticalSection && verticalSection->isBuilding()) ||
-                          (section && section->isBuilding());
+    const bool building = verticalLoad_.loading() || (chapter() && chapter()->isBuilding());
     if (building && !HalMemory::hasPsram()) {
       discardOverlayPage();
     } else {
@@ -5043,7 +5041,7 @@ void EpubReaderActivity::updateBookTotals(const uint16_t viewportWidth, const ui
   // The change flag is taken only when everything else is up to date.
   if (bookTotals_.upToDate(key) && !idleWork_.takeCharCountsChanged()) return;
 
-  const uint32_t liveChars = verticalSection ? verticalSection->readableChars : section ? section->readableChars : 0;
+  const uint32_t liveChars = chapter() ? chapter()->readableChars : 0;
   const auto layout = [&] { return readerSpec(viewportWidth, viewportHeight); };
   const CallRef<ReaderRenderSpec> spec(layout);
   bookTotals_.update(key, {epub, renderer, idleWork_.counts(), liveChars, spec});
@@ -5849,9 +5847,8 @@ void EpubReaderActivity::renderStatusBar() const {
     title = epub->getTitle();
   }
 
-  // section is null in vertical mode (verticalSection owns the chapter there), and null again
-  // between chapters -- upstream can't hit either case, so its call was unguarded.
-  const bool building = (section && section->isBuilding()) || (verticalSection && verticalSection->isBuilding());
+  // No chapter is open while the reader moves to the next one.
+  const bool building = chapter() && chapter()->isBuilding();
   // Time left is measured in the unit the pace learns from, from the top of the page on screen (it
   // is still to be read): characters where the book has a count, else the share of the book's
   // bytes. Pages are the fallback while the position is unknown.
@@ -5881,8 +5878,8 @@ int32_t EpubReaderActivity::charsReadInFile(int& file) const {
   file = -1;
   if (!chapter()) return -1;
   // Zero until the file is laid out to its end.
-  const uint32_t fileChars = verticalSection ? verticalSection->readableChars : section->readableChars;
-  const uint32_t fileVisibleChars = verticalSection ? verticalSection->visibleChars : section->visibleChars;
+  const uint32_t fileChars = chapter()->readableChars;
+  const uint32_t fileVisibleChars = chapter()->visibleChars;
   const auto pageOffset = visibleOffsetForPage(shownPage(-1));
   if (fileChars == 0 || fileVisibleChars == 0 || !pageOffset) return -1;
   file = currentSpineIndex;
@@ -5893,8 +5890,8 @@ CharCount EpubReaderActivity::statusBarCharCount(const uint8_t mode) const {
   const auto& totals = bookTotals_.chars();
   if (mode == CrossPointSettings::CHAR_COUNT_HIDE || !totals.valid || !chapter()) return {};
   // Both totals stay 0 until the chapter is laid out to its end.
-  const uint32_t fileChars = verticalSection ? verticalSection->readableChars : section->readableChars;
-  const uint32_t fileVisibleChars = verticalSection ? verticalSection->visibleChars : section->visibleChars;
+  const uint32_t fileChars = chapter()->readableChars;
+  const uint32_t fileVisibleChars = chapter()->visibleChars;
   const auto pageOffset = visibleOffsetForPage(shownPage(-1));
   if (fileChars == 0 || fileVisibleChars == 0 || !pageOffset) return {};
   const uint32_t inFile = CharCount::countedBefore(*pageOffset, fileChars, fileVisibleChars);
@@ -6010,10 +6007,7 @@ int EpubReaderActivity::effectiveReaderFontId() const {
   return sdFontSystem.effectiveReaderFontId(bookSettings_.fontScript());
 }
 
-int EpubReaderActivity::pageSnapshotIndex() const {
-  if (verticalSection) return verticalSection->currentPage;
-  return section ? section->currentPage : -1;
-}
+int EpubReaderActivity::pageSnapshotIndex() const { return shownPage(-1); }
 
 uint32_t EpubReaderActivity::pageSnapshotSignature() const {
   return readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight)) ^ (useFurigana() ? 1u : 0u);
@@ -6446,7 +6440,7 @@ void EpubReaderActivity::openFootnotesPanel() {
   };
   int startIndex = 0;
   if (!sectionFootnotes.empty()) {
-    const int curPage = verticalSection ? verticalSection->currentPage : section ? section->currentPage : 0;
+    const int curPage = shownPage(0);
     int lastBefore = -1;
     int onPage = -1;
     const size_t hrefBytes =
@@ -7984,16 +7978,12 @@ std::optional<uint32_t> EpubReaderActivity::visibleOffsetForPage(const int page)
   return section->getVisibleTextOffsetForPage(static_cast<uint16_t>(page));
 }
 
-int EpubReaderActivity::shownPage(const int fallback) const {
-  return verticalSection ? verticalSection->currentPage : section ? section->currentPage : fallback;
-}
+int EpubReaderActivity::shownPage(const int fallback) const { return chapter() ? chapter()->currentPage : fallback; }
 
-int EpubReaderActivity::builtPageCount(const int fallback) const {
-  return verticalSection ? verticalSection->pageCount : section ? section->pageCount : fallback;
-}
+int EpubReaderActivity::builtPageCount(const int fallback) const { return chapter() ? chapter()->pageCount : fallback; }
 
 int EpubReaderActivity::chapterPageTotal(const int fallback) const {
-  return verticalSection ? verticalSection->estimatedTotalPages() : section ? section->estimatedTotalPages() : fallback;
+  return chapter() ? chapter()->estimatedTotalPages() : fallback;
 }
 
 bool EpubReaderActivity::chapterLaidOut() const {
