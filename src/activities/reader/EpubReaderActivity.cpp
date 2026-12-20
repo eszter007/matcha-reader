@@ -3591,7 +3591,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   if (useVerticalText()) {
     renderVerticalPage(viewportWidth, viewportHeight, orientedMarginLeft, orientedMarginTop, reflowingInPlace);
   } else {
-    renderHorizontalPage(renderSpec, orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft);
+    renderHorizontalPage(renderSpec, orientedMarginTop, orientedMarginLeft);
   }
 }
 
@@ -3732,13 +3732,12 @@ bool EpubReaderActivity::drawVerticalImagePage(const VerticalPage& vpage, const 
   // Each strip re-reads the WHOLE pixel cache (it is row-major in image space, so a physical
   // band can't seek to its rows): 160-row strips make a 480px page 3 strips instead of 6.
   spec.gray.stripRows = 160;
-  presentImagePage(
-      spec,
-      [&] {
-        drawImagePage();
-        renderStatusBar();
-      },
-      drawImagePage, [&] { return imageWantsGrayPass(vpage.imagePath); });
+  const auto drawPage = [&] {
+    drawImagePage();
+    renderStatusBar();
+  };
+  const auto wantsGray = [&] { return imageWantsGrayPass(vpage.imagePath); };
+  presentImagePage(spec, CallRef<void>(drawPage), CallRef<void>(drawImagePage), CallRef<bool>(wantsGray));
   return imagePageRefreshAsync;
 }
 
@@ -3842,17 +3841,15 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
         imagePageRefreshAsync = spec.asyncBw && !spec.refineOnly;
         spec.gray.strips = renderer.supportsStripGrayscale();
         spec.gray.stripRows = 160;
-        presentImagePage(
-            spec,
-            [&] {
-              renderVerticalPageBody(*vpage, vGlyphsWarm);
-              renderStatusBar();
-            },
-            [&] {
-              renderVerticalPageBody(*vpage, /*glyphsAlreadyWarm=*/true,
-                                     /*imagesOnly=*/!SETTINGS.textAntiAliasing);
-            },
-            [] { return true; });
+        const auto drawPage = [&] {
+          renderVerticalPageBody(*vpage, vGlyphsWarm);
+          renderStatusBar();
+        };
+        const auto drawPlanes = [&] {
+          renderVerticalPageBody(*vpage, /*glyphsAlreadyWarm=*/true, /*imagesOnly=*/!SETTINGS.textAntiAliasing);
+        };
+        const auto wantsGray = [] { return true; };
+        presentImagePage(spec, CallRef<void>(drawPage), CallRef<void>(drawPlanes), CallRef<bool>(wantsGray));
         ImageBlock::releaseRenderCache();
         if (spec.refineOnly) return;
         imagePageDisplayed = true;
@@ -3967,7 +3964,6 @@ void EpubReaderActivity::handleHorizontalPageReadFailure() {
 }
 
 void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec, const int orientedMarginTop,
-                                              const int orientedMarginRight, const int orientedMarginBottom,
                                               const int orientedMarginLeft) {
   if (failedSectionSpineIndex == currentSpineIndex) {
     // This spine index already failed to build this session -- show a real error instead of
@@ -4045,7 +4041,7 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
         (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(section->currentPage);
     const bool grayscaleRefineOnly =
         requestedImageRefine_.exchange(NO_IMAGE_REFINE, std::memory_order_relaxed) == currentKey;
-    renderContents(std::move(p), orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft,
+    renderContents(std::move(p), orientedMarginTop, orientedMarginLeft,
                    /*glyphsAlreadyWarm=*/prewarmedHPage_ == section->currentPage, grayscaleRefineOnly);
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
     lastRenderCompleteMs = millis();
@@ -4686,13 +4682,14 @@ bool EpubReaderActivity::showsAnchorPreview() const {
 }
 
 void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int orientedMarginTop,
-                                        const int orientedMarginRight, const int orientedMarginBottom,
                                         const int orientedMarginLeft, const bool glyphsAlreadyWarm,
                                         const bool grayscaleRefineOnly) {
-  const auto t0 = millis();
+  PageRenderTimes times;
+  times.start = millis();
   // Reuse the image-warm input generation, which is bumped on every input/page turn.
   const uint32_t inputStamp = imageWarmInputStamp_.load(std::memory_order_relaxed);
   const int fontId = effectiveReaderFontId();
+  const PlacedPage at{*page, fontId, orientedMarginTop, orientedMarginLeft};
   // The failure memo is scoped to ONE page render (the BW double-refresh plus every grayscale
   // band pass), so a transient decode failure is retried on the next page rather than remembered.
   ImageBlock::clearRenderFailures();
@@ -4704,7 +4701,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     ~PxcSlotGuard() { ImageBlock::releaseRenderCache(); }
   } pxcSlotGuard;
 
-  // Font prewarm: scan pass accumulates text, then prewarm, then real render
   // Font prewarm: scan pass accumulates text, then prewarm, then real render. Skipped when the
   // idle next-page warm already loaded this page's glyphs (prewarmedHPage_) -- the cache is
   // warm, so we go straight to the real render instead of paying the scan + SD bulk load again
@@ -4726,7 +4722,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   }
   // Measures words, so it needs the glyphs loaded above.
   if (!grayscaleRefineOnly) recordTapLines(*page, fontId, orientedMarginTop, orientedMarginLeft);
-  const auto tPrewarm = millis();
+  times.prewarm = millis();
 
   // Black & White images: the page turns as plain B/W, images dither in the
   // B/W pass and text keeps its usual anti-aliasing.
@@ -4748,266 +4744,145 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // closing it re-renders the page with grays anyway: skip the gray pass here.
   const bool underToolbar = overlayDrawn() && usesToolbarMenu() && xteinkClassPanel();
   const bool needsTextGrayscale = SETTINGS.textAntiAliasing && !underToolbar;
-  const bool needsAnyGrayscale = needsTextGrayscale || (pageHasImages && !underToolbar);
-  const bool absoluteImageGrayscale =
-      pageHasImages && !gpio.deviceIsX3() &&
-      (display.getController() == HalDisplay::Controller::UC8279 || BoardConfig::isPicco()) &&
-      renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
-  const auto grayscale = renderer.grayscaleCapabilities(absoluteImageGrayscale ? HalDisplay::GrayscaleMode::Absolute
-                                                                               : HalDisplay::GrayscaleMode::Overlay);
-  const bool tiledGrayscale = needsAnyGrayscale && grayscale.stripUploads;
-  // Paper Mono and EEGO A4 (no other panel combines): defer the B/W base activation so
-  // the gray planes join it in a single waveform. Displaying the base
-  // separately makes the gray pass re-drive the whole text body — a visible
-  // flash on every AA page. The EEGO A4 combines image pages too: its driver
-  // then shows base and grays itself instead of repainting a displayed base.
-  const bool combinedGrayscaleBase = tiledGrayscale && (!pageHasImages || BoardConfig::isEegoA4()) &&
-                                     grayscale.base == HalDisplay::GrayscaleBase::Combined;
-  // Whole-plane buffering only pays when the BW refresh genuinely runs async
-  // underneath it; on blocking panels (X3) it would just spend ~50 KB for the
-  // identical serial timing. Image pages take the blocking double-FAST path
-  // below (no async refresh is ever started), so they'd spend the buffers with
-  // nothing in flight to overlap.
-  const bool overlapRefresh = tiledGrayscale && grayscale.asyncBase && !pageHasImages;
-  auto renderGrayscalePass = [&]() {
-    // Absolute and A4 gray planes replace the full page, including its clipping highlights.
-    if (absoluteImageGrayscale || BoardConfig::isEegoA4())
-      drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-    if (absoluteImageGrayscale || needsTextGrayscale) {
-      page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop, !useFurigana());
-    } else {
-      page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop);
-    }
-    // A4 replaces the whole frame with its gray planes, including the status bar.
-    if (absoluteImageGrayscale || BoardConfig::isEegoA4()) renderStatusBar();
-  };
-
   if (pageHasImages) {
-    ImagePageSpec spec;
-    spec.page = section->currentPage;
-    spec.refineOnly = grayscaleRefineOnly;
-    spec.absolute = absoluteImageGrayscale;
-    spec.gray.strips = grayscale.stripUploads;
-    spec.gray.stripRows = 160;  // every strip re-reads the image's whole pixel cache
-    spec.gray.clear = absoluteImageGrayscale ? 0xFF : 0x00;
-    spec.gray.absolute = absoluteImageGrayscale;
-    spec.gray.resyncIfSkipped = absoluteImageGrayscale;
-    presentImagePage(
-        spec,
-        [&] {
-          drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-          page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop, !useFurigana());
-          renderStatusBar();
-        },
-        renderGrayscalePass,
-        [&] {
-          // Text AA has gray tones of its own; otherwise only images that are not 1-bit BMPs do.
-          if (needsTextGrayscale) return true;
-          for (const auto& el : page->elements) {
-            if (el->getTag() == TAG_PageImage &&
-                imageWantsGrayPass(static_cast<const PageImage&>(*el).getImageBlock().getImagePath())) {
-              return true;
-            }
-          }
-          return false;
-        });
-    LOG_DBG("ERS", "Page render (images): prewarm=%lums total=%lums refine=%d", tPrewarm - t0, millis() - t0,
-            grayscaleRefineOnly);
+    showHorizontalImagePage(at, needsTextGrayscale, grayscaleRefineOnly);
+    LOG_DBG("ERS", "Page render (images): prewarm=%lums total=%lums refine=%d", times.prewarm - times.start,
+            millis() - times.start, grayscaleRefineOnly);
     return;
   }
+  showHorizontalTextPage(at, needsTextGrayscale, inputStamp, times);
+}
 
-  forcedRefreshPending = false;
+void EpubReaderActivity::drawHorizontalGrayPlane(const PlacedPage& at, const bool absolute, const bool withText) {
+  // Absolute and A4 gray planes replace the full page, including its clipping highlights and status bar.
+  const bool wholePage = absolute || BoardConfig::isEegoA4();
+  if (wholePage) drawClippingHighlights(at.page, at.fontId, at.marginTop, at.marginLeft);
+  if (absolute || withText) {
+    at.page.render(renderer, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
+  } else {
+    at.page.renderImages(renderer, at.fontId, at.marginLeft, at.marginTop);
+  }
+  if (wholePage) renderStatusBar();
+}
+
+void EpubReaderActivity::showHorizontalImagePage(const PlacedPage& at, const bool textGrays, const bool refineOnly) {
+  const bool absolute = !gpio.deviceIsX3() &&
+                        (display.getController() == HalDisplay::Controller::UC8279 || BoardConfig::isPicco()) &&
+                        renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
+  const auto grayscale = renderer.grayscaleCapabilities(absolute ? HalDisplay::GrayscaleMode::Absolute
+                                                                 : HalDisplay::GrayscaleMode::Overlay);
+  ImagePageSpec spec;
+  spec.page = section->currentPage;
+  spec.refineOnly = refineOnly;
+  spec.absolute = absolute;
+  spec.gray.strips = grayscale.stripUploads;
+  spec.gray.stripRows = 160;  // every strip re-reads the image's whole pixel cache
+  spec.gray.clear = absolute ? 0xFF : 0x00;
+  spec.gray.absolute = absolute;
+  spec.gray.resyncIfSkipped = absolute;
+  const auto drawPage = [&] {
+    drawClippingHighlights(at.page, at.fontId, at.marginTop, at.marginLeft);
+    at.page.render(renderer, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
+    renderStatusBar();
+  };
+  const auto drawPlane = [&] { drawHorizontalGrayPlane(at, absolute, textGrays); };
+  const auto wantsGray = [&] {
+    // Text AA has gray tones of its own; otherwise only images that are not 1-bit BMPs do.
+    return textGrays || std::any_of(at.page.elements.begin(), at.page.elements.end(), [](const auto& el) {
+             return el->getTag() == TAG_PageImage &&
+                    imageWantsGrayPass(static_cast<const PageImage&>(*el).getImageBlock().getImagePath());
+           });
+  };
+  presentImagePage(spec, CallRef<void>(drawPage), CallRef<void>(drawPlane), CallRef<bool>(wantsGray));
+}
+
+bool EpubReaderActivity::drawHorizontalTextPage(const PlacedPage& at) {
   // A restored snapshot may carry highlights; assume it does so EEGO A4 keeps separate plane passes.
-  [[maybe_unused]] bool drewClippingHighlights = true;
+  bool drewClippingHighlights = true;
   if (!restorePageSnapshot()) {
-    drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
-    page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop, !useFurigana());
+    drewClippingHighlights = drawClippingHighlights(at.page, at.fontId, at.marginTop, at.marginLeft);
+    at.page.render(renderer, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
     savePageSnapshot();
   }
   pageSnapshotArmed_ = false;  // a panel opened from this page arms it again
   renderStatusBar();
-  const auto tBwRender = millis();
-  if (needsAnyGrayscale && !combinedGrayscaleBase && overlapRefresh && pagesUntilFullRefresh > 1) {
+  return drewClippingHighlights;
+}
+
+void EpubReaderActivity::showHorizontalTextPage(const PlacedPage& at, const bool textGrays, const uint32_t inputStamp,
+                                                PageRenderTimes& times) {
+  forcedRefreshPending = false;
+  const bool drewClippingHighlights = drawHorizontalTextPage(at);
+  times.bwRender = millis();
+
+  const auto grayscale = renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Overlay);
+  // Whole-plane buffering only pays when the BW refresh genuinely runs async
+  // underneath it; on blocking panels (X3) it would just spend ~50 KB for the
+  // identical serial timing.
+  const bool overlapRefresh = textGrays && grayscale.stripUploads && grayscale.asyncBase;
+  // Paper Mono and EEGO A4 (no other panel combines): defer the B/W base activation so
+  // the gray planes join it in a single waveform. Displaying the base
+  // separately makes the gray pass re-drive the whole text body, a visible
+  // flash on every AA page.
+  const bool combinedGrayscaleBase =
+      textGrays && grayscale.stripUploads && grayscale.base == HalDisplay::GrayscaleBase::Combined;
+  if (!combinedGrayscaleBase && overlapRefresh && pagesUntilFullRefresh > 1) {
     // Async form: start the waveform and return so the grayscale plane rendering
     // below overlaps the panel's refresh time instead of following it.
     ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh, /*async=*/true);
-  } else if (needsAnyGrayscale || combinedGrayscaleBase) {
+  } else if (textGrays) {
     ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
   } else {
     ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
   }
-  const auto tDisplay = millis();
+  times.display = millis();
 
-  // Tiled grayscale: render each plane band-by-band, leaving the BW
-  // framebuffer intact so no full-frame storeBwBuffer is needed; controller
-  // RAM is re-synced from the live framebuffer afterward. The page is
-  // re-rendered ceil(H/STRIP_ROWS) times per plane, but renderCharImpl culls
-  // out-of-band glyphs before decode so the cost stays close to one render.
-  // Both text (drawPixel) and images (DirectPixelWriter) honor the active
-  // strip target. When the BW refresh above went out async, the plane
-  // rendering below overlaps the panel's refresh time; only the controller
-  // RAM writes wait for BUSY.
-  if (tiledGrayscale) {
-    // Image rendering re-reads the whole row-major pixel cache for every
-    // physical strip. Match the vertical image path's 160-row fast tier,
-    // falling back to 80 rows below if the larger scratch does not fit.
-    int stripRows = pageHasImages ? 160 : 80;
-    const int gh = renderer.getDisplayHeight();
-    const int gwBytes = renderer.getDisplayWidthBytes();
-    const size_t planeBytes = static_cast<size_t>(gwBytes) * gh;
-    const auto shouldCancel = [&] {
-      return pageHasImages ? imageWarmShouldCancel(this)
-                           : imageWarmInputStamp_.load(std::memory_order_relaxed) != inputStamp;
-    };
-
-#ifdef BOARD_HAS_PSRAM
-    if (ensureGrayPlanes(planeBytes)) stripRows = gh;  // whole planes fit in PSRAM: one band each
-#endif
-
-    // Render one plane band-by-band into a whole-plane buffer without touching
-    // the controller, so it can run while the refresh is still in flight.
-    auto renderPlaneToBuffer = [&](const bool lsbPlane, uint8_t* buf) {
-      renderer.setRenderMode(lsbPlane ? GfxRenderer::GRAYSCALE_LSB : GfxRenderer::GRAYSCALE_MSB);
-      for (int y = 0; y < gh; y += stripRows) {
-        if (shouldCancel()) return false;
-        const int rows = (gh - y < stripRows) ? (gh - y) : stripRows;
-        renderer.beginStripTarget(buf + static_cast<size_t>(y) * gwBytes, y, rows);
-        // Absolute planes clear to white; this path only runs for text AA today, where
-        // absoluteImageGrayscale is false, but the encoding must match either way.
-        renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);
-        renderGrayscalePass();
-        renderer.endStripTarget();
-      }
-      return true;
-    };
-
-    // Tiered on heap pressure: two plane buffers hide both plane renders
-    // inside the refresh wait; one hides the LSB render (its buffer is reused
-    // for MSB after streaming); none falls back to the strip-scratch flow with
-    // no overlap. Each buffer is only attempted when it leaves ~60 KB free so
-    // the pass never starves concurrent allocations: the next page re-render
-    // allocates through throwing std::string paths that abort() on OOM under
-    // -fno-exceptions, so a plane buffer that "fits" but eats the render
-    // headroom is worse than the strip fallback. Blocking panels skip the
-    // buffers entirely (nothing to overlap).
-    constexpr size_t PLANE_BUF_HEADROOM = 60000;
-    // Free-heap alone ignores fragmentation: taking the largest block for a
-    // plane can leave only slivers behind even when total headroom looks fine.
-    // Require the block to fit the plane with 16 KB contiguous to spare, which
-    // also keeps the advance-table batch scratch viable mid-render (same
-    // rationale as BACKGROUND_BUILD_MIN_MAX_ALLOC).
-    constexpr size_t PLANE_BUF_MAX_ALLOC_RESERVE = 16 * 1024;
-    const auto planeBufFits = [planeBytes] {
-      return ESP.getFreeHeap() >= planeBytes + PLANE_BUF_HEADROOM &&
-             ESP.getMaxAllocHeap() >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
-    };
-    uint8_t* lsbPlaneBuf = nullptr;
-    uint8_t* msbPlaneBuf = nullptr;
-#ifdef BOARD_HAS_PSRAM
-    if (grayPlanes) {
-      lsbPlaneBuf = grayPlanes.get();
-      msbPlaneBuf = grayPlanes.get() + planeBytes;
-    }
-#endif
-    auto internalLsb =
-        (!lsbPlaneBuf && overlapRefresh && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
-    auto internalMsb = (internalLsb && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
-    if (internalLsb) {
-      lsbPlaneBuf = internalLsb.get();
-      msbPlaneBuf = internalMsb.get();
-    }
-
-    if (lsbPlaneBuf) {
-      bool cancelled = false;
-#ifdef BOARD_HAS_PSRAM
-      // Both planes in one pass. Images and EEGO A4 clipping highlights need separate plane passes.
-      if (grayPlanes && !pageHasImages && (!drewClippingHighlights || !BoardConfig::isEegoA4())) {
-        renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-        renderer.beginGrayPairTarget(lsbPlaneBuf, msbPlaneBuf, gh);
-        renderer.clearScreen(absoluteImageGrayscale ? 0xFF : 0x00);
-        renderGrayscalePass();
-        renderer.endStripTarget();
-      } else
-#endif
-      {
-        cancelled = !renderPlaneToBuffer(true, lsbPlaneBuf);
-        if (!cancelled && msbPlaneBuf) cancelled = !renderPlaneToBuffer(false, msbPlaneBuf);
-      }
-      const auto tGrayRender = millis();
-
-      renderer.waitRefreshComplete();
-      const auto tWait = millis();
-
-      if (!cancelled) cancelled = shouldCancel();
-      if (!cancelled) {
-        renderer.writeGrayscalePlaneStrip(true, lsbPlaneBuf, 0, gh);
-        if (msbPlaneBuf) {
-          cancelled = shouldCancel();
-        } else {
-          cancelled = !renderPlaneToBuffer(false, lsbPlaneBuf);
-        }
-        if (!cancelled) {
-          renderer.writeGrayscalePlaneStrip(false, msbPlaneBuf ? msbPlaneBuf : lsbPlaneBuf, 0, gh);
-        }
-      }
-      const auto tGrayWrite = millis();
-
-      if (!cancelled && !shouldCancel()) {
-        renderer.displayGrayBuffer();
-      } else {
-        cancelled = true;
-      }
-      // After displayGrayBuffer, as in runGrayPass().
-      renderer.setRenderMode(GfxRenderer::BW);
-      const auto tGrayDisplay = millis();
-
-      // BW framebuffer is intact; re-sync controller RAM for the next
-      // differential page turn directly from it.
-      renderer.cleanupGrayscaleWithFrameBuffer();
-      const auto tEnd = millis();
-
-      LOG_DBG("ERS",
-              "Page render (tiled async): prewarm=%lums bw_render=%lums display=%lums gray_render=%lums "
-              "wait=%lums gray_write=%lums gray_display=%lums cleanup=%lums total=%lums "
-              "(planes buffered: %d) cancelled=%d",
-              tPrewarm - t0, tBwRender - tPrewarm, tDisplay - tBwRender, tGrayRender - tDisplay, tWait - tGrayRender,
-              tGrayWrite - tWait, tGrayDisplay - tGrayWrite, tEnd - tGrayDisplay, tEnd - t0, msbPlaneBuf ? 2 : 1,
-              cancelled);
-    } else {
-      // Per-strip scratch tier: blocking panels (X3) and the OOM fallback.
-      GrayPassSpec spec;
-      spec.strips = true;
-      spec.stripRows = stripRows;
-      spec.clear = absoluteImageGrayscale ? 0xFF : 0x00;
-      spec.absolute = absoluteImageGrayscale;
-      // The BW refresh ran the shadow-free async path (or, on the combined base, its activation is
-      // still deferred), so the controller's differential baseline must be re-synced even when no
-      // plane could be drawn -- the cleanup also commits a deferred combined base.
-      spec.resyncIfSkipped = overlapRefresh || combinedGrayscaleBase || absoluteImageGrayscale;
-      runGrayPass(spec, renderGrayscalePass, shouldCancel);
-      LOG_DBG("ERS", "Page render (tiled): prewarm=%lums bw_render=%lums display=%lums total=%lums", tPrewarm - t0,
-              tBwRender - tPrewarm, tDisplay - tBwRender, millis() - t0);
-    }
-  } else if (needsAnyGrayscale) {
-    // Whole-frame planes for a mode without strip uploads.
-    GrayPassSpec spec;
-    spec.strips = false;
-    spec.clear = absoluteImageGrayscale ? 0xFF : 0x00;
-    spec.absolute = absoluteImageGrayscale;
-    // The absolute base waveform already ran: without its planes the controller still needs re-syncing.
-    spec.resyncIfSkipped = absoluteImageGrayscale;
-    runGrayPass(spec, renderGrayscalePass, [&] {
-      return pageHasImages ? imageWarmShouldCancel(this)
-                           : imageWarmInputStamp_.load(std::memory_order_relaxed) != inputStamp;
-    });
-    LOG_DBG("ERS", "Page render: prewarm=%lums bw_render=%lums display=%lums total=%lums", tPrewarm - t0,
-            tBwRender - tPrewarm, tDisplay - tBwRender, millis() - t0);
-  } else {
-    // No text AA and no images: BW frame already displayed above, no grayscale
-    // to render, so no save/restore.
-    LOG_DBG("ERS", "Page render: prewarm=%lums bw_render=%lums display=%lums total=%lums", tPrewarm - t0,
-            tBwRender - tPrewarm, tDisplay - tBwRender, millis() - t0);
+  const auto logTimes = [&times](const char* kind) {
+    LOG_DBG("ERS", "Page render%s: prewarm=%lums bw_render=%lums display=%lums total=%lums", kind,
+            times.prewarm - times.start, times.bwRender - times.prewarm, times.display - times.bwRender,
+            millis() - times.start);
+  };
+  if (!textGrays) {
+    logTimes("");
+    return;
   }
+
+  const auto drawPlane = [&] { drawHorizontalGrayPlane(at, /*absolute=*/false, /*withText=*/true); };
+  const auto cancel = [&] { return imageWarmInputStamp_.load(std::memory_order_relaxed) != inputStamp; };
+  const ReaderGrayPass::Draw draw(drawPlane);
+  const ReaderGrayPass::Cancel cancelled(cancel);
+  ReaderGrayPass::Spec spec;
+  spec.strips = grayscale.stripUploads;
+  if (!spec.strips) {
+    grayPass_.run(spec, draw, cancelled, pagesUntilFullRefresh);
+    logTimes("");
+    return;
+  }
+
+  // Strip uploads leave the BW framebuffer intact, so no full-frame storeBwBuffer is needed. The page is
+  // drawn once per band and plane, but renderCharImpl culls out-of-band glyphs before decode so the cost
+  // stays close to one render.
+  // EEGO A4 draws clipping highlights differently in each plane, so it can't draw both at once.
+  const bool onePass = !drewClippingHighlights || !BoardConfig::isEegoA4();
+  const auto buffered = grayPass_.runBuffered(overlapRefresh, onePass, draw, cancelled);
+  if (buffered.buffers > 0) {
+    const auto& t = buffered.times;
+    LOG_DBG("ERS",
+            "Page render (tiled async): prewarm=%lums bw_render=%lums display=%lums gray_render=%lums "
+            "wait=%lums gray_write=%lums gray_display=%lums cleanup=%lums total=%lums "
+            "(planes buffered: %d) cancelled=%d",
+            times.prewarm - times.start, times.bwRender - times.prewarm, times.display - times.bwRender,
+            t.drawn - times.display, t.waited - t.drawn, t.written - t.waited, t.displayed - t.written,
+            t.synced - t.displayed, t.synced - times.start, buffered.buffers, buffered.cancelled);
+    return;
+  }
+  // Per-strip scratch tier: blocking panels (X3) and the OOM fallback.
+  // The BW refresh ran the shadow-free async path (or, on the combined base, its activation is
+  // still deferred), so the controller's differential baseline must be re-synced even when no
+  // plane could be drawn -- the cleanup also commits a deferred combined base.
+  spec.resyncIfSkipped = overlapRefresh || combinedGrayscaleBase;
+  grayPass_.run(spec, draw, cancelled, pagesUntilFullRefresh);
+  logTimes(" (tiled)");
 }
 
 void EpubReaderActivity::updateChapterPageSpan(const uint16_t viewportWidth, const uint16_t viewportHeight) const {
@@ -5456,126 +5331,12 @@ void EpubReaderActivity::drawVerticalPageLinks(const VerticalPage& vpage, const 
                           });
 }
 
-template <typename Draw, typename Cancel>
-EpubReaderActivity::GrayPassResult EpubReaderActivity::runGrayPass(const GrayPassSpec& spec, Draw&& draw,
-                                                                   Cancel&& cancel) {
-  const auto t0 = millis();
-  renderer.waitRefreshComplete();  // the plane writes need the panel idle
-  const auto skip = [&](const char* why) {
-    LOG_ERR("ERS", "Grayscale pass skipped (%s); page stays B/W", why);
-    // An absolute base whose planes will now never arrive is cancelled by the switch back to BW.
-    // It may not have shown the page, so the B/W page is pushed instead.
-    if (spec.absolute) {
-      renderer.setRenderMode(GfxRenderer::BW);
-      ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-    }
-    if (spec.resyncIfSkipped) renderer.cleanupGrayscaleWithFrameBuffer();
-    return GrayPassResult::Skipped;
-  };
-  bool cancelled = false;
-  const bool strips = spec.strips;
-  if (strips) {
-    const int gh = renderer.getDisplayHeight();
-    const int gwBytes = renderer.getDisplayWidthBytes();
-    int stripRows = spec.stripRows;
-    std::unique_ptr<uint8_t[]> scratch;
-    uint8_t* band = nullptr;
-#ifdef BOARD_HAS_PSRAM
-    // One whole-plane band draws the page once per plane, not once per strip.
-    if (ensureGrayPlanes(static_cast<size_t>(gwBytes) * gh)) {
-      band = grayPlanes.get();
-      stripRows = gh;
-    }
-#endif
-    if (!band) {
-      scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * stripRows);
-      if (!scratch && stripRows > 80) {
-        stripRows = 80;
-        scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * stripRows);
-      }
-      if (!scratch) return skip("no strip scratch");
-      band = scratch.get();
-    }
-    // Bands may be streamed in any order: X4 windows each via setRamArea, X3 via PTL.
-    for (int plane = 0; plane < 2 && !cancelled; plane++) {
-      const bool lsb = plane == 0;
-      renderer.setRenderMode(lsb ? GfxRenderer::GRAYSCALE_LSB : GfxRenderer::GRAYSCALE_MSB);
-      for (int y = 0; y < gh; y += stripRows) {
-        if (cancel()) {
-          cancelled = true;
-          break;
-        }
-        const int rows = (gh - y < stripRows) ? (gh - y) : stripRows;
-        renderer.beginStripTarget(band, y, rows);
-        renderer.clearScreen(spec.clear);
-        draw();
-        renderer.endStripTarget();
-        renderer.writeGrayscalePlaneStrip(lsb, band, y, rows);
-      }
-    }
-  } else {
-    if (!renderer.storeBwBuffer()) return skip("B/W page could not be parked");
-    for (int plane = 0; plane < 2 && !cancelled; plane++) {
-      const bool lsb = plane == 0;
-      renderer.clearScreen(spec.clear);
-      renderer.setRenderMode(lsb ? GfxRenderer::GRAYSCALE_LSB : GfxRenderer::GRAYSCALE_MSB);
-      // Checked again after the draw: a key pressed meanwhile skips the upload and the waveform.
-      if (cancel()) {
-        cancelled = true;
-        break;
-      }
-      draw();
-      if (cancel()) {
-        cancelled = true;
-        break;
-      }
-      if (lsb) {
-        renderer.copyGrayscaleLsbBuffers();
-      } else {
-        renderer.copyGrayscaleMsbBuffers();
-      }
-    }
-  }
-  const auto tDisplay = millis();
-  // One more look before the waveform: a key pressed while the last plane was uploading would
-  // otherwise wait out the whole gray refresh.
-  if (!cancelled && cancel()) cancelled = true;
-  // After displayGrayBuffer, not before: setRenderMode(BW) cancels an unfinished absolute pass and
-  // would discard the planes just uploaded. When cancelled, it is that wanted cleanup.
-  if (!cancelled) renderer.displayGrayBuffer();
-  renderer.setRenderMode(GfxRenderer::BW);
-  const auto tResync = millis();
-  // Re-sync controller RAM from the B/W page for the next differential turn (the full-frame path
-  // first puts the parked page back).
-  if (strips) {
-    renderer.cleanupGrayscaleWithFrameBuffer();
-  } else {
-    renderer.restoreBwBuffer();
-  }
-  LOG_DBG("ERS", "Gray pass (%s): planes=%lums display=%lums resync=%lums cancelled=%d",
-          strips ? "strips" : "full frame", tDisplay - t0, tResync - tDisplay, millis() - tResync, cancelled);
-  return cancelled ? GrayPassResult::Cancelled : GrayPassResult::Shown;
-}
-
-#ifdef BOARD_HAS_PSRAM
-bool EpubReaderActivity::ensureGrayPlanes(const size_t planeBytes) {
-  if (!grayPlanes || grayPlaneCapacity < planeBytes) {
-    grayPlanes.reset();
-    grayPlaneCapacity = 0;
-    grayPlanes = HalMemory::allocatePsram(2 * planeBytes);
-    if (grayPlanes) grayPlaneCapacity = planeBytes;
-  }
-  return static_cast<bool>(grayPlanes);
-}
-#endif
-
 bool EpubReaderActivity::imageWantsGrayPass(const std::string& imagePath) {
   return !(FsHelpers::hasBmpExtension(imagePath) && BmpToFramebufferConverter::isMonochromeStatic(imagePath));
 }
 
-template <typename DrawPage, typename DrawPlanes, typename WantsGray>
-void EpubReaderActivity::presentImagePage(const ImagePageSpec& spec, DrawPage&& drawPage, DrawPlanes&& drawPlanes,
-                                          WantsGray&& wantsGray) {
+void EpubReaderActivity::presentImagePage(const ImagePageSpec& spec, const CallRef<void>& drawPage,
+                                          const CallRef<void>& drawPlanes, const CallRef<bool>& wantsGray) {
   const auto cancel = [this] { return imageWarmShouldCancel(this); };
   // Every render draws the B/W page: the idle refine needs it in the framebuffer as the baseline
   // the planes' re-sync reads from (renderPage() cleared it), without driving the panel again.
@@ -5585,7 +5346,8 @@ void EpubReaderActivity::presentImagePage(const ImagePageSpec& spec, DrawPage&& 
     // The B/W image is already a valid picture on the glass and the refine re-reads the pixel cache
     // several times: abandon it the instant the reader turns the page.
     imageWarmStampSnapshot_ = imageWarmInputStamp_.load(std::memory_order_relaxed);
-    if (grayTones && !cancel()) runGrayPass(spec.gray, drawPlanes, cancel);
+    if (grayTones && !cancel())
+      grayPass_.run(spec.gray, drawPlanes, ReaderGrayPass::Cancel(cancel), pagesUntilFullRefresh);
     ImageBlock::releaseRenderCache();
     if (grayTones) pagesUntilFullRefresh = 1;
     return;
@@ -5609,7 +5371,7 @@ void EpubReaderActivity::presentImagePage(const ImagePageSpec& spec, DrawPage&& 
       return;
     }
     imageWarmStampSnapshot_ = imageWarmInputStamp_.load(std::memory_order_relaxed);
-    runGrayPass(spec.gray, drawPlanes, cancel);
+    grayPass_.run(spec.gray, drawPlanes, ReaderGrayPass::Cancel(cancel), pagesUntilFullRefresh);
     pagesUntilFullRefresh = 1;
     return;
   }
@@ -5644,12 +5406,14 @@ void EpubReaderActivity::renderVerticalGrayPlanes(const bool withText, const boo
     if (withText && prewarmedVPage_ != verticalSection->currentPage && prewarmVerticalPageGlyphs(*vpage)) {
       prewarmedVPage_ = verticalSection->currentPage;
     }
-    GrayPassSpec spec;
+    ReaderGrayPass::Spec spec;
     spec.strips = renderer.supportsStripGrayscale();
     spec.stripRows = withImages ? 160 : 80;
-    runGrayPass(
-        spec, [&] { renderVerticalPageBody(*vpage, /*glyphsAlreadyWarm=*/true, /*imagesOnly=*/!withText); },
-        [this] { return imageWarmShouldCancel(this); });
+    const auto drawPlane = [&] {
+      renderVerticalPageBody(*vpage, /*glyphsAlreadyWarm=*/true, /*imagesOnly=*/!withText);
+    };
+    const auto cancel = [this] { return imageWarmShouldCancel(this); };
+    grayPass_.run(spec, ReaderGrayPass::Draw(drawPlane), ReaderGrayPass::Cancel(cancel), pagesUntilFullRefresh);
   }
   if (withImages) {
     ImageBlock::releaseRenderCache();

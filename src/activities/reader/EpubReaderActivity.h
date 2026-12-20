@@ -24,6 +24,7 @@
 #include "ReaderBookSettings.h"
 #include "ReaderClippings.h"
 #include "ReaderControlRows.h"
+#include "ReaderGrayPass.h"
 #include "ReaderIdleWork.h"
 #include "ReaderMenuCursor.h"
 #include "ReaderPanelControls.h"
@@ -38,13 +39,6 @@ struct TouchPageTurn;
 }
 
 class EpubReaderActivity final : public ReaderActivity {
-#ifdef BOARD_HAS_PSRAM
-  // Reused for this reader's lifetime; never consumes internal RAM.
-  HalMemory::PsramBuffer grayPlanes;
-  size_t grayPlaneCapacity = 0;
-  // Two planes of planeBytes each in grayPlanes; false when PSRAM cannot hold them.
-  bool ensureGrayPlanes(size_t planeBytes);
-#endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section = nullptr;
   std::unique_ptr<VerticalSection> verticalSection = nullptr;
@@ -317,9 +311,29 @@ class EpubReaderActivity final : public ReaderActivity {
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
 
-  void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
-                      int orientedMarginBottom, int orientedMarginLeft, bool glyphsAlreadyWarm = false,
-                      bool grayscaleRefineOnly = false);
+  // A horizontal page and where its text starts.
+  struct PlacedPage {
+    const Page& page;
+    int fontId = 0;
+    int marginTop = 0;
+    int marginLeft = 0;
+  };
+  // When each step of a horizontal page render ended, for the log.
+  struct PageRenderTimes {
+    unsigned long start = 0;
+    unsigned long prewarm = 0;
+    unsigned long bwRender = 0;
+    unsigned long display = 0;
+  };
+  void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginLeft,
+                      bool glyphsAlreadyWarm = false, bool grayscaleRefineOnly = false);
+  // The two page kinds of renderContents(), which has the glyphs loaded and the image settings applied.
+  void showHorizontalImagePage(const PlacedPage& at, bool textGrays, bool refineOnly);
+  void showHorizontalTextPage(const PlacedPage& at, bool textGrays, uint32_t inputStamp, PageRenderTimes& times);
+  // Puts a page shown without image grays into the framebuffer. True when it may have clipping highlights.
+  bool drawHorizontalTextPage(const PlacedPage& at);
+  // Draws one gray plane of the page.
+  void drawHorizontalGrayPlane(const PlacedPage& at, bool absolute, bool withText);
   // Horizontal analog of prewarmedVPage_: the page index whose glyphs currently sit warm in
   // the font cache from the idle next-page prewarm; -1 = cold/unknown. Written on the render
   // task only.
@@ -351,22 +365,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // warm reuses the single-page cache). Cancelled by input; controller RAM is re-synced either way.
   void renderVerticalGrayPlanes(bool withText, bool withImages);
 
-  // One grayscale pass over the B/W page already on the glass: both planes drawn by `draw` and shown
-  // with one gray waveform. Strip panels upload band by band from a small scratch; panels without
-  // strip uploads (UC8279: X4 Pro, X4C) take whole frames with the B/W page parked meanwhile.
-  // `cancel` is polled between bands and planes; a cancelled pass shows nothing. Either way the
-  // controller is re-synced from the B/W framebuffer for the next differential turn.
-  struct GrayPassSpec {
-    // Band uploads, or whole frames with the B/W page parked. Taken from the capabilities of the
-    // grayscale mode in use (an absolute mode can lack strips where the overlay mode has them).
-    bool strips = true;
-    int stripRows = 80;            // preferred band height; falls back to 80 when the scratch won't fit
-    uint8_t clear = 0x00;          // plane background: 0x00 overlay masks, 0xFF absolute planes
-    bool absolute = false;         // an absolute base already started: abort it if no plane is drawn
-    bool resyncIfSkipped = false;  // re-sync the controller even when no plane could be drawn
-  };
-  enum class GrayPassResult : uint8_t { Shown, Cancelled, Skipped };
-
+  ReaderGrayPass grayPass_{renderer};
   // A page with images, horizontal or vertical: B/W at once, grays once the reader rests on the
   // page (stepImageRefine()'s idle refine), or -- with an absolute waveform -- right behind its base.
   struct ImagePageSpec {
@@ -376,14 +375,14 @@ class EpubReaderActivity final : public ReaderActivity {
     // Start the B/W refresh and return; the caller waits for it (waitRefreshComplete) after the work
     // it overlaps. Only valid where an async refresh can be the later gray pass's base (asyncBase).
     bool asyncBw = false;
-    GrayPassSpec gray;
+    ReaderGrayPass::Spec gray;
   };
   // drawPage puts the B/W page (status bar included) into the framebuffer; drawPlanes draws one
   // gray plane. Both run on the refine too: the B/W page is the baseline the re-sync reads from.
   // wantsGray says whether anything on the page has gray tones (see imageWantsGrayPass). It is asked
   // after drawPage: a first view extracts its images while drawing, and only then can they be probed.
-  template <typename DrawPage, typename DrawPlanes, typename WantsGray>
-  void presentImagePage(const ImagePageSpec& spec, DrawPage&& drawPage, DrawPlanes&& drawPlanes, WantsGray&& wantsGray);
+  void presentImagePage(const ImagePageSpec& spec, const CallRef<void>& drawPage, const CallRef<void>& drawPlanes,
+                        const CallRef<bool>& wantsGray);
   uint32_t imageRefineKey(int page) const {
     return (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(page);
   }
@@ -399,8 +398,6 @@ class EpubReaderActivity final : public ReaderActivity {
     return renderer.supportsAsyncRefresh() && renderer.grayscaleCapabilities().asyncBase;
   }
   static bool imageWantsGrayPass(const std::string& imagePath);
-  template <typename Draw, typename Cancel>
-  GrayPassResult runGrayPass(const GrayPassSpec& spec, Draw&& draw, Cancel&& cancel);
   // Page index whose glyphs currently sit in the SD-font mini cache from the idle next-page
   // warm; -1 = cache cold/unknown. Kindle-class turns: the NEXT page's glyphs are loaded
   // while the reader looks at the current one, so a forward turn renders warm (~200ms)
@@ -1093,8 +1090,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // The two page paths of render(): load the chapter if needed, draw the page, then the work after it.
   void renderVerticalPage(uint16_t viewportWidth, uint16_t viewportHeight, int orientedMarginLeft,
                           int orientedMarginTop, bool reflowingInPlace);
-  void renderHorizontalPage(const ReaderRenderSpec& renderSpec, int orientedMarginTop, int orientedMarginRight,
-                            int orientedMarginBottom, int orientedMarginLeft);
+  void renderHorizontalPage(const ReaderRenderSpec& renderSpec, int orientedMarginTop, int orientedMarginLeft);
   // True when the page drawn during the chapter build stays on screen and this render is over.
   bool keepEarlyPage(bool stillBuilding);
   // Draws a page that is one picture and starts its refresh. True while that refresh still runs.
