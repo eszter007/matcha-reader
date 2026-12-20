@@ -3158,6 +3158,8 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
     if (!section->buildSomeMore(knownPage ? buildStepTo(target) : BUILD_PAGES_PER_CHUNK)) {
       LOG_ERR("ERS", "Failed during incremental section build");
       failedSectionSpineIndex = currentSpineIndex;
+      // The page that failed may be one behind the page to open: the next try builds only up to that page.
+      backgroundBuildFailedSpine = currentSpineIndex;
       section.reset();
       buildPopupPending = false;
       showBuildError();
