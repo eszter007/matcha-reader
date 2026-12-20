@@ -448,6 +448,14 @@ class SdCardFont {
   void freeStyleMiniKern(PerStyle& s);
   bool loadStyleKernLigatureData(PerStyle& s);
   bool buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, uint32_t cpCount);
+  // Steps of buildMiniKernMatrix().
+  struct PageKernClasses;
+  static void numberPageKernClasses(const PerStyle& s, const uint32_t* codepoints, uint32_t cpCount,
+                                    PageKernClasses& classes);
+  static void fillMiniKernClasses(PerStyle& s, const uint32_t* codepoints, uint32_t cpCount,
+                                  const PageKernClasses& classes, uint16_t& leftEntries, uint16_t& rightEntries);
+  // Caller holds fontFileMutex_. On failure the mini kern tables are freed.
+  bool readMiniKernMatrix(HalFile& file, PerStyle& s, const PageKernClasses& classes);
   void applyKernLigaturePointers(PerStyle& s, EpdFontData& data) const;
   void applyGlyphMissCallback(uint8_t styleIdx);
   int32_t findGlobalGlyphIndex(const PerStyle& s, uint32_t codepoint) const;
@@ -471,9 +479,65 @@ class SdCardFont {
   // Resident run `j` of `o`. A packed table is read in order through `cursor`, so callers
   // ask for j = 0, 1, 2, ... False past the resident runs.
   static bool residentRecord(const IntervalView& o, uint32_t j, PerStyle::PackCursor& cursor, EpdUnicodeInterval& out);
+
+  // Steps of load(), in order. One that returns false has freed every style: touch no PerStyle after it.
+  bool readFileHeader(HalFile& file, bool& is2Bit, uint32_t& hash);
+  // `shapingOffsets` has MAX_STYLES entries, by style id.
+  bool readStyleTocEntry(HalFile& file, uint8_t tocIndex, bool is2Bit, uint32_t& hash, uint32_t* shapingOffsets);
+  bool loadStyleIntervals(HalFile& file, uint8_t styleIdx);
+  void initLoadedStyle(HalFile& file, uint8_t styleIdx, uint32_t shapingOffset);
+  void logLoadedStyles(const char* path) const;
+
+  // Steps of loadStyleIntervals(). The caller holds the registry lock for the first two.
+  // validateIntervals() also sets the resident and above-BMP counts in `s`. It and the read steps
+  // expect `file` at the first interval record.
+  struct IntervalScan {
+    uint32_t packedBytes = 0;      // size of the table in packed form
+    uint16_t shareCandidates = 0;  // registry slots whose table matches every record so far
+    bool canUseBmp16 = false;
+  };
+  bool validateIntervals(HalFile& file, PerStyle& s, uint8_t styleIdx, IntervalScan& scan);
+  static bool shareIntervals(PerStyle& s, uint8_t styleIdx, const IntervalScan& scan, bool usePacked);
+  bool readPackedIntervals(HalFile& file, PerStyle& s, uint8_t styleIdx, uint32_t packedBytes, uint32_t packBlockCount);
+  bool readBmpIntervals(HalFile& file, PerStyle& s, uint8_t styleIdx);
+  bool readFullIntervals(HalFile& file, PerStyle& s, uint8_t styleIdx);
+  static void registerIntervals(const PerStyle& s);
+
   int fetchAdvancesForCodepoints(uint32_t* codepoints, uint32_t cpCount, uint8_t styleMask);
   int prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint32_t cpCount, bool metadataOnly, bool loadKernLig,
                    bool accumulate);
+
+  // Steps of prewarm().
+  uint32_t prewarmCodepointBudget(uint8_t styleMask) const;
+  // Fills `codepoints` (MAX_PAGE_GLYPHS entries) and returns how many it wrote.
+  static uint32_t collectPrewarmCodepoints(TextGetter getter, const void* ctx, uint32_t textCount, uint32_t cpBudget,
+                                           uint32_t* codepoints);
+  void addLigatureOutputs(uint8_t styleMask, uint32_t* codepoints, uint32_t& cpCount);
+  // After PREWARM_ARENA_TOO_LARGE: prewarms the longest prefix that fits. Returns the missed glyph count.
+  int prewarmLargestFit(uint8_t styleIdx, const uint32_t* codepoints, uint32_t cpCount, bool metadataOnly,
+                        bool loadKernLig, bool accumulate);
+
+  // Steps of prewarmStyle(). A read step that returns false has freed the style's mini data.
+  struct CpGlyphMapping;
+  bool residentMiniCovers(const PerStyle& s, const uint32_t* codepoints, uint32_t cpCount, int& missed) const;
+  void addKernToResidentMini(PerStyle& s, uint8_t styleIdx, const uint32_t* codepoints, uint32_t cpCount);
+  void releaseUnderusedMini(PerStyle& s);
+  // Points `codepoints` at the returned buffer when the merge is used; keep that buffer alive with it.
+  // May free the resident mini data (low heap) or clear `metadataOnly` (its bitmaps stay needed).
+  std::unique_ptr<uint32_t[]> mergeResidentCodepoints(PerStyle& s, const uint32_t*& codepoints, uint32_t& cpCount,
+                                                      bool& metadataOnly);
+  static void buildMiniIntervals(PerStyle& s, const CpGlyphMapping* mappings, uint32_t validCount);
+  bool readMiniGlyphs(HalFile& file, PerStyle& s, uint8_t styleIdx, const CpGlyphMapping* mappings,
+                      const uint32_t* readOrder, uint32_t validCount, uint32_t& seekCount);
+  // TooLarge: the style's mini data is freed.
+  // MetadataFreed: the bitmap is reserved, but the glyph metadata is gone and the file closed; prewarm again.
+  enum class ArenaStatus : uint8_t { Ready, TooLarge, MetadataFreed };
+  // Frees `readOrder` before the bitmap grows, so the caller may have to rebuild it.
+  ArenaStatus prepareMiniBitmap(HalFile& file, PerStyle& s, uint8_t styleIdx, std::unique_ptr<uint32_t[]>& readOrder,
+                                uint32_t totalBitmapSize);
+  bool readMiniBitmaps(HalFile& file, PerStyle& s, uint8_t styleIdx, const uint32_t* readOrder, uint32_t validCount,
+                       uint32_t& seekCount);
+  void publishMiniData(PerStyle& s, uint8_t styleIdx, bool withKernLig);
 
   // Global helpers
   void freeAll();
