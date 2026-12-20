@@ -1378,6 +1378,59 @@ TEST(TextSpacingLayout, ParagraphMarkerSurvivesBidiAndOnlyMarksFirstExtractedLin
   }
 }
 
+// Lays out justified words (text, attached to the word before) into stubLineWords and stubLineXPos.
+void layOutJustified(const bool rtl, const uint16_t width, std::initializer_list<std::pair<const char*, bool>> words) {
+  GfxRenderer renderer;
+  BlockStyle style;
+  style.isRtl = rtl;
+  style.directionDefined = true;
+  style.alignment = CssTextAlign::Justify;
+  style.textIndentDefined = true;
+  ParsedText text(false, false, style, 0);
+  for (const auto& [word, attach] : words) text.addWord(word, EpdFontFamily::REGULAR, false, attach);
+  stubLineWords.clear();
+  stubLineXPos.clear();
+  text.layoutAndExtractLines(renderer, 0, width, [](std::unique_ptr<TextBlock> block, auto) { captureLine(*block); });
+}
+
+TEST(TextSpacingLayout, TrailingNoBreakSpaceTakesNoJustificationInReorderedLine) {
+  // Three 16 px words, two 4 px gaps and the 4 px space token leave 24 px for the two gaps.
+  layOutJustified(false, 84, {{"אב", false}, {"גד", false}, {"ab", false}, {" ", true}, {"cdcdcd", false}});
+  ASSERT_EQ(stubLineXPos.size(), 2u);
+  EXPECT_EQ(stubLineWords[0], (std::vector<std::string>{"גד", "אב", "ab", " "}));
+  EXPECT_EQ(stubLineXPos[0], (std::vector<int16_t>{0, 32, 64, 80}));
+}
+
+TEST(TextSpacingLayout, OnlyTheGapBeforeASpaceTokenIsStretched) {
+  // The gap before the space token takes the spare 24 px; the token is attached to the next word.
+  layOutJustified(false, 64, {{"ab", false}, {" ", false}, {"cd", true}, {"efefef", false}});
+  ASSERT_EQ(stubLineXPos.size(), 2u);
+  EXPECT_EQ(stubLineXPos[0], (std::vector<int16_t>{0, 44, 48}));
+
+  // Too long for the bidi pass, so the words are placed from the right edge in logical order.
+  std::string longWord;
+  for (int i = 0; i < 130; ++i) longWord += "ג";
+  layOutJustified(true, 1100, {{"אב", false}, {" ", false}, {longWord.c_str(), true}, {"הוהוהו", false}});
+  ASSERT_EQ(stubLineXPos.size(), 2u);
+  EXPECT_EQ(stubLineXPos[0], (std::vector<int16_t>{1084, 1040, 0}));
+}
+
+TEST(TextSpacingLayout, LineThatDoesNotFitATextBlockIsDroppedAndReported) {
+  for (const bool focus : {false, true}) {
+    GfxRenderer renderer;
+    renderer.boldGlyphAdvance = 1;  // keeps more than 64 KB of text on one line
+    ParsedText text(false, focus);
+    text.addWord("hello", EpdFontFamily::REGULAR);
+    std::string longWord;
+    for (int i = 0; i < 1000; ++i) longWord += "ẁ";  // 3 bytes
+    for (int i = 0; i < 22; ++i) text.addWord(longWord, EpdFontFamily::BOLD);
+    unsigned lines = 0;
+    text.layoutAndExtractLines(renderer, 0, 30000, [&](std::unique_ptr<TextBlock>, auto) { ++lines; });
+    EXPECT_EQ(lines, 0u);
+    EXPECT_TRUE(text.hadDroppedWords());
+  }
+}
+
 TEST(KoreanLayout, HangulWordsStayWholeAndWrapAtSpaces) {
   GfxRenderer renderer;
   {

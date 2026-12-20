@@ -51,7 +51,10 @@ TEST(SideButtonActions, OptionOrderMatchesPersistedContract) {
   EXPECT_EQ(static_cast<uint8_t>(SideButtonAction::CreateClipping), 8);
   EXPECT_EQ(static_cast<uint8_t>(SideButtonAction::SyncStatsClock), 9);
   EXPECT_EQ(static_cast<uint8_t>(SideButtonAction::SyncClock), 10);
-  EXPECT_EQ(static_cast<uint8_t>(SideButtonAction::Count), 11);
+  EXPECT_EQ(static_cast<uint8_t>(SideButtonAction::Home), 11);
+  EXPECT_EQ(static_cast<uint8_t>(SideButtonAction::Confirm), 12);
+  EXPECT_EQ(static_cast<uint8_t>(SideButtonAction::Screenshot), 13);
+  EXPECT_EQ(static_cast<uint8_t>(SideButtonAction::Count), 14);
 }
 
 TEST(SideButtonActions, LoneReleaseNeedsQuietFrontButtons) {

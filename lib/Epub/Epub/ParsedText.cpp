@@ -1766,6 +1766,45 @@ bool ParsedText::hyphenateWordAtIndex(const size_t wordIndex, const int availabl
   return true;
 }
 
+// One line while extractLine() builds it. A per-word vector is empty when no word of the line
+// needs it; the order is logical until placeWordsInVisualOrder() swaps in the visual one.
+// The vectors are declared in the order they are allocated.
+struct ParsedText::LineLayout {
+  const GfxRenderer& renderer;
+  const int fontId;
+  // For every word of the paragraph, in logical order: word i of the line is at firstWord + i.
+  const std::vector<uint16_t>& wordWidths;
+  const std::vector<bool>& continuesVec;
+  const std::vector<bool>& noSpaceBeforeVec;
+  const size_t firstWord;
+  const size_t wordCount;
+  const int indent;
+  const int effectivePageWidth;  // page width without the indent
+  const bool isLastLine;
+  // Room kept free for ruby that is wider than its word at either edge.
+  int extraStartOffset = 0;
+  int extraEndOffset = 0;
+  LineWidth width{};  // in logical order
+  CssTextAlign alignment = CssTextAlign::Left;
+  int justifyExtra = 0;
+  // Words are in visual order: visualOrderScratch, reorderedWidthsScratch and
+  // reorderedFocusBoundaryScratch describe this line.
+  bool reordered = false;
+  uint16_t paragraphStartWord = UINT16_MAX;
+
+  std::vector<std::string> rubyTexts{};
+  std::vector<std::string> words{};
+  std::vector<EpdFontFamily::Style> styles{};
+  std::vector<int32_t> fonts{};
+  std::vector<int16_t> xPos{};
+  std::vector<TextBlock::LinkSpan> links{};
+  std::vector<uint8_t> linkIds{};  // one per entry of links
+  std::vector<std::string> displayForms{};
+  std::vector<TextBlock::SourceRange> sourceRanges{};
+  std::vector<uint8_t> focusBoundaries{};
+  std::vector<uint16_t> focusSplitX{};
+};
+
 void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const std::vector<uint16_t>& wordWidths,
                              const std::vector<bool>& continuesVec, const std::vector<bool>& noSpaceBeforeVec,
                              const std::vector<size_t>& lineBreakIndices,
@@ -1783,46 +1822,122 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   const uint32_t lineVisibleOffset = visibleOffsetAt(lastBreakAt);
 
   const int firstLineIndent = resolveLineIndent(breakIndex, renderer, fontId);
+  LineLayout line{renderer,
+                  fontId,
+                  wordWidths,
+                  continuesVec,
+                  noSpaceBeforeVec,
+                  lastBreakAt,
+                  lineWordCount,
+                  firstLineIndent,
+                  pageWidth - firstLineIndent,
+                  breakIndex == lineBreakIndices.size() - 1};
 
-  // Sized only when this block actually carries ruby. TextBlock's constructor discards an
-  // all-empty rubyTexts anyway (see the invariant there), so building one per line for a
-  // ruby-less block allocates a vector and default-constructs lineWordCount strings, has
-  // hasRuby() scan all of them to prove they are empty, and frees them again -- for every line
-  // of every paragraph. Every read of it is already bounds-checked, here and in TextBlock.
-  std::vector<std::string> lineRubyTexts;
-  if (!rubyTexts.empty() && lastBreakAt < rubyTexts.size()) {
-    lineRubyTexts.resize(lineWordCount);
-    const size_t copyCount = std::min(lineBreak, rubyTexts.size()) - lastBreakAt;
-    std::copy(rubyTexts.begin() + lastBreakAt, rubyTexts.begin() + lastBreakAt + copyCount, lineRubyTexts.begin());
+  copyLineRuby(line);
+  line.extraStartOffset = calculateRubyExtraStartOffset(lastBreakAt, lineBreak, renderer, fontId);
+  line.extraEndOffset = calculateRubyExtraEndOffset(lastBreakAt, lineBreak, renderer, fontId);
+  copyLineWords(line);
+  line.width = measureLine(line);
+
+  // For RTL, implicit/default Left alignment becomes Right alignment.
+  // Explicit text-align:left must remain left for CSS correctness.
+  line.alignment = (blockStyle.isRtl && !blockStyle.textAlignDefined && blockStyle.alignment == CssTextAlign::Left)
+                       ? CssTextAlign::Right
+                       : blockStyle.alignment;
+
+  // For justified text, compute per-gap extra to distribute remaining space evenly.
+  // extraEndOffset reserves space for any ruby group at the right edge of the line.
+  const int spareSpace =
+      line.effectivePageWidth - line.extraStartOffset - line.extraEndOffset - line.width.words - line.width.naturalGaps;
+  line.justifyExtra = (line.alignment == CssTextAlign::Justify && !line.isLastLine)
+                          ? computeJustifyExtra(spareSpace, line.width.gapCount)
+                          : 0;
+
+  // BiDi processing: reorder words with UAX#9 in full-line context.
+  visualOrderScratch.clear();
+  visualOrderScratch.reserve(line.wordCount);
+  // Skip expensive visual-order resolution for pure LTR paragraphs that have no RTL words.
+  const bool shouldResolveVisualOrder = blockStyle.isRtl || hasRtlWord;
+  line.reordered =
+      shouldResolveVisualOrder && BidiUtils::computeVisualWordOrder(line.words, blockStyle.isRtl, visualOrderScratch);
+
+  line.xPos.reserve(line.wordCount);
+  if (line.reordered) {
+    placeWordsInVisualOrder(line);
+  } else if (blockStyle.isRtl) {
+    placeWordsRightToLeft(line);
+  } else {
+    placeWordsLeftToRight(line);
   }
 
-  const int extraStartOffset = calculateRubyExtraStartOffset(lastBreakAt, lineBreak, renderer, fontId);
-  const int extraEndOffset = calculateRubyExtraEndOffset(lastBreakAt, lineBreak, renderer, fontId);
+  collectLineLinks(line);
+  collectDisplayForms(line);
 
-  std::vector<std::string> lineWords;
-  lineWords.reserve(lineWordCount);
-  std::vector<EpdFontFamily::Style> lineWordStyles;
-  lineWordStyles.reserve(lineWordCount);
+  // Fast path: no word on this line carries focus emphasis, so pass empty boundary/suffixX
+  // vectors. TextBlock pays zero per-word RAM cost for these annotations when they are empty.
+  bool lineHasFocusSplit = false;
+  for (size_t i = 0; i < line.wordCount; i++) {
+    if (focusBoundaryAt(line, i) != 0) {
+      lineHasFocusSplit = true;
+      break;
+    }
+  }
+
+  collectSourceRanges(line);
+  if (lineHasFocusSplit) measureFocusSplits(line);
+
+  // TextBlock flattens the vectors into its arena; they stay owned by the line and die at return.
+  auto block = makeUniqueNoThrow<TextBlock>(line.words, line.xPos, line.styles, line.focusBoundaries, line.focusSplitX,
+                                            blockStyle, std::move(line.rubyTexts), line.fonts, std::move(line.links),
+                                            line.sourceRanges, line.paragraphStartWord, line.displayForms);
+  if (!block || !block->valid()) {
+    LOG_ERR("PTX", "Dropping line: TextBlock or arena allocation failed");
+    // Latch through the same flag as addWord() OOM: the caller releases the
+    // consumed words right after this returns, so without it the section
+    // would commit with this line silently missing.
+    droppedWords = true;
+    return;
+  }
+  if (breakIndex == 0 && dropCap.present()) block->setDropCap(dropCap);
+  processLine(std::move(block), lineVisibleOffset);
+}
+
+void ParsedText::copyLineRuby(LineLayout& line) const {
+  // Sized only when this block actually carries ruby. TextBlock's constructor discards an
+  // all-empty rubyTexts anyway (see the invariant there), so building one per line for a
+  // ruby-less block allocates a vector and default-constructs a string per word, has
+  // hasRuby() scan all of them to prove they are empty, and frees them again -- for every line
+  // of every paragraph. Every read of it is already bounds-checked.
+  if (!rubyTexts.empty() && line.firstWord < rubyTexts.size()) {
+    line.rubyTexts.resize(line.wordCount);
+    const size_t copyCount = std::min(line.firstWord + line.wordCount, rubyTexts.size()) - line.firstWord;
+    std::copy(rubyTexts.begin() + line.firstWord, rubyTexts.begin() + line.firstWord + copyCount,
+              line.rubyTexts.begin());
+  }
+}
+
+void ParsedText::copyLineWords(LineLayout& line) const {
+  line.words.reserve(line.wordCount);
+  line.styles.reserve(line.wordCount);
   // Sliced only when the block carries per-word fonts; stays empty (no allocation) otherwise.
-  std::vector<int32_t> lineWordFonts;
   if (!wordFonts.empty()) {
-    lineWordFonts.reserve(lineWordCount);
+    line.fonts.reserve(line.wordCount);
   }
 
   bool lineHasFontOverride = false;
-  for (size_t i = 0; i < lineWordCount; ++i) {
-    // Copy out of the arena: TextBlock construction and bidi reorder below
+  for (size_t i = 0; i < line.wordCount; ++i) {
+    // Copy out of the arena: TextBlock construction and bidi reorder
     // want owning strings. Bounded by one line; the arena bytes are released
     // by the consumed-prefix pass in layoutAndExtractLines.
-    std::string word{wordAt(lastBreakAt + i)};  // brace-init: `word(` is an Arduino macro
+    std::string word{wordAt(line.firstWord + i)};  // brace-init: `word(` is an Arduino macro
     if (containsSoftHyphen(word)) {
       stripSoftHyphensInPlace(word);
     }
-    lineWords.push_back(std::move(word));
-    lineWordStyles.push_back(getWordStyleAt(lastBreakAt + i));
+    line.words.push_back(std::move(word));
+    line.styles.push_back(getWordStyleAt(line.firstWord + i));
     if (!wordFonts.empty()) {
-      const int32_t wf = lastBreakAt + i < wordFonts.size() ? wordFonts[lastBreakAt + i] : 0;
-      lineWordFonts.push_back(wf);
+      const int32_t wf = line.firstWord + i < wordFonts.size() ? wordFonts[line.firstWord + i] : 0;
+      line.fonts.push_back(wf);
       if (wf != 0) lineHasFontOverride = true;
     }
   }
@@ -1830,452 +1945,409 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   // still be all zero (the sized span sat on an earlier/later line); drop it so TextBlock keeps
   // the no-fonts arena layout and addLineToPage skips its per-word scan for this line.
   if (!lineHasFontOverride) {
-    lineWordFonts.clear();
+    line.fonts.clear();
   }
+}
 
+ParsedText::LineWidth ParsedText::measureLine(const LineLayout& line) const {
   // Calculate total word width for this line, count actual word gaps,
   // and accumulate total natural gap widths (including space kerning adjustments).
   int lineWordWidthSum = 0;
   size_t actualGapCount = 0;
   int totalNaturalGaps = 0;
 
-  for (size_t wordIdx = 0; wordIdx < lineWordCount; wordIdx++) {
-    lineWordWidthSum += wordWidths[lastBreakAt + wordIdx];
+  for (size_t wordIdx = 0; wordIdx < line.wordCount; wordIdx++) {
+    lineWordWidthSum += line.wordWidths[line.firstWord + wordIdx];
     if (wordIdx == 0) continue;
-    const size_t boundaryIdx = lastBreakAt + wordIdx;
+    const size_t boundaryIdx = line.firstWord + wordIdx;
     const bool isStretchableSpace =
-        lineWords[wordIdx] == " " && wordIdx + 1 < lineWordCount && continuesVec[boundaryIdx + 1];
-    if (TokenBoundary::isJustifiableGap(continuesVec[boundaryIdx], isStretchableSpace)) {
+        line.words[wordIdx] == " " && wordIdx + 1 < line.wordCount && line.continuesVec[boundaryIdx + 1];
+    if (TokenBoundary::isJustifiableGap(line.continuesVec[boundaryIdx], isStretchableSpace)) {
       actualGapCount++;
     }
-    if (continuesVec[boundaryIdx]) {
-      totalNaturalGaps += renderer.getKerning(fontId, lastCodepoint(lineWords[wordIdx - 1]),
-                                              firstCodepoint(lineWords[wordIdx]), lineWordStyles[wordIdx - 1]);
-    } else if (noSpaceBeforeVec[boundaryIdx]) {
-      // Same tracking the position loops below add at a CJK boundary, so the line's measured
+    if (line.continuesVec[boundaryIdx]) {
+      totalNaturalGaps += line.renderer.getKerning(line.fontId, lastCodepoint(line.words[wordIdx - 1]),
+                                                   firstCodepoint(line.words[wordIdx]), line.styles[wordIdx - 1]);
+    } else if (line.noSpaceBeforeVec[boundaryIdx]) {
+      // Same tracking the placeWords functions add at a CJK boundary, so the line's measured
       // width and its drawn x positions agree.
       totalNaturalGaps += blockStyle.characterSpacing;
     } else {
-      totalNaturalGaps += scaleSpace(
-          renderer.getSpaceAdvance(fontId, lastCodepoint(lineWords[wordIdx - 1]), firstCodepoint(lineWords[wordIdx]),
-                                   lineWordStyles[wordIdx - 1], blockStyle.letterSpacing),
-          wordSpacingPercent);
+      totalNaturalGaps += scaleSpace(line.renderer.getSpaceAdvance(line.fontId, lastCodepoint(line.words[wordIdx - 1]),
+                                                                   firstCodepoint(line.words[wordIdx]),
+                                                                   line.styles[wordIdx - 1], blockStyle.letterSpacing),
+                                     wordSpacingPercent);
     }
   }
+  return {lineWordWidthSum, actualGapCount, totalNaturalGaps};
+}
 
-  // Calculate spacing (account for indent reducing effective page width on first line)
-  const int effectivePageWidth = pageWidth - firstLineIndent;
-  const bool isLastLine = breakIndex == lineBreakIndices.size() - 1;
+void ParsedText::moveWordsToVisualOrder(LineLayout& line, std::vector<std::string>& reorderedRubyScratch) {
+  reorderedWordsScratch.clear();
+  reorderedStylesScratch.clear();
+  reorderedFontsScratch.clear();
+  reorderedWidthsScratch.clear();
+  reorderedContinuesScratch.clear();
+  reorderedNoSpaceBeforeScratch.clear();
+  reorderedFocusBoundaryScratch.clear();
+  reorderedWordsScratch.reserve(visualOrderScratch.size());
+  reorderedStylesScratch.reserve(visualOrderScratch.size());
+  reorderedWidthsScratch.reserve(visualOrderScratch.size());
+  reorderedContinuesScratch.reserve(visualOrderScratch.size());
+  reorderedNoSpaceBeforeScratch.reserve(visualOrderScratch.size());
+  reorderedFocusBoundaryScratch.reserve(visualOrderScratch.size());
+  if (!line.fonts.empty()) {
+    reorderedFontsScratch.reserve(visualOrderScratch.size());
+  }
 
-  // For RTL, implicit/default Left alignment becomes Right alignment.
-  // Explicit text-align:left must remain left for CSS correctness.
-  const CssTextAlign effectiveAlignment =
-      (blockStyle.isRtl && !blockStyle.textAlignDefined && blockStyle.alignment == CssTextAlign::Left)
-          ? CssTextAlign::Right
-          : blockStyle.alignment;
+  reorderedRubyScratch.reserve(visualOrderScratch.size());
 
-  // For justified text, compute per-gap extra to distribute remaining space evenly.
-  // extraEndOffset reserves space for any ruby group at the right edge of the line.
-  const int spareSpace = effectivePageWidth - extraStartOffset - extraEndOffset - lineWordWidthSum - totalNaturalGaps;
-  const int justifyExtra = (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
-                               ? computeJustifyExtra(spareSpace, actualGapCount)
-                               : 0;
-
-  // BiDi processing: reorder words with UAX#9 in full-line context.
-  visualOrderScratch.clear();
-  visualOrderScratch.reserve(lineWordCount);
-  // Skip expensive visual-order resolution for pure LTR paragraphs that have no RTL words.
-  const bool shouldResolveVisualOrder = blockStyle.isRtl || hasRtlWord;
-  const bool willReorder =
-      shouldResolveVisualOrder && BidiUtils::computeVisualWordOrder(lineWords, blockStyle.isRtl, visualOrderScratch);
-
-  std::vector<int16_t> lineXPos;
-  lineXPos.reserve(lineWordCount);
-
-  if (willReorder) {
-    reorderedWordsScratch.clear();
-    reorderedStylesScratch.clear();
-    reorderedFontsScratch.clear();
-    reorderedWidthsScratch.clear();
-    reorderedContinuesScratch.clear();
-    reorderedNoSpaceBeforeScratch.clear();
-    reorderedFocusBoundaryScratch.clear();
-    reorderedWordsScratch.reserve(visualOrderScratch.size());
-    reorderedStylesScratch.reserve(visualOrderScratch.size());
-    reorderedWidthsScratch.reserve(visualOrderScratch.size());
-    reorderedContinuesScratch.reserve(visualOrderScratch.size());
-    reorderedNoSpaceBeforeScratch.reserve(visualOrderScratch.size());
-    reorderedFocusBoundaryScratch.reserve(visualOrderScratch.size());
-    if (!lineWordFonts.empty()) {
-      reorderedFontsScratch.reserve(visualOrderScratch.size());
+  for (size_t i = 0; i < visualOrderScratch.size(); ++i) {
+    const uint16_t src = visualOrderScratch[i];
+    reorderedWordsScratch.push_back(std::move(line.words[src]));
+    reorderedStylesScratch.push_back(line.styles[src]);
+    if (!line.fonts.empty()) {
+      reorderedFontsScratch.push_back(line.fonts[src]);
     }
+    reorderedRubyScratch.push_back(src < line.rubyTexts.size() ? std::move(line.rubyTexts[src]) : std::string{});
+    reorderedWidthsScratch.push_back(line.wordWidths[line.firstWord + src]);
+    reorderedFocusBoundaryScratch.push_back(wordFocusBoundary[line.firstWord + src]);
 
-    std::vector<std::string> reorderedRubyScratch;
-    reorderedRubyScratch.reserve(visualOrderScratch.size());
+    // Continuation means "no break/gap between two adjacent logical tokens".
+    // After visual reordering (common in RTL), an adjacent logical pair can appear
+    // as either (prev -> curr) or (curr -> prev) in visual order; preserve both.
+    bool continues = false;
+    if (i > 0) {
+      const size_t prevSrc = visualOrderScratch[i - 1];
+      const size_t currSrc = src;
+      const bool forwardAdjacent = currSrc == prevSrc + 1;
+      const bool reverseAdjacent = prevSrc == currSrc + 1;
 
-    for (size_t i = 0; i < visualOrderScratch.size(); ++i) {
-      const uint16_t src = visualOrderScratch[i];
-      reorderedWordsScratch.push_back(std::move(lineWords[src]));
-      reorderedStylesScratch.push_back(lineWordStyles[src]);
-      if (!lineWordFonts.empty()) {
-        reorderedFontsScratch.push_back(lineWordFonts[src]);
+      if (forwardAdjacent && line.continuesVec[line.firstWord + currSrc]) {
+        continues = true;
+      } else if (reverseAdjacent && line.continuesVec[line.firstWord + prevSrc]) {
+        continues = true;
       }
-      reorderedRubyScratch.push_back(src < lineRubyTexts.size() ? std::move(lineRubyTexts[src]) : std::string{});
-      reorderedWidthsScratch.push_back(wordWidths[lastBreakAt + src]);
-      reorderedFocusBoundaryScratch.push_back(wordFocusBoundary[lastBreakAt + src]);
-
-      // Continuation means "no break/gap between two adjacent logical tokens".
-      // After visual reordering (common in RTL), an adjacent logical pair can appear
-      // as either (prev -> curr) or (curr -> prev) in visual order; preserve both.
-      bool continues = false;
-      if (i > 0) {
-        const size_t prevSrc = visualOrderScratch[i - 1];
-        const size_t currSrc = src;
-        const bool forwardAdjacent = currSrc == prevSrc + 1;
-        const bool reverseAdjacent = prevSrc == currSrc + 1;
-
-        if (forwardAdjacent && continuesVec[lastBreakAt + currSrc]) {
-          continues = true;
-        } else if (reverseAdjacent && continuesVec[lastBreakAt + prevSrc]) {
-          continues = true;
-        }
-      }
-      reorderedContinuesScratch.push_back(continues);
-      reorderedNoSpaceBeforeScratch.push_back(!continues && noSpaceBeforeVec[lastBreakAt + src]);
     }
+    reorderedContinuesScratch.push_back(continues);
+    reorderedNoSpaceBeforeScratch.push_back(!continues && line.noSpaceBeforeVec[line.firstWord + src]);
+  }
+}
 
-    int reorderedWordWidthSum = 0;
-    size_t reorderedGapCount = 0;
-    int reorderedNaturalGaps = 0;
-    for (size_t wordIdx = 0; wordIdx < reorderedWidthsScratch.size(); wordIdx++) {
-      reorderedWordWidthSum += reorderedWidthsScratch[wordIdx];
-      if (wordIdx > 0 && reorderedNoSpaceBeforeScratch[wordIdx]) {
-        // Unicode break opportunity with no inserted Latin-style space. It is still
-        // a stretchable gap for justified CJK/Korean text.
+ParsedText::LineWidth ParsedText::measureReorderedLine(const LineLayout& line) const {
+  int reorderedWordWidthSum = 0;
+  size_t reorderedGapCount = 0;
+  int reorderedNaturalGaps = 0;
+  for (size_t wordIdx = 0; wordIdx < reorderedWidthsScratch.size(); wordIdx++) {
+    reorderedWordWidthSum += reorderedWidthsScratch[wordIdx];
+    if (wordIdx > 0 && reorderedNoSpaceBeforeScratch[wordIdx]) {
+      // Unicode break opportunity with no inserted Latin-style space. It is still
+      // a stretchable gap for justified CJK/Korean text.
+      reorderedGapCount++;
+      reorderedNaturalGaps += blockStyle.characterSpacing;
+    } else if (wordIdx > 0 && !reorderedContinuesScratch[wordIdx]) {
+      reorderedGapCount++;
+      reorderedNaturalGaps +=
+          scaleSpace(line.renderer.getSpaceAdvance(line.fontId, lastCodepoint(reorderedWordsScratch[wordIdx - 1]),
+                                                   firstCodepoint(reorderedWordsScratch[wordIdx]),
+                                                   reorderedStylesScratch[wordIdx - 1], blockStyle.letterSpacing),
+                     wordSpacingPercent);
+    } else if (wordIdx > 0 && reorderedContinuesScratch[wordIdx]) {
+      if (reorderedWordsScratch[wordIdx] == " " && wordIdx + 1 < reorderedWidthsScratch.size() &&
+          reorderedContinuesScratch[wordIdx + 1]) {
         reorderedGapCount++;
-        reorderedNaturalGaps += blockStyle.characterSpacing;
-      } else if (wordIdx > 0 && !reorderedContinuesScratch[wordIdx]) {
-        reorderedGapCount++;
-        reorderedNaturalGaps +=
-            scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(reorderedWordsScratch[wordIdx - 1]),
-                                                firstCodepoint(reorderedWordsScratch[wordIdx]),
-                                                reorderedStylesScratch[wordIdx - 1], blockStyle.letterSpacing),
-                       wordSpacingPercent);
-      } else if (wordIdx > 0 && reorderedContinuesScratch[wordIdx]) {
-        if (reorderedWordsScratch[wordIdx] == " " && wordIdx + 1 < reorderedWidthsScratch.size() &&
-            reorderedContinuesScratch[wordIdx + 1]) {
-          reorderedGapCount++;
-        }
-        reorderedNaturalGaps += renderer.getKerning(fontId, lastCodepoint(reorderedWordsScratch[wordIdx - 1]),
-                                                    firstCodepoint(reorderedWordsScratch[wordIdx]),
-                                                    reorderedStylesScratch[wordIdx - 1], blockStyle.characterSpacing);
       }
+      reorderedNaturalGaps +=
+          line.renderer.getKerning(line.fontId, lastCodepoint(reorderedWordsScratch[wordIdx - 1]),
+                                   firstCodepoint(reorderedWordsScratch[wordIdx]), reorderedStylesScratch[wordIdx - 1],
+                                   blockStyle.characterSpacing);
     }
+  }
+  return {reorderedWordWidthSum, reorderedGapCount, reorderedNaturalGaps};
+}
 
-    const int reorderedSpare =
-        effectivePageWidth - extraStartOffset - extraEndOffset - reorderedWordWidthSum - reorderedNaturalGaps;
-    const int reorderedJustifyExtra = (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
-                                          ? computeJustifyExtra(reorderedSpare, reorderedGapCount)
-                                          : 0;
-
-    const int justifyContribution = (effectiveAlignment == CssTextAlign::Justify && !isLastLine)
-                                        ? reorderedJustifyExtra * static_cast<int>(reorderedGapCount)
-                                        : 0;
-    const int contentWidth = reorderedWordWidthSum + reorderedNaturalGaps + justifyContribution;
-
-    int xpos = 0;
-    if (blockStyle.isRtl) {
-      if (effectiveAlignment == CssTextAlign::Right || effectiveAlignment == CssTextAlign::Justify) {
-        xpos = effectivePageWidth - contentWidth;
-      } else if (effectiveAlignment == CssTextAlign::Center) {
-        xpos = (effectivePageWidth - contentWidth) / 2;
-      }
-    } else {
-      // effectivePageWidth is already reduced by the indent, so the aligned positions below are
-      // measured from the indented origin and must be shifted back onto it. That matters only
-      // for a drop cap: resolveLineIndent reserves its column whatever the alignment, while a
-      // first-line text-indent resolves to 0 unless the alignment is the natural one.
-      xpos = firstLineIndent;
-      if (effectiveAlignment == CssTextAlign::Right) {
-        xpos = firstLineIndent + effectivePageWidth - contentWidth;
-      } else if (effectiveAlignment == CssTextAlign::Center) {
-        xpos = firstLineIndent + (effectivePageWidth - contentWidth) / 2;
-      }
-    }
-
-    for (size_t wordIdx = 0; wordIdx < reorderedWidthsScratch.size(); wordIdx++) {
-      lineXPos.push_back(static_cast<int16_t>(xpos));
-      xpos += reorderedWidthsScratch[wordIdx];
-
-      const bool nextIsContinuation =
-          wordIdx + 1 < reorderedWidthsScratch.size() && reorderedContinuesScratch[wordIdx + 1];
-      if (nextIsContinuation) {
-        int advance = renderer.getKerning(fontId, lastCodepoint(reorderedWordsScratch[wordIdx]),
-                                          firstCodepoint(reorderedWordsScratch[wordIdx + 1]),
-                                          reorderedStylesScratch[wordIdx], blockStyle.characterSpacing);
-        // wordIdx > 0 mirrors the gap accounting above (which skips index 0): a leading
-        // no-break space must not receive justifyExtra, or the line over-stretches by one
-        // gap and the last word is pushed past the right margin (issue #2185).
-        if (wordIdx > 0 && reorderedWordsScratch[wordIdx] == " " && reorderedContinuesScratch[wordIdx] &&
-            effectiveAlignment == CssTextAlign::Justify && !isLastLine) {
-          advance += reorderedJustifyExtra;
-        }
-        xpos += advance;
-      } else if (wordIdx + 1 < reorderedWidthsScratch.size()) {
-        const bool nextNoSpace = reorderedNoSpaceBeforeScratch[wordIdx + 1];
-        int gap = nextNoSpace
-                      ? blockStyle.characterSpacing
-                      : scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(reorderedWordsScratch[wordIdx]),
-                                                            firstCodepoint(reorderedWordsScratch[wordIdx + 1]),
-                                                            reorderedStylesScratch[wordIdx], blockStyle.letterSpacing),
-                                   wordSpacingPercent);
-        if (effectiveAlignment == CssTextAlign::Justify && !isLastLine) {
-          gap += reorderedJustifyExtra;
-        }
-        xpos += gap;
-      }
-    }
-
-    lineWords.swap(reorderedWordsScratch);
-    lineWordStyles.swap(reorderedStylesScratch);
-    lineRubyTexts.swap(reorderedRubyScratch);
-    if (!lineWordFonts.empty()) {
-      lineWordFonts.swap(reorderedFontsScratch);
+int ParsedText::reorderedLineStart(const LineLayout& line, const int contentWidth) const {
+  int xpos = 0;
+  if (blockStyle.isRtl) {
+    if (line.alignment == CssTextAlign::Right || line.alignment == CssTextAlign::Justify) {
+      xpos = line.effectivePageWidth - contentWidth;
+    } else if (line.alignment == CssTextAlign::Center) {
+      xpos = (line.effectivePageWidth - contentWidth) / 2;
     }
   } else {
-    // Standard LTR/RTL positioning loop when no visual reordering is needed
-    if (blockStyle.isRtl) {
-      // RTL: position words from right to left
-      int xpos = effectivePageWidth;
-      if (effectiveAlignment == CssTextAlign::Left) {
-        // Explicit left alignment in RTL context
-        xpos = lineWordWidthSum + totalNaturalGaps;
-      } else if (effectiveAlignment == CssTextAlign::Center) {
-        xpos = (effectivePageWidth + lineWordWidthSum + totalNaturalGaps) / 2;
-      }
-      // For Right and Justify, start from right edge (xpos = effectivePageWidth)
+    // effectivePageWidth is already reduced by the indent, so the aligned positions below are
+    // measured from the indented origin and must be shifted back onto it. That matters only
+    // for a drop cap: resolveLineIndent reserves its column whatever the alignment, while a
+    // first-line text-indent resolves to 0 unless the alignment is the natural one.
+    xpos = line.indent;
+    if (line.alignment == CssTextAlign::Right) {
+      xpos = line.indent + line.effectivePageWidth - contentWidth;
+    } else if (line.alignment == CssTextAlign::Center) {
+      xpos = line.indent + (line.effectivePageWidth - contentWidth) / 2;
+    }
+  }
+  return xpos;
+}
 
-      for (size_t wordIdx = 0; wordIdx < lineWordCount; wordIdx++) {
-        xpos -= wordWidths[lastBreakAt + wordIdx];
-        lineXPos.push_back(static_cast<int16_t>(xpos));
+void ParsedText::placeWordsInVisualOrder(LineLayout& line) {
+  std::vector<std::string> reorderedRubyScratch;
+  moveWordsToVisualOrder(line, reorderedRubyScratch);
 
-        const bool nextIsContinuation = wordIdx + 1 < lineWordCount && continuesVec[lastBreakAt + wordIdx + 1];
-        if (nextIsContinuation) {
-          // Cross-boundary kerning for continuation words
-          int advance =
-              renderer.getKerning(fontId, lastCodepoint(lineWords[wordIdx]), firstCodepoint(lineWords[wordIdx + 1]),
-                                  lineWordStyles[wordIdx], blockStyle.characterSpacing);
-          // wordIdx > 0: see the LTR branch — a leading no-break space is not a justifiable gap.
-          if (wordIdx > 0 && lineWords[wordIdx] == " " && continuesVec[lastBreakAt + wordIdx] &&
-              effectiveAlignment == CssTextAlign::Justify && !isLastLine) {
-            advance += justifyExtra;
-          }
-          xpos -= advance;
-        } else {
-          int gap = 0;
-          bool nextNoSpace = false;
-          if (wordIdx + 1 < lineWordCount) {
-            nextNoSpace = noSpaceBeforeVec[lastBreakAt + wordIdx + 1];
-            gap = nextNoSpace ? blockStyle.characterSpacing
-                              : scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(lineWords[wordIdx]),
-                                                                    firstCodepoint(lineWords[wordIdx + 1]),
-                                                                    lineWordStyles[wordIdx], blockStyle.letterSpacing),
-                                           wordSpacingPercent);
-          }
-          if (wordIdx + 1 < lineWordCount && effectiveAlignment == CssTextAlign::Justify && !isLastLine) {
-            gap += justifyExtra;
-          }
-          xpos -= gap;
-        }
-      }
-    } else {
-      // LTR: position words from left to right
-      // See the reordered branch above: effectivePageWidth is measured from the indented
-      // origin, so an aligned line has to be shifted back onto it to clear a drop cap column.
-      int xpos = firstLineIndent + extraStartOffset;
-      if (effectiveAlignment == CssTextAlign::Right) {
-        xpos = firstLineIndent + effectivePageWidth - lineWordWidthSum - totalNaturalGaps;
-      } else if (effectiveAlignment == CssTextAlign::Center) {
-        xpos = firstLineIndent + (effectivePageWidth - lineWordWidthSum - totalNaturalGaps) / 2;
-      }
+  const LineWidth width = measureReorderedLine(line);
+  const int reorderedSpare =
+      line.effectivePageWidth - line.extraStartOffset - line.extraEndOffset - width.words - width.naturalGaps;
+  const int reorderedJustifyExtra = (line.alignment == CssTextAlign::Justify && !line.isLastLine)
+                                        ? computeJustifyExtra(reorderedSpare, width.gapCount)
+                                        : 0;
 
-      for (size_t wordIdx = 0; wordIdx < lineWordCount; wordIdx++) {
-        lineXPos.push_back(static_cast<int16_t>(xpos));
+  const int justifyContribution = (line.alignment == CssTextAlign::Justify && !line.isLastLine)
+                                      ? reorderedJustifyExtra * static_cast<int>(width.gapCount)
+                                      : 0;
+  const int contentWidth = width.words + width.naturalGaps + justifyContribution;
 
-        const bool nextIsContinuation = wordIdx + 1 < lineWordCount && continuesVec[lastBreakAt + wordIdx + 1];
-        if (nextIsContinuation) {
-          int advance = wordWidths[lastBreakAt + wordIdx];
-          advance +=
-              renderer.getKerning(fontId, lastCodepoint(lineWords[wordIdx]), firstCodepoint(lineWords[wordIdx + 1]),
-                                  lineWordStyles[wordIdx], blockStyle.characterSpacing);
-          // wordIdx > 0 mirrors the gap accounting above (which skips index 0): a leading
-          // no-break space must not receive justifyExtra, or the line over-stretches by one
-          // gap and the last word is pushed past the right margin (issue #2185).
-          if (wordIdx > 0 && lineWords[wordIdx] == " " && continuesVec[lastBreakAt + wordIdx] &&
-              effectiveAlignment == CssTextAlign::Justify && !isLastLine) {
-            advance += justifyExtra;
-          }
-          xpos += advance;
-        } else {
-          int gap = 0;
-          bool nextNoSpace = false;
-          if (wordIdx + 1 < lineWordCount) {
-            nextNoSpace = noSpaceBeforeVec[lastBreakAt + wordIdx + 1];
-            gap = nextNoSpace ? blockStyle.characterSpacing
-                              : scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(lineWords[wordIdx]),
-                                                                    firstCodepoint(lineWords[wordIdx + 1]),
-                                                                    lineWordStyles[wordIdx], blockStyle.letterSpacing),
-                                           wordSpacingPercent);
-          }
-          if (wordIdx + 1 < lineWordCount && effectiveAlignment == CssTextAlign::Justify && !isLastLine) {
-            gap += justifyExtra;
-          }
-          xpos += wordWidths[lastBreakAt + wordIdx] + gap;
-        }
+  int xpos = reorderedLineStart(line, contentWidth);
+  for (size_t wordIdx = 0; wordIdx < reorderedWidthsScratch.size(); wordIdx++) {
+    line.xPos.push_back(static_cast<int16_t>(xpos));
+    xpos += reorderedWidthsScratch[wordIdx];
+
+    const bool nextIsContinuation =
+        wordIdx + 1 < reorderedWidthsScratch.size() && reorderedContinuesScratch[wordIdx + 1];
+    if (nextIsContinuation) {
+      int advance = line.renderer.getKerning(line.fontId, lastCodepoint(reorderedWordsScratch[wordIdx]),
+                                             firstCodepoint(reorderedWordsScratch[wordIdx + 1]),
+                                             reorderedStylesScratch[wordIdx], blockStyle.characterSpacing);
+      // wordIdx > 0 mirrors measureReorderedLine() (which skips index 0): a leading
+      // no-break space must not receive justifyExtra, or the line over-stretches by one
+      // gap and the last word is pushed past the right margin (issue #2185).
+      if (wordIdx > 0 && reorderedWordsScratch[wordIdx] == " " && reorderedContinuesScratch[wordIdx] &&
+          line.alignment == CssTextAlign::Justify && !line.isLastLine) {
+        advance += reorderedJustifyExtra;
       }
+      xpos += advance;
+    } else if (wordIdx + 1 < reorderedWidthsScratch.size()) {
+      const bool nextNoSpace = reorderedNoSpaceBeforeScratch[wordIdx + 1];
+      int gap =
+          nextNoSpace
+              ? blockStyle.characterSpacing
+              : scaleSpace(line.renderer.getSpaceAdvance(line.fontId, lastCodepoint(reorderedWordsScratch[wordIdx]),
+                                                         firstCodepoint(reorderedWordsScratch[wordIdx + 1]),
+                                                         reorderedStylesScratch[wordIdx], blockStyle.letterSpacing),
+                           wordSpacingPercent);
+      if (line.alignment == CssTextAlign::Justify && !line.isLastLine) {
+        gap += reorderedJustifyExtra;
+      }
+      xpos += gap;
     }
   }
 
-  const auto focusBoundaryAt = [&](const size_t idx) {
-    return willReorder ? reorderedFocusBoundaryScratch[idx] : wordFocusBoundary[lastBreakAt + idx];
-  };
+  line.words.swap(reorderedWordsScratch);
+  line.styles.swap(reorderedStylesScratch);
+  line.rubyTexts.swap(reorderedRubyScratch);
+  if (!line.fonts.empty()) {
+    line.fonts.swap(reorderedFontsScratch);
+  }
+}
 
-  std::vector<TextBlock::LinkSpan> lineLinks;
-  std::vector<uint8_t> lineLinkIdsSeen;
-  for (size_t i = 0; i < lineWordCount; i++) {
-    const uint8_t linkId = wordLinkIds[lastBreakAt + (willReorder ? visualOrderScratch[i] : i)];
+// Positions the words of a line that keeps its logical order in an RTL paragraph.
+void ParsedText::placeWordsRightToLeft(LineLayout& line) const {
+  int xpos = line.effectivePageWidth;
+  if (line.alignment == CssTextAlign::Left) {
+    // Explicit left alignment in RTL context
+    xpos = line.width.words + line.width.naturalGaps;
+  } else if (line.alignment == CssTextAlign::Center) {
+    xpos = (line.effectivePageWidth + line.width.words + line.width.naturalGaps) / 2;
+  }
+  // For Right and Justify, start from right edge (xpos = effectivePageWidth)
+
+  for (size_t wordIdx = 0; wordIdx < line.wordCount; wordIdx++) {
+    xpos -= line.wordWidths[line.firstWord + wordIdx];
+    line.xPos.push_back(static_cast<int16_t>(xpos));
+
+    const bool nextIsContinuation = wordIdx + 1 < line.wordCount && line.continuesVec[line.firstWord + wordIdx + 1];
+    if (nextIsContinuation) {
+      // Cross-boundary kerning for continuation words
+      int advance = line.renderer.getKerning(line.fontId, lastCodepoint(line.words[wordIdx]),
+                                             firstCodepoint(line.words[wordIdx + 1]), line.styles[wordIdx],
+                                             blockStyle.characterSpacing);
+      // wordIdx > 0: see placeWordsLeftToRight(), a leading no-break space is not a justifiable gap.
+      if (wordIdx > 0 && line.words[wordIdx] == " " && line.continuesVec[line.firstWord + wordIdx] &&
+          line.alignment == CssTextAlign::Justify && !line.isLastLine) {
+        advance += line.justifyExtra;
+      }
+      xpos -= advance;
+    } else {
+      int gap = 0;
+      bool nextNoSpace = false;
+      if (wordIdx + 1 < line.wordCount) {
+        nextNoSpace = line.noSpaceBeforeVec[line.firstWord + wordIdx + 1];
+        gap = nextNoSpace ? blockStyle.characterSpacing
+                          : scaleSpace(line.renderer.getSpaceAdvance(line.fontId, lastCodepoint(line.words[wordIdx]),
+                                                                     firstCodepoint(line.words[wordIdx + 1]),
+                                                                     line.styles[wordIdx], blockStyle.letterSpacing),
+                                       wordSpacingPercent);
+      }
+      if (wordIdx + 1 < line.wordCount && line.alignment == CssTextAlign::Justify && !line.isLastLine) {
+        gap += line.justifyExtra;
+      }
+      xpos -= gap;
+    }
+  }
+}
+
+void ParsedText::placeWordsLeftToRight(LineLayout& line) const {
+  // See reorderedLineStart(): effectivePageWidth is measured from the indented
+  // origin, so an aligned line has to be shifted back onto it to clear a drop cap column.
+  int xpos = line.indent + line.extraStartOffset;
+  if (line.alignment == CssTextAlign::Right) {
+    xpos = line.indent + line.effectivePageWidth - line.width.words - line.width.naturalGaps;
+  } else if (line.alignment == CssTextAlign::Center) {
+    xpos = line.indent + (line.effectivePageWidth - line.width.words - line.width.naturalGaps) / 2;
+  }
+
+  for (size_t wordIdx = 0; wordIdx < line.wordCount; wordIdx++) {
+    line.xPos.push_back(static_cast<int16_t>(xpos));
+
+    const bool nextIsContinuation = wordIdx + 1 < line.wordCount && line.continuesVec[line.firstWord + wordIdx + 1];
+    if (nextIsContinuation) {
+      int advance = line.wordWidths[line.firstWord + wordIdx];
+      advance += line.renderer.getKerning(line.fontId, lastCodepoint(line.words[wordIdx]),
+                                          firstCodepoint(line.words[wordIdx + 1]), line.styles[wordIdx],
+                                          blockStyle.characterSpacing);
+      // wordIdx > 0 mirrors measureLine() (which skips index 0): a leading
+      // no-break space must not receive justifyExtra, or the line over-stretches by one
+      // gap and the last word is pushed past the right margin (issue #2185).
+      if (wordIdx > 0 && line.words[wordIdx] == " " && line.continuesVec[line.firstWord + wordIdx] &&
+          line.alignment == CssTextAlign::Justify && !line.isLastLine) {
+        advance += line.justifyExtra;
+      }
+      xpos += advance;
+    } else {
+      int gap = 0;
+      bool nextNoSpace = false;
+      if (wordIdx + 1 < line.wordCount) {
+        nextNoSpace = line.noSpaceBeforeVec[line.firstWord + wordIdx + 1];
+        gap = nextNoSpace ? blockStyle.characterSpacing
+                          : scaleSpace(line.renderer.getSpaceAdvance(line.fontId, lastCodepoint(line.words[wordIdx]),
+                                                                     firstCodepoint(line.words[wordIdx + 1]),
+                                                                     line.styles[wordIdx], blockStyle.letterSpacing),
+                                       wordSpacingPercent);
+      }
+      if (wordIdx + 1 < line.wordCount && line.alignment == CssTextAlign::Justify && !line.isLastLine) {
+        gap += line.justifyExtra;
+      }
+      xpos += line.wordWidths[line.firstWord + wordIdx] + gap;
+    }
+  }
+}
+
+size_t ParsedText::logicalWordAt(const LineLayout& line, const size_t idx) const {
+  return line.firstWord + (line.reordered ? visualOrderScratch[idx] : idx);
+}
+
+uint8_t ParsedText::focusBoundaryAt(const LineLayout& line, const size_t idx) const {
+  return line.reordered ? reorderedFocusBoundaryScratch[idx] : wordFocusBoundary[line.firstWord + idx];
+}
+
+void ParsedText::collectLineLinks(LineLayout& line) const {
+  for (size_t i = 0; i < line.wordCount; i++) {
+    const uint8_t linkId = wordLinkIds[logicalWordAt(line, i)];
     if (linkId == 0 || linkId > linkTargets.size()) continue;
 
     size_t spanIndex = 0;
-    while (spanIndex < lineLinkIdsSeen.size() && lineLinkIdsSeen[spanIndex] != linkId) spanIndex++;
-    int width = willReorder ? reorderedWidthsScratch[i] : wordWidths[lastBreakAt + i];
-    const int right = lineXPos[i] + width;
-    const int topLift = EpdFontFamily::isSup(lineWordStyles[i]) ? renderer.getFontAscenderSize(fontId) * 2 / 5 : 0;
+    while (spanIndex < line.linkIds.size() && line.linkIds[spanIndex] != linkId) spanIndex++;
+    int width = line.reordered ? reorderedWidthsScratch[i] : line.wordWidths[line.firstWord + i];
+    const int right = line.xPos[i] + width;
+    const int topLift =
+        EpdFontFamily::isSup(line.styles[i]) ? line.renderer.getFontAscenderSize(line.fontId) * 2 / 5 : 0;
 
-    if (spanIndex == lineLinkIdsSeen.size()) {
-      lineLinks.emplace_back();
-      auto& span = lineLinks.back();
+    if (spanIndex == line.linkIds.size()) {
+      line.links.emplace_back();
+      auto& span = line.links.back();
       strncpy(span.href, linkTargets[linkId - 1].c_str(), sizeof(span.href) - 1);
       span.href[sizeof(span.href) - 1] = '\0';
-      span.x = lineXPos[i];
+      span.x = line.xPos[i];
       span.width = static_cast<int16_t>(width);
       span.topLift = static_cast<int16_t>(topLift);
-      lineLinkIdsSeen.push_back(linkId);
+      line.linkIds.push_back(linkId);
     } else {
-      auto& span = lineLinks[spanIndex];
-      const int left = std::min<int>(span.x, lineXPos[i]);
+      auto& span = line.links[spanIndex];
+      const int left = std::min<int>(span.x, line.xPos[i]);
       const int mergedRight = std::max<int>(span.x + span.width, right);
       span.x = static_cast<int16_t>(left);
       span.width = static_cast<int16_t>(mergedRight - left);
       span.topLift = std::max<int16_t>(span.topLift, static_cast<int16_t>(topLift));
     }
   }
+}
 
+void ParsedText::collectDisplayForms(LineLayout& line) const {
   // Complex-script words keep the form they were measured in (shaped, via
   // this layout's shaping memo) in the page cache, so page turns draw exactly
   // that without shaping. Empty when the line has none. A form that does not
   // fill the word's measured width (this pass shaped differently, e.g. the
   // memo was full and memory ran short; ruby or an inline font-size changed
   // the slot) is dropped, and the word resolves when drawn.
-  std::vector<std::string> lineDisplay;
-  for (size_t i = 0; hasComplexWord && i < lineWordCount; i++) {
-    if (!ComplexShaper::containsComplexScript(lineWords[i].c_str())) continue;
-    if (lineDisplay.empty()) lineDisplay.resize(lineWordCount);
-    std::string& form = lineDisplay[i];
+  for (size_t i = 0; hasComplexWord && i < line.wordCount; i++) {
+    if (!ComplexShaper::containsComplexScript(line.words[i].c_str())) continue;
+    if (line.displayForms.empty()) line.displayForms.resize(line.wordCount);
+    std::string& form = line.displayForms[i];
     // The font and style layout measured the word in.
-    const size_t logical = lastBreakAt + (willReorder ? visualOrderScratch[i] : i);
-    const int wordFont = effectiveWordFont(logical, fontId);
+    const size_t logical = logicalWordAt(line, i);
+    const int wordFont = effectiveWordFont(logical, line.fontId);
     const EpdFontFamily::Style wordStyle = getWordStyleAt(logical);
-    if (!renderer.resolveForDisplay(wordFont, lineWords[i].c_str(), wordStyle, form)) continue;
-    const int measured = willReorder ? reorderedWidthsScratch[i] : wordWidths[lastBreakAt + i];
-    const int formWidth = renderer.getTextAdvanceX(
-        wordFont, GfxRenderer::LaidOutText{lineWords[i].c_str(), form.c_str()}, wordStyle, blockStyle.characterSpacing);
+    if (!line.renderer.resolveForDisplay(wordFont, line.words[i].c_str(), wordStyle, form)) continue;
+    const int measured = line.reordered ? reorderedWidthsScratch[i] : line.wordWidths[line.firstWord + i];
+    const int formWidth =
+        line.renderer.getTextAdvanceX(wordFont, GfxRenderer::LaidOutText{line.words[i].c_str(), form.c_str()},
+                                      wordStyle, blockStyle.characterSpacing);
     if (formWidth != measured) {
       LOG_DBG("PTX", "Display form measures %d px, layout %d px: resolved when drawn", formWidth, measured);
       form.clear();
     }
   }
-  // Fast path: no word on this line carries focus emphasis, so pass empty boundary/suffixX
-  // vectors. TextBlock pays zero per-word RAM cost for these annotations when they are empty.
-  bool lineHasFocusSplit = false;
-  for (size_t i = 0; i < lineWordCount; i++) {
-    if (focusBoundaryAt(i) != 0) {
-      lineHasFocusSplit = true;
-      break;
-    }
-  }
+}
 
+void ParsedText::collectSourceRanges(LineLayout& line) const {
   // Preserve source coordinates through visual reordering and discretionary hyphens.
-  std::vector<TextBlock::SourceRange> sourceRanges;
-  sourceRanges.reserve(lineWordCount);
-  uint16_t paragraphStartWord = UINT16_MAX;
-  for (size_t i = 0; i < lineWordCount; ++i) {
-    const size_t logical = lastBreakAt + (willReorder ? visualOrderScratch[i] : i);
-    if (!firstLineConsumed && logical == 0) paragraphStartWord = static_cast<uint16_t>(i);
+  line.sourceRanges.reserve(line.wordCount);
+  for (size_t i = 0; i < line.wordCount; ++i) {
+    const size_t logical = logicalWordAt(line, i);
+    if (!firstLineConsumed && logical == 0) line.paragraphStartWord = static_cast<uint16_t>(i);
     const uint32_t start = visibleOffsetAt(logical);
     const bool discretionaryHyphen = (wordStyles[logical] & TextBlock::DISCRETIONARY_HYPHEN_FLAG) != 0;
     uint32_t end = sourceOffsetAfter(start, countCodepoints(wordAt(logical)) - discretionaryHyphen);
     if (discretionaryHyphen) {
-      lineWordStyles[i] = static_cast<EpdFontFamily::Style>(lineWordStyles[i] | TextBlock::DISCRETIONARY_HYPHEN_FLAG);
+      line.styles[i] = static_cast<EpdFontFamily::Style>(line.styles[i] | TextBlock::DISCRETIONARY_HYPHEN_FLAG);
     }
     if (logical + 1 < words.size() && visibleOffsetAt(logical + 1) > start) {
       end = std::min(end, visibleOffsetAt(logical + 1));
     }
-    sourceRanges.push_back({start, end});
+    line.sourceRanges.push_back({start, end});
   }
+}
 
-  if (!lineHasFocusSplit) {
-    // TextBlock flattens the vectors into its arena; they stay owned here and die at return.
-    auto block = makeUniqueNoThrow<TextBlock>(
-        lineWords, lineXPos, lineWordStyles, std::vector<uint8_t>{}, std::vector<uint16_t>{}, blockStyle,
-        std::move(lineRubyTexts), lineWordFonts, std::move(lineLinks), sourceRanges, paragraphStartWord, lineDisplay);
-    if (!block || !block->valid()) {
-      LOG_ERR("PTX", "Dropping line: TextBlock or arena allocation failed");
-      // Latch through the same flag as addWord() OOM: the caller releases the
-      // consumed words right after this returns, so without it the section
-      // would commit with this line silently missing.
-      droppedWords = true;
-      return;
-    }
-    if (breakIndex == 0 && dropCap.present()) block->setDropCap(dropCap);
-    processLine(std::move(block), lineVisibleOffset);
-    return;
-  }
-
+void ParsedText::measureFocusSplits(LineLayout& line) const {
   // Each word is one TextBlock entry carrying its own boundary and an offset
   // to the second visual run: the bold prefix in RTL, the regular suffix in LTR.
-  std::vector<uint8_t> outBoundaries;
-  std::vector<uint16_t> outSplitX;
-  outBoundaries.reserve(lineWordCount);
-  outSplitX.reserve(lineWordCount);
+  line.focusBoundaries.reserve(line.wordCount);
+  line.focusSplitX.reserve(line.wordCount);
 
-  for (size_t i = 0; i < lineWordCount; i++) {
-    const uint8_t boundary = focusBoundaryAt(i);
-    const int32_t slot = !lineWordFonts.empty() ? lineWordFonts[i] : 0;
+  for (size_t i = 0; i < line.wordCount; i++) {
+    const uint8_t boundary = focusBoundaryAt(line, i);
+    const int32_t slot = !line.fonts.empty() ? line.fonts[i] : 0;
     const int slotFont = TextBlock::fontOfSlot(slot);
-    const int wordFont = slotFont != 0 ? slotFont : fontId;
+    const int wordFont = slotFont != 0 ? slotFont : line.fontId;
     // An x INSIDE the word, so it scales with the word it indexes into.
     const uint16_t wordScale = TextBlock::scaleOfSlot(slot);
-    outBoundaries.push_back(boundary);
-    const auto style = static_cast<EpdFontFamily::Style>(lineWordStyles[i] & ~TextBlock::DISCRETIONARY_HYPHEN_FLAG);
-    const bool rtl = BidiUtils::startsWithRtl(lineWords[i].c_str());
-    outSplitX.push_back(boundary == 0
-                            ? 0
-                            : scaleWordWidth(rtl ? measureFocusRtlSplitAdvance(renderer, wordFont, lineWords[i], style,
-                                                                               boundary, blockStyle.letterSpacing)
-                                                 : measureFocusPrefixAdvance(renderer, wordFont, lineWords[i], style,
-                                                                             boundary, blockStyle.letterSpacing),
-                                             wordScale));
+    line.focusBoundaries.push_back(boundary);
+    const auto style = static_cast<EpdFontFamily::Style>(line.styles[i] & ~TextBlock::DISCRETIONARY_HYPHEN_FLAG);
+    const bool rtl = BidiUtils::startsWithRtl(line.words[i].c_str());
+    line.focusSplitX.push_back(
+        boundary == 0 ? 0
+                      : scaleWordWidth(rtl ? measureFocusRtlSplitAdvance(line.renderer, wordFont, line.words[i], style,
+                                                                         boundary, blockStyle.letterSpacing)
+                                           : measureFocusPrefixAdvance(line.renderer, wordFont, line.words[i], style,
+                                                                       boundary, blockStyle.letterSpacing),
+                                       wordScale));
   }
-
-  auto block = makeUniqueNoThrow<TextBlock>(lineWords, lineXPos, lineWordStyles, outBoundaries, outSplitX, blockStyle,
-                                            std::move(lineRubyTexts), lineWordFonts, std::move(lineLinks), sourceRanges,
-                                            paragraphStartWord, lineDisplay);
-  if (!block || !block->valid()) {
-    LOG_ERR("PTX", "Dropping line: TextBlock or arena allocation failed");
-    droppedWords = true;  // see the non-focus branch above
-    return;
-  }
-  if (breakIndex == 0 && dropCap.present()) block->setDropCap(dropCap);
-  processLine(std::move(block), lineVisibleOffset);
 }

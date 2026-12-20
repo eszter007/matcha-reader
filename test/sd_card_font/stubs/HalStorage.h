@@ -7,6 +7,12 @@
 
 inline std::vector<uint8_t> sdFontTestFile;
 inline size_t sdFontTestReads = 0;
+inline bool sdFontTestOpens = true;  // false: openFileForRead() fails
+// Seeks and reads are counted from 1; the one numbered sdFontTestFailOp fails (0: none).
+inline size_t sdFontTestOps = 0;
+inline size_t sdFontTestFailOp = 0;
+// Called before every seek, so a test can change the file between two passes.
+inline void (*sdFontTestOnSeek)() = nullptr;
 
 struct SdFontTestEsp {
   size_t largestBlock = 200 * 1024;
@@ -19,10 +25,13 @@ inline uint32_t millis() { return 0; }
 class HalFile {
  public:
   bool seekSet(size_t position) {
+    if (sdFontTestOnSeek) sdFontTestOnSeek();
+    if (++sdFontTestOps == sdFontTestFailOp) return false;
     position_ = position;
     return opened_ && position <= sdFontTestFile.size();
   }
   int read(void* output, size_t count) {
+    if (++sdFontTestOps == sdFontTestFailOp) return 0;
     if (!opened_ || position_ > sdFontTestFile.size()) return 0;
     count = std::min(count, sdFontTestFile.size() - position_);
     std::memcpy(output, sdFontTestFile.data() + position_, count);
@@ -47,8 +56,8 @@ class HalFile {
 class HalStorage {
  public:
   bool openFileForRead(const char*, const char*, HalFile& file) {
-    file.open();
-    return true;
+    if (sdFontTestOpens) file.open();
+    return sdFontTestOpens;
   }
 };
 inline HalStorage Storage;

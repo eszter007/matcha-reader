@@ -24,6 +24,7 @@ class Page;
 class PageBox;
 class GfxRenderer;
 class Epub;
+struct ImageDimensions;
 
 #define MAX_WORD_SIZE 200
 
@@ -399,6 +400,75 @@ class ChapterHtmlSlimParser {
   void pushBlockFontScaleEntry(const CssStyle& cssStyle, int baseFontId);
   int blockBaseFontId(const CssStyle& cssStyle) const;
   void emitHorizontalRule(const BlockStyle& blockStyle);
+
+  // The steps of startElement(), in the order they run. When startTableTag(), startRubyTag() or
+  // startInternalLink() returns true, the tag is finished and `depth` is already counted.
+  struct TagAttributes {
+    std::string classAttr;
+    std::string styleAttr;
+    std::string dirAttr;
+    bool hidden = false;
+  };
+  // Counts the element in `depth` and ignores everything inside it.
+  void skipElement();
+  // Also hands an id to deferAnchor(), which can end the current page.
+  TagAttributes readTagAttributes(const XML_Char* name, const XML_Char** atts);
+  void deferAnchor(const XML_Char* name, const XML_Char* idValue);
+  // Stylesheet rules, then the style attribute. Needs a cssParser.
+  CssStyle cascadeStyle(const XML_Char* name, const TagAttributes& tag) const;
+  CssStyle resolveTagStyle(const XML_Char* name, const TagAttributes& tag) const;
+  void openInheritedScopes(const XML_Char* name, const CssStyle& cssStyle);
+  void applyHtmlAttributes(const TagAttributes& tag, CssStyle& cssStyle) const;
+
+  bool startTableTag(const XML_Char* name, const XML_Char** atts, const CssStyle& cssStyle);
+  // Each of these counts `depth`.
+  void startNestedTable();
+  void startTable(const XML_Char** atts, const CssStyle& cssStyle);
+  void startTableRow(const CssStyle& cssStyle);
+  void startTableCell(const XML_Char* name, const XML_Char** atts, const CssStyle& cssStyle);
+
+  // Finishes the tag and counts `depth`, except when placeInlineImage() or placePageImage() has no
+  // memory for a page or an inline image: they return without counting it.
+  void startImage(const XML_Char** atts, const TagAttributes& tag, const CssStyle& cssStyle);
+  bool isImageHidden(const TagAttributes& tag) const;
+  void showImageAltText(std::string alt);
+  // False when the image cannot be shown: nothing was placed and `depth` is unchanged.
+  bool placeImage(const std::string& src, const CssStyle& cssStyle);
+  // The three size readers return true when `dims` is filled.
+  static bool readStandaloneImageSize(const std::string& resolvedPath, ImageDimensions& dims);
+  bool readBookImageSize(const std::string& resolvedPath, const std::string& cachedImagePath, ImageDimensions& dims);
+  bool extractImageSize(const std::string& resolvedPath, const std::string& cachedImagePath, ImageDimensions& dims);
+  void fitImage(const CssStyle& imgStyle, const ImageDimensions& dims, int& displayWidth, int& displayHeight) const;
+  void placeInlineImage(const std::string& cachedImagePath, const std::string& resolvedPath, int displayWidth,
+                        int displayHeight, int16_t imageMarginTop);
+  void placePageImage(const std::string& cachedImagePath, const std::string& resolvedPath, const ImageDimensions& dims,
+                      int displayHeight, int16_t imageMarginTop);
+
+  // The text before an inline tag keeps its own style, and the text after it continues the word.
+  void flushWordBeforeInline();
+  bool startRubyTag(const XML_Char* name, const XML_Char** atts);
+  bool startInternalLink(const XML_Char** atts, const CssStyle& cssStyle);
+
+  // Rules, headings, blocks and inline tags. startElement() counts `depth` after it.
+  void startContentTag(const XML_Char* name, const TagAttributes& tag, const CssStyle& cssStyle);
+  BlockStyle blockStyleFor(const CssStyle& cssStyle, float emSize, CssTextAlign alignment, int baseFontId) const;
+  void openBorderBox(const XML_Char* name, const std::string& classAttr, const CssStyle& cssStyle,
+                     const BlockStyle& ownStyle);
+  void startHorizontalRule(const CssStyle& cssStyle, float emSize);
+  void startHeading(const CssStyle& cssStyle, float emSize, int baseFontId);
+  void startLineBreak();
+  void startBlock(const XML_Char* name, const std::string& classAttr, const CssStyle& cssStyle,
+                  const BlockStyle& ownStyle, int baseFontId);
+  void openList(const XML_Char* name, const CssStyle& cssStyle);
+  void addListMarker(const CssStyle& cssStyle);
+  void startInlineTag(const XML_Char* name, const CssStyle& cssStyle);
+  void startBold(const CssStyle& cssStyle);
+  void startItalic(const CssStyle& cssStyle);
+  void startSupSub(const XML_Char* name, const CssStyle& cssStyle);
+  void startStyledInline(const XML_Char* name, const CssStyle& cssStyle);
+  void applyFontSizeToEntry(StyleStackEntry& entry, const CssStyle& cssStyle) const;
+  void applyFontFamilyToEntry(StyleStackEntry& entry, const CssStyle& cssStyle) const;
+
   // XML callbacks
   static void XMLCALL startElement(void* userData, const XML_Char* name, const XML_Char** atts);
   static void XMLCALL characterData(void* userData, const XML_Char* s, int len);

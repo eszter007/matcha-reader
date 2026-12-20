@@ -470,37 +470,18 @@ static uint8_t miniLookupKernClass(const EpdKernClassEntry* entries, uint16_t co
   return (it != end && it->codepoint == target) ? it->classId : 0;
 }
 
-// Build a small per-page kern matrix containing ONLY the (leftClass, rightClass)
-// pairs reachable from codepoints in the current text. Class IDs are renumbered
-// to a dense 1..N range so the resulting matrix is usedLeft × usedRight (typical
-// Latin page: ~25×25 bytes) instead of the font's full ~180×200 (~36KB).
-//
-// Correctness: EpdFont::getKerning only touches `kernLeftClasses` /
-// `kernRightClasses` / `kernMatrix` / the count fields — we swap all of them to
-// the mini versions together in applyKernLigaturePointers, so a codepoint not
-// on this page simply returns class 0 (no kerning), which was the pre-existing
-// behavior for any codepoint outside the kern classes.
-bool SdCardFont::buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, uint32_t cpCount) {
-  // No freeStyleMiniKern here: it zeroed the capacities, which forced the
-  // ensureArrayCapacity calls below to reallocate every page and defeated the
-  // buffer reuse. prewarmStyle is the only caller and the success path
-  // overwrites the contents and all four counts, so keeping the buffers is
-  // safe. The early returns zero the counts (buffers kept) so a page with no
-  // applicable kern pairs kerns as none instead of through the previous
-  // page's tables.
-  const auto resetMiniKernCounts = [&s]() {
-    s.miniKernLeftEntryCount = 0;
-    s.miniKernRightEntryCount = 0;
-    s.miniKernLeftClassCount = 0;
-    s.miniKernRightClassCount = 0;
-  };
-  if (!s.kernLeftClasses || !s.kernRightClasses || s.header.kernLeftEntryCount == 0 ||
-      s.header.kernRightEntryCount == 0) {
-    resetMiniKernCounts();
-    return true;  // font has no kern classes — nothing to build
-  }
+// Dense numbering (1-based) of the kern classes one page uses, both ways.
+struct SdCardFont::PageKernClasses {
+  uint8_t leftRenumber[256] = {};
+  uint8_t rightRenumber[256] = {};
+  uint8_t newToOldLeft[256] = {};
+  uint8_t newToOldRight[256] = {};
+  uint16_t numLeft = 0, numRight = 0;  // up to 255: a uint8_t loop counter would never end
+};
 
-  // Step 1: mark used left/right classes via a 256-wide bitmap (class IDs are uint8_t).
+void SdCardFont::numberPageKernClasses(const PerStyle& s, const uint32_t* codepoints, const uint32_t cpCount,
+                                       PageKernClasses& classes) {
+  // Mark used left/right classes via a 256-wide bitmap (class IDs are uint8_t).
   bool usedLeft[256] = {};
   bool usedRight[256] = {};
   for (uint32_t i = 0; i < cpCount; i++) {
@@ -510,55 +491,26 @@ bool SdCardFont::buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, ui
     if (rc) usedRight[rc] = true;
   }
 
-  // Step 2: build renumber maps (oldClassId -> newClassId, 1-based) and
+  // Build renumber maps (oldClassId -> newClassId, 1-based) and
   // reverse maps (newClassId -> oldClassId) for the SD read step.
-  uint8_t leftRenumber[256] = {};
-  uint8_t rightRenumber[256] = {};
-  uint8_t newToOldLeft[256] = {};
-  uint8_t newToOldRight[256] = {};
-  uint16_t numLeft = 0, numRight = 0;  // up to 255: a uint8_t loop counter would never end
   for (int i = 1; i < 256; i++) {
     if (usedLeft[i]) {
-      numLeft++;
-      leftRenumber[i] = static_cast<uint8_t>(numLeft);
-      newToOldLeft[numLeft] = static_cast<uint8_t>(i);
+      classes.numLeft++;
+      classes.leftRenumber[i] = static_cast<uint8_t>(classes.numLeft);
+      classes.newToOldLeft[classes.numLeft] = static_cast<uint8_t>(i);
     }
     if (usedRight[i]) {
-      numRight++;
-      rightRenumber[i] = static_cast<uint8_t>(numRight);
-      newToOldRight[numRight] = static_cast<uint8_t>(i);
+      classes.numRight++;
+      classes.rightRenumber[i] = static_cast<uint8_t>(classes.numRight);
+      classes.newToOldRight[classes.numRight] = static_cast<uint8_t>(i);
     }
   }
-  if (numLeft == 0 || numRight == 0) {
-    resetMiniKernCounts();
-    return true;  // no kern pairs applicable on this page
-  }
+}
 
-  // Step 3: count how many codepoint→classId entries the mini class tables need.
-  // Each resident class table has one entry per kerned codepoint in the page.
-  uint16_t miniLeftCount = 0;
-  uint16_t miniRightCount = 0;
-  for (uint32_t i = 0; i < cpCount; i++) {
-    if (miniLookupKernClass(s.kernLeftClasses, s.header.kernLeftEntryCount, codepoints[i]) != 0) miniLeftCount++;
-    if (miniLookupKernClass(s.kernRightClasses, s.header.kernRightEntryCount, codepoints[i]) != 0) miniRightCount++;
-  }
-
-  // Step 4: size the three mini buffers (reused across pages when they fit; the
-  // per-page sizes vary by a few entries, which as free+realloc churn was punching
-  // non-coalescing holes in the heap every page turn).
-  const uint32_t matrixBytes = static_cast<uint32_t>(numLeft) * numRight;
-  if (!ensureArrayCapacity(s.miniKernLeftClasses, s.miniKernLeftCapacity, miniLeftCount) ||
-      !ensureArrayCapacity(s.miniKernRightClasses, s.miniKernRightCapacity, miniRightCount) ||
-      !ensureArrayCapacity(s.miniKernMatrix, s.miniKernMatrixCapacity, matrixBytes)) {
-    LOG_ERR("SDCF", "Failed to allocate mini kern (%u+%u+%u bytes)", miniLeftCount * 3u, miniRightCount * 3u,
-            matrixBytes);
-    freeStyleMiniKern(s);
-    return false;
-  }
-
-  // Step 5: populate mini class tables. `codepoints` is already sorted (see
-  // prewarm()) so the output is sorted by codepoint — required for binary
-  // search in lookupKernClass during render.
+void SdCardFont::fillMiniKernClasses(PerStyle& s, const uint32_t* codepoints, const uint32_t cpCount,
+                                     const PageKernClasses& classes, uint16_t& leftEntries, uint16_t& rightEntries) {
+  // `codepoints` is already sorted (see prewarm()) so the output is sorted by
+  // codepoint — required for binary search in lookupKernClass during render.
   uint16_t lIdx = 0, rIdx = 0;
   for (uint32_t i = 0; i < cpCount; i++) {
     uint32_t cp = codepoints[i];
@@ -566,27 +518,23 @@ bool SdCardFont::buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, ui
     uint8_t lc = miniLookupKernClass(s.kernLeftClasses, s.header.kernLeftEntryCount, cp);
     if (lc) {
       s.miniKernLeftClasses[lIdx].codepoint = static_cast<uint16_t>(cp);
-      s.miniKernLeftClasses[lIdx].classId = leftRenumber[lc];
+      s.miniKernLeftClasses[lIdx].classId = classes.leftRenumber[lc];
       lIdx++;
     }
     uint8_t rc = miniLookupKernClass(s.kernRightClasses, s.header.kernRightEntryCount, cp);
     if (rc) {
       s.miniKernRightClasses[rIdx].codepoint = static_cast<uint16_t>(cp);
-      s.miniKernRightClasses[rIdx].classId = rightRenumber[rc];
+      s.miniKernRightClasses[rIdx].classId = classes.rightRenumber[rc];
       rIdx++;
     }
   }
+  leftEntries = lIdx;
+  rightEntries = rIdx;
+}
 
-  // Step 6: read the full matrix's rows for each used left class, keep only
-  // columns for used right classes. Shared handle: this runs per page turn; the lock
-  // keeps its seek+read sequences atomic against any other task using the handle.
-  FontFileLock fontFileLock(fontFileMutex_);
-  if (!ensureFontFile()) {
-    LOG_ERR("SDCF", "Failed to open .cpfont for mini kern: %s", filePath_);
-    freeStyleMiniKern(s);
-    return false;
-  }
-  HalFile& file = fontFile_;
+bool SdCardFont::readMiniKernMatrix(HalFile& file, PerStyle& s, const PageKernClasses& classes) {
+  const uint16_t numLeft = classes.numLeft;
+  const uint16_t numRight = classes.numRight;
 
   // Fast path: pull the whole matrix in ONE seek+read and slice rows from RAM.
   // The per-row loop below costs one HalFile round-trip (mutex + seek + ~200B
@@ -605,10 +553,10 @@ bool SdCardFont::buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, ui
   if (fullBuf && file.seekSet(s.kernMatrixFileOffset) &&
       file.read(reinterpret_cast<uint8_t*>(fullBuf.get()), fullMatrixBytes) == static_cast<int>(fullMatrixBytes)) {
     for (uint16_t newL = 1; newL <= numLeft; newL++) {
-      const int8_t* row = fullBuf.get() + (newToOldLeft[newL] - 1u) * s.header.kernRightClassCount;
+      const int8_t* row = fullBuf.get() + (classes.newToOldLeft[newL] - 1u) * s.header.kernRightClassCount;
       int8_t* miniRow = s.miniKernMatrix + (newL - 1u) * numRight;
       for (uint16_t newR = 1; newR <= numRight; newR++) {
-        miniRow[newR - 1] = row[newToOldRight[newR] - 1u];
+        miniRow[newR - 1] = row[classes.newToOldRight[newR] - 1u];
       }
     }
   } else {
@@ -621,7 +569,7 @@ bool SdCardFont::buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, ui
     }
 
     for (uint16_t newL = 1; newL <= numLeft; newL++) {
-      const uint8_t oldL = newToOldLeft[newL];
+      const uint8_t oldL = classes.newToOldLeft[newL];
       const uint32_t rowFileOff = s.kernMatrixFileOffset + (oldL - 1u) * s.header.kernRightClassCount;
       if (!file.seekSet(rowFileOff)) {
         LOG_ERR("SDCF", "Failed to seek to kern row %u", oldL);
@@ -638,13 +586,91 @@ bool SdCardFont::buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, ui
       }
       int8_t* miniRow = s.miniKernMatrix + (newL - 1u) * numRight;
       for (uint16_t newR = 1; newR <= numRight; newR++) {
-        miniRow[newR - 1] = rowBuf[newToOldRight[newR] - 1u];
+        miniRow[newR - 1] = rowBuf[classes.newToOldRight[newR] - 1u];
       }
     }
   }
+  return true;
+}
 
-  s.miniKernLeftEntryCount = lIdx;
-  s.miniKernRightEntryCount = rIdx;
+// Build a small per-page kern matrix containing ONLY the (leftClass, rightClass)
+// pairs reachable from codepoints in the current text. Class IDs are renumbered
+// to a dense 1..N range so the resulting matrix is usedLeft × usedRight (typical
+// Latin page: ~25×25 bytes) instead of the font's full ~180×200 (~36KB).
+//
+// Correctness: EpdFont::getKerning only touches `kernLeftClasses` /
+// `kernRightClasses` / `kernMatrix` / the count fields — we swap all of them to
+// the mini versions together in applyKernLigaturePointers, so a codepoint not
+// on this page simply returns class 0 (no kerning), which was the pre-existing
+// behavior for any codepoint outside the kern classes.
+bool SdCardFont::buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, uint32_t cpCount) {
+  // No freeStyleMiniKern here: it zeroed the capacities, which forced the
+  // ensureArrayCapacity calls below to reallocate every page and defeated the
+  // buffer reuse. Only prewarmStyle and its steps call this, and the success path
+  // overwrites the contents and all four counts, so keeping the buffers is
+  // safe. The early returns zero the counts (buffers kept) so a page with no
+  // applicable kern pairs kerns as none instead of through the previous
+  // page's tables.
+  const auto resetMiniKernCounts = [&s]() {
+    s.miniKernLeftEntryCount = 0;
+    s.miniKernRightEntryCount = 0;
+    s.miniKernLeftClassCount = 0;
+    s.miniKernRightClassCount = 0;
+  };
+  if (!s.kernLeftClasses || !s.kernRightClasses || s.header.kernLeftEntryCount == 0 ||
+      s.header.kernRightEntryCount == 0) {
+    resetMiniKernCounts();
+    return true;  // font has no kern classes — nothing to build
+  }
+
+  PageKernClasses classes;
+  numberPageKernClasses(s, codepoints, cpCount, classes);
+  const uint16_t numLeft = classes.numLeft;
+  const uint16_t numRight = classes.numRight;
+  if (numLeft == 0 || numRight == 0) {
+    resetMiniKernCounts();
+    return true;  // no kern pairs applicable on this page
+  }
+
+  // Count how many codepoint→classId entries the mini class tables need.
+  // Each resident class table has one entry per kerned codepoint in the page.
+  uint16_t miniLeftCount = 0;
+  uint16_t miniRightCount = 0;
+  for (uint32_t i = 0; i < cpCount; i++) {
+    if (miniLookupKernClass(s.kernLeftClasses, s.header.kernLeftEntryCount, codepoints[i]) != 0) miniLeftCount++;
+    if (miniLookupKernClass(s.kernRightClasses, s.header.kernRightEntryCount, codepoints[i]) != 0) miniRightCount++;
+  }
+
+  // Size the three mini buffers (reused across pages when they fit; the
+  // per-page sizes vary by a few entries, which as free+realloc churn was punching
+  // non-coalescing holes in the heap every page turn).
+  const uint32_t matrixBytes = static_cast<uint32_t>(numLeft) * numRight;
+  if (!ensureArrayCapacity(s.miniKernLeftClasses, s.miniKernLeftCapacity, miniLeftCount) ||
+      !ensureArrayCapacity(s.miniKernRightClasses, s.miniKernRightCapacity, miniRightCount) ||
+      !ensureArrayCapacity(s.miniKernMatrix, s.miniKernMatrixCapacity, matrixBytes)) {
+    LOG_ERR("SDCF", "Failed to allocate mini kern (%u+%u+%u bytes)", miniLeftCount * 3u, miniRightCount * 3u,
+            matrixBytes);
+    freeStyleMiniKern(s);
+    return false;
+  }
+
+  uint16_t leftEntries = 0;
+  uint16_t rightEntries = 0;
+  fillMiniKernClasses(s, codepoints, cpCount, classes, leftEntries, rightEntries);
+
+  // Read the full matrix's rows for each used left class, keep only columns
+  // for used right classes. Shared handle: this runs per page turn; the lock
+  // keeps its seek+read sequences atomic against any other task using the handle.
+  FontFileLock fontFileLock(fontFileMutex_);
+  if (!ensureFontFile()) {
+    LOG_ERR("SDCF", "Failed to open .cpfont for mini kern: %s", filePath_);
+    freeStyleMiniKern(s);
+    return false;
+  }
+  if (!readMiniKernMatrix(fontFile_, s, classes)) return false;
+
+  s.miniKernLeftEntryCount = leftEntries;
+  s.miniKernRightEntryCount = rightEntries;
   s.miniKernLeftClassCount = static_cast<uint8_t>(numLeft);
   s.miniKernRightClassCount = static_cast<uint8_t>(numRight);
 
@@ -796,24 +822,7 @@ void SdCardFont::computeStyleFileOffsets(PerStyle& s, uint32_t baseOffset) {
 
 // --- Load ---
 
-bool SdCardFont::load(const char* path) {
-  freeAll();
-  if (strlen(path) >= sizeof(filePath_)) {
-    LOG_ERR("SDCF", "Path too long (%zu bytes, max %zu)", strlen(path), sizeof(filePath_) - 1);
-    return false;
-  }
-  strncpy(filePath_, path, sizeof(filePath_) - 1);
-  filePath_[sizeof(filePath_) - 1] = '\0';
-
-  HalFile file;
-  if (!Storage.openFileForRead("SDCF", path, file)) {
-    LOG_ERR("SDCF", "Failed to open .cpfont: %s", path);
-    return false;
-  }
-  fileSize_ = static_cast<uint32_t>(file.fileSize());
-  corruptGlyphsLogged_ = 0;
-
-  // Read and validate global header
+bool SdCardFont::readFileHeader(HalFile& file, bool& is2Bit, uint32_t& hash) {
   uint8_t headerBuf[HEADER_SIZE];
   if (file.read(headerBuf, HEADER_SIZE) != HEADER_SIZE) {
     LOG_ERR("SDCF", "Failed to read header");
@@ -832,9 +841,9 @@ bool SdCardFont::load(const char* path) {
   }
 
   // Begin content hash: accumulate global header
-  uint32_t hash = fnv1a(headerBuf, HEADER_SIZE);
+  hash = fnv1a(headerBuf, HEADER_SIZE);
 
-  bool is2Bit = (readU16(headerBuf + 10) & 1) != 0;
+  is2Bit = (readU16(headerBuf + 10) & 1) != 0;
 
   uint8_t styleCount = headerBuf[12];
   if (styleCount == 0 || styleCount > MAX_STYLES) {
@@ -848,70 +857,385 @@ bool SdCardFont::load(const char* path) {
   }
   // Set before the TOC loop so a failure part-way frees every record allocated here.
   styleCount_ = styleCount;
+  return true;
+}
 
-  // Read style TOC
+bool SdCardFont::readStyleTocEntry(HalFile& file, const uint8_t tocIndex, const bool is2Bit, uint32_t& hash,
+                                   uint32_t* shapingOffsets) {
+  uint8_t tocBuf[STYLE_TOC_ENTRY_SIZE];
+  if (file.read(tocBuf, STYLE_TOC_ENTRY_SIZE) != STYLE_TOC_ENTRY_SIZE) {
+    LOG_ERR("SDCF", "Failed to read style TOC entry %u", tocIndex);
+    freeAll();
+    return false;
+  }
+
+  // Accumulate TOC entry into content hash
+  hash = fnv1a(tocBuf, STYLE_TOC_ENTRY_SIZE, hash);
+
+  uint8_t styleId = tocBuf[0];
+  if (styleId >= MAX_STYLES) {
+    LOG_ERR("SDCF", "Invalid styleId %u in TOC", styleId);
+    file.close();
+    freeAll();
+    return false;
+  }
+
+  if (hasStyle(styleId)) {
+    // A repeated id would leave one record unreachable and its style silently replaced.
+    LOG_ERR("SDCF", "Duplicate styleId %u in TOC", styleId);
+    file.close();
+    freeAll();
+    return false;
+  }
+  styleSlots_[styleId] = static_cast<uint8_t>(tocIndex + 1);
+  auto& s = styleData(styleId);
+  s.header.intervalCount = readU32(tocBuf + 4);
+  s.header.glyphCount = readU32(tocBuf + 8);
+  s.header.advanceY = tocBuf[12];
+  s.header.ascender = readI16(tocBuf + 13);
+  s.header.descender = readI16(tocBuf + 15);
+  s.header.kernLeftEntryCount = readU16(tocBuf + 17);
+  s.header.kernRightEntryCount = readU16(tocBuf + 19);
+  s.header.kernLeftClassCount = tocBuf[21];
+  s.header.kernRightClassCount = tocBuf[22];
+  s.header.ligaturePairCount = tocBuf[23];
+  s.header.is2Bit = is2Bit;
+
+  // Sanity-check counts to reject malformed files before allocating.
+  // Kern class counts are uint8 (bounded by type). Entry counts are uint16
+  // but in practice a sane font has far fewer than 4096 per-side kern entries.
+  // CJK fonts can have many sparse intervals (one per contiguous glyph run),
+  // so MAX_INTERVALS is set to 16384 to accommodate full CJK coverage.
+  static constexpr uint32_t MAX_INTERVALS = 16384;
+  static constexpr uint32_t MAX_GLYPHS = 65536;
+  static constexpr uint32_t MAX_KERN_ENTRIES = 4096;
+  if (s.header.intervalCount > MAX_INTERVALS || s.header.glyphCount > MAX_GLYPHS ||
+      s.header.kernLeftEntryCount > MAX_KERN_ENTRIES || s.header.kernRightEntryCount > MAX_KERN_ENTRIES) {
+    LOG_ERR("SDCF", "Style %u: unreasonable counts (iv=%u, gl=%u, kL=%u, kR=%u)", styleId, s.header.intervalCount,
+            s.header.glyphCount, s.header.kernLeftEntryCount, s.header.kernRightEntryCount);
+    file.close();
+    freeAll();
+    return false;
+  }
+
+  uint32_t dataOffset = readU32(tocBuf + 24);
+  computeStyleFileOffsets(s, dataOffset);
+  // Formerly reserved: files without shaping data carry zero here.
+  shapingOffsets[styleId] = readU32(tocBuf + 28);
+  return true;
+}
+
+bool SdCardFont::validateIntervals(HalFile& file, PerStyle& s, const uint8_t styleIdx, IntervalScan& scan) {
+  // Later code (findGlobalGlyphIndex, glyph reads) trusts these records. A malformed file
+  // could otherwise drive out-of-range glyph indices into bogus on-disk reads.
+  uint32_t expectedOffset = 0;
+  uint32_t prevLast = 0;
+  EpdUnicodeInterval iv{};
+  PerStyle::PackCursor shareCursors[MAX_SHARED_INTERVALS] = {};
+  for (uint32_t j = 0; j < s.header.intervalCount; ++j) {
+    if (file.read(reinterpret_cast<uint8_t*>(&iv), sizeof(iv)) != sizeof(iv)) {
+      LOG_ERR("SDCF", "Failed to read interval %u for style %u", j, styleIdx);
+      freeAll();
+      return false;
+    }
+    if (iv.first > iv.last) {
+      LOG_ERR("SDCF", "Style %u: invalid interval %u (first 0x%lX > last 0x%lX)", styleIdx, j,
+              static_cast<unsigned long>(iv.first), static_cast<unsigned long>(iv.last));
+      file.close();
+      freeAll();
+      return false;
+    }
+    const uint32_t span = iv.last - iv.first + 1;
+    const bool overlapsPrev = (j > 0 && iv.first <= prevLast);
+    const bool spanTooBig = (span > s.header.glyphCount);
+    const bool offsetMismatch = (iv.offset != expectedOffset);
+    const bool offsetOverruns = (iv.offset > s.header.glyphCount - span);
+    if (overlapsPrev || spanTooBig || offsetMismatch || offsetOverruns) {
+      LOG_ERR("SDCF", "Style %u: invalid interval layout at %u (overlap=%d span=%u offMis=%d offOver=%d)", styleIdx, j,
+              overlapsPrev, span, offsetMismatch, offsetOverruns);
+      file.close();
+      freeAll();
+      return false;
+    }
+    // Intervals are sorted, so the first one reaching past the BMP starts the tail that
+    // stays on the card (see PerStyle::tailIntervalCount).
+    if (iv.first > UINT16_MAX) {
+      if (s.tailIntervalCount == 0) s.residentIntervalCount = j;
+      s.tailIntervalCount++;
+    } else {
+      if (iv.last > UINT16_MAX || iv.offset > UINT16_MAX) scan.canUseBmp16 = false;
+      scan.packedBytes += varintSize(iv.first - (j == 0 ? 0 : prevLast + 1)) + varintSize(span - 1);
+    }
+    // Only the resident runs are shared; each font keeps its own above-BMP tail on the card.
+    for (size_t k = 0; iv.first <= UINT16_MAX && k < MAX_SHARED_INTERVALS && scan.shareCandidates != 0; k++) {
+      if ((scan.shareCandidates & (1u << k)) == 0) continue;
+      EpdUnicodeInterval rec{};
+      const bool same = residentRecord(viewOf(&sharedIntervals[k]), j, shareCursors[k], rec) && rec.first == iv.first &&
+                        rec.last == iv.last && rec.offset == iv.offset;
+      if (!same) scan.shareCandidates &= static_cast<uint16_t>(~(1u << k));
+    }
+    expectedOffset += span;
+    prevLast = iv.last;
+  }
+  if (s.tailIntervalCount == 0) s.residentIntervalCount = s.header.intervalCount;
+  s.tailIntervalFileOffset =
+      s.intervalsFileOffset + s.residentIntervalCount * static_cast<uint32_t>(sizeof(EpdUnicodeInterval));
+  return true;
+}
+
+bool SdCardFont::shareIntervals(PerStyle& s, const uint8_t styleIdx, const IntervalScan& scan, const bool usePacked) {
+  for (size_t k = 0; k < MAX_SHARED_INTERVALS && scan.shareCandidates != 0; k++) {
+    if ((scan.shareCandidates & (1u << k)) == 0) continue;
+    auto& entry = sharedIntervals[k];
+    // Identical runs can still be held in another resident form when the two fonts disagree on
+    // glyph count; aliasing across forms would misread the table.
+    const bool entryPacked = entry.packed != nullptr;
+    const bool entryBmp16 = !entryPacked && entry.bmp != nullptr;
+    if (entry.residentCount != s.residentIntervalCount || entryPacked != usePacked ||
+        (!usePacked && entryBmp16 != scan.canUseBmp16)) {
+      continue;
+    }
+    // The tables are never written after loading, hence the const_casts.
+    s.fullIntervals = static_cast<EpdUnicodeInterval*>(const_cast<void*>(entry.full));
+    s.bmpIntervals = static_cast<PerStyle::BmpInterval16*>(const_cast<void*>(entry.bmp));
+    s.packedIntervals = static_cast<uint8_t*>(const_cast<void*>(entry.packed));
+    s.packBlocks = static_cast<PerStyle::PackBlock*>(const_cast<void*>(entry.blocks));
+    s.packBlockCount = entry.packBlockCount;
+    s.packedBytes = entry.packedBytes;
+    s.intervalsArePacked = entryPacked;
+    s.intervalsAreBmp16 = entryBmp16;
+    entry.refs++;
+    LOG_DBG(
+        "SDCF", "Style %u: sharing a loaded %u-interval table (%u B not allocated)", styleIdx, s.residentIntervalCount,
+        entryPacked ? s.packedBytes + s.packBlockCount * static_cast<uint32_t>(sizeof(PerStyle::PackBlock))
+                    : s.residentIntervalCount * (entryBmp16 ? 6u : static_cast<uint32_t>(sizeof(EpdUnicodeInterval))));
+    return true;
+  }
+  return false;
+}
+
+bool SdCardFont::readPackedIntervals(HalFile& file, PerStyle& s, const uint8_t styleIdx, const uint32_t packedBytes,
+                                     const uint32_t packBlockCount) {
+  EpdUnicodeInterval iv{};
+  s.packedIntervals = new (std::nothrow) uint8_t[packedBytes];
+  s.packBlocks = new (std::nothrow) PerStyle::PackBlock[packBlockCount];
+  if (!s.packedIntervals || !s.packBlocks) {
+    LOG_ERR("SDCF", "Failed to allocate packed intervals for style %u: %u + %u B (free=%u largest=%u)", styleIdx,
+            packedBytes, static_cast<unsigned>(packBlockCount * sizeof(PerStyle::PackBlock)),
+            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
+            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+    freeAll();
+    return false;
+  }
+  uint8_t* w = s.packedIntervals;
+  uint32_t nextCp = 0;
+  uint32_t glyph = 0;
+  for (uint32_t j = 0; j < s.residentIntervalCount; ++j) {
+    if (file.read(reinterpret_cast<uint8_t*>(&iv), sizeof(iv)) != sizeof(iv)) {
+      LOG_ERR("SDCF", "Failed to read packed interval %u for style %u", j, styleIdx);
+      freeAll();
+      return false;
+    }
+    const uint32_t span = iv.last - iv.first + 1;
+    if (j % PerStyle::PACK_BLOCK == 0) {
+      s.packBlocks[j / PerStyle::PACK_BLOCK] = {static_cast<uint16_t>(iv.first), static_cast<uint16_t>(glyph),
+                                                static_cast<uint16_t>(w - s.packedIntervals)};
+    }
+    // The validation pass sized the buffer from these same records; stop rather than overrun
+    // if the file changed under us.
+    if (iv.first < nextCp || iv.last < iv.first || iv.last > UINT16_MAX ||
+        static_cast<uint32_t>(w - s.packedIntervals) + varintSize(iv.first - nextCp) + varintSize(span - 1) >
+            packedBytes) {
+      LOG_ERR("SDCF", "Style %u: packed intervals overran %u B", styleIdx, packedBytes);
+      freeAll();
+      return false;
+    }
+    w = writeVarint(w, iv.first - nextCp);
+    w = writeVarint(w, span - 1);
+    nextCp = iv.last + 1;
+    glyph += span;
+  }
+  s.packBlockCount = packBlockCount;
+  s.packedBytes = packedBytes;
+  s.intervalsArePacked = true;
+  return true;
+}
+
+bool SdCardFont::readBmpIntervals(HalFile& file, PerStyle& s, const uint8_t styleIdx) {
+  EpdUnicodeInterval iv{};
+  s.bmpIntervals = new (std::nothrow) PerStyle::BmpInterval16[s.residentIntervalCount];
+  if (!s.bmpIntervals) {
+    // Size AND heap state: a failure here says nothing on its own -- the table is a few
+    // hundred bytes for a typical CJK font, so the interesting number is what the heap
+    // could still hand out when even that did not fit.
+    LOG_ERR("SDCF", "Failed to allocate compact intervals for style %u: %u x 6 = %u B (free=%u largest=%u)", styleIdx,
+            s.residentIntervalCount, s.residentIntervalCount * 6u,
+            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
+            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+    freeAll();
+    return false;
+  }
+  for (uint32_t j = 0; j < s.residentIntervalCount; ++j) {
+    if (file.read(reinterpret_cast<uint8_t*>(&iv), sizeof(iv)) != sizeof(iv)) {
+      LOG_ERR("SDCF", "Failed to read compact interval %u for style %u", j, styleIdx);
+      freeAll();
+      return false;
+    }
+    s.bmpIntervals[j] = {static_cast<uint16_t>(iv.first), static_cast<uint16_t>(iv.last),
+                         static_cast<uint16_t>(iv.offset)};
+  }
+  s.intervalsAreBmp16 = true;
+  return true;
+}
+
+bool SdCardFont::readFullIntervals(HalFile& file, PerStyle& s, const uint8_t styleIdx) {
+  s.fullIntervals = psramNewArray<EpdUnicodeInterval>(s.header.intervalCount);
+  if (!s.fullIntervals) {
+    LOG_ERR("SDCF", "Failed to allocate %u intervals for style %u: %u B (free=%u largest=%u)", s.residentIntervalCount,
+            styleIdx, static_cast<unsigned>(s.residentIntervalCount * sizeof(EpdUnicodeInterval)),
+            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
+            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+    freeAll();
+    return false;
+  }
+  size_t intervalsBytes = s.residentIntervalCount * sizeof(EpdUnicodeInterval);
+  if (file.read(reinterpret_cast<uint8_t*>(s.fullIntervals), intervalsBytes) != static_cast<int>(intervalsBytes)) {
+    LOG_ERR("SDCF", "Failed to read intervals for style %u", styleIdx);
+    freeAll();
+    return false;
+  }
+  return true;
+}
+
+void SdCardFont::registerIntervals(const PerStyle& s) {
+  // Offer the complete table to later loads. With the registry full it stays private.
+  RegistryLock lock;
+  for (auto& entry : sharedIntervals) {
+    if (entry.key()) continue;
+    entry.full = s.fullIntervals;
+    entry.bmp = s.bmpIntervals;
+    entry.packed = s.packedIntervals;
+    entry.blocks = s.packBlocks;
+    entry.residentCount = s.residentIntervalCount;
+    entry.packBlockCount = s.packBlockCount;
+    entry.packedBytes = s.packedBytes;
+    entry.refs = 1;
+    break;
+  }
+}
+
+bool SdCardFont::loadStyleIntervals(HalFile& file, const uint8_t styleIdx) {
+  auto& s = styleData(styleIdx);
+
+  if (!file.seekSet(s.intervalsFileOffset)) {
+    LOG_ERR("SDCF", "Failed to seek to intervals for style %u", styleIdx);
+    freeAll();
+    return false;
+  }
+
+  IntervalScan scan;
+  scan.canUseBmp16 = s.header.glyphCount <= UINT16_MAX;
+
+  // A loaded table with this exact content -- another style of this file, or another size of
+  // this family -- is shared instead of copied (see SharedIntervals). That saves the PEAK too:
+  // allocating first and de-duplicating afterwards would still need both tables at once, which
+  // is what fails on a tight heap. The comparison rides along with the validation read below,
+  // so it costs no second pass and no buffer. A table stays a candidate only while it has
+  // matched every resident record so far. The lock keeps the candidates alive until the
+  // decision; a font whose above-BMP tail differs can still share its resident runs.
+  RegistryLock registryLock;
+  for (size_t k = 0; k < MAX_SHARED_INTERVALS; k++) {
+    if (sharedIntervals[k].key()) scan.shareCandidates |= static_cast<uint16_t>(1u << k);
+  }
+  if (!validateIntervals(file, s, styleIdx, scan)) return false;
+  const uint32_t packBlockCount = (s.residentIntervalCount + PerStyle::PACK_BLOCK - 1) / PerStyle::PACK_BLOCK;
+  const bool usePacked = scan.canUseBmp16 && s.residentIntervalCount > PerStyle::PACK_BLOCK * 4 &&
+                         scan.packedBytes <= UINT16_MAX &&
+                         scan.packedBytes + packBlockCount * sizeof(PerStyle::PackBlock) < s.residentIntervalCount * 6u;
+
+  // Survived every resident record: share that table instead of allocating a copy.
+  const bool shared = shareIntervals(s, styleIdx, scan, usePacked);
+
+  // A shared table holds a reference now; a private one is registered once it is complete.
+  registryLock.unlock();
+
+  // Only the allocate-and-read path needs the records again; a shared style is done.
+  if (!shared) {
+    if (!file.seekSet(s.intervalsFileOffset)) {
+      LOG_ERR("SDCF", "Failed to seek back to intervals for style %u", styleIdx);
+      freeAll();
+      return false;
+    }
+    const bool complete = usePacked          ? readPackedIntervals(file, s, styleIdx, scan.packedBytes, packBlockCount)
+                          : scan.canUseBmp16 ? readBmpIntervals(file, s, styleIdx)
+                                             : readFullIntervals(file, s, styleIdx);
+    if (!complete) return false;
+    registerIntervals(s);
+  }
+  if (s.tailIntervalCount > 0 || s.intervalsArePacked) {
+    const uint32_t residentBytes =
+        s.intervalsArePacked
+            ? s.packedBytes + s.packBlockCount * static_cast<uint32_t>(sizeof(PerStyle::PackBlock))
+            : s.residentIntervalCount * (s.intervalsAreBmp16 ? 6u : static_cast<uint32_t>(sizeof(EpdUnicodeInterval)));
+    LOG_DBG("SDCF", "Style %u: %u resident intervals (%u bytes%s), %u above-BMP intervals stay on card", styleIdx,
+            s.residentIntervalCount, residentBytes, s.intervalsArePacked ? ", packed" : "", s.tailIntervalCount);
+  }
+  return true;
+}
+
+void SdCardFont::initLoadedStyle(HalFile& file, const uint8_t styleIdx, const uint32_t shapingOffset) {
+  auto& s = styleData(styleIdx);
+  memset(&s.stubData, 0, sizeof(s.stubData));
+  s.stubData.advanceY = s.header.advanceY;
+  s.stubData.ascender = s.header.ascender;
+  s.stubData.descender = s.header.descender;
+  s.stubData.is2Bit = s.header.is2Bit;
+
+  s.epdFont.data = &s.stubData;
+  // A bad shaping section only costs complex-script shaping, not the font.
+  // Page caches store the layout font's glyph IDs, so its hash joins the font's.
+  if (shapingOffset != 0 && loadShapingSection(file, styleIdx, shapingOffset)) {
+    contentHash_ = fnv1a(reinterpret_cast<const uint8_t*>(&s.shapingBlobKey), sizeof(s.shapingBlobKey), contentHash_);
+  }
+  applyGlyphMissCallback(styleIdx);
+}
+
+void SdCardFont::logLoadedStyles(const char* path) const {
+  LOG_DBG("SDCF", "Loaded: %s (v%u, %u styles)", path, CPFONT_VERSION, styleCount_);
+  for (uint8_t i = 0; i < MAX_STYLES; i++) {
+    if (!hasStyle(i)) continue;
+    const auto& h = styleData(i).header;
+    LOG_DBG("SDCF", "  style[%u]: %u intervals, %u glyphs, advY=%u, asc=%d, desc=%d, kernL=%u, kernR=%u, ligs=%u", i,
+            h.intervalCount, h.glyphCount, h.advanceY, h.ascender, h.descender, h.kernLeftEntryCount,
+            h.kernRightEntryCount, h.ligaturePairCount);
+  }
+}
+
+bool SdCardFont::load(const char* path) {
+  freeAll();
+  if (strlen(path) >= sizeof(filePath_)) {
+    LOG_ERR("SDCF", "Path too long (%zu bytes, max %zu)", strlen(path), sizeof(filePath_) - 1);
+    return false;
+  }
+  strncpy(filePath_, path, sizeof(filePath_) - 1);
+  filePath_[sizeof(filePath_) - 1] = '\0';
+
+  HalFile file;
+  if (!Storage.openFileForRead("SDCF", path, file)) {
+    LOG_ERR("SDCF", "Failed to open .cpfont: %s", path);
+    return false;
+  }
+  fileSize_ = static_cast<uint32_t>(file.fileSize());
+  corruptGlyphsLogged_ = 0;
+
+  // A failed step frees what load() allocated so far; no style may be used after it.
+  bool is2Bit = false;
+  uint32_t hash = 0;
+  if (!readFileHeader(file, is2Bit, hash)) return false;
+
   uint32_t shapingOffsets[MAX_STYLES] = {};
-  for (uint8_t i = 0; i < styleCount; i++) {
-    uint8_t tocBuf[STYLE_TOC_ENTRY_SIZE];
-    if (file.read(tocBuf, STYLE_TOC_ENTRY_SIZE) != STYLE_TOC_ENTRY_SIZE) {
-      LOG_ERR("SDCF", "Failed to read style TOC entry %u", i);
-      freeAll();
-      return false;
-    }
-
-    // Accumulate TOC entry into content hash
-    hash = fnv1a(tocBuf, STYLE_TOC_ENTRY_SIZE, hash);
-
-    uint8_t styleId = tocBuf[0];
-    if (styleId >= MAX_STYLES) {
-      LOG_ERR("SDCF", "Invalid styleId %u in TOC", styleId);
-      file.close();
-      freeAll();
-      return false;
-    }
-
-    if (hasStyle(styleId)) {
-      // A repeated id would leave one record unreachable and its style silently replaced.
-      LOG_ERR("SDCF", "Duplicate styleId %u in TOC", styleId);
-      file.close();
-      freeAll();
-      return false;
-    }
-    styleSlots_[styleId] = static_cast<uint8_t>(i + 1);
-    auto& s = styleData(styleId);
-    s.header.intervalCount = readU32(tocBuf + 4);
-    s.header.glyphCount = readU32(tocBuf + 8);
-    s.header.advanceY = tocBuf[12];
-    s.header.ascender = readI16(tocBuf + 13);
-    s.header.descender = readI16(tocBuf + 15);
-    s.header.kernLeftEntryCount = readU16(tocBuf + 17);
-    s.header.kernRightEntryCount = readU16(tocBuf + 19);
-    s.header.kernLeftClassCount = tocBuf[21];
-    s.header.kernRightClassCount = tocBuf[22];
-    s.header.ligaturePairCount = tocBuf[23];
-    s.header.is2Bit = is2Bit;
-
-    // Sanity-check counts to reject malformed files before allocating.
-    // Kern class counts are uint8 (bounded by type). Entry counts are uint16
-    // but in practice a sane font has far fewer than 4096 per-side kern entries.
-    // CJK fonts can have many sparse intervals (one per contiguous glyph run),
-    // so MAX_INTERVALS is set to 16384 to accommodate full CJK coverage.
-    static constexpr uint32_t MAX_INTERVALS = 16384;
-    static constexpr uint32_t MAX_GLYPHS = 65536;
-    static constexpr uint32_t MAX_KERN_ENTRIES = 4096;
-    if (s.header.intervalCount > MAX_INTERVALS || s.header.glyphCount > MAX_GLYPHS ||
-        s.header.kernLeftEntryCount > MAX_KERN_ENTRIES || s.header.kernRightEntryCount > MAX_KERN_ENTRIES) {
-      LOG_ERR("SDCF", "Style %u: unreasonable counts (iv=%u, gl=%u, kL=%u, kR=%u)", styleId, s.header.intervalCount,
-              s.header.glyphCount, s.header.kernLeftEntryCount, s.header.kernRightEntryCount);
-      file.close();
-      freeAll();
-      return false;
-    }
-
-    uint32_t dataOffset = readU32(tocBuf + 24);
-    computeStyleFileOffsets(s, dataOffset);
-    // Formerly reserved: files without shaping data carry zero here.
-    shapingOffsets[styleId] = readU32(tocBuf + 28);
+  for (uint8_t i = 0; i < styleCount_; i++) {
+    if (!readStyleTocEntry(file, i, is2Bit, hash, shapingOffsets)) return false;
   }
 
   contentHash_ = hash;
@@ -922,265 +1246,13 @@ bool SdCardFont::load(const char* path) {
   // of always-resident heap just for lookup metadata.
   for (uint8_t i = 0; i < MAX_STYLES; i++) {
     if (!hasStyle(i)) continue;
-    auto& s = styleData(i);
-
-    if (!file.seekSet(s.intervalsFileOffset)) {
-      LOG_ERR("SDCF", "Failed to seek to intervals for style %u", i);
-      freeAll();
-      return false;
-    }
-
-    // Validate interval contents before any later code (findGlobalGlyphIndex,
-    // glyph reads) trusts them. A malformed file could otherwise drive
-    // out-of-range glyph indices into bogus on-disk reads.
-    bool canUseBmp16 = s.header.glyphCount <= UINT16_MAX;
-    uint32_t expectedOffset = 0;
-    uint32_t prevLast = 0;
-    uint32_t packedBytes = 0;
-    EpdUnicodeInterval iv{};
-    PerStyle::PackCursor shareCursors[MAX_SHARED_INTERVALS] = {};
-
-    // A loaded table with this exact content -- another style of this file, or another size of
-    // this family -- is shared instead of copied (see SharedIntervals). That saves the PEAK too:
-    // allocating first and de-duplicating afterwards would still need both tables at once, which
-    // is what fails on a tight heap. The comparison rides along with the validation read below,
-    // so it costs no second pass and no buffer. A table stays a candidate only while it has
-    // matched every resident record so far. The lock keeps the candidates alive until the
-    // decision; a font whose above-BMP tail differs can still share its resident runs.
-    RegistryLock registryLock;
-    uint16_t shareCandidates = 0;
-    for (size_t k = 0; k < MAX_SHARED_INTERVALS; k++) {
-      if (sharedIntervals[k].key()) shareCandidates |= static_cast<uint16_t>(1u << k);
-    }
-    for (uint32_t j = 0; j < s.header.intervalCount; ++j) {
-      if (file.read(reinterpret_cast<uint8_t*>(&iv), sizeof(iv)) != sizeof(iv)) {
-        LOG_ERR("SDCF", "Failed to read interval %u for style %u", j, i);
-        freeAll();
-        return false;
-      }
-      if (iv.first > iv.last) {
-        LOG_ERR("SDCF", "Style %u: invalid interval %u (first 0x%lX > last 0x%lX)", i, j,
-                static_cast<unsigned long>(iv.first), static_cast<unsigned long>(iv.last));
-        file.close();
-        freeAll();
-        return false;
-      }
-      const uint32_t span = iv.last - iv.first + 1;
-      const bool overlapsPrev = (j > 0 && iv.first <= prevLast);
-      const bool spanTooBig = (span > s.header.glyphCount);
-      const bool offsetMismatch = (iv.offset != expectedOffset);
-      const bool offsetOverruns = (iv.offset > s.header.glyphCount - span);
-      if (overlapsPrev || spanTooBig || offsetMismatch || offsetOverruns) {
-        LOG_ERR("SDCF", "Style %u: invalid interval layout at %u (overlap=%d span=%u offMis=%d offOver=%d)", i, j,
-                overlapsPrev, span, offsetMismatch, offsetOverruns);
-        file.close();
-        freeAll();
-        return false;
-      }
-      // Intervals are sorted, so the first one reaching past the BMP starts the tail that
-      // stays on the card (see PerStyle::tailIntervalCount).
-      if (iv.first > UINT16_MAX) {
-        if (s.tailIntervalCount == 0) s.residentIntervalCount = j;
-        s.tailIntervalCount++;
-      } else {
-        if (iv.last > UINT16_MAX || iv.offset > UINT16_MAX) canUseBmp16 = false;
-        packedBytes += varintSize(iv.first - (j == 0 ? 0 : prevLast + 1)) + varintSize(span - 1);
-      }
-      // Only the resident runs are shared; each font keeps its own above-BMP tail on the card.
-      for (size_t k = 0; iv.first <= UINT16_MAX && k < MAX_SHARED_INTERVALS && shareCandidates != 0; k++) {
-        if ((shareCandidates & (1u << k)) == 0) continue;
-        EpdUnicodeInterval rec{};
-        const bool same = residentRecord(viewOf(&sharedIntervals[k]), j, shareCursors[k], rec) &&
-                          rec.first == iv.first && rec.last == iv.last && rec.offset == iv.offset;
-        if (!same) shareCandidates &= static_cast<uint16_t>(~(1u << k));
-      }
-      expectedOffset += span;
-      prevLast = iv.last;
-    }
-    if (s.tailIntervalCount == 0) s.residentIntervalCount = s.header.intervalCount;
-    s.tailIntervalFileOffset =
-        s.intervalsFileOffset + s.residentIntervalCount * static_cast<uint32_t>(sizeof(EpdUnicodeInterval));
-    const uint32_t packBlockCount = (s.residentIntervalCount + PerStyle::PACK_BLOCK - 1) / PerStyle::PACK_BLOCK;
-    const bool usePacked = canUseBmp16 && s.residentIntervalCount > PerStyle::PACK_BLOCK * 4 &&
-                           packedBytes <= UINT16_MAX &&
-                           packedBytes + packBlockCount * sizeof(PerStyle::PackBlock) < s.residentIntervalCount * 6u;
-
-    // Survived every resident record: share that table instead of allocating a copy.
-    bool shared = false;
-    for (size_t k = 0; k < MAX_SHARED_INTERVALS && shareCandidates != 0; k++) {
-      if ((shareCandidates & (1u << k)) == 0) continue;
-      auto& entry = sharedIntervals[k];
-      // Identical runs can still be held in another resident form when the two fonts disagree on
-      // glyph count; aliasing across forms would misread the table.
-      const bool entryPacked = entry.packed != nullptr;
-      const bool entryBmp16 = !entryPacked && entry.bmp != nullptr;
-      if (entry.residentCount != s.residentIntervalCount || entryPacked != usePacked ||
-          (!usePacked && entryBmp16 != canUseBmp16)) {
-        continue;
-      }
-      // The tables are never written after loading, hence the const_casts.
-      s.fullIntervals = static_cast<EpdUnicodeInterval*>(const_cast<void*>(entry.full));
-      s.bmpIntervals = static_cast<PerStyle::BmpInterval16*>(const_cast<void*>(entry.bmp));
-      s.packedIntervals = static_cast<uint8_t*>(const_cast<void*>(entry.packed));
-      s.packBlocks = static_cast<PerStyle::PackBlock*>(const_cast<void*>(entry.blocks));
-      s.packBlockCount = entry.packBlockCount;
-      s.packedBytes = entry.packedBytes;
-      s.intervalsArePacked = entryPacked;
-      s.intervalsAreBmp16 = entryBmp16;
-      entry.refs++;
-      shared = true;
-      LOG_DBG("SDCF", "Style %u: sharing a loaded %u-interval table (%u B not allocated)", i, s.residentIntervalCount,
-              entryPacked
-                  ? s.packedBytes + s.packBlockCount * static_cast<uint32_t>(sizeof(PerStyle::PackBlock))
-                  : s.residentIntervalCount * (entryBmp16 ? 6u : static_cast<uint32_t>(sizeof(EpdUnicodeInterval))));
-      break;
-    }
-
-    // A shared table holds a reference now; a private one is registered once it is complete.
-    registryLock.unlock();
-
-    // Only the allocate-and-read path below needs the records again; a shared style is done.
-    if (!shared && !file.seekSet(s.intervalsFileOffset)) {
-      LOG_ERR("SDCF", "Failed to seek back to intervals for style %u", i);
-      freeAll();
-      return false;
-    }
-
-    if (shared) {
-      // Fall through to the per-style stub/metadata setup below without touching the table.
-    } else if (usePacked) {
-      s.packedIntervals = new (std::nothrow) uint8_t[packedBytes];
-      s.packBlocks = new (std::nothrow) PerStyle::PackBlock[packBlockCount];
-      if (!s.packedIntervals || !s.packBlocks) {
-        LOG_ERR("SDCF", "Failed to allocate packed intervals for style %u: %u + %u B (free=%u largest=%u)", i,
-                packedBytes, static_cast<unsigned>(packBlockCount * sizeof(PerStyle::PackBlock)),
-                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
-                static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
-        freeAll();
-        return false;
-      }
-      uint8_t* w = s.packedIntervals;
-      uint32_t nextCp = 0;
-      uint32_t glyph = 0;
-      for (uint32_t j = 0; j < s.residentIntervalCount; ++j) {
-        if (file.read(reinterpret_cast<uint8_t*>(&iv), sizeof(iv)) != sizeof(iv)) {
-          LOG_ERR("SDCF", "Failed to read packed interval %u for style %u", j, i);
-          freeAll();
-          return false;
-        }
-        const uint32_t span = iv.last - iv.first + 1;
-        if (j % PerStyle::PACK_BLOCK == 0) {
-          s.packBlocks[j / PerStyle::PACK_BLOCK] = {static_cast<uint16_t>(iv.first), static_cast<uint16_t>(glyph),
-                                                    static_cast<uint16_t>(w - s.packedIntervals)};
-        }
-        // The validation pass sized the buffer from these same records; stop rather than overrun
-        // if the file changed under us.
-        if (iv.first < nextCp || iv.last < iv.first || iv.last > UINT16_MAX ||
-            static_cast<uint32_t>(w - s.packedIntervals) + varintSize(iv.first - nextCp) + varintSize(span - 1) >
-                packedBytes) {
-          LOG_ERR("SDCF", "Style %u: packed intervals overran %u B", i, packedBytes);
-          freeAll();
-          return false;
-        }
-        w = writeVarint(w, iv.first - nextCp);
-        w = writeVarint(w, span - 1);
-        nextCp = iv.last + 1;
-        glyph += span;
-      }
-      s.packBlockCount = packBlockCount;
-      s.packedBytes = packedBytes;
-      s.intervalsArePacked = true;
-    } else if (canUseBmp16) {
-      s.bmpIntervals = new (std::nothrow) PerStyle::BmpInterval16[s.residentIntervalCount];
-      if (!s.bmpIntervals) {
-        // Size AND heap state: a failure here says nothing on its own -- the table is a few
-        // hundred bytes for a typical CJK font, so the interesting number is what the heap
-        // could still hand out when even that did not fit.
-        LOG_ERR("SDCF", "Failed to allocate compact intervals for style %u: %u x 6 = %u B (free=%u largest=%u)", i,
-                s.residentIntervalCount, s.residentIntervalCount * 6u,
-                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
-                static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
-        freeAll();
-        return false;
-      }
-      for (uint32_t j = 0; j < s.residentIntervalCount; ++j) {
-        if (file.read(reinterpret_cast<uint8_t*>(&iv), sizeof(iv)) != sizeof(iv)) {
-          LOG_ERR("SDCF", "Failed to read compact interval %u for style %u", j, i);
-          freeAll();
-          return false;
-        }
-        s.bmpIntervals[j] = {static_cast<uint16_t>(iv.first), static_cast<uint16_t>(iv.last),
-                             static_cast<uint16_t>(iv.offset)};
-      }
-      s.intervalsAreBmp16 = true;
-    } else {
-      s.fullIntervals = psramNewArray<EpdUnicodeInterval>(s.header.intervalCount);
-      if (!s.fullIntervals) {
-        LOG_ERR("SDCF", "Failed to allocate %u intervals for style %u: %u B (free=%u largest=%u)",
-                s.residentIntervalCount, i, static_cast<unsigned>(s.residentIntervalCount * sizeof(EpdUnicodeInterval)),
-                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
-                static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
-        freeAll();
-        return false;
-      }
-      size_t intervalsBytes = s.residentIntervalCount * sizeof(EpdUnicodeInterval);
-      if (file.read(reinterpret_cast<uint8_t*>(s.fullIntervals), intervalsBytes) != static_cast<int>(intervalsBytes)) {
-        LOG_ERR("SDCF", "Failed to read intervals for style %u", i);
-        freeAll();
-        return false;
-      }
-    }
-    if (!shared) {
-      // Offer the complete table to later loads. With the registry full it stays private.
-      RegistryLock lock;
-      for (auto& entry : sharedIntervals) {
-        if (entry.key()) continue;
-        entry.full = s.fullIntervals;
-        entry.bmp = s.bmpIntervals;
-        entry.packed = s.packedIntervals;
-        entry.blocks = s.packBlocks;
-        entry.residentCount = s.residentIntervalCount;
-        entry.packBlockCount = s.packBlockCount;
-        entry.packedBytes = s.packedBytes;
-        entry.refs = 1;
-        break;
-      }
-    }
-    if (s.tailIntervalCount > 0 || s.intervalsArePacked) {
-      const uint32_t residentBytes =
-          s.intervalsArePacked ? s.packedBytes + s.packBlockCount * static_cast<uint32_t>(sizeof(PerStyle::PackBlock))
-                               : s.residentIntervalCount *
-                                     (s.intervalsAreBmp16 ? 6u : static_cast<uint32_t>(sizeof(EpdUnicodeInterval)));
-      LOG_DBG("SDCF", "Style %u: %u resident intervals (%u bytes%s), %u above-BMP intervals stay on card", i,
-              s.residentIntervalCount, residentBytes, s.intervalsArePacked ? ", packed" : "", s.tailIntervalCount);
-    }
-
-    // Initialize stub data
-    memset(&s.stubData, 0, sizeof(s.stubData));
-    s.stubData.advanceY = s.header.advanceY;
-    s.stubData.ascender = s.header.ascender;
-    s.stubData.descender = s.header.descender;
-    s.stubData.is2Bit = s.header.is2Bit;
-
-    s.epdFont.data = &s.stubData;
-    // A bad shaping section only costs complex-script shaping, not the font.
-    // Page caches store the layout font's glyph IDs, so its hash joins the font's.
-    if (shapingOffsets[i] != 0 && loadShapingSection(file, i, shapingOffsets[i])) {
-      contentHash_ = fnv1a(reinterpret_cast<const uint8_t*>(&s.shapingBlobKey), sizeof(s.shapingBlobKey), contentHash_);
-    }
-    applyGlyphMissCallback(i);
+    if (!loadStyleIntervals(file, i)) return false;
+    initLoadedStyle(file, i, shapingOffsets[i]);
   }
 
   loaded_ = true;
 
-  LOG_DBG("SDCF", "Loaded: %s (v%u, %u styles)", path, CPFONT_VERSION, styleCount_);
-  for (uint8_t i = 0; i < MAX_STYLES; i++) {
-    if (!hasStyle(i)) continue;
-    const auto& h = styleData(i).header;
-    LOG_DBG("SDCF", "  style[%u]: %u intervals, %u glyphs, advY=%u, asc=%d, desc=%d, kernL=%u, kernR=%u, ligs=%u", i,
-            h.intervalCount, h.glyphCount, h.advanceY, h.ascender, h.descender, h.kernLeftEntryCount,
-            h.kernRightEntryCount, h.ligaturePairCount);
-  }
+  logLoadedStyles(path);
   return true;
 }
 
@@ -1337,14 +1409,7 @@ int SdCardFont::prewarm(const char* utf8Text, uint8_t styleMask, bool metadataOn
   return prewarm(&singleTextGetter, utf8Text, 1, styleMask, metadataOnly, loadKernLig, accumulate);
 }
 
-int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, uint8_t styleMask, bool metadataOnly,
-                        bool loadKernLig, bool accumulate) {
-  if (!loaded_ || getter == nullptr) return -1;
-  styleMask = resolveStyleMask(styleMask);
-  if (styleMask == 0) return 0;
-
-  unsigned long startMs = millis();
-
+uint32_t SdCardFont::prewarmCodepointBudget(const uint8_t styleMask) const {
   // Cap the unique-codepoint budget by what the heap can actually hold as a
   // full mini arena (glyph structs + bitmaps, working headroom left over).
   // Multi-string batches only: a several-hundred-chapter CJK table of
@@ -1357,43 +1422,32 @@ int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, 
   // Hangul ink boxes run well under the advanceY-squared em estimate, which
   // otherwise roughly halves the usable budget.
   uint32_t cpBudget = MAX_PAGE_GLYPHS;
-  if (!metadataOnly && textCount > 1) {
-    uint8_t refStyle = MAX_STYLES;
-    for (uint8_t si = 0; si < MAX_STYLES && refStyle == MAX_STYLES; si++) {
-      if ((styleMask & (1 << si)) && hasStyle(si)) refStyle = si;
+  uint8_t refStyle = MAX_STYLES;
+  for (uint8_t si = 0; si < MAX_STYLES && refStyle == MAX_STYLES; si++) {
+    if ((styleMask & (1 << si)) && hasStyle(si)) refStyle = si;
+  }
+  if (refStyle < MAX_STYLES) {
+    const auto& s = styleData(refStyle);
+    const uint32_t bpp = s.header.is2Bit ? 2 : 1;
+    uint32_t bitmapPerGlyph = (static_cast<uint32_t>(s.header.advanceY) * s.header.advanceY * bpp) / 8 + 4;
+    if (s.miniGlyphCount > 0 && s.miniBitmapUsed > 0) {
+      bitmapPerGlyph = s.miniBitmapUsed / s.miniGlyphCount;
     }
-    if (refStyle < MAX_STYLES) {
-      const auto& s = styleData(refStyle);
-      const uint32_t bpp = s.header.is2Bit ? 2 : 1;
-      uint32_t bitmapPerGlyph = (static_cast<uint32_t>(s.header.advanceY) * s.header.advanceY * bpp) / 8 + 4;
-      if (s.miniGlyphCount > 0 && s.miniBitmapUsed > 0) {
-        bitmapPerGlyph = s.miniBitmapUsed / s.miniGlyphCount;
-      }
-      const uint32_t perGlyph = bitmapPerGlyph + sizeof(EpdGlyph);
-      constexpr uint32_t PREWARM_HEAP_HEADROOM = 16 * 1024;
-      const uint32_t freeHeap = ESP.getFreeHeap();
-      const uint32_t budgetBytes = freeHeap > PREWARM_HEAP_HEADROOM ? freeHeap - PREWARM_HEAP_HEADROOM : 0;
-      const uint32_t budgetGlyphs = budgetBytes / (perGlyph > 0 ? perGlyph : 1);
-      if (budgetGlyphs < cpBudget) {
-        cpBudget = budgetGlyphs;
-      }
+    const uint32_t perGlyph = bitmapPerGlyph + sizeof(EpdGlyph);
+    constexpr uint32_t PREWARM_HEAP_HEADROOM = 16 * 1024;
+    const uint32_t freeHeap = ESP.getFreeHeap();
+    const uint32_t budgetBytes = freeHeap > PREWARM_HEAP_HEADROOM ? freeHeap - PREWARM_HEAP_HEADROOM : 0;
+    const uint32_t budgetGlyphs = budgetBytes / (perGlyph > 0 ? perGlyph : 1);
+    if (budgetGlyphs < cpBudget) {
+      cpBudget = budgetGlyphs;
     }
   }
-  if (cpBudget == 0) return -1;
+  return cpBudget;
+}
 
-  // Step 1: Extract unique codepoints from the UTF-8 texts (shared across all styles).
-  // Dedup uses O(n^2) linear scan — worst case is MAX_PAGE_GLYPHS (512) unique codepoints
-  // = ~131K comparisons, but in practice pages contain far fewer unique codepoints so the
-  // actual cost is much lower. This is dwarfed by SD I/O that follows. Alternatives (hash
-  // set, bitmap) exceed the 256-byte stack limit or add template bloat.
-  // Heap-allocated: MAX_PAGE_GLYPHS * 4 = 2048 bytes, too large for stack (limit < 256 bytes)
-  std::unique_ptr<uint32_t[]> codepoints(new (std::nothrow) uint32_t[MAX_PAGE_GLYPHS]);
-  if (!codepoints) {
-    LOG_ERR("SDCF", "Failed to allocate codepoint buffer (%u bytes)", MAX_PAGE_GLYPHS * 4);
-    return -1;
-  }
+uint32_t SdCardFont::collectPrewarmCodepoints(TextGetter getter, const void* ctx, const uint32_t textCount,
+                                              const uint32_t cpBudget, uint32_t* codepoints) {
   uint32_t cpCount = 0;
-
   for (uint32_t ti = 0; ti < textCount && cpCount < cpBudget; ti++) {
     const char* text = getter(ctx, ti);
     if (text == nullptr) continue;
@@ -1429,45 +1483,103 @@ int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, 
       codepoints[cpCount++] = REPLACEMENT_GLYPH;
     }
   }
+  return cpCount;
+}
+
+void SdCardFont::addLigatureOutputs(const uint8_t styleMask, uint32_t* codepoints, uint32_t& cpCount) {
+  for (uint8_t si = 0; si < MAX_STYLES; si++) {
+    if (!(styleMask & (1 << si)) || !hasStyle(si)) continue;
+    auto& s = styleData(si);
+
+    loadStyleKernLigatureData(s);
+    if (s.ligaturePairs && s.header.ligaturePairCount > 0) {
+      for (uint8_t li = 0; li < s.header.ligaturePairCount && cpCount < MAX_PAGE_GLYPHS; li++) {
+        uint32_t leftCp = s.ligaturePairs[li].pair >> 16;
+        uint32_t rightCp = s.ligaturePairs[li].pair & 0xFFFF;
+        uint32_t outCp = s.ligaturePairs[li].ligatureCp;
+
+        bool hasLeft = false, hasRight = false;
+        for (uint32_t i = 0; i < cpCount; i++) {
+          if (codepoints[i] == leftCp) hasLeft = true;
+          if (codepoints[i] == rightCp) hasRight = true;
+          if (hasLeft && hasRight) break;
+        }
+        if (!hasLeft || !hasRight) continue;
+
+        bool hasOut = false;
+        for (uint32_t i = 0; i < cpCount; i++) {
+          if (codepoints[i] == outCp) {
+            hasOut = true;
+            break;
+          }
+        }
+        if (!hasOut) {
+          codepoints[cpCount++] = outCp;
+        }
+      }
+    }
+  }
+}
+
+int SdCardFont::prewarmLargestFit(const uint8_t styleIdx, const uint32_t* codepoints, const uint32_t cpCount,
+                                  const bool metadataOnly, const bool loadKernLig, const bool accumulate) {
+  int missedForStyle = PREWARM_ARENA_TOO_LARGE;
+  // The arena is one contiguous block, so a fragmented heap can fail it with
+  // ample free bytes. Retry with the estimated largest prefix, backing off
+  // if variable-size glyphs made that estimate too large.
+  const uint32_t perGlyph =
+      styleData(styleIdx).measuredBytesPerGlyph > 0 ? styleData(styleIdx).measuredBytesPerGlyph : 1;
+  const uint32_t maxAlloc = ESP.getMaxAllocHeap();
+  const uint32_t arenaBytes = maxAlloc > PREWARM_MAX_ALLOC_RESERVE ? maxAlloc - PREWARM_MAX_ALLOC_RESERVE : 0;
+  uint32_t fit = arenaBytes / perGlyph;
+  if (fit > cpCount) fit = cpCount;
+  while (fit > 0) {
+    LOG_DBG("SDCF", "Arena retry: %u -> %u glyphs (%uB/glyph, maxAlloc=%u)", cpCount, fit, perGlyph, maxAlloc);
+    missedForStyle = prewarmStyle(styleIdx, codepoints, fit, metadataOnly, loadKernLig, accumulate);
+    if (missedForStyle != PREWARM_ARENA_TOO_LARGE) break;
+    fit /= 2;
+  }
+  if (missedForStyle == PREWARM_ARENA_TOO_LARGE) {
+    // The ladder ran out: every prefix down to a single glyph failed to find a
+    // contiguous arena, so this style renders entirely uncached.
+    LOG_ERR("SDCF", "No mini bitmap arena for style %u at any size (%uB/glyph, maxAlloc=%u); %u glyphs uncached",
+            styleIdx, perGlyph, ESP.getMaxAllocHeap(), cpCount);
+    missedForStyle = static_cast<int>(cpCount);  // nothing resident
+  } else {
+    missedForStyle += static_cast<int>(cpCount - fit);  // the dropped suffix is absent too
+  }
+  return missedForStyle;
+}
+
+int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, uint8_t styleMask, bool metadataOnly,
+                        bool loadKernLig, bool accumulate) {
+  if (!loaded_ || getter == nullptr) return -1;
+  styleMask = resolveStyleMask(styleMask);
+  if (styleMask == 0) return 0;
+
+  unsigned long startMs = millis();
+
+  const uint32_t cpBudget = !metadataOnly && textCount > 1 ? prewarmCodepointBudget(styleMask) : MAX_PAGE_GLYPHS;
+  if (cpBudget == 0) return -1;
+
+  // Extract unique codepoints from the UTF-8 texts (shared across all styles).
+  // Dedup uses O(n^2) linear scan — worst case is MAX_PAGE_GLYPHS (512) unique codepoints
+  // = ~131K comparisons, but in practice pages contain far fewer unique codepoints so the
+  // actual cost is much lower. This is dwarfed by SD I/O that follows. Alternatives (hash
+  // set, bitmap) exceed the 256-byte stack limit or add template bloat.
+  // Heap-allocated: MAX_PAGE_GLYPHS * 4 = 2048 bytes, too large for stack (limit < 256 bytes)
+  std::unique_ptr<uint32_t[]> codepoints(new (std::nothrow) uint32_t[MAX_PAGE_GLYPHS]);
+  if (!codepoints) {
+    LOG_ERR("SDCF", "Failed to allocate codepoint buffer (%u bytes)", MAX_PAGE_GLYPHS * 4);
+    return -1;
+  }
+  uint32_t cpCount = collectPrewarmCodepoints(getter, ctx, textCount, cpBudget, codepoints.get());
 
   // Add ligature output codepoints from all styles being prewarmed.
   // Skip during metadata-only prewarm (layout measurement) to avoid loading
   // kern/lig data for all styles upfront (~22KB per style). Kern/lig is
   // loaded per-style in prewarmStyle() during the full render prewarm instead.
-  if (!metadataOnly && loadKernLig) {
-    for (uint8_t si = 0; si < MAX_STYLES; si++) {
-      if (!(styleMask & (1 << si)) || !hasStyle(si)) continue;
-      auto& s = styleData(si);
-
-      loadStyleKernLigatureData(s);
-      if (s.ligaturePairs && s.header.ligaturePairCount > 0) {
-        for (uint8_t li = 0; li < s.header.ligaturePairCount && cpCount < MAX_PAGE_GLYPHS; li++) {
-          uint32_t leftCp = s.ligaturePairs[li].pair >> 16;
-          uint32_t rightCp = s.ligaturePairs[li].pair & 0xFFFF;
-          uint32_t outCp = s.ligaturePairs[li].ligatureCp;
-
-          bool hasLeft = false, hasRight = false;
-          for (uint32_t i = 0; i < cpCount; i++) {
-            if (codepoints[i] == leftCp) hasLeft = true;
-            if (codepoints[i] == rightCp) hasRight = true;
-            if (hasLeft && hasRight) break;
-          }
-          if (!hasLeft || !hasRight) continue;
-
-          bool hasOut = false;
-          for (uint32_t i = 0; i < cpCount; i++) {
-            if (codepoints[i] == outCp) {
-              hasOut = true;
-              break;
-            }
-          }
-          if (!hasOut) {
-            codepoints[cpCount++] = outCp;
-          }
-        }
-      }
-    }
-  }
+  if (!metadataOnly && loadKernLig) addLigatureOutputs(styleMask, codepoints.get(), cpCount);
 
   // Sort codepoints for ordered interval building
   std::sort(codepoints.get(), codepoints.get() + cpCount);
@@ -1478,29 +1590,7 @@ int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, 
     if (!(styleMask & (1 << si)) || !hasStyle(si)) continue;
     int missedForStyle = prewarmStyle(si, codepoints.get(), cpCount, metadataOnly, loadKernLig, accumulate);
     if (missedForStyle == PREWARM_ARENA_TOO_LARGE) {
-      // The arena is one contiguous block, so a fragmented heap can fail it with
-      // ample free bytes. Retry with the estimated largest prefix, backing off
-      // if variable-size glyphs made that estimate too large.
-      const uint32_t perGlyph = styleData(si).measuredBytesPerGlyph > 0 ? styleData(si).measuredBytesPerGlyph : 1;
-      const uint32_t maxAlloc = ESP.getMaxAllocHeap();
-      const uint32_t arenaBytes = maxAlloc > PREWARM_MAX_ALLOC_RESERVE ? maxAlloc - PREWARM_MAX_ALLOC_RESERVE : 0;
-      uint32_t fit = arenaBytes / perGlyph;
-      if (fit > cpCount) fit = cpCount;
-      while (fit > 0) {
-        LOG_DBG("SDCF", "Arena retry: %u -> %u glyphs (%uB/glyph, maxAlloc=%u)", cpCount, fit, perGlyph, maxAlloc);
-        missedForStyle = prewarmStyle(si, codepoints.get(), fit, metadataOnly, loadKernLig, accumulate);
-        if (missedForStyle != PREWARM_ARENA_TOO_LARGE) break;
-        fit /= 2;
-      }
-      if (missedForStyle == PREWARM_ARENA_TOO_LARGE) {
-        // The ladder ran out: every prefix down to a single glyph failed to find a
-        // contiguous arena, so this style renders entirely uncached.
-        LOG_ERR("SDCF", "No mini bitmap arena for style %u at any size (%uB/glyph, maxAlloc=%u); %u glyphs uncached",
-                si, perGlyph, ESP.getMaxAllocHeap(), cpCount);
-        missedForStyle = static_cast<int>(cpCount);  // nothing resident
-      } else {
-        missedForStyle += static_cast<int>(cpCount - fit);  // the dropped suffix is absent too
-      }
+      missedForStyle = prewarmLargestFit(si, codepoints.get(), cpCount, metadataOnly, loadKernLig, accumulate);
     }
     totalMissed += missedForStyle;
   }
@@ -1509,67 +1599,58 @@ int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, 
   return totalMissed;
 }
 
-int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint32_t cpCount, bool metadataOnly,
-                             bool loadKernLig, bool accumulate) {
-  auto& s = styleData(styleIdx);
+struct SdCardFont::CpGlyphMapping {
+  uint32_t codepoint;
+  int32_t globalIndex;
+};
 
-  // Idle-prewarm hit: mini data persists across PrewarmScopes (resetStyleMiniData
-  // keeps it), so when the previous scope -- typically the idle prewarm of this
-  // exact page -- already loaded every requested codepoint the font covers, this
-  // page needs zero SD reads. A mini built metadata-only cannot serve a full
-  // request (no bitmaps). Any uncovered codepoint falls through to the rebuild.
-  if (s.miniGlyphCount > 0 && !(s.miniMetadataOnly && !metadataOnly)) {
-    bool covered = true;
-    int missedInMini = 0;
-    for (uint32_t i = 0; i < cpCount && covered; i++) {
-      const uint32_t cp = codepoints[i];
-      bool inMini = false;
-      for (uint32_t iv = 0; iv < s.miniIntervalCount; iv++) {
-        if (cp < s.miniIntervals[iv].first) break;  // intervals sorted ascending
-        if (cp <= s.miniIntervals[iv].last) {
-          inMini = true;
-          break;
-        }
-      }
-      if (inMini) continue;
-      if (findGlobalGlyphIndex(s, cp) < 0) {
-        missedInMini++;  // not in font coverage: the rebuild couldn't load it either
-      } else {
-        covered = false;
+bool SdCardFont::residentMiniCovers(const PerStyle& s, const uint32_t* codepoints, const uint32_t cpCount,
+                                    int& missed) const {
+  bool covered = true;
+  missed = 0;
+  for (uint32_t i = 0; i < cpCount && covered; i++) {
+    const uint32_t cp = codepoints[i];
+    bool inMini = false;
+    for (uint32_t iv = 0; iv < s.miniIntervalCount; iv++) {
+      if (cp < s.miniIntervals[iv].first) break;  // intervals sorted ascending
+      if (cp <= s.miniIntervals[iv].last) {
+        inMini = true;
+        break;
       }
     }
-    if (covered) {
-      // A kern-wanting request (reader path) can subset-hit a mini that a
-      // kern-free UI prewarm built: top up the kern matrix and ligatures without
-      // re-reading any glyphs. The matrix covers every resident glyph so later
-      // subset hits can skip it; a request-only matrix leaves them to rebuild.
-      if (!metadataOnly && loadKernLig && !s.miniKernBuilt) {
-        auto resident = makeUniqueNoThrow<uint32_t[]>(s.miniGlyphCount);
-        uint32_t residentCount = 0;
-        if (resident) {
-          for (uint32_t iv = 0; iv < s.miniIntervalCount; iv++) {
-            for (uint32_t cp = s.miniIntervals[iv].first;
-                 cp <= s.miniIntervals[iv].last && residentCount < s.miniGlyphCount; cp++) {
-              resident[residentCount++] = cp;
-            }
-          }
-        } else {
-          LOG_ERR("SDCF", "OOM: resident kern codepoints (%u) for style %u", s.miniGlyphCount, styleIdx);
-        }
-        const uint32_t* kernCps = resident ? resident.get() : codepoints;
-        const uint32_t kernCount = resident ? residentCount : cpCount;
-        if (loadStyleKernLigatureData(s)) {
-          s.miniKernBuilt = buildMiniKernMatrix(s, kernCps, kernCount) && resident != nullptr;
-          applyKernLigaturePointers(s, s.miniData);
-        }
-      }
-      return missedInMini;
+    if (inMini) continue;
+    if (findGlobalGlyphIndex(s, cp) < 0) {
+      missed++;  // not in font coverage: the rebuild couldn't load it either
+    } else {
+      covered = false;
     }
   }
+  return covered;
+}
 
-  // Trim oversized buffers only on a cache miss. Trimming when a scope closes
-  // would discard a freshly prefetched page before its actual draw. Count each
-  // rebuild once, retaining the arena until several pages use less than 3/4.
+void SdCardFont::addKernToResidentMini(PerStyle& s, const uint8_t styleIdx, const uint32_t* codepoints,
+                                       const uint32_t cpCount) {
+  auto resident = makeUniqueNoThrow<uint32_t[]>(s.miniGlyphCount);
+  uint32_t residentCount = 0;
+  if (resident) {
+    for (uint32_t iv = 0; iv < s.miniIntervalCount; iv++) {
+      for (uint32_t cp = s.miniIntervals[iv].first; cp <= s.miniIntervals[iv].last && residentCount < s.miniGlyphCount;
+           cp++) {
+        resident[residentCount++] = cp;
+      }
+    }
+  } else {
+    LOG_ERR("SDCF", "OOM: resident kern codepoints (%u) for style %u", s.miniGlyphCount, styleIdx);
+  }
+  const uint32_t* kernCps = resident ? resident.get() : codepoints;
+  const uint32_t kernCount = resident ? residentCount : cpCount;
+  if (loadStyleKernLigatureData(s)) {
+    s.miniKernBuilt = buildMiniKernMatrix(s, kernCps, kernCount) && resident != nullptr;
+    applyKernLigaturePointers(s, s.miniData);
+  }
+}
+
+void SdCardFont::releaseUnderusedMini(PerStyle& s) {
   if (s.miniHysteresisPending && s.miniBitmapCapacity > 0 && s.miniBitmapUsed > 0) {
     s.miniHysteresisPending = false;
     if (s.miniBitmapUsed < s.miniBitmapCapacity - s.miniBitmapCapacity / 4) {
@@ -1581,23 +1662,18 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
       s.miniUnderuseRuns = 0;
     }
   }
+}
 
-  // Incremental callers merge the resident mini's codepoints so the rebuild below
-  // accumulates instead of replacing. Screens draw several distinct fallback
-  // strings per refresh (file browser rows, chapter lists, the reader status
-  // bar after the page scope); replacing meant every string evicted every
-  // other string's glyphs, so each measure/draw re-hit the SD forever. With
-  // the union, residency converges after one pass and redraws are RAM-only.
-  // Over MAX_PAGE_GLYPHS the union is abandoned (request-only rebuild), which
-  // bounds mini RAM to the same worst case as a single dense page.
+std::unique_ptr<uint32_t[]> SdCardFont::mergeResidentCodepoints(PerStyle& s, const uint32_t*& codepoints,
+                                                                uint32_t& cpCount, bool& metadataOnly) {
   std::unique_ptr<uint32_t[]> unionCps;
-  if (accumulate && s.miniGlyphCount > 0 && s.miniIntervalCount > 0 && ESP.getFreeHeap() < MINI_RETAIN_MIN_FREE_HEAP) {
+  if (s.miniGlyphCount > 0 && s.miniIntervalCount > 0 && ESP.getFreeHeap() < MINI_RETAIN_MIN_FREE_HEAP) {
     // Heap-tight (e.g. a chapter list stacked over an open book). Size-aware:
     // a small union (a UI screen's worth of titles, a few KB) is exactly what
     // stops per-string eviction from re-reading the SD on every repaint, so
     // allow it as long as the estimated arena leaves headroom. Only when the
     // union would crowd the remaining heap (page-scale arenas) drop the
-    // retained data and rebuild request-only below: bounded like the
+    // retained data and let the caller rebuild request-only: bounded like the
     // pre-merge behavior, and the freed arena gives the small alloc room.
     const uint32_t unionMaxCount = s.miniGlyphCount + cpCount;  // pre-dedup upper bound
     const uint32_t avgBitmapBytes =
@@ -1608,7 +1684,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
       freeStyleMiniData(s);
     }
   }
-  if (accumulate && s.miniGlyphCount > 0 && s.miniIntervalCount > 0) {
+  if (s.miniGlyphCount > 0 && s.miniIntervalCount > 0) {
     const uint32_t unionMax = s.miniGlyphCount + cpCount;
     unionCps.reset(new (std::nothrow) uint32_t[unionMax]);
     if (unionCps) {
@@ -1647,12 +1723,251 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
       }
     }
   }
+  return unionCps;
+}
+
+void SdCardFont::buildMiniIntervals(PerStyle& s, const CpGlyphMapping* mappings, const uint32_t validCount) {
+  s.miniIntervalCount = 0;
+  uint32_t rangeStart = 0;
+  for (uint32_t i = 1; i <= validCount; i++) {
+    if (i == validCount || mappings[i].codepoint != mappings[i - 1].codepoint + 1) {
+      s.miniIntervals[s.miniIntervalCount].first = mappings[rangeStart].codepoint;
+      s.miniIntervals[s.miniIntervalCount].last = mappings[i - 1].codepoint;
+      s.miniIntervals[s.miniIntervalCount].offset = rangeStart;
+      s.miniIntervalCount++;
+      rangeStart = i;
+    }
+  }
+}
+
+bool SdCardFont::readMiniGlyphs(HalFile& file, PerStyle& s, const uint8_t styleIdx, const CpGlyphMapping* mappings,
+                                const uint32_t* readOrder, const uint32_t validCount, uint32_t& seekCount) {
+  // lastReadIndex tracks sequential reads to skip redundant seeks; INT32_MIN guarantees the first iteration always
+  // seeks to the correct offset (otherwise when gIdx == 0, the "gIdx != lastReadIndex + 1" check would be false and
+  // we'd read from the file's current position — the header — which decodes to a garbage EpdGlyph with a massive
+  // advanceX, inflating any word containing that codepoint beyond page width).
+  int32_t lastReadIndex = INT32_MIN;
+  for (uint32_t i = 0; i < validCount; i++) {
+    uint32_t mapIdx = readOrder[i];
+    int32_t gIdx = mappings[mapIdx].globalIndex;
+
+    uint32_t fileOff = s.glyphsFileOffset + static_cast<uint32_t>(gIdx) * sizeof(EpdGlyph);
+    if (gIdx != lastReadIndex + 1) {
+      if (!file.seekSet(fileOff)) {
+        LOG_ERR("SDCF", "Prewarm: failed to seek to glyph %d (style %u)", gIdx, styleIdx);
+        file.close();
+        freeStyleMiniData(s);
+        return false;
+      }
+      seekCount++;
+    }
+    if (file.read(reinterpret_cast<uint8_t*>(&s.miniGlyphs[mapIdx]), sizeof(EpdGlyph)) != sizeof(EpdGlyph)) {
+      LOG_ERR("SDCF", "Prewarm: short glyph read (style %u, glyph %d)", styleIdx, gIdx);
+      freeStyleMiniData(s);
+      return false;
+    }
+    if (!glyphEntryValid(s, s.miniGlyphs[mapIdx], mappings[mapIdx].codepoint)) {
+      s.miniGlyphs[mapIdx] = blankGlyph(styleIdx);
+    }
+    lastReadIndex = gIdx;
+  }
+  return true;
+}
+
+SdCardFont::ArenaStatus SdCardFont::prepareMiniBitmap(HalFile& file, PerStyle& s, const uint8_t styleIdx,
+                                                      std::unique_ptr<uint32_t[]>& readOrder,
+                                                      const uint32_t totalBitmapSize) {
+  // Release temporary allocations before replacing the large bitmap so their
+  // holes can coalesce with the old arena. Recreate only the small read order.
+  if (totalBitmapSize > s.miniBitmapCapacity) {
+    readOrder.reset();
+    psramDeleteArray(s.miniBitmap);
+    s.miniBitmap = nullptr;
+    s.miniBitmapCapacity = 0;
+    if (ESP.getMaxAllocHeap() < totalBitmapSize) {
+      // Growing metadata can split the old bitmap's free region. Reserve the
+      // bitmap before rebuilding that metadata; the reserved capacity makes
+      // this a single extra pass, with no recursive growth on the next pass.
+      freeStyleMiniData(s);
+      file = HalFile{};
+      if (!arenaLeavesHeadroom(totalBitmapSize)) {
+        LOG_DBG("SDCF", "Mini bitmap (%u bytes) would leave too little heap for style %u", totalBitmapSize, styleIdx);
+        return ArenaStatus::TooLarge;
+      }
+      bool bitmapReady = ensureArrayCapacity(s.miniBitmap, s.miniBitmapCapacity, totalBitmapSize);
+      if (!bitmapReady && hasAdvanceTable()) {
+        // Layout advances are rebuildable; release them before falling back to fewer glyphs.
+        const uint32_t largestBefore = ESP.getMaxAllocHeap();
+        clearPersistentCache();
+        LOG_DBG("SDCF", "Retrying bitmap after advance-cache release: maxAlloc=%u -> %u", largestBefore,
+                ESP.getMaxAllocHeap());
+        bitmapReady = ensureArrayCapacity(s.miniBitmap, s.miniBitmapCapacity, totalBitmapSize);
+      }
+      if (!bitmapReady) {
+        // Debug, not error: see the last TooLarge return below.
+        LOG_DBG("SDCF", "Failed to reserve mini bitmap (%u bytes) for style %u", totalBitmapSize, styleIdx);
+        return ArenaStatus::TooLarge;
+      }
+      LOG_DBG("SDCF", "Reserved bitmap before metadata rebuild (%u bytes)", totalBitmapSize);
+      return ArenaStatus::MetadataFreed;
+    }
+  }
+  if (totalBitmapSize > s.miniBitmapCapacity && !arenaLeavesHeadroom(totalBitmapSize)) {
+    LOG_DBG("SDCF", "Mini bitmap (%u bytes) would leave too little heap for style %u", totalBitmapSize, styleIdx);
+    freeStyleMiniData(s);
+    return ArenaStatus::TooLarge;
+  }
+  if (!ensureArrayCapacity(s.miniBitmap, s.miniBitmapCapacity, totalBitmapSize)) {
+    // Not an error on its own: prewarmLargestFit() retries with fewer codepoints
+    // and logs an error if none fit.
+    LOG_DBG("SDCF", "Mini bitmap arena too large (%u bytes) for style %u", totalBitmapSize, styleIdx);
+    freeStyleMiniData(s);
+    return ArenaStatus::TooLarge;
+  }
+  s.miniBitmapUsed = totalBitmapSize;  // underuse-hysteresis signal for the next cache miss
+  return ArenaStatus::Ready;
+}
+
+bool SdCardFont::readMiniBitmaps(HalFile& file, PerStyle& s, const uint8_t styleIdx, const uint32_t* readOrder,
+                                 const uint32_t validCount, uint32_t& seekCount) {
+#ifdef BOARD_HAS_PSRAM
+  if (!bitmapReadBuffer_ && validCount > 1) bitmapReadBuffer_ = HalMemory::allocatePsram(BITMAP_READ_BYTES);
+  uint32_t batchStart = 0;
+  uint32_t batchEnd = 0;
+#endif
+  uint32_t miniBitmapOffset = 0;
+  uint32_t lastBitmapEnd = UINT32_MAX;
+  for (uint32_t i = 0; i < validCount; i++) {
+    uint32_t mapIdx = readOrder[i];
+    EpdGlyph& glyph = s.miniGlyphs[mapIdx];
+
+    if (glyph.dataLength == 0) {
+      glyph.dataOffset = miniBitmapOffset;
+      continue;
+    }
+
+    uint32_t fileOff = s.bitmapFileOffset + glyph.dataOffset;
+#ifdef BOARD_HAS_PSRAM
+    if (bitmapReadBuffer_ && glyph.dataLength <= BITMAP_READ_BYTES) {
+      if (fileOff < batchStart || static_cast<uint64_t>(fileOff) + glyph.dataLength > batchEnd) {
+        batchStart = fileOff;
+        batchEnd = fileOff + glyph.dataLength;
+        // Read nearby glyphs together, without pulling large unused font regions from SD.
+        for (uint32_t next = i + 1; next < validCount; ++next) {
+          const auto& candidate = s.miniGlyphs[readOrder[next]];
+          if (!candidate.dataLength) continue;
+          const uint64_t start = static_cast<uint64_t>(s.bitmapFileOffset) + candidate.dataOffset;
+          const uint64_t end = start + candidate.dataLength;
+          if (start > static_cast<uint64_t>(batchEnd) + 1024 ||
+              end > static_cast<uint64_t>(batchStart) + BITMAP_READ_BYTES)
+            break;
+          batchEnd = std::max(batchEnd, static_cast<uint32_t>(end));
+        }
+        if (batchStart != lastBitmapEnd) {
+          if (!file.seekSet(batchStart)) {
+            LOG_ERR("SDCF", "Prewarm: failed to seek bitmap batch (style %u)", styleIdx);
+            freeStyleMiniData(s);
+            return false;
+          }
+          ++seekCount;
+        }
+        const size_t bytes = batchEnd - batchStart;
+        if (file.read(bitmapReadBuffer_.get(), bytes) != static_cast<int>(bytes)) {
+          LOG_ERR("SDCF", "Prewarm: short bitmap batch (style %u)", styleIdx);
+          freeStyleMiniData(s);
+          return false;
+        }
+        lastBitmapEnd = batchEnd;
+      }
+      memcpy(s.miniBitmap + miniBitmapOffset, bitmapReadBuffer_.get() + (fileOff - batchStart), glyph.dataLength);
+    } else
+#endif
+    {
+      if (fileOff != lastBitmapEnd) {
+        if (!file.seekSet(fileOff)) {
+          LOG_ERR("SDCF", "Prewarm: failed to seek to bitmap (style %u)", styleIdx);
+          file.close();
+          freeStyleMiniData(s);
+          return false;
+        }
+        seekCount++;
+      }
+      if (file.read(s.miniBitmap + miniBitmapOffset, glyph.dataLength) != static_cast<int>(glyph.dataLength)) {
+        LOG_ERR("SDCF", "Prewarm: short bitmap read (style %u)", styleIdx);
+        freeStyleMiniData(s);
+        return false;
+      }
+      lastBitmapEnd = fileOff + glyph.dataLength;
+    }
+
+    glyph.dataOffset = miniBitmapOffset;
+    miniBitmapOffset += glyph.dataLength;
+  }
+  return true;
+}
+
+void SdCardFont::publishMiniData(PerStyle& s, const uint8_t styleIdx, const bool withKernLig) {
+  memset(&s.miniData, 0, sizeof(s.miniData));
+  s.miniData.bitmap = s.miniBitmap;
+  s.miniData.glyph = s.miniGlyphs;
+  s.miniData.intervals = s.miniIntervals;
+  s.miniData.intervalCount = s.miniIntervalCount;
+  s.miniData.advanceY = s.header.advanceY;
+  s.miniData.ascender = s.header.ascender;
+  s.miniData.descender = s.header.descender;
+  s.miniData.is2Bit = s.header.is2Bit;
+  if (withKernLig) {
+    // A failed kern build leaves the mini kern empty, so the page keeps its ligatures and kerns as none.
+    applyKernLigaturePointers(s, s.miniData);
+  }
+  s.miniData.glyphMissHandler = &SdCardFont::onGlyphMiss;
+  s.miniData.glyphMissCtx = &overflowCtx_[styleIdx];
+  s.miniData.coverageHandler = &SdCardFont::onCoverageQuery;
+  s.miniData.shapeHandler = s.shaper ? &SdCardFont::onShape : nullptr;
+
+  s.epdFont.data = &s.miniData;
+}
+
+int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint32_t cpCount, bool metadataOnly,
+                             bool loadKernLig, bool accumulate) {
+  auto& s = styleData(styleIdx);
+
+  // Idle-prewarm hit: mini data persists across PrewarmScopes (resetStyleMiniData
+  // keeps it), so when the previous scope -- typically the idle prewarm of this
+  // exact page -- already loaded every requested codepoint the font covers, this
+  // page needs zero SD reads. A mini built metadata-only cannot serve a full
+  // request (no bitmaps). Any uncovered codepoint falls through to the rebuild.
+  if (s.miniGlyphCount > 0 && !(s.miniMetadataOnly && !metadataOnly)) {
+    int missedInMini = 0;
+    if (residentMiniCovers(s, codepoints, cpCount, missedInMini)) {
+      // A kern-wanting request (reader path) can subset-hit a mini that a
+      // kern-free UI prewarm built: top up the kern matrix and ligatures without
+      // re-reading any glyphs. The matrix covers every resident glyph so later
+      // subset hits can skip it; a request-only matrix leaves them to rebuild.
+      if (!metadataOnly && loadKernLig && !s.miniKernBuilt) {
+        addKernToResidentMini(s, styleIdx, codepoints, cpCount);
+      }
+      return missedInMini;
+    }
+  }
+
+  // Trim oversized buffers only on a cache miss. Trimming when a scope closes
+  // would discard a freshly prefetched page before its actual draw. Count each
+  // rebuild once, retaining the arena until several pages use less than 3/4.
+  releaseUnderusedMini(s);
+
+  // Incremental callers merge the resident mini's codepoints so the rebuild below
+  // accumulates instead of replacing. Screens draw several distinct fallback
+  // strings per refresh (file browser rows, chapter lists, the reader status
+  // bar after the page scope); replacing meant every string evicted every
+  // other string's glyphs, so each measure/draw re-hit the SD forever. With
+  // the union, residency converges after one pass and redraws are RAM-only.
+  // Over MAX_PAGE_GLYPHS the union is abandoned (request-only rebuild), which
+  // bounds mini RAM to the same worst case as a single dense page.
+  std::unique_ptr<uint32_t[]> unionCps;
+  if (accumulate) unionCps = mergeResidentCodepoints(s, codepoints, cpCount, metadataOnly);
 
   // Map codepoints to global glyph indices for this style
-  struct CpGlyphMapping {
-    uint32_t codepoint;
-    int32_t globalIndex;
-  };
   auto mappings = makeUniqueNoThrow<CpGlyphMapping[]>(cpCount);
   if (!mappings) {
     LOG_ERR("SDCF", "Failed to allocate mapping array for style %u", styleIdx);
@@ -1693,17 +2008,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
     return static_cast<int>(cpCount);
   }
 
-  s.miniIntervalCount = 0;
-  uint32_t rangeStart = 0;
-  for (uint32_t i = 1; i <= validCount; i++) {
-    if (i == validCount || mappings[i].codepoint != mappings[i - 1].codepoint + 1) {
-      s.miniIntervals[s.miniIntervalCount].first = mappings[rangeStart].codepoint;
-      s.miniIntervals[s.miniIntervalCount].last = mappings[i - 1].codepoint;
-      s.miniIntervals[s.miniIntervalCount].offset = rangeStart;
-      s.miniIntervalCount++;
-      rangeStart = i;
-    }
-  }
+  buildMiniIntervals(s, mappings.get(), validCount);
 
   // Mini glyph array (reused across pages when it fits)
   if (!ensureArrayCapacity(s.miniGlyphs, s.miniGlyphCapacity, validCount)) {
@@ -1734,36 +2039,8 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
   unsigned long sdStart = millis();
   uint32_t seekCount = 0;
 
-  // Read glyph metadata. lastReadIndex tracks sequential reads to skip redundant
-  // seeks; INT32_MIN guarantees the first iteration always seeks to the correct
-  // offset (otherwise when gIdx == 0, the "gIdx != lastReadIndex + 1" check would
-  // be false and we'd read from the file's current position — the header — which
-  // decodes to a garbage EpdGlyph with a massive advanceX, inflating any word
-  // containing that codepoint beyond page width).
-  int32_t lastReadIndex = INT32_MIN;
-  for (uint32_t i = 0; i < validCount; i++) {
-    uint32_t mapIdx = readOrder[i];
-    int32_t gIdx = mappings[mapIdx].globalIndex;
-
-    uint32_t fileOff = s.glyphsFileOffset + static_cast<uint32_t>(gIdx) * sizeof(EpdGlyph);
-    if (gIdx != lastReadIndex + 1) {
-      if (!file.seekSet(fileOff)) {
-        LOG_ERR("SDCF", "Prewarm: failed to seek to glyph %d (style %u)", gIdx, styleIdx);
-        file.close();
-        freeStyleMiniData(s);
-        return static_cast<int>(cpCount);
-      }
-      seekCount++;
-    }
-    if (file.read(reinterpret_cast<uint8_t*>(&s.miniGlyphs[mapIdx]), sizeof(EpdGlyph)) != sizeof(EpdGlyph)) {
-      LOG_ERR("SDCF", "Prewarm: short glyph read (style %u, glyph %d)", styleIdx, gIdx);
-      freeStyleMiniData(s);
-      return static_cast<int>(cpCount);
-    }
-    if (!glyphEntryValid(s, s.miniGlyphs[mapIdx], mappings[mapIdx].codepoint)) {
-      s.miniGlyphs[mapIdx] = blankGlyph(styleIdx);
-    }
-    lastReadIndex = gIdx;
+  if (!readMiniGlyphs(file, s, styleIdx, mappings.get(), readOrder.get(), validCount, seekCount)) {
+    return static_cast<int>(cpCount);
   }
 
   // Mapping is no longer needed once glyph metadata has been read.
@@ -1780,61 +2057,13 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
     // floored figure can yield an arena that still does not fit.
     if (validCount > 0) s.measuredBytesPerGlyph = (totalBitmapSize + validCount - 1) / validCount;
 
-    // Release temporary allocations before replacing the large bitmap so their
-    // holes can coalesce with the old arena. Recreate only the small read order.
-    if (totalBitmapSize > s.miniBitmapCapacity) {
-      readOrder.reset();
-      psramDeleteArray(s.miniBitmap);
-      s.miniBitmap = nullptr;
-      s.miniBitmapCapacity = 0;
-      if (ESP.getMaxAllocHeap() < totalBitmapSize) {
-        // Growing metadata can split the old bitmap's free region. Reserve the
-        // bitmap before rebuilding that metadata; the reserved capacity makes
-        // this a single extra pass, with no recursive growth on the next pass.
-        freeStyleMiniData(s);
-        file = HalFile{};
-        if (!arenaLeavesHeadroom(totalBitmapSize)) {
-          LOG_DBG("SDCF", "Mini bitmap (%u bytes) would leave too little heap for style %u", totalBitmapSize, styleIdx);
-          return PREWARM_ARENA_TOO_LARGE;
-        }
-        bool bitmapReady = ensureArrayCapacity(s.miniBitmap, s.miniBitmapCapacity, totalBitmapSize);
-        if (!bitmapReady && hasAdvanceTable()) {
-          // Layout advances are rebuildable; release them before falling back to fewer glyphs.
-          const uint32_t largestBefore = ESP.getMaxAllocHeap();
-          clearPersistentCache();
-          LOG_DBG("SDCF", "Retrying bitmap after advance-cache release: maxAlloc=%u -> %u", largestBefore,
-                  ESP.getMaxAllocHeap());
-          bitmapReady = ensureArrayCapacity(s.miniBitmap, s.miniBitmapCapacity, totalBitmapSize);
-        }
-        if (!bitmapReady) {
-          // Debug, not error, for the reason given at the sibling PREWARM_ARENA_TOO_LARGE below:
-          // the caller answers this by retrying with a smaller prefix and logs an error itself only
-          // if that ladder runs out.
-          LOG_DBG("SDCF", "Failed to reserve mini bitmap (%u bytes) for style %u", totalBitmapSize, styleIdx);
-          return PREWARM_ARENA_TOO_LARGE;
-        }
-        LOG_DBG("SDCF", "Reserved bitmap before metadata rebuild (%u bytes)", totalBitmapSize);
-        stats_.sdReadTimeMs += millis() - sdStart;
-        stats_.seekCount += seekCount;
-        return prewarmStyle(styleIdx, codepoints, cpCount, metadataOnly, loadKernLig, accumulate);
-      }
+    const ArenaStatus arena = prepareMiniBitmap(file, s, styleIdx, readOrder, totalBitmapSize);
+    if (arena == ArenaStatus::TooLarge) return PREWARM_ARENA_TOO_LARGE;
+    if (arena == ArenaStatus::MetadataFreed) {
+      stats_.sdReadTimeMs += millis() - sdStart;
+      stats_.seekCount += seekCount;
+      return prewarmStyle(styleIdx, codepoints, cpCount, metadataOnly, loadKernLig, accumulate);
     }
-    if (totalBitmapSize > s.miniBitmapCapacity && !arenaLeavesHeadroom(totalBitmapSize)) {
-      LOG_DBG("SDCF", "Mini bitmap (%u bytes) would leave too little heap for style %u", totalBitmapSize, styleIdx);
-      freeStyleMiniData(s);
-      return PREWARM_ARENA_TOO_LARGE;
-    }
-    if (!ensureArrayCapacity(s.miniBitmap, s.miniBitmapCapacity, totalBitmapSize)) {
-      // Not a failure on its own: the only caller answers PREWARM_ARENA_TOO_LARGE
-      // by retrying with a smaller prefix, and logs an error itself if that ladder
-      // runs out. Reporting each attempt as an error made a working fallback look
-      // like a fault. (The manual deletes this used to do are gone: readOrder and
-      // mappings are unique_ptr since upstream's ownership refactor.)
-      LOG_DBG("SDCF", "Mini bitmap arena too large (%u bytes) for style %u", totalBitmapSize, styleIdx);
-      freeStyleMiniData(s);
-      return PREWARM_ARENA_TOO_LARGE;
-    }
-    s.miniBitmapUsed = totalBitmapSize;  // underuse-hysteresis signal for the next cache miss
 
     if (!readOrder) {
       readOrder = makeUniqueNoThrow<uint32_t[]>(validCount);
@@ -1850,79 +2079,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
     std::sort(readOrder.get(), readOrder.get() + validCount,
               [&](uint32_t a, uint32_t b) { return s.miniGlyphs[a].dataOffset < s.miniGlyphs[b].dataOffset; });
 
-#ifdef BOARD_HAS_PSRAM
-    if (!bitmapReadBuffer_ && validCount > 1) bitmapReadBuffer_ = HalMemory::allocatePsram(BITMAP_READ_BYTES);
-    uint32_t batchStart = 0;
-    uint32_t batchEnd = 0;
-#endif
-    uint32_t miniBitmapOffset = 0;
-    uint32_t lastBitmapEnd = UINT32_MAX;
-    for (uint32_t i = 0; i < validCount; i++) {
-      uint32_t mapIdx = readOrder[i];
-      EpdGlyph& glyph = s.miniGlyphs[mapIdx];
-
-      if (glyph.dataLength == 0) {
-        glyph.dataOffset = miniBitmapOffset;
-        continue;
-      }
-
-      uint32_t fileOff = s.bitmapFileOffset + glyph.dataOffset;
-#ifdef BOARD_HAS_PSRAM
-      if (bitmapReadBuffer_ && glyph.dataLength <= BITMAP_READ_BYTES) {
-        if (fileOff < batchStart || static_cast<uint64_t>(fileOff) + glyph.dataLength > batchEnd) {
-          batchStart = fileOff;
-          batchEnd = fileOff + glyph.dataLength;
-          // Read nearby glyphs together, without pulling large unused font regions from SD.
-          for (uint32_t next = i + 1; next < validCount; ++next) {
-            const auto& candidate = s.miniGlyphs[readOrder[next]];
-            if (!candidate.dataLength) continue;
-            const uint64_t start = static_cast<uint64_t>(s.bitmapFileOffset) + candidate.dataOffset;
-            const uint64_t end = start + candidate.dataLength;
-            if (start > static_cast<uint64_t>(batchEnd) + 1024 ||
-                end > static_cast<uint64_t>(batchStart) + BITMAP_READ_BYTES)
-              break;
-            batchEnd = std::max(batchEnd, static_cast<uint32_t>(end));
-          }
-          if (batchStart != lastBitmapEnd) {
-            if (!file.seekSet(batchStart)) {
-              LOG_ERR("SDCF", "Prewarm: failed to seek bitmap batch (style %u)", styleIdx);
-              freeStyleMiniData(s);
-              return static_cast<int>(cpCount);
-            }
-            ++seekCount;
-          }
-          const size_t bytes = batchEnd - batchStart;
-          if (file.read(bitmapReadBuffer_.get(), bytes) != static_cast<int>(bytes)) {
-            LOG_ERR("SDCF", "Prewarm: short bitmap batch (style %u)", styleIdx);
-            freeStyleMiniData(s);
-            return static_cast<int>(cpCount);
-          }
-          lastBitmapEnd = batchEnd;
-        }
-        memcpy(s.miniBitmap + miniBitmapOffset, bitmapReadBuffer_.get() + (fileOff - batchStart), glyph.dataLength);
-      } else
-#endif
-      {
-        if (fileOff != lastBitmapEnd) {
-          if (!file.seekSet(fileOff)) {
-            LOG_ERR("SDCF", "Prewarm: failed to seek to bitmap (style %u)", styleIdx);
-            file.close();
-            freeStyleMiniData(s);
-            return static_cast<int>(cpCount);
-          }
-          seekCount++;
-        }
-        if (file.read(s.miniBitmap + miniBitmapOffset, glyph.dataLength) != static_cast<int>(glyph.dataLength)) {
-          LOG_ERR("SDCF", "Prewarm: short bitmap read (style %u)", styleIdx);
-          freeStyleMiniData(s);
-          return static_cast<int>(cpCount);
-        }
-        lastBitmapEnd = fileOff + glyph.dataLength;
-      }
-
-      glyph.dataOffset = miniBitmapOffset;
-      miniBitmapOffset += glyph.dataLength;
-    }
+    if (!readMiniBitmaps(file, s, styleIdx, readOrder.get(), validCount, seekCount)) return static_cast<int>(cpCount);
   }
 
   uint32_t sdTime = millis() - sdStart;
@@ -1944,25 +2101,7 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
   s.miniMetadataOnly = metadataOnly;
   s.miniKernBuilt = kernOk;
   s.miniHysteresisPending = !metadataOnly;  // one hysteresis evaluation per rebuild
-  memset(&s.miniData, 0, sizeof(s.miniData));
-  s.miniData.bitmap = s.miniBitmap;
-  s.miniData.glyph = s.miniGlyphs;
-  s.miniData.intervals = s.miniIntervals;
-  s.miniData.intervalCount = s.miniIntervalCount;
-  s.miniData.advanceY = s.header.advanceY;
-  s.miniData.ascender = s.header.ascender;
-  s.miniData.descender = s.header.descender;
-  s.miniData.is2Bit = s.header.is2Bit;
-  if (tablesOk) {
-    // A failed kern build leaves the mini kern empty, so the page keeps its ligatures and kerns as none.
-    applyKernLigaturePointers(s, s.miniData);
-  }
-  s.miniData.glyphMissHandler = &SdCardFont::onGlyphMiss;
-  s.miniData.glyphMissCtx = &overflowCtx_[styleIdx];
-  s.miniData.coverageHandler = &SdCardFont::onCoverageQuery;
-  s.miniData.shapeHandler = s.shaper ? &SdCardFont::onShape : nullptr;
-
-  s.epdFont.data = &s.miniData;
+  publishMiniData(s, styleIdx, tablesOk);
 
   // Accumulate stats
   stats_.sdReadTimeMs += sdTime;
