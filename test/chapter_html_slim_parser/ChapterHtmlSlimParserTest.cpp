@@ -9,12 +9,14 @@
 #include <array>
 #include <climits>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <new>
 #include <set>
 #include <string>
 #include <string_view>
@@ -39,6 +41,29 @@
 // scope on purpose -- an extern inside the anonymous namespace would name a different symbol.
 extern std::vector<std::vector<std::string>> stubLineWords;
 extern std::vector<std::vector<int16_t>> stubLineXPos;
+
+namespace {
+
+// The allocation that runs out of memory: 1 is the next one, 0 none. Counts every nothrow new of a
+// single object, and a plain new of a Page.
+int failingAllocation = 0;
+
+bool runsOutOfMemory() { return failingAllocation > 0 && --failingAllocation == 0; }
+
+}  // namespace
+
+// A failed plain new throws here and restarts the device.
+void* operator new(const size_t size) {
+  void* allocation = size == sizeof(Page) && runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
+  if (allocation == nullptr) throw std::bad_alloc();
+  return allocation;
+}
+void* operator new(const size_t size, const std::nothrow_t&) noexcept {
+  return runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
+}
+void operator delete(void* allocation) noexcept { std::free(allocation); }
+void operator delete(void* allocation, size_t) noexcept { std::free(allocation); }
+void operator delete(void* allocation, const std::nothrow_t&) noexcept { std::free(allocation); }
 
 namespace {
 
@@ -1972,6 +1997,83 @@ TEST_F(ChapterWidowOrphanTest, LinkAboveTheCarryStaysOnItsPage) {
   EXPECT_EQ(pageObjects[1]->links.size(), 0u);
   ASSERT_EQ(parser->sectionFootnoteData.size(), 1u);
   EXPECT_EQ(parser->sectionFootnoteData[0].first, 0);
+}
+
+// A chapter is never saved without a picture that there was no memory for, and the tags after the picture still match
+// theirs.
+class ChapterPictureMemoryTest : public ChapterPagingTest {
+ protected:
+  // Shows a picture after a line of text, with the given allocation failing. False when the picture
+  // needs fewer allocations.
+  bool showPicture(const uint8_t width, const uint8_t height, const int allocation) {
+    makeParser("", 100);
+    parser->epub = std::make_shared<Epub>();
+    parser->epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', width, 0, height, 0};
+    Epub::enableGifProbeForTest = true;
+    const XML_Char* attributes[] = {"src", "picture.gif", nullptr};
+    open("div");
+    text("before ");
+    const int depth = parser->depth;
+    failingAllocation = allocation;
+    EXPECT_NO_THROW(ChapterHtmlSlimParser::startElement(parser.get(), "img", attributes));
+    const bool failed = failingAllocation == 0;
+    failingAllocation = 0;
+    EXPECT_EQ(parser->depth, depth + 1) << "allocation " << allocation;
+    close("img");
+    text(" after");
+    close("div");
+    EXPECT_EQ(parser->depth, 0) << "allocation " << allocation;
+    const bool saved = parser->finishParse();
+    const auto pictures = std::count_if(pageObjects.begin(), pageObjects.end(), [](const auto& page) {
+      return std::any_of(page->elements.begin(), page->elements.end(),
+                         [](const auto& element) { return element->getTag() == TAG_PageImage; });
+    });
+    EXPECT_TRUE(!saved || pictures == 1) << "allocation " << allocation;
+    pageObjects.clear();
+    return failed;
+  }
+  void TearDown() override {
+    failingAllocation = 0;
+    Epub::enableGifProbeForTest = false;
+  }
+};
+
+TEST_F(ChapterPictureMemoryTest, PictureInTheText) {
+  int allocation = 1;
+  while (showPicture(20, 20, allocation)) ++allocation;
+  EXPECT_GT(allocation, 3);  // at least the page, the block and the page element
+}
+
+TEST_F(ChapterPictureMemoryTest, PictureThatMovesToTheNextPage) {
+  int allocation = 1;
+  while (showPicture(20, 90, allocation)) ++allocation;
+  EXPECT_GT(allocation, 4);
+}
+
+TEST_F(ChapterPictureMemoryTest, PictureOnItsOwnPage) {
+  int allocation = 1;
+  while (showPicture(200, 255, allocation)) ++allocation;
+  EXPECT_GT(allocation, 5);
+}
+
+TEST_F(ChapterPictureMemoryTest, NoMemoryForAPageOfTextDoesNotRestart) {
+  bool failed = true;
+  for (int allocation = 1; failed; ++allocation) {
+    makeParser("", 100);
+    failingAllocation = allocation;
+    EXPECT_NO_THROW({
+      for (int paragraph = 0; paragraph < 12; ++paragraph) {
+        open("p");
+        text("text");
+        close("p");
+      }
+      parser->finishParse();
+    }) << "allocation "
+       << allocation;
+    failed = failingAllocation == 0;
+    failingAllocation = 0;
+    pageObjects.clear();
+  }
 }
 
 }  // namespace

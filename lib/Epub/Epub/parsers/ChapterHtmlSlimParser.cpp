@@ -398,7 +398,11 @@ void ChapterHtmlSlimParser::flushPendingAnchor() {
       maybeEmitOpenBoxForPageBreak();
       completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
       completedPageCount++;
-      currentPage.reset(new Page());
+      currentPage.reset(new (std::nothrow) Page());
+      if (!currentPage) {
+        LOG_ERR("EHP", "OOM: page for chapter start");
+        layoutOom = true;
+      }
       currentPageNextY = 0;
       currentPageVisibleOffsetSet = false;
     }
@@ -2065,6 +2069,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
       LOG_ERR("EHP", "Failed to create page for inline image");
+      layoutOom = true;
       return;
     }
     currentPageNextY = 0;
@@ -2077,6 +2082,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
       LOG_ERR("EHP", "Failed to create page for inline image");
+      layoutOom = true;
       return;
     }
     currentPageNextY = 0;
@@ -2088,6 +2094,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
                                                    static_cast<int16_t>(displayHeight));
   if (!inlineBlock) {
     LOG_ERR("EHP", "Failed to create inline ImageBlock");
+    layoutOom = true;
     return;
   }
   const int inlineX = std::max(0, (viewportWidth - displayWidth) / 2);
@@ -2095,6 +2102,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
                                                   static_cast<int16_t>(currentPageNextY));
   if (!inlineImage) {
     LOG_ERR("EHP", "Failed to create inline PageImage");
+    layoutOom = true;
     return;
   }
   currentPage->elements.push_back(std::move(inlineImage));
@@ -2109,7 +2117,6 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
                                : static_cast<CssTextAlign>(paragraphAlignment);
     currentTextBlock->setBlockStyle(resetStyle);
   }
-  depth += 1;
 }
 
 void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, const std::string& resolvedPath,
@@ -2122,9 +2129,10 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
     completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
     completedPageCount++;
   }
-  currentPage.reset(new Page());
+  currentPage.reset(new (std::nothrow) Page());
   if (!currentPage) {
     LOG_ERR("EHP", "Failed to create image page");
+    layoutOom = true;
     return;
   }
   currentPageNextY = 0;
@@ -2195,7 +2203,6 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
   if (!imageBlock) {
     LOG_ERR("EHP", "Failed to create ImageBlock");
     layoutOom = true;
-    depth += 1;
     return;
   }
   auto pageImage =
@@ -2203,7 +2210,6 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
   if (!pageImage) {
     LOG_ERR("EHP", "Failed to create PageImage");
     layoutOom = true;
-    depth += 1;
     return;
   }
   currentPage->elements.push_back(std::move(pageImage));
@@ -2213,9 +2219,10 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
   maybeEmitOpenBoxForPageBreak();
   completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
   completedPageCount++;
-  currentPage.reset(new Page());
+  currentPage.reset(new (std::nothrow) Page());
   if (!currentPage) {
     LOG_ERR("EHP", "Failed to create post-image page");
+    layoutOom = true;
     return;
   }
   currentPageNextY = 0;
@@ -2229,8 +2236,6 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
                                : static_cast<CssTextAlign>(paragraphAlignment);
     currentTextBlock->setBlockStyle(resetStyle);
   }
-
-  depth += 1;
 }
 
 bool ChapterHtmlSlimParser::placeImage(const std::string& src, const CssStyle& cssStyle) {
@@ -2312,10 +2317,11 @@ bool ChapterHtmlSlimParser::placeImage(const std::string& src, const CssStyle& c
   if (dims.width > 0 && dims.height > 0 && displayWidth > 0 && displayHeight > 0 &&
       !ImageBlock::fillsPage(displayWidth, displayHeight, viewportWidth, viewportHeight)) {
     placeInlineImage(cachedImagePath, resolvedPath, displayWidth, displayHeight, imageMarginTop);
-    return true;
+  } else {
+    placePageImage(cachedImagePath, resolvedPath, dims, displayHeight, imageMarginTop);
   }
-
-  placePageImage(cachedImagePath, resolvedPath, dims, displayHeight, imageMarginTop);
+  // Also when the picture was not placed: its end tag counts depth down again.
+  depth += 1;
   return true;
 }
 
@@ -3772,7 +3778,12 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   }
 
   if (!currentPage) {
-    currentPage.reset(new Page());
+    currentPage.reset(new (std::nothrow) Page());
+    if (!currentPage) {
+      LOG_ERR("EHP", "OOM: page for text");
+      layoutOom = true;
+      return;
+    }
     currentPageNextY = 0;
     currentPageVisibleOffsetSet = false;
   }
@@ -3881,7 +3892,12 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine) {
   }
 
   if (!currentPage) {
-    currentPage.reset(new Page());
+    currentPage.reset(new (std::nothrow) Page());
+    if (!currentPage) {
+      LOG_ERR("EHP", "OOM: page for text");
+      layoutOom = true;
+      return;
+    }
     currentPageNextY = 0;
     currentPageVisibleOffsetSet = false;
   }
