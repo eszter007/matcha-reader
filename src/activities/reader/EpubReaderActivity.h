@@ -263,6 +263,26 @@ class EpubReaderActivity final : public ReaderActivity {
            requestedImageRefine_.load(std::memory_order_relaxed) != NO_IMAGE_REFINE;
   }
   void warmNextPageImageCache(uint16_t viewportWidth, uint16_t viewportHeight);
+  // One run of warmNextPageImageCache().
+  struct ImageWarmPass {
+    uint16_t viewportWidth = 0;
+    uint16_t viewportHeight = 0;
+    bool vertical = false;
+    int warmedCount = 0;
+    bool skippedForHeap = false;
+  };
+  // Its steps. The bool ones return false when the run must stop: cancelled, or a page could not be read
+  // (heap or SD), so a scan that reached it is not finished and is tried again later.
+  // A failed picture does not stop the run; the last one is remembered and not tried again.
+  bool warmImage(const ImageBlock& block, ImageWarmPass& pass);
+  bool warmPageImages(const VerticalPage& page, ImageWarmPass& pass);
+  bool warmPageImages(const Page& page, ImageWarmPass& pass);
+  bool warmChapterPage(int page, ImageWarmPass& pass);
+  bool warmRestOfChapter(int pageCount, ImageWarmPass& pass);
+  // Up to `budget` pages of the neighbouring chapter, from its near end.
+  void warmAdjacentChapter(int spine, bool forward, int budget, ImageWarmPass& pass);
+  // Redraws once per page: a cache the render then rejects anyway must not loop render -> warm.
+  void redrawAfterDeferredDecode(int page, const ImageWarmPass& pass);
   // Everything after a page reached the panel, vertical or horizontal: sync-error notice, panel
   // hand-off, screenshot, popups, image warm, and the toolbar redrawn over the new page.
   void finishPageRender(uint16_t viewportWidth, uint16_t viewportHeight);
@@ -1051,13 +1071,22 @@ class EpubReaderActivity final : public ReaderActivity {
   void renderHorizontalPage(const ReaderRenderSpec& renderSpec, int orientedMarginTop, int orientedMarginLeft);
   // True when the page drawn during the chapter build stays on screen and this render is over.
   bool keepEarlyPage(bool stillBuilding);
-  // Draws a page that is one picture and starts its refresh. True while that refresh still runs.
-  bool drawVerticalImagePage(const VerticalPage& vpage, uint16_t viewportWidth, uint16_t viewportHeight,
-                             int orientedMarginLeft, int orientedMarginTop);
+  // What drawing a vertical page already put on the panel.
+  struct ShownVerticalPage {
+    bool picturesShown = false;   // a page with pictures is on the panel; a text page is still to be shown
+    bool refreshRunning = false;  // its B/W refresh is still running: wait after the tail
+    bool refineOnly = false;      // only the grays of the page on screen were added: this render is over
+  };
+  // Draws a page that is one picture and starts its refresh.
+  ShownVerticalPage drawVerticalImagePage(const VerticalPage& vpage, uint16_t viewportWidth, uint16_t viewportHeight,
+                                          int orientedMarginLeft, int orientedMarginTop);
+  // Draws a text page; one with pictures in the text also starts its refresh.
+  ShownVerticalPage drawVerticalTextPage(const VerticalPage& vpage);
   // Puts a page without pictures on the panel (one with pictures is already there), then runs the work
   // after it.
-  void presentVerticalPage(bool imagePageDisplayed, bool textPageHasImages, bool imagePageRefreshAsync,
-                           uint16_t viewportWidth, uint16_t viewportHeight);
+  void presentVerticalPage(const ShownVerticalPage& shown, uint16_t viewportWidth, uint16_t viewportHeight);
+  // A message in place of the page, with the status bar.
+  void showChapterNotice(const char* text);
   // The page could not be read: frees memory or clears the damaged cache, then asks for another render,
   // or shows an error when that does not help.
   void handleVerticalPageReadFailure();
@@ -1071,6 +1100,16 @@ class EpubReaderActivity final : public ReaderActivity {
   // follows between frames.
   bool loadVerticalChapter(uint16_t viewportWidth, uint16_t viewportHeight, bool finishedBetweenFrames,
                            bool reflowingInPlace);
+  // Its steps. openVerticalSection(): false without memory for the section.
+  bool openVerticalSection();
+  // Lays the chapter out until the page to open is on screen. False as in loadVerticalChapter().
+  bool buildVerticalChapter(uint16_t viewportWidth, uint16_t viewportHeight, bool reflowingInPlace);
+  // Lays out and shows only the page that starts at the saved text. False when the reader is leaving.
+  bool previewAnchoredPage(uint16_t viewportWidth, uint16_t viewportHeight);
+  // Lays out until the page to open has been drawn, and briefly the page after it. earlyTarget: that page,
+  // -1 to lay out the whole chapter.
+  VerticalSection::BuildStep layOutUntilPageShown(uint16_t viewportWidth, uint16_t viewportHeight, int earlyTarget);
+  void placeVerticalPage();
   // Loads the current horizontal chapter, or builds it up to the page to open, and puts it on
   // placeToOpen. False when the load failed and the error is already on screen.
   bool loadHorizontalChapter(const ReaderRenderSpec& renderSpec);
@@ -1079,6 +1118,16 @@ class EpubReaderActivity final : public ReaderActivity {
   // Leaves a partial cache as it is when that already has the page. False as in loadHorizontalChapter().
   bool buildHorizontalChapter(const ReaderRenderSpec& renderSpec, std::optional<uint32_t> textTarget,
                               bool textPastPartial);
+  // The steps of both. openHorizontalSection(): false without memory for the section.
+  bool openHorizontalSection();
+  // Moves placeToOpen into the pages of the loaded cache.
+  void settlePlaceInCache(bool textPastPartial);
+  void placeHorizontalPage(std::optional<uint32_t> textTarget);
+  bool buildWholeHorizontalChapter(const ReaderRenderSpec& renderSpec);
+  // Lays out just enough to show the page to open; loop() builds the rest behind it.
+  bool buildToLandingPage(const ReaderRenderSpec& renderSpec, std::optional<uint32_t> textTarget, bool anchorJump,
+                          int target);
+  bool landingBuildIsSlow(bool anchorJump, int target) const;
   // Builds the open horizontal chapter on until section->currentPage exists, or clamps it to the last
   // page. False as in loadHorizontalChapter().
   bool layOutPageToShow(const ReaderRenderSpec& renderSpec);
