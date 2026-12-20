@@ -353,6 +353,8 @@ class CssParser {
   // The same rules for the vertical engine, merged into `out` within its reserved capacity. Uses and
   // then frees this parser's table: the vertical build keeps none. Returns how many were added.
   size_t appendChapterVerticalStyles(const std::string& htmlPath, std::vector<VerticalBlockRule>& out);
+  // The chapter file scanned last is being replaced: the next build scans it again.
+  void forgetChapterStyleScan() { chapterWithoutStyles_.clear(); }
   // Case-insensitive FNV-1a over a selector piece (tag name or class token). Never 0.
   static uint32_t blockSelectorHash(const char* s, size_t len);
 

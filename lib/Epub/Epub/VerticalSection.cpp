@@ -19,6 +19,7 @@
 #include <string>
 
 #include "BookFontMap.h"
+#include "ChapterHtml.h"
 #include "Epub/EpubLink.h"
 #include "Epub/RubyGlossary.h"
 #include "Epub/VerticalBatch.h"
@@ -2451,11 +2452,10 @@ uint32_t starvedGlyphCount(GfxRenderer& renderer) {
 }  // namespace
 
 struct VerticalSection::BuildContext {
-  BuildContext(VerticalSection& section, const ReaderRenderSpec& spec, std::string localPath, std::string tmpHtmlPath,
-               std::string chapterDir, std::string imageBasePath)
+  BuildContext(VerticalSection& section, const ReaderRenderSpec& spec, std::string localPath, std::string chapterDir,
+               std::string imageBasePath)
       : spec(spec),
         localPath(std::move(localPath)),
-        tmpHtmlPath(std::move(tmpHtmlPath)),
         chapterDir(std::move(chapterDir)),
         imageBasePath(std::move(imageBasePath)),
         layout(section.renderer, spec.fontId, spec.viewportWidth, spec.viewportHeight),
@@ -2477,7 +2477,7 @@ struct VerticalSection::BuildContext {
   // Glyph measurements this build's own layout took without ink data (see buildSomeMore()).
   uint32_t starvedInLayout = 0;
   std::string localPath;
-  std::string tmpHtmlPath;
+  ChapterHtml html;  // before htmlFile, which holds it open
   std::string chapterDir;
   std::string imageBasePath;
   VerticalParsedText layout;
@@ -2507,9 +2507,7 @@ VerticalSection::~VerticalSection() { abandonBuild(); }
 
 void VerticalSection::abandonBuild() {
   if (!build_) return;
-  const std::string tmpHtmlPath = build_->tmpHtmlPath;
   build_.reset();  // closes both files and frees the parser
-  Storage.remove(tmpHtmlPath.c_str());
   Storage.remove(filePath.c_str());
   pageOffsets_.clear();
   pageCount = 0;
@@ -2547,6 +2545,30 @@ bool VerticalSection::createSectionFile(const ReaderRenderSpec& spec) {
   return step == BuildStep::Done;
 }
 
+namespace {
+struct UnpackRequest {
+  const Epub& epub;
+  const std::string& href;
+  GfxRenderer& renderer;
+};
+
+// The chapter HTML is fully on SD before parsing or early rendering starts, so temporarily
+// lend the framebuffer to InflateStream. This keeps the fast 16KB path available when the
+// loan is held or the heap is roomy; the popup remains on the e-ink panel during the loan.
+bool unpackChapter(const void* ctx, HalFile& out) {
+  const auto& request = *static_cast<const UnpackRequest*>(ctx);
+  const bool canLendFrameBuffer = request.renderer.hasFrameBuffer();
+  GfxRenderer::FrameBufferLoan loan(request.renderer);
+  // Same reasoning as the image path above: the loan does not cover the two chunkSize heap
+  // buffers, so ask for them explicitly rather than inferring affordability from the loan.
+  constexpr size_t kFastChunk = 16384;
+  const bool useFastChunks =
+      (canLendFrameBuffer || ESP.getMaxAllocHeap() >= 96 * 1024) && ESP.getMaxAllocHeap() >= 2 * kFastChunk + 4 * 1024;
+  const size_t chunkSize = useFastChunks ? kFastChunk : PARSE_BUFFER_SIZE;
+  return request.epub.readItemContentsToStream(request.href, out, chunkSize);
+}
+}  // namespace
+
 bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   abandonBuild();
   const int fontId = spec.fontId;
@@ -2579,48 +2601,13 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
     if (auto* fd = fcm->getDecompressor()) starvedGlyphsAtStart = fd->getStarvedGlyphCount();
   }
   const auto localPath = epub->getSpineItem(spineIndex).href;
-  const auto tmpHtmlPath = epub->getCachePath() + "/.tmp_v" + std::to_string(spineIndex) + ".html";
-
-  bool success = false;
-  for (int attempt = 0; attempt < 3 && !success; attempt++) {
-    if (attempt > 0) {
-      delay(50);
-    }
-    if (Storage.exists(tmpHtmlPath.c_str())) {
-      Storage.remove(tmpHtmlPath.c_str());
-    }
-    HalFile tmpHtml;
-    if (!Storage.openFileForWrite("VSC", tmpHtmlPath, tmpHtml)) {
-      continue;
-    }
-    // The chapter HTML is fully on SD before parsing or early rendering starts, so temporarily
-    // lend the framebuffer to InflateStream. This keeps the fast 16KB path available when the
-    // loan is held or the heap is roomy; the popup remains on the e-ink panel during the loan.
-    {
-      const bool canLendFrameBuffer = renderer.hasFrameBuffer();
-      GfxRenderer::FrameBufferLoan loan(renderer);
-      // Same reasoning as the image path above: the loan does not cover the two chunkSize heap
-      // buffers, so ask for them explicitly rather than inferring affordability from the loan.
-      constexpr size_t kFastChunk = 16384;
-      const bool useFastChunks = (canLendFrameBuffer || ESP.getMaxAllocHeap() >= 96 * 1024) &&
-                                 ESP.getMaxAllocHeap() >= 2 * kFastChunk + 4 * 1024;
-      const size_t chunkSize = useFastChunks ? kFastChunk : PARSE_BUFFER_SIZE;
-      success = epub->readItemContentsToStream(localPath, tmpHtml, chunkSize);
-    }
-    tmpHtml.close();
-    if (!success && Storage.exists(tmpHtmlPath.c_str())) {
-      Storage.remove(tmpHtmlPath.c_str());
-    }
-  }
-
-  if (!success) {
-    LOG_ERR("VSC", "Failed to stream chapter HTML");
-    return false;
-  }
+  ChapterHtml html;
+  const UnpackRequest request{*epub, localPath, renderer};
+  if (!html.open("VSC", epub->getCachePath(), spineIndex, &unpackChapter, &request)) return false;
   // Diagnostic: bisecting a ~10KB drop seen between chapter start and the first paragraph flush --
   // isolates whether it's the HTML-to-tempfile copy (zip inflate window), the ruby-tag scan, or
   // XML_ParserCreate's own setup.
-  LOG_DBG("VSC", "after readItemContentsToStream: maxAlloc=%u", ESP.getMaxAllocHeap());
+  LOG_DBG("VSC", "after chapter HTML open: maxAlloc=%u", ESP.getMaxAllocHeap());
 
   // Resolve image paths relative to the chapter's directory in the EPUB.
   std::string chapterDir;
@@ -2632,14 +2619,13 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
 
   // Heap, not the render task's stack: the build now outlives this call, across slices. One
   // allocation for the objects streamParseAndLayout() used to keep on its stack.
-  build_ = makeUniqueNoThrow<BuildContext>(*this, spec, localPath, tmpHtmlPath, std::move(chapterDir),
-                                           std::move(imageBasePath));
+  build_ = makeUniqueNoThrow<BuildContext>(*this, spec, localPath, std::move(chapterDir), std::move(imageBasePath));
   if (!build_) {
     LOG_ERR("VSC", "OOM: build context");
-    Storage.remove(tmpHtmlPath.c_str());
     return false;
   }
   BuildContext& b = *build_;
+  b.html = std::move(html);
   b.buildStartMs = buildStartMs;
   b.starvedGlyphsAtStart = starvedGlyphsAtStart;
 
@@ -2763,12 +2749,12 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
               freeNow);
       lastBuildUnstyledForHeap_ = true;
     } else {
-      const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(b.tmpHtmlPath, b.localPath);
+      const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(b.html.path(), b.localPath);
       epub->getCssParser()->collectVerticalStyles(b.blockStyles, STYLED_BLOCK_TABLE_ENTRIES, &stylesheets);
       if (b.blockStyles.capacity() < STYLED_BLOCK_TABLE_ENTRIES) {
         LOG_ERR("VSC", "Styled-block table refused at reserve (maxAlloc=%u); building unstyled", ESP.getMaxAllocHeap());
         lastBuildUnstyledForHeap_ = true;
-      } else if (const size_t own = epub->getCssParser()->appendChapterVerticalStyles(b.tmpHtmlPath, b.blockStyles)) {
+      } else if (const size_t own = epub->getCssParser()->appendChapterVerticalStyles(b.html.path(), b.blockStyles)) {
         // The chapter's own <style> blocks, after the book's stylesheets.
         LOG_DBG("VSC", "%u styled-block selectors from the chapter's <style>", static_cast<unsigned>(own));
       }
@@ -2846,7 +2832,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   XML_SetCharacterDataHandler(b.parser, TextExtractor::characterData);
   b.extractor.parser = b.parser;
 
-  if (!Storage.openFileForRead("VSC", b.tmpHtmlPath, b.htmlFile)) {
+  if (!Storage.openFileForRead("VSC", b.html.path(), b.htmlFile)) {
     abandonBuild();
     return false;
   }
@@ -2876,6 +2862,16 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
     pageCount = static_cast<uint16_t>(pageOffsets_.size());
     return BuildStep::InProgress;
   };
+  const auto parseFailed = [&] {
+    const XML_Error error = XML_GetErrorCode(b.parser);
+    LOG_ERR("VSC", "XML parse error at line %lu: %s", XML_GetCurrentLineNumber(b.parser), XML_ErrorString(error));
+    // None: the seek after the prolog failed. Like low memory, that says nothing about the file.
+    if (error == XML_ERROR_NONE || error == XML_ERROR_NO_MEMORY) return;
+    // The unpacked HTML may be damaged, and the scan of its <style> blocks with it.
+    LOG_ERR("VSC", "Deleting unparseable HTML %s", b.html.path().c_str());
+    b.html.discard();
+    if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
+  };
 
   bool parseOk = true;
   if (b.suspended) {
@@ -2883,8 +2879,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
     if (status == XML_STATUS_SUSPENDED) return inProgress();
     b.suspended = false;
     if (status == XML_STATUS_ERROR) {
-      LOG_ERR("VSC", "XML parse error at line %lu: %s", XML_GetCurrentLineNumber(b.parser),
-              XML_ErrorString(XML_GetErrorCode(b.parser)));
+      parseFailed();
       parseOk = false;
     } else if (b.suspendedOnFinalBuffer) {
       b.parseDone = true;
@@ -2920,7 +2915,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
         if (XML_ParseBuffer(b.parser, static_cast<int>(patch.keep), 0) == XML_STATUS_ERROR ||
             XML_Parse(b.parser, xhtml::kExternalDoctype, sizeof(xhtml::kExternalDoctype) - 1, 0) == XML_STATUS_ERROR ||
             !b.htmlFile.seek(patch.keep + patch.skip)) {
-          LOG_ERR("VSC", "XML parse error in prolog: %s", XML_ErrorString(XML_GetErrorCode(b.parser)));
+          parseFailed();
           parseOk = false;
           break;
         }
@@ -2930,8 +2925,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
     }
     const XML_Status status = XML_ParseBuffer(b.parser, static_cast<int>(len), done);
     if (status == XML_STATUS_ERROR) {
-      LOG_ERR("VSC", "XML parse error at line %lu: %s", XML_GetCurrentLineNumber(b.parser),
-              XML_ErrorString(XML_GetErrorCode(b.parser)));
+      parseFailed();
       parseOk = false;
       break;
     }
@@ -2952,12 +2946,12 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   destroyXmlParser(b.parser);
   b.parser = nullptr;
   b.extractor.parser = nullptr;
-  Storage.remove(b.tmpHtmlPath.c_str());
 
   if (!parseOk) {
     abandonBuild();
     return false;
   }
+  b.html.promote();
 
   b.extractor.flushParagraph();
   b.sink.flushText(/*isFinalFlush=*/true);
@@ -3392,7 +3386,6 @@ bool VerticalSection::abandonBuildKeepingPage(const int pageIndex, VerticalPage&
     kept = true;
   }
   if (build_) {
-    const std::string tmpHtmlPath = build_->tmpHtmlPath;
     build_.reset();                           // closes (and so flushes) the section file, frees the parser
     if (!kept) loadedPage_ = VerticalPage();  // another page's buffers must not sit beside the read
     if (!kept && pageIndex >= 0 && pageIndex < static_cast<int>(pageOffsets_.size())) {
@@ -3401,7 +3394,6 @@ bool VerticalSection::abandonBuildKeepingPage(const int pageIndex, VerticalPage&
         kept = readPage(file, page) == ReadResult::Ok;
       }
     }
-    Storage.remove(tmpHtmlPath.c_str());
     Storage.remove(filePath.c_str());
   }
   pageOffsets_.clear();

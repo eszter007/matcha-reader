@@ -148,13 +148,16 @@ Typical persisted areas on SD:
     css_rules.cache
     progress.bin
     cover.bmp
+    html/*.html
     sections/*.bin
+    vsections/*.bin
     img_* cache files
   settings.json
   state.json
 ```
 
-`sections/*.bin` contains rendered pages plus anchor, paragraph, list-item, and
+`html/*.html` is the unpacked chapter HTML, shared by horizontal (`sections/`) and vertical (`vsections/`)
+builds. `sections/*.bin` contains rendered pages plus anchor, paragraph, list-item, and
 page-start visible-text-offset lookup tables. The offset table makes reading
 positions content-based: KOReader XPaths resolve to an exact chapter offset,
 and the current layout derives the corresponding page. For binary cache

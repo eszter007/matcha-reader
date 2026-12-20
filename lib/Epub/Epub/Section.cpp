@@ -639,6 +639,29 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
   return buildComplete_;
 }
 
+namespace {
+struct UnpackRequest {
+  const Epub& epub;
+  const std::string& href;
+  GfxRenderer& renderer;
+};
+
+bool unpackChapter(const void* ctx, HalFile& out) {
+  const auto& request = *static_cast<const UnpackRequest*>(ctx);
+  // No block for the 32KB inflate window: lend the framebuffer to InflateStream, as the
+  // vertical build does. The page stays on the panel; the loan marks the buffer stale.
+  std::optional<GfxRenderer::FrameBufferLoan> loan;
+  if ((HalMemory::largestBlockFor(Section::INFLATE_HEAP_NEEDED) < Section::INFLATE_HEAP_NEEDED ||
+       HalMemory::largestBlockFor(InflateStream::stateBytes()) < InflateStream::stateBytes()) &&
+      request.renderer.hasFrameBuffer())
+    loan.emplace(request.renderer);
+  // Larger chunks mean far fewer SD writes inflating the HTML; a 1KB chunk turned a 584KB
+  // single-spine novel into ~570 tiny writes (multi-second). 8KB keeps the transient buffers
+  // small while cutting the write count 8x.
+  return request.epub.readItemContentsToStream(request.href, out, 8192);
+}
+}  // namespace
+
 bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {
   if (build_) {
     LOG_ERR("SCT", "startBuild called while a build is already active");
@@ -666,9 +689,6 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   }
 
   const auto localPath = epub->getSpineItem(spineIndex).href;
-  const auto htmlDir = epub->getCachePath() + "/html";
-  const auto htmlPath = htmlDir + "/" + std::to_string(spineIndex) + ".html";
-  const auto tmpHtmlPath = htmlDir + "/.tmp_" + std::to_string(spineIndex) + ".html";
 
   // Create cache directory if it doesn't exist
   {
@@ -676,82 +696,12 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     Storage.mkdir(sectionsDir.c_str());
   }
 
-  // Reuse the previously unzipped HTML if we already have it. The unzipped HTML is keyed only on the
-  // book (it lives in the per-book cache dir), not on render settings, so it survives the invalidation
-  // that wipes the layout (.bin) caches when font/margin/orientation change -- rebuilds then skip zip
-  // inflation entirely. It's promoted by an atomic rename as soon as the inflate succeeds (below), so
-  // even a window-only giant spine -- whose .bin never finalizes -- still caches its HTML, letting a
-  // reopen skip the multi-second inflate. If htmlPath exists it is known-complete.
-  const bool reusedHtml = Storage.exists(htmlPath.c_str());
-  bool htmlCached = reusedHtml;
-  if (reusedHtml) {
-    LOG_DBG("SCT", "Reusing cached HTML %s", htmlPath.c_str());
-  } else {
-    Storage.mkdir(htmlDir.c_str());
+  // Shared with the vertical build and kept when the layout changes, so a relayout skips the inflate.
+  ChapterHtml html;
+  const UnpackRequest request{*epub, localPath, renderer};
+  if (!html.open("SCT", epub->getCachePath(), spineIndex, &unpackChapter, &request)) return false;
 
-    // Retry logic for SD card timing issues
-    bool streamed = false;
-    uint32_t fileSize = 0;
-    for (int attempt = 0; attempt < 3 && !streamed; attempt++) {
-      if (attempt > 0) {
-        LOG_DBG("SCT", "Retrying stream (attempt %d)...", attempt + 1);
-        delay(50);  // Brief delay before retry
-      }
-
-      // Remove any incomplete file from previous attempt before retrying
-      if (Storage.exists(tmpHtmlPath.c_str())) {
-        Storage.remove(tmpHtmlPath.c_str());
-      }
-
-      HalFile tmpHtml;
-      if (!Storage.openFileForWrite("SCT", tmpHtmlPath, tmpHtml)) {
-        continue;
-      }
-      // Larger chunks mean far fewer SD writes inflating the HTML; a 1KB chunk turned a 584KB
-      // single-spine novel into ~570 tiny writes (multi-second). 8KB keeps the transient buffers
-      // small while cutting the write count 8x.
-      {
-        // No block for the 32KB inflate window: lend the framebuffer to InflateStream, as the
-        // vertical build does. The page stays on the panel; the loan marks the buffer stale.
-        std::optional<GfxRenderer::FrameBufferLoan> loan;
-        if ((HalMemory::largestBlockFor(INFLATE_HEAP_NEEDED) < INFLATE_HEAP_NEEDED ||
-             HalMemory::largestBlockFor(InflateStream::stateBytes()) < InflateStream::stateBytes()) &&
-            renderer.hasFrameBuffer())
-          loan.emplace(renderer);
-        streamed = epub->readItemContentsToStream(localPath, tmpHtml, 8192);
-      }
-      fileSize = tmpHtml.size();
-      // Explicitly close() file before calling Storage.remove()
-      tmpHtml.close();
-
-      // If streaming failed, remove the incomplete file immediately
-      if (!streamed && Storage.exists(tmpHtmlPath.c_str())) {
-        Storage.remove(tmpHtmlPath.c_str());
-        LOG_DBG("SCT", "Removed incomplete temp file after failed attempt");
-      }
-    }
-
-    if (!streamed) {
-      LOG_ERR("SCT", "Failed to stream item contents to temp file after retries");
-      return false;
-    }
-
-    LOG_DBG("SCT", "Streamed temp HTML to %s (%d bytes)", tmpHtmlPath.c_str(), fileSize);
-
-    // Promote to the persistent HTML cache immediately -- the inflate is complete and the bytes are
-    // valid regardless of whether the layout build finishes, so reopening (even a window-only spine
-    // that never finalizes its .bin) skips re-inflation. If the rename fails we just parse the temp.
-    if (Storage.rename(tmpHtmlPath.c_str(), htmlPath.c_str())) {
-      htmlCached = true;
-    } else {
-      LOG_DBG("SCT", "Failed to promote HTML cache; parsing from temp");
-    }
-  }
-
-  if (!Storage.openFileForWrite("SCT", binTmpPath(), file)) {
-    if (!reusedHtml) Storage.remove(tmpHtmlPath.c_str());
-    return false;
-  }
+  if (!Storage.openFileForWrite("SCT", binTmpPath(), file)) return false;
   // Before the header, which records whether the language's patterns loaded.
   Hyphenator::setPreferredLanguage(epub->getLanguage(), spec.hyphenationEnabled);
   // Header is written with the incomplete-version sentinel; finalizeBuild() commits it.
@@ -762,15 +712,9 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     LOG_ERR("SCT", "OOM: BuildContext");
     file.close();
     Storage.remove(binTmpPath().c_str());
-    if (!reusedHtml) Storage.remove(tmpHtmlPath.c_str());
     return false;
   }
-  // htmlCached == "htmlPath is the live cache" (reused, or just promoted). finalizeBuild/abandonBuild
-  // then leave the cached HTML alone; only an un-promoted temp (rename failed) is theirs to clean up.
-  ctx->reusedHtml = htmlCached;
-  ctx->htmlPath = htmlPath;
-  ctx->tmpHtmlPath = tmpHtmlPath;
-  ctx->parsePath = htmlCached ? htmlPath : tmpHtmlPath;
+  ctx->html = std::move(html);
 
   // Derive the content base directory and image cache path prefix for the parser
   const size_t lastSlash = localPath.find_last_of('/');
@@ -795,11 +739,11 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
       // (observed at the 1500-rule cap) cannot fit mid-session; a chapter's own vocabulary is
       // a few dozen classes.
       std::vector<std::string> usedClasses;
-      collectHtmlClasses(ctx->parsePath, usedClasses, 64);
+      collectHtmlClasses(ctx->html.path(), usedClasses, 64);
       LOG_DBG("SCT", "%u distinct classes in chapter html", static_cast<unsigned>(usedClasses.size()));
       // ...and only the stylesheets it links: rules from a stylesheet meant for other pages (an
       // image page's centred body) must not apply here.
-      const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(ctx->parsePath, localPath);
+      const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(ctx->html.path(), localPath);
       if (!ctx->cssParser->loadFromCache(&usedClasses, &stylesheets)) {
         LOG_ERR("SCT", "Failed to load CSS from cache");
         // Low heap is the one failure where retrying can succeed: the cache file is VALID, the
@@ -811,12 +755,11 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
           ctx->cssParser->clear();
           file.close();
           Storage.remove(binTmpPath().c_str());
-          if (!reusedHtml) Storage.remove(tmpHtmlPath.c_str());
           return false;
         }
       }
       // The chapter's own <style> blocks, after the book's stylesheets.
-      if (ctx->cssParser->loadStyleBlocks(ctx->parsePath)) {
+      if (ctx->cssParser->loadStyleBlocks(ctx->html.path())) {
         LOG_DBG("SCT", "Chapter <style> blocks loaded (%u rules in all)",
                 static_cast<unsigned>(ctx->cssParser->ruleCount()));
       }
@@ -836,7 +779,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     }
   }
 
-  // The parser stores the path/contentBase/imageBasePath by reference, so they must
+  // The parser stores the HTML path/contentBase/imageBasePath by reference, so they must
   // live in the BuildContext (which outlives the parser). The page-complete callback
   // captures the BuildContext pointer to append to its in-RAM LUT; build_ owns the
   // context for the parser's whole lifetime.
@@ -844,7 +787,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   // Ruby widths and the room above ruby lines are measured at this scale (RubySize.h).
   renderer.setRubyScale(spec.rubyScale);
   ctx->parser = makeUniqueNoThrow<ChapterHtmlSlimParser>(
-      epub, ctxPtr->parsePath, renderer, spec.fontId, spec.lineCompression, spec.extraParagraphSpacing,
+      epub, ctxPtr->html.path(), renderer, spec.fontId, spec.lineCompression, spec.extraParagraphSpacing,
       spec.paragraphAlignment, spec.viewportWidth, spec.viewportHeight, spec.hyphenationEnabled,
       spec.focusReadingEnabled, spec.furiganaEnabled,
       [this, ctxPtr](std::unique_ptr<Page> page, const uint16_t paragraphIndex, const uint16_t listItemIndex,
@@ -862,7 +805,6 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     if (ctx->cssParser) ctx->cssParser->clear();
     file.close();
     Storage.remove(binTmpPath().c_str());
-    if (!reusedHtml) Storage.remove(tmpHtmlPath.c_str());
     return false;
   }
 
@@ -897,15 +839,11 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
       LOG_ERR("SCT", "Parse error during incremental build");
       // A cached extraction that does not parse is poison, not truth: a chapter HTML write
       // cut short leaves a file that "exists" and is then reused on every open, failing at
-      // line 1 forever. Delete it so the next attempt re-extracts from the EPUB. Fresh
-      // extractions parse from tmpHtmlPath and stay abandonBuild's to clean.
-      const bool parsedCachedHtml = build_->parsePath == build_->htmlPath;
-      const std::string poisoned = build_->htmlPath;
+      // line 1 forever. Delete it so the next attempt re-extracts from the EPUB.
+      LOG_ERR("SCT", "Deleting unparseable HTML %s", build_->html.path().c_str());
+      build_->html.discard();
+      if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
       abandonBuild();
-      if (parsedCachedHtml && Storage.exists(poisoned.c_str())) {
-        LOG_ERR("SCT", "Deleting unparseable cached HTML %s", poisoned.c_str());
-        Storage.remove(poisoned.c_str());
-      }
       return false;
     }
     if (status == ChapterHtmlSlimParser::ParseStatus::Done) {
@@ -926,8 +864,7 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
 }
 
 bool Section::hasHtmlCache() const {
-  const std::string htmlPath = epub->getCachePath() + "/html/" + std::to_string(spineIndex) + ".html";
-  return Storage.exists(htmlPath.c_str());
+  return Storage.exists(ChapterHtml::cachedPath(epub->getCachePath(), spineIndex).c_str());
 }
 
 std::optional<uint16_t> Section::findAnchorDuringBuild(const std::string& anchor) const {
@@ -1153,14 +1090,7 @@ bool Section::finalizeBuild() {
   // after the parse so the transient merge buffer doesn't compete with layout's peak memory.
   RubyGlossary::merge(epub->getCachePath(), build_->parser->rubyHarvest);
 
-  if (!build_->reusedHtml) {
-    // Parse succeeded: promote the freshly unzipped HTML to the persistent cache so future
-    // rebuilds skip zip inflation. If promotion fails, drop the temp -- the build still succeeded.
-    if (!Storage.rename(build_->tmpHtmlPath.c_str(), build_->htmlPath.c_str())) {
-      LOG_DBG("SCT", "Failed to promote HTML cache, removing temp");
-      Storage.remove(build_->tmpHtmlPath.c_str());
-    }
-  }
+  build_->html.promote();
 
   // See the matching "chapter spans" line in VerticalSection: these two numbers come from
   // independent parsers that must count visible characters identically.
@@ -1223,9 +1153,6 @@ bool Section::suspendBuild() {
     file.close();
     Storage.remove(binTmpPath().c_str());
   }
-  if (!build_->reusedHtml && Storage.exists(build_->tmpHtmlPath.c_str())) {
-    Storage.remove(build_->tmpHtmlPath.c_str());
-  }
   build_.reset();
   buildComplete_ = false;
   pageCount = partial_ ? partialPageCount_ : 0;
@@ -1246,9 +1173,6 @@ void Section::abandonBuild() {
   // from it would just re-enter the failing build every open.
   if (Storage.exists(filePath.c_str())) {
     Storage.remove(filePath.c_str());
-  }
-  if (!build_->reusedHtml && Storage.exists(build_->tmpHtmlPath.c_str())) {
-    Storage.remove(build_->tmpHtmlPath.c_str());
   }
   build_.reset();
   buildComplete_ = false;
