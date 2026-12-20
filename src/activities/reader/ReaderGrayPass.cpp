@@ -63,6 +63,7 @@ ReaderGrayPass::Planes ReaderGrayPass::uploadStrips(const Spec& spec, const Draw
     stripRows = gh;
   }
 #endif
+  // cppcheck-suppress knownConditionTrueFalse ; constant only on boards without PSRAM
   if (!band) {
     scratch = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(gwBytes) * stripRows);
     if (!scratch && stripRows > 80) {
@@ -162,6 +163,7 @@ ReaderGrayPass::BufferedResult ReaderGrayPass::runBuffered(const bool refreshRun
            ESP.getMaxAllocHeap() >= planeBytes + PLANE_BUF_MAX_ALLOC_RESERVE;
   };
   auto internalLsb =
+      // cppcheck-suppress knownConditionTrueFalse ; constant only on boards without PSRAM
       (!lsbPlaneBuf && refreshRunning && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
   auto internalMsb = (internalLsb && planeBufFits()) ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
   if (internalLsb) {
