@@ -12,8 +12,8 @@ namespace epub_link {
 
 inline bool isInternal(const char* href) {
   if (!href || href[0] == '\0') return false;
-  static constexpr const char* EXTERNAL[] = {"http://", "https://", "mailto:", "ftp://", "tel:", "javascript:"};
-  for (const char* scheme : EXTERNAL) {
+  static constexpr const char* EXTERNAL_SCHEMES[] = {"http://", "https://", "mailto:", "ftp://", "tel:", "javascript:"};
+  for (const char* scheme : EXTERNAL_SCHEMES) {
     if (strncmp(href, scheme, strlen(scheme)) == 0) return false;
   }
   return true;
