@@ -1,0 +1,112 @@
+page 0 paragraph=4 item=0 text=0
+  style reader justify? letter-spacing=2 character-spacing=2
+  line 0,0
+    ¶22:Plain,@1+6  166:bold@8+4/b  237:,@12+1  304:strong@14+6/b  426:,@20+1
+  line 0,39
+    0:italic@22+6/i  85:,@28+1  152:emphasised@30+10/i  295:,@40+1  362:both@42+4/bi  429:,@46+1
+  line 0,78
+    0:underlined@48+10/u  147:,@58+1  302:inserted@60+8/u  427:,@68+1
+  line 0,117
+    0:deleted@70+7/s  92:,@77+1  158:struck@79+6/s  308:and@86+3  399:old@90+3/s
+  line 0,156
+    0:strike@94+6/s  102:,@100+1  133:then@102+4  200:plain@107+5  279:again.@113+6
+  line 0,195
+    ¶22:Style@120+5  154:changes@126+7  347:inside@134+6
+  line 0,234
+    0:a@141+1  83:word:@143+5  228:un@149+2  258:believ@151+6/b  364:able,@157+5
+  line 0,273
+    0:re@163+2  33:cord@165+4/i  99:ing,@169+4  283:sub@174+3  337:line@177+4/u  398:ar,@181+3
+  line 0,312
+    0:mis@185+3  51:take@188+4/s  113:n,@192+2  241:H@195+1  260:2@196+1/_  266:O,@197+2  391:x@200+1  414:2@201+1/^  421:y,@202+2
+  line 0,351
+    0:half@205+4  56:way@209+3/b  111:there.@212+6
+  line 0,390
+    ¶22:Bold@219+4  104:with@224+4  174:its@229+3  233:own@233+3  304:CSS:@237+4  373:bold@242+4/bi
+  line 0,429
+    0:italic@247+6/bi  115:bold@254+4/bu  208:line@259+4/bu  295:bold@264+4/bc  382:caps@269+4/bc
+  line 0,468
+    0:BOLD@274+4/b  101:UPPER@279+5/b  228:bold@285+4/b  312:rtl@290+3/b  369:bold@294+4/b
+  line 0,507
+    0:upright@299+7/b  128:end.@307+4
+page 1 paragraph=7 item=0 text=312
+  style reader justify? letter-spacing=2 character-spacing=2
+  line 0,0
+    ¶22:Italic@312+6  145:with@319+4  228:its@324+3  300:own@328+3  384:CSS:@332+4
+  line 0,39
+    0:italic@337+6/bi  128:bold@344+4/bi  227:italic@349+6/is  343:struck@356+6/is
+  line 0,78
+    0:italic@363+6/ic  102:caps@370+4/ic  168:Italic@375+6/i  274:Title@382+5/i  355:italic@388+6/i
+  line 0,117
+    0:rtl@395+3/i  48:italic@399+6/i  144:light@406+5/i  221:end.@412+4
+  line 0,156
+    ¶22:Lines@417+5  134:with@423+4  213:their@428+5  302:own@434+3  382:CSS:@438+4
+  line 0,195
+    0:line@443+4/bu  92:bold@448+4/bu  190:line@453+4/iu  270:italic@458+6/iu  378:line@465+4/s
+  line 0,234
+    0:struck@470+6/s  137:line@477+4/uc  238:caps@482+4/uc  326:struck@487+6/bs
+  line 0,273
+    0:bold@494+4/bs  84:STRUCK@499+6/s  207:UPPER@506+5/s  324:end.@512+4
+  line 0,312
+    ¶22:Raised@517+6  150:and@524+3  220:lowered:@528+8  369:a@537+1  385:b@538+1/b^  421:a@540+1  437:i@541+1/i^
+  line 0,351
+    0:a@543+1  15:u@544+1/u^  37:a@546+1  53:r@547+1/^  76:a@549+1  92:X@550+1/^  115:a@552+1  131:c@553+1/^  157:a@555+1  173:b@556+1/b_  199:a@558+1  215:i@559+1/i_  241:a@561+1  257:l@562+1/_  277:a@564+1  292:up@565+2/^  320:a@568+1  336:down@569+4/_  389:a@574+1  404:up@575+2/^  418:down@577+4/_
+  line 0,390
+    0:abase@582+5  100:end.@588+4
+  line 0,429
+    ¶22:Spans:@593+6  146:bold@600+4/b  254:light@605+5  353:again@611+5
+  line 0,468
+    0:bold@617+4/b  71:,@621+1  112:italic@623+6/i  218:upright@630+7  340:italic@638+6/i  425:,@644+1
+  line 0,507
+    0:line@646+4/u  78:and@651+3/us  142:struck@655+6/us  248:,@661+1  287:Small@663+5/c  383:Caps@669+4/c
+  line 0,546
+    0:No@674+2  58:Caps@677+4  121:,@681+1  154:UPPER@683+5  271:lower@689+5  370:Title@695+5
+page 2 paragraph=11 item=0 text=701
+  style reader justify? letter-spacing=2 character-spacing=2
+  line 0,0
+    0:Words@701+5  109:Here@707+4  177:,@711+1  220:direction@713+9  366:,@722+1  409:no@724+2
+  line 0,39
+    0:effect,@727+7  134:code,@735+5  234:cited@741+5/i  318:end.@747+4
+  line 0,78
+    ¶22:Marks:@752+6  250:sesame@759+6{﹅<3000>﹅<3000>﹅<3000>﹅<3000>﹅<3000>﹅}
+  line 0,130
+    15:circle@766+6{○<3000>○<3000>○<3000>○<3000>○<3000>○}  140:圏@773+1{﹅}  171:点@774+1{﹅}  202:.@775+1
+  line 0,182
+    ¶22:Sizes:@777+6  173:big@784+3/serif18  299:bigger@788+6/serif18
+  line 0,232
+    0:less@795+4/serif18  104:small@800+5/serif12  188:smaller@806+7/serif12  301:rem@814+3/serif16  371:same@818+4
+  line 0,282
+    0:zero@823+4  83:word@828+4  153:big@832+3/serif18  225:word@835+4  305:9@840+1/^  328:end.@842+4
+  line 0,332
+    ¶22:Joined@847+6  191:sizes:@854+6  349:a@861+1  365:bc@862+2/serif18  419:de@864+2
+  line 0,382
+    0:fa@867+2  35:gh@869+2/serif18  75:ij@871+2  184:kl@874+2  214:mn@876+2/serif18  253:op@878+2  358:qr@881+2  387:st@883+2/serif18  423:uv@885+2
+  line 0,432
+    0:wx@888+2  41:yz@890+2/serif18  79:ab@892+2  166:ce@895+2  204:eg@897+2/serif18  252:ik@899+2  340:mo@902+2  376:qs@904+2/serif18  420:uw@906+2
+  line 0,482
+    0:ya@909+2  29:cf@911+2/serif18  82:il.@913+3
+page 3 paragraph=14 item=0 text=917
+  style reader justify? letter-spacing=2 character-spacing=2
+  line 0,0
+    ¶22:A@917+1/b  81:bold@919+4/b  187:paragraph@924+9/b  376:with@934+4/b
+  line 0,39
+    0:inherited@939+9/b  163:weight@949+6/b  269:,@955+1/b  304:light@957+5  385:text@963+4
+  line 0,78
+    0:light@968+5/i  77:italic@974+6/i  174:and@981+3/b  237:bold@985+4/b  308:.@989+1/b
+  line 0,117
+    ¶22:A@991+1/iu  82:slanted@993+7/iu  219:paragraph@1001+9/iu  387:with@1011+4/iu
+  line 0,156
+    0:inherited@1016+9/iu  146:style@1026+5/iu  211:,@1031+1/iu  251:upright@1033+7/u  373:bold@1041+4/bu
+  line 0,195
+    0:upright@1046+7/bu  127:and@1054+3/iu  181:italic@1058+6/iu  265:.@1064+1/iu
+  line 0,234
+    ¶22:Outside:@1066+8  151:normal@1075+6  261:normal@1082+6  371:bold@1089+4/b
+  line 0,273
+    0:italic@1094+6/i  96:both@1101+4/bi  175:in@1106+2/i  218:italics@1109+7/i  322:.@1116+1
+  line 0,312
+    ¶22:Inline@1118+6  137:style@1125+5  220:attribute:@1131+10  373:both@1142+4/bi
+  line 0,351
+    0:line@1147+4/u  77:and@1152+3  140:the@1156+3  198:same@1160+4  283:light@1165+5  370:over@1171+4
+  line 0,390
+    0:bold@1176+4  63:.@1180+1
+chapter
+  characters=1182 readable=988 popups=0

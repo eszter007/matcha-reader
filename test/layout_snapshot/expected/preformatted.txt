@@ -1,0 +1,48 @@
+page 0 paragraph=4 item=0 text=0
+  style reader justify?
+  line 0,0
+    ¶14:Before.@1+7
+  style reader left? indent=0
+  line 0,39
+    ¶0:int@10+3  44:main()@14+6  141:{@21+1
+  line 0,78
+    ¶0:␣@27+1  7:␣@27+1  14:␣@27+1  21:␣@27+1  28:return@27+6  107:␣@35+1  121:0;@35+2  149:␣@38+1  156:␣@38+1  163:␣@38+1  177://@38+2  210:tab@41+3
+  style reader left? margin=38,0,0,0 indent=0
+  line 0,155
+    ¶0:␣@50+1/b  7:␣@50+1/b  14:␣@50+1/b  21:␣@50+1/b  28:bold@50+4/b  91:not@56+3/i  138:kept@62+4/i
+  style reader left? indent=0
+  line 0,194
+    ¶0:}@67+1
+  style reader left indent=0
+  line 0,233
+    ¶0:one@70+3
+  line 0,272
+    ¶0:␣@76+1  7:␣@76+1  14:two@76+3
+  style reader left? indent=0
+  line 0,311
+    ¶0:kept@80+4  50:␣@87+1  57:␣@87+1  71:spaces@87+6
+  line 0,350
+    ¶0:and@94+3  45:lines@98+5
+  style reader left? margin=0,0,0,27 indent=0
+  line 27,389
+    ¶0:wrapped@104+7  90:␣@114+1  97:␣@114+1  111:text@114+4  167:that@119+4  215:is@124+2  253:longer@127+6
+  line 27,428
+    0:than@134+4  56:one@139+3  113:line@143+4  173:of@148+2  216:the@151+3  256:page,@155+5  335:so@161+2  380:it@164+2
+  line 27,467
+    0:goes@167+4  79:on@172+2  122:below@175+5
+  line 27,506
+    ¶0:an@180+2  30:␣@184+1  44:inner@184+5
+  line 27,545
+    ¶0:a@190+1  15:␣@193+1  29:b@193+1  53:c@195+1  80:d@199+1  96:e@201+1  110:␣@204+1  124:f@204+1
+page 1 paragraph=5 item=0 text=206
+  style reader justify?
+  line 0,0
+    ¶14:not@206+3  62:kept@212+4  119:here@217+4
+  style reader left? margin=0,0,0,243 indent=0
+  line 243,39
+    ¶0:nine@222+4  60:␣@229+1  67:␣@229+1  81:deep@229+4
+  style reader justify?
+  line 0,78
+    ¶14:After@234+5  95:it.@242+3
+chapter
+  characters=246 readable=165 popups=0

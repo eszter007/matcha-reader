@@ -109,6 +109,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         case CrossPointSettings::PWR_SYNC_CLOCK:
           homeAction = HomeButtonAction::SyncClock;
           break;
+        case CrossPointSettings::PWR_HOME:
+          homeAction = HomeButtonAction::Home;
+          break;
         default:
           break;  // Word Lookup and Previous Page are read through wasPowerAction().
       }
@@ -134,6 +137,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         break;
       case CrossPointSettings::PWR_SYNC_CLOCK:
         homeAction = HomeButtonAction::SyncClock;
+        break;
+      case CrossPointSettings::PWR_HOME:
+        homeAction = HomeButtonAction::Home;
         break;
       default:
         break;
@@ -533,7 +539,7 @@ bool MappedInputManager::wasHomeGesture() const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (remoteInput.button == RemoteButton::Home) return true;
 #endif
-  return gpio.hasHomeKey() ? homeAction == HomeButtonAction::Home : wasBottomEdgeUpSwipe();
+  return homeAction == HomeButtonAction::Home || wasBottomEdgeUpSwipe();
 }
 
 bool MappedInputManager::wasLightPanelGesture() const { return wasTopEdgeDownSwipe(); }

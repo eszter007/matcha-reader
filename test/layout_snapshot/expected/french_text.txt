@@ -1,0 +1,30 @@
+page 0 paragraph=2 item=0 text=0
+  style reader justify?
+  line 0,0
+    ¶14:Qu'est-@1+7  120:ce@8+2  160:que@11+3  205:c'est@15+5  287:?@21+1
+  line 0,39
+    0:demanda@23+7  88:-@30+1  108:t-@31+2  137:il.@33+3  185:Parle@37+5  251:-@42+1  271:t-@43+2
+  line 0,78
+    0:on@45+2  109:encore@48+6  278:de@55+2
+  line 0,117
+    0:l'administration,@58+17  248:dit@76+3  280:-@79+1
+  line 0,156
+    0:elle,@80+5  109:ou@86+2  186:va@89+2  215:-@91+1  235:t-@92+2  264:on@94+2
+  line 0,195
+    0:enfin@97+5  81:commencer@103+9  230:?@113+1
+  line 0,234
+    ¶14:«@115+1  57:Viendras@117+8  178:-@125+1  198:tu@126+2  248:?@129+1  290:»@131+1
+  line 0,273
+    0:Peut-@133+5  72:être.@138+5  157:Au-@144+3  209:dessus@147+6
+  line 0,312
+    0:de@154+2  89:l'arc-@157+6  179:en-@163+3  227:ciel,@166+5
+  line 0,351
+    0:répondit@172+8  105:-@180+1  125:il,@181+3  243:rien@185+4
+  line 0,390
+    0:n'est@190+5
+  line 0,429
+    0:extraordinairement@196+18
+  line 0,468
+    0:compliqué.@215+10
+chapter
+  characters=226 readable=197 popups=0

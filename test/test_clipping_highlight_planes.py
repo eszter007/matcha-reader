@@ -6,7 +6,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
-fill = "const auto fillHighlight =" + source.split("const auto fillHighlight =", 1)[1].split("\n  uint16_t pageWordIndex", 1)[0]
+clippings = (ROOT / "src/activities/reader/ReaderClippings.cpp").read_text()
+fill = "const auto fillHighlight =" + clippings.split("const auto fillHighlight =", 1)[1].split("\n  uint16_t pageWordIndex", 1)[0]
 render = "auto renderGrayscalePass =" + source.split("auto renderGrayscalePass =", 1)[1].split("\n\n  if (pageHasImages) {", 1)[0]
 pair_condition = "grayPlanes && " + source.split("if (grayPlanes && ", 1)[1].split(") {", 1)[0]
 harness = r"""
@@ -66,7 +67,7 @@ int main() {
   grayPlanes = false;
   assert(!usePairedPass());
   const int fontId = 0, orientedMarginTop = 0, orientedMarginLeft = 0;
-  const bool absoluteImageGrayscale = false;
+  bool absoluteImageGrayscale = false;
   bool needsTextGrayscale = true;
   auto useFurigana = [] { return false; };
   auto drawClippingHighlights = [&](Page&, int, int, int) { assert(++order == 1); };
@@ -77,6 +78,12 @@ int main() {
   assert(order == 3);
   order = 0;
   needsTextGrayscale = false;
+  renderGrayscalePass();
+  assert(order == 3);
+  // Absolute planes replace the whole page on other boards too.
+  BoardConfig::a4 = false;
+  absoluteImageGrayscale = true;
+  order = 0;
   renderGrayscalePass();
   assert(order == 3);
 }

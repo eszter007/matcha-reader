@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>links</title>
+<style>
+a.raised { vertical-align: super }
+a.lowered { vertical-align: sub }
+a.base { vertical-align: baseline }
+a.bold { font-weight: bold }
+a.light { font-weight: normal }
+a.italic { font-style: italic }
+a.upright { font-style: normal }
+a.upper { text-transform: uppercase }
+a.caps { font-variant: small-caps }
+.rtl { direction: rtl }
+</style>
+</head>
+<body>
+<p id="start">A note<a href="notes.xhtml#n1">1</a>, one in brackets <a href="notes.xhtml#n2">[2]</a>, raised<a class="raised" href="notes.xhtml#n3">3</a>, lowered<a class="lowered" href="#n4">4</a>, <a class="base" href="#n5">5</a> and <sup><a href="#n6">6</a></sup>.</p>
+<p>Links with CSS: <a class="bold" href="#b">bold</a> <a class="light" href="#l">light</a> <a class="italic" href="#i">italic</a> <a class="upright" href="#u">upright</a> <a class="upper" href="#up">upper</a> <a class="caps" href="#c">caps</a> <a class="rtl" href="#r">rtl</a> end.</p>
+<p>A link over a line break: <a href="chapter2.xhtml">the second chapter of the book, which has a long title</a>, and <a href="chapter3.xhtml">one <b>bold</b> and <sup>up</sup> word</a>; the same target <a href="chapter3.xhtml">twice</a>.</p>
+<p>Not links in the book: <a href="http://example.com">web</a> <a href="https://example.com">secure</a> <a href="mailto:a@example.com">mail</a> <a href="javascript:void(0)">script</a> <a>no target</a> <a href="">empty</a> <a class="italic" href="http://example.com">web italic</a>.</p>
+<p>In<a href="#mid">side</a>a word. <a href="#nested"><span class="rtl">nested</span> <i>styles</i></a></p>
+<h2 id="toc-1">A chapter starts</h2>
+<p id="a1">Anchor one</p><aside id="a2">aside two</aside><aside id="a3">aside three</aside>
+<p><span id="span-id">no anchor for a span</span> <b id="bold-id">bold anchor</b> <i id="i1"></i><i id="i2"></i>two in a row</p>
+<p>Text <span id="toc-2">a span the contents point to</span> goes on.</p>
+<p id="over">Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. <a href="#late">late link</a></p>
+<hr id="rule"/>
+<table id="t"><tr id="row"><td id="cell">cell</td><td>two</td></tr></table>
+<p dir="rtl">קישור <a href="#he">בתוך הטקסט</a> כאן ועוד <a href="#he2">one two</a> סוף</p>
+<p id="last"></p>
+</body>
+</html>

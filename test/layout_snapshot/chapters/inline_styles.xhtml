@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>inline_styles</title>
+<style>
+.italic { font-style: italic }
+.upright { font-style: normal }
+.bold { font-weight: bold }
+.light { font-weight: normal }
+.weight-inherit { font-weight: inherit }
+.style-inherit { font-style: inherit }
+.line { text-decoration: underline }
+.strike { text-decoration: line-through }
+.caps { font-variant: small-caps }
+.no-caps { font-variant: normal }
+.upper { text-transform: uppercase }
+.lower { text-transform: lowercase }
+.title { text-transform: capitalize }
+.raised { vertical-align: super }
+.lowered { vertical-align: sub }
+.baseline { vertical-align: baseline }
+.rtl { direction: rtl }
+.dots { text-emphasis: filled sesame }
+.circles { text-emphasis: open circle }
+.big { font-size: 1.3em }
+.small { font-size: 0.8em }
+.rem { font-size: 1.2rem }
+.same { font-size: 1em }
+.zero { font-size: 0 }
+.centered { text-align: center }
+p.strong { font-weight: bold }
+p.slanted { font-style: italic; text-decoration: underline }
+</style>
+</head>
+<body>
+<p>Plain, <b>bold</b>, <strong>strong</strong>, <i>italic</i>, <em>emphasised</em>, <b><i>both</i></b>, <u>underlined</u>, <ins>inserted</ins>, <del>deleted</del>, <s>struck</s> and <strike>old strike</strike>, then plain again.</p>
+<p>Style changes inside a word: un<b>believ</b>able, re<i>cord</i>ing, sub<u>line</u>ar, mis<s>take</s>n, H<sub>2</sub>O, x<sup>2</sup>y, half<span class="bold">way</span>there.</p>
+<p>Bold with its own CSS: <b class="italic">bold italic</b> <b class="line">bold line</b> <b class="caps">bold caps</b> <b class="upper">bold upper</b> <b class="rtl">bold rtl</b> <b class="upright">bold upright</b> end.</p>
+<p>Italic with its own CSS: <i class="bold">italic bold</i> <i class="strike">italic struck</i> <i class="caps">italic caps</i> <i class="title">italic title</i> <i class="rtl">italic rtl</i> <i class="light">italic light</i> end.</p>
+<p>Lines with their own CSS: <u class="bold">line bold</u> <u class="italic">line italic</u> <u class="strike">line struck</u> <u class="caps">line caps</u> <s class="bold">struck bold</s> <s class="upper">struck upper</s> end.</p>
+<p>Raised and lowered: a<sup class="bold">b</sup> a<sup class="italic">i</sup> a<sup class="line">u</sup> a<sup class="rtl">r</sup> a<sup class="upper">x</sup> a<sup class="caps">c</sup> a<sub class="bold">b</sub> a<sub class="italic">i</sub> a<sub class="light">l</sub> a<span class="raised">up</span> a<span class="lowered">down</span> a<span class="raised">up<span class="lowered">down</span></span> a<span class="baseline">base</span> end.</p>
+<p>Spans: <span class="bold">bold <span class="light">light again</span> bold</span>, <span class="italic">italic <span class="upright">upright</span> italic</span>, <span class="line">line <span class="strike">and struck</span></span>, <span class="caps">Small Caps <span class="no-caps">No Caps</span></span>, <span class="upper">upper</span> <span class="lower">LOWER</span> <span class="title">title words here</span>, <span class="rtl">direction</span>, <span class="centered">no effect</span>, <code>code</code>, <cite class="italic">cited</cite> end.</p>
+<p>Marks: <span class="dots">sesame</span> <span class="circles">circle</span> <span class="dots">圏点</span>.</p>
+<p>Sizes: <span class="big">big <span class="big">bigger <span class="small">less</span></span></span> <span class="small">small <span class="small">smaller</span> <span class="rem">rem</span></span> <span class="same">same</span> <span class="zero">zero</span> word<span class="big">big</span>word <span class="big"><sup>9</sup></span> end.</p>
+<p>Joined sizes: a<span class="big">bc</span>de fa<span class="big">gh</span>ij kl<span class="big">mn</span>op qr<span class="big">st</span>uv wx<span class="big">yz</span>ab ce<span class="big">eg</span>ik mo<span class="big">qs</span>uw ya<span class="big">cf</span>il.</p>
+<p class="strong">A bold paragraph with <span class="weight-inherit">inherited weight</span>, <span class="light">light text <i class="weight-inherit">light italic</i></span> and <b>bold</b>.</p>
+<p class="slanted">A slanted paragraph with <span class="style-inherit">inherited style</span>, <span class="upright">upright <b class="style-inherit">bold upright</b></span> and <i>italic</i>.</p>
+<p>Outside: <span class="weight-inherit">normal</span> <span class="style-inherit">normal</span> <b><span class="weight-inherit">bold</span></b> <i><span class="style-inherit">italic</span></i> <b><i class="weight-inherit">both</i></b> <i><span class="upright"><span class="style-inherit">in italics</span></span></i>.</p>
+<p>Inline style attribute: <span style="font-weight: bold; font-style: italic">both</span> <span style="text-decoration: underline">line</span> and the same <span class="bold" style="font-weight: normal">light over bold</span>.</p>
+</body>
+</html>

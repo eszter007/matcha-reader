@@ -1,5 +1,4 @@
 #pragma once
-#include <DictIndex.h>
 #include <Epub.h>
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
@@ -15,7 +14,6 @@
 #include <string>
 #include <vector>
 
-#include "BookCharCounts.h"
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
@@ -24,12 +22,15 @@
 #include "PlaceToOpen.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
+#include "ReaderClippings.h"
+#include "ReaderControlRows.h"
+#include "ReaderIdleWork.h"
+#include "ReaderMenuCursor.h"
+#include "ReaderPanelControls.h"
 #include "ReaderToolbarUi.h"
 #include "VerticalChapterLoad.h"
-#include "WordSelectionScan.h"
 #include "components/OptionPopup.h"
 #include "util/CjkScript.h"
-#include "util/Dictionary.h"
 #include "util/RecentPages.h"
 #include "util/SentenceMining.h"
 
@@ -158,9 +159,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool ignoreNextConfirmRelease = false;
   bool showFontDamagedMessage = false;
   unsigned long fontDamagedMessageTime = 0UL;
-  bool showClippingMessage = false;
-  StrId clippingMessage = StrId::STR_CLIPPING_SAVED;
-  unsigned long clippingMessageTime = 0UL;
+  ReaderClippings clippings_{renderer};
   bool currentPageBookmarked = false;
   // Idle-time glyph prewarm: after a page settles, scan the pages after it (scan
   // mode draws nothing) and load their missing glyphs during idle, so the next
@@ -203,32 +202,20 @@ class EpubReaderActivity final : public ReaderActivity {
   // Each dock tool's panel; Translate is an action and has none.
   static constexpr Overlay kToolPanels[] = {Overlay::Contents, Overlay::Text, Overlay::Page, Overlay::None,
                                             Overlay::More};
-  static_assert(std::size(kToolPanels) == ReaderToolbarUi::kToolCount, "one panel entry per dock tool");
+  static_assert(std::size(kToolPanels) == ReaderMenuCursor::kToolCount, "one panel entry per dock tool");
+  static_assert(kToolPanels[ReaderMenuCursor::kTranslateTool] == Overlay::None, "Translate has no panel");
   // The Text and Page panels: control rows instead of a list.
   bool controlPanelOpen() const { return overlay == Overlay::Text || overlay == Overlay::Page; }
   // The glyph slab only while a panel is up: page text is prewarmed and never uses it, and its
   // 24KB split the heap the page and Word Lookup need; panels keep their fast redraws.
   bool wantsGlyphSlab() const override { return overlay != Overlay::None; }
   Overlay overlay = Overlay::None;
-  int focusedTool = 0;  // the open panel's tool: 0=Contents, 1=Text, 2=Page, 4=More
-  // Dock button cursor, a ReaderToolbarUi::kFocus* value: chapter steps, bookmark, then the tools.
-  int toolbarControl = ReaderToolbarUi::kFocusFirstTool;
-  // Whether the dock shows Translate: a Gemini key is set. Checked when the dock opens.
-  bool translateAvailable_ = false;
-  bool toolShown(const int tool) const { return tool != ReaderToolbarUi::kTranslateTool || translateAvailable_; }
-  int panelIndex = 0;  // selected row within the active panel
-  // Panel list navigation: a tap steps one row, a hold jumps PANEL_HOLD_STEP rows in one go
-  // (a contents list runs to hundreds of chapters). One jump per hold, not a repeat -- every
+  ReaderMenuCursor cursor_;
+  // Panel list navigation: a tap steps one row, a hold jumps ReaderMenuCursor::kHoldRows rows
+  // in one go (a contents list runs to hundreds of chapters). One jump per hold, not a repeat -- every
   // step repaints the panel, so repeating is bounded by the e-ink refresh anyway and reads as
-  // sluggish. True once a hold has jumped, so the release that ends it is swallowed.
+  // sluggish.
   static constexpr unsigned long PANEL_HOLD_MS = 1500;
-  static constexpr int PANEL_HOLD_STEP = 10;
-  bool panelHoldJumped = false;
-  // Whether the panel draws its cursor row. Button boards always do; touch
-  // boards only once a button has moved it, so a tapped row is not left inverted.
-  bool panelCursorShown = false;
-  // The panel's button cursor is on its tool row (toolbarControl names the tool), below the rows.
-  bool panelToolRowFocused = false;
   // FreeInkUI chrome + tap targets for the overlay; created when it opens,
   // released when it closes.
   std::unique_ptr<ReaderToolbarUi> toolbarUi;
@@ -773,9 +760,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // next or previous panel.
   void changeRowOrPanel(const PanelRows& rows, bool nextPanel);
   void movePanelCursor(int count, bool pressedUp, bool pressedDown);
-  // The tool row below a panel's rows.
-  void stepPanelToolRow(bool nextPanel);
-  void confirmPanelToolRow();
   void dismissPanel();
   void scrubToSpine(int target);
   void redrawOverlay();
@@ -788,35 +772,23 @@ class EpubReaderActivity final : public ReaderActivity {
   // The book's series, read once for vocabulary history; for the Epub it was read from.
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
   const Epub* vocabularyMetadataBook = nullptr;
-  // The open control panel's controls, in the order shown. Text: size, font, Focus Reading or
-  // Furigana, more settings; Page: spacing, margins, alignment, orientation, writing. Alignment and
-  // Focus Reading are for non-CJK books; Writing and Furigana for books that can be read vertically.
-  enum class TextControl : uint8_t {
-    Size,
-    Font,
-    LineSpacing,
-    Margins,
-    Alignment,
-    Orientation,
-    Writing,
-    Furigana,
-    FuriganaSize,
-    FocusReading,
-    MoreSettings
-  };
-  static constexpr int kMaxTextControls = 11;
-  int textControls(TextControl* out) const;
+  using TextControl = panelcontrols::Control;
+  // Which control panel is open; only for controlPanelOpen().
+  panelcontrols::Panel controlPanel() const {
+    return overlay == Overlay::Text ? panelcontrols::Panel::Text : panelcontrols::Panel::Page;
+  }
+  panelcontrols::Book panelBook() const;
+  // The values in effect, which the Page panel shows and a draft starts from.
+  panelcontrols::PageValues pageValues() const;
   // What the input handlers need to know about the open panel's rows. Read once per input frame: a
   // row's action can change the panel.
   struct PanelRows {
-    TextControl textCtl[kMaxTextControls] = {};  // Text and Page panels only
+    TextControl textCtl[panelcontrols::kMaxControls] = {};  // Text and Page panels only
     int textCount = 0;
     int count = 0;
     int pageRows = 1;
   };
-  // The open panel's rows, kept here rather than on the render task's stack.
-  ReaderToolbarUi::TextRow panelRows_[kMaxTextControls];
-  TextControl panelControls_[kMaxTextControls];
+  ReaderControlRows controlRows_;
   // A Text or Page change applied live but not yet written to the SD card: written once the
   // panel closes, not on every step.
   bool textSettingsDirty = false;
@@ -829,24 +801,11 @@ class EpubReaderActivity final : public ReaderActivity {
   // option >= 0: the tapped option cell (a stepper's 0 = smaller, 1 = larger); otherwise step
   // the value by `step` (a tap on the row's label, or a button on a Text toggle).
   void changeTextControl(TextControl control, int option, int step);
-  // Page panel on button boards (Left/Right) and the Size stepper's taps edit this draft and only
-  // the panel redraws. It is applied in one re-layout when the toolbar closes (Confirm on a Page
-  // row, Back, or leaving).
-  struct PageDraft {
-    bool active = false;
-    uint8_t fontPointSize = 0;
-    uint8_t lineSpacing = 0;
-    uint8_t screenMargin = 0;
-    uint8_t paragraphAlignment = 0;
-    uint8_t orientation = 0;
-    int8_t vertical = 0;
-  };
-  PageDraft pageDraft_;
+  panelcontrols::PageDraft pageDraft_;
   void stepPageDraft(TextControl control, int step);
   void applyPageDraft();
   void showSizePopup();
   void showFuriganaSizePopup();
-  char furiganaSizeLabel_[8] = {};  // the Furigana Size row's value
   void showFontPopup();
   void openTextSettingsFromPanel();
   // The text on the page on screen, empty for an image-only page.
@@ -872,7 +831,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void startClipSelection(int initialX = -1, int initialY = -1, int dragX = -1, int dragY = -1);
   // Result of a word-lookup panel: a drag on its word handles opens clip selection there.
   void onLookupPanelResult(const ActivityResult& result);
-  int clippingAtPoint(const Page& page, int x, int y) const;
+  // Page `page` of the chapter for ReaderClippings, with the current settings.
+  ClippingPage clippingPage(int page, uint16_t pageCount) const;
+  ClippingSource clippingSource(uint16_t pageNumber, uint16_t pageCount) const;
   // True when (x, y) is on or near a word of the page on screen; a margin is not.
   // reach: how far around text still counts, in half lines (1 = the usual half line).
   // unknown: set when the page could not be checked in time (it is still drawing); returns false then.
@@ -892,7 +853,6 @@ class EpubReaderActivity final : public ReaderActivity {
   void recordTapLines(const Page& page, int fontId, int marginTop, int marginLeft);
   // Vertical pages: the same selection over character cells (ClipSelectionActivity, vertical form).
   void startVerticalClipSelection(int initialX, int initialY, int dragX, int dragY);
-  int verticalClippingAtPoint(const VerticalPage& vpage, int x, int y) const;
   void drawVerticalClippingHighlights(const VerticalPage& vpage, int orientedMarginTop, int orientedMarginLeft) const;
   void openClippings();
   void applyProgressChange(const ProgressChangeResult& progress);
@@ -936,27 +896,12 @@ class EpubReaderActivity final : public ReaderActivity {
   uint32_t verticalLookupTail(std::string& lookupTail, std::string* miningTail);
   // The next page's opening characters, flattened as initFromPage() flattens a page.
   void horizontalLookupTail(int pageIndex, std::string& lookupTail, std::string& miningTail);
-  // Word Lookup's page scan, run while the reader rests on a vertical page and saved to the scan
-  // cache, so the first lookup there opens without the multi-second dictionary walk.
-  std::unique_ptr<WordSelectionScan> prescan_;
-  int prescanSpine_ = -1;
-  int prescanPage_ = -1;
-  unsigned long prescanStartMs_ = 0;
-  void stepLookupPrescan();
-  // Builds the index of each dictionary this book looks words up in, a slice at a time while the
-  // reader rests on a page, so the first lookup does not wait for it.
-  std::unique_ptr<Dictionary::IndexBuilder> dictIndexer_;
-  std::vector<std::string> dictIndexFolders_;
-  size_t dictIndexNext_ = 0;
-  bool dictIndexListed_ = false;
-  void stepDictionaryIndexing();
-  // The StarDict folders a lookup in this book asks, in order.
-  void lookupDictionaryFolders(std::vector<std::string>& out) const;
-  // Builds a missing or stale .spx sidecar for the Japanese/Chinese dictionaries while the reader
-  // rests on a page; the prescan waits for it, since it is slow without one.
-  std::unique_ptr<DictIndex::SpxBuilder> spxBuilder_;
-  bool spxChecked_ = false;
-  void stepSpxBuild();
+  // The page on screen as Word Lookup's panel would scan it. Called with the render lock held.
+  static bool fillLookupScan(void* ctx, int page, WordSelectionScan& scan);
+  // Dictionary indexes, Word Lookup's page scan and character counts, made while the reader rests on
+  // a page. Each step gets a new pageRest().
+  ReaderIdleWork idleWork_{mappedInput};
+  PageRest pageRest() const;
   // Footnotes and translation float over the page. Picked from the reader menu, the framebuffer
   // still holds the menu, so they wait for render() to put the page back first: render() sets
   // panelPageReady once the page is drawn, and the next readerLoop() opens the panel.
@@ -975,12 +920,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // the same headroom the scan and the dictionary caches need. Called from the panel's render(),
   // i.e. under the render lock, which is what the section's shared single-page slot requires.
   static bool repaintPageForPanelThunk(void* ctx);
-  // Clip selection on a vertical page: the text range [start, end) its handles span, painted by
-  // drawVerticalClippingHighlights() under the text exactly like a saved clipping. start >= end
-  // clears it.
-  static void setLiveSelectionThunk(void* ctx, uint32_t start, uint32_t end);
-  uint32_t liveSelectionStart = UINT32_MAX;
-  uint32_t liveSelectionEnd = 0;
   bool repaintPageForPanel();
   // A copy of the last text-page body, either direction (PSRAM boards only), so closing a lookup or clip
   // panel puts the page back without laying it out again. Used only while armed: a panel opened
@@ -1050,16 +989,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Counted characters per spine file from its cached layout, 0 = not known. Filled only
   // while the status bar shows the character count.
   mutable std::vector<uint32_t> spineCharsReal;
-  // Every spine file's character count, kept across sessions and layout settings (chars.bin).
-  BookCharCounts storedChars;
-  // Set by the loop task when storedChars changed; the next status bar draw recomputes the totals.
-  mutable std::atomic<bool> storedCharsChanged{false};
-  // Where the idle character count goes on, and the files it could not read this session.
-  int charScanNext = 0;
-  int charScanErrors = 0;
-  bool storedCharsLoadFailed = false;  // no heap for the table this session: not retried
-  int charScanUnsaved = 0;
-  void stepCharScan();
+  void stepCharCount();
   // Characters in the files ahead of the one on screen and in all files, for the ToC chapter and
   // for the book. A file with no known count is scaled from its size, which marks it estimated.
   struct CharTotals {
@@ -1325,7 +1255,7 @@ class EpubReaderActivity final : public ReaderActivity {
     // A vertical chapter build left running by render() advances one slice per loop pass: no delay
     // between passes, or the chapter takes several times as long to finish.
     // A lookup prescan runs in slices too; idle pacing would stretch a 2 s scan to minutes.
-    return overlay != Overlay::None || verticalLoad_.loading() || prescan_ ||
+    return overlay != Overlay::None || verticalLoad_.loading() || idleWork_.lookupScanRunning() ||
            (section && section->isBuilding() && !buildHeapPaused &&
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }

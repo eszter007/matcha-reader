@@ -1,0 +1,61 @@
+page 0 paragraph=3 item=0 text=0
+  style font2000 justify?
+  line 0,0
+    ¶12:Text@1+4  74:in@6+2  107:the@9+3  144:font@13+4  205:of@18+2  245:the@21+3  281:book,@25+5  374:named@31+5
+  line 0,36
+    0:on@37+2  36:the@40+3  72:body,@44+5  148:with@50+4  200:another@55+7/serif14  301:family@63+6/serif14  384:and@70+3  428:a@74+1/font2000*192
+  line 0,75
+    0:smaller@76+7/font2000*192  71:size@84+4/font2000*192  118:in@89+2/font2000*192  144:the@92+3/font2000*192  173:family@96+6/font2000*192  234:inside@103+6  320:it.@110+3
+  style serif18 left
+  line 0,111
+    ¶18:A@114+1/b  57:heading@116+7/b  210:in@124+2/b  261:another@127+7/b
+  line 0,161
+    0:family@135+6/b
+  style font2000 left
+  line 0,211
+    ¶12:A@142+1/b/reader*352  45:larger@144+6/b/reader*352  179:heading@151+7/b/reader*352  328:in@159+2/b/reader*352  378:the@162+3/b/reader*352
+  line 0,261
+    0:inherited@166+9/b/reader*352  172:family@176+6/b/reader*352
+  style reader justify?
+  line 0,311
+    ¶14:A@183+1  43:paragraph@185+9  169:in@195+2  203:another@198+7  305:family@206+6  390:with@213+4
+  line 0,350
+    0:the@218+3/font2000  43:family@222+6/font2000  128:of@229+2/font2000  174:the@232+3/font2000  217:book@236+4/font2000  288:,@240+1  316:larger@242+6/font2000*384
+  line 0,404
+    0:bold@249+4/b/font2000*384  92:,@253+1  114:as@255+2/font2000  150:large@258+5/font2000  222:and@264+3  268:small@268+5/serif12  324:.@273+1
+page 1 paragraph=6 item=0 text=275
+  style font2000 justify?
+  line 0,0
+    ¶12:A@275+1/reader*384  56:larger@277+6/reader*384  194:paragraph@284+9/reader*384  370:with@294+4/reader*384
+  line 0,54
+    0:another@299+7/serif14  120:family@307+6/serif14  222:and@314+3/reader*384  304:a@318+1/font2000*288  342:smaller@320+7/font2000*288
+  line 0,108
+    0:size@328+4/font2000*288  62:.@332+1/reader*384
+  style reader justify?
+  line 0,162
+    ¶14:Inherited@334+9  141:from@344+4  209:a@349+1  231:block.@351+6
+  style font2000 justify?
+  line 0,201
+    ¶12:And@357+3  63:set@361+3  104:back@365+4  177:and@370+3/serif14  223:forth@374+5/serif14  293:.@379+1
+  style reader left margin=0,0,0,4
+  line 4,240
+    ¶14:In@381+2  55:a@384+1  77:cell@386+4/font2000
+  style reader left margin=0,0,0,224
+  line 224,240
+    ¶14:two@390+3
+  rule 0,279 440x1
+  style font2000 justify?
+  line 0,282
+    ¶12:Nine@394+4  78:deep@399+4
+  style reader justify?
+  line 0,318
+    ¶14:Outside@404+7  108:a@412+1  130:cell@414+4
+  style reader left
+  line 0,357
+    ¶14:cell@418+4
+  rule 0,397 440x1
+  style font2000 justify?
+  line 0,400
+    ¶12:The@423+3  56:end.@427+4
+chapter
+  characters=432 readable=351 popups=0

@@ -319,6 +319,32 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   void markAllProgressPending();
   void warmOnePendingProgress();
 
+  // Steps of loop(). A bool step returns true when it ends the tick. Some checks consume their
+  // event, so keep the call order.
+  // The header title, the Files button and the bottom tab bar. Also drops the Confirm release of
+  // the press that opened the Library.
+  bool handleHeaderAndBarInput();
+  // After a long press, ignores input until Confirm is up, so its release does not open the book.
+  bool swallowLongPressRelease();
+  // Input of an open shelf or series, after the header and the bar.
+  void handleDetailInput();
+  bool handleDetailTouch();
+  bool handleDetailConfirm();
+  void moveDetailCursor();
+  // The books grid. A series stack opens on the Confirm press, a book on the release.
+  bool handleStackConfirm();
+  bool handleBookConfirm();
+  bool handleGridSwipe();
+  // A long press, and the first contact of a finger.
+  bool handleGridTouchDown();
+  bool handleGridBack();
+  bool handleGridTap();
+  void moveGridCursor();
+  // One slice of the card scan, or one pending progress percentage.
+  void runBackgroundWork();
+  // Books grid item under a screen point, or -1.
+  int bookGridIndexAt(int x, int y) const;
+
   // Long-press on a book opens its reading stats.
   void showBookActions(const std::string& path, const std::string& title, int progressPercent);
 

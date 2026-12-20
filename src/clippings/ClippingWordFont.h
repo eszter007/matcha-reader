@@ -30,10 +30,11 @@ inline int clippingWordWidth(const GfxRenderer& renderer, const ClippingWordFont
                                      font.letterSpacing);
 }
 
-// A laid-out word: its stored display form (a shaped complex-script word) is measured as is.
+// A laid-out word, measured the way TextBlock::render() draws it: a stored display form (a shaped
+// complex-script word) as is, any other word as plain text, which includes the face's own scale.
 inline int clippingWordWidth(const GfxRenderer& renderer, const ClippingWordFont& font,
                              const GfxRenderer::LaidOutText& text, const EpdFontFamily::Style style) {
-  if (font.scale == TextBlock::WORD_SCALE_ONE) {
+  if (text.display != nullptr && font.scale == TextBlock::WORD_SCALE_ONE) {
     return renderer.getTextAdvanceX(font.fontId, text, style, font.letterSpacing);
   }
   return clippingWordWidth(renderer, font, text.text, style);

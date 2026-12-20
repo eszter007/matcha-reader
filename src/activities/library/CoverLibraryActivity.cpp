@@ -1019,8 +1019,8 @@ bool CoverLibraryActivity::handleHeaderTap() {
 }
 
 void CoverLibraryActivity::ringSelectTopTab(const int index) {
-  // TabRing took this key before loop() could snapshot the press: a hold that follows must not
-  // restore the snapshot of some earlier press.
+  // TabRing took this key before moveGridCursor() could snapshot the press: a hold that
+  // follows must not restore the snapshot of some earlier press.
   holdStartContentIndex_ = -1;
   contentIndex = 0;
   scrollRow = 0;
@@ -1076,24 +1076,7 @@ void CoverLibraryActivity::prefetchCovers() {
 
 void CoverLibraryActivity::loop() {
   if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
-  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) confirmPressSeen_ = true;
-  if (!confirmPressSeen_ && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return;
-  // Confirm on the title opens its menu, on the release: the menu would otherwise take the
-  // release as its own Confirm and close at once. The Files button is TabRing's.
-  if (tabFocus < 0 && ringFocus() == TabRing::Focus::TopTabs && ringHeaderButton() < 0) {
-    if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) return;
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-      openShelfMenu();
-      return;
-    }
-  }
-  if (handleHeaderTap()) return;
-  if (TabRing::handleInput(*this, mappedInput, renderer) != TabRing::Result::None) {
-    // TabRing took this key before the hold snapshot below was refreshed: a hold that follows
-    // must not restore the snapshot of some earlier press.
-    holdStartContentIndex_ = -1;
-    return;
-  }
+  if (handleHeaderAndBarInput()) return;
   // Raw state catches the press before any early return below and cancels background SD/decode
   // work even when the debounced edge has not been emitted yet.
   if (mappedInput.anyButtonDownRaw()) {
@@ -1102,140 +1085,179 @@ void CoverLibraryActivity::loop() {
   }
   prefetchCovers();
 
-  const int pageItems =
-      UITheme::getInstance().getNumberOfItemsPerPage(renderer, true, false, true, true, HomeTabBar::extraPageReserve());
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const int contentTop = contentTopFor(metrics);
-  const int contentHeight =
-      renderer.getScreenHeight() - contentTop - metrics.buttonHintsHeight - metrics.verticalSpacing;
-
   if (detailOpen()) {
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-      closeDetail();
-      requestUpdate();
-      return;
-    }
-
-    // Needed here too: this block returns before the copy below, so without it the release
-    // ending a long press would fall through and open the book.
-    if (longPressFired) {
-      if (!mappedInput.isPressed(MappedInputManager::Button::Confirm)) {
-        longPressFired = false;
-      }
-      return;
-    }
-
-    // Touch: same three gestures as the grid below, at the detail view's own contentTop.
-    const int shelfCount = static_cast<int>(shelfBooks.size());
-    int shelfTouchX = 0;
-    int shelfTouchY = 0;
-    if (mappedInput.wasScreenLongPress(shelfTouchX, shelfTouchY)) {
-      const int hit = gridIndexAtPoint(shelfTouchX, shelfTouchY, contentTop, contentHeight, shelfScrollRow, shelfCount);
-      hideSelector();
-      if (hit >= 0) {
-        haptic_feedback::touchAction(/*longPress=*/true);
-        shelfContentIndex = hit;
-        shelfHeaderFocus = false;
-        showBookActions(shelfBooks[hit].path, shelfBooks[hit].title,
-                        hit < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[hit].percent : -1);
-      }
-      return;
-    }
-    if (mappedInput.wasScreenTouchDown(shelfTouchX, shelfTouchY)) {
-      const int hit = gridIndexAtPoint(shelfTouchX, shelfTouchY, contentTop, contentHeight, shelfScrollRow, shelfCount);
-      hideSelector();
-      if (hit >= 0 && hit != shelfContentIndex) {
-        shelfContentIndex = hit;
-        shelfHeaderFocus = false;
-        requestUpdate();
-      }
-      return;
-    }
-    if (mappedInput.wasScreenTapped(shelfTouchX, shelfTouchY)) {
-      const int hit = gridIndexAtPoint(shelfTouchX, shelfTouchY, contentTop, contentHeight, shelfScrollRow, shelfCount);
-      hideSelector();
-      if (hit >= 0) {
-        haptic_feedback::touchAction();
-        shelfContentIndex = hit;
-        shelfHeaderFocus = false;
-        LOG_DBG("RBA", "Tapped shelf book: %s", shelfBooks[hit].path.c_str());
-        onSelectBook(shelfBooks[hit].path);
-      }
-      return;
-    }
-    // A swipe scrolls this grid's viewport, exactly as it does on the Library's own
-    // grid. Without it the shelf was reachable only by the keys: a shelf of any depth
-    // showed its first page and nothing a finger did moved past it.
-    const auto shelfSwipe = mappedInput.wasSwipe();
-    if (shelfSwipe == MappedInputManager::SwipeDir::Up || shelfSwipe == MappedInputManager::SwipeDir::Down) {
-      hideSelector();
-      const int step = shelfSwipe == MappedInputManager::SwipeDir::Up ? 1 : -1;
-      const int maxRow = maxScrollRow(contentHeight, shelfCount);
-      const int moved = std::clamp(shelfScrollRow + step, 0, maxRow);
-      if (moved != shelfScrollRow) {
-        shelfScrollRow = moved;
-        requestUpdate();
-      }
-      // Consumed either way, so a swipe cannot also read as a tap on the cover it ended on.
-      return;
-    }
-
-    // The click that opened this shelf is still down: only a press that STARTS here may act, or
-    // its release opens the focused book the instant the shelf appears (see shelfConfirmPressSeen).
-    if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) shelfConfirmPressSeen = true;
-
-    if (tabFocus < 0 && !shelfHeaderFocus && shelfConfirmPressSeen &&
-        shelfContentIndex < static_cast<int>(shelfBooks.size())) {
-      // Shelves are where manga folders are browsed; without this they had no route to stats.
-      // Same menu and same release handling as the Books grid below.
-      if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
-        longPressFired = true;
-        const int idx = shelfContentIndex;
-        showBookActions(shelfBooks[idx].path, shelfBooks[idx].title,
-                        idx < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[idx].percent : -1);
-        return;
-      }
-      if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && mappedInput.getHeldTime() < LONG_PRESS_MS) {
-        LOG_DBG("RBA", "Selected shelf book: %s", shelfBooks[shelfContentIndex].path.c_str());
-        onSelectBook(shelfBooks[shelfContentIndex].path);
-        return;
-      }
-    }
-
-    const int shelfItemCount = static_cast<int>(shelfBooks.size());
-    buttonNavigator.onNextPress([this, shelfItemCount] {
-      if (ringFocus() != TabRing::Focus::Content) return TabRing::step(*this, 1);
-      if (shelfContentIndex >= shelfItemCount - 1) return TabRing::leaveContent(*this, 1);
-      shelfContentIndex++;
-      selectorVisible = true;
-      requestUpdate();
-    });
-    buttonNavigator.onPreviousPress([this] {
-      if (ringFocus() != TabRing::Focus::Content) return TabRing::step(*this, -1);
-      if (shelfContentIndex <= 0) return TabRing::leaveContent(*this, -1);
-      shelfContentIndex--;
-      selectorVisible = true;
-      requestUpdate();
-    });
+    handleDetailInput();
     return;
   }
 
-  // Confirm on the header and on the bottom bar is TabRing's (above). A series stack opens on the
-  // press, into the same view as a shelf.
+  if (handleStackConfirm()) return;
+  if (swallowLongPressRelease()) return;
+  if (handleBookConfirm()) return;
+  if (handleGridSwipe()) return;
+  if (handleGridTouchDown()) return;
+  if (handleGridBack()) return;
+  if (handleGridTap()) return;
+  moveGridCursor();
+  runBackgroundWork();
+}
+
+bool CoverLibraryActivity::handleHeaderAndBarInput() {
+  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) confirmPressSeen_ = true;
+  if (!confirmPressSeen_ && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return true;
+  // Confirm on the title opens its menu, on the release: the menu would otherwise take the
+  // release as its own Confirm and close at once. The Files button is TabRing's.
+  if (tabFocus < 0 && ringFocus() == TabRing::Focus::TopTabs && ringHeaderButton() < 0) {
+    if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) return true;
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      openShelfMenu();
+      return true;
+    }
+  }
+  if (handleHeaderTap()) return true;
+  if (TabRing::handleInput(*this, mappedInput, renderer) != TabRing::Result::None) {
+    // TabRing took this key before moveGridCursor() refreshed the hold snapshot: a hold that
+    // follows must not restore the snapshot of some earlier press.
+    holdStartContentIndex_ = -1;
+    return true;
+  }
+  return false;
+}
+
+bool CoverLibraryActivity::swallowLongPressRelease() {
+  if (!longPressFired) return false;
+  if (!mappedInput.isPressed(MappedInputManager::Button::Confirm)) {
+    longPressFired = false;
+  }
+  return true;
+}
+
+void CoverLibraryActivity::handleDetailInput() {
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    closeDetail();
+    requestUpdate();
+    return;
+  }
+  if (swallowLongPressRelease()) return;
+  if (handleDetailTouch()) return;
+  if (handleDetailConfirm()) return;
+  moveDetailCursor();
+}
+
+bool CoverLibraryActivity::handleDetailTouch() {
+  const int contentTop = contentTopFor(UITheme::getInstance().getMetrics());
+  const int contentHeight = gridContentHeight();
+  const int shelfCount = static_cast<int>(shelfBooks.size());
+  int shelfTouchX = 0;
+  int shelfTouchY = 0;
+  if (mappedInput.wasScreenLongPress(shelfTouchX, shelfTouchY)) {
+    const int hit = gridIndexAtPoint(shelfTouchX, shelfTouchY, contentTop, contentHeight, shelfScrollRow, shelfCount);
+    hideSelector();
+    if (hit >= 0) {
+      haptic_feedback::touchAction(/*longPress=*/true);
+      shelfContentIndex = hit;
+      shelfHeaderFocus = false;
+      showBookActions(shelfBooks[hit].path, shelfBooks[hit].title,
+                      hit < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[hit].percent : -1);
+    }
+    return true;
+  }
+  if (mappedInput.wasScreenTouchDown(shelfTouchX, shelfTouchY)) {
+    const int hit = gridIndexAtPoint(shelfTouchX, shelfTouchY, contentTop, contentHeight, shelfScrollRow, shelfCount);
+    hideSelector();
+    if (hit >= 0 && hit != shelfContentIndex) {
+      shelfContentIndex = hit;
+      shelfHeaderFocus = false;
+      requestUpdate();
+    }
+    return true;
+  }
+  if (mappedInput.wasScreenTapped(shelfTouchX, shelfTouchY)) {
+    const int hit = gridIndexAtPoint(shelfTouchX, shelfTouchY, contentTop, contentHeight, shelfScrollRow, shelfCount);
+    hideSelector();
+    if (hit >= 0) {
+      haptic_feedback::touchAction();
+      shelfContentIndex = hit;
+      shelfHeaderFocus = false;
+      LOG_DBG("RBA", "Tapped shelf book: %s", shelfBooks[hit].path.c_str());
+      onSelectBook(shelfBooks[hit].path);
+    }
+    return true;
+  }
+  // A swipe scrolls this grid's viewport, exactly as it does on the Library's own
+  // grid. Without it the shelf was reachable only by the keys: a shelf of any depth
+  // showed its first page and nothing a finger did moved past it.
+  const auto shelfSwipe = mappedInput.wasSwipe();
+  if (shelfSwipe == MappedInputManager::SwipeDir::Up || shelfSwipe == MappedInputManager::SwipeDir::Down) {
+    hideSelector();
+    const int step = shelfSwipe == MappedInputManager::SwipeDir::Up ? 1 : -1;
+    const int maxRow = maxScrollRow(contentHeight, shelfCount);
+    const int moved = std::clamp(shelfScrollRow + step, 0, maxRow);
+    if (moved != shelfScrollRow) {
+      shelfScrollRow = moved;
+      requestUpdate();
+    }
+    // Consumed either way, so a swipe cannot also read as a tap on the cover it ended on.
+    return true;
+  }
+  return false;
+}
+
+bool CoverLibraryActivity::handleDetailConfirm() {
+  // The click that opened this shelf is still down: only a press that STARTS here may act, or
+  // its release opens the focused book the instant the shelf appears (see shelfConfirmPressSeen).
+  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) shelfConfirmPressSeen = true;
+
+  if (tabFocus < 0 && !shelfHeaderFocus && shelfConfirmPressSeen &&
+      shelfContentIndex < static_cast<int>(shelfBooks.size())) {
+    // Shelves are where manga folders are browsed; without this they had no route to stats.
+    // Same menu and same release handling as handleBookConfirm().
+    if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
+      longPressFired = true;
+      const int idx = shelfContentIndex;
+      showBookActions(shelfBooks[idx].path, shelfBooks[idx].title,
+                      idx < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[idx].percent : -1);
+      return true;
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && mappedInput.getHeldTime() < LONG_PRESS_MS) {
+      LOG_DBG("RBA", "Selected shelf book: %s", shelfBooks[shelfContentIndex].path.c_str());
+      onSelectBook(shelfBooks[shelfContentIndex].path);
+      return true;
+    }
+  }
+  return false;
+}
+
+void CoverLibraryActivity::moveDetailCursor() {
+  const int shelfItemCount = static_cast<int>(shelfBooks.size());
+  buttonNavigator.onNextPress([this, shelfItemCount] {
+    if (ringFocus() != TabRing::Focus::Content) return TabRing::step(*this, 1);
+    if (shelfContentIndex >= shelfItemCount - 1) return TabRing::leaveContent(*this, 1);
+    shelfContentIndex++;
+    selectorVisible = true;
+    requestUpdate();
+  });
+  buttonNavigator.onPreviousPress([this] {
+    if (ringFocus() != TabRing::Focus::Content) return TabRing::step(*this, -1);
+    if (shelfContentIndex <= 0) return TabRing::leaveContent(*this, -1);
+    shelfContentIndex--;
+    selectorVisible = true;
+    requestUpdate();
+  });
+}
+
+bool CoverLibraryActivity::handleStackConfirm() {
+  // Confirm on the header and on the bottom bar is taken in handleHeaderAndBarInput(). A
+  // series stack opens on the press, into the same view as a shelf.
   if (tabFocus < 0 && contentIndex > 0 && contentIndex <= static_cast<int>(gridItems.size()) &&
       gridItems[contentIndex - 1].isStack() && mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
     selectorVisible = true;
     openSeries(recentBooks[gridItems[contentIndex - 1].bookIdx].series);
-    return;
+    return true;
   }
+  return false;
+}
 
-  if (longPressFired) {
-    if (!mappedInput.isPressed(MappedInputManager::Button::Confirm)) {
-      longPressFired = false;
-    }
-    return;
-  }
-
+bool CoverLibraryActivity::handleBookConfirm() {
   if (tabFocus < 0 && contentIndex > 0 && contentIndex <= static_cast<int>(gridItems.size()) &&
       !gridItems[contentIndex - 1].isStack()) {
     const int itemIdx = gridItems[contentIndex - 1].bookIdx;
@@ -1250,20 +1272,23 @@ void CoverLibraryActivity::loop() {
         // The actions menu (stats, mark read, delete), as the touch long-press opens it.
         showBookActions(recentBooks[itemIdx].path, recentBooks[itemIdx].title,
                         itemIdx < static_cast<int>(bookProgress.size()) ? bookProgress[itemIdx].percent : -1);
-        return;
+        return true;
       }
-      // The latch above swallows a long press's release, so stats never also opens the book.
+      // swallowLongPressRelease() takes a long press's release, so stats never also opens the book.
       if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && mappedInput.getHeldTime() < LONG_PRESS_MS) {
         LOG_DBG("RBA", "Selected recent book: %s", recentBooks[itemIdx].path.c_str());
         onSelectBook(recentBooks[itemIdx].path);
-        return;
+        return true;
       }
     }
   }
+  return false;
+}
 
+bool CoverLibraryActivity::handleGridSwipe() {
   // Upstream's flat recents list (selectorIndex + handleListTouch) doesn't exist here: this
-  // screen is a cover GRID addressed by contentIndex/scrollRow. Back stays with the
-  // shelf-aware handler below rather than always going home.
+  // screen is a cover GRID addressed by contentIndex/scrollRow. Back stays with
+  // handleGridBack() rather than always going home.
   //
   // A swipe scrolls the viewport and leaves the selection alone, the way a phone does.
   // Moving the selector by GRID_COLS instead, as this used to, skipped two of every three
@@ -1280,85 +1305,91 @@ void CoverLibraryActivity::loop() {
       requestUpdate();
     }
     // Consumed either way: a swipe must not fall through and read as a tap on whatever it ended on.
-    return;
+    return true;
   }
+  return false;
+}
 
-  // --- Touch, main view ------------------------------------------------------------
+int CoverLibraryActivity::bookGridIndexAt(const int x, const int y) const {
+  return gridIndexAtPoint(x, y, contentTopFor(UITheme::getInstance().getMetrics()), gridContentHeight(), scrollRow,
+                          getContentItemCount());
+}
+
+bool CoverLibraryActivity::handleGridTouchDown() {
+  int gx = 0;
+  int gy = 0;
+  // Long press first: wasScreenLongPress suppresses the rest of the contact, so the lift
+  // cannot also tap the screen this opens.
+  if (mappedInput.wasScreenLongPress(gx, gy)) {
+    const int hit = bookGridIndexAt(gx, gy);
+    hideSelector();
+    // Stats are for books; a series stack has none.
+    if (hit >= 0 && hit < static_cast<int>(gridItems.size()) && !gridItems[hit].isStack()) {
+      haptic_feedback::touchAction(/*longPress=*/true);
+      contentIndex = hit + 1;
+      const int bookIdx = gridItems[hit].bookIdx;
+      showBookActions(recentBooks[bookIdx].path, recentBooks[bookIdx].title,
+                      bookIdx < static_cast<int>(bookProgress.size()) ? bookProgress[bookIdx].percent : -1);
+    }
+    return true;
+  }
+  if (mappedInput.wasScreenTouchDown(gx, gy)) {
+    const int hit = bookGridIndexAt(gx, gy);
+    hideSelector();
+    if (hit >= 0 && contentIndex != hit + 1) {
+      contentIndex = hit + 1;  // index 0 is the header
+      requestUpdate();
+    }
+    return true;
+  }
+  return false;
+}
+
+bool CoverLibraryActivity::handleGridBack() {
+  // Runs before handleGridTap(), which takes every tap: a tap on the header chevron arrives as a
+  // Back release (MappedInputManager folds HeaderBackTapTarget into it).
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    if (contentIndex > 0 || tabFocus >= 0) {
+      tabFocus = -1;
+      contentIndex = 0;
+      scrollRow = 0;
+      selectorVisible = true;
+      requestUpdate();
+    } else {
+      onGoHome();
+    }
+    return true;
+  }
+  return false;
+}
+
+bool CoverLibraryActivity::handleGridTap() {
   // Without this the Library is button-only: covers have no tap target, which on a board with no
   // front buttons leaves selecting a book to next/prev plus a remapped power click (#129).
-  {
-    const auto& m = UITheme::getInstance().getMetrics();
-    const int gridTop = contentTopFor(m);
-    const int gridHeight = gridContentHeight();
-    const int itemCount = getContentItemCount();
-
-    int gx = 0;
-    int gy = 0;
-    // Long press first: wasScreenLongPress suppresses the rest of the contact, so the lift
-    // cannot also tap the screen this opens.
-    const auto hitAtPoint = [&](const int px, const int py) {
-      return gridIndexAtPoint(px, py, gridTop, gridHeight, scrollRow, itemCount);
-    };
-
-    if (mappedInput.wasScreenLongPress(gx, gy)) {
-      const int hit = hitAtPoint(gx, gy);
-      hideSelector();
-      // Stats are for books; a series stack has none.
-      if (hit >= 0 && hit < static_cast<int>(gridItems.size()) && !gridItems[hit].isStack()) {
-        haptic_feedback::touchAction(/*longPress=*/true);
-        contentIndex = hit + 1;
-        const int bookIdx = gridItems[hit].bookIdx;
-        showBookActions(recentBooks[bookIdx].path, recentBooks[bookIdx].title,
-                        bookIdx < static_cast<int>(bookProgress.size()) ? bookProgress[bookIdx].percent : -1);
-      }
-      return;
-    }
-    if (mappedInput.wasScreenTouchDown(gx, gy)) {
-      const int hit = hitAtPoint(gx, gy);
-      hideSelector();
-      if (hit >= 0 && contentIndex != hit + 1) {
-        contentIndex = hit + 1;  // index 0 is the header
-        requestUpdate();
-      }
-      return;
-    }
-    // Back before the grid's own tap handling: a tap on the header chevron arrives as a Back
-    // release (MappedInputManager folds HeaderBackTapTarget into it), and the block below
-    // swallows every tap -- including that one, which is why the chevron did nothing on the
-    // themes that draw it.
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-      if (contentIndex > 0 || tabFocus >= 0) {
-        tabFocus = -1;
-        contentIndex = 0;
-        scrollRow = 0;
-        selectorVisible = true;
-        requestUpdate();
-      } else {
-        onGoHome();
-      }
-      return;
-    }
-
-    if (mappedInput.wasScreenTapped(gx, gy)) {
-      const int hit = hitAtPoint(gx, gy);
-      hideSelector();
-      if (hit >= 0) {
-        haptic_feedback::touchAction();
-        contentIndex = hit + 1;
-        if (hit < static_cast<int>(gridItems.size())) {
-          const RecentBook& book = recentBooks[gridItems[hit].bookIdx];
-          if (gridItems[hit].isStack()) {
-            openSeries(book.series);
-          } else {
-            LOG_DBG("RBA", "Tapped recent book: %s", book.path.c_str());
-            onSelectBook(book.path);
-          }
+  int gx = 0;
+  int gy = 0;
+  if (mappedInput.wasScreenTapped(gx, gy)) {
+    const int hit = bookGridIndexAt(gx, gy);
+    hideSelector();
+    if (hit >= 0) {
+      haptic_feedback::touchAction();
+      contentIndex = hit + 1;
+      if (hit < static_cast<int>(gridItems.size())) {
+        const RecentBook& book = recentBooks[gridItems[hit].bookIdx];
+        if (gridItems[hit].isStack()) {
+          openSeries(book.series);
+        } else {
+          LOG_DBG("RBA", "Tapped recent book: %s", book.path.c_str());
+          onSelectBook(book.path);
         }
       }
-      return;
     }
+    return true;
   }
+  return false;
+}
 
+void CoverLibraryActivity::moveGridCursor() {
   // A press moves at once; a hold steps the header instead. The press has already
   // moved one step when the hold is recognised, so the first repeat puts the cursor back where
   // the press found it -- otherwise a hold begun on the header would leave it.
@@ -1403,7 +1434,9 @@ void CoverLibraryActivity::loop() {
     restoreHoldStart();
     if (tabFocus >= 0) return;  // a hold in the bottom bar steps nothing
   });
+}
 
+void CoverLibraryActivity::runBackgroundWork() {
   // Background work, one slice per tick: re-scan the card (stale-while-revalidate), post one
   // cover job at a time, and fill pending progress percentages. The worker cancels as soon as
   // input or rendering needs the CPU/SD card.

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>headings</title>
+<style>
+h2 { text-align: center; margin: 1em 0 0.5em 0 }
+h3 { font-size: 1.2em; font-weight: normal }
+h3.right { text-align: right }
+h4 { page-break-before: always }
+h5 { page-break-after: avoid; line-height: 1.5 }
+h6 { border-bottom: 1px solid black; page-break-before: always }
+.inherit { font-weight: inherit }
+.italic { font-style: italic }
+</style>
+</head>
+<body>
+<h1>The first heading of the chapter, long enough for two lines</h1>
+<p>Text under the heading, with enough words in it to fill more than a single line of the page here.</p>
+<h2>Centered by the book</h2>
+<p>Text under the second heading.</p>
+<h3>Larger, not bold</h3>
+<p>Text under the third.</p>
+<h3 class="right">Right aligned, <b>part</b> bold and <span class="italic">part italic</span></h3>
+<p>Running text<h3>straight into a heading</h3>and out of it.</p>
+<h4>On a new page</h4>
+<p>Text under the fourth.</p>
+<h5>Stays with the next</h5>
+<h5><p>A paragraph in a heading</p></h5>
+<p>Text under the fifth.</p>
+<h6>Framed below, new page</h6>
+<div><h1>Two headings, <span class="inherit">weight inherited</span></h1><h2>in a row</h2></div>
+<p>The end.</p>
+</body>
+</html>

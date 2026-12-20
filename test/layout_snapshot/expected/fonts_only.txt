@@ -1,0 +1,57 @@
+page 0 paragraph=5 item=0 text=0
+  style font2000 justify?
+  line 0,0
+    ¶12:Text@1+4  74:in@6+2  107:the@9+3  144:font@13+4  205:of@18+2  245:the@21+3  281:book,@25+5  374:named@31+5
+  line 0,36
+    0:on@37+2  39:the@40+3  78:body,@44+5  157:with@50+4  212:another@55+7/serif14  316:family@63+6/serif14  402:and@70+3
+  line 0,75
+    0:a@74+1  17:smaller@76+7  109:size@84+4  170:in@89+2  203:the@92+3  240:family@96+6  319:inside@103+6  405:it.@110+3
+  style reader left
+  line 0,111
+    ¶14:A@114+1/b  44:heading@116+7/b  161:in@124+2/b  200:another@127+7/b  315:family@135+6/b
+  style font2000 left
+  line 0,150
+    ¶12:A@142+1/b  37:larger@144+6/b  136:heading@151+7/b  246:in@159+2/b  284:the@162+3/b
+  line 0,186
+    0:inherited@166+9/b  126:family@176+6/b
+  style reader justify?
+  line 0,222
+    ¶14:A@183+1  57:paragraph@185+9  197:in@195+2  245:another@198+7  361:family@206+6
+  line 0,261
+    0:with@213+4  58:the@218+3/font2000  97:family@222+6/font2000  178:of@229+2/font2000  220:the@232+3/font2000  259:book@236+4/font2000  330:,@240+1  354:larger@242+6/font2000
+  line 0,300
+    0:bold@249+4/b/font2000  61:,@253+1  83:as@255+2/font2000  119:large@258+5/font2000  191:and@264+3  237:small.@268+6
+  style font2000 justify?
+  line 0,339
+    ¶12:A@275+1  50:larger@277+6  151:paragraph@284+9  277:with@294+4  343:another@299+7/serif14
+  line 0,378
+    0:family@307+6/serif14  83:and@314+3  127:a@318+1  144:smaller@320+7  236:size.@328+5
+  style reader justify?
+  line 0,417
+    ¶14:Inherited@334+9  141:from@344+4  209:a@349+1  231:block.@351+6
+  style font2000 justify?
+  line 0,456
+    ¶12:And@357+3  63:set@361+3  104:back@365+4  177:and@370+3/serif14  223:forth@374+5/serif14  293:.@379+1
+  style reader left margin=0,0,0,4
+  line 4,495
+    ¶14:In@381+2  55:a@384+1  77:cell@386+4/font2000
+  style reader left margin=0,0,0,224
+  line 224,495
+    ¶14:two@390+3
+  rule 0,534 440x1
+  style font2000 justify?
+  line 0,537
+    ¶12:Nine@394+4  78:deep@399+4
+page 1 paragraph=6 item=0 text=404
+  style reader justify?
+  line 0,0
+    ¶14:Outside@404+7  108:a@412+1  130:cell@414+4
+  style reader left
+  line 0,39
+    ¶14:cell@418+4
+  rule 0,79 440x1
+  style font2000 justify?
+  line 0,82
+    ¶12:The@423+3  56:end.@427+4
+chapter
+  characters=432 readable=351 popups=0

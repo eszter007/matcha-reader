@@ -1,0 +1,159 @@
+page 0 paragraph=3 item=0 text=0
+  style reader justify?
+  line 0,0
+    ¶14:A@1+1  45:break@3+5  133:before@9+6  238:the@16+3  280:first@20+5  357:block@26+5
+  line 0,39
+    0:makes@32+5  85:no@38+2  125:empty@41+5  188:page.@47+5
+  line 0,78
+    ¶14:Every@53+5  102:line@59+4  167:of@64+2  215:this@67+4  276:paragraph@72+9  407:is@82+2
+  line 0,117
+    0:plain@85+5  67:text@91+4  123:that@96+4  171:only@101+4  234:fills@106+5  309:the@112+3  349:page.@116+5
+page 1 paragraph=4 item=0 text=122
+  style reader justify?
+  line 0,0
+    ¶14:On@122+2  56:its@125+3  109:own@129+3  174:page.@133+5  249:Every@139+5  337:line@145+4  402:of@150+2
+  line 0,39
+    0:this@153+4  66:paragraph@158+9  202:is@168+2  251:plain@171+5  328:text@177+4  394:that@182+4
+  line 0,78
+    0:only@187+4  63:fills@192+5  138:the@198+3  178:page.@202+5
+page 2 paragraph=7 item=0 text=208
+  style reader justify?
+  line 0,0
+    ¶14:First@208+5  106:in@214+2  150:a@217+1  182:block@219+5  282:that@225+4  340:breaks@230+6
+  line 0,39
+    0:once.@237+5
+  line 0,78
+    ¶14:Second@242+6  113:in@249+2  149:it.@252+3
+  line 0,117
+    ¶14:The@256+3  61:page@260+4  123:ends@265+4  185:after@270+5  259:this.@276+5
+page 3 paragraph=8 item=0 text=282
+  style reader justify?
+  line 0,0
+    ¶14:Every@282+5  102:line@288+4  167:of@293+2  215:this@296+4  276:paragraph@301+9  407:is@311+2
+  line 0,39
+    0:plain@314+5  71:text@320+4  131:that@325+4  183:only@330+4  250:fills@335+5  329:the@341+3  373:page.@345+5
+  line 0,78
+    0:Every@351+5  91:line@357+4  159:of@362+2  210:this@365+4  274:paragraph@370+9  408:is@380+2
+  line 0,117
+    0:plain@383+5  71:text@389+4  131:that@394+4  183:only@399+4  250:fills@404+5  329:the@410+3  373:page.@414+5
+  line 0,156
+    0:Every@420+5  91:line@426+4  159:of@431+2  210:this@434+4  274:paragraph@439+9  408:is@449+2
+  line 0,195
+    0:plain@452+5  67:text@458+4  123:that@463+4  171:only@468+4  234:fills@473+5  309:the@479+3  349:page.@483+5
+page 4 paragraph=8 item=0 text=489
+  style reader justify?
+  line 0,0
+    ¶14:Kept@489+4  68:in@494+2  106:one@497+3  166:piece.@501+6  253:Every@508+5  338:line@514+4  400:of@519+2
+  line 0,39
+    0:this@522+4  66:paragraph@527+9  202:is@537+2  251:plain@540+5  328:text@546+4  394:that@551+4
+  line 0,78
+    0:only@556+4  65:fills@561+5  142:the@567+3  184:page.@571+5  256:Every@577+5  341:line@583+4  403:of@588+2
+  line 0,117
+    0:this@591+4  66:paragraph@596+9  202:is@606+2  251:plain@609+5  328:text@615+4  394:that@620+4
+  line 0,156
+    0:only@625+4  65:fills@630+5  142:the@636+3  184:page.@640+5  256:Every@646+5  341:line@652+4  403:of@657+2
+  line 0,195
+    0:this@660+4  66:paragraph@665+9  202:is@675+2  251:plain@678+5  328:text@684+4  394:that@689+4
+  line 0,234
+    0:only@694+4  65:fills@699+5  142:the@705+3  184:page.@709+5  256:Every@715+5  341:line@721+4  403:of@726+2
+page 5 paragraph=10 item=0 text=729
+  style reader justify?
+  line 0,0
+    0:this@729+4  66:paragraph@734+9  202:is@744+2  251:plain@747+5  328:text@753+4  394:that@758+4
+  line 0,39
+    0:only@763+4  63:fills@768+5  138:the@774+3  178:page.@778+5
+  line 0,78
+    ¶14:Every@784+5  102:line@790+4  167:of@795+2  215:this@798+4  276:paragraph@803+9  407:is@813+2
+  line 0,117
+    0:plain@816+5  71:text@822+4  131:that@827+4  183:only@832+4  250:fills@837+5  329:the@843+3  373:page.@847+5
+  line 0,156
+    0:Every@853+5  91:line@859+4  159:of@864+2  210:this@867+4  274:paragraph@872+9  408:is@882+2
+  line 0,195
+    0:plain@885+5  71:text@891+4  131:that@896+4  183:only@901+4  250:fills@906+5  329:the@912+3  373:page.@916+5
+  line 0,234
+    0:Every@922+5  91:line@928+4  159:of@933+2  210:this@936+4  274:paragraph@941+9  408:is@951+2
+  line 0,273
+    0:plain@954+5  67:text@960+4  123:that@965+4  171:only@970+4  234:fills@975+5  309:the@981+3  349:page.@985+5
+page 6 paragraph=12 item=0 text=991
+  style reader justify?
+  line 0,0
+    ¶14:Stays@991+5  88:with@997+4  145:the@1002+3  185:next@1006+4  251:one.@1011+4
+  line 0,39
+    ¶14:Every@1016+5  102:line@1022+4  167:of@1027+2  215:this@1030+4  276:paragraph@1035+9  407:is@1045+2
+  line 0,78
+    0:plain@1048+5  71:text@1054+4  131:that@1059+4  183:only@1064+4  250:fills@1069+5  329:the@1075+3  373:page.@1079+5
+  line 0,117
+    0:Every@1085+5  91:line@1091+4  159:of@1096+2  210:this@1099+4  274:paragraph@1104+9  408:is@1114+2
+  line 0,156
+    0:plain@1117+5  67:text@1123+4  123:that@1128+4  171:only@1133+4  234:fills@1138+5  309:the@1144+3  349:page.@1148+5
+page 7 paragraph=13 item=0 text=1154
+  style reader justify? padding=4,4,0,4
+  line 4,4
+    ¶14:Framed@1154+6  110:on@1161+2  151:a@1164+1  173:new@1166+3  227:page.@1170+5
+  style reader justify? padding=0,4,0,4
+  line 4,43
+    ¶14:And@1175+3  65:a@1179+1  87:paragraph@1181+9  213:in@1191+2  249:it.@1194+3
+  box 2,0 435x82 top=1/0 right=1/0 bottom=1/0 left=1/0
+  style reader left padding=0,0,4,0
+  line 0,104
+    ¶14:A@1198+1/b  44:heading@1200+7/b  161:in@1208+2/b  201:running@1211+7/b  328:text@1219+4/b
+  style reader justify?
+  line 0,147
+    ¶14:Every@1224+5  102:line@1230+4  167:of@1235+2  215:this@1238+4  276:paragraph@1243+9  407:is@1253+2
+  line 0,186
+    0:plain@1256+5  71:text@1262+4  131:that@1267+4  183:only@1272+4  250:fills@1277+5  329:the@1283+3  373:page.@1287+5
+  line 0,225
+    0:Every@1293+5  91:line@1299+4  159:of@1304+2  210:this@1307+4  274:paragraph@1312+9  408:is@1322+2
+  line 0,264
+    0:plain@1325+5  71:text@1331+4  131:that@1336+4  183:only@1341+4  250:fills@1346+5  329:the@1352+3  373:page.@1356+5
+page 8 paragraph=15 item=0 text=1362
+  style reader justify?
+  line 0,0
+    0:Every@1362+5  91:line@1368+4  159:of@1373+2  210:this@1376+4  274:paragraph@1381+9  408:is@1391+2
+  line 0,39
+    0:plain@1394+5  71:text@1400+4  131:that@1405+4  183:only@1410+4  250:fills@1415+5  329:the@1421+3  373:page.@1425+5
+  line 0,78
+    0:Every@1431+5  91:line@1437+4  159:of@1442+2  210:this@1445+4  274:paragraph@1450+9  408:is@1460+2
+  line 0,117
+    0:plain@1463+5  67:text@1469+4  123:that@1474+4  171:only@1479+4  234:fills@1484+5  309:the@1490+3  349:page.@1494+5
+  line 0,156
+    ¶14:Every@1500+5  102:line@1506+4  167:of@1511+2  215:this@1514+4  276:paragraph@1519+9  407:is@1529+2
+  line 0,195
+    0:plain@1532+5  67:text@1538+4  123:that@1543+4  171:only@1548+4  234:fills@1553+5  309:the@1559+3  349:page.@1563+5
+page 9 paragraph=16 item=0 text=1569
+  style reader left
+  line 0,0
+    ¶14:A@1569+1/b  44:heading@1571+7/b  161:near@1579+4/b  235:the@1584+3/b  281:end@1588+3/b  332:of@1592+2/b  378:a@1595+1/b
+  line 0,39
+    0:page@1597+4/b
+  style reader justify?
+  line 0,78
+    ¶14:Every@1602+5  102:line@1608+4  167:of@1613+2  215:this@1616+4  276:paragraph@1621+9  407:is@1631+2
+  line 0,117
+    0:plain@1634+5  71:text@1640+4  131:that@1645+4  183:only@1650+4  250:fills@1655+5  329:the@1661+3  373:page.@1665+5
+  line 0,156
+    0:Every@1671+5  91:line@1677+4  159:of@1682+2  210:this@1685+4  274:paragraph@1690+9  408:is@1700+2
+  line 0,195
+    0:plain@1703+5  71:text@1709+4  131:that@1714+4  183:only@1719+4  250:fills@1724+5  329:the@1730+3  373:page.@1734+5
+  line 0,234
+    0:Every@1740+5  91:line@1746+4  159:of@1751+2  210:this@1754+4  274:paragraph@1759+9  408:is@1769+2
+  line 0,273
+    0:plain@1772+5  67:text@1778+4  123:that@1783+4  171:only@1788+4  234:fills@1793+5  309:the@1799+3  349:page.@1803+5
+page 10 paragraph=18 item=0 text=1809
+  style reader justify?
+  line 0,0
+    ¶14:Short.@1809+6
+  line 0,39
+    ¶14:Every@1816+5  102:line@1822+4  167:of@1827+2  215:this@1830+4  276:paragraph@1835+9  407:is@1845+2
+  line 0,78
+    0:plain@1848+5  71:text@1854+4  131:that@1859+4  183:only@1864+4  250:fills@1869+5  329:the@1875+3  373:page.@1879+5
+  line 0,117
+    0:Every@1885+5  91:line@1891+4  159:of@1896+2  210:this@1899+4  274:paragraph@1904+9  408:is@1914+2
+  line 0,156
+    0:plain@1917+5  67:text@1923+4  123:that@1928+4  171:only@1933+4  234:fills@1938+5  309:the@1944+3  349:page.@1948+5
+  line 0,195
+    ¶14:The@1954+3  60:last@1958+4  117:block@1963+5  207:ends@1969+4  271:its@1974+3  319:page,@1978+5  396:and@1984+3
+  line 0,234
+    0:no@1988+2  40:empty@1991+5  103:one@1997+3  161:follows.@2001+8
+chapter
+  characters=2010 readable=1626 popups=0

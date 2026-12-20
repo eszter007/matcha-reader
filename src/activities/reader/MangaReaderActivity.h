@@ -4,8 +4,6 @@
 #ifdef BOARD_HAS_PSRAM
 #include <HalMemory.h>
 #endif
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 #include <atomic>
 #include <memory>
@@ -13,9 +11,12 @@
 #include <vector>
 
 #include "EpubReaderMenuActivity.h"
+#include "MangaPageGeometry.h"
+#include "MangaPrefetchWorker.h"
 #include "PagedReaderActivity.h"
 #include "util/ButtonNavigator.h"
 
+class ImageToFramebufferDecoder;
 class WordSelectionScan;
 
 namespace PixelCacheIO {
@@ -110,18 +111,6 @@ class MangaReaderActivity final : public PagedReaderActivity {
   std::atomic<bool> nextPagePrefetched{true};  // true until the first full-page render arms it
   std::atomic<unsigned long> fullPageRenderedMs{0};
 
-  // Geometry of a full-page image on the (possibly temporarily rotated) screen. Shared by
-  // renderFullPage() and prefetchNextPageCache() so the prefetch-written pixel cache has exactly
-  // the dimensions the later render expects.
-  struct FullPageGeom {
-    int x = 0, y = 0;
-    int destWidth = 0, destHeight = 0;
-    int screenW = 0, screenH = 0;
-    bool rotated = false;
-    int savedOrientation = 0;  // GfxRenderer::Orientation of the caller, restored after use
-  };
-  // NOTE: sets the renderer orientation when rotation is needed -- the caller must restore
-  // savedOrientation when done.
   // Whether what is currently on screen was drawn rotated. The render paths
   // apply the rotation and restore the base orientation before returning, so by
   // the time loop() runs the renderer no longer knows -- and the touch zones
@@ -214,18 +203,16 @@ class MangaReaderActivity final : public PagedReaderActivity {
   void stepLookupPrescan();
   void dropLookupPrescan();
 
+  // NOTE: sets the renderer orientation when rotation is needed -- the caller must restore
+  // savedOrientation when done.
   FullPageGeom applyFullPageGeometry(int imgWidth, int imgHeight);
-  // Pure fit/rotate math shared by applyFullPageGeometry (render path) and the prefetch worker.
-  // Touches NO renderer state: rotation is just a screen-dim swap here, which matches what
-  // setOrientation((o+3)%4) does to getScreenWidth/Height. savedOrientation is left at 0.
-  static FullPageGeom computeFullPageGeom(int imgWidth, int imgHeight, int screenW, int screenH);
   // Stamps savedOrientation and applies the rotation, so a geometry obtained any way (from the
   // source dimensions or recovered from a warm pixel cache) enters the render path identically.
   FullPageGeom adoptFullPageGeom(FullPageGeom g);
   // Recovers the full-page geometry from an open cache's header alone, so a page whose pixels are
   // already cached never opens the source image just to read its dimensions. Returns false when
   // the cached size cannot be proven to be this screen's fit -- the caller must then probe the
-  // source. See the definition for what "proven" means.
+  // source. See fullPageGeomFromCachedSize() for what "proven" means.
   bool fullPageGeomFromCache(const PixelCacheIO::Reader& cache, FullPageGeom& out);
 
   void prefetchNextPageCache();
@@ -291,64 +278,22 @@ class MangaReaderActivity final : public PagedReaderActivity {
   // True when this page's panel crops are 1-bit monochrome BMP -> renderPanelZoom takes the same
   // single-BW-wave fast path as a mono full page. Detected once per page in loadCurrentPagePanels.
   bool panelsBwOnly = false;
-  struct PanelCropDims {
-    // Sentinels: 0 = not probed yet (probe on next need); -1 = crop known missing/invalid
-    // (never re-probe -- render falls back to full page without touching the SD).
-    int w = 0, h = 0;
-  };
   // render() (render task) reads `panels` and `panelDims` under RenderLock. Every writer on the
   // loop task -- loadCurrentPagePanels() (whole-vector swap) and applyPrefetchResult() (per-slot
   // publication of worker probes) -- must take RenderLock around the write; renderPanelZoom()
   // writes them while already holding the lock render() handed it. The prefetch WORKER task never
-  // writes these (or takes the lock) -- it hands results to applyPrefetchResult instead; see the
-  // worker doc block below. Keep standalone SD probes (the panel-index load, exists(),
+  // writes these (or takes the lock) -- it hands results to applyPrefetchResult instead; see
+  // MangaPrefetchWorker.h. Keep standalone SD probes (the panel-index load, exists(),
   // getDimensions()) OUTSIDE the lock so they don't stall the render task; the render decode
   // itself necessarily runs under the lock because it draws into the renderer's framebuffer, and
   // its file read is part of that -- that is expected, not a violation of the rule above.
   std::vector<PanelCropDims> panelDims;
 
-  // ---- Background prefetch worker ----
-  // The speculative cache warms (next page / panels) used to decode JPEGs synchronously inside
-  // loop() -- on the SAME task that polls the buttons. A ~1s decode meant gpio.update() stopped
-  // being called for that whole window; button edges are events, not queued state, so presses
-  // AND releases landing inside the window simply evaporated ("takes multiple clicks to
-  // register" on JPEG books). The warms now run on this dedicated worker task instead.
-  //
-  // Design rules (each one is a hard invariant, not a preference):
-  //  * The worker is LOCK-FREE: it never takes RenderLock. ActivityManager's pop path calls
-  //    onExit() while HOLDING RenderLock, and onExit() joins this worker -- a worker blocked on
-  //    that same lock would deadlock the join. Consequently the worker also never touches the
-  //    renderer: decodes run cacheOnly (see RenderConfig), and geometry comes from the pure
-  //    computeFullPageGeom/computePanelGeom helpers with screen dims captured once at onEnter
-  //    (see baseScreenW/baseScreenH above -- no renderer reads off the render task at all).
-  //  * Results are handed BACK to the loop task (applyPrefetchResult), which owns the existing
-  //    locked-write discipline for panelDims and the done-flags. The worker never writes them.
-  //  * The worker decodes into cachePath + ".tmp" and publishes by rename. A real render may
-  //    decode-and-cache the SAME asset concurrently (it streams to the real path); two write
-  //    handles on one FAT file corrupt the volume. SdFat's rename opens the destination
-  //    O_CREAT|O_EXCL (verified, SdFat 2.3.1 FatFile::rename), so publish fails cleanly if the
-  //    render got there first -- the worker then just deletes its tmp.
-  //  * Cancellation: the decode's per-block cancel probe checks prefetchExitRequested and
-  //    RenderLock::peek(). The moment a real render starts (or the activity exits), the decode
-  //    aborts within one MCU block/scanline and its partial tmp is dropped -- so a background
-  //    warm never competes with a foreground render for CPU/SD beyond a few ms.
-  //  * Single-slot job queue with strict ownership ping-pong: loop() writes prefetchJob and
-  //    prefetchResult only while prefetchBusy is false and no result is pending; the worker
-  //    touches them only between the notify that follows busy=true and its own busy=false.
-  //    The strings/struct members therefore need no locking of their own.
-  //  * pageGeneration stamps jobs; loadCurrentPagePanels() bumps it (under RenderLock) on every
-  //    page change, so results of a stale in-flight warm are dropped instead of poisoning the
-  //    new page's panelDims/flags.
-  TaskHandle_t prefetchTaskHandle = nullptr;
-  std::atomic<bool> prefetchExitRequested{false};
   // Set while render() runs. The input loop also takes RenderLock briefly on every tick to read
   // touch, so RenderLock::peek() alone would cancel nearly every background decode.
   std::atomic<bool> renderActive_{false};
-  // Set by prefetchShouldCancel() when it asked for an abort, so a decode that stopped for a
-  // render that has since finished is retried instead of recorded as a failure.
-  mutable std::atomic<bool> prefetchCancelled_{false};
-  std::atomic<bool> prefetchTaskExited{false};
-  std::atomic<bool> prefetchBusy{false};
+  // Stamps prefetch jobs. loadCurrentPagePanels() bumps it (under RenderLock) on every page change,
+  // so a late result never lands in the new page's panelDims or flags.
   std::atomic<uint32_t> pageGeneration{0};
   // Base (unrotated) logical screen dims for the worker's pure geometry math. Captured ONCE in
   // onEnter(), right after applyOrientation and before any task can render: the persistent
@@ -359,55 +304,41 @@ class MangaReaderActivity final : public PagedReaderActivity {
   int baseScreenW = 0;
   int baseScreenH = 0;
 
-  struct PrefetchJob {
-    bool isPanel = false;
-    bool isFirstPanel = false;  // which done-flag a panel job resolves
-    int panelIdx = -1;
-    uint32_t gen = 0;          // pageGeneration at post time
-    int screenW = 0;           // base (unrotated) screen dims captured at post time --
-    int screenH = 0;           //   inputs to the pure geometry helpers
-    bool rotatePanels = true;  // setting captured with geometry inputs
-    std::string imgPath;       // page image or panel crop
-    std::string cachePath;     // real .2bp target; worker writes cachePath + ".tmp", publishes by rename
-  };
-  PrefetchJob prefetchJob;
-
-  struct PrefetchResult {
-    bool pending = false;    // worker sets before clearing busy; loop clears after applying
-    bool completed = false;  // job reached a terminal state (vs deferred/cancelled -> retry later)
-    bool dimsValid = false;  // panel jobs: publish dims into panelDims[job.panelIdx]
-    PanelCropDims dims{};
-  };
-  PrefetchResult prefetchResult;
-
-  static void prefetchTaskTrampoline(void* param);
-  void prefetchTaskLoop();
-  static bool prefetchShouldCancel(const void* selfPtr);
-  void postPrefetchJob(PrefetchJob&& job);
+  MangaPrefetchWorker prefetchWorker{renderer, renderActive_};
+  void postPrefetchJob(MangaPrefetchWorker::Job&& job);
   void applyPrefetchResult();  // loop task: publish worker results under the normal lock rules
-  void workerWarmNextPage();
-  void workerWarmPanel();
 
-  // Geometry of a zoomed panel on the configured or temporarily rotated screen. Shared by
-  // renderPanelZoom() and prefetchPanelCache() so the prefetch-written pixel cache has exactly
-  // the dimensions the later render expects. Same restore contract as applyFullPageGeometry.
-  struct PanelGeom {
-    int x = 0, y = 0;
-    int fitW = 0, fitH = 0;
-    bool rotated = false;
-    int savedOrientation = 0;
-  };
+  // Same restore contract as applyFullPageGeometry.
   PanelGeom applyPanelGeometry(int imgWidth, int imgHeight);
-  // Pure twin of applyPanelGeometry, same contract as computeFullPageGeom (no renderer access).
-  static PanelGeom computePanelGeom(int imgWidth, int imgHeight, int screenW, int screenH, bool rotatePanels);
 
   std::string panelCropPath(int panelIdx) const;                      // uses panelCropIsBmp for the extension
   std::string panelCropPathExt(int panelIdx, const char* ext) const;  // explicit extension (format detection)
   void prefetchPanelCache(int panelIdx);
 
   void loadCurrentPagePanels();
+
+  // The steps of readerLoop(), in its order.
+  struct PageTouch;
+  void openRequestedPanel();
+  PageTouch readPageTouch();
+  void stepAutoPageTurn(bool touchMenu);
+  // Hold: file browser. Press: from a panel to its page, else home. True when it handled the input.
+  bool handleBackButton();
+  // Idle tick: gray upgrade of the panel on screen, or warming the next page or panel.
+  void warmNextCache();
+
+  struct CachedImage;
   void renderFullPage();
+  // Geometry from the warm cache or the image header, applied to the renderer. False when the image
+  // cannot be read.
+  bool resolveFullPageGeom(const std::string& imgPath, const ImageToFramebufferDecoder& decoder,
+                           const PixelCacheIO::Reader& cache, FullPageGeom& out);
+  void showFullPageInGray(const CachedImage& image);
   void renderPanelZoom();
+  // Decoder for the current panel's crop, with its size in panelDims. Null when there is no usable
+  // crop, so the full page is shown instead.
+  ImageToFramebufferDecoder* openCurrentPanelCrop(std::string& cropPath);
+  void showPanelGrayUpgrade(const CachedImage& image);
 
   void nextPanel();
   void prevPanel();

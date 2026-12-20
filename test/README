@@ -13,3 +13,6 @@ Run a single suite directly:
 
 Google Test is fetched via CMake FetchContent on first configure; the pinned
 version lives in test/CMakeLists.txt.
+
+layout_snapshot compares the laid-out pages of fixed chapters with saved text. After a wanted
+layout change, regenerate the text as layout_snapshot/README.md describes.

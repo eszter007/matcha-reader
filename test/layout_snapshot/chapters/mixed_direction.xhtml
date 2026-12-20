@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<title>mixed_direction</title>
+<style>
+p.left { text-align: left }
+p.right { text-align: right }
+p.center { text-align: center }
+p.justify { text-align: justify }
+p.indent { text-indent: 2em }
+p.cap::first-letter { font-size: 3em }
+.rtl { direction: rtl }
+.ltr { direction: ltr }
+.big { font-size: 1.3em }
+</style>
+</head>
+<body>
+<p>An English paragraph with نص عربي طويل in it, and עברית כאן too, in a paragraph that is long enough for lines.</p>
+<p dir="ltr" class="left">Left with نص&#160;عربي&#160;طويل in it, and <a href="#en">a link نص عربي</a> over it, long enough for two lines.</p>
+<p dir="ltr" class="center">Centered with نص عربي طويل in it, long enough for two lines of the page, or a bit more of it.</p>
+<p dir="ltr" class="right">Right with نص عربي طويل in it, long enough for two lines of the page, or a bit more of it.</p>
+<p dir="ltr" class="justify">Justified with نص&#160;عربي&#160;طويل in it, long enough for two lines of the page, <span class="big">نص كبير</span> or a bit more.</p>
+<p dir="ltr" class="indent">Indented with نص عربي طويل in it, long enough for two lines of the page, or a bit more.</p>
+<p>In brackets (نص عربي) and with numbers: نص 12 34 عربي, 日本語نص عربي漢字、かな.</p>
+<p dir="rtl">فقرة عربية with English words في وسطها وتمتد على أكثر من سطر واحد في الصفحة.</p>
+<p>عربي أولا then English: the direction comes from the first word of it, over two lines.</p>
+<div class="rtl"><p>نص في كتلة عربية</p><p class="ltr">English in it.</p></div>
+<p class="cap">Drop cap with نص عربي طويل beside it, and more words for the lines after it, so that the text goes around the letter.</p>
+<p class="cap right">Right drop cap with نص عربي طويل beside it, and more words for the lines after it, around the letter.</p>
+<p><ruby>عربي طويل<rt>arabic</rt></ruby> with ruby, نص عربي <ruby>漢字<rt>かんじ</rt></ruby> in a line.</p>
+</body>
+</html>

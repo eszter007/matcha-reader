@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>boxes</title>
+<style>
+.box { border: 1px solid black; padding: 6px; margin: 10px }
+.thick { border: 3px double black }
+.dotted { border: 2px dotted black; text-align: center }
+.top { border-top: 2px dashed black }
+.bottom { border-bottom: 1px solid black; margin: 1em 0 }
+.none { border: none }
+.break { page-break-before: always }
+</style>
+</head>
+<body>
+Text running into<div class="box">a box with one line</div>and after it
+<div class="box"><p>A paragraph in a box that takes two lines of the page, at the very least.</p><p>And another.</p></div>
+<div class="box">one<div class="thick">two<div class="dotted">three<div class="box">four<div class="box">five, without a frame</div></div></div></div></div>
+<p class="top">A line above this paragraph only.</p>
+<p class="bottom">A line below this one only.</p>
+<p class="bottom"></p>
+<p class="bottom"></p>
+<p class="none">No line at all.</p>
+<div class="box"><p>Every line of this paragraph is plain text that only fills the page.</p><p>Every line of this paragraph is plain text that only fills the page.</p><p>Every line of this paragraph is plain text that only fills the page.</p><p>Every line of this paragraph is plain text that only fills the page.</p><p>Every line of this paragraph is plain text that only fills the page.</p></div>
+<ul class="box"><li>In a list</li><li class="dotted">with a framed item</li></ul>
+<div class="box"><h4 class="box break">Both frames on a new page</h4></div>
+<h4 class="break">The next heading breaks again</h4>
+<div class="box"><p class="box break">The same for a paragraph</p></div>
+<p class="break">The next paragraph breaks again</p>
+<div class="box"><hr/><img src="60x40.png"/>Text under an image in a box.</div>
+</body>
+</html>
