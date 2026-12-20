@@ -4284,7 +4284,8 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
   } else {
     // Never while this chapter is still building: the silent build would fight it for the heap
     // and the RenderLock, and loop() has more of this chapter to lay out first.
-    if (!section || section->isBuilding()) return;
+    // Nor with only its first pages saved: the end of those pages is not the end of the chapter.
+    if (!section || section->mayHaveMorePages()) return;
     currentPage = section->currentPage;
     pageCount = section->pageCount;
   }
