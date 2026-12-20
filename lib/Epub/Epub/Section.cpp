@@ -838,8 +838,8 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
   const uint32_t startMs = millis();
   for (;;) {
     const auto status = build_->parser->parseStep();
-    if (status == ChapterHtmlSlimParser::ParseStatus::OutOfMemory) {
-      LOG_ERR("SCT", "Out of memory during incremental build; keeping the chapter HTML");
+    if (status == ChapterHtmlSlimParser::ParseStatus::Retry) {
+      LOG_ERR("SCT", "Incremental build stopped; keeping the chapter HTML");
       abandonBuild(/*keepPartial=*/true);
       return false;
     }

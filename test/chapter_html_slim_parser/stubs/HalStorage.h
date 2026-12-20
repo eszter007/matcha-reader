@@ -8,6 +8,9 @@
 namespace HalFileTest {
 inline bool failNextWrite = false;
 inline bool failNextClose = false;
+inline int readsUntilFailure = -1;  // -1: never
+inline int seeksUntilFailure = -1;
+inline bool fails(int& callsLeft) { return callsLeft >= 0 && callsLeft-- == 0; }
 }  // namespace HalFileTest
 
 class HalFile {
@@ -28,7 +31,10 @@ class HalFile {
     return (file_ && pos < total) ? static_cast<int>(total - pos) : 0;
   }
   int read() { return file_ ? std::fgetc(file_) : -1; }
-  size_t read(void* buffer, size_t count) { return file_ ? std::fread(buffer, 1, count, file_) : 0; }
+  size_t read(void* buffer, size_t count) {
+    if (HalFileTest::fails(HalFileTest::readsUntilFailure)) return 0;
+    return file_ ? std::fread(buffer, 1, count, file_) : 0;
+  }
   size_t write(const void* buffer, size_t count) {
     if (HalFileTest::failNextWrite) {
       HalFileTest::failNextWrite = false;
@@ -42,7 +48,10 @@ class HalFile {
   size_t write(uint8_t byte) { return write(&byte, 1); }
   bool flush() { return file_ && std::fflush(file_) == 0; }
   bool seekCur(size_t offset) { return file_ && std::fseek(file_, static_cast<long>(offset), SEEK_CUR) == 0; }
-  bool seek(size_t offset) { return file_ && std::fseek(file_, static_cast<long>(offset), SEEK_SET) == 0; }
+  bool seek(size_t offset) {
+    if (HalFileTest::fails(HalFileTest::seeksUntilFailure)) return false;
+    return file_ && std::fseek(file_, static_cast<long>(offset), SEEK_SET) == 0;
+  }
   bool seekSet(size_t offset) { return seek(offset); }
   bool close() {
     if (!file_) return false;
