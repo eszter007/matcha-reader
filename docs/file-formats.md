@@ -786,6 +786,11 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 167
+
+No change to the records. Text directly before a nested block, and `<pre>`, start their own columns. Cached
+chapters are laid out again.
+
 ### Version 166
 
 Links inside the book are stored. Each page record gains a link list right after its text offset: a

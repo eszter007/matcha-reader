@@ -26,7 +26,7 @@ TEST(ParserRules, BothReadersStartAParagraphAtTheSharedTags) {
 }
 
 TEST(ParserRules, OnlyTheHorizontalReaderStartsAParagraphAtTheseTags) {
-  for (const char* tag : {"br", "ol", "ul", "pre", "BR", "Ol", "UL", "PRE"}) {
+  for (const char* tag : {"br", "ol", "ul", "BR", "Ol", "UL"}) {
     EXPECT_FALSE(isVerticalBlockTag(tag)) << tag;
   }
   for (const char* tag : {"br", "ol", "ul", "pre"}) EXPECT_TRUE(isListedBlockTag(tag)) << tag;
@@ -35,7 +35,7 @@ TEST(ParserRules, OnlyTheHorizontalReaderStartsAParagraphAtTheseTags) {
 }
 
 TEST(ParserRules, VerticalReaderIgnoresCase) {
-  for (const char* tag : {"P", "Div", "H1", "h6", "BLOCKQUOTE", "FigCaption"}) {
+  for (const char* tag : {"P", "Div", "H1", "h6", "BLOCKQUOTE", "FigCaption", "PRE"}) {
     EXPECT_TRUE(isVerticalBlockTag(tag)) << tag;
   }
 }

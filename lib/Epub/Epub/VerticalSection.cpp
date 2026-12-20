@@ -151,7 +151,8 @@ namespace {
 // sets the ruby length, the column gap and the first-column ruby room.
 // v166: page records hold their links, glyphs the id of their link, and a link table sits between the
 // page index and the anchor table. Runs over 170 characters keep their CSS size, font and indent.
-constexpr uint8_t VSECTION_FILE_VERSION = 166;
+// v167: text before a nested block and <pre> start their own columns.
+constexpr uint8_t VSECTION_FILE_VERSION = 167;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -222,7 +223,6 @@ struct TextExtractor {
 
   std::vector<RubyRun> currentRuns;
   std::string currentText;
-  int blockDepth = 0;
   int skipDepth = -1;
 
   // Pathological books put an entire chapter in one <p>/<div>. currentText/currentRuns are the
@@ -839,10 +839,7 @@ struct TextExtractor {
       }
     }
     if (parser_rules::isVerticalBlockTag(name)) {
-      if (self->blockDepth == 0) {
-        self->flushParagraph();
-      }
-      self->blockDepth++;
+      self->flushParagraph();
       uint8_t quarters = 0;
       if (self->indentCount < MAX_INDENT_LEVELS && self->resolveIndent(name, atts, quarters)) {
         // Text before it keeps the indent it was written under.
@@ -1092,16 +1089,10 @@ struct TextExtractor {
         self->flushCurrentText();
         self->indentCount--;
       }
-      self->blockDepth--;
-      if (self->blockDepth <= 0) {
-        self->blockDepth = 0;
-        self->flushParagraph();
-      } else {
-        // A nested block ends its paragraph too. The source newline after </p> cannot be relied on: it
-        // is dropped as leading whitespace when the text ended inside an inline element (Kobo books
-        // wrap every sentence in a span). Also clears midParagraph after a streaming drain.
-        self->flushParagraph();
-      }
+      // A nested block ends its paragraph too. The source newline after </p> cannot be relied on: it
+      // is dropped as leading whitespace when the text ended inside an inline element (Kobo books
+      // wrap every sentence in a span). Also clears midParagraph after a streaming drain.
+      self->flushParagraph();
     }
   }
 

@@ -1158,8 +1158,8 @@ struct VerticalParsedText::LayoutCursor {
     bool fired = false;
     while (nextParagraphBreakIdx < o.paragraphBreaksBeforeIndex_.size() &&
            idx == o.paragraphBreaksBeforeIndex_[nextParagraphBreakIdx]) {
+      if (!fired) ensureFreshColumn();  // two breaks at one place open one column
       fired = true;
-      ensureFreshColumn();
       setRow(columnStartRow(true));
       // The book's text-indent: the paragraph's first column starts that many cells down.
       if (idx < o.stream_.size() && o.stream_[idx].indentQuarters > 0) {
