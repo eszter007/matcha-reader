@@ -55,6 +55,8 @@ class EpubReaderActivity final : public ReaderActivity {
   std::optional<uint32_t> visibleOffsetForPage(int page) const;
   // Saves the page on screen while a vertical chapter loads: the autosave starts once it has loaded.
   void savePageOfUnfinishedLoad();
+  // Before a vertical chapter that failed to load is dropped: the next try opens the page on screen.
+  void keepPageOfFailedLoad();
   // The page on screen is the preview drawn after a size change; currentPage is still its old number.
   bool showsAnchorPreview() const;
   // Spine index whose vertical section last failed to build (e.g. transient low-heap allocation
@@ -69,6 +71,18 @@ class EpubReaderActivity final : public ReaderActivity {
   // horizontal build fails for the same reason vertical builds can (a hard-to-satisfy contiguous
   // allocation, e.g. the zip inflate window, failing under a tight/fragmented heap).
   int failedSectionSpineIndex = -1;
+  // Low memory can pass, so a failed load counts only until the reader presses a page turn on the error. That
+  // allows one more try.
+  void forgetLoadFailure() {
+    failedVerticalSpineIndex = -1;
+    failedSectionSpineIndex = -1;
+  }
+  // After a layout change or a move to another place every kind of build may be tried again.
+  void forgetChapterFailures() {
+    forgetLoadFailure();
+    backgroundBuildFailedSpine = -1;
+    silentIndexFailures_ = 0;
+  }
   int currentSpineIndex = 0;
   // Where the next load of the current chapter lands; also the reader's place while no chapter is loaded.
   PlaceToOpen placeToOpen;
@@ -444,6 +458,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // pages, and each attempt releases the font caches (cold glyphs on the next turn) for
   // nothing -- observed on device firing at 1Hz+ with maxAlloc pinned at the same value.
   uint32_t silentIndexBackoffUntilMs_ = 0;
+  // Failed silent builds since the reader entered this chapter. After the last one the next chapter is left to
+  // the build on arrival.
+  uint8_t silentIndexFailures_ = 0;
+  static constexpr uint8_t MAX_SILENT_INDEX_FAILURES = 2;
   // Page index the last vertical render actually drew. The idle warm evicts it (the mini font
   // cache holds exactly one page), so running that warm again after a re-render of the SAME
   // page -- status bar tick, closed menu, bookmark toast -- costs two bulk SD loads and buys
@@ -589,8 +607,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // A pause this long, caches already released, means the build's own context holds the heap below
   // the floors and no tick will ever run: suspend it (the partial stays) instead of holding it.
   static constexpr uint32_t BACKGROUND_BUILD_STALL_MS = 3000;
-  // A background build failed in this spine. The error would likely recur, so from then on the
-  // spine is built only as far as the reader goes; pages from earlier build steps stay readable.
+  // A background build failed in this spine. The error would likely recur, so until
+  // forgetChapterFailures() the spine is built only as far as the reader goes; pages from earlier build steps stay
+  // readable.
   int backgroundBuildFailedSpine = -1;
   // Bluetooth page turner: every chapter build stops the radio until the chapter is built and its
   // page is shown. False: the radio still holds or is taking the heap, and the build must not run.

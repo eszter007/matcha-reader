@@ -1583,6 +1583,10 @@ void EpubReaderActivity::handlePageTurn(const ReaderUtils::TouchPageTurn& touch,
 
   // No current section, attempt to rerender the book
   if (!section && !verticalSection) {
+    {
+      RenderLock lock{RenderLock::Try{}};  // not held: the chapter is loading now, and this is no new try
+      if (lock.held()) forgetLoadFailure();
+    }
     requestUpdate();
     return;
   }
@@ -1924,6 +1928,7 @@ void EpubReaderActivity::dropSectionsKeepingPosition() {
   // The render task can still be using the section in its (multi-second) warm tail. Nests when the
   // caller already holds the lock.
   RenderLock lock(*this);
+  forgetChapterFailures();
   // Already dropped: the position recorded then is still the one to restore.
   if (!section && !verticalSection) return;
   savePageOfUnfinishedLoad();
@@ -3394,11 +3399,12 @@ bool EpubReaderActivity::buildVerticalChapter(const uint16_t viewportWidth, cons
   }
   const bool built = step == VerticalSection::BuildStep::Done;
   if (!built) {
+    keepPageOfFailedLoad();
     verticalLoad_.stop();
     LOG_ERR("ERS", "Failed to build vertical section");
     failedVerticalSpineIndex = currentSpineIndex;
     dropVerticalSection();
-    showPendingSyncSaveError();
+    showPageLoadError();
     return false;
   }
 
@@ -3852,7 +3858,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
                                             const int orientedMarginLeft, const int orientedMarginTop,
                                             const bool reflowingInPlace) {
   if (failedVerticalSpineIndex == currentSpineIndex) {
-    // This spine index already failed to build this session (typically a transient low-heap
+    // This spine index failed to build and no new try was asked for (typically a transient low-heap
     // allocation failure) -- show a real error instead of silently re-attempting the same
     // expensive (multi-second) build every render, which looks like an infinite "Indexing" hang.
     showPageLoadError();
@@ -4034,7 +4040,7 @@ void EpubReaderActivity::handleHorizontalPageReadFailure() {
 void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec, const int orientedMarginTop,
                                               const int orientedMarginLeft) {
   if (failedSectionSpineIndex == currentSpineIndex) {
-    // This spine index already failed to build this session -- show a real error instead of
+    // This spine index failed to build and no new try was asked for -- show a real error instead of
     // silently re-attempting the same expensive build every render (see failedVerticalSpineIndex).
     showPageLoadError();
     return;
@@ -4254,6 +4260,7 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
     pageCount = section->pageCount;
   }
   if (pageCount < 1 || currentPage < pageCount - SILENT_INDEX_WINDOW_PAGES) return;
+  if (silentIndexFailures_ >= MAX_SILENT_INDEX_FAILURES) return;
 
   // A skip or cancel below set a backoff: retrying every tick releases the font caches each time
   // (cold glyphs on the next turn), and a reader paging through a chapter's closing pages would
@@ -4318,6 +4325,8 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
       break;
     case SilentBuildResult::Failed:
       LOG_ERR("ERS", "Failed silent indexing for chapter: %d", nextSpineIndex);
+      silentIndexFailures_++;
+      silentIndexBackoffUntilMs_ = millis() + SILENT_INDEX_BACKOFF_MS;
       break;
   }
 }
@@ -4350,6 +4359,7 @@ void EpubReaderActivity::moveTo(const int spineIndex, PlaceToOpen place) {
   chapterChanging.store(true, std::memory_order_release);
   section.reset();
   dropVerticalSection();
+  forgetChapterFailures();
 }
 
 // Speculative + bookkeeping work that runs while the finished page is on screen. Order and gating
@@ -4738,6 +4748,12 @@ void EpubReaderActivity::savePageOfUnfinishedLoad() {
   // The preview after a size change is the place already saved, and has no page number yet.
   if (showsAnchorPreview()) return;
   saveProgress(currentSpineIndex, page, verticalSection->estimatedTotalPages());
+}
+
+void EpubReaderActivity::keepPageOfFailedLoad() {
+  if (!verticalLoad_.pageDrawn()) return;
+  const int page = verticalLoad_.page();
+  placeToOpen.settleOn(page, /*keepText=*/showsAnchorPreview() || verticalLoad_.strayedTo(page));
 }
 
 bool EpubReaderActivity::showsAnchorPreview() const {
@@ -5284,6 +5300,7 @@ void EpubReaderActivity::tickVerticalBuild() {
   if (step == VerticalSection::BuildStep::Failed) {
     LOG_ERR("ERS", "Failed to build vertical section");
     failedVerticalSpineIndex = currentSpineIndex;
+    keepPageOfFailedLoad();
     dropVerticalSection();
     requestUpdate();
     return;
