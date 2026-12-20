@@ -28,7 +28,7 @@ page 0 paragraph=4 item=0 text=0
     0:spaces@207+6  93:␣@213+1  101:␣@214+1  109:in@215+2  138:␣@217+1  146:␣@218+1  152:a@219+1  167:␣@220+1  175:␣@221+1  183:row@222+3  233:␣@225+1  241:␣@226+1  247:all@227+3
   line 0,507
     0:along@232+5  77:␣@237+1  84:␣@238+1  91:the@239+3  124:␣@242+1  131:␣@243+1  137:line.@244+5
-page 1 paragraph=6 item=0 text=250
+page 1 paragraph=7 item=0 text=250
   style reader justify?
   line 0,0
     ¶14:No@250+2  54:␣@252+1  79:break@253+5  158:␣@258+1  183:before@259+6
@@ -49,32 +49,34 @@ page 1 paragraph=6 item=0 text=250
   line 0,312
     0:than@374+4  49:␣@378+1  54:a@379+1  69:␣@380+1  75:line.@381+5
   line 0,351
-    ¶14:Glued@387+5
+    ¶14:Glued@387+5  74:bold@392+4/b  137:italic@396+6/i  209:bold@402+4/b
   line 0,390
-    0:bold@392+4/b
+    0:italic@406+6/i  72:bold@412+4/b  135:italic@416+6/i  207:bold@422+4/b
   line 0,429
-    0:italic@396+6/i
+    0:italic@426+6/i  72:bold@432+4/b  156:without@437+7  265:a@445+1
   line 0,468
-    0:bold@402+4/b
-  line 0,507
-    0:italic@406+6/i
+    0:space.@447+6
+  line 0,507 drop-cap U+0057 prefix U+0000 at 0,8 scale=6 face=0
+    ¶67:ords@454+4  130:␣@459+1  156:beside@460+6  241:␣@466+1  265:a@467+1
   line 0,546
-    0:bold@412+4/b
-page 2 paragraph=7 item=0 text=416
+    67:drop@469+4  120:␣@473+1  131:cap@474+3  175:␣@477+1  186:that@478+4  227:␣@482+1  236:are@483+3
+page 2 paragraph=8 item=0 text=487
   style reader justify?
   line 0,0
-    0:italic@416+6/i  72:bold@422+4/b  135:italic@426+6/i  207:bold@432+4/b
-  line 0,39
-    0:without@437+7  96:a@445+1  118:space.@447+6
-  line 0,78 drop-cap U+0057 prefix U+0000 at 0,8 scale=6 face=0
-    ¶67:ords@454+4  130:␣@459+1  156:beside@460+6  241:␣@466+1  265:a@467+1
-  line 0,117
-    67:drop@469+4  120:␣@473+1  131:cap@474+3  175:␣@477+1  186:that@478+4  227:␣@482+1  236:are@483+3
-  line 0,156
     67:wider@487+5  135:␣@492+1  142:than@493+4  191:␣@497+1  198:the@498+3
-  line 0,195
+  line 0,39
     ¶0:lines@502+5  72:␣@507+1  83:next@508+4  142:␣@512+1  153:to@513+2  181:␣@515+1  192:it,@516+3  240:and@520+3
-  line 0,234
+  line 0,78
     0:Mr.@524+3  44:␣@527+1  51:Smith@528+5  116:below@534+5  198:it.@540+3
+  line 0,117 drop-cap U+0047 prefix U+0000 at 0,8 scale=6 face=0
+    ¶79:lued@544+4  125:bold@549+4/b  188:italic@553+6/i
+  line 0,156
+    79:bold@559+4/b  142:italic@563+6/i  214:bold@569+4/b
+  line 0,195
+    79:italic@573+6/i  151:bold@579+4/b
+  line 0,234
+    ¶0:italic@583+6/i  72:bold@589+4/b  216:parts@594+5
+  line 0,273
+    0:beside@600+6  90:a@607+1  112:drop@609+4  172:cap.@614+4
 chapter
-  characters=544 readable=440 popups=0
+  characters=619 readable=509 popups=0

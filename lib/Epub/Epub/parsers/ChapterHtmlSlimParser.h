@@ -58,6 +58,7 @@ class ChapterHtmlSlimParser {
   // The open <ruby> is tool-generated and its annotation is dropped (see generatedRubyHidden).
   bool rubyDropped = false;
   int rubyStartWordIndex = -1;
+  int rubyHiddenBaseEnd = -1;  // word after the base of the last hidden <rt> in this <ruby>
   bool collectingRubyText = false;
   std::string rubyTextBuffer;
   std::unique_ptr<Page> currentPage = nullptr;
@@ -321,6 +322,8 @@ class ChapterHtmlSlimParser {
   std::string rubyElemBase;
   std::string rubyElemRuby;
   int rubyElemRunCount = 0;
+  void resetRubyCompound();
+  void skipHiddenRubyBase();
 
  public:
   // Per-book furigana glossary harvest: unique (base, ruby) pairs seen during this parse,
@@ -337,10 +340,13 @@ class ChapterHtmlSlimParser {
   int currentFootnoteLinkTextLen = 0;
   std::vector<std::pair<int, FootnoteEntry>> pendingFootnotes;  // <wordIndex, entry>
   int wordsExtractedInBlock = 0;
-  // Latched when a ParsedText could not be created (OOM). Together with
-  // ParsedText::hadDroppedWords() this turns layout OOM into ParseStatus::Error
+  // Latched when anything of a page could not be created (OOM). Together with
+  // ParsedText::hadDroppedWords() this turns layout OOM into ParseStatus::OutOfMemory
   // so the section build fails readably instead of emitting pages with holes.
   bool layoutOom = false;
+  bool hasLostContent() const;
+  void contentLost(const char* what);  // logs what could not be created and sets layoutOom
+  void discardTextBlock();
 
   // Resumable parse state. The one-shot parseAndBuildPages() drives these
   // internally; the incremental section builder drives them across render ticks
@@ -526,10 +532,11 @@ class ChapterHtmlSlimParser {
 
   // Resumable parse, for the incremental section builder. Drive as:
   //   if (!beginParse()) fail;
-  //   loop: switch (parseStep()) { More: keep going / yield; Done: finishParse(); Error: abortParse(); }
+  //   loop: switch (parseStep()) { More: keep going / yield; Done: finishParse(); Error, OutOfMemory: abortParse(); }
   // Pages are emitted via completePageFn as they complete during parseStep(), so
   // the caller can stop once enough pages are built and resume on a later tick.
-  enum class ParseStatus { More, Done, Error };
+  // OutOfMemory says nothing about the file: the same HTML can parse on the next attempt.
+  enum class ParseStatus { More, Done, Error, OutOfMemory };
   bool beginParse();
   ParseStatus parseStep();
   bool finishParse();  // flush the trailing page and tear down; returns true

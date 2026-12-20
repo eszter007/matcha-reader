@@ -70,6 +70,7 @@ struct BlockStyle {
   // cached x positions, it is re-applied glyph by glyph when the line is drawn. Measurement
   // (ParsedText::measureWordWidth) and drawing (TextBlock::render) both hand this exact byte to
   // the renderer, which is what keeps the two from disagreeing.
+  // Once the block is laid out it includes characterSpacing: copy the two together.
   int8_t letterSpacing = 0;
   bool letterSpacingDefined = false;  // build-only, like textIndentDefined: "unstyled" vs an
                                       // explicit `letter-spacing: normal` cancelling an ancestor

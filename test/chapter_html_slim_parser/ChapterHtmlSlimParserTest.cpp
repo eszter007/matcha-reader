@@ -44,23 +44,34 @@ extern std::vector<std::vector<int16_t>> stubLineXPos;
 
 namespace {
 
-// The allocation that runs out of memory: 1 is the next one, 0 none. Counts every nothrow new of a
-// single object, and a plain new of a Page.
-int failingAllocation = 0;
+bool plainPageNewFails = true;  // off where another object has the size of a Page
 
-bool runsOutOfMemory() { return failingAllocation > 0 && --failingAllocation == 0; }
+// The allocation that runs out of memory: 1 is the next one, 0 none. Counts every nothrow new, and a
+// plain new of a Page.
+int failingAllocation = 0;
+int failuresInARow = 1;  // a second try after releasing the caches fails as well with 2
+
+bool runsOutOfMemory() {
+  static int failures = 0;
+  if (failingAllocation == 0 || (failures == 0 && --failingAllocation > 0)) return false;
+  failingAllocation = ++failures < failuresInARow ? 1 : 0;
+  if (failingAllocation == 0) failures = 0;
+  return true;
+}
 
 }  // namespace
 
 // A failed plain new throws here and restarts the device.
 void* operator new(const size_t size) {
-  void* allocation = size == sizeof(Page) && runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
+  void* allocation =
+      size == sizeof(Page) && plainPageNewFails && runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
   if (allocation == nullptr) throw std::bad_alloc();
   return allocation;
 }
 void* operator new(const size_t size, const std::nothrow_t&) noexcept {
   return runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
 }
+void* operator new[](const size_t size, const std::nothrow_t& tag) noexcept { return operator new(size, tag); }
 void operator delete(void* allocation) noexcept { std::free(allocation); }
 void operator delete(void* allocation, size_t) noexcept { std::free(allocation); }
 void operator delete(void* allocation, const std::nothrow_t&) noexcept { std::free(allocation); }
@@ -1306,6 +1317,24 @@ TEST(TextSpacingLayout, NoBreakSpacesLeaveNoBlankLine) {
   }
 }
 
+TEST(TextSpacingLayout, AttachedPartsWiderThanALineFillIt) {
+  GfxRenderer renderer;
+  for (const bool hyphenation : {false, true}) {
+    BlockStyle style;
+    style.alignment = CssTextAlign::Left;
+    style.textIndentDefined = true;
+    ParsedText text(hyphenation, false, style, 0);
+    // 8 px a letter: five parts of 16 px fit a line.
+    for (int part = 0; part < 12; ++part) text.addWord("ab", EpdFontFamily::REGULAR, false, part > 0);
+    stubLineWords.clear();
+    text.layoutAndExtractLines(renderer, 0, 80, [](std::unique_ptr<TextBlock> line, auto) { captureLine(*line); });
+    ASSERT_EQ(stubLineWords.size(), 3u);
+    EXPECT_EQ(stubLineWords[0].size(), 5u);
+    EXPECT_EQ(stubLineWords[1].size(), 5u);
+    EXPECT_EQ(stubLineWords[2].size(), 2u);
+  }
+}
+
 TEST(TextSpacingLayout, WordSpacingChangesWrapThreshold) {
   GfxRenderer renderer;
   for (uint8_t percent : {50, 100, 125, 200}) {
@@ -2126,23 +2155,183 @@ TEST_F(ChapterPictureMemoryTest, PictureOnItsOwnPage) {
   EXPECT_GT(allocation, 5);
 }
 
-TEST_F(ChapterPictureMemoryTest, NoMemoryForAPageOfTextDoesNotRestart) {
-  bool failed = true;
-  for (int allocation = 1; failed; ++allocation) {
-    makeParser("", 100);
+// Lays a chapter out in steps, as the section build does, with one allocation failing.
+class ChapterMemoryTest : public ChapterPagingTest {
+ protected:
+  struct Build {
+    bool saved = false;
+    bool failed = false;
+    std::vector<std::string> pages;
+    std::vector<size_t> pagesAfterStep;  // a build suspended after a step saves these pages
+  };
+
+  ChapterHtmlSlimParser::ParseStatus parseToEnd() {
+    auto status = ChapterHtmlSlimParser::ParseStatus::More;
+    while (status == ChapterHtmlSlimParser::ParseStatus::More) status = parser->parseStep();
+    return status;
+  }
+
+  Build build(const std::string& css, const int allocation) {
+    Build result;
+    pages.clear();
+    pageObjects.clear();
+    makeParser(css, 100);
+    EXPECT_TRUE(parser->beginParse());
     failingAllocation = allocation;
+    auto status = ChapterHtmlSlimParser::ParseStatus::More;
     EXPECT_NO_THROW({
-      for (int paragraph = 0; paragraph < 12; ++paragraph) {
-        open("p");
-        text("text");
-        close("p");
+      while (status == ChapterHtmlSlimParser::ParseStatus::More) {
+        status = parser->parseStep();
+        if (status == ChapterHtmlSlimParser::ParseStatus::More) result.pagesAfterStep.push_back(pageObjects.size());
       }
-      parser->finishParse();
+      result.saved = status == ChapterHtmlSlimParser::ParseStatus::Done && parser->finishParse();
     }) << "allocation "
        << allocation;
-    failed = failingAllocation == 0;
+    result.failed = failingAllocation == 0;
     failingAllocation = 0;
+    for (size_t i = 0; i < pages.size(); ++i) {
+      std::string page;
+      for (const auto& word : pages[i]) page += word + " ";
+      for (const auto& element : pageObjects[i]->elements) page += std::to_string(element->getTag()) + " ";
+      result.pages.push_back(std::move(page));
+    }
+    return result;
+  }
+
+  void writeChapter(const std::string& html) {
+    filepath = caseDir() + "/chapter.xhtml";
+    HalFile file;
+    ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+    ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+  }
+
+  // A build that fails is fine, one that saves pages with something missing is not.
+  void expectNoGaps(const std::string& body, const std::string& css = "") {
+    writeChapter("<html><body>" + body + "</body></html>");
+    const Build whole = build(css, 0);
+    ASSERT_TRUE(whole.saved);
+    ASSERT_GT(whole.pages.size(), 1u);
+    ASSERT_FALSE(whole.pagesAfterStep.empty());
+    for (const int inARow : {1, 2, 8}) {
+      failuresInARow = inARow;
+      bool failed = true;
+      for (int allocation = 1; failed; ++allocation) {
+        SCOPED_TRACE("allocation " + std::to_string(allocation) + ", " + std::to_string(inARow) + " in a row");
+        const Build low = build(css, allocation);
+        failed = low.failed;
+        if (low.saved) {
+          EXPECT_EQ(low.pages, whole.pages);
+        }
+        const size_t kept = low.pagesAfterStep.empty() ? 0 : low.pagesAfterStep.back();
+        ASSERT_LE(kept, whole.pages.size());
+        for (size_t page = 0; page < kept; ++page) EXPECT_EQ(low.pages[page], whole.pages[page]) << "page " << page;
+      }
+    }
+  }
+
+  static std::string repeat(const std::string& part, const int count) {
+    std::string all;
+    for (int i = 0; i < count; ++i) all += part;
+    return all;
+  }
+
+  void TearDown() override {
+    failingAllocation = 0;
+    failuresInARow = 1;
+    plainPageNewFails = true;
+    xmlAllocationsLeft = INT_MAX;
+  }
+
+  static inline int xmlAllocationsLeft = INT_MAX;
+  static void* xmlMalloc(const size_t size) { return xmlAllocationsLeft-- > 0 ? std::malloc(size) : nullptr; }
+  static void* xmlRealloc(void* old, const size_t size) {
+    return xmlAllocationsLeft-- > 0 ? std::realloc(old, size) : nullptr;
+  }
+};
+
+// The section build deletes the chapter HTML after an Error, and must keep it after an OutOfMemory.
+TEST_F(ChapterMemoryTest, OnlyDamagedHtmlIsAnError) {
+  writeChapter("<html><body><p>text</p><p>cut sho");
+  makeParser("");
+  ASSERT_TRUE(parser->beginParse());
+  EXPECT_EQ(parseToEnd(), ChapterHtmlSlimParser::ParseStatus::Error);
+
+  writeChapter("<html><body>" + repeat("<p>some words of text</p>", 60) + "</body></html>");
+  int outOfMemory = 0;
+  for (int allocation = 1; allocation <= 20; ++allocation) {
+    makeParser("", 100);
+    ASSERT_TRUE(parser->beginParse());
+    failingAllocation = allocation;
+    const auto status = parseToEnd();
+    failingAllocation = 0;
+    EXPECT_NE(status, ChapterHtmlSlimParser::ParseStatus::Error) << "allocation " << allocation;
+    if (status == ChapterHtmlSlimParser::ParseStatus::OutOfMemory) ++outOfMemory;
+  }
+  EXPECT_GT(outOfMemory, 0);
+}
+
+TEST_F(ChapterMemoryTest, XmlParserOutOfMemoryIsNotAnError) {
+  writeChapter("<!DOCTYPE html><html><body>" + repeat("<p class=\"one\" id=\"two\">text</p>", 60) + "</body></html>");
+  const XML_Memory_Handling_Suite memory = {xmlMalloc, xmlRealloc, std::free};
+  auto status = ChapterHtmlSlimParser::ParseStatus::OutOfMemory;
+  int allocations = 0;
+  for (; status != ChapterHtmlSlimParser::ParseStatus::Done; ++allocations) {
+    makeParser("");
+    ASSERT_TRUE(parser->beginParse());
+    XML_ParserFree(parser->xmlParser_);
+    parser->xmlParser_ = XML_ParserCreate_MM(nullptr, &memory, nullptr);
+    xmlAllocationsLeft = allocations;
+    status = parseToEnd();
+    xmlAllocationsLeft = INT_MAX;
+    ASSERT_NE(status, ChapterHtmlSlimParser::ParseStatus::Error) << allocations << " allocations";
+    parser.reset();
+  }
+  EXPECT_GT(allocations, 3);
+}
+
+TEST_F(ChapterMemoryTest, Paragraphs) { expectNoGaps(repeat("<p>some words of text</p>", 60)); }
+
+TEST_F(ChapterMemoryTest, LongParagraph) { expectNoGaps("<p>" + repeat("several words of text ", 200) + "</p>"); }
+
+TEST_F(ChapterMemoryTest, HorizontalRules) { expectNoGaps(repeat("<p>text</p><hr/>", 80)); }
+
+TEST_F(ChapterMemoryTest, TableRows) {
+  expectNoGaps(
+      repeat("<table border=\"1\"><tr><td>one</td><td>two</td></tr><tr><td>three</td><td>four</td></tr></table>"
+             "caption",
+             12));
+}
+
+TEST_F(ChapterMemoryTest, TextAroundTables) {
+  plainPageNewFails = false;
+  expectNoGaps(repeat("<p>before</p><table><caption>title</caption><tr>loose<td>one</td></tr></table>after", 18));
+}
+
+TEST_F(ChapterMemoryTest, Lists) { expectNoGaps(repeat("<ol><li>one</li><li><p>two</p></li></ol>", 30)); }
+
+TEST_F(ChapterMemoryTest, FramesAndPanels) {
+  expectNoGaps(
+      repeat("<div class=\"box\"><div class=\"box\"><p>text</p></div></div><h2 class=\"panel\">title</h2>", 14),
+      ".box { border: 1px solid black; }\n.panel { color: white; background-color: black; }\n");
+}
+
+// A long paragraph is laid out in parts, and the text after a frame starts with the style of a block laid out before.
+TEST_F(ChapterMemoryTest, CharacterSpacingIsAddedOnce) {
+  writeChapter("<html><body><div class=\"wide\"><p>" + repeat("several words of text ", 500) +
+               "</p><div class=\"box\">one</div>two<hr/>three</div></body></html>");
+  for (const int spacing : {-2, 1, 2}) {
     pageObjects.clear();
+    makeParser(".wide { letter-spacing: 3px; }\n.box { border: 1px solid black; }\n");
+    parser->setTextSpacing(static_cast<int8_t>(spacing), 100);
+    ASSERT_TRUE(parser->parseAndBuildPages());
+    std::set<int> used;
+    for (const auto& page : pageObjects) {
+      for (const auto& element : page->elements) {
+        if (element->getTag() != TAG_PageLine) continue;
+        used.insert(static_cast<const PageLine&>(*element).getBlock()->getBlockStyle().letterSpacing);
+      }
+    }
+    EXPECT_EQ(used, std::set<int>{3 + spacing});
   }
 }
 

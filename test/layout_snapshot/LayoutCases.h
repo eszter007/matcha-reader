@@ -22,6 +22,7 @@ const Case CASES[] = {
     {"boxes", "boxes"},
     {"boxes_small_page", "boxes", {.height = 260, .sideMargins = false}},
     {"hidden_elements", "hidden_elements", {.language = "ja"}},
+    {"hidden_readings", "hidden_readings", {.language = "ja"}},
     {"upper_case_tags", "upper_case_tags"},
     {"lists", "lists"},
     {"lists_centered", "lists", {.alignment = CssTextAlign::Center, .paragraphSpacing = true}},
@@ -81,4 +82,5 @@ const Case CASES[] = {
     {"direction_and_inheritance", "direction_and_inheritance", {.hyphenation = true}},
     // Passes TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS more than once in a paragraph.
     {"long_paragraph", "long_paragraph"},
+    {"long_paragraph_tracked", "long_paragraph", {.characterSpacing = 1}},
 };
