@@ -1025,6 +1025,7 @@ std::vector<size_t> ParsedText::computeDropCapLineBreaks(const GfxRenderer& rend
     int used = 0;
     size_t best = start;  // words committed at the last break the boundary flags allow
     size_t wideGroupBreak = start;
+    size_t attachedBreak = start;
 
     for (size_t j = start; j < total; ++j) {
       int gap = 0;
@@ -1043,16 +1044,17 @@ std::vector<size_t> ParsedText::computeDropCapLineBreaks(const GfxRenderer& rend
       const int candidate = used + gap + wordWidths[j];
       const bool overflows = candidate > avail;
       if (overflows && best > start) break;  // this word does not fit; keep the last legal break
-      if (overflows && wideGroupBreak > start) {
-        best = wideGroupBreak;
+      if (overflows && attachedBreak > start) {
+        best = wideGroupBreak > start ? wideGroupBreak : attachedBreak;
         break;
       }
       used = candidate;
       if (j + 1 >= total || TokenBoundary::allowsBreak(continuesVec[j + 1], noSpaceBeforeVec[j + 1])) {
         best = j + 1;
         if (overflows) break;  // an unbreakable run had to overflow to reach a legal break
-      } else if (canBreakWideGroupBefore(j + 1)) {
-        wideGroupBreak = j + 1;
+      } else {
+        attachedBreak = j + 1;
+        if (canBreakWideGroupBefore(j + 1)) wideGroupBreak = j + 1;
       }
     }
 
@@ -1475,6 +1477,7 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
     const size_t lineStart =
         i > 0 || firstLineConsumed ? skipCarriedSpaces(static_cast<size_t>(i), totalWordCount) : static_cast<size_t>(i);
     size_t wideGroupEnd = lineStart;
+    bool breaksAtSpace = false;  // wideGroupEnd is followed by a no-break space
 
     for (size_t j = lineStart; j < totalWordCount; ++j) {
       // Add space before word j, unless it's the first word on the line or a continuation
@@ -1502,7 +1505,9 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
       }
 
       if (j + 1 < totalWordCount && !TokenBoundary::allowsBreak(continuesVec[j + 1], noSpaceBeforeVec[j + 1])) {
-        if (canBreakWideGroupBefore(j + 1)) wideGroupEnd = j;
+        const bool space = canBreakWideGroupBefore(j + 1);
+        if (space || !breaksAtSpace) wideGroupEnd = j;
+        breaksAtSpace = breaksAtSpace || space;
         continue;
       }
 
@@ -1536,7 +1541,7 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
     }
 
     // Handle an oversized word or group: if no valid configuration found, force a line that ends at the
-    // last no-break space that fits, or holds a single word.
+    // last no-break space that fits, or else after the last word that fits.
     // This prevents cascade failure where one oversized word breaks all preceding words
     if (dp[i] == MAX_COST) {
       ans[i] = wideGroupEnd;
@@ -1645,7 +1650,8 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
     if (currentIndex == lineStart) {
       // The group alone is wider than the line.
       currentIndex = overflowIndex;
-      while (currentIndex > lineStart + 1 && !canBreakWideGroupBefore(currentIndex)) --currentIndex;
+      while (currentIndex > lineStart && !canBreakWideGroupBefore(currentIndex)) --currentIndex;
+      if (currentIndex == lineStart) currentIndex = overflowIndex;
     }
 
     lineBreakIndices.push_back(currentIndex);

@@ -1306,6 +1306,24 @@ TEST(TextSpacingLayout, NoBreakSpacesLeaveNoBlankLine) {
   }
 }
 
+TEST(TextSpacingLayout, AttachedPartsWiderThanALineFillIt) {
+  GfxRenderer renderer;
+  for (const bool hyphenation : {false, true}) {
+    BlockStyle style;
+    style.alignment = CssTextAlign::Left;
+    style.textIndentDefined = true;
+    ParsedText text(hyphenation, false, style, 0);
+    // 8 px a letter: five parts of 16 px fit a line.
+    for (int part = 0; part < 12; ++part) text.addWord("ab", EpdFontFamily::REGULAR, false, part > 0);
+    stubLineWords.clear();
+    text.layoutAndExtractLines(renderer, 0, 80, [](std::unique_ptr<TextBlock> line, auto) { captureLine(*line); });
+    ASSERT_EQ(stubLineWords.size(), 3u);
+    EXPECT_EQ(stubLineWords[0].size(), 5u);
+    EXPECT_EQ(stubLineWords[1].size(), 5u);
+    EXPECT_EQ(stubLineWords[2].size(), 2u);
+  }
+}
+
 TEST(TextSpacingLayout, WordSpacingChangesWrapThreshold) {
   GfxRenderer renderer;
   for (uint8_t percent : {50, 100, 125, 200}) {
