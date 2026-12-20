@@ -3579,21 +3579,27 @@ bool ChapterHtmlSlimParser::beginParse() {
 // What stopped the parse: low memory, a failed seek (the XML parser has no error then), or the file's text.
 static ChapterHtmlSlimParser::ParseStatus parseFailure(const XML_Parser parser) {
   using Status = ChapterHtmlSlimParser::ParseStatus;
-  const XML_Error error = XML_GetErrorCode(parser);
-  return error == XML_ERROR_NO_MEMORY || error == XML_ERROR_NONE ? Status::Retry : Status::Error;
+  switch (XML_GetErrorCode(parser)) {
+    case XML_ERROR_NO_MEMORY:
+      return Status::OutOfMemory;
+    case XML_ERROR_NONE:
+      return Status::ReadError;
+    default:
+      return Status::Error;
+  }
 }
 
 ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
   void* const buf = XML_GetBuffer(xmlParser_, PARSE_BUFFER_SIZE);
   if (!buf) {
     LOG_ERR("EHP", "Couldn't allocate memory for buffer");
-    return ParseStatus::Retry;
+    return ParseStatus::OutOfMemory;
   }
 
   const int got = parseFile_.read(buf, PARSE_BUFFER_SIZE);
   if (got < 0 || (got == 0 && parseFile_.available() > 0)) {
     LOG_ERR("EHP", "File read error");
-    return ParseStatus::Retry;
+    return ParseStatus::ReadError;
   }
   const size_t len = static_cast<size_t>(got);
 
@@ -3627,7 +3633,7 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
   // Checked before returning More: the caller may save the pages of this step.
   if (hasLostContent()) {
     LOG_ERR("EHP", "Text layout dropped content (OOM); failing section build");
-    return ParseStatus::Retry;
+    return ParseStatus::OutOfMemory;
   }
   return done ? ParseStatus::Done : ParseStatus::More;
 }
@@ -3703,12 +3709,10 @@ bool ChapterHtmlSlimParser::parseAndBuildPages() {
   }
   for (;;) {
     const ParseStatus status = parseStep();
-    if (status == ParseStatus::Error || status == ParseStatus::Retry) {
+    if (status == ParseStatus::Done) break;
+    if (status != ParseStatus::More) {
       abortParse();
       return false;
-    }
-    if (status == ParseStatus::Done) {
-      break;
     }
   }
   return finishParse();

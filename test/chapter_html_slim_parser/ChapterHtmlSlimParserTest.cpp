@@ -2249,7 +2249,7 @@ class ChapterMemoryTest : public ChapterPagingTest {
   }
 };
 
-// The section build deletes the chapter HTML after an Error, and must keep it after a Retry.
+// The section build deletes the chapter HTML after an Error, and must keep it after an OutOfMemory.
 TEST_F(ChapterMemoryTest, OnlyDamagedHtmlIsAnError) {
   writeChapter("<html><body><p>text</p><p>cut sho");
   makeParser("");
@@ -2257,7 +2257,7 @@ TEST_F(ChapterMemoryTest, OnlyDamagedHtmlIsAnError) {
   EXPECT_EQ(parseToEnd(), ChapterHtmlSlimParser::ParseStatus::Error);
 
   writeChapter("<html><body>" + repeat("<p>some words of text</p>", 60) + "</body></html>");
-  int retries = 0;
+  int outOfMemory = 0;
   for (int allocation = 1; allocation <= 20; ++allocation) {
     makeParser("", 100);
     ASSERT_TRUE(parser->beginParse());
@@ -2265,9 +2265,9 @@ TEST_F(ChapterMemoryTest, OnlyDamagedHtmlIsAnError) {
     const auto status = parseToEnd();
     failingAllocation = 0;
     EXPECT_NE(status, ChapterHtmlSlimParser::ParseStatus::Error) << "allocation " << allocation;
-    if (status == ChapterHtmlSlimParser::ParseStatus::Retry) ++retries;
+    if (status == ChapterHtmlSlimParser::ParseStatus::OutOfMemory) ++outOfMemory;
   }
-  EXPECT_GT(retries, 0);
+  EXPECT_GT(outOfMemory, 0);
 }
 
 TEST_F(ChapterMemoryTest, FailedCardReadIsNotAnError) {
@@ -2276,20 +2276,20 @@ TEST_F(ChapterMemoryTest, FailedCardReadIsNotAnError) {
     makeParser("");
     ASSERT_TRUE(parser->beginParse());
     HalFileTest::readsUntilFailure = reads;
-    EXPECT_EQ(parseToEnd(), ChapterHtmlSlimParser::ParseStatus::Retry) << reads << " reads";
+    EXPECT_EQ(parseToEnd(), ChapterHtmlSlimParser::ParseStatus::ReadError) << reads << " reads";
     HalFileTest::readsUntilFailure = -1;
   }
   makeParser("");
   ASSERT_TRUE(parser->beginParse());
   HalFileTest::seeksUntilFailure = 0;
-  EXPECT_EQ(parseToEnd(), ChapterHtmlSlimParser::ParseStatus::Retry) << "the seek past the DOCTYPE";
+  EXPECT_EQ(parseToEnd(), ChapterHtmlSlimParser::ParseStatus::ReadError) << "the seek past the DOCTYPE";
   HalFileTest::seeksUntilFailure = -1;
 }
 
 TEST_F(ChapterMemoryTest, XmlParserOutOfMemoryIsNotAnError) {
   writeChapter("<!DOCTYPE html><html><body>" + repeat("<p class=\"one\" id=\"two\">text</p>", 60) + "</body></html>");
   const XML_Memory_Handling_Suite memory = {xmlMalloc, xmlRealloc, std::free};
-  auto status = ChapterHtmlSlimParser::ParseStatus::Retry;
+  auto status = ChapterHtmlSlimParser::ParseStatus::OutOfMemory;
   int allocations = 0;
   for (; status != ChapterHtmlSlimParser::ParseStatus::Done; ++allocations) {
     makeParser("");

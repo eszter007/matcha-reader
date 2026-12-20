@@ -202,6 +202,52 @@ TEST_F(ChapterHtmlTest, DiscardRemovesADamagedFileSoTheNextBuildUnpacks) {
   EXPECT_EQ(bytes(CACHED), book.text);
 }
 
+namespace {
+enum class Read { Fails, ReachesEnd, Stops };
+
+// One build of a chapter. Returns how often the book was unpacked for it.
+int build(const Book& book, const Read read, const int spine = 4) {
+  const int before = book.calls;
+  ChapterHtml html;
+  EXPECT_TRUE(html.open("TST", CACHE, spine, &unpack, &book));
+  if (read == Read::Fails) html.readFailed();
+  if (read == Read::ReachesEnd) html.readToEnd();
+  return book.calls - before;
+}
+}  // namespace
+
+TEST_F(ChapterHtmlTest, ASecondReadErrorInARowUnpacksTheChapterAgain) {
+  EXPECT_EQ(build(book, Read::ReachesEnd), 1);
+  EXPECT_EQ(build(book, Read::Fails), 0);
+  EXPECT_TRUE(fake::has(CACHED));
+  EXPECT_EQ(build(book, Read::Stops), 0);  // low memory in between proves nothing about the file
+  EXPECT_EQ(build(book, Read::Fails), 0);
+  EXPECT_FALSE(fake::has(CACHED));
+  // The count starts again with the new file.
+  EXPECT_EQ(build(book, Read::Fails), 1);
+  EXPECT_TRUE(fake::has(CACHED));
+  EXPECT_EQ(build(book, Read::ReachesEnd), 0);
+}
+
+TEST_F(ChapterHtmlTest, ReadErrorsApartKeepTheFile) {
+  build(book, Read::ReachesEnd);
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_EQ(build(book, Read::Fails), 0);
+    EXPECT_EQ(build(book, Read::ReachesEnd), 0);
+  }
+  EXPECT_TRUE(fake::has(CACHED));
+}
+
+TEST_F(ChapterHtmlTest, AReadErrorInAnotherChapterDoesNotCount) {
+  build(book, Read::Fails, 4);
+  build(book, Read::Fails, 5);
+  EXPECT_TRUE(fake::has(CACHED));
+  EXPECT_TRUE(fake::has(CACHE + "/html/5.html"));
+  build(book, Read::ReachesEnd, 4);  // does not clear chapter 5
+  build(book, Read::Fails, 5);
+  EXPECT_FALSE(fake::has(CACHE + "/html/5.html"));
+}
+
 TEST_F(ChapterHtmlTest, MovingHandsOverTheCleanup) {
   fake::failRename = true;
   ChapterHtml owner;

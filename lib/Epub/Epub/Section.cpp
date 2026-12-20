@@ -838,8 +838,14 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
   const uint32_t startMs = millis();
   for (;;) {
     const auto status = build_->parser->parseStep();
-    if (status == ChapterHtmlSlimParser::ParseStatus::Retry) {
-      LOG_ERR("SCT", "Incremental build stopped; keeping the chapter HTML");
+    if (status == ChapterHtmlSlimParser::ParseStatus::OutOfMemory ||
+        status == ChapterHtmlSlimParser::ParseStatus::ReadError) {
+      LOG_ERR("SCT", "Incremental build stopped by low memory or a card error");
+      if (status == ChapterHtmlSlimParser::ParseStatus::ReadError) {
+        build_->html.readFailed();
+        // The scan of the chapter's <style> blocks may have met the same error.
+        if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
+      }
       abandonBuild(/*keepPartial=*/true);
       return false;
     }
@@ -1098,6 +1104,7 @@ bool Section::finalizeBuild() {
   // after the parse so the transient merge buffer doesn't compete with layout's peak memory.
   RubyGlossary::merge(epub->getCachePath(), build_->parser->rubyHarvest);
 
+  build_->html.readToEnd();
   build_->html.promote();
 
   // See the matching "chapter spans" line in VerticalSection: these two numbers come from

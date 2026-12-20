@@ -4,6 +4,7 @@
 #include <Logging.h>
 
 #include <cstdint>
+#include <functional>
 #include <utility>
 
 namespace {
@@ -13,6 +14,12 @@ int64_t sizeOnCard(const char* module, const std::string& path) {
   if (!Storage.openFileForRead(module, path, file)) return -1;
   return static_cast<int64_t>(file.size());
 }
+
+// The last chapter with a read error that no build has read to the end since, as a chapterId(); 0: none.
+// In memory only: the card may work after a restart.
+uint32_t unreadChapter = 0;
+
+uint32_t chapterId(const std::string& path) { return static_cast<uint32_t>(std::hash<std::string>{}(path)) | 1u; }
 }  // namespace
 
 std::string ChapterHtml::cachedPath(const std::string& cachePath, const int spineIndex) {
@@ -79,6 +86,21 @@ bool ChapterHtml::open(const char* module, const std::string& cachePath, const i
   removeWhenDone = true;
   promote();
   return true;
+}
+
+void ChapterHtml::readToEnd() {
+  if (unreadChapter == chapterId(filePath)) unreadChapter = 0;
+}
+
+void ChapterHtml::readFailed() {
+  const uint32_t chapter = chapterId(filePath);
+  if (unreadChapter != chapter) {
+    unreadChapter = chapter;
+    return;
+  }
+  LOG_ERR("HTML", "Second read error, deleting %s", filePath.c_str());
+  unreadChapter = 0;
+  discard();
 }
 
 void ChapterHtml::promote() {

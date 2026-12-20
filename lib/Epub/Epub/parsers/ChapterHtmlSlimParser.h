@@ -334,7 +334,7 @@ class ChapterHtmlSlimParser {
   std::vector<std::pair<int, FootnoteEntry>> pendingFootnotes;  // <wordIndex, entry>
   int wordsExtractedInBlock = 0;
   // Latched when anything of a page could not be created (OOM). Together with
-  // ParsedText::hadDroppedWords() this turns layout OOM into ParseStatus::Retry
+  // ParsedText::hadDroppedWords() this turns layout OOM into ParseStatus::OutOfMemory
   // so the section build fails readably instead of emitting pages with holes.
   bool layoutOom = false;
   bool hasLostContent() const;
@@ -524,12 +524,12 @@ class ChapterHtmlSlimParser {
 
   // Resumable parse, for the incremental section builder. Drive as:
   //   if (!beginParse()) fail;
-  //   loop: switch (parseStep()) { More: keep going / yield; Done: finishParse(); Error, Retry: abortParse(); }
+  //   loop: switch (parseStep()) { More: keep going / yield; Done: finishParse(); otherwise: abortParse(); }
   // Pages are emitted via completePageFn as they complete during parseStep(), so
   // the caller can stop once enough pages are built and resume on a later tick.
-  // Error: the HTML is damaged. Retry: low memory or a failed card read, and the same HTML can parse on the
-  // next attempt.
-  enum class ParseStatus { More, Done, Error, Retry };
+  // Error: the HTML is damaged. OutOfMemory and ReadError (the card) say nothing about the HTML: it can parse
+  // on the next attempt.
+  enum class ParseStatus { More, Done, Error, OutOfMemory, ReadError };
   bool beginParse();
   ParseStatus parseStep();
   bool finishParse();  // flush the trailing page and tear down; returns true
