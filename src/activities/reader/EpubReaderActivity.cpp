@@ -1965,8 +1965,8 @@ void EpubReaderActivity::applyLanguageOverride(const int8_t choice) {
 }
 
 void EpubReaderActivity::applyLanguageState() {
-  // The book's language picks its dictionaries: index the new ones, not the old.
-  idleWork_.restartDictionaryIndexing();
+  // The book's language picks its dictionaries: prepare the new ones, not the old.
+  idleWork_.restartForLanguage();
   bookSettings_.settleLanguage(*epub);
   // CJK books (or forced vertical text) need the proper-size companion font; plain Latin books
   // must not pay its SD load / RAM (user-reported).

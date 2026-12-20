@@ -45,8 +45,9 @@ class ReaderIdleWork {
   // Builds the index of each dictionary the book looks words up in, so the first lookup does not
   // wait for it.
   void stepDictionaryIndexing(const PageRest& rest, const std::string& language);
-  // The book's language changed: index the dictionaries of the new one.
-  void restartDictionaryIndexing();
+  // The book's language changed, and its dictionaries with it: the work of all three steps above starts
+  // again for the new ones.
+  void restartForLanguage();
   // The StarDict folders a lookup in this language asks, in order.
   static void dictionaryFolders(const std::string& language, std::vector<std::string>& out);
 
