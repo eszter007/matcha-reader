@@ -4362,7 +4362,8 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
 }
 
 bool EpubReaderActivity::applyDeferredReposition() {
-  if (!placeToOpen.hasLayout() || !section || section->isBuilding()) {
+  // The first pages of a chapter give no total to scale the old page number to.
+  if (!placeToOpen.hasLayout() || !section || section->mayHaveMorePages()) {
     return false;
   }
   bool changed = false;
