@@ -122,3 +122,13 @@ TEST(ReaderMenuCursor, ReopeningTheToolbarKeepsTheControlOpeningItDoesNot) {
   cursor.openToolbar(true);
   EXPECT_EQ(cursor.control(), Cursor::kFirstTool);
 }
+
+TEST(ReaderMenuCursor, RowsThatDropOutPullTheCursorToTheLastOneLeft) {
+  Cursor cursor = panelCursor(0, 4);
+  cursor.keepRowBelow(5);
+  EXPECT_EQ(cursor.row(), 4);
+  cursor.keepRowBelow(3);
+  EXPECT_EQ(cursor.row(), 2);
+  cursor.keepRowBelow(0);
+  EXPECT_EQ(cursor.row(), 0);
+}

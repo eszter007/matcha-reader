@@ -7032,8 +7032,9 @@ void EpubReaderActivity::renderOverlay() {
     // A draft shows what closing the toolbar will apply.
     controlRows_.build(controlPanel(shown), panelBook(), pageDraft_.active() ? pageDraft_.values() : pageValues(),
                        fontName.c_str());
-    // A control can drop out (Writing off removes it): keep the cursor on a row that exists.
-    cursor_.setRow(std::min(cursor_.row(), controlRows_.count() - 1));
+    // A control can drop out (Writing off removes it). The cursor is the loop task's, which moves it onto
+    // a row that exists with the next input.
+    model.selectedIndex = std::min(model.selectedIndex, controlRows_.count() - 1);
     model.textRows = controlRows_.rows();
     model.textRowCount = controlRows_.count();
     model.pageGrid = shown == Overlay::Page;
@@ -7429,6 +7430,7 @@ void EpubReaderActivity::handleOverlayInput() {
 
   // --- Panels (Contents / Text / Page / More) ---
   const PanelRows rows = currentPanelRows();
+  if (controlPanelOpen()) cursor_.keepRowBelow(rows.count);
   if (!handlePanelTouch(routed, rows)) handlePanelButtons(rows);
 }
 
