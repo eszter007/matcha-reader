@@ -97,7 +97,7 @@ You can change what the front buttons do in **[Controls Settings](#367-controls)
 
 ### Taking a Screenshot
 
-Press **Power** and **Side Down** together. The screenshot is saved in the `screenshots` folder on the SD card. A screenshot taken inside a book goes into a subfolder named after the book.
+Press **Power** and **Side Down** together (default). The screenshot is saved in the `screenshots` folder on the SD card. A screenshot taken inside a book goes into a subfolder named after the book. You can change **Power + Down** in **Settings → Controls → Power button**.
 
 While reading, you can also press **Confirm** to open the reader menu and choose **Take screenshot**.
 
@@ -664,7 +664,7 @@ Which rows you see depends on your device. Touch devices hide the rows that only
 The rows are grouped by the control they change. Each one is described further down.
 
 - **Home Button Gestures** (devices with a Home key)
-- **Power button**: **Short click**, **Double click** (X4 Pro), and **Power + Up**.
+- **Power button**: **Short click**, **Double click** (X4 Pro), **Power + Up** and **Power + Down**.
 - **Front buttons** (button devices): **Remap Front Buttons**, **Orient Front Buttons**, **Short Back to File
   Browser**, **Page turn long press** and **Menu long press**.
 - **Side buttons**: **Upper Side Button in Reader**, **Lower Side Button in Reader** and **Page turn long press**.
@@ -734,9 +734,12 @@ The rows are grouped by the control they change. Each one is described further d
   - **Links and footnotes**: hold about 0.4 seconds to open the page's links and footnotes.
 
 - **Power + Up** (off by default): What pressing Power and the upper side button together does. The options are those
-  of the side buttons, without **Default**. **Sleep**, **Refresh Screen** and the syncs work on any screen; the
+  of the side buttons, without **Default**. **Sleep**, **Refresh Screen**, **Home**, **Confirm** and the syncs work on any screen; the
   other options only while reading. See
   [Syncing the Clock](#syncing-the-clock).
+
+- **Power + Down** (Screenshot by default): What pressing Power and the lower side button together does. It can take a
+  screenshot, go **Home**, act as **Confirm**, or run the same actions as **Power + Up**.
 
 - **Double click** (X4 Pro, in Power button): What a quick double click of Power does. It offers the **Short click**
   actions plus **Frontlight**, the default, which switches the light on or off. **Off** lets a single click act at
@@ -757,6 +760,7 @@ The rows are grouped by the control they change. Each one is described further d
     downloads the other devices'. The stats need a CrossPoint Sync account; without one only the clock is set. The
     device restarts at the end; started in a book, it reopens the book.
   - **Sync Clock**: sets the clock from the internet.
+  - **Home**: returns to Home.
   - **Confirm** (touch devices only): works like a Confirm button.
   - **Bookmark**, **KOSync** and **Reader Menu** (touch devices without a Home key): add or remove a bookmark, start
     a sync, or open the reader menu.

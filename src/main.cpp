@@ -1348,10 +1348,7 @@ static bool runSyncShortcut(const uint8_t action) {
   }
 }
 
-// Power + Up. Sleep, Refresh and the syncs run here on any screen; the reader actions are handed
-// to the open book, which reads them as a side-button press once the combination is released.
-static void runPowerUpAction() {
-  const uint8_t action = SETTINGS.powerUpAction;
+static void runPowerComboAction(const uint8_t action) {
   if (runSyncShortcut(action)) return;
   switch (action) {
     case CrossPointSettings::SIDE_BTN_SLEEP:
@@ -1360,11 +1357,28 @@ static void runPowerUpAction() {
     case CrossPointSettings::SIDE_BTN_REFRESH:
       forceScreenRefresh();
       return;
+    case CrossPointSettings::SIDE_BTN_HOME:
+      activityManager.goHome();
+      return;
+    case CrossPointSettings::SIDE_BTN_CONFIRM:
+      mappedInputManager.setHomeButtonAction(HomeButtonAction::Confirm);
+      return;
+    case CrossPointSettings::SIDE_BTN_SCREENSHOT: {
+      RenderLock lock;
+      ScreenshotUtil::takeScreenshot(renderer);
+      return;
+    }
     default:
       if (activityManager.isReaderActivity()) mappedInputManager.setComboAction(action);
       return;
   }
 }
+
+// Power + Up. Sleep, Refresh and the syncs run here on any screen; the reader actions are handed
+// to the open book, which reads them as a side-button press once the combination is released.
+static void runPowerUpAction() { runPowerComboAction(SETTINGS.powerUpAction); }
+
+static void runPowerDownAction() { runPowerComboAction(SETTINGS.powerDownAction); }
 
 void loop() {
   static unsigned long maxLoopDuration = 0;
@@ -1612,15 +1626,11 @@ void loop() {
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
 
-  // Power + Down: screenshot. Power + Up: the action chosen in Shortcuts.
-  static PowerCombo screenshotCombo;
+  // Power + Down / Up combos.
+  static PowerCombo powerDownCombo;
   static PowerCombo powerUpCombo;
-  if (pollPowerCombo(screenshotCombo, HalGPIO::BTN_DOWN, [] {
-        RenderLock lock;
-        ScreenshotUtil::takeScreenshot(renderer);
-      })) {
-    return;
-  }
+  const bool powerDownOn = SETTINGS.powerDownAction != CrossPointSettings::SIDE_BTN_NONE;
+  if (powerDownOn && pollPowerCombo(powerDownCombo, HalGPIO::BTN_DOWN, runPowerDownAction)) return;
   const bool powerUpOn = SETTINGS.powerUpAction != CrossPointSettings::SIDE_BTN_NONE;
   if (powerUpOn && pollPowerCombo(powerUpCombo, HalGPIO::BTN_UP, runPowerUpAction)) return;
 
