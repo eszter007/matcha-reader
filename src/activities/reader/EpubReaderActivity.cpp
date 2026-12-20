@@ -3744,6 +3744,7 @@ void EpubReaderActivity::handleVerticalPageReadFailure() {
     ImageBlock::releaseRenderCache();
   } else {
     LOG_ERR("ERS", "Failed to get vertical page");
+    keepVerticalPage(verticalSection->currentPage);
     verticalSection->clearCache();
     dropVerticalSection();
   }
@@ -4021,6 +4022,7 @@ void EpubReaderActivity::handleHorizontalPageReadFailure() {
   // Retrying rebuilds a transiently corrupt section and usually recovers, but a page that keeps
   // failing would loop forever on a blank screen, so bound the retries before giving up.
   const bool giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
+  placeToOpen.setPage(section->currentPage);
   // Abandon (not suspend) any active build BEFORE clearing: clearCache deletes the files,
   // and the destructor's suspend would otherwise commit tables into a deleted handle.
   section->abandonBuild(/*keepPartial=*/false);
@@ -4753,8 +4755,11 @@ void EpubReaderActivity::savePageOfUnfinishedLoad() {
 }
 
 void EpubReaderActivity::keepPageOfFailedLoad() {
-  if (!verticalLoad_.pageDrawn()) return;
-  const int page = verticalLoad_.page();
+  if (verticalLoad_.pageDrawn()) keepVerticalPage(verticalLoad_.page());
+}
+
+// The next try lays the chapter out in the same way, so the page number still holds.
+void EpubReaderActivity::keepVerticalPage(const int page) {
   placeToOpen.settleOn(page, /*keepText=*/showsAnchorPreview() || verticalLoad_.strayedTo(page));
 }
 

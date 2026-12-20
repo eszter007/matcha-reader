@@ -57,6 +57,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void savePageOfUnfinishedLoad();
   // Before a vertical chapter that failed to load is dropped: the next try opens the page on screen.
   void keepPageOfFailedLoad();
+  // Before the vertical chapter is dropped to be loaded again: it opens on this page.
+  void keepVerticalPage(int page);
   // The page on screen is the preview drawn after a size change; currentPage is still its old number.
   bool showsAnchorPreview() const;
   // Spine index whose vertical section last failed to build (e.g. transient low-heap allocation
