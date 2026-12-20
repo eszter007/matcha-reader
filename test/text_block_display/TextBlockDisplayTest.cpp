@@ -143,6 +143,33 @@ TEST(TextBlockDisplay, TellsLowMemoryFromADamagedRecord) {
   std::remove(path.c_str());
 }
 
+TEST(TextBlockDisplay, AnyFailedReadFailsTheLine) {
+  const TextBlock block({"abc", "def"}, {0, 20}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, BlockStyle(),
+                        {"", "ruby"});
+  const std::string path = tempPath("read-error.bin");
+  {
+    HalFile out;
+    ASSERT_TRUE(out.open(path.c_str(), "wb"));
+    ASSERT_TRUE(block.serialize(out));
+  }
+  int reads = 0;
+  for (;; ++reads) {
+    HalFile in;
+    ASSERT_TRUE(in.open(path.c_str(), "rb"));
+    HalFileTest::readsUntilFailure = reads;
+    const auto restored = TextBlock::deserialize(in);
+    const bool failed = HalFileTest::readsUntilFailure < 0;
+    HalFileTest::readsUntilFailure = -1;
+    if (!failed) {
+      EXPECT_NE(restored, nullptr);
+      break;
+    }
+    EXPECT_EQ(restored, nullptr) << "read " << reads;
+  }
+  EXPECT_GT(reads, 25);
+  std::remove(path.c_str());
+}
+
 TEST(TextBlockDisplay, ComplexScriptLineWithNothingToRedrawRoundTrips) {
   // An Indic line whose words all draw as their own text (unshaped, with no
   // vowel sign to reorder): the display vector exists but every entry is empty.

@@ -17,6 +17,7 @@ add_executable(KoreanLineBreakingTest
 )
 
 target_include_directories(KoreanLineBreakingTest PRIVATE
+  ${REPO_ROOT}/test/chapter_html_slim_parser/page_stubs
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Epub

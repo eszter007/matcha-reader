@@ -792,6 +792,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void openTextSettingsFromPanel();
   // The text on the page on screen, empty for an image-only page.
   std::string currentPageText();
+  // The same for a horizontal chapter.
+  std::string horizontalPageText();
   // Dock tools: Contents, Text, Page and More open their panel; Translate runs straight away.
   void openTool(int tool);
   // Closes the overlay and runs an action that leaves the page (a screen, a popup, a dialog).
