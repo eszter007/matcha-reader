@@ -116,6 +116,7 @@ bool Txt::streamTxtToHtml(const std::string& filepath, Print& out) {
 void Txt::invalidateCache(const std::string& cachePath) {
   Storage.removeDir((cachePath + "/html").c_str());
   Storage.removeDir((cachePath + "/sections").c_str());
+  Storage.removeDir((cachePath + "/vsections").c_str());
 }
 
 bool Txt::validateCache(const std::string& filepath, const std::string& cachePath, size_t cachedSize) {
