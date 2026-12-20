@@ -3,8 +3,8 @@
 #include <algorithm>
 
 // What is selected in the toolbar reader menu: the control on the toolbar, the open panel's tool, the row
-// in it, and whether the button cursor is drawn. Not synchronized: the loop task moves it, and whoever draws
-// the menu reads it and may pull the row back when a row drops out.
+// in it, and whether the button cursor is drawn. Not synchronized: only the loop task moves it, and whoever
+// draws the menu reads it.
 class ReaderMenuCursor {
  public:
   static constexpr int kToolCount = 5;  // Contents, Text, Page, Translate, More
@@ -81,6 +81,8 @@ class ReaderMenuCursor {
 
   int row() const { return row_; }
   void setRow(const int row) { row_ = row; }
+  // Rows dropped out of the panel: the cursor goes to the last one left.
+  void keepRowBelow(const int rowCount) { row_ = std::max(0, std::min(row_, rowCount - 1)); }
   // One row up or down; past either end to the tool row.
   void stepRow(const bool up, const bool down, const int rowCount) {
     shown_ = true;

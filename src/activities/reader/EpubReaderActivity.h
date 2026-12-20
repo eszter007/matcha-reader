@@ -57,6 +57,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void savePageOfUnfinishedLoad();
   // Before a vertical chapter that failed to load is dropped: the next try opens the page on screen.
   void keepPageOfFailedLoad();
+  // Before the vertical chapter is dropped to be loaded again: it opens on this page.
+  void keepVerticalPage(int page);
   // The page on screen is the preview drawn after a size change; currentPage is still its old number.
   bool showsAnchorPreview() const;
   // Spine index whose vertical section last failed to build (e.g. transient low-heap allocation
@@ -119,11 +121,11 @@ class EpubReaderActivity final : public ReaderActivity {
   bool pendingScreenshot = false;
   bool pendingSyncSaveError = false;
   void showPendingSyncSaveError();
-  // Consecutive page-load failures. Each failure drops the section and rebuilds on the next render,
-  // which recovers a transiently corrupt cache; capped so a persistently bad page can't spin forever.
+  // Consecutive failed page reads. The first is read again, the next ones drop the section and lay it out
+  // anew, and after MAX_PAGE_LOAD_RETRIES the reader gets a message.
   uint8_t pageLoadRetryCount = 0;
   static constexpr uint8_t MAX_PAGE_LOAD_RETRIES = 3;
-  // Start of the current run of vertical page reads refused on low heap, 0 when there is none. The chapter
+  // Start of the current run of page reads refused on low heap, 0 when there is none. The chapter
   // and its cache are kept; after LOW_HEAP_READ_RETRY_MS the reader gets a message instead of more tries.
   uint32_t lowHeapReadSinceMs_ = 0;
   static constexpr uint32_t LOW_HEAP_READ_RETRY_MS = 2000;
@@ -168,7 +170,8 @@ class EpubReaderActivity final : public ReaderActivity {
   static_assert(std::size(kToolPanels) == ReaderMenuCursor::kToolCount, "one panel entry per dock tool");
   static_assert(kToolPanels[ReaderMenuCursor::kTranslateTool] == Overlay::None, "Translate has no panel");
   // The Text and Page panels: control rows instead of a list.
-  bool controlPanelOpen() const { return overlay == Overlay::Text || overlay == Overlay::Page; }
+  static bool isControlPanel(const Overlay panel) { return panel == Overlay::Text || panel == Overlay::Page; }
+  bool controlPanelOpen() const { return isControlPanel(overlay); }
   // The glyph slab only while a panel is up: page text is prewarmed and never uses it, and its
   // 24KB split the heap the page and Word Lookup need; panels keep their fast redraws.
   bool wantsGlyphSlab() const override { return overlay != Overlay::None; }
@@ -190,9 +193,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // overlay, letting panel->toolbar steps restore the page without a full
   // re-render. Discarded on close / whenever the page under the overlay changes.
   bool overlayPageStored = false;
-  // A background build step lent the framebuffer: it came back white while the panel still shows the
-  // page. Until renderBook() redraws, nothing may be painted straight onto it. Set by the loop task,
-  // cleared by the render task.
+  // A build lent the framebuffer: it came back white while the panel still shows the page. Until the
+  // page is drawn again, nothing may be painted straight onto it. Written by both tasks.
   std::atomic<bool> pageBufferStale{false};
   // True while a deferred overlay chrome refresh (pushOverlayRefresh) may still
   // be running on the panel. settleOverlayRefresh() must run before the
@@ -202,7 +204,6 @@ class EpubReaderActivity final : public ReaderActivity {
   void settleOverlayRefresh();
   int autoTurnOption = 0;  // current auto page-turn rate index (More panel)
   std::vector<EpubReaderMenuActivity::MenuItem> moreItems;
-  EpubReaderMenuActivity::MenuAction selectedMenuAction = EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER;
 
   // Footnote support
   std::vector<FootnoteEntry> currentPageFootnotes;
@@ -324,7 +325,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // Shared tail of both render paths: next-chapter index, neighbour-page glyph warm, progress
   // save. `vertical` selects the section type; the margins are used by the horizontal warm only.
   // Safe to call inside an async refresh window -- nothing here touches the framebuffer.
-  void runPostRenderTail(uint16_t viewportWidth, uint16_t viewportHeight, bool vertical, int marginLeft, int marginTop);
+  // Except with `keptEarlyPage`: the page was already on the panel and no refresh is running.
+  void runPostRenderTail(uint16_t viewportWidth, uint16_t viewportHeight, bool vertical, int marginLeft, int marginTop,
+                         bool keptEarlyPage = false);
   // Viewport of the last render(), captured so loop()'s lazy partial-extension start
   // builds with IDENTICAL layout parameters to the pages already rendered (a mismatch
   // would paginate differently than the partial being extended). 0 = no render yet.
@@ -342,11 +345,17 @@ class EpubReaderActivity final : public ReaderActivity {
   uint8_t stallRestartsLeft = 0;
   static constexpr uint8_t MAX_STALL_RESTARTS = 2;
 
-  // Last position persisted by render()'s saveProgress, used to skip redundant
-  // writeAtomic calls on no-op re-renders (menu/bookmark/screenshot).
-  int lastSavedSpineIndex = -1;
-  int lastSavedPage = -1;
-  int lastSavedPageCount = -1;
+  // What saveProgress() last wrote: the position and the book's own vertical text and furigana choices.
+  // Used to skip redundant writeAtomic calls on no-op re-renders (menu/bookmark/screenshot).
+  struct SavedRecord {
+    int spine = -1;
+    int page = -1;
+    int pageCount = -1;
+    int8_t vertical = -1;
+    int8_t furigana = -1;
+    bool operator==(const SavedRecord&) const = default;
+  };
+  SavedRecord lastSaved_;
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
@@ -529,7 +538,10 @@ class EpubReaderActivity final : public ReaderActivity {
   void earlyRenderVerticalPage(const VerticalPage& page, int pageIndex);
   // The kept early page must be drawn again when its build ends; see repaintEarlyPageIfNeeded().
   bool earlyPageNeedsRepaint_ = false;
-  void repaintEarlyPageIfNeeded();
+  // False when the page could not be read: nothing was drawn, and the caller draws it as any other page.
+  bool repaintEarlyPageIfNeeded();
+  // The current vertical page with its status bar, without a refresh. False when it could not be read.
+  bool drawVerticalPageIntoBuffer();
   // True when the page currently on the panel drew images. Overlays opened on top
   // of it need a HALF pass to scrub the charge a FAST diff leaves behind.
   bool shownPageHasImages_ = false;
@@ -740,8 +752,9 @@ class EpubReaderActivity final : public ReaderActivity {
   const Epub* vocabularyMetadataBook = nullptr;
   using TextControl = panelcontrols::Control;
   // Which control panel is open; only for controlPanelOpen().
-  panelcontrols::Panel controlPanel() const {
-    return overlay == Overlay::Text ? panelcontrols::Panel::Text : panelcontrols::Panel::Page;
+  panelcontrols::Panel controlPanel() const { return controlPanel(overlay); }
+  static panelcontrols::Panel controlPanel(const Overlay panel) {
+    return panel == Overlay::Text ? panelcontrols::Panel::Text : panelcontrols::Panel::Page;
   }
   panelcontrols::Book panelBook() const;
   // The values in effect, which the Page panel shows and a draft starts from.
@@ -1114,14 +1127,15 @@ class EpubReaderActivity final : public ReaderActivity {
   void presentVerticalPage(const ShownVerticalPage& shown, uint16_t viewportWidth, uint16_t viewportHeight);
   // A message in place of the page, with the status bar.
   void showChapterNotice(const char* text);
-  // The page could not be read: frees memory or clears the damaged cache, then asks for another render,
-  // or shows an error when that does not help.
+  // The page could not be read: tries again, then lays the chapter out anew, and shows an error when that
+  // does not help.
   void handleVerticalPageReadFailure();
-  // The message for a vertical page that still cannot be read.
-  void giveUpOnVerticalPage(bool lowHeap);
-  // A horizontal page could not be read: clears the cache and asks for another render, or shows an error
-  // after MAX_PAGE_LOAD_RETRIES.
-  void handleHorizontalPageReadFailure();
+  void handleHorizontalPageReadFailure(bool lowHeap);
+  // Their common part: frees memory or reads the page once more, or gives up. False when the saved pages
+  // are damaged and have to be laid out again. canReadAgain: false when a second read cannot help.
+  bool keepChapterAfterFailedRead(bool lowHeap, bool canReadAgain);
+  // The message for a page that still cannot be read.
+  void giveUpOnPage(bool lowHeap);
   // Loads or builds the current vertical chapter and puts it on placeToOpen. False when this render is
   // over: the load failed, the reader is leaving, or the page is on screen and the rest of the chapter
   // follows between frames.

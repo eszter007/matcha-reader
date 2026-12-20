@@ -201,6 +201,8 @@ class VerticalSection {
   // `yieldNow`, when given, is polled during the slice; true ends it early (input is waiting).
   BuildStep buildSomeMore(uint32_t maxMillis, bool (*yieldNow)() = nullptr);
   bool isBuilding() const { return static_cast<bool>(build_); }
+  // The running build lost its file, so its next step fails.
+  bool buildBroken() const;
   // Total pages: exact once built, estimated from the HTML parsed so far while building.
   uint16_t estimatedTotalPages() const;
   // Drops a running build and its partial file; the next load rebuilds the chapter.

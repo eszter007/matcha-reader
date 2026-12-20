@@ -107,7 +107,16 @@ void ReaderIdleWork::stepDictionaryIndexing(const PageRest& rest, const std::str
   if (indexBuilder->step(INDEX_SLICE_MS) != Dictionary::IndexStep::Running) indexBuilder.reset();
 }
 
-void ReaderIdleWork::restartDictionaryIndexing() {
+void ReaderIdleWork::restartForLanguage() {
+  spxBuilder.reset();
+  spxChecked = false;
+  // The page scan waits for the .spx check, and the check for a running scan.
+  if (lookupScan) {
+    lookupScan.reset();
+    DictIndex::releaseCaches();
+  }
+  scanSpine = -1;
+  scanPage = -1;
   indexBuilder.reset();
   indexFolders.clear();
   nextIndexFolder = 0;

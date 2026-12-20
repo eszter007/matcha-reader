@@ -831,6 +831,10 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
     LOG_ERR("SCT", "buildSomeMore with no active build");
     return false;
   }
+  if (build_->writePosLost) {
+    abandonBuild(/*keepPartial=*/true);
+    return false;
+  }
   // Pace on pages laid out by THIS build, not pageCount: during a rebuild over a partial,
   // pageCount stays pinned at the partial's watermark until the build passes it, which
   // would otherwise turn one "small" chunk into a blocking rebuild of the whole watermark.
@@ -974,6 +978,7 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
     Storage.remove(binTmpPath().c_str());
     return false;
   };
+  if (build_->writePosLost) return failCommit();
 
   const uint32_t lutOffset = file.position();
   for (const auto& entry : build_->lut) {
@@ -1199,7 +1204,7 @@ void Section::abandonBuild(const bool keepPartial) {
   builtPageCount_ = 0;
 }
 
-std::unique_ptr<Page> Section::loadPageDuringBuild(const int page) {
+std::unique_ptr<Page> Section::loadPageDuringBuild(const int page, bool* const lowMemory) {
   if (!build_ || page < 0 || page >= static_cast<int>(build_->lut.size()) || !file) {
     return nullptr;
   }
@@ -1212,8 +1217,11 @@ std::unique_ptr<Page> Section::loadPageDuringBuild(const int page) {
   const uint32_t writePos = file.position();
   const uint32_t fileSize = static_cast<uint32_t>(file.size());
   file.seek(pos);
-  auto p = Page::deserialize(file);
-  file.seek(writePos);
+  auto p = Page::deserialize(file, lowMemory);
+  if (!file.seek(writePos)) {
+    LOG_ERR("SCT", "Failed to seek back to the build position after a page read");
+    build_->writePosLost = true;
+  }
   if (p) {
     p->visibleTextOffset = build_->lut[page].visibleTextOffset;
   }
@@ -1242,7 +1250,7 @@ bool Section::openCommittedFile(HalFile& f) const {
   return Storage.openFileForRead("SCT", filePath, f);
 }
 
-std::unique_ptr<Page> Section::loadPageAt(const int page) const {
+std::unique_ptr<Page> Section::loadPageAt(const int page, bool* const lowMemory) const {
   HalFile f;
   if (!openCommittedFile(f)) {
     return nullptr;
@@ -1288,7 +1296,7 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
   if (!f.seek(pagePos)) {
     return nullptr;
   }
-  auto p = Page::deserialize(f);
+  auto p = Page::deserialize(f, lowMemory);
   if (p) {
     p->visibleTextOffset = visibleTextOffset;
   }
@@ -1296,12 +1304,12 @@ std::unique_ptr<Page> Section::loadPageAt(const int page) const {
   // No f.close() needed -- DESTRUCTOR_CLOSES_FILE=1 handles it at scope exit
 }
 
-std::unique_ptr<Page> Section::loadPage(const int page) {
+std::unique_ptr<Page> Section::loadPage(const int page, bool* const lowMemory) {
   if (page < 0) {
     return nullptr;
   }
   if (build_ && page < static_cast<int>(build_->lut.size())) {
-    return loadPageDuringBuild(page);
+    return loadPageDuringBuild(page, lowMemory);
   }
   // Not (yet) in the active build: serve from the file on disk -- a finalized section,
   // or a partial from a previous session whose pages the rebuild hasn't reached again.
@@ -1309,7 +1317,7 @@ std::unique_ptr<Page> Section::loadPage(const int page) {
   if (page >= onDisk) {
     return nullptr;
   }
-  return loadPageAt(page);
+  return loadPageAt(page, lowMemory);
 }
 
 std::string Section::getTextFromSectionFile() {

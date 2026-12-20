@@ -3545,9 +3545,12 @@ bool VerticalSection::abandonBuildKeepingPage(const int pageIndex, VerticalPage&
   return kept;
 }
 
+bool VerticalSection::buildBroken() const { return build_ && build_->sink.failed; }
+
 const VerticalPage* VerticalSection::getPage() const { return getPage(currentPage); }
 
 const VerticalPage* VerticalSection::getPage(int pageIndex) const {
+  lastReadHeapRefused_ = false;  // an earlier refusal must not explain this read's failure
   if (pageIndex < 0 || pageIndex >= static_cast<int>(pageOffsets_.size())) {
     return nullptr;
   }

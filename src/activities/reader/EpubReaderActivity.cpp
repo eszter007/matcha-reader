@@ -1908,6 +1908,9 @@ void EpubReaderActivity::openReaderMenu() {
 // it actually differs from the book's current effective state.
 void EpubReaderActivity::applyVerticalFuriganaOverride(const int8_t verticalOverrideIn,
                                                        const int8_t furiganaOverrideIn) {
+  if (!bookSettings_.isNewVerticalText(verticalOverrideIn) && !bookSettings_.isNewFurigana(furiganaOverrideIn)) return;
+  // The render task reads both, and must not draw while the fonts change either.
+  RenderLock lock(*this);
   if (bookSettings_.setVerticalText(verticalOverrideIn)) {
     dropSectionsKeepingPosition();
     // Forcing vertical text on a non-CJK book is the same signal the book's script covers at
@@ -1962,8 +1965,8 @@ void EpubReaderActivity::applyLanguageOverride(const int8_t choice) {
 }
 
 void EpubReaderActivity::applyLanguageState() {
-  // The book's language picks its dictionaries: index the new ones, not the old.
-  idleWork_.restartDictionaryIndexing();
+  // The book's language picks its dictionaries: prepare the new ones, not the old.
+  idleWork_.restartForLanguage();
   bookSettings_.settleLanguage(*epub);
   // CJK books (or forced vertical text) need the proper-size companion font; plain Latin books
   // must not pay its SD load / RAM (user-reported).
@@ -2867,6 +2870,7 @@ void EpubReaderActivity::showBuildError(const char* message) {
 
 void EpubReaderActivity::showPageLoadError() {
   renderer.clearScreen();
+  pageBufferStale = false;
   renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
   renderStatusBar();
   renderer.displayBuffer();
@@ -2879,6 +2883,7 @@ bool EpubReaderActivity::openHorizontalSection() {
   const auto filepath = epub->getSpineItem(currentSpineIndex).href;
   LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
   prewarmedHPage_ = -1;  // fresh section: any page warmed for the previous one is stale
+  lowHeapReadSinceMs_ = 0;
   // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
   // instead of returning null, and this allocation can land on a badly fragmented heap.
   section = makeUniqueNoThrow<Section>(epub, currentSpineIndex, renderer);
@@ -3666,16 +3671,15 @@ void EpubReaderActivity::render(RenderLock&& lock) {
 
 bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
   if (!stillBuilding && verticalLoad_.takeDrawnPage(verticalSection->currentPage)) {
-    lastRenderedVPage_ = verticalSection->currentPage;
-    saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount);
-    LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
-    markPageRendered();
     // The build lent the framebuffer after the page was drawn and handed it back white. The panel
     // still shows the page, but a transparent sleep screen draws over the buffer: repaint it.
     if (renderer.frameBufferLoanCount() != earlyPageLoanCount_) earlyPageNeedsRepaint_ = true;
     // Under an open toolbar or panel the page and chrome on screen stay as they are; the status bar
     // catches up with the next page drawn.
-    if (!overlayDrawn()) repaintEarlyPageIfNeeded();
+    if (!overlayDrawn() && !repaintEarlyPageIfNeeded()) return false;
+    saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount);
+    LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
+    markPageRendered();
     showPendingSyncSaveError();
     return true;
   }
@@ -3691,9 +3695,9 @@ bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
 }
 
 // The section stays, so a turn still reaches its other pages and the next redraw tries this one again.
-void EpubReaderActivity::giveUpOnVerticalPage(const bool lowHeap) {
-  LOG_ERR("ERS", "Vertical page %d: retry limit reached (%s)", verticalSection->currentPage,
-          lowHeap ? "low heap" : "unreadable");
+void EpubReaderActivity::giveUpOnPage(const bool lowHeap) {
+  LOG_ERR("ERS", "Page %d: retry limit reached (%s)",
+          verticalSection ? verticalSection->currentPage : section->currentPage, lowHeap ? "low heap" : "unreadable");
   forgetPageReadFailures();
   // A gray pass still due for this page would be drawn over the message.
   pendingImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
@@ -3701,8 +3705,9 @@ void EpubReaderActivity::giveUpOnVerticalPage(const bool lowHeap) {
   if (lowHeap) {
     // No status bar: its page counts and titles allocate without a check.
     releaseReloadableMemory();
-    verticalSection->releasePageCache();
+    if (verticalSection) verticalSection->releasePageCache();
     renderer.clearScreen();
+    pageBufferStale = false;
     const int margin = SETTINGS.screenMargin;
     const Rect bounds{margin, 300, renderer.getScreenWidth() - 2 * margin, 3 * renderer.getLineHeight(UI_12_FONT_ID)};
     UITheme::drawCenteredWrappedText(renderer, bounds, UI_12_FONT_ID, tr(STR_LOW_MEMORY_RETRY), 3, true,
@@ -3712,17 +3717,15 @@ void EpubReaderActivity::giveUpOnVerticalPage(const bool lowHeap) {
   } else {
     showPageLoadError();
   }
-  if (verticalSection->isBuilding()) {
+  if (verticalSection && verticalSection->isBuilding()) {
     // The end of a build keeps the early page without a refresh, but the message now covers it.
     earlyPageNeedsRepaint_ = true;
     releaseRenderFontMemory();  // the build needs its headroom back, as after any page drawn during it
   }
 }
 
-void EpubReaderActivity::handleVerticalPageReadFailure() {
+bool EpubReaderActivity::keepChapterAfterFailedRead(const bool lowHeap, const bool canReadAgain) {
   automaticPageTurnActive = false;
-  duringEarlyBuildRender_ = false;
-  const bool lowHeap = verticalSection->lastReadHeapRefused();
   bool giveUp;
   if (lowHeap) {
     // A try takes milliseconds and memory can come back a moment later: a time limit, not a count.
@@ -3732,21 +3735,36 @@ void EpubReaderActivity::handleVerticalPageReadFailure() {
     giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
   }
   if (giveUp) {
-    giveUpOnVerticalPage(lowHeap);
-    return;
+    giveUpOnPage(lowHeap);
+    return true;
   }
   if (lowHeap) {
-    // Transient low heap, NOT corruption: the on-disk cache is valid. Clearing it here
-    // would force an expensive rebuild (which needs far more heap and would fail too).
-    // Reclaim the font and picture memory to recover headroom and re-render; the retry may then fit.
-    LOG_ERR("ERS", "Vertical page read refused on low heap; keeping cache and retrying");
+    // The saved pages are valid, and a rebuild would need far more memory than the read.
+    LOG_ERR("ERS", "Page read refused on low heap; keeping cache and retrying");
     releaseReloadableMemory();
     ImageBlock::releaseRenderCache();
+  } else if (pageLoadRetryCount == 1 && canReadAgain) {
+    // A card error can pass; a damaged page fails again.
+    LOG_ERR("ERS", "Page read failed; reading it again");
   } else {
-    LOG_ERR("ERS", "Failed to get vertical page");
-    verticalSection->clearCache();
-    dropVerticalSection();
+    return false;
   }
+  // The render cleared the framebuffer for this page: until the next try draws it, nothing may be painted
+  // on it, and the end of a build may not take it for the early page.
+  pageBufferStale = true;
+  if (verticalSection && verticalSection->isBuilding()) earlyPageNeedsRepaint_ = true;
+  requestUpdate();
+  showPendingSyncSaveError();
+  return true;
+}
+
+void EpubReaderActivity::handleVerticalPageReadFailure() {
+  duringEarlyBuildRender_ = false;
+  if (keepChapterAfterFailedRead(verticalSection->lastReadHeapRefused(), !verticalSection->buildBroken())) return;
+  LOG_ERR("ERS", "Failed to get vertical page");
+  keepVerticalPage(verticalSection->currentPage);
+  verticalSection->clearCache();
+  dropVerticalSection();
   requestUpdate();
   showPendingSyncSaveError();
 }
@@ -3879,12 +3897,17 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
   // turns offset from: a render then (the menu opening over the page) draws normally and leaves it.
   const bool stillBuilding = verticalSection->isBuilding();
   if (keepEarlyPage(stillBuilding)) {
-    if (!stillBuilding) {
-      if (const auto* vpage = verticalSection->getPage()) {
-        forgetPageReadFailures();
-        collectVerticalPageLinks(*vpage);
-      }
+    if (stillBuilding) return;
+    if (const auto* vpage = verticalSection->getPage()) {
+      forgetPageReadFailures();
+      collectVerticalPageLinks(*vpage);
     }
+    // The page is up and the chapter complete: the idle work starts, as after any page drawn.
+    lastRenderCompleteMs = millis();
+    renderedVPage_ = verticalSection->currentPage;
+    runPostRenderTail(viewportWidth, viewportHeight, /*vertical=*/true, 0, 0, /*keptEarlyPage=*/true);
+    warmNextPageImageCache(viewportWidth, viewportHeight);
+    pageBufferStale = renderer.frameBufferContentsStale();
     return;
   }
   currentPageLinks.clear();
@@ -3894,6 +3917,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
   duringEarlyBuildRender_ = stillBuilding;
 
   renderer.clearScreen();
+  pageBufferStale = false;
 
   if (verticalSection->pageCount == 0) {
     showChapterNotice(tr(STR_EMPTY_CHAPTER));
@@ -4014,28 +4038,17 @@ void EpubReaderActivity::presentVerticalPage(const ShownVerticalPage& shown, con
   finishPageRender(viewportWidth, viewportHeight);
 }
 
-void EpubReaderActivity::handleHorizontalPageReadFailure() {
-  LOG_ERR("ERS", "Failed to load page %d of %u from SD - clearing section cache", section->currentPage,
+void EpubReaderActivity::handleHorizontalPageReadFailure(const bool lowHeap) {
+  if (keepChapterAfterFailedRead(lowHeap, /*canReadAgain=*/true)) return;
+  LOG_ERR("ERS", "Page %d of %u still unreadable, clearing section cache", section->currentPage,
           static_cast<unsigned>(section->pageCount));
-  automaticPageTurnActive = false;
-  // Retrying rebuilds a transiently corrupt section and usually recovers, but a page that keeps
-  // failing would loop forever on a blank screen, so bound the retries before giving up.
-  const bool giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
+  placeToOpen.setPage(section->currentPage);
   // Abandon (not suspend) any active build BEFORE clearing: clearCache deletes the files,
   // and the destructor's suspend would otherwise commit tables into a deleted handle.
   section->abandonBuild(/*keepPartial=*/false);
   section->clearCache();
   section.reset();
-  if (giveUp) {
-    LOG_ERR("ERS", "Page load retry limit reached, aborting");
-    pageLoadRetryCount = 0;  // Reset so a later user-initiated navigation can try afresh
-    renderer.clearScreen();
-    renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
-    renderer.displayBuffer();
-    showPendingSyncSaveError();
-    return;
-  }
-  requestUpdate();  // Try again after clearing cache
+  requestUpdate();
   showPendingSyncSaveError();
 }
 
@@ -4056,11 +4069,11 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
   applyDeferredReposition();
 
   renderer.clearScreen();
+  pageBufferStale = false;
 
   if (section->pageCount == 0) {
     LOG_DBG("ERS", "No pages to render");
     showChapterNotice(tr(STR_EMPTY_CHAPTER));
-    pageBufferStale = false;
     automaticPageTurnActive = false;
     showPendingSyncSaveError();
     return;
@@ -4079,12 +4092,13 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
   {
     // Unified page read: the in-progress build's in-RAM table if it has reached the page,
     // otherwise the on-disk file (finalized section, or a partial from a previous session).
-    auto p = section->loadPage(section->currentPage);
+    bool lowHeap = false;
+    auto p = section->loadPage(section->currentPage, &lowHeap);
     if (!p) {
-      handleHorizontalPageReadFailure();
+      handleHorizontalPageReadFailure(lowHeap);
       return;
     }
-    pageLoadRetryCount = 0;  // Reset the retry counter once a page loads cleanly
+    forgetPageReadFailures();
 
     // A page that loads without error but draws nothing is indistinguishable from a render
     // fault on screen, so name it. Only the fault is logged -- this runs on every page turn.
@@ -4165,10 +4179,14 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
     GUI.drawPopup(renderer, I18N.get(clippings_.messageText()));
   }
 
-  pageBufferStale = false;  // the page is back in the framebuffer
+  // The page is back in the framebuffer, unless the next chapter's build lent it after the page was drawn.
+  pageBufferStale = renderer.frameBufferContentsStale();
 
   // Toolbar menu: overlay the toolbar / panel on top of the freshly rendered page.
-  if (overlayDrawn() && usesToolbarMenu()) {
+  const bool menuDrawn = overlayDrawn() && usesToolbarMenu();
+  if (menuDrawn && pageBufferStale) {
+    requestUpdate();  // opened while that build ran: the page must be drawn again first
+  } else if (menuDrawn) {
     // The page just re-rendered under the overlay: refresh the snapshot that
     // backs panel->toolbar restores (any previous copy is stale). Not while the
     // chapter is still being built in slices (a live Text/Page change) on a board
@@ -4362,15 +4380,17 @@ void EpubReaderActivity::moveTo(const int spineIndex, PlaceToOpen place) {
   section.reset();
   dropVerticalSection();
   forgetChapterFailures();
+  forgetPageReadFailures();
 }
 
 // Speculative + bookkeeping work that runs while the finished page is on screen. Order and gating
 // here are load-bearing; see nextTurnAlreadyRequested() in the header for the rule.
 void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const uint16_t viewportHeight,
-                                           const bool vertical, const int marginLeft, const int marginTop) {
+                                           const bool vertical, const int marginLeft, const int marginTop,
+                                           const bool keptEarlyPage) {
   const bool skimming = nextTurnAlreadyRequested();
 
-  // FIRST, and never gated. Builds the next chapter's section cache while the last pages of this
+  // FIRST, and not gated on `skimming`. Builds the next chapter's section cache while the last pages of this
   // one are on screen; without it a chapter transition pays a multi-second foreground build with
   // an Indexing popup. It only does work on a chapter's closing pages -- which are exactly the
   // pages a reader skims through, so gating it on `skimming` suppressed it whenever it mattered.
@@ -4382,7 +4402,11 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   // its working set is resident, and every allocation here fragments the heap it lays out in
   // (device log: a tail running between slices left the build dropping text, 636 pages for 368).
   const bool chapterBuilding = verticalLoad_.loading();
-  if (!chapterBuilding) silentIndexNextChapterIfNeeded(viewportWidth, viewportHeight);
+  // Nor under an open toolbar or panel: the build lends the framebuffer the chrome is painted on.
+  if (!chapterBuilding && !overlayDrawn()) silentIndexNextChapterIfNeeded(viewportWidth, viewportHeight);
+  // That build lent the framebuffer. Put the page back for what is drawn over it next: the toolbar, or a
+  // transparent sleep screen. Only with no refresh running, and before the warm, whose glyphs it would drop.
+  if (keptEarlyPage && renderer.frameBufferContentsStale() && !nextTurnAlreadyRequested()) drawVerticalPageIntoBuffer();
 
   // The build above can run for seconds. Input may have arrived after the first sample, so check
   // again before starting another speculative SD/font operation in front of that request.
@@ -4457,7 +4481,8 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   // and after a contents link this is the page being read. Back returns through the link stack.
   const int page = vertical ? verticalSection->currentPage : section->currentPage;
   const int pageCount = vertical ? verticalSection->estimatedTotalPages() : section->estimatedTotalPages();
-  if (currentSpineIndex != lastSavedSpineIndex || page != lastSavedPage || pageCount != lastSavedPageCount) {
+  const SavedRecord now{currentSpineIndex, page, pageCount, bookSettings_.verticalByte(), bookSettings_.furiganaByte()};
+  if (now != lastSaved_) {
     saveProgress(currentSpineIndex, page, pageCount);
   }
 }
@@ -4493,6 +4518,7 @@ bool EpubReaderActivity::imageWarmHeapOk() const {
 ImageBlock::WarmResult EpubReaderActivity::warmImageWithFramebufferLoan(const ImageBlock& block) {
   // The panel keeps showing the page while its framebuffer is lent, but menus and popups drawn
   // over it later read those bytes, so they wait on SD and come back after the decode.
+  const bool pageInBuffer = !renderer.frameBufferContentsStale();
   uint8_t* frame = renderer.getFrameBuffer();
   const size_t frameSize = renderer.getBufferSize();
   if (!frame) return ImageBlock::WarmResult::Failed;  // already lent: the loan below would be inert
@@ -4515,7 +4541,7 @@ ImageBlock::WarmResult EpubReaderActivity::warmImageWithFramebufferLoan(const Im
   HalFile stash;
   if (frame && Storage.openFileForRead("IWARM", FRAMEBUFFER_STASH_PATH, stash) &&
       stash.read(frame, frameSize) == static_cast<int>(frameSize)) {
-    renderer.markFrameBufferContentsRestored();
+    if (pageInBuffer) renderer.markFrameBufferContentsRestored();
   } else {
     LOG_ERR("IWARM", "Could not restore the stashed framebuffer; redrawing the page");
     requestUpdate();
@@ -4734,9 +4760,7 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
   // what is really on the card. Otherwise a page saved by another path (the early-rendered page)
   // left the record behind, and returning to the page recorded there -- Jump Back, Recent Pages --
   // was taken for no change and not saved.
-  lastSavedSpineIndex = spineIndex;
-  lastSavedPage = currentPage;
-  lastSavedPageCount = pageCount;
+  lastSaved_ = {spineIndex, currentPage, pageCount, bookSettings_.verticalByte(), bookSettings_.furiganaByte()};
   return true;
 }
 
@@ -4753,8 +4777,11 @@ void EpubReaderActivity::savePageOfUnfinishedLoad() {
 }
 
 void EpubReaderActivity::keepPageOfFailedLoad() {
-  if (!verticalLoad_.pageDrawn()) return;
-  const int page = verticalLoad_.page();
+  if (verticalLoad_.pageDrawn()) keepVerticalPage(verticalLoad_.page());
+}
+
+// The next try lays the chapter out in the same way, so the page number still holds.
+void EpubReaderActivity::keepVerticalPage(const int page) {
   placeToOpen.settleOn(page, /*keepText=*/showsAnchorPreview() || verticalLoad_.strayedTo(page));
 }
 
@@ -5378,6 +5405,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   // Renders between build slices (the menu opening over this page) draw the section's current page.
   if (verticalSection) verticalSection->currentPage = pageIndex;
   renderer.clearScreen();
+  pageBufferStale = false;
   duringEarlyBuildRender_ = true;  // the build is paused mid-layout; prewarm keeps its high floor
   // Without PSRAM the prewarm sits on top of the paused layout's working set: about 20 KB per font
   // style on the page (glyph buffers plus the kern tables it loads). When that would leave less than
@@ -5438,19 +5466,26 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   LOG_DBG("ERS", "Early first render of page %d in %dms", pageIndex, millis() - start);
 }
 
-void EpubReaderActivity::repaintEarlyPageIfNeeded() {
+bool EpubReaderActivity::repaintEarlyPageIfNeeded() {
   // The early page's status bar shows an estimated page count ("~"); the next page drawn shows the
   // real one, so a changed count alone costs no refresh. Repaint only when the page must be drawn
   // again (an overlay closed over it, or the build lent the framebuffer and handed it back white).
-  if (!earlyPageNeedsRepaint_ || !renderer.hasFrameBuffer()) return;
+  if (!earlyPageNeedsRepaint_ || !renderer.hasFrameBuffer()) return true;
   earlyPageNeedsRepaint_ = false;
+  if (!drawVerticalPageIntoBuffer()) return false;
+  renderer.displayBuffer();
+  return true;
+}
+
+bool EpubReaderActivity::drawVerticalPageIntoBuffer() {
   updateBookTotals(lastViewportWidth, lastViewportHeight);
   const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
-  if (!page) return;  // not now: the next page turn draws the bar anyway
+  if (!page) return false;
   renderer.clearScreen();
   renderVerticalPageBody(*page);
+  ImageBlock::releaseRenderCache();
   renderStatusBar();
-  renderer.displayBuffer();
+  return true;
 }
 
 void EpubReaderActivity::recordTapLines(const Page& page, const int fontId, const int marginTop, const int marginLeft) {
@@ -6722,11 +6757,11 @@ void EpubReaderActivity::showFontPopup() {
 // screen Settings uses. Back returns to the Text panel.
 void EpubReaderActivity::openTextSettingsFromPanel() {
   applyPageDraft();  // first, or it would overwrite what the screen changes
-  overlay = Overlay::None;
-  overlayPopup.dismiss();
-  discardOverlayPage();
   {
-    RenderLock lock;  // the picker paints the framebuffer next
+    RenderLock lock;  // the render task may be painting the panel; the picker paints the framebuffer next
+    overlay = Overlay::None;
+    overlayPopup.dismiss();
+    discardOverlayPage();
     settleOverlayRefresh();
   }
   dropSectionsKeepingPosition();  // room for the picker; reloaded on return
@@ -6868,7 +6903,8 @@ void EpubReaderActivity::openOverlay(Overlay target) {
     return;
   }
   RenderLock lock{RenderLock::Try{}};
-  if (lock.held()) {
+  // Read again: a render that just ended can have left the framebuffer white.
+  if (lock.held() && !pageBufferStale) {
     paintOverlayOnPage(previous == Overlay::None);
     return;
   }
@@ -6972,16 +7008,18 @@ void EpubReaderActivity::renderOverlay() {
   if (!epub || (!section && !verticalSection) || !toolbarUi) return;
   activityManager.syncGlyphSlab();  // panels are drawn from the loop task too, not only render()
 
+  // Read once: the loop task can change it during the paint (dismissPanel()).
+  const Overlay shown = overlay;
   ReaderToolbarUi::Model model;
   // The dock's button cursor is tap-first (same convention as the panel lists): it only
   // shows once a button has moved it. On a panel the open tool is underlined instead.
-  model.toolbarFocus = cursor_.drawnControl(overlay == Overlay::Toolbar);
-  model.activeTool = overlay == Overlay::Toolbar ? -1 : cursor_.openTool();
+  model.toolbarFocus = cursor_.drawnControl(shown == Overlay::Toolbar);
+  model.activeTool = shown == Overlay::Toolbar ? -1 : cursor_.openTool();
   model.hideTranslate = !cursor_.translateShown();
   // Strings the model points at live here until render() returns.
   std::string chapterTitle, pageInfo, fontName;
 
-  if (overlay == Overlay::Toolbar) {
+  if (shown == Overlay::Toolbar) {
     chapterTitle = currentChapterTitle();
     // The same numbers as the status bar: pages of the ToC chapter, not of this spine file.
     const auto [currentPage, pageCount, bookPercent] = chapterPageInfo();
@@ -7005,14 +7043,14 @@ void EpubReaderActivity::renderOverlay() {
   // Tap-first: the cursor is only drawn once a button has moved it, so a
   // tapped row does not stay inverted after its action.
   model.selectedIndex = cursor_.drawnRow();
-  if (overlay == Overlay::Contents) {
+  if (shown == Overlay::Contents) {
     model.itemCount = epub->getTocItemsCount();
     model.rowText = [this](int i) {
       const auto item = epub->getTocItem(i);
       const int depth = item.level > 1 ? (item.level - 1) * 2 : 0;
       return std::string(depth, ' ') + item.title;
     };
-  } else if (controlPanelOpen()) {
+  } else if (isControlPanel(shown)) {
     if (bookHasFonts_ && SETTINGS.bookFontSelected()) {
       fontName = tr(STR_BOOK_FONT);
     } else if (SETTINGS.sdFontFamilyName[0] != '\0') {
@@ -7021,13 +7059,14 @@ void EpubReaderActivity::renderOverlay() {
       fontName = tr(STR_NOTO_SERIF);
     }
     // A draft shows what closing the toolbar will apply.
-    controlRows_.build(controlPanel(), panelBook(), pageDraft_.active() ? pageDraft_.values() : pageValues(),
+    controlRows_.build(controlPanel(shown), panelBook(), pageDraft_.active() ? pageDraft_.values() : pageValues(),
                        fontName.c_str());
-    // A control can drop out (Writing off removes it): keep the cursor on a row that exists.
-    cursor_.setRow(std::min(cursor_.row(), controlRows_.count() - 1));
+    // A control can drop out (Writing off removes it). The cursor is the loop task's, which moves it onto
+    // a row that exists with the next input.
+    model.selectedIndex = std::min(model.selectedIndex, controlRows_.count() - 1);
     model.textRows = controlRows_.rows();
     model.textRowCount = controlRows_.count();
-    model.pageGrid = overlay == Overlay::Page;
+    model.pageGrid = shown == Overlay::Page;
     toolbarUi->setModel(model);
     toolbarUi->render();
     return;
@@ -7218,13 +7257,15 @@ void EpubReaderActivity::dismissPanel() {
     closeOverlayToPage();  // applies the draft, see activatePanelRow()
     return;
   }
+  // Never waits for the render task. One that is painting the panel now finishes it as a panel (see
+  // renderOverlay()) and paints the toolbar next.
+  RenderLock lock{RenderLock::Try{}};
   cursor_.leavePanel();
   overlay = Overlay::Toolbar;
   // Restore the snapshotted page under the toolbar instead of re-rendering
   // it (2+ refreshes -> one FAST). Re-store right away so another panel
   // round-trip can restore again.
   if (overlayPageStored) {
-    RenderLock lock{RenderLock::Try{}};  // the render task shares the framebuffer
     if (!lock.held()) {
       // The render task paints it next: snapshot restore and chrome, as below.
       oweOverlayPaint(/*firstOpen=*/false);
@@ -7418,6 +7459,7 @@ void EpubReaderActivity::handleOverlayInput() {
 
   // --- Panels (Contents / Text / Page / More) ---
   const PanelRows rows = currentPanelRows();
+  if (controlPanelOpen()) cursor_.keepRowBelow(rows.count);
   if (!handlePanelTouch(routed, rows)) handlePanelButtons(rows);
 }
 

@@ -81,11 +81,13 @@ class ReaderBookSettings {
   int8_t ownFurigana() const { return furiganaChoice; }
 
   bool useVerticalText() const;
-  // `on` as 0/1; below 0 means no choice. True when the choice was taken: the layout and the
-  // companion font must follow.
+  // `on` as 0/1; below 0 means no choice.
+  bool isNewVerticalText(const int8_t on) const { return on >= 0 && on != (useVerticalText() ? 1 : 0); }
+  // True when the choice was taken: the layout and the companion font must follow.
   bool setVerticalText(int8_t on);
 
   bool useFurigana() const;
+  bool isNewFurigana(const int8_t on) const { return on >= 0 && on != (useFurigana() ? 1 : 0); }
   void setFurigana(int8_t on);
   // The Furigana Size index in effect: the book's own, else the text profile's.
   uint8_t furiganaSize() const;

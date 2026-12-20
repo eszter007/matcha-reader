@@ -192,6 +192,9 @@ TEST_F(ReaderBookSettingsTest, VerticalChoiceThatMatchesTheSettingIsCleared) {
   EXPECT_TRUE(book.useVerticalText());  // automatic, pages run right to left
   EXPECT_FALSE(book.setVerticalText(1));
   EXPECT_FALSE(book.setVerticalText(-1));
+  EXPECT_FALSE(book.isNewVerticalText(1));
+  EXPECT_FALSE(book.isNewVerticalText(-1));
+  EXPECT_TRUE(book.isNewVerticalText(0));
   EXPECT_TRUE(book.setVerticalText(0));
   EXPECT_EQ(book.verticalByte(), 0);
   EXPECT_FALSE(book.useVerticalText());
@@ -227,6 +230,9 @@ TEST_F(ReaderBookSettingsTest, FuriganaChoiceAndSizeShareAByte) {
   const Epub epub = japaneseBook();
   ReaderBookSettings book;
   open(book, epub);
+  EXPECT_FALSE(book.isNewFurigana(1));
+  EXPECT_FALSE(book.isNewFurigana(-1));
+  EXPECT_TRUE(book.isNewFurigana(0));
   book.setFurigana(1);  // already on: no choice of its own
   EXPECT_EQ(static_cast<uint8_t>(book.furiganaByte()), 0xFF);
   book.setFurigana(0);

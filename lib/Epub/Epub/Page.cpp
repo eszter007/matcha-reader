@@ -64,13 +64,13 @@ bool PageLine::serialize(HalFile& file) {
   return block->serialize(file);
 }
 
-std::unique_ptr<PageLine> PageLine::deserialize(HalFile& file) {
+std::unique_ptr<PageLine> PageLine::deserialize(HalFile& file, bool* const lowMemory) {
   int16_t xPos;
   int16_t yPos;
   serialization::readPod(file, xPos);
   serialization::readPod(file, yPos);
 
-  auto tb = TextBlock::deserialize(file);
+  auto tb = TextBlock::deserialize(file, lowMemory);
   if (!tb) {
     LOG_ERR("PGE", "Deserialization failed: null TextBlock");
     return nullptr;
@@ -79,6 +79,7 @@ std::unique_ptr<PageLine> PageLine::deserialize(HalFile& file) {
   auto line = makeUniqueNoThrow<PageLine>(std::move(tb), xPos, yPos);
   if (!line) {
     LOG_ERR("PGE", "Deserialization failed: could not allocate PageLine");
+    if (lowMemory) *lowMemory = true;
     return nullptr;
   }
   return line;
@@ -101,7 +102,7 @@ bool PageImage::serialize(HalFile& file) {
   return imageBlock->serialize(file);
 }
 
-std::unique_ptr<PageImage> PageImage::deserialize(HalFile& file) {
+std::unique_ptr<PageImage> PageImage::deserialize(HalFile& file, bool* const lowMemory) {
   int16_t xPos;
   int16_t yPos;
   serialization::readPod(file, xPos);
@@ -110,11 +111,13 @@ std::unique_ptr<PageImage> PageImage::deserialize(HalFile& file) {
   auto ib = ImageBlock::deserialize(file);
   if (!ib) {
     LOG_ERR("PGE", "Deserialization failed: null ImageBlock");
+    if (lowMemory) *lowMemory = true;
     return nullptr;
   }
   auto image = makeUniqueNoThrow<PageImage>(std::move(ib), xPos, yPos);
   if (!image) {
     LOG_ERR("PGE", "Deserialization failed: could not allocate PageImage");
+    if (lowMemory) *lowMemory = true;
     return nullptr;
   }
   return image;
@@ -192,7 +195,7 @@ bool PageBox::serialize(HalFile& file) {
   return true;
 }
 
-std::unique_ptr<PageBox> PageBox::deserialize(HalFile& file) {
+std::unique_ptr<PageBox> PageBox::deserialize(HalFile& file, bool* const lowMemory) {
   int16_t xPos = 0;
   int16_t yPos = 0;
   int16_t width = 0;
@@ -216,6 +219,7 @@ std::unique_ptr<PageBox> PageBox::deserialize(HalFile& file) {
   auto box = std::unique_ptr<PageBox>(new (std::nothrow) PageBox(width, height, sides, xPos, yPos));
   if (!box) {
     LOG_ERR("PGE", "OOM: PageBox");
+    if (lowMemory) *lowMemory = true;
     return nullptr;
   }
   box->fill = fill;
@@ -230,7 +234,7 @@ bool PageHorizontalRule::serialize(HalFile& file) {
   return true;
 }
 
-std::unique_ptr<PageHorizontalRule> PageHorizontalRule::deserialize(HalFile& file) {
+std::unique_ptr<PageHorizontalRule> PageHorizontalRule::deserialize(HalFile& file, bool* const lowMemory) {
   int16_t xPos = 0;
   int16_t yPos = 0;
   uint16_t width = 0;
@@ -249,6 +253,7 @@ std::unique_ptr<PageHorizontalRule> PageHorizontalRule::deserialize(HalFile& fil
   auto rule = makeUniqueNoThrow<PageHorizontalRule>(width, thickness, xPos, yPos);
   if (!rule) {
     LOG_ERR("PGE", "Deserialization failed: could not allocate PageHorizontalRule");
+    if (lowMemory) *lowMemory = true;
     return nullptr;
   }
   return rule;
@@ -323,10 +328,11 @@ bool Page::serialize(HalFile& file) const {
   return true;
 }
 
-std::unique_ptr<Page> Page::deserialize(HalFile& file) {
+std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
   auto page = makeUniqueNoThrow<Page>();
   if (!page) {
     LOG_ERR("PGE", "Deserialization failed: could not allocate Page");
+    if (lowMemory) *lowMemory = true;
     return nullptr;
   }
 
@@ -348,25 +354,25 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file) {
     serialization::readPod(file, tag);
 
     if (tag == TAG_PageLine) {
-      auto pl = PageLine::deserialize(file);
+      auto pl = PageLine::deserialize(file, lowMemory);
       if (!pl) {
         return nullptr;
       }
       page->elements.push_back(std::move(pl));
     } else if (tag == TAG_PageImage) {
-      auto pi = PageImage::deserialize(file);
+      auto pi = PageImage::deserialize(file, lowMemory);
       if (!pi) {
         return nullptr;
       }
       page->elements.push_back(std::move(pi));
     } else if (tag == TAG_PageHorizontalRule) {
-      auto rule = PageHorizontalRule::deserialize(file);
+      auto rule = PageHorizontalRule::deserialize(file, lowMemory);
       if (!rule) {
         return nullptr;
       }
       page->elements.push_back(std::move(rule));
     } else if (tag == TAG_PageBox) {
-      auto box = PageBox::deserialize(file);
+      auto box = PageBox::deserialize(file, lowMemory);
       if (!box) {
         return nullptr;
       }

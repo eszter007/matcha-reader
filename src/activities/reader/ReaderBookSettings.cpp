@@ -355,7 +355,7 @@ bool ReaderBookSettings::useVerticalText() const {
 }
 
 bool ReaderBookSettings::setVerticalText(const int8_t on) {
-  if (on < 0 || on == (useVerticalText() ? 1 : 0)) return false;
+  if (!isNewVerticalText(on)) return false;
   // Choosing what the global setting would pick clears the book's own choice, so a toggle and
   // back returns the book to Automatic.
   const bool matchesGlobal = isCjk() && on == (profileVerticalText() ? 1 : 0);
@@ -380,7 +380,7 @@ bool ReaderBookSettings::useFurigana() const {
 }
 
 void ReaderBookSettings::setFurigana(const int8_t on) {
-  if (on >= 0 && on != (useFurigana() ? 1 : 0)) furiganaChoice = on;
+  if (isNewFurigana(on)) furiganaChoice = on;
 }
 
 uint8_t ReaderBookSettings::furiganaSize() const {
