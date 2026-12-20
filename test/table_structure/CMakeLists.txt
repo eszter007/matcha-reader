@@ -1,0 +1,3 @@
+add_executable(TableStructureTest TableStructureTest.cpp)
+target_link_libraries(TableStructureTest PRIVATE crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(TableStructureTest)

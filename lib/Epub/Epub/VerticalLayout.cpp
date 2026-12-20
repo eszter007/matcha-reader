@@ -414,7 +414,7 @@ struct VerticalParsedText::LayoutCursor {
   int nextGlyphInkOffset(const size_t nextIdx, const uint32_t paragraphIndex) {
     if (nextIdx >= o.stream_.size() || o.stream_[nextIdx].paragraphIndex != paragraphIndex) return -1;
     const auto& next = o.stream_[nextIdx];
-    if (next.codepoint == BLANK_LINE) return -1;
+    if (isLayoutMark(next.codepoint)) return -1;
     const uint32_t key = (next.codepoint & 0x00FFFFFFu) | (static_cast<uint32_t>(next.style & 3) << 24);
     auto& slot = inkOffsetCache[key % INK_CACHE_SLOTS];
     if (slot.key == key) return slot.offset;
@@ -1273,6 +1273,24 @@ struct VerticalParsedText::LayoutCursor {
     return true;
   }
 
+  // The start of a table row, or the gap before its next cell.
+  void placeTableMark(size_t& idx) {
+    const PendingChar& pc = o.stream_[idx++];
+    setListRows(pc.listRows);  // a list in the cell before may have had more
+    const uint16_t textRow = columnStartRow(false);
+    if (pc.codepoint == ROW_START) {
+      if (!columnUsed() && textRow > 0) startColumnAt(static_cast<uint16_t>(textRow - 1));
+      return;
+    }
+    suppressKinsokuUntilIdx = idx + 1;            // no line rule joins two cells
+    if (!columnUsed() && row >= textRow) return;  // a fresh column is gap enough
+    if (rowsLeft() > CELL_GAP_ROWS) {
+      advanceRows(CELL_GAP_ROWS);
+    } else {
+      nextColumn();
+    }
+  }
+
   // A list item's marker, above the row its text starts at. The columns after the first have nothing there.
   bool placeListMarker(size_t& idx) {
     const PendingChar& pc = o.stream_[idx];
@@ -1284,6 +1302,19 @@ struct VerticalParsedText::LayoutCursor {
     if (!page.glyphs.empty() && page.glyphs.back().column == column && page.glyphs.back().row >= markerRow) {
       markerRow = page.glyphs.back().row + 1;
       textRow = std::max(textRow, markerRow + listMarkerRows(marker));
+    }
+    // A list in a table cell goes on below the cell before it.
+    const bool afterMarker = !page.glyphs.empty() && page.glyphs.back().column == column &&
+                             page.glyphs.back().renderKind == VerticalGlyph::ListMarker;
+    if (!afterMarker && columnUsed() && row > markerRow) {
+      if (rowsLeft() > listMarkerRows(marker)) {
+        markerRow = row;
+        textRow = std::max(textRow, markerRow + listMarkerRows(marker));
+      } else {
+        nextColumn();
+        textRow = row;
+        markerRow = std::max(0, textRow - listMarkerRows(marker));
+      }
     }
     setRow(static_cast<uint16_t>(markerRow));
     char text[ListMarker::TEXT_SIZE];
@@ -2189,6 +2220,10 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
 
     const size_t limit = cur.boundaryLimit();
     const uint32_t cp = pc.codepoint;
+    if (cp == ROW_START || cp == CELL_GAP) {
+      cur.placeTableMark(idx);
+      continue;
+    }
     if (cp == BLANK_LINE) {
       // No row has this value, so the column counts as used.
       if (!page.glyphs.empty() || column != 0) pendingStartRow_ = UINT16_MAX;

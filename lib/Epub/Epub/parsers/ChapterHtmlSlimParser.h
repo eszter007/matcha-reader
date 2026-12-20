@@ -16,6 +16,7 @@
 #include "Epub/ListMarkers.h"
 #include "Epub/ParsedText.h"
 #include "Epub/RubyGlossary.h"
+#include "Epub/TableStructure.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
@@ -270,11 +271,9 @@ class ChapterHtmlSlimParser {
   static constexpr size_t MAX_GRID_TABLE_COLUMNS = 4;
   static constexpr size_t MAX_GRID_TABLE_CELL_WORDS = 32;
   static constexpr size_t MAX_GRID_TABLE_CELL_BYTES = 512;
-  int tableDepth = 0;
-  bool insideTableCell = false;
+  TableStructure table;
   bool tableRowStacked = false;
   bool tableRowRtl = false;
-  uint16_t tableRowsSpannedRemaining = 0;
   size_t tableCellTextBytes = 0;
   // Border spec (CssStyle::makeBorderSpec) framing every grid cell: from <table border="N"> or a
   // CSS border on the table or a cell. 0 keeps the plain rule under each row.
@@ -408,6 +407,9 @@ class ChapterHtmlSlimParser {
     std::string styleAttr;
     std::string dirAttr;
     bool hidden = false;
+    // Of a list and its items, valid while the element starts.
+    const char* listStart = nullptr;
+    const char* listValue = nullptr;
   };
   // Counts the element in `depth` and ignores everything inside it.
   void skipElement();
@@ -457,9 +459,9 @@ class ChapterHtmlSlimParser {
   void startHorizontalRule(const CssStyle& cssStyle, float emSize);
   void startHeading(const CssStyle& cssStyle, float emSize, int baseFontId);
   void startLineBreak();
-  void startBlock(const XML_Char* name, const std::string& classAttr, const CssStyle& cssStyle,
-                  const BlockStyle& ownStyle, int baseFontId);
-  void addListMarker(const CssStyle& cssStyle);
+  void startBlock(const XML_Char* name, const TagAttributes& tag, const CssStyle& cssStyle, const BlockStyle& ownStyle,
+                  int baseFontId);
+  void addListMarker(const CssStyle& cssStyle, const char* value);
   void startInlineTag(const XML_Char* name, const CssStyle& cssStyle);
   void startBold(const CssStyle& cssStyle);
   void startItalic(const CssStyle& cssStyle);

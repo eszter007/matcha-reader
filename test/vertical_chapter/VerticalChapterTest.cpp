@@ -50,7 +50,7 @@ class VerticalChapter : public testing::Test {
     epub->css = styles.get();
     ReaderRenderSpec spec;
     spec.viewportWidth = width;
-    spec.viewportHeight = VIEWPORT_H;
+    spec.viewportHeight = viewportHeight;
     section = std::make_unique<VerticalSection>(epub, 0, renderer);
     if (anchor != UINT32_MAX) section->setAnchor(anchor, false, nullptr);
     ASSERT_TRUE(section->createSectionFile(spec));
@@ -89,6 +89,7 @@ class VerticalChapter : public testing::Test {
 
   ScopedTempDir dir;
   std::string cacheName;  // a folder of its own for each book of a test
+  uint16_t viewportHeight = VIEWPORT_H;
   GfxRenderer renderer;
   std::shared_ptr<Epub> epub;
   std::unique_ptr<CssParser> styles;
@@ -122,6 +123,11 @@ TEST_F(VerticalChapter, AnItemThatEndsAtTheFootLeavesNoEmptyColumn) {
 TEST_F(VerticalChapter, NestedListsStepInAndTheOuterOneCountsOn) {
   build("<ol><li>外<ul><li>中<ul><li>奥</li></ul></li></ul>続</li><li>次</li></ol>");
   EXPECT_EQ(columns(), (Columns{"[0:1]2:外", "[2:•]3:中", "[3:•]4:奥", "2:続", "[0:2]2:次"}));
+}
+
+TEST_F(VerticalChapter, AListCanStartAtAnyNumber) {
+  build("<ol start=\"9\"><li>九</li><li value=\"20\">二十</li><li>次</li></ol>");
+  EXPECT_EQ(columns(), (Columns{"[0:9]2:九", "[0:20]2:二十", "[0:21]2:次"}));
 }
 
 TEST_F(VerticalChapter, AHiddenListChangesNoNumber) {
@@ -408,6 +414,113 @@ TEST_F(VerticalChapter, AStyledInlineElementEndsNoParagraph) {
   for (const auto& g : page->glyphs) {
     if (g.codepoint == U'四') EXPECT_EQ(g.row, 0);
   }
+}
+
+// Each row starts a column one cell above the row's further columns, with a gap of two cells between its cells.
+TEST_F(VerticalChapter, ATableRowIsAColumnOfItsCells) {
+  build(
+      "<p>前</p><table><caption>題</caption><tr><th>駅</th><th>時</th></tr><tr><td>東京</td><td>八</td></tr></"
+      "table>後");
+  EXPECT_EQ(columns(), (Columns{"0:前", "0:題", "0:駅時", "0:東京八", "0:後"}));
+  const auto& glyphs = section->getPage(0)->glyphs;
+  EXPECT_EQ(glyphs[3].row, 3);  // 時
+  EXPECT_EQ(glyphs[6].row, 4);  // 八
+  EXPECT_EQ(glyphs[2].style & 1, 1);
+  EXPECT_EQ(glyphs[4].style & 1, 0);
+}
+
+TEST_F(VerticalChapter, TheSourceLayoutOfATableChangesNothing) {
+  int i = 0;
+  for (const char* body :
+       {"<table><tr><td>一</td><td>二</td></tr><tr><td>三</td><td>四</td></tr></table>",
+        "<table>\n <tr>\n  <td>\n一\n</td>\n  <td>\n   二</td>\n </tr>\n <tr><td>三</td>\n<td>四</td></tr></table>",
+        "<table><tbody><tr><td><p>一</p></td><td><div><p>二</p></div></td></tr>\n<tr><td>三<br/></td><td><br/>四</td></"
+        "tr></tbody></table>",
+        "<table><tr><td class=\"m\">一</td><td class=\"m\"><p class=\"m\">二</p></td></tr><tr "
+        "class=\"m\"><td>三</td><td>四</td></tr></table>"}) {
+    SCOPED_TRACE(body);
+    cacheName = std::to_string(i++);
+    build(body, ".m{margin-top:1em;border:1px solid;text-align:center}");
+    EXPECT_EQ(columns(), (Columns{"0:一二", "0:三四"}));
+    EXPECT_EQ(section->getPage(0)->glyphs[1].row, 3);
+    EXPECT_TRUE(section->getPage(0)->boxes.empty());
+  }
+}
+
+TEST_F(VerticalChapter, ALongTableRowHangs) {
+  build("<table><tr><td>あいうえおかき</td><td>くけこさしすせそ</td></tr><tr><td>後</td></tr></table>");
+  EXPECT_EQ(columns(), (Columns{"0:あいうえおかきく", "1:けこさしすせそ", "0:後"}));
+}
+
+TEST_F(VerticalChapter, AnEmptyCellLeavesItsGap) {
+  build(
+      "<table><tr><td></td><td>二</td></tr><tr><td>一</td><td></td><td>三</td></tr><tr><td></td></tr><tr><td>四</td></"
+      "tr></table>");
+  EXPECT_EQ(columns(), (Columns{"2:二", "0:一三", "0:四"}));
+  EXPECT_EQ(section->getPage(0)->glyphs[2].row, 5);
+  EXPECT_EQ(section->getPage(0)->glyphs[3].column, 2);
+}
+
+// Rows and cells start columns, but every character keeps the text offset it had before: saved positions
+// depend on it. Pages of one character show the offset of each. The tables come from generated chapters
+// whose offsets differed.
+TEST_F(VerticalChapter, TextOffsetsInATableStayAsSaved) {
+  const struct {
+    const char* body;
+    char32_t codepoint;
+    uint32_t offset;
+  } cases[] = {
+      // Text that goes on after a cell with a link
+      {"<table class=\"m\"><tr><td></td><th rowspan=\"2\"></th><td "
+       "class=\"m\"></td></tr><tr><td></td><th></th></tr><tr><td "
+       "class=\"m\"></td></tr></table><ruby><rt></rt></ruby><ul><li><table class=\"m\"><tr><td><img class=\"gaiji\" "
+       "src=\"u4e00.png\" alt=\"x\"/></td><td class=\"m\"><a href=\"#q\">伩</a><br/></td><td class=\"m\">伷</td><th "
+       "colspan=\"2\"></th><td></td></tr><tr><td "
+       "hidden=\"hidden\"></td><td><ul><li></li><li></li></ul></td><td></td></tr><tr><td></td></tr></table></li></ul>",
+       U'伷', 2},
+      // An empty bordered cell before a cell with text
+      {"<table class=\"m\"><tr><td colspan=\"2\"><ruby></ruby><span class=\"m\"></span><table><tr><td "
+       "class=\"m\"></td><th rowspan=\"2\"></th></tr><tr><td "
+       "rowspan=\"2\"></td></tr></table></td></tr></table><ul><li><table class=\"m\"><tr><td "
+       "colspan=\"2\"><b></b><table class=\"m\"><caption><a href=\"#q\"></a></caption><tr><td "
+       "class=\"m\"></td></tr></table></td></tr></table></li></ul><table class=\"m\"><tr><td><p></p></td><td "
+       "class=\"m\"><br/></td><th></th><td class=\"m\">促</td><th>俨<p><a "
+       "href=\"#q\"></a></p></th><td><ul><li></li></ul></td><td><table><tr><th><p></p></th><td "
+       "class=\"m\"><p></p><p></p></td><th class=\"m\"></th></tr></table></td><th "
+       "hidden=\"hidden\"><p></p><ul><li></li><li><span "
+       "class=\"m\"></span></li></ul></th><td></td></tr></table><div></div>",
+       U'俨', 2},
+  };
+  viewportHeight = 20;  // one character on a page
+  int i = 0;
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.body);
+    cacheName = std::to_string(i++);
+    build(c.body, ".m{border:1px solid}", 40);
+    std::optional<uint32_t> offset;
+    for (int p = 0; p < section->pageCount; p++) {
+      const VerticalPage* page = section->getPage(p);
+      if (page->glyphs.size() == 1 && page->glyphs[0].codepoint == c.codepoint) offset = page->visibleTextOffset;
+    }
+    EXPECT_EQ(offset, std::optional(c.offset));
+  }
+}
+
+TEST_F(VerticalChapter, BlocksInACell) {
+  build("<table><tr><td>一<p>二</p>三</td><td>四<br/>五</td></tr></table>");
+  EXPECT_EQ(columns(), (Columns{"0:一", "1:二", "1:三四", "1:五"}));
+
+  cacheName = "list";
+  build("<table><tr><td>表</td><td><ol><li>甲</li><li>乙</li></ol></td><td>次</td></tr></table>");
+  EXPECT_EQ(columns(), (Columns{"0:表[3:1]甲", "[1:2]3:乙次"}));
+
+  cacheName = "nested";
+  build("<table><tr><td>外<table><tr><td>中</td><td>内</td></tr></table>外</td><td>隣</td></tr></table>");
+  EXPECT_EQ(columns(), (Columns{"0:外中内外", "1:隣"}));
+
+  cacheName = "item";
+  build("<ul><li><table><tr><td>一</td><td>二</td></tr></table></li><li>三</li></ul>");
+  EXPECT_EQ(columns(), (Columns{"[0:•]1:一二", "[0:•]1:三"}));
 }
 
 // The layout gets a chapter in batches of about 160 characters: the lengths move the end of one past the text.

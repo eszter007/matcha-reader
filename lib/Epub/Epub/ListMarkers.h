@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
@@ -50,9 +51,13 @@ class ListMarkers {
   void clear() { count_ = 0; }
 
   // `ownType` is the list-style-type of the element itself. Without one, <ol> counts and <ul> has discs.
-  void open(const int depth, const bool ordered, const std::optional<CssListStyleType> ownType) {
+  // `start` is the list's start attribute: the number of its first item.
+  void open(const int depth, const bool ordered, const std::optional<CssListStyleType> ownType,
+            const char* start = nullptr) {
     if (count_ == MAX_NESTING) return;
-    lists_[count_++] = {depth, 0, ownType.value_or(ordered ? CssListStyleType::Decimal : CssListStyleType::Disc)};
+    const int32_t first = parseNumber(start).value_or(1);
+    lists_[count_++] = {depth, first - 1,
+                        ownType.value_or(ordered ? CssListStyleType::Decimal : CssListStyleType::Disc)};
   }
   // `depth` as it was given to open().
   void close(const int depth) {
@@ -60,8 +65,9 @@ class ListMarkers {
   }
 
   // The marker of the next item. Only an item that shows a number is counted. An item outside any list
-  // has a bullet, also where it asks for a number.
-  [[nodiscard]] ListMarker nextItem(const std::optional<CssListStyleType> ownType) {
+  // has a bullet, also where it asks for a number. `value` is the item's value attribute: its own number,
+  // which the items after it count on from.
+  [[nodiscard]] ListMarker nextItem(const std::optional<CssListStyleType> ownType, const char* value = nullptr) {
     if (count_ == 0) {
       const CssListStyleType type = ownType.value_or(CssListStyleType::Disc);
       return {type == CssListStyleType::Decimal ? CssListStyleType::Disc : type, 0};
@@ -69,13 +75,26 @@ class ListMarkers {
     List& list = lists_[count_ - 1];
     const CssListStyleType type = ownType.value_or(list.type);
     if (type != CssListStyleType::Decimal) return {type, 0};
-    return {type, ++list.items};
+    list.items = parseNumber(value).value_or(list.items + 1);
+    return {type, static_cast<uint16_t>(std::clamp<int32_t>(list.items, 0, UINT16_MAX))};
+  }
+
+  // A whole number from 0 to 65535; nothing for anything else, such as a negative one.
+  static std::optional<int32_t> parseNumber(const char* text) {
+    if (text == nullptr || *text == '\0') return std::nullopt;
+    int32_t number = 0;
+    for (const char* c = text; *c != '\0'; c++) {
+      if (*c < '0' || *c > '9' || number > UINT16_MAX) return std::nullopt;
+      number = number * 10 + (*c - '0');
+    }
+    if (number > UINT16_MAX) return std::nullopt;
+    return number;
   }
 
  private:
   struct List {
     int depth = 0;
-    uint16_t items = 0;
+    int32_t items = 0;  // the number of the last item
     CssListStyleType type = CssListStyleType::Disc;
   };
   List lists_[MAX_NESTING];

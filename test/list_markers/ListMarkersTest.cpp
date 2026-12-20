@@ -49,6 +49,29 @@ TEST(ListMarkers, AnItemOutsideAListHasABullet) {
   EXPECT_EQ(next(lists, CssListStyleType::NoMarker), "");
 }
 
+TEST(ListMarkers, StartAndValueSetTheNumbers) {
+  ListMarkers lists;
+  lists.open(1, true, NO_TYPE, "5");
+  EXPECT_EQ(next(lists), "5");
+  EXPECT_STREQ(
+      [&] {
+        static char text[ListMarker::TEXT_SIZE];
+        lists.nextItem(NO_TYPE, "10").format(text);
+        return text;
+      }(),
+      "10");
+  EXPECT_EQ(next(lists), "11");
+  lists.open(2, true, NO_TYPE, "0");
+  EXPECT_EQ(next(lists), "0");
+  lists.close(2);
+  lists.open(2, true, NO_TYPE, "-3");  // not a number this reader shows: counts from 1
+  EXPECT_EQ(next(lists), "1");
+  EXPECT_EQ(lists.nextItem(NO_TYPE, "x").number, 2);
+  EXPECT_EQ(lists.nextItem(NO_TYPE, "65535").number, 65535);
+  EXPECT_EQ(lists.nextItem(NO_TYPE).number, 65535);
+  EXPECT_EQ(lists.nextItem(NO_TYPE, "99999").number, 65535);
+}
+
 TEST(ListMarkers, TheEndOfAListThatWasNotOpenedClosesNothing) {
   ListMarkers lists;
   lists.close(1);
