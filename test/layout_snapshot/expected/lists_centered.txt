@@ -71,7 +71,7 @@ page 2 paragraph=2 item=29 text=301
     ¶198:2.@309+2  223:9@309+1
   line 0,522
     ¶188:3.@310+2  216:10@310+2
-page 3 paragraph=3 item=33 text=312
+page 3 paragraph=3 item=36 text=312
   style reader center?
   line 0,0
     ¶132:4.@312+2  165:nine@312+4  230:again@317+5
@@ -84,6 +84,12 @@ page 3 paragraph=3 item=33 text=312
   line 0,232
     ¶124:3.@334+2  154:Break@334+5  247:first@340+5
   line 0,290
-    ¶120:After@346+5  201:the@352+3  240:lists.@356+6
+    ¶170:7.@346+2  199:Seven@346+5
+  line 0,348
+    ¶158:20.@351+3  200:Twenty@351+6
+  line 0,406
+    ¶121:21.@357+3  166:Twenty-@357+7  267:one@364+3
+  line 0,464
+    ¶120:After@368+5  201:the@374+3  240:lists.@378+6
 chapter
-  characters=363 readable=302 popups=0
+  characters=385 readable=323 popups=0

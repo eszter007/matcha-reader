@@ -157,6 +157,7 @@ namespace {
 // v168: no format change. text-indent: on the first line of a paragraph only, also in the first paragraph of a
 // chapter and in a styled block. Empty lines (<br/><br/>, a paragraph of &nbsp;) are blank columns.
 // v169: no format change. A table row starts a column and its cells follow each other with a gap; th is bold.
+// Lists follow their start and value attributes.
 constexpr uint8_t VSECTION_FILE_VERSION = 169;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
@@ -425,7 +426,7 @@ struct TextExtractor {
   }
   void openListItem(const char* name, const char** atts) {
     if (itemCount == ListMarkers::MAX_NESTING) return;
-    const ListMarker marker = listMarkers.nextItem(resolveListType(name, atts));
+    const ListMarker marker = listMarkers.nextItem(resolveListType(name, atts), attribute(atts, "value"));
     // Items without a marker keep the text edge of the list, but a nested one still steps in.
     const int step = marker.visible() ? VerticalParsedText::listMarkerRows(marker) : (itemCount > 0 ? 1 : 0);
     const auto rows = static_cast<uint8_t>(currentListRows() + step);
@@ -454,6 +455,12 @@ struct TextExtractor {
       appendRun(std::move(run));
     }
     if (itemCount <= itemsOutsideTable) pushTableMarks(textOffset);
+  }
+  static const char* attribute(const char** atts, const char* name) {
+    for (int i = 0; atts && atts[i]; i += 2) {
+      if (strcasecmp(atts[i], name) == 0) return atts[i + 1];
+    }
+    return nullptr;
   }
   // This element's own list-style-type: its rules, then its style="" over them.
   std::optional<CssListStyleType> resolveListType(const char* name, const char** atts) const {
@@ -1120,7 +1127,8 @@ struct TextExtractor {
       self->flushParagraph();
       const bool ordered = strcasecmp(name, "ol") == 0;
       if (ordered || strcasecmp(name, "ul") == 0) {
-        self->listMarkers.open(self->elementDepth, ordered, self->resolveListType(name, atts));
+        self->listMarkers.open(self->elementDepth, ordered, self->resolveListType(name, atts),
+                               attribute(atts, "start"));
       } else if (strcasecmp(name, "li") == 0) {
         self->openListItem(name, atts);
       }

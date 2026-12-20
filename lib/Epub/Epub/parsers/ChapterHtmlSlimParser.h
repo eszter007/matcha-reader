@@ -407,6 +407,9 @@ class ChapterHtmlSlimParser {
     std::string styleAttr;
     std::string dirAttr;
     bool hidden = false;
+    // Of a list and its items, valid while the element starts.
+    const char* listStart = nullptr;
+    const char* listValue = nullptr;
   };
   // Counts the element in `depth` and ignores everything inside it.
   void skipElement();
@@ -456,9 +459,9 @@ class ChapterHtmlSlimParser {
   void startHorizontalRule(const CssStyle& cssStyle, float emSize);
   void startHeading(const CssStyle& cssStyle, float emSize, int baseFontId);
   void startLineBreak();
-  void startBlock(const XML_Char* name, const std::string& classAttr, const CssStyle& cssStyle,
-                  const BlockStyle& ownStyle, int baseFontId);
-  void addListMarker(const CssStyle& cssStyle);
+  void startBlock(const XML_Char* name, const TagAttributes& tag, const CssStyle& cssStyle, const BlockStyle& ownStyle,
+                  int baseFontId);
+  void addListMarker(const CssStyle& cssStyle, const char* value);
   void startInlineTag(const XML_Char* name, const CssStyle& cssStyle);
   void startBold(const CssStyle& cssStyle);
   void startItalic(const CssStyle& cssStyle);

@@ -125,6 +125,11 @@ TEST_F(VerticalChapter, NestedListsStepInAndTheOuterOneCountsOn) {
   EXPECT_EQ(columns(), (Columns{"[0:1]2:外", "[2:•]3:中", "[3:•]4:奥", "2:続", "[0:2]2:次"}));
 }
 
+TEST_F(VerticalChapter, AListCanStartAtAnyNumber) {
+  build("<ol start=\"9\"><li>九</li><li value=\"20\">二十</li><li>次</li></ol>");
+  EXPECT_EQ(columns(), (Columns{"[0:9]2:九", "[0:20]2:二十", "[0:21]2:次"}));
+}
+
 TEST_F(VerticalChapter, AHiddenListChangesNoNumber) {
   build("<ol><li>一<ul hidden=\"hidden\"><li>隠</li></ul></li><li hidden=\"hidden\">隠</li><li>二</li></ol>");
   EXPECT_EQ(columns(), (Columns{"[0:1]2:一", "[0:2]2:二"}));

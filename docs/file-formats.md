@@ -145,6 +145,11 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 130 (fork numbering)
+
+Binary layout unchanged. A numbered list starts at the number in its `start` attribute, and an item with a
+`value` attribute has that number; the items after it count on from it. Cached pages are rebuilt.
+
 ### Version 129 (fork numbering)
 
 Binary layout unchanged. These chapters are laid out differently, so cached pages are rebuilt:
@@ -795,7 +800,8 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 
 No change to the records. A table row starts a new column. Its cells follow each other down the column with a gap
 of two characters, and a row too long for one column goes on in the next column, one character lower. Header cells
-(`<th>`) are bold. `colspan` and `rowspan` change nothing. Text offsets are the same as before. Cached chapters are laid out again.
+(`<th>`) are bold. `colspan` and `rowspan` change nothing. A numbered list follows its `start` attribute and an item
+its `value` attribute. Text offsets are the same as before. Cached chapters are laid out again.
 
 ### Version 168
 

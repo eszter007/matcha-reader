@@ -1561,6 +1561,10 @@ ChapterHtmlSlimParser::TagAttributes ChapterHtmlSlimParser::readTagAttributes(co
       deferAnchor(name, atts[i + 1]);
     } else if (strcmp(atts[i], "dir") == 0) {
       tag.dirAttr = atts[i + 1];
+    } else if (strcmp(atts[i], "start") == 0) {
+      tag.listStart = atts[i + 1];
+    } else if (strcmp(atts[i], "value") == 0) {
+      tag.listValue = atts[i + 1];
     } else if (strcasecmp(atts[i], "hidden") == 0) {  // attribute names are case-insensitive
       tag.hidden = true;
     }
@@ -2576,9 +2580,9 @@ static std::optional<CssListStyleType> ownListType(const CssStyle& cssStyle) {
   return cssStyle.hasListStyleType() ? std::optional(cssStyle.listStyleType) : std::nullopt;
 }
 
-void ChapterHtmlSlimParser::addListMarker(const CssStyle& cssStyle) {
+void ChapterHtmlSlimParser::addListMarker(const CssStyle& cssStyle, const char* value) {
   if (!currentTextBlock) return;
-  const ListMarker marker = listMarkers.nextItem(ownListType(cssStyle));
+  const ListMarker marker = listMarkers.nextItem(ownListType(cssStyle), value);
   if (marker.visible()) {
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
@@ -2614,7 +2618,7 @@ void ChapterHtmlSlimParser::startLineBreak() {
   startNewTextBlock(brStyle);
 }
 
-void ChapterHtmlSlimParser::startBlock(const XML_Char* name, const std::string& classAttr, const CssStyle& cssStyle,
+void ChapterHtmlSlimParser::startBlock(const XML_Char* name, const TagAttributes& tag, const CssStyle& cssStyle,
                                        const BlockStyle& ownStyle, const int baseFontId) {
   // Flush pending text before the new block, as startHeading() and startLineBreak() do.
   if (partWordBufferIndex > 0) {
@@ -2633,7 +2637,7 @@ void ChapterHtmlSlimParser::startBlock(const XML_Char* name, const std::string& 
   startNewTextBlock(accumulated.withoutBottom());
   // On the block itself, never on the style stack: a drop cap belongs to this one
   // paragraph, and the stack is what every nested and sibling block inherits from.
-  applyDropCap(name, classAttr);
+  applyDropCap(name, tag.classAttr);
   pushBlockFontScaleEntry(cssStyle, baseFontId);
   // Raised only once the previous block has been flushed, as in startHeading().
   if (cssStyle.pageBreakBefore() == CssPageBreak::Always && !forcedBreakTaken) {
@@ -2645,11 +2649,11 @@ void ChapterHtmlSlimParser::startBlock(const XML_Char* name, const std::string& 
   // The block CSS of a list (margins, page breaks) went through the same stack as any other container's.
   const bool ordered = strcmp(name, "ol") == 0;
   if (ordered || strcmp(name, "ul") == 0) {
-    listMarkers.open(depth, ordered, ownListType(cssStyle));
+    listMarkers.open(depth, ordered, ownListType(cssStyle), tag.listStart);
   }
 
   if (strcmp(name, "li") == 0) {
-    addListMarker(cssStyle);
+    addListMarker(cssStyle, tag.listValue);
   }
 }
 
@@ -2859,7 +2863,7 @@ void ChapterHtmlSlimParser::startContentTag(const XML_Char* name, const TagAttri
   } else if (strcmp(name, "br") == 0) {
     startLineBreak();
   } else if (matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS))) {
-    startBlock(name, tag.classAttr, cssStyle, userAlignmentBlockStyle, baseFontId);
+    startBlock(name, tag, cssStyle, userAlignmentBlockStyle, baseFontId);
   } else {
     startInlineTag(name, cssStyle);
   }
