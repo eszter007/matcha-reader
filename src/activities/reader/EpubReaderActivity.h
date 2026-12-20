@@ -153,6 +153,14 @@ class EpubReaderActivity final : public ReaderActivity {
   // which recovers a transiently corrupt cache; capped so a persistently bad page can't spin forever.
   uint8_t pageLoadRetryCount = 0;
   static constexpr uint8_t MAX_PAGE_LOAD_RETRIES = 3;
+  // Start of the current run of vertical page reads refused on low heap, 0 when there is none. The chapter
+  // and its cache are kept; after LOW_HEAP_READ_RETRY_MS the reader gets a message instead of more tries.
+  uint32_t lowHeapReadSinceMs_ = 0;
+  static constexpr uint32_t LOW_HEAP_READ_RETRY_MS = 2000;
+  void forgetPageReadFailures() {
+    pageLoadRetryCount = 0;
+    lowHeapReadSinceMs_ = 0;
+  }
   bool automaticPageTurnActive = false;
   bool showBookmarkMessage = false;
   bool ignoreNextConfirmRelease = false;
@@ -524,6 +532,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void dropVerticalSection() {
     verticalLoad_.drop();  // first: a turn still handing its page to the section finishes before it goes
     verticalSection.reset();
+    lowHeapReadSinceMs_ = 0;
   }
   // Background-build accounting, logged when it finishes: ticks, time inside slices, wall time.
   uint32_t verticalTickCount_ = 0;
@@ -1185,8 +1194,11 @@ class EpubReaderActivity final : public ReaderActivity {
   // after it.
   void presentVerticalPage(bool imagePageDisplayed, bool textPageHasImages, bool imagePageRefreshAsync,
                            uint16_t viewportWidth, uint16_t viewportHeight);
-  // The page could not be read: frees memory or clears the damaged cache, then asks for another render.
+  // The page could not be read: frees memory or clears the damaged cache, then asks for another render,
+  // or shows an error when that does not help.
   void handleVerticalPageReadFailure();
+  // The message for a vertical page that still cannot be read.
+  void giveUpOnVerticalPage(bool lowHeap);
   // A horizontal page could not be read: clears the cache and asks for another render, or shows an error
   // after MAX_PAGE_LOAD_RETRIES.
   void handleHorizontalPageReadFailure();
