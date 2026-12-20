@@ -28,8 +28,8 @@ void writeLe32(uint8_t* p, const uint32_t value) {
   p[3] = (value >> 24) & 0xFF;
 }
 
-// The reader's saved link back-stack (EpubReaderActivity::saveLinkStack()). After a reset, Back
-// must not return to a page from before it.
+// The reader's saved link back-stack (ReaderPlaces). After a reset, Back must not return
+// to a page from before it.
 void removeLinkStack(const std::string& cachePath) {
   const std::string linksPath = cachePath + "/links.bin";
   if (Storage.exists(linksPath.c_str())) Storage.remove(linksPath.c_str());
