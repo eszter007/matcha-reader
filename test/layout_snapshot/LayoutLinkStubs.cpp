@@ -10,7 +10,7 @@ void ImageBlock::render(GfxRenderer&, int, int) {}
 void ImageBlock::renderPlaceholder(GfxRenderer&, int, int) const {}
 bool ImageBlock::needsDecode() const { return false; }
 bool ImageBlock::serialize(HalFile&) { return false; }
-std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile&) { return nullptr; }
+std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile&, bool*) { return nullptr; }
 
 namespace {
 // Reads the size a "-late" image of the Epub stub carries as text.

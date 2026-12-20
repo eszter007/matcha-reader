@@ -5,6 +5,7 @@
 #include <Memory.h>
 #include <Serialization.h>
 
+#include <cstddef>
 #include <cstdlib>
 #include <new>
 
@@ -50,6 +51,12 @@ void renderFilteredPageElements(const std::vector<std::unique_ptr<PageElement>>&
   }
 }
 
+// readPod() leaves zero after a failed read, which would pass for a real value.
+std::nullptr_t readFailed(const char* what) {
+  LOG_ERR("PGE", "Failed to read %s", what);
+  return nullptr;
+}
+
 }  // namespace
 
 void PageLine::render(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset) {
@@ -67,8 +74,7 @@ bool PageLine::serialize(HalFile& file) {
 std::unique_ptr<PageLine> PageLine::deserialize(HalFile& file, bool* const lowMemory) {
   int16_t xPos;
   int16_t yPos;
-  serialization::readPod(file, xPos);
-  serialization::readPod(file, yPos);
+  if (!serialization::readPods(file, xPos, yPos)) return readFailed("line");
 
   auto tb = TextBlock::deserialize(file, lowMemory);
   if (!tb) {
@@ -105,13 +111,11 @@ bool PageImage::serialize(HalFile& file) {
 std::unique_ptr<PageImage> PageImage::deserialize(HalFile& file, bool* const lowMemory) {
   int16_t xPos;
   int16_t yPos;
-  serialization::readPod(file, xPos);
-  serialization::readPod(file, yPos);
+  if (!serialization::readPods(file, xPos, yPos)) return readFailed("image");
 
-  auto ib = ImageBlock::deserialize(file);
+  auto ib = ImageBlock::deserialize(file, lowMemory);
   if (!ib) {
     LOG_ERR("PGE", "Deserialization failed: null ImageBlock");
-    if (lowMemory) *lowMemory = true;
     return nullptr;
   }
   auto image = makeUniqueNoThrow<PageImage>(std::move(ib), xPos, yPos);
@@ -202,12 +206,8 @@ std::unique_ptr<PageBox> PageBox::deserialize(HalFile& file, bool* const lowMemo
   int16_t height = 0;
   uint8_t sides[4] = {};
   uint8_t fill = FILL_NONE;
-  serialization::readPod(file, xPos);
-  serialization::readPod(file, yPos);
-  serialization::readPod(file, width);
-  serialization::readPod(file, height);
-  for (uint8_t& side : sides) serialization::readPod(file, side);
-  serialization::readPod(file, fill);
+  if (!serialization::readPods(file, xPos, yPos, width, height, sides[0], sides[1], sides[2], sides[3], fill))
+    return readFailed("box");
   if (fill > FILL_LIGHT_GRAY) fill = FILL_NONE;
   if (width <= 0 || height <= 0) {
     LOG_ERR("PGE", "Deserialization failed: invalid box metadata (w=%d h=%d)", width, height);
@@ -239,10 +239,7 @@ std::unique_ptr<PageHorizontalRule> PageHorizontalRule::deserialize(HalFile& fil
   int16_t yPos = 0;
   uint16_t width = 0;
   uint8_t thickness = 0;
-  serialization::readPod(file, xPos);
-  serialization::readPod(file, yPos);
-  serialization::readPod(file, width);
-  serialization::readPod(file, thickness);
+  if (!serialization::readPods(file, xPos, yPos, width, thickness)) return readFailed("rule");
 
   if (width == 0 || thickness == 0) {
     LOG_ERR("PGE", "Deserialization failed: invalid horizontal rule metadata (width=%u thickness=%u)", width,
@@ -337,7 +334,7 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
   }
 
   uint16_t count;
-  serialization::readPod(file, count);
+  if (!serialization::readPod(file, count)) return readFailed("element count");
 
   // Reserve up front so a page load costs one allocation for the element vector
   // instead of a grow-copy-free cycle every doubling. `count` is untrusted (it
@@ -351,7 +348,7 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
 
   for (uint16_t i = 0; i < count; i++) {
     uint8_t tag;
-    serialization::readPod(file, tag);
+    if (!serialization::readPod(file, tag)) return readFailed("element tag");
 
     if (tag == TAG_PageLine) {
       auto pl = PageLine::deserialize(file, lowMemory);
@@ -385,7 +382,7 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
 
   // Deserialize footnotes
   uint16_t fnCount;
-  serialization::readPod(file, fnCount);
+  if (!serialization::readPod(file, fnCount)) return readFailed("footnote count");
   if (fnCount > MAX_FOOTNOTES_PER_PAGE) {
     LOG_ERR("PGE", "Invalid footnote count %u", fnCount);
     return nullptr;
@@ -401,12 +398,7 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
   }
 
   uint16_t linkCount;
-  // readPod zeroes on a short read, so an unchecked result would turn a file truncated
-  // at this field into a valid page carrying no links at all.
-  if (!serialization::readPod(file, linkCount)) {
-    LOG_ERR("PGE", "Failed to read link count");
-    return nullptr;
-  }
+  if (!serialization::readPod(file, linkCount)) return readFailed("link count");
   if (linkCount > MAX_LINKS_PER_PAGE) {
     LOG_ERR("PGE", "Invalid link count %u", linkCount);
     return nullptr;
@@ -419,10 +411,7 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
       return nullptr;
     }
     link.href[sizeof(link.href) - 1] = '\0';
-    serialization::readPod(file, link.x);
-    serialization::readPod(file, link.y);
-    serialization::readPod(file, link.width);
-    serialization::readPod(file, link.height);
+    if (!serialization::readPods(file, link.x, link.y, link.width, link.height)) return readFailed("link");
     if (link.href[0] == '\0' || link.width <= 0 || link.height <= 0) {
       LOG_ERR("PGE", "Invalid link geometry %u", i);
       return nullptr;

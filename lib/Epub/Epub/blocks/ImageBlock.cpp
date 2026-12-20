@@ -674,20 +674,24 @@ bool ImageBlock::serialize(HalFile& file) {
   return true;
 }
 
-std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile& file) {
+std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile& file, bool* const lowMemory) {
   std::string path;
   std::string src;
-  serialization::readString(file, path);
-  serialization::readString(file, src);
   int16_t w, h;
-  serialization::readPod(file, w);
-  serialization::readPod(file, h);
   bool rot = false;
   int16_t reserve = 0;
-  serialization::readPod(file, rot);
-  serialization::readPod(file, reserve);
+  if (!serialization::readString(file, path) || !serialization::readString(file, src) ||
+      !serialization::readPods(file, w, h, rot, reserve)) {
+    LOG_ERR("IMG", "Failed to read image record");
+    return nullptr;
+  }
   auto block = std::unique_ptr<ImageBlock>(new (std::nothrow) ImageBlock(path, src, w, h));
-  if (block && rot) block->setRotated(true, reserve);
+  if (!block) {
+    LOG_ERR("IMG", "OOM: ImageBlock");
+    if (lowMemory) *lowMemory = true;
+    return nullptr;
+  }
+  if (rot) block->setRotated(true, reserve);
   return block;
 }
 

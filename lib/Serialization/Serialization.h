@@ -77,6 +77,12 @@ bool readPod(HalFile& file, T& value) {
   return file.read(reinterpret_cast<uint8_t*>(&value), sizeof(T)) == static_cast<int>(sizeof(T));
 }
 
+// Reads several fields in order; false at the first that fails.
+template <typename... T>
+bool readPods(HalFile& file, T&... values) {
+  return (readPod(file, values) && ...);
+}
+
 template <typename T>
 bool tryReadPod(HalFile& file, T& value) {
   return file.read(reinterpret_cast<uint8_t*>(&value), sizeof(T)) == sizeof(T);

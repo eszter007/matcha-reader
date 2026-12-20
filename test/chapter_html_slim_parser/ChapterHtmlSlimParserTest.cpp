@@ -2369,3 +2369,52 @@ TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
     EXPECT_EQ(GfxRenderer::shapingMemoStarts - before, indic ? 1u : 0u) << word;
   }
 }
+
+namespace {
+
+// A page with each record a page can hold, except pictures: their reader is a stub here.
+std::string writeFullPage(const char* name) {
+  Page page;
+  auto line = std::make_unique<TextBlock>(
+      std::vector<std::string>{"漢", "字"}, std::vector<int16_t>{0, 20},
+      std::vector<EpdFontFamily::Style>{EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, std::vector<uint8_t>{},
+      std::vector<uint16_t>{}, BlockStyle(), std::vector<std::string>{"かんかんかんかん", "じ"});
+  EXPECT_TRUE(line->valid());
+  page.elements.push_back(std::make_unique<PageLine>(std::move(line), 1, 2));
+  page.elements.push_back(std::make_unique<PageHorizontalRule>(30, 2, 3, 4));
+  page.elements.push_back(std::make_unique<PageBox>(30, 40, uint8_t{0x1F}, 5, 6));
+  page.addFootnote("1", "notes.xhtml#a-footnote-with-a-long-name");
+  EXPECT_TRUE(page.addLink("chapter2.xhtml", 1, 2, 3, 4));
+  const auto path = (std::filesystem::temp_directory_path() / name).string();
+  HalFile out;
+  EXPECT_TRUE(out.open(path.c_str(), "wb"));
+  EXPECT_TRUE(page.serialize(out));
+  return path;
+}
+
+}  // namespace
+
+TEST(PageRecord, AnyFailedReadFailsThePage) {
+  const auto path = writeFullPage("crosspoint-page-read-error.bin");
+  int reads = 0;
+  for (;; ++reads) {
+    HalFile in;
+    ASSERT_TRUE(in.open(path.c_str(), "rb"));
+    HalFileTest::readsUntilFailure = reads;
+    bool lowMemory = false;
+    const auto page = Page::deserialize(in, &lowMemory);
+    const bool failed = HalFileTest::readsUntilFailure < 0;
+    HalFileTest::readsUntilFailure = -1;
+    if (!failed) {
+      ASSERT_NE(page, nullptr);
+      EXPECT_EQ(page->elements.size(), 3u);
+      EXPECT_EQ(page->footnotes.size(), 1u);
+      EXPECT_EQ(page->links.size(), 1u);
+      break;
+    }
+    EXPECT_EQ(page, nullptr) << "read " << reads;
+    EXPECT_FALSE(lowMemory) << "read " << reads;
+  }
+  EXPECT_GT(reads, 50);
+  std::filesystem::remove(path);
+}

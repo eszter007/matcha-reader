@@ -633,13 +633,14 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
   uint16_t textBytes;
   uint16_t paragraphStartWord;
   uint16_t displayBytes = 0;
-  serialization::readPod(file, wc);
-  serialization::readPod(file, flags);
-  serialization::readPod(file, textBytes);
-  serialization::readPod(file, paragraphStartWord);
+  if (!serialization::readPods(file, wc, flags, textBytes, paragraphStartWord)) {
+    LOG_ERR("TXB", "Failed to read line header");
+    return nullptr;
+  }
   const bool hasDisplay = (flags & FLAG_DISPLAY) != 0;
-  if (hasDisplay) {
-    serialization::readPod(file, displayBytes);
+  if (hasDisplay && !serialization::readPod(file, displayBytes)) {
+    LOG_ERR("TXB", "Failed to read display size");
+    return nullptr;
   }
   if ((flags & ~(FLAG_FOCUS | FLAG_FONTS | FLAG_DISPLAY)) != 0 || (hasDisplay && wc == 0)) {
     LOG_ERR("TXB", "Deserialization failed: bad flags 0x%02X", flags);
@@ -732,7 +733,10 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
   // overwrites every byte, so a moved-from value carries nothing into the next iteration.
   std::string scratch;
   for (uint16_t i = 0; i < wc; i++) {
-    serialization::readString(file, scratch);
+    if (!serialization::readString(file, scratch)) {
+      LOG_ERR("TXB", "Failed to read furigana of word %u", i);
+      return nullptr;
+    }
     if (scratch.empty()) continue;
     if (block->rubyTexts.empty()) {
       block->rubyTexts.resize(wc);
@@ -742,39 +746,27 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
 
   // Style (alignment + margins/padding/indent)
   BlockStyle& blockStyle = block->blockStyle;
-  serialization::readPod(file, blockStyle.alignment);
-  serialization::readPod(file, blockStyle.textAlignDefined);
-  serialization::readPod(file, blockStyle.marginTop);
-  serialization::readPod(file, blockStyle.marginBottom);
-  serialization::readPod(file, blockStyle.marginLeft);
-  serialization::readPod(file, blockStyle.marginRight);
-  serialization::readPod(file, blockStyle.paddingTop);
-  serialization::readPod(file, blockStyle.paddingBottom);
-  serialization::readPod(file, blockStyle.paddingLeft);
-  serialization::readPod(file, blockStyle.paddingRight);
-  serialization::readPod(file, blockStyle.textIndent);
-  serialization::readPod(file, blockStyle.textIndentDefined);
-  serialization::readPod(file, blockStyle.isRtl);
-  serialization::readPod(file, blockStyle.directionDefined);
-  serialization::readPod(file, blockStyle.fontId);
-  serialization::readPod(file, blockStyle.letterSpacing);
-  serialization::readPod(file, blockStyle.inkMode);
-  serialization::readPod(file, blockStyle.inkModeDefined);
+  DropCap& dropCap = block->dropCap;
+  if (!serialization::readPods(file, blockStyle.alignment, blockStyle.textAlignDefined, blockStyle.marginTop,
+                               blockStyle.marginBottom, blockStyle.marginLeft, blockStyle.marginRight,
+                               blockStyle.paddingTop, blockStyle.paddingBottom, blockStyle.paddingLeft,
+                               blockStyle.paddingRight, blockStyle.textIndent, blockStyle.textIndentDefined,
+                               blockStyle.isRtl, blockStyle.directionDefined, blockStyle.fontId,
+                               blockStyle.letterSpacing, blockStyle.inkMode, blockStyle.inkModeDefined) ||
+      !serialization::readPods(file, dropCap.cp, dropCap.prefixCp, dropCap.inkLeft, dropCap.inkTop, dropCap.scale,
+                               dropCap.style)) {
+    LOG_ERR("TXB", "Failed to read line style");
+    return nullptr;
+  }
   // A corrupt byte must not commit the line to white-on-nothing: only the exact Inverted value
   // survives, anything else falls back to the always-legible Normal.
   if (blockStyle.inkMode != CssInkMode::Inverted) blockStyle.inkMode = CssInkMode::Normal;
 
-  serialization::readPod(file, block->dropCap.cp);
-  serialization::readPod(file, block->dropCap.prefixCp);
-  serialization::readPod(file, block->dropCap.inkLeft);
-  serialization::readPod(file, block->dropCap.inkTop);
-  serialization::readPod(file, block->dropCap.scale);
-  serialization::readPod(file, block->dropCap.style);
-  block->dropCap.style &= DROP_CAP_STYLE_MASK;
+  dropCap.style &= DROP_CAP_STYLE_MASK;
   // Bound what a corrupt record can ask the glyph scaler for: an absurd scale would
   // paint over the page. The cap matches the
   // ceiling ParsedText applies when it chooses the scale.
-  if (block->dropCap.scale > MAX_DROP_CAP_SCALE) block->dropCap = DropCap{};
+  if (dropCap.scale > MAX_DROP_CAP_SCALE) dropCap = DropCap{};
 
   return block;
 }

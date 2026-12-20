@@ -91,7 +91,8 @@ class ImageBlock final : public Block {
 
   void render(GfxRenderer& renderer, const int x, const int y);
   bool serialize(HalFile& file);
-  static std::unique_ptr<ImageBlock> deserialize(HalFile& file);
+  // As Page::deserialize().
+  static std::unique_ptr<ImageBlock> deserialize(HalFile& file, bool* lowMemory = nullptr);
 
  private:
   std::string imagePath;
