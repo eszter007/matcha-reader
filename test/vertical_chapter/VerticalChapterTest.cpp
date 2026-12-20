@@ -194,6 +194,17 @@ TEST_F(VerticalChapter, EveryItemOfALongListKeepsItsNumber) {
   EXPECT_EQ(got, expected);
 }
 
+TEST_F(VerticalChapter, OnlyTheFirstLineOfAParagraphIsIndented) {
+  build("<h1>題</h1><p>一<br/>二<br/><b>三</b></p><p>四</p><div>五<br/><p>六</p>七</div>",
+        "p{text-indent:2em} div{text-indent:1em}");
+  EXPECT_EQ(columns(), (Columns{"0:題", "2:一", "0:二", "0:三", "2:四", "1:五", "2:六", "1:七"}));
+}
+
+TEST_F(VerticalChapter, ALineBreakKeepsTheIndentOfAListItem) {
+  build("<ol><li>一<br/>二</li></ol>", "li{text-indent:2em}");
+  EXPECT_EQ(columns(), (Columns{"[0:1]2:一", "2:二"}));
+}
+
 TEST_F(VerticalChapter, TextBeforeANestedBlockEndsItsColumn) {
   build("<ul><li>甲<ul><li>乙</li></ul></li></ul><div>前<p>中</p>後</div>");
   EXPECT_EQ(columns(), (Columns{"[0:•]1:甲", "[1:•]2:乙", "0:前", "0:中", "0:後"}));

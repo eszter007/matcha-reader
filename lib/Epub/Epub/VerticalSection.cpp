@@ -152,7 +152,7 @@ namespace {
 // v166: page records hold their links, glyphs the id of their link, and a link table sits between the
 // page index and the anchor table. Runs over 170 characters keep their CSS size, font and indent.
 // v167: list items have their marker (a glyph kind of its own) and an indent; text before a nested block
-// and <pre> start their own columns.
+// and <pre> start their own columns. text-indent: on the first line only, not after a <br>.
 constexpr uint8_t VSECTION_FILE_VERSION = 167;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
@@ -247,6 +247,7 @@ struct TextExtractor {
   static constexpr int MAX_INDENT_LEVELS = 16;
   IndentLevel indentLevels[MAX_INDENT_LEVELS] = {};
   int indentCount = 0;
+  bool pastFirstLine = false;  // a <br> ended the paragraph's first line, the only one text-indent moves
   uint8_t currentIndent() const { return indentCount > 0 ? indentLevels[indentCount - 1].quarters : 0; }
   // The lists open now and the items in them. An item's marker waits for the item's first text, so it
   // shares that text's column and page whatever blocks lie between.
@@ -576,7 +577,7 @@ struct TextExtractor {
 
   void pushRun(RubyRun&& run) {
     pushListMarkers(run.visibleTextOffset);
-    run.indentQuarters = currentIndent();
+    run.indentQuarters = pastFirstLine ? 0 : currentIndent();
     run.scale8 = currentScale8();
     run.fontSlot = currentFontSlot();
     run.linkId = inRuby ? rubyLinkId : linkId;
@@ -706,7 +707,10 @@ struct TextExtractor {
     }
   }
 
-  void flushParagraph() { emitRuns(true); }
+  void flushParagraph() {
+    emitRuns(true);
+    pastFirstLine = false;
+  }
 
   // Merge every matching styled-block entry for this element into params. Supports the selector
   // forms the CSS map stores: "tag", ".class", "tag.class" (case-insensitive, class-attr token
@@ -1043,6 +1047,10 @@ struct TextExtractor {
         self->anchorsPending = 0;  // a blank line is laid out
         self->beginTextRunIfEmpty();
         self->currentText.push_back('\n');
+        if (self->currentIndent() > 0 && !self->pastFirstLine) {
+          self->flushCurrentText();
+          self->pastFirstLine = true;
+        }
       }
     }
   }
