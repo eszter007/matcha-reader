@@ -36,10 +36,10 @@ class FontInstaller {
   /// Ensure /<root>/<family>/ exists, where <root> is /.fonts (preferred) or /fonts.
   /// Re-uses the existing root if the family is already installed; otherwise
   /// creates it under SdCardFontRegistry::defaultWriteRoot().
-  bool ensureFamilyDir(const char* familyName);
+  static bool ensureFamilyDir(const char* familyName);
 
   /// Validate a .cpfont file on disk (check magic bytes).
-  bool validateCpfontFile(const char* path);
+  static bool validateCpfontFile(const char* path);
 
   /// Whether the file at path has exactly this size and CRC32 (zlib's crc32()).
   static bool isFileCurrent(const char* path, size_t size, uint32_t crc32);
@@ -52,7 +52,7 @@ class FontInstaller {
   static void removeStagedFile(const char* destPath);
 
   /// Remove the family directory if a failed first download left it empty.
-  void removeEmptyFamilyDir(const char* familyName);
+  static void removeEmptyFamilyDir(const char* familyName);
 
   /// Build the full SD path for a font file.
   /// Writes "/<root>/<family>/<filename>" to outBuf, choosing <root> the same
@@ -61,7 +61,7 @@ class FontInstaller {
 
   /// Delete a family directory and all .cpfont files in it.
   /// If the deleted family is the active reader font, clears the setting.
-  Error deleteFamily(const char* familyName);
+  static Error deleteFamily(const char* familyName);
 
   /// Check whether a family name already exists in the registry.
   bool isFamilyInstalled(const char* familyName) const;
