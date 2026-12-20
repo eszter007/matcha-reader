@@ -3926,23 +3926,64 @@ bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
   return false;
 }
 
-void EpubReaderActivity::handleVerticalPageReadFailure() {
-  if (verticalSection->lastReadHeapRefused()) {
-    // Transient low heap, NOT corruption: the on-disk cache is valid. Clearing it here
-    // would force an expensive rebuild (which needs far more heap and would fail too).
-    // Reclaim the font memory to recover headroom and re-render; the retry then fits.
-    LOG_ERR("ERS", "Vertical page read refused on low heap; keeping cache and retrying");
+// The section stays, so a turn still reaches its other pages and the next redraw tries this one again.
+void EpubReaderActivity::giveUpOnVerticalPage(const bool lowHeap) {
+  LOG_ERR("ERS", "Vertical page %d: retry limit reached (%s)", verticalSection->currentPage,
+          lowHeap ? "low heap" : "unreadable");
+  forgetPageReadFailures();
+  // A gray pass still due for this page would be drawn over the message.
+  pendingImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
+  requestedImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
+  if (lowHeap) {
+    // No status bar: its page counts and titles allocate without a check.
     releaseReloadableMemory();
-    requestUpdate();
-    automaticPageTurnActive = false;
+    verticalSection->releasePageCache();
+    renderer.clearScreen();
+    const int margin = SETTINGS.screenMargin;
+    const Rect bounds{margin, 300, renderer.getScreenWidth() - 2 * margin, 3 * renderer.getLineHeight(UI_12_FONT_ID)};
+    UITheme::drawCenteredWrappedText(renderer, bounds, UI_12_FONT_ID, tr(STR_LOW_MEMORY_RETRY), 3, true,
+                                     EpdFontFamily::BOLD, UITheme::TextVerticalAlignment::TOP);
+    renderer.displayBuffer();
     showPendingSyncSaveError();
+  } else {
+    showPageLoadError();
+  }
+  if (verticalSection->isBuilding()) {
+    // The end of a build keeps the early page without a refresh, but the message now covers it.
+    earlyPageNeedsRepaint_ = true;
+    releaseRenderFontMemory();  // the build needs its headroom back, as after any page drawn during it
+  }
+}
+
+void EpubReaderActivity::handleVerticalPageReadFailure() {
+  automaticPageTurnActive = false;
+  duringEarlyBuildRender_ = false;
+  const bool lowHeap = verticalSection->lastReadHeapRefused();
+  bool giveUp;
+  if (lowHeap) {
+    // A try takes milliseconds and memory can come back a moment later: a time limit, not a count.
+    if (lowHeapReadSinceMs_ == 0) lowHeapReadSinceMs_ = millis();
+    giveUp = millis() - lowHeapReadSinceMs_ >= LOW_HEAP_READ_RETRY_MS;
+  } else {
+    giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
+  }
+  if (giveUp) {
+    giveUpOnVerticalPage(lowHeap);
     return;
   }
-  LOG_ERR("ERS", "Failed to get vertical page");
-  verticalSection->clearCache();
-  dropVerticalSection();
+  if (lowHeap) {
+    // Transient low heap, NOT corruption: the on-disk cache is valid. Clearing it here
+    // would force an expensive rebuild (which needs far more heap and would fail too).
+    // Reclaim the font and picture memory to recover headroom and re-render; the retry may then fit.
+    LOG_ERR("ERS", "Vertical page read refused on low heap; keeping cache and retrying");
+    releaseReloadableMemory();
+    ImageBlock::releaseRenderCache();
+  } else {
+    LOG_ERR("ERS", "Failed to get vertical page");
+    verticalSection->clearCache();
+    dropVerticalSection();
+  }
   requestUpdate();
-  automaticPageTurnActive = false;
   showPendingSyncSaveError();
 }
 
@@ -4030,7 +4071,10 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
   const bool stillBuilding = verticalSection->isBuilding();
   if (keepEarlyPage(stillBuilding)) {
     if (!stillBuilding) {
-      if (const auto* vpage = verticalSection->getPage()) collectVerticalPageLinks(*vpage);
+      if (const auto* vpage = verticalSection->getPage()) {
+        forgetPageReadFailures();
+        collectVerticalPageLinks(*vpage);
+      }
     }
     return;
   }
@@ -4073,6 +4117,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
       handleVerticalPageReadFailure();
       return;
     }
+    forgetPageReadFailures();
     collectVerticalPageLinks(*vpage);
 
     // The overlay and the full-frame gray pass share the renderer's single stored-BW slot, and
