@@ -54,6 +54,7 @@ class Section {
     uint32_t bytesConsumed = 0;
     uint32_t totalBytes = 0;
     PageCountEstimate estimate;
+    bool writePosLost = false;  // a card error left the file away from its end: nothing more may be written
     // Held for the whole build, not per tick. Laying out pages is not "idle" just because no
     // button was pressed: the main loop drops the CPU to LOW_POWER_FREQ after
     // IDLE_POWER_SAVING_MS of no input (10 MHz, or 80 with a USB host, against 160 on the C3). A per-tick lock let the

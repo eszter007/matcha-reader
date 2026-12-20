@@ -831,6 +831,10 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
     LOG_ERR("SCT", "buildSomeMore with no active build");
     return false;
   }
+  if (build_->writePosLost) {
+    abandonBuild(/*keepPartial=*/true);
+    return false;
+  }
   // Pace on pages laid out by THIS build, not pageCount: during a rebuild over a partial,
   // pageCount stays pinned at the partial's watermark until the build passes it, which
   // would otherwise turn one "small" chunk into a blocking rebuild of the whole watermark.
@@ -974,6 +978,7 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
     Storage.remove(binTmpPath().c_str());
     return false;
   };
+  if (build_->writePosLost) return failCommit();
 
   const uint32_t lutOffset = file.position();
   for (const auto& entry : build_->lut) {
@@ -1213,7 +1218,10 @@ std::unique_ptr<Page> Section::loadPageDuringBuild(const int page) {
   const uint32_t fileSize = static_cast<uint32_t>(file.size());
   file.seek(pos);
   auto p = Page::deserialize(file);
-  file.seek(writePos);
+  if (!file.seek(writePos)) {
+    LOG_ERR("SCT", "Failed to seek back to the build position after a page read");
+    build_->writePosLost = true;
+  }
   if (p) {
     p->visibleTextOffset = build_->lut[page].visibleTextOffset;
   }
