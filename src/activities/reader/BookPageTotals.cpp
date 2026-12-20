@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <numeric>
 #include <string>
 
 #include "BookCharCounts.h"
@@ -260,8 +261,7 @@ int BookPageTotals::bookPageFor(const int spine, const int sectionPage) const {
 
 float BookPageTotals::percentForPage(const int spine, const int page, const int pageCount) const {
   if (!known() || pageCount <= 0 || spine < 0 || spine >= static_cast<int>(spinePagesEffective.size())) return -1.0f;
-  int before = 0;
-  for (int i = 0; i < spine; i++) before += spinePagesEffective[i];
+  const int before = std::accumulate(spinePagesEffective.begin(), spinePagesEffective.begin() + spine, 0);
   // Counted like chapterPage(): the page itself is included. A bookmark saved under another
   // layout is scaled to the chapter's current page count.
   const int pageNumber = std::clamp(page + 1, 1, pageCount);

@@ -39,6 +39,10 @@ class BookPageTotals {
     bool operator==(const Key&) const = default;
   };
   struct Source {
+    Source(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer, const BookCharCounts& counted, uint32_t liveChars,
+           const CallRef<ReaderRenderSpec>& spec)
+        : epub(epub), renderer(renderer), counted(counted), liveChars(liveChars), spec(spec) {}
+
     const std::shared_ptr<Epub>& epub;
     GfxRenderer& renderer;
     const BookCharCounts& counted;          // counts kept across sessions, for files not laid out
