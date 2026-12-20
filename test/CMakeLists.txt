@@ -136,6 +136,7 @@ add_subdirectory(glyph_bitmap)
 add_subdirectory(bmp_stream_writer)
 
 add_subdirectory(clipping_store)
+add_subdirectory(reader_clippings)
 add_subdirectory(reader_session)
 add_subdirectory(plugin_catalog_paging)
 add_subdirectory(plugin_event_budget)

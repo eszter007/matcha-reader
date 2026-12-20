@@ -87,7 +87,6 @@
 #include "activities/util/ConfirmationActivity.h"
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingWordFont.h"
-#include "clippings/ClippingsManager.h"
 #include "components/CoverCache.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -174,24 +173,6 @@ constexpr uint32_t IMAGE_WARM_LOAN_MIN_ALLOC = 12 * 1024;
 constexpr char FRAMEBUFFER_STASH_PATH[] = "/.crosspoint/fbstash.bin";
 
 constexpr int CLIP_SELECTION_PAGE_WINDOW = 3;
-
-Rect clippingWordRect(const GfxRenderer& renderer, const int fontId, const PageLine& line, const uint16_t i,
-                      const int top, const int left, const int wordWidth) {
-  const auto& block = line.getBlock();
-  const char* text = block->wordText(i);
-  const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-  const int skipX = clippingText::hasEmSpacePrefix(text)
-                        ? clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), "\xe2\x80\x83", style)
-                        : 0;
-  int width = wordWidth - skipX;
-  if (i + 1 < block->wordCount() && block->wordXpos(i + 1) > block->wordXpos(i)) {
-    width = std::min(width, static_cast<int>(block->wordXpos(i + 1) - block->wordXpos(i) - skipX));
-  }
-  return Rect{left + line.xPos + block->wordXpos(i) + skipX,
-              top + line.yPos +
-                  block->getRubyShift(renderer.getFontAscenderSize(fontId), ruby::horizontalScale(renderer, fontId)),
-              width, renderer.getLineHeight(fontId)};
-}
 
 int clampPercent(int percent) {
   if (percent < 0) {
@@ -1043,7 +1024,6 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
 
   const int pageNumber = section->currentPage;
   const uint16_t pageCount = section->pageCount;
-  const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
   std::vector<std::unique_ptr<Page>> pages;
   pages.reserve(CLIP_SELECTION_PAGE_WINDOW);
   for (int pageOffset = 0; pageOffset < CLIP_SELECTION_PAGE_WINDOW && pageNumber + pageOffset < pageCount;
@@ -1052,14 +1032,11 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     if (!page) break;
     if (pageOffset == 0 && initialX >= 0 && dragX < 0 && CLIPPINGS.hasClippings()) {
       RenderLock lock;
-      const int clippingIndex = clippingAtPoint(*page, initialX, initialY);
+      const int clippingIndex =
+          clippings_.indexAt(*page, clippingPage(section->currentPage, section->pageCount), initialX, initialY);
       if (clippingIndex >= 0) {
         invalidatePageSnapshot();
-        const bool removed = CLIPPINGS.removeClippingAt(static_cast<size_t>(clippingIndex));
-        if (!removed) LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", clippingIndex);
-        clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;
-        showClippingMessage = true;
-        clippingMessageTime = millis();
+        clippings_.removeAt(clippingIndex);
         requestUpdate();
         return;
       }
@@ -1077,18 +1054,13 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     requestUpdate();
     return;
   }
-  const uint32_t layoutSignature = readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight));
 
   int marginTop, marginRight, marginBottom, marginLeft;
   renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
   marginTop += SETTINGS.screenMargin;
   marginLeft += SETTINGS.screenMargin;
 
-  std::string chapterTitle;
-  const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-  if (tocIndex >= 0) chapterTitle = epub->getTocItem(tocIndex).title;
-  std::string bookTitle = epub->getTitle();
-  std::string author = epub->getAuthor();
+  ClippingSource source = clippingSource(static_cast<uint16_t>(pageNumber), pageCount);
 
   pageSnapshotArmed_ = true;  // closing the selection redraws this page
   auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,
@@ -1099,24 +1071,20 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     return;
   }
   if (dragX >= 0) activity->continueDragFrom(dragX, dragY);
-  startActivityForResult(std::move(activity), [this, spineIndex, pageNumber, pageCount, layoutSignature,
-                                               bookTitle = std::move(bookTitle), author = std::move(author),
-                                               chapterTitle = std::move(chapterTitle)](const ActivityResult& result) {
+  startActivityForResult(std::move(activity), [this, source = std::move(source)](const ActivityResult& result) {
     if (result.isCancelled) {
       requestUpdate();
       return;
     }
     const auto& clipping = std::get<ClippingResult>(result.data);
     if (clipping.action == ClippingResult::Action::Unavailable) {
-      clippingMessage = StrId::STR_LOW_MEMORY_RETRY;
-      showClippingMessage = true;
-      clippingMessageTime = millis();
+      clippings_.showMessage(StrId::STR_LOW_MEMORY_RETRY);
       requestUpdate();
       return;
     }
-    const uint16_t startPage = static_cast<uint16_t>(pageNumber + clipping.startPageOffset);
-    const uint16_t endPage = static_cast<uint16_t>(pageNumber + clipping.endPageOffset);
-    if (section && currentSpineIndex == spineIndex && endPage < section->pageCount) {
+    const uint16_t startPage = static_cast<uint16_t>(source.pageNumber + clipping.startPageOffset);
+    const uint16_t endPage = static_cast<uint16_t>(source.pageNumber + clipping.endPageOffset);
+    if (section && currentSpineIndex == source.spineIndex && endPage < section->pageCount) {
       section->currentPage = endPage;
       currentPageVisibleOffset = section->getVisibleTextOffsetForPage(endPage);
     }
@@ -1141,19 +1109,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     const uint16_t paragraphIndex =
         section ? section->getParagraphIndexForPage(startPage).value_or(UINT16_MAX) : UINT16_MAX;
     invalidatePageSnapshot();
-    const auto addResult = CLIPPINGS.addClipping(
-        spineIndex, startPage, endPage, pageCount, clipping.startWordIndex, clipping.endWordIndex, clipping.wordCount,
-        chapterTitle.c_str(), paragraphIndex, clipping.text, layoutSignature, clipping.startOffset, clipping.endOffset);
-    bool exported = false;
-    if (addResult == ClippingStore::AddResult::Added) {
-      exported = ClippingsManager::saveClipping(bookTitle, author, chapterTitle, startPage + 1, clipping.text);
-    }
-    clippingMessage = addResult == ClippingStore::AddResult::LimitReached ? StrId::STR_CLIPPING_LIMIT_REACHED
-                      : exported                                          ? StrId::STR_CLIPPING_SAVED
-                      : addResult == ClippingStore::AddResult::Added      ? StrId::STR_CLIPPING_EXPORT_FAILED
-                                                                          : StrId::STR_CLIPPING_FAILED;
-    showClippingMessage = true;
-    clippingMessageTime = millis();
+    clippings_.save(source, clipping, paragraphIndex);
     requestUpdate();
   });
 }
@@ -1640,7 +1596,8 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
       // Buzzed while the finger is still down, so the reader feels when a hold took over from a tap.
       if (section && CLIPPINGS.hasClippings()) {
         auto page = section->loadPage(section->currentPage);
-        if (page && clippingAtPoint(*page, pressX, pressY) >= 0) {
+        if (page &&
+            clippings_.indexAt(*page, clippingPage(section->currentPage, section->pageCount), pressX, pressY) >= 0) {
           haptic_feedback::touchAction(/*longPress=*/true);
           startClipSelection(pressX, pressY);
           return true;
@@ -1651,7 +1608,9 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
         {
           RenderLock lock(*this);
           const VerticalPage* vpage = verticalSection->getPage();
-          onClipping = vpage && verticalClippingAtPoint(*vpage, pressX, pressY) >= 0;
+          onClipping = vpage && clippings_.indexAt(
+                                    *vpage, clippingPage(verticalSection->currentPage, verticalSection->pageCount),
+                                    pressX, pressY) >= 0;
         }
         if (onClipping) {
           haptic_feedback::touchAction(/*longPress=*/true);
@@ -1925,10 +1884,7 @@ void EpubReaderActivity::readerLoop() {
 
   if (stepAutoPageTurn()) return;
 
-  if (showClippingMessage && (millis() - clippingMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
-    showClippingMessage = false;
-    requestUpdate();
-  }
+  if (clippings_.expireMessage(ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS)) requestUpdate();
 
   // While the end-of-book suggestion menu is up it owns Confirm/Back/navigation, so it
   // gets this tick's input first and the long-press shortcuts below stay inert behind it
@@ -4448,8 +4404,8 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
     GUI.drawPopup(renderer, tr(STR_FONT_DAMAGED));
   }
 
-  if (showClippingMessage) {
-    GUI.drawPopup(renderer, I18N.get(clippingMessage));
+  if (clippings_.messageVisible()) {
+    GUI.drawPopup(renderer, I18N.get(clippings_.messageText()));
   }
 
   pageBufferStale = false;  // the page is back in the framebuffer
@@ -6191,38 +6147,6 @@ void EpubReaderActivity::repaintEarlyPageIfNeeded() {
   renderer.displayBuffer();
 }
 
-int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int y) const {
-  int top, right, bottom, left;
-  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-  const int fontId = effectiveReaderFontId();
-  const uint32_t signature = readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight));
-  uint16_t wordIndex = 0;
-  for (const auto& element : page.elements) {
-    if (element->getTag() != TAG_PageLine) continue;
-    const auto& line = static_cast<const PageLine&>(*element);
-    const auto& block = line.getBlock();
-    if (!block || !block->valid()) continue;
-    for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      const char* text = block->wordText(i);
-      if (!clippingText::hasVisibleText(text)) continue;
-      const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-      const int width = clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), block->laidOutWord(i), style);
-      if (width <= 0) continue;
-      const uint16_t index = wordIndex++;
-      const Rect rect =
-          clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin, left + SETTINGS.screenMargin, width);
-      if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) continue;
-      const auto range = block->wordSourceRange(i);
-      for (size_t j = 0; j < CLIPPINGS.clippingCount(); ++j) {
-        if (clippingContainsWord(*CLIPPINGS.clippingAt(j), currentSpineIndex, section->currentPage, section->pageCount,
-                                 signature, index, range.start, range.end))
-          return static_cast<int>(j);
-      }
-    }
-  }
-  return -1;
-}
-
 void EpubReaderActivity::recordTapLines(const Page& page, const int fontId, const int marginTop, const int marginLeft) {
   portENTER_CRITICAL(&tapLinesMux_);
   tapLinesValid_ = false;
@@ -6343,141 +6267,41 @@ bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, 
   return false;
 }
 
+ClippingPage EpubReaderActivity::clippingPage(const int page, const uint16_t pageCount) const {
+  int top, right, bottom, left;
+  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  return {static_cast<uint16_t>(currentSpineIndex),
+          static_cast<uint16_t>(page),
+          pageCount,
+          readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight)),
+          effectiveReaderFontId(),
+          top + SETTINGS.screenMargin,
+          left + SETTINGS.screenMargin};
+}
+
+ClippingSource EpubReaderActivity::clippingSource(const uint16_t pageNumber, const uint16_t pageCount) const {
+  std::string chapterTitle;
+  const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
+  if (tocIndex >= 0) chapterTitle = epub->getTocItem(tocIndex).title;
+  return {static_cast<uint16_t>(currentSpineIndex),
+          pageNumber,
+          pageCount,
+          readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight)),
+          epub->getTitle(),
+          epub->getAuthor(),
+          std::move(chapterTitle)};
+}
+
 bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int fontId, const int orientedMarginTop,
                                                 const int orientedMarginLeft) const {
   if (!section || !CLIPPINGS.hasClippings() || section->currentPage < 0 || section->currentPage >= section->pageCount) {
     return false;
   }
-
-  size_t chapterClippings = 0;
-  for (size_t i = 0; i < CLIPPINGS.clippingCount(); ++i) {
-    if (CLIPPINGS.clippingAt(i)->spineIndex == currentSpineIndex) ++chapterClippings;
-  }
-  if (!chapterClippings) return false;
-
-  const auto started = millis();
-  size_t highlightedWords = 0;
-  const uint16_t currentPage = static_cast<uint16_t>(section->currentPage);
-  const uint32_t layoutSignature = readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight));
-  const auto isHighlighted = [&](const uint16_t wordIndex, const TextBlock::SourceRange range) {
-    // ponytail: scan at most 256 C3 / 1024 S3 clippings per word; index by chapter if this becomes slow.
-    for (size_t index = 0; index < CLIPPINGS.clippingCount(); ++index) {
-      const Clipping& clipping = *CLIPPINGS.clippingAt(index);
-      if (clippingContainsWord(clipping, static_cast<uint16_t>(currentSpineIndex), currentPage, section->pageCount,
-                               layoutSignature, wordIndex, range.start, range.end))
-        return true;
-    }
-    return false;
-  };
-
-  const auto fillHighlight = [&](const int x, const int y, const int width, const int height) {
-    if (BoardConfig::isEegoA4() && renderer.getRenderMode() != GfxRenderer::BW) {
-      // Gray planes start at zero and use set bits for ink, opposite to B/W.
-      // MSB plane only: light gray.
-      if (renderer.getRenderMode() != GfxRenderer::GRAYSCALE_MSB) return;
-      for (int py = y + (y & 1); py < y + height; py += 2) {
-        for (int px = x + (x & 1); px < x + width; px += 2) renderer.drawPixel(px, py, false);
-      }
-    } else {
-      renderer.fillRectDither(x, y, width, height, Color::LightGray);
-    }
-  };
-
-  uint16_t pageWordIndex = 0;
-  for (const auto& element : page.elements) {
-    if (element->getTag() != TAG_PageLine) continue;
-    const auto& line = static_cast<const PageLine&>(*element);
-    const auto& block = line.getBlock();
-    if (!block || !block->valid()) continue;
-    bool hasPreviousHighlight = false;
-    int previousHighlightX = 0;
-    int previousHighlightWidth = 0;
-    for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      const char* text = block->wordText(i);
-      if (!clippingText::hasVisibleText(text)) continue;
-      const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-      int width = clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), block->laidOutWord(i), style);
-      if (width <= 0) continue;
-      const uint16_t wordIndex = pageWordIndex++;
-      if (!isHighlighted(wordIndex, block->wordSourceRange(i))) {
-        hasPreviousHighlight = false;
-        continue;
-      }
-
-      const Rect rect = clippingWordRect(renderer, fontId, line, i, orientedMarginTop, orientedMarginLeft, width);
-      const int x = rect.x;
-      const int y = rect.y;
-      width = rect.width;
-      if (width > 0) {
-        const int highlightRight = x + width;
-        const int previousHighlightRight = previousHighlightX + previousHighlightWidth;
-        if (hasPreviousHighlight && previousHighlightRight < x) {
-          fillHighlight(previousHighlightRight, y, x - previousHighlightRight, renderer.getLineHeight(fontId));
-        } else if (hasPreviousHighlight && highlightRight < previousHighlightX) {
-          fillHighlight(highlightRight, y, previousHighlightX - highlightRight, renderer.getLineHeight(fontId));
-        }
-        fillHighlight(x, y, width, renderer.getLineHeight(fontId));
-        previousHighlightX = x;
-        previousHighlightWidth = width;
-        hasPreviousHighlight = true;
-        ++highlightedWords;
-      } else {
-        hasPreviousHighlight = false;
-      }
-    }
-  }
-  LOG_DBG("CLIP", "Highlight pass: chapter_clips=%u highlighted_words=%u time=%lums",
-          static_cast<unsigned>(chapterClippings), static_cast<unsigned>(highlightedWords), millis() - started);
-  return highlightedWords != 0;
-}
-
-namespace {
-struct VerticalClipMatch {
-  int spineIndex;
-  uint16_t page;
-  uint16_t pageCount;
-  uint32_t signature;
-  uint16_t cellIndex = 0;
-  // hit test
-  int x = -1;
-  int y = -1;
-  int hit = -1;
-  // highlight pass
-  const GfxRenderer* renderer = nullptr;
-  size_t highlighted = 0;
-  uint32_t liveStart = UINT32_MAX;  // a clip selection in progress, drawn like a saved clipping
-  uint32_t liveEnd = 0;
-};
-
-int clippingIndexForCell(const VerticalClipMatch& m, const uint16_t cellIndex, const VerticalClipCell& cell) {
-  for (size_t j = 0; j < CLIPPINGS.clippingCount(); ++j) {
-    if (clippingContainsWord(*CLIPPINGS.clippingAt(j), static_cast<uint16_t>(m.spineIndex), m.page, m.pageCount,
-                             m.signature, cellIndex, cell.startOffset, cell.endOffset))
-      return static_cast<int>(j);
-  }
-  return -1;
-}
-}  // namespace
-
-int EpubReaderActivity::verticalClippingAtPoint(const VerticalPage& vpage, const int x, const int y) const {
-  if (!verticalSection || !CLIPPINGS.hasClippings()) return -1;
-  int top, right, bottom, left;
-  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-  VerticalClipMatch m{currentSpineIndex, static_cast<uint16_t>(verticalSection->currentPage),
-                      verticalSection->pageCount,
-                      readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight))};
-  m.x = x;
-  m.y = y;
-  forEachVerticalClipCell(
-      renderer, vpage, effectiveReaderFontId(), left + SETTINGS.screenMargin, top + SETTINGS.screenMargin, &m,
-      [](void* ctx, const VerticalClipCell& cell) {
-        auto& m = *static_cast<VerticalClipMatch*>(ctx);
-        const uint16_t index = m.cellIndex++;
-        if (m.x < cell.x || m.x >= cell.x + cell.width || m.y < cell.y || m.y >= cell.y + cell.height) return true;
-        m.hit = clippingIndexForCell(m, index, cell);
-        return m.hit < 0;
-      });
-  return m.hit;
+  ClippingPage at = clippingPage(section->currentPage, section->pageCount);
+  at.fontId = fontId;
+  at.marginTop = orientedMarginTop;
+  at.marginLeft = orientedMarginLeft;
+  return clippings_.drawHighlights(page, at);
 }
 
 void EpubReaderActivity::drawVerticalClippingHighlights(const VerticalPage& vpage, const int orientedMarginTop,
@@ -6486,33 +6310,11 @@ void EpubReaderActivity::drawVerticalClippingHighlights(const VerticalPage& vpag
       verticalSection->currentPage >= verticalSection->pageCount) {
     return;
   }
-  size_t chapterClippings = 0;
-  for (size_t i = 0; i < CLIPPINGS.clippingCount(); ++i) {
-    if (CLIPPINGS.clippingAt(i)->spineIndex == currentSpineIndex) ++chapterClippings;
-  }
-  const bool live = liveSelectionStart < liveSelectionEnd;
-  if (!chapterClippings && !live) return;
-
-  const auto started = millis();
-  VerticalClipMatch m{currentSpineIndex, static_cast<uint16_t>(verticalSection->currentPage),
-                      verticalSection->pageCount,
-                      readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight))};
-  m.renderer = &renderer;
-  m.liveStart = liveSelectionStart;
-  m.liveEnd = liveSelectionEnd;
-  forEachVerticalClipCell(renderer, vpage, effectiveReaderFontId(), orientedMarginLeft, orientedMarginTop, &m,
-                          [](void* ctx, const VerticalClipCell& cell) {
-                            auto& m = *static_cast<VerticalClipMatch*>(ctx);
-                            const bool inSelection = cell.startOffset < m.liveEnd && m.liveStart < cell.endOffset;
-                            const bool inClipping = clippingIndexForCell(m, m.cellIndex++, cell) >= 0 || inSelection;
-                            if (inClipping) {
-                              m.renderer->fillRectDither(cell.x, cell.y, cell.width, cell.height, Color::LightGray);
-                              m.highlighted++;
-                            }
-                            return true;
-                          });
-  LOG_DBG("CLIP", "Vertical highlight pass: chapter_clips=%u cells=%u time=%lums",
-          static_cast<unsigned>(chapterClippings), static_cast<unsigned>(m.highlighted), millis() - started);
+  if (!CLIPPINGS.hasClippings() && !clippings_.hasLiveSelection()) return;
+  ClippingPage at = clippingPage(verticalSection->currentPage, verticalSection->pageCount);
+  at.marginTop = orientedMarginTop;
+  at.marginLeft = orientedMarginLeft;
+  clippings_.drawHighlights(vpage, at);
 }
 
 void EpubReaderActivity::startVerticalClipSelection(const int initialX, const int initialY, const int dragX,
@@ -6538,14 +6340,11 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
       return;
     }
     if (initialX >= 0 && dragX < 0 && CLIPPINGS.hasClippings()) {
-      const int clippingIndex = verticalClippingAtPoint(*vpage, initialX, initialY);
+      const int clippingIndex = clippings_.indexAt(
+          *vpage, clippingPage(verticalSection->currentPage, verticalSection->pageCount), initialX, initialY);
       if (clippingIndex >= 0) {
         invalidatePageSnapshot();
-        const bool removed = CLIPPINGS.removeClippingAt(static_cast<size_t>(clippingIndex));
-        if (!removed) LOG_ERR("CLIP", "Failed to delete highlighted clipping %d", clippingIndex);
-        clippingMessage = removed ? StrId::STR_CLIPPING_REMOVED : StrId::STR_CLIPPING_DELETE_FAILED;
-        showClippingMessage = true;
-        clippingMessageTime = millis();
+        clippings_.removeAt(clippingIndex);
         requestUpdate();
         return;
       }
@@ -6563,9 +6362,7 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
     if (ESP.getMaxAllocHeap() < std::max(copyBytes, cellBytes) + 4 * 1024 ||
         ESP.getFreeHeap() < copyBytes + cellBytes + 8 * 1024) {
       LOG_ERR("CLIP", "Not enough heap to copy the vertical page (%u bytes)", static_cast<unsigned>(copyBytes));
-      clippingMessage = StrId::STR_LOW_MEMORY_RETRY;
-      showClippingMessage = true;
-      clippingMessageTime = millis();
+      clippings_.showMessage(StrId::STR_LOW_MEMORY_RETRY);
       requestUpdate();
       return;
     }
@@ -6582,14 +6379,12 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
   }
   if (!activity) {
     LOG_ERR("CLIP", "OOM: vertical clipping selection");
-    clippingMessage = StrId::STR_LOW_MEMORY_RETRY;
-    showClippingMessage = true;
-    clippingMessageTime = millis();
+    clippings_.showMessage(StrId::STR_LOW_MEMORY_RETRY);
     requestUpdate();
     return;
   }
   activity->setRepaintPage(this, &repaintPageForPanelThunk);
-  activity->setLiveSelection(this, &setLiveSelectionThunk);
+  activity->setLiveSelection(&clippings_, &ReaderClippings::setLiveSelection);
   activity->setCellPx(verticalCellPx(renderer, effectiveReaderFontId()));
   if (dragX >= 0) activity->continueDragFrom(dragX, dragY);
   if (buildViewportWidth == 0 || buildViewportHeight == 0) {
@@ -6597,28 +6392,17 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
     requestUpdate();
     return;
   }
-  const uint32_t layoutSignature = readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight));
-  const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
+  ClippingSource source = clippingSource(pageNumber, pageCount);
 
-  std::string chapterTitle;
-  const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
-  if (tocIndex >= 0) chapterTitle = epub->getTocItem(tocIndex).title;
-  std::string bookTitle = epub->getTitle();
-  std::string author = epub->getAuthor();
-
-  startActivityForResult(std::move(activity), [this, spineIndex, pageNumber, pageCount, layoutSignature,
-                                               bookTitle = std::move(bookTitle), author = std::move(author),
-                                               chapterTitle = std::move(chapterTitle)](const ActivityResult& result) {
-    setLiveSelectionThunk(this, UINT32_MAX, 0);  // the page goes back to saved clippings only
+  startActivityForResult(std::move(activity), [this, source = std::move(source)](const ActivityResult& result) {
+    ReaderClippings::setLiveSelection(&clippings_, UINT32_MAX, 0);  // the page goes back to saved clippings only
     if (result.isCancelled) {
       requestUpdate();
       return;
     }
     const auto& clipping = std::get<ClippingResult>(result.data);
     if (clipping.action == ClippingResult::Action::Unavailable) {
-      clippingMessage = StrId::STR_LOW_MEMORY_RETRY;
-      showClippingMessage = true;
-      clippingMessageTime = millis();
+      clippings_.showMessage(StrId::STR_LOW_MEMORY_RETRY);
       requestUpdate();
       return;
     }
@@ -6641,20 +6425,7 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
       return;
     }
     invalidatePageSnapshot();
-    const auto addResult =
-        CLIPPINGS.addClipping(spineIndex, pageNumber, pageNumber, pageCount, clipping.startWordIndex,
-                              clipping.endWordIndex, clipping.wordCount, chapterTitle.c_str(), UINT16_MAX,
-                              clipping.text, layoutSignature, clipping.startOffset, clipping.endOffset);
-    bool exported = false;
-    if (addResult == ClippingStore::AddResult::Added) {
-      exported = ClippingsManager::saveClipping(bookTitle, author, chapterTitle, pageNumber + 1, clipping.text);
-    }
-    clippingMessage = addResult == ClippingStore::AddResult::LimitReached ? StrId::STR_CLIPPING_LIMIT_REACHED
-                      : exported                                          ? StrId::STR_CLIPPING_SAVED
-                      : addResult == ClippingStore::AddResult::Added      ? StrId::STR_CLIPPING_EXPORT_FAILED
-                                                                          : StrId::STR_CLIPPING_FAILED;
-    showClippingMessage = true;
-    clippingMessageTime = millis();
+    clippings_.save(source, clipping, /*paragraphIndex=*/UINT16_MAX);
     requestUpdate();
   });
 }
@@ -6890,12 +6661,6 @@ int EpubReaderActivity::effectiveReaderFontId() const {
   return sdFontSystem.effectiveReaderFontId(fontScript());
 }
 
-void EpubReaderActivity::setLiveSelectionThunk(void* ctx, const uint32_t start, const uint32_t end) {
-  auto* reader = static_cast<EpubReaderActivity*>(ctx);
-  reader->liveSelectionStart = start;
-  reader->liveSelectionEnd = end;
-}
-
 int EpubReaderActivity::pageSnapshotIndex() const {
   if (verticalSection) return verticalSection->currentPage;
   return section ? section->currentPage : -1;
@@ -6906,7 +6671,7 @@ uint32_t EpubReaderActivity::pageSnapshotSignature() const {
 }
 
 void EpubReaderActivity::savePageSnapshot() {
-  if (pageSnapshotIndex() < 0 || liveSelectionStart != UINT32_MAX || !renderer.getFrameBuffer()) return;
+  if (pageSnapshotIndex() < 0 || clippings_.hasLiveSelection() || !renderer.getFrameBuffer()) return;
   const size_t bytes = renderer.getBufferSize();
   if (!pageSnapshot_) {
     pageSnapshot_ = HalMemory::allocatePsram(bytes);  // null without PSRAM: no snapshot
@@ -6919,7 +6684,7 @@ void EpubReaderActivity::savePageSnapshot() {
 }
 
 bool EpubReaderActivity::restorePageSnapshot() {
-  if (!pageSnapshotArmed_ || !pageSnapshot_ || pageSnapshotIndex() < 0 || liveSelectionStart != UINT32_MAX ||
+  if (!pageSnapshotArmed_ || !pageSnapshot_ || pageSnapshotIndex() < 0 || clippings_.hasLiveSelection() ||
       !renderer.getFrameBuffer() || pageSnapshotSpine_ != currentSpineIndex ||
       pageSnapshotPage_ != pageSnapshotIndex() || pageSnapshotSignature_ != pageSnapshotSignature()) {
     return false;
