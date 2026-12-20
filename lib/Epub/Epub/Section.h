@@ -13,6 +13,7 @@
 #include "Epub.h"
 #include "FootnoteEntry.h"
 #include "PageCountEstimate.h"
+#include "PagedChapter.h"
 #include "ReaderRenderSpec.h"
 
 class Page;
@@ -20,7 +21,7 @@ class GfxRenderer;
 class ChapterHtmlSlimParser;
 class CssParser;
 
-class Section {
+class Section final : public PagedChapter {
   std::shared_ptr<Epub> epub;
   const int spineIndex;
   GfxRenderer& renderer;
@@ -91,13 +92,6 @@ class Section {
   std::unique_ptr<Page> loadPageDuringBuild(int page, bool* lowMemory);
 
  public:
-  uint16_t pageCount = 0;
-  int currentPage = 0;
-  // Chapter text totals, 0 until the chapter is laid out to its end: every visible codepoint
-  // (the unit of the page offsets), and the same without furigana and whitespace.
-  uint32_t visibleChars = 0;
-  uint32_t readableChars = 0;
-
   // Constructor and destructor are out-of-line: BuildContext holds a unique_ptr to the
   // forward-declared ChapterHtmlSlimParser, whose full definition is only visible in the .cpp.
   // Below this largest block a build inflates its chapter in the lent framebuffer (32KB window plus
@@ -131,12 +125,12 @@ class Section {
   // yieldNow, when given, is asked after every parse step (1 KB of HTML); true ends the call early
   // so the caller can serve input. Either way the build keeps its state and resumes next call.
   bool buildSomeMore(int maxPages, uint32_t maxMillis = 0, bool (*yieldNow)() = nullptr);
-  bool isBuilding() const { return static_cast<bool>(build_); }
+  bool isBuilding() const override { return static_cast<bool>(build_); }
   bool isBuildComplete() const { return buildComplete_; }
   // Best-known total page count: the exact pageCount once finalized, or a smoothed byte-based
   // estimate (pages so far scaled by totalBytes/bytesConsumed, damped by an EMA) while a giant spine
   // is still building, so "page X of Y" / progress don't read off the small build watermark.
-  uint16_t estimatedTotalPages() const;
+  uint16_t estimatedTotalPages() const override;
   // keepPartial: the pages of an earlier build stay readable, for a build that stopped for a reason that
   // may pass, such as low memory.
   void abandonBuild(bool keepPartial);
@@ -166,7 +160,7 @@ class Section {
 
   // findAnchor() for several ids in one pass over the anchor map: pages[i] is the page of
   // anchors[i], or -1 if it is not reached yet / not in the chapter.
-  void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const;
+  void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const override;
 
   // True if this spine's unzipped HTML is already cached, so a build won't pay the (multi-second on a
   // giant spine) zip inflation. Lets the reader skip the indexing popup on a fast reopen/rebuild.

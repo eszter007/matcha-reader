@@ -8,6 +8,7 @@
 
 #include "Epub.h"
 #include "FootnoteEntry.h"
+#include "PagedChapter.h"
 #include "ReaderRenderSpec.h"
 #include "VerticalParsedText.h"
 
@@ -23,7 +24,7 @@ class HalFile;
 //     batch of laid-out pages is serialized to the cache file immediately and freed.
 //   - loadSectionFile() reads only the header + a per-page offset table (4 bytes/page).
 //   - getPage() loads the one requested page from SD on demand into a single-page cache.
-class VerticalSection {
+class VerticalSection final : public PagedChapter {
   std::shared_ptr<Epub> epub;
   const int spineIndex;
   GfxRenderer& renderer;
@@ -105,12 +106,6 @@ class VerticalSection {
   bool finishBuild(bool parseOk);
 
  public:
-  uint16_t pageCount = 0;
-  int currentPage = 0;
-  // Chapter text totals, 0 until the chapter is laid out to its end. See Section.
-  uint32_t visibleChars = 0;
-  uint32_t readableChars = 0;
-
   // Both out of line: BuildContext is only complete in the .cpp. The destructor abandons a build
   // that is still running.
   explicit VerticalSection(const std::shared_ptr<Epub>& epub, int spineIndex, GfxRenderer& renderer);
@@ -200,11 +195,11 @@ class VerticalSection {
   bool startBuild(const ReaderRenderSpec& spec);
   // `yieldNow`, when given, is polled during the slice; true ends it early (input is waiting).
   BuildStep buildSomeMore(uint32_t maxMillis, bool (*yieldNow)() = nullptr);
-  bool isBuilding() const { return static_cast<bool>(build_); }
+  bool isBuilding() const override { return static_cast<bool>(build_); }
   // The running build lost its file, so its next step fails.
   bool buildBroken() const;
   // Total pages: exact once built, estimated from the HTML parsed so far while building.
-  uint16_t estimatedTotalPages() const;
+  uint16_t estimatedTotalPages() const override;
   // Drops a running build and its partial file; the next load rebuilds the chapter.
   void abandonBuild();
   // abandonBuild(), keeping one page it already wrote. The page is read back after the build's
@@ -249,7 +244,7 @@ class VerticalSection {
   std::optional<int> getPageForAnchor(const std::string& anchor) const;
   // getPageForAnchor() for several ids in one pass over the anchor table: pages[i] is the page of
   // anchors[i], or -1 if the chapter has no such anchor.
-  void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const;
+  void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const override;
   // The chapter's links with the page each starts on, as Section::loadSectionFootnotes(). False, and an
   // empty list, while the chapter is still being laid out or when the list could not be read now.
   bool loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const;
