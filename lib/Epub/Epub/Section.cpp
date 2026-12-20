@@ -327,7 +327,11 @@ namespace {
 //       Words change. The framing is unchanged.
 // v127: upstream merge (their v81): Arabic ae (U+06D5) joins the letter before it. Words change. The
 //       framing is unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 127;
+// v128: text after hidden furigana stays, a list keeps its numbers after a hidden list inside it, tag
+//       names ignore case, a block's own direction wins over the body's, character spacing stays inside
+//       the right edge, and words joined by no-break spaces fill their lines. Lines move. The framing is
+//       unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 128;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

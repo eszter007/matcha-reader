@@ -140,6 +140,25 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 128 (fork numbering)
+
+Binary layout unchanged. These chapters are laid out differently, so cached pages are rebuilt:
+
+- Furigana hidden by CSS no longer hides text after it, and a hidden list no longer changes the
+  numbers of the list around it.
+- Tag names in capital letters (`<P>`, `<H1>`) are the same tags as in lower case.
+- A block inside a body with the other text direction keeps its own direction (`dir` or CSS
+  `direction`), e.g. `dir="ltr"` inside a right-to-left body.
+- Character spacing between the parts of a word counts in the line width, so right-aligned and
+  justified lines end at the right edge.
+- Words joined by no-break spaces that are wider than a line break at the last no-break space that
+  fits.
+
+### Version 127 (fork numbering)
+
+Binary layout unchanged. Arabic ae (U+06D5) now joins the letter before it, so words change and cached
+pages are rebuilt.
+
 ### Version 126 (fork numbering)
 
 Binary layout unchanged. A footnote label whose text arrived in several pieces lost the spaces
