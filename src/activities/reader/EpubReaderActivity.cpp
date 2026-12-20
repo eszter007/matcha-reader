@@ -1526,7 +1526,7 @@ void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
     RenderLock lock(*this);
     int held = 0;
     if (forward && section) {
-      const auto turns = splitQueuedForwardTurns(queued, section->isBuilding(), section->currentPage,
+      const auto turns = splitQueuedForwardTurns(queued, section->mayHaveMorePages(), section->currentPage,
                                                  static_cast<int>(section->pageCount));
       queued = turns.now;
       held = turns.held;
@@ -2033,8 +2033,8 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
     // A page saved under another layout can be past this chapter's end.
     verticalSection->currentPage = std::max(0, std::min(targetPage, verticalSection->pageCount - 1));
   } else if (section && section->currentPage != targetPage) {
-    // As above, but a still-building section lays out the rest on demand.
-    const int lastPage = section->isBuilding() ? targetPage : section->pageCount - 1;
+    // As above, but a section that is not complete lays out the rest on demand.
+    const int lastPage = section->mayHaveMorePages() ? targetPage : section->pageCount - 1;
     section->currentPage = std::max(0, std::min(targetPage, lastPage));
   }
   requestUpdate();
@@ -2617,11 +2617,11 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
 
   if (isForwardTurn) {
     // Advance within the section while there are (or may still be) more pages: either a built
-    // page ahead, or the section is still building (windowed), in which case more pages exist
-    // beyond the current watermark and layOutPageToShow() will lay them out. Only when
+    // page ahead, or the section is still building or a partial from an earlier build, in which case
+    // more pages exist beyond the current watermark and layOutPageToShow() will lay them out. Only when
     // the section is fully built AND we're on its last page do we move to the next spine -- using
     // the live pageCount alone would mistake the build watermark for the end of a giant spine.
-    if (curPage < pgCount - 1 || (section && !verticalSection && section->isBuilding())) {
+    if (curPage < pgCount - 1 || (section && !verticalSection && section->mayHaveMorePages())) {
       if (verticalSection)
         verticalSection->currentPage++;
       else if (section)
