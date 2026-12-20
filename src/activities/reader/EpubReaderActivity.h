@@ -831,6 +831,12 @@ class EpubReaderActivity final : public ReaderActivity {
   void startClipSelection(int initialX = -1, int initialY = -1, int dragX = -1, int dragY = -1);
   // Result of a word-lookup panel: a drag on its word handles opens clip selection there.
   void onLookupPanelResult(const ActivityResult& result);
+  // What the reader chose in clip selection. `vertical`: the selection came from a vertical page.
+  void onClipSelectionResult(const ClippingSource& source, bool vertical, const ActivityResult& result);
+  // False, with a redraw requested, until a render has set the viewport a clipping is anchored to.
+  bool canAnchorClipping();
+  // Top and left edge of the page text, screen margin included.
+  void clippingMargins(int& top, int& left) const;
   // Page `page` of the chapter for ReaderClippings, with the current settings.
   ClippingPage clippingPage(int page, uint16_t pageCount) const;
   ClippingSource clippingSource(uint16_t pageNumber, uint16_t pageCount) const;

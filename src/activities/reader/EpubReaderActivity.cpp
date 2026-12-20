@@ -993,16 +993,10 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     return;
   }
 
-  if (buildViewportWidth == 0 || buildViewportHeight == 0) {
-    LOG_ERR("CLIP", "Cannot anchor clipping before the reader viewport is initialized");
-    requestUpdate();
-    return;
-  }
+  if (!canAnchorClipping()) return;
 
-  int marginTop, marginRight, marginBottom, marginLeft;
-  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
-  marginTop += SETTINGS.screenMargin;
-  marginLeft += SETTINGS.screenMargin;
+  int marginTop, marginLeft;
+  clippingMargins(marginTop, marginLeft);
 
   ClippingSource source = clippingSource(static_cast<uint16_t>(pageNumber), pageCount);
 
@@ -1016,46 +1010,65 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   }
   if (dragX >= 0) activity->continueDragFrom(dragX, dragY);
   startActivityForResult(std::move(activity), [this, source = std::move(source)](const ActivityResult& result) {
-    if (result.isCancelled) {
-      requestUpdate();
-      return;
-    }
-    const auto& clipping = std::get<ClippingResult>(result.data);
-    if (clipping.action == ClippingResult::Action::Unavailable) {
-      clippings_.showMessage(StrId::STR_LOW_MEMORY_RETRY);
-      requestUpdate();
-      return;
-    }
-    const uint16_t startPage = static_cast<uint16_t>(source.pageNumber + clipping.startPageOffset);
+    onClipSelectionResult(source, /*vertical=*/false, result);
+  });
+}
+
+bool EpubReaderActivity::canAnchorClipping() {
+  if (buildViewportWidth != 0 && buildViewportHeight != 0) return true;
+  LOG_ERR("CLIP", "Cannot anchor clipping before the reader viewport is initialized");
+  requestUpdate();
+  return false;
+}
+
+void EpubReaderActivity::onClipSelectionResult(const ClippingSource& source, const bool vertical,
+                                               const ActivityResult& result) {
+  // The page goes back to saved clippings only.
+  if (vertical) ReaderClippings::setLiveSelection(&clippings_, UINT32_MAX, 0);
+  if (result.isCancelled) {
+    requestUpdate();
+    return;
+  }
+  const auto& clipping = std::get<ClippingResult>(result.data);
+  if (clipping.action == ClippingResult::Action::Unavailable) {
+    clippings_.showMessage(StrId::STR_LOW_MEMORY_RETRY);
+    requestUpdate();
+    return;
+  }
+  // A vertical selection never leaves its page.
+  if (!vertical) {
     const uint16_t endPage = static_cast<uint16_t>(source.pageNumber + clipping.endPageOffset);
     if (section && currentSpineIndex == source.spineIndex && endPage < section->pageCount) {
       section->currentPage = endPage;
       currentPageVisibleOffset = section->getVisibleTextOffsetForPage(endPage);
     }
-    if (clipping.action == ClippingResult::Action::Bookmark) {
-      addBookmark();
-      showBookmarkMessage = true;
-      bookmarkMessageTime = millis();
-      requestUpdate();
-      return;
-    }
-    if (clipping.action == ClippingResult::Action::Lookup) {
-      // The framebuffer still holds the selection bar and handles; the panel repaints the page under them.
-      openDictionaryWordSelect(/*pageOnScreen=*/false, clipping.firstWordX, clipping.firstWordY, clipping.text);
-      return;
-    }
-    if (clipping.action == ClippingResult::Action::Translate) {
-      // Repaint the page first so the selection card is gone from the panel's background.
-      pendingTranslationText = clipping.text;
-      openPanelAfterRender(PanelAfterRender::Translation);
-      return;
-    }
-    const uint16_t paragraphIndex =
-        section ? section->getParagraphIndexForPage(startPage).value_or(UINT16_MAX) : UINT16_MAX;
-    invalidatePageSnapshot();
-    clippings_.save(source, clipping, paragraphIndex);
+  }
+  if (clipping.action == ClippingResult::Action::Bookmark) {
+    addBookmark();
+    showBookmarkMessage = true;
+    bookmarkMessageTime = millis();
     requestUpdate();
-  });
+    return;
+  }
+  if (clipping.action == ClippingResult::Action::Lookup) {
+    // The framebuffer still holds the selection bar and handles; the panel repaints the page under them.
+    openDictionaryWordSelect(/*pageOnScreen=*/false, clipping.firstWordX, clipping.firstWordY, clipping.text);
+    return;
+  }
+  if (clipping.action == ClippingResult::Action::Translate) {
+    // Repaint the page first so the selection card is gone from the panel's background.
+    pendingTranslationText = clipping.text;
+    openPanelAfterRender(PanelAfterRender::Translation);
+    return;
+  }
+  uint16_t paragraphIndex = UINT16_MAX;
+  if (!vertical && section) {
+    const uint16_t startPage = static_cast<uint16_t>(source.pageNumber + clipping.startPageOffset);
+    paragraphIndex = section->getParagraphIndexForPage(startPage).value_or(UINT16_MAX);
+  }
+  invalidatePageSnapshot();
+  clippings_.save(source, clipping, paragraphIndex);
+  requestUpdate();
 }
 
 void EpubReaderActivity::openClippings() {
@@ -6218,16 +6231,23 @@ bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, 
   return false;
 }
 
-ClippingPage EpubReaderActivity::clippingPage(const int page, const uint16_t pageCount) const {
-  int top, right, bottom, left;
+void EpubReaderActivity::clippingMargins(int& top, int& left) const {
+  int right, bottom;
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  top += SETTINGS.screenMargin;
+  left += SETTINGS.screenMargin;
+}
+
+ClippingPage EpubReaderActivity::clippingPage(const int page, const uint16_t pageCount) const {
+  int top, left;
+  clippingMargins(top, left);
   return {static_cast<uint16_t>(currentSpineIndex),
           static_cast<uint16_t>(page),
           pageCount,
           readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight)),
           effectiveReaderFontId(),
-          top + SETTINGS.screenMargin,
-          left + SETTINGS.screenMargin};
+          top,
+          left};
 }
 
 ClippingSource EpubReaderActivity::clippingSource(const uint16_t pageNumber, const uint16_t pageCount) const {
@@ -6320,10 +6340,8 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
     pageNumber = static_cast<uint16_t>(verticalSection->currentPage);
     pageCount = verticalSection->pageCount;
     pageSnapshotArmed_ = true;  // the selection repaints this page, and so does its close
-    int marginTop, marginRight, marginBottom, marginLeft;
-    renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
-    marginTop += SETTINGS.screenMargin;
-    marginLeft += SETTINGS.screenMargin;
+    int marginTop, marginLeft;
+    clippingMargins(marginTop, marginLeft);
     activity =
         makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, VerticalPage(*vpage), useFurigana(), marginLeft,
                                                  marginTop, effectiveReaderFontId(), initialX, initialY);
@@ -6338,46 +6356,11 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
   activity->setLiveSelection(&clippings_, &ReaderClippings::setLiveSelection);
   activity->setCellPx(verticalCellPx(renderer, effectiveReaderFontId()));
   if (dragX >= 0) activity->continueDragFrom(dragX, dragY);
-  if (buildViewportWidth == 0 || buildViewportHeight == 0) {
-    LOG_ERR("CLIP", "Cannot anchor clipping before the reader viewport is initialized");
-    requestUpdate();
-    return;
-  }
+  if (!canAnchorClipping()) return;
   ClippingSource source = clippingSource(pageNumber, pageCount);
 
   startActivityForResult(std::move(activity), [this, source = std::move(source)](const ActivityResult& result) {
-    ReaderClippings::setLiveSelection(&clippings_, UINT32_MAX, 0);  // the page goes back to saved clippings only
-    if (result.isCancelled) {
-      requestUpdate();
-      return;
-    }
-    const auto& clipping = std::get<ClippingResult>(result.data);
-    if (clipping.action == ClippingResult::Action::Unavailable) {
-      clippings_.showMessage(StrId::STR_LOW_MEMORY_RETRY);
-      requestUpdate();
-      return;
-    }
-    if (clipping.action == ClippingResult::Action::Bookmark) {
-      addBookmark();
-      showBookmarkMessage = true;
-      bookmarkMessageTime = millis();
-      requestUpdate();
-      return;
-    }
-    if (clipping.action == ClippingResult::Action::Lookup) {
-      // The framebuffer still holds the selection bar and handles; the panel repaints the page under them.
-      openDictionaryWordSelect(/*pageOnScreen=*/false, clipping.firstWordX, clipping.firstWordY, clipping.text);
-      return;
-    }
-    if (clipping.action == ClippingResult::Action::Translate) {
-      // Repaint the page first so the selection card is gone from the panel's background.
-      pendingTranslationText = clipping.text;
-      openPanelAfterRender(PanelAfterRender::Translation);
-      return;
-    }
-    invalidatePageSnapshot();
-    clippings_.save(source, clipping, /*paragraphIndex=*/UINT16_MAX);
-    requestUpdate();
+    onClipSelectionResult(source, /*vertical=*/true, result);
   });
 }
 
