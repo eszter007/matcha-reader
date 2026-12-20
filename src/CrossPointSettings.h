@@ -421,9 +421,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t sideButtonActionForUp() const { return side_button::clampAction(upperSideButtonAction); }
   uint8_t sideButtonActionForDown() const { return side_button::clampAction(lowerSideButtonAction); }
 
-  // Right-to-left page turning for vertical (tategaki) EPUBs and manga. Global rather than a
-  // ReaderPrefs entry: it lives in the Controls screen, which a book cannot reach, so a per-book
-  // copy could never be changed once that book had prefs saved.
+  // Right-to-left page turning for vertical (tategaki) EPUBs and manga. Global, not one of the
+  // settings ReaderBookSettings pins to a book: it lives in the Controls screen, which a book cannot
+  // reach, so a per-book copy could never be changed once that book had prefs saved.
   uint8_t reversePageTurn = 0;
   // Whether Japanese (tategaki), Traditional Chinese (zhipai) and Simplified Chinese (zhipaiSimplified)
   // books open in vertical columns. A book's own choice overrides them. AUTOMATIC follows the book's declared page
@@ -483,7 +483,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Text profiles: books in each script keep their own font, size and spacing. The live fields
   // (fontFamily, sdFontFamilyName, fontPointSize, lineSpacing, characterSpacing, wordSpacing) hold
   // the Latin profile; a book in another script swaps its profile in while it is open
-  // (EpubReaderActivity), and Text Settings does the same while editing one from Settings.
+  // (ReaderBookSettings), and Text Settings does the same while editing one from Settings.
   enum class TextProfileId : uint8_t { Latin, Japanese, TraditionalChinese, SimplifiedChinese, Korean, Count };
   // Defaults match the live fields', so a settings file that never loads leaves usable profiles.
   struct TextProfile {
