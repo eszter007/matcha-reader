@@ -161,6 +161,32 @@ class ParsedText {
                    const std::vector<size_t>& lineBreakIndices,
                    const std::function<void(std::unique_ptr<TextBlock>, uint32_t)>& processLine,
                    const GfxRenderer& renderer, int fontId);
+  // The steps of extractLine() and their helpers.
+  struct LineLayout;
+  struct LineWidth {
+    int words = 0;
+    size_t gapCount = 0;  // gaps that justified text may stretch
+    int naturalGaps = 0;  // spaces and kerning between the words, before justification
+  };
+  void copyLineRuby(LineLayout& line) const;
+  void copyLineWords(LineLayout& line) const;
+  LineWidth measureLine(const LineLayout& line) const;
+  // Fills line.xPos and puts the words of the line in visual order.
+  void placeWordsInVisualOrder(LineLayout& line);
+  // Moves the line's words and ruby out into the scratch vectors.
+  void moveWordsToVisualOrder(LineLayout& line, std::vector<std::string>& reorderedRubyScratch);
+  LineWidth measureReorderedLine(const LineLayout& line) const;
+  int reorderedLineStart(const LineLayout& line, int contentWidth) const;
+  void placeWordsRightToLeft(LineLayout& line) const;
+  void placeWordsLeftToRight(LineLayout& line) const;
+  // Index in the paragraph's word arrays of the word drawn at idx, after the words were placed.
+  size_t logicalWordAt(const LineLayout& line, size_t idx) const;
+  uint8_t focusBoundaryAt(const LineLayout& line, size_t idx) const;
+  void collectLineLinks(LineLayout& line) const;
+  void collectDisplayForms(LineLayout& line) const;
+  // Also marks the first word of the paragraph and adds the hyphen flag to line.styles.
+  void collectSourceRanges(LineLayout& line) const;
+  void measureFocusSplits(LineLayout& line) const;
   std::vector<uint16_t> calculateWordWidths(const GfxRenderer& renderer, int fontId);
   // Drop the first `consumed` tokens, keeping every parallel per-word array in lockstep.
   void consumeWords(size_t consumed);
