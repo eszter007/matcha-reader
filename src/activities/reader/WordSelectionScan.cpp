@@ -259,6 +259,7 @@ void WordSelectionScan::initFromVerticalPage(const VerticalPage& page, const int
     const bool numberRun = run && !runText.empty() && isDigitCp(decodeFirst(runText));
     if (g.renderKind == VerticalGlyph::RotatedRun && !numberRun) continue;
     if (VerticalParsedText::isImageMarker(g.codepoint)) continue;  // an inline image, not text
+    if (g.renderKind == VerticalGlyph::ListMarker) continue;
     const int x = g.column < columnX.size() && columnX[g.column] >= 0 ? columnX[g.column] : g.x;
     const int y = std::max(0, verticalCellTop(page, i, cellPx));
     GlyphRef ref{static_cast<uint16_t>(x), static_cast<uint16_t>(y), g.column, g.row, g.codepoint, g.paragraphIndex, 0};

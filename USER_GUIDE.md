@@ -1589,6 +1589,11 @@ from its kana the first time you open it.
 **Text sizes.** Vertical text keeps the sizes the book sets: titles and headings are larger, notes smaller. A larger
 character takes more room down its column, and a column is as wide as the largest text in it.
 
+**Lists.** A list item has its number or bullet above its text, in its first column. All columns of the item start
+lower than the text around the list, and a list inside a list starts lower still. Numbers stand upright without a full
+stop and always count from 1. The book chooses between numbers, bullets and no marker. With **Embedded Style** off,
+numbered lists have numbers and all other lists have bullets.
+
 **Furigana.** The reader shows the furigana that a book already has. It cannot add furigana itself. For a book
 without them, you can add them once on a computer before copying the book to the card:
 
@@ -1739,6 +1744,8 @@ vertical columns. Every other Chinese book opens horizontally. To open Chinese b
 in **Settings → Reader → Text Settings → Traditional Chinese** for Traditional Chinese books, or **Simplified
 Chinese** for Simplified ones, to **On** or **Off**. **Vertical Text** in the reader toolbar's **Page** panel
 (**Reader Menu Style** set to **Toolbar**) overrides it for one book and is saved with that book.
+
+Lists look the same as in vertical Japanese text: see **Lists** in [6.3 Japanese Books](#63-japanese-books).
 
 #### Fonts and the Interface
 

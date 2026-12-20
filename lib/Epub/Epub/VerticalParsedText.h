@@ -10,6 +10,7 @@
 
 #include "BookFontMap.h"
 #include "FootnoteEntry.h"
+#include "ListMarkers.h"
 
 class GfxRenderer;
 
@@ -74,7 +75,18 @@ struct VerticalGlyph {
   //   SmallKanaCorner  - small (yoon/sokuon) kana placed toward the cell's
   //                      top-right corner; x,y is the cell's top-left and
   //                      codepoint holds the character.
-  enum RenderKind : uint8_t { Upright = 0, RotatedRun = 1, RotatedPunct = 2, SmallKanaCorner = 3, UprightRun = 4 };
+  //   ListMarker       - the number or bullet of a list item, upright and centred
+  //                      in one cell; x,y is the cell top-left, the text pool
+  //                      holds it and codepoint is 0. Not part of the book's
+  //                      text: whatever reads or counts text leaves it out.
+  enum RenderKind : uint8_t {
+    Upright = 0,
+    RotatedRun = 1,
+    RotatedPunct = 2,
+    SmallKanaCorner = 3,
+    UprightRun = 4,
+    ListMarker = 5
+  };
 
   // Packed to 20 bytes: every page buffer, page read and lookup copy holds hundreds of
   // these. The on-disk record is unchanged; visitGlyphFields() in VerticalSection.cpp widens the
@@ -111,7 +123,7 @@ struct VerticalGlyph {
   static constexpr uint16_t MAX_GRID_CELLS = std::numeric_limits<uint8_t>::max();
 };
 static_assert(sizeof(VerticalGlyph) == 20, "VerticalGlyph packing");
-static_assert(VerticalGlyph::UprightRun < (1u << 3), "renderKind bit-field too narrow");
+static_assert(VerticalGlyph::ListMarker < (1u << 3), "renderKind bit-field too narrow");
 static_assert((EpdFontFamily::RUBY_CONTINUE << 1) - 1 < (1u << 7), "style bit-field too narrow");
 
 // One screen's worth of vertically laid out text, ready to hand to
@@ -281,7 +293,14 @@ class VerticalParsedText {
     uint8_t scale8 = 8;
     uint8_t fontSlot = 0;  // see VerticalGlyph::fontSlot
     uint8_t linkId = 0;    // see VerticalGlyph::linkId
+    uint8_t listRows = 0;  // cells the columns of a list item start further down
+    // A list item's marker, a run of its own before the item's text: without text, and at the offset of
+    // the text after it. Its text starts listRows down, the marker listMarkerRows() above that.
+    ListMarker marker{};
   };
+  // Cells a marker takes along the column: a number keeps an empty one after it, or it would read as one
+  // with a digit that starts the text.
+  static uint8_t listMarkerRows(const ListMarker& marker) { return !marker.visible() ? 0 : marker.isNumber() ? 2 : 1; }
 
   // continuesPreviousParagraph: pass true when this call carries the NEXT CHUNK of a paragraph
   // whose earlier chunks were already added (VerticalSection chunks large paragraphs to bound
@@ -439,6 +458,18 @@ class VerticalParsedText {
   static constexpr uint32_t IMAGE_MARKER_BASE = 0xF0000;
   static bool isImageMarker(uint32_t cp) { return cp >= IMAGE_MARKER_BASE && cp < IMAGE_MARKER_BASE + 0x10000; }
   void addInlineImage(std::string info, uint16_t columns, int widthPx);
+
+  // List markers: stream entries past the last Unicode codepoint, so no text rule applies to them.
+  static constexpr uint32_t LIST_NUMBER_BASE = 0x110000;                    // + the number
+  static constexpr uint32_t LIST_BULLET_BASE = LIST_NUMBER_BASE + 0x10000;  // + the CssListStyleType
+  static bool isListMarker(const uint32_t cp) { return cp >= LIST_NUMBER_BASE; }
+  static uint32_t codepointOf(const ListMarker& marker) {
+    return marker.isNumber() ? LIST_NUMBER_BASE + marker.number : LIST_BULLET_BASE + static_cast<uint32_t>(marker.type);
+  }
+  static ListMarker listMarkerOf(const uint32_t cp) {
+    if (cp >= LIST_BULLET_BASE) return {static_cast<CssListStyleType>(cp - LIST_BULLET_BASE), 0};
+    return {CssListStyleType::Decimal, static_cast<uint16_t>(cp - LIST_NUMBER_BASE)};
+  }
   // Horizontal distance between two column origins, for sizing an inline image in columns.
   int columnAdvancePx() const;
   void setColumnGapPx(int gapPx) { columnGapPx_ = gapPx; }
@@ -470,7 +501,8 @@ class VerticalParsedText {
   uint16_t rubyScale_ = 128;
 
   struct PendingChar {
-    uint32_t codepoint{};
+    uint32_t codepoint : 24 = 0;  // a character, or an image or list marker
+    uint32_t listRows : 8 = 0;    // see RubyRun::listRows
     uint32_t paragraphIndex : 19 = 0;
     uint32_t fontSlot : 5 = 0;  // see VerticalGlyph::fontSlot
     uint32_t linkId : 8 = 0;    // see VerticalGlyph::linkId
@@ -539,6 +571,7 @@ class VerticalParsedText {
   bool blockOpen_ = false;                             // a markBlockStart with no markBlockEnd yet
   VerticalBlockParams activeBlock_;                    // valid while inBox_
   bool blockContinuationColumn_ = false;               // current column wraps mid-paragraph
+  uint8_t listRows_ = 0;  // RubyRun::listRows of the paragraph being placed, capped to the column
   // Geometry snapshot from the last layoutPages() call so finalizePendingPage() (called outside
   // layoutPages) can still close an open box rect on the final page.
   int boxGeomCellPx_ = 0;

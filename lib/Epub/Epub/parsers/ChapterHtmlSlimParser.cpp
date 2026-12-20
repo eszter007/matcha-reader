@@ -2599,53 +2599,19 @@ void ChapterHtmlSlimParser::startHeading(const CssStyle& cssStyle, const float e
   updateEffectiveInlineStyle();
 }
 
-void ChapterHtmlSlimParser::openList(const XML_Char* name, const CssStyle& cssStyle) {
-  // Track list nesting for list-style-type markers: <ol> counts decimal by
-  // default, <ul> draws discs; the element's own list-style-type overrides.
-  // Called from startBlock(), so the block CSS of a list --
-  // ul { margin-left: 2.5em } indents, vertical margins, page-breaks -- lays out
-  // through the same stack push/pop every other container gets.
-  if (listDepth < kMaxListDepth) {
-    ListCtx ctx;
-    ctx.counter = 0;
-    ctx.type = cssStyle.hasListStyleType() ? cssStyle.listStyleType
-                                           : (name[0] == 'o' ? CssListStyleType::Decimal : CssListStyleType::Disc);
-    listStack[listDepth] = ctx;
-  }
-  listDepth++;
+static std::optional<CssListStyleType> ownListType(const CssStyle& cssStyle) {
+  return cssStyle.hasListStyleType() ? std::optional(cssStyle.listStyleType) : std::nullopt;
 }
 
 void ChapterHtmlSlimParser::addListMarker(const CssStyle& cssStyle) {
   if (!currentTextBlock) return;
-  // Marker per list-style-type: the li's own value wins, else the
-  // enclosing list's (bullet when the li sits outside any tracked list).
-  // Markers are synthetic text: anchor them at the current visible offset.
-  ListCtx* ctx = listDepth > 0 ? &listStack[std::min(listDepth, kMaxListDepth) - 1] : nullptr;
-  const CssListStyleType type =
-      cssStyle.hasListStyleType() ? cssStyle.listStyleType : (ctx ? ctx->type : CssListStyleType::Disc);
-  switch (type) {
-    case CssListStyleType::NoMarker:
-      break;
-    case CssListStyleType::Decimal:
-      if (ctx) {
-        char marker[8];
-        snprintf(marker, sizeof(marker), "%u.", static_cast<unsigned>(++ctx->counter));
-        currentTextBlock->addWord(marker, EpdFontFamily::REGULAR, false, false, 0, visibleTextOffset);
-        break;
-      }
-      [[fallthrough]];  // decimal without a list context: plain bullet
-    case CssListStyleType::Disc:
-      currentTextBlock->addWord("\xe2\x80\xa2", EpdFontFamily::REGULAR, false, false, 0,
-                                visibleTextOffset);  // •
-      break;
-    case CssListStyleType::Circle:
-      currentTextBlock->addWord("\xe2\x97\x8b", EpdFontFamily::REGULAR, false, false, 0,
-                                visibleTextOffset);  // ○
-      break;
-    case CssListStyleType::Square:
-      currentTextBlock->addWord("\xe2\x96\xa0", EpdFontFamily::REGULAR, false, false, 0,
-                                visibleTextOffset);  // ■
-      break;
+  const ListMarker marker = listMarkers.nextItem(ownListType(cssStyle));
+  if (marker.visible()) {
+    char text[ListMarker::TEXT_SIZE];
+    marker.format(text);
+    if (marker.isNumber()) strcat(text, ".");
+    // Markers are not part of the book's text: anchor them at the current visible offset.
+    currentTextBlock->addWord(text, EpdFontFamily::REGULAR, false, false, 0, visibleTextOffset);
   }
   listItemBulletOnly = true;
 }
@@ -2703,8 +2669,10 @@ void ChapterHtmlSlimParser::startBlock(const XML_Char* name, const std::string& 
   forcedBreakTaken = false;
   updateEffectiveInlineStyle();
 
-  if (strcmp(name, "ol") == 0 || strcmp(name, "ul") == 0) {
-    openList(name, cssStyle);
+  // The block CSS of a list (margins, page breaks) went through the same stack as any other container's.
+  const bool ordered = strcmp(name, "ol") == 0;
+  if (ordered || strcmp(name, "ul") == 0) {
+    listMarkers.open(depth, ordered, ownListType(cssStyle));
   }
 
   if (strcmp(name, "li") == 0) {
@@ -3408,8 +3376,8 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     self->closeBoxBlock();
   }
 
-  if (!insideSkippedSubtree && (strcmp(name, "ol") == 0 || strcmp(name, "ul") == 0)) {
-    if (self->listDepth > 0) self->listDepth--;
+  if (strcmp(name, "ol") == 0 || strcmp(name, "ul") == 0) {
+    self->listMarkers.close(self->depth);
   }
 
   // Closing a footnote link — create entry from collected text and href
@@ -3560,7 +3528,7 @@ bool ChapterHtmlSlimParser::beginParse() {
   blockStyleStack.reserve(8);
   blockStyleStack.push_back(rootBlockStyle);
 
-  listDepth = 0;
+  listMarkers.clear();
   tableDepth = 0;
   insideTableCell = false;
   tableRowStacked = false;

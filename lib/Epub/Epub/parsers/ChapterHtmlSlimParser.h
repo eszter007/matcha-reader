@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "Epub/FootnoteEntry.h"
+#include "Epub/ListMarkers.h"
 #include "Epub/ParsedText.h"
 #include "Epub/RubyGlossary.h"
 #include "Epub/blocks/ImageBlock.h"
@@ -264,15 +265,7 @@ class ChapterHtmlSlimParser {
   // Per-word font from an inline font-size (see StyleStackEntry::fontIdOverride); 0 = block font.
   int32_t effectiveWordFontId = 0;
 
-  // Ordered/unordered list nesting for list-style-type markers. Fixed-depth
-  // stack: nesting past kMaxListDepth reuses the innermost tracked context.
-  struct ListCtx {
-    uint16_t counter = 0;
-    CssListStyleType type = CssListStyleType::Disc;
-  };
-  static constexpr int kMaxListDepth = 8;
-  ListCtx listStack[kMaxListDepth];
-  int listDepth = 0;
+  ListMarkers listMarkers;
 
   static constexpr size_t MAX_GRID_TABLE_COLUMNS = 4;
   static constexpr size_t MAX_GRID_TABLE_CELL_WORDS = 32;
@@ -466,7 +459,6 @@ class ChapterHtmlSlimParser {
   void startLineBreak();
   void startBlock(const XML_Char* name, const std::string& classAttr, const CssStyle& cssStyle,
                   const BlockStyle& ownStyle, int baseFontId);
-  void openList(const XML_Char* name, const CssStyle& cssStyle);
   void addListMarker(const CssStyle& cssStyle);
   void startInlineTag(const XML_Char* name, const CssStyle& cssStyle);
   void startBold(const CssStyle& cssStyle);

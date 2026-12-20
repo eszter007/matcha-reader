@@ -82,6 +82,48 @@ SizedCell sizedCell(const SizedCell& body, const uint8_t scale8) {
   return c;
 }
 
+// A list item's marker, centred in its cell. Bullets are drawn as shapes: many fonts lack some of them.
+void drawListMarker(GfxRenderer& renderer, const int fontId, const char* text, const int cellLeft, const int cellTop,
+                    const SizedCell& sized, const bool black) {
+  const auto* p = reinterpret_cast<const unsigned char*>(text);
+  const uint32_t first = utf8NextCodepoint(&p);
+  if (first < '0' || first > '9') {
+    const bool ring = first == 0x25CB;
+    const bool square = first == 0x25A0;
+    const int side = std::max(3, sized.cellPx * (ring ? 4 : 3) / 10);
+    const int hole = ring ? side - 2 * std::max(1, side / 8) : 0;
+    const int left = cellLeft + (sized.cellPx - side) / 2;
+    const int top = cellTop + (sized.cellPx - side) / 2;
+    for (int row = 0; row < side; ++row) {
+      for (int col = 0; col < side; ++col) {
+        const int dx = 2 * col + 1 - side, dy = 2 * row + 1 - side;  // in half pixels from the centre
+        const int distance = dx * dx + dy * dy;
+        if (square || (distance <= side * side && distance >= hole * hole)) {
+          renderer.drawPixel(left + col, top + row, black);
+        }
+      }
+    }
+    return;
+  }
+  // Two digits may stand a little over the cell. A longer number is scaled down to about that width.
+  const int maxWidth = sized.cellPx * 5 / 4;
+  int width = sized.at(renderer.getRenderAdvanceX(fontId, text, EpdFontFamily::REGULAR));
+  int scale = sized.scale;
+  if (strlen(text) > 2 && width > maxWidth) {
+    scale = scale * maxWidth / width;
+    width = maxWidth;
+  }
+  const auto at = [scale](const int v) { return (v * scale + 128) / 256; };
+  const int ascender = at(renderer.getFontAscenderSize(fontId));
+  int y = cellTop + sized.baselineInCell - ascender;
+  GlyphInk ink;
+  if (measureGlyphInk(renderer, fontId, first, EpdFontFamily::REGULAR, &ink) && ink.height > 0) {
+    y = cellTop + (sized.cellPx - at(ink.height)) / 2 + at(ink.top) - ascender;
+  }
+  renderer.drawTextScaled(fontId, cellLeft + (sized.cellPx - width) / 2, y, text, static_cast<uint16_t>(scale), black,
+                          EpdFontFamily::REGULAR);
+}
+
 // Returns the cell size it drew with, so a caller needing the same geometry (ruby) reuses it
 // instead of re-deriving it -- every derivation probes the reference glyph out of the SD font.
 int drawGlyphs(GfxRenderer& renderer, const VerticalPage& page, int fontId, int offsetX, int offsetY, bool black) {
@@ -151,6 +193,11 @@ int drawGlyphs(GfxRenderer& renderer, const VerticalPage& page, int fontId, int 
     int dy = cellTop;
     if (g.renderKind == VerticalGlyph::Upright || g.renderKind == VerticalGlyph::UprightRun) {
       dy = cellTop + sized.baselineInCell - sized.ascender;
+    }
+
+    if (g.renderKind == VerticalGlyph::ListMarker) {
+      drawListMarker(renderer, gFont, page.glyphText(g), dx, cellTop, sized, black);
+      continue;
     }
 
     if (g.renderKind == VerticalGlyph::RotatedRun) {
@@ -286,7 +333,7 @@ void VerticalTextBlock::render(GfxRenderer& renderer, int fontId, int rubyFontId
     if (gi < segmentEnd) continue;  // set with the group that starts before it
     const VerticalGlyph& g = page_.glyphs[gi];
     if (VerticalParsedText::isImageMarker(g.codepoint) || g.renderKind == VerticalGlyph::RotatedRun ||
-        g.renderKind == VerticalGlyph::UprightRun) {
+        g.renderKind == VerticalGlyph::UprightRun || g.renderKind == VerticalGlyph::ListMarker) {
       continue;
     }
 

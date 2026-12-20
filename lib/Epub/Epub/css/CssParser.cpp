@@ -1988,6 +1988,7 @@ CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& cs
     vs.fontScaleOfParent = cssFontSizeIsParentRelative(css);
   }
   if (css.defined.fontFamily) vs.fontSlot = bookfonts::slotForFamily(css.fontFamilyKey);
+  if (css.hasListStyleType()) vs.listTypePlus1 = static_cast<uint8_t>(static_cast<uint8_t>(css.listStyleType) + 1);
   return vs;
 }
 
@@ -2044,6 +2045,7 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
     if (vs.borderEdges != 0) existing.borderEdges = vs.borderEdges;
     if (vs.indentEm >= 0) existing.indentEm = vs.indentEm;
     if (vs.fontSlot != 0) existing.fontSlot = vs.fontSlot;
+    if (vs.listTypePlus1 != 0) existing.listTypePlus1 = vs.listTypePlus1;
     if (vs.fontScale32 != 0) {
       existing.fontScale32 = vs.fontScale32;
       existing.fontScaleOfParent = vs.fontScaleOfParent;
@@ -2262,7 +2264,7 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     }
     if (!lenOk) break;
     uint8_t displayVal, verticalAlignVal, borderVal;
-    uint8_t emphasisVal, variantVal, listTypeVal;  // v11 record tail; unused by the vertical engine
+    uint8_t emphasisVal, variantVal, listTypeVal;  // v11 record tail; the vertical engine takes the list type only
     // inkMode (v14) is read only to keep the stream aligned -- the vertical engine paints no
     // block backgrounds, so a panel there would be a new feature, not a regression to avoid.
     // (font-size is lens[11]. line-height is lens[12] and is skipped: a column's advance is the
@@ -2308,6 +2310,8 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     css.defined.paddingTop = (definedBits & (1u << 9)) != 0;
     css.borderEdges = borderVal;
     css.defined.border = (definedBits & (1u << 18)) != 0;
+    css.listStyleType = static_cast<CssListStyleType>(listTypeVal);
+    css.defined.listStyleType = (definedBits & (1u << 21)) != 0;
     css.fontSize = lengthOf(lens[11]);
     css.defined.fontSize = (definedBits & (1u << 22)) != 0;
     css.fontFamilyKey = static_cast<uint16_t>(familyVal[0] | familyVal[1] << 8);

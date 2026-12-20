@@ -268,7 +268,7 @@ void ClipSelectionActivity::prewarmVerticalPage() {
       verticalPage->glyphs.begin(), verticalPage->glyphs.end(), uint8_t{0},
       [](const uint8_t m, const VerticalGlyph& g) { return static_cast<uint8_t>(m | (1u << (g.style & 0x03))); });
   if (styleMask == 0) styleMask = 1 << EpdFontFamily::REGULAR;
-  const std::string pageText = PageTextExtractor::fromVerticalPage(*verticalPage);
+  const std::string pageText = PageTextExtractor::fromVerticalPage(*verticalPage, -1, /*listMarkers=*/true);
   fcm->prewarmCache(fontId, pageText.c_str(), styleMask, /*accumulate=*/false);
 }
 

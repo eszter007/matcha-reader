@@ -24,6 +24,7 @@ void verticalColumnXs(const VerticalPage& page, std::vector<int>& columnX) {
   std::vector<bool> columnUpright(page.columnCount, false);
   for (const VerticalGlyph& g : page.glyphs) {
     if (g.column >= columnX.size() || VerticalParsedText::isImageMarker(g.codepoint)) continue;
+    if (g.renderKind == VerticalGlyph::ListMarker) continue;
     const bool upright = g.renderKind == VerticalGlyph::Upright;
     if (upright && !columnUpright[g.column]) {
       columnUpright[g.column] = true;

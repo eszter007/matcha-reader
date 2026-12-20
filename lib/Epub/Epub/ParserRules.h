@@ -27,8 +27,7 @@ inline constexpr const char* BLOCK_TAGS[] = {"p",     "li",      "div",     "br"
                                              "aside", "section", "article", "figure", "figcaption", "pre"};
 // The BLOCK_TAGS that the vertical reader does not treat as paragraphs:
 // br: the vertical reader adds a line break inside the paragraph.
-// ol, ul: the vertical reader draws no list numbers or bullets; the li tags are the paragraphs.
-inline constexpr const char* HORIZONTAL_ONLY_BLOCK_TAGS[] = {"br", "ol", "ul"};
+inline constexpr const char* HORIZONTAL_ONLY_BLOCK_TAGS[] = {"br"};
 
 // Upper and lower case count as the same here. The horizontal reader makes the name lower case first.
 inline bool isVerticalBlockTag(const char* name) {

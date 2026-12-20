@@ -286,6 +286,29 @@ namespace {
 std::filesystem::path vstylesPath(const std::string& dir) { return std::filesystem::path(dir) / "css_vstyles.cache"; }
 }  // namespace
 
+TEST_F(CssParserTest, VerticalStylesCarryTheListType) {
+  {
+    CssParser parser(cachePath());
+    ASSERT_TRUE(loadCss(parser, "ul { list-style-type:none } .a { list-style-type:disc } .b { margin-top:1em }"));
+    ASSERT_TRUE(parser.saveToCache());
+    std::vector<CssParser::VerticalBlockRule> built;
+    ASSERT_EQ(parser.collectVerticalStyles(built), 3u);
+  }
+  CssParser reopened(cachePath());
+  ASSERT_TRUE(reopened.loadFromCache());
+  std::vector<CssParser::VerticalBlockRule> rules;
+  ASSERT_EQ(reopened.collectVerticalStyles(rules), 3u);
+  for (const auto& rule : rules) {
+    if (rule.tagHash == CssParser::blockSelectorHash("ul", 2)) {
+      EXPECT_EQ(rule.style.listType(), CssListStyleType::NoMarker);
+    } else if (rule.classHash == CssParser::blockSelectorHash("a", 1)) {
+      EXPECT_EQ(rule.style.listType(), CssListStyleType::Disc);
+    } else {
+      EXPECT_FALSE(rule.style.listType());
+    }
+  }
+}
+
 // A reopened book (a new parser) reads the collected table back instead of scanning the rules.
 TEST_F(CssParserTest, VerticalStylesSurviveAReopenPerFilter) {
   std::vector<CssParser::VerticalBlockRule> all, textOnly;

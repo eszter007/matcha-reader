@@ -25,17 +25,17 @@ TEST(ParserRules, BothReadersStartAParagraphAtTheSharedTags) {
   for (const char* tag : HEADER_TAGS) EXPECT_TRUE(isVerticalBlockTag(tag)) << tag;
 }
 
-TEST(ParserRules, OnlyTheHorizontalReaderStartsAParagraphAtTheseTags) {
-  for (const char* tag : {"br", "ol", "ul", "BR", "Ol", "UL"}) {
+TEST(ParserRules, OnlyTheHorizontalReaderStartsAParagraphAtABreak) {
+  for (const char* tag : {"br", "BR"}) {
     EXPECT_FALSE(isVerticalBlockTag(tag)) << tag;
   }
-  for (const char* tag : {"br", "ol", "ul", "pre"}) EXPECT_TRUE(isListedBlockTag(tag)) << tag;
+  EXPECT_TRUE(isListedBlockTag("br"));
   // An exception that is not a block tag would be a typing mistake.
   for (const char* tag : HORIZONTAL_ONLY_BLOCK_TAGS) EXPECT_TRUE(isListedBlockTag(tag)) << tag;
 }
 
 TEST(ParserRules, VerticalReaderIgnoresCase) {
-  for (const char* tag : {"P", "Div", "H1", "h6", "BLOCKQUOTE", "FigCaption", "PRE"}) {
+  for (const char* tag : {"P", "Div", "H1", "h6", "BLOCKQUOTE", "FigCaption", "Ol", "UL", "PRE"}) {
     EXPECT_TRUE(isVerticalBlockTag(tag)) << tag;
   }
 }
