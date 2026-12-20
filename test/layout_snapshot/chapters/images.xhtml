@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>images</title>
+<style>
+.w50 { width: 50% }
+.w100 { width: 100% }
+.w-px { width: 100px }
+.w-huge { width: 3000px }
+.w-zero { width: 0 }
+.h-px { height: 60px }
+.h-huge { height: 3000px }
+.h-zero { height: 0 }
+.h-em { height: 2em }
+.both { width: 100px; height: 100px }
+.both-huge { width: 3000px; height: 3000px }
+.both-zero { width: 0; height: 0 }
+.padded { margin: 20px; padding: 5px }
+.gone { display: none }
+img.gone-as-img { display: none }
+.shown { display: block }
+.deep { margin: 0 3em }
+.low { margin-top: 2em; padding-top: 2em }
+</style>
+</head>
+<body>
+<img src="900x500.png"/>
+<p>An image in the text <img src="60x40.png"/> and the text after it.</p>
+<p>A word<img src="60x40.png"/>around an image</p>
+<div class="padded"><img src="120x90.png"/><p>A caption under it</p></div>
+<div class="padded">Text first<img src="120x90.png"/></div>
+<p><img class="w50" src="400x200.png"/></p>
+<div class="padded"><img class="w50" src="400x200.png"/></div>
+<p><img class="w100" src="50x50.png"/></p>
+<p><img class="w-px" src="400x200.png"/></p>
+<p><img class="w-zero" src="400x200.png"/></p>
+<p><img class="w-huge" src="300x200.png"/></p>
+<p><img class="w-px" src="100x2000.png"/></p>
+<p><img class="h-px" src="300x200.png"/><img class="h-em" src="300x200.png"/><img class="h-zero" src="300x200.png"/></p>
+<p><img class="h-px" src="3000x100.png"/></p>
+<p><img class="h-huge" src="300x200.png"/></p>
+<p><img class="h-huge" src="5x3000.png"/></p>
+<p><img class="both" src="300x200.png"/><img class="both" src="200x300.png"/><img class="both-zero" src="300x200.png"/></p>
+<p><img class="both-huge" src="300x200.png"/></p>
+<p>Text above an image of the whole page.</p>
+<img src="440x600.png"/>
+<p>Text between.</p>
+<img src="900x500.png"/>
+<img src="500x900.png"/>
+<div class="padded"><img src="430x560.png"/></div>
+<p>An image with the size at the end of the file: <img src="150x100-late.png"/></p>
+<p>Not in the book:</p><img src="missing.png"/>
+<p>Extracted, but no size in it: <img src="0x0-late.png"/></p>
+<p>Extracted, no decoder: <img src="90x60-late.webp"/></p>
+<p>No decoder:</p><img src="drawing.svg" alt="A drawing"/><p>and</p><img src="drawing.svg"/><img alt="Only alt text"/><img alt=""/>
+<p>Text<img src="drawing.svg" alt="alt in a paragraph"/> behind</p>
+<p>In another folder: <img src="../pictures/70x50%2Epng"/></p>
+<p>No extension: <img src="70x50"/></p>
+<p>Fragment: <img src="70x50.png#part"/></p>
+<svg xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="80x60.png"/><image href="80x50.png"/><image src="80x40.png" href="1x1.png"/></svg>
+<p>Hidden: <img class="gone" src="60x40.png"/><img style="display: none" src="60x40.png"/>none <image class="gone-as-img" src="60x40.png"/><img class="shown" src="60x40.png"/><img style="width: 50px" src="60x40.png"/></p>
+<p>wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww<img class="gaiji" src="g.png"/></p>
+<p>A rare letter: <img class="gaiji" src="gaiji-u9ad9.png" alt="髙"/>橋, <img class="gaiji" src="g.png"/> and wo<img class="gaiji" src="g.png" alt="r"/>d.</p>
+<p><img src="200x180.png"/></p><p><img src="200x180.png"/></p><p><img src="200x180.png"/></p><p><img src="200x180.png"/></p>
+<p>Flat and narrow: <img class="both" src="3000x2.png"/><img class="both" src="2x3000.png"/><img class="w-px" src="3000x2.png"/><img class="w-huge" src="1x3000.png"/><img class="h-px" src="2x3000.png"/><img class="h-huge" src="1x3000.png"/><img class="h-huge" src="3000x2.png"/></p>
+<img src="3000x1.png"/><img src="2x3000.png"/>
+<div class="deep"><div class="deep"><div class="deep"><div class="deep"><div class="deep">
+<img class="w50" src="400x200.png"/></div></div></div></div></div>
+<img src="440x600.png"/><div class="low"><img src="380x520.png"/></div>
+<div class="low"><img src="430x580.png"/></div>
+<p>No width or no height: <img src="0x40.png"/><img class="both" src="40x0.png"/><img class="w-px" src="0x40.png"/><img class="h-px" src="40x0.png"/></p>
+<p>The end.</p>
+</body>
+</html>

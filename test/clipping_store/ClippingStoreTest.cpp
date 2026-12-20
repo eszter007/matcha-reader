@@ -2,6 +2,9 @@
 #include <HalStorage.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstring>
+
 namespace {
 using Result = ClippingStore::AddResult;
 Result add(ClippingStore& store, const std::string& text = "one", const char* title = "Chapter") {
@@ -53,6 +56,36 @@ TEST(ClippingStore, AllocationFailureKeepsOldIndexAndUnloadReleasesIt) {
   EXPECT_EQ(store.clippingAt(0), nullptr);
   EXPECT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
   EXPECT_EQ(store.clippingCount(), 16u);
+}
+
+TEST(ClippingStore, NewClippingIsCountedOnlyOnceItIsSaved) {
+  fake::reset();
+  static ClippingStore store;
+  static size_t mostCounted;
+  ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
+  ASSERT_EQ(add(store), Result::Added);
+  fake::onWrite = [] { mostCounted = std::max(mostCounted, store.clippingCount()); };
+
+  for (const bool failed : {true, false}) {
+    mostCounted = 0;
+    fake::failWrite = failed ? 5 : -1;
+    EXPECT_EQ(add(store, "two"), failed ? Result::SaveFailed : Result::Added);
+    EXPECT_EQ(mostCounted, 1u);
+    EXPECT_EQ(store.clippingCount(), failed ? 1u : 2u);
+  }
+
+  Clipping remote;
+  strcpy(remote.id, "remote");
+  mostCounted = 0;
+  EXPECT_TRUE(store.applyRemote(remote, "three", false));
+  EXPECT_EQ(mostCounted, 2u);
+  EXPECT_EQ(store.clippingCount(), 3u);
+  store.unload();
+  ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
+  std::string text;
+  EXPECT_TRUE(store.readClippingText(2, text));
+  EXPECT_EQ(text, "three");
+  store.unload();
 }
 
 TEST(ClippingStore, CountLimitAndHeaderLimitsRoundTrip) {

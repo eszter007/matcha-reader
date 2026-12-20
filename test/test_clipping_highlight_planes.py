@@ -67,7 +67,7 @@ int main() {
   grayPlanes = false;
   assert(!usePairedPass());
   const int fontId = 0, orientedMarginTop = 0, orientedMarginLeft = 0;
-  const bool absoluteImageGrayscale = false;
+  bool absoluteImageGrayscale = false;
   bool needsTextGrayscale = true;
   auto useFurigana = [] { return false; };
   auto drawClippingHighlights = [&](Page&, int, int, int) { assert(++order == 1); };
@@ -78,6 +78,12 @@ int main() {
   assert(order == 3);
   order = 0;
   needsTextGrayscale = false;
+  renderGrayscalePass();
+  assert(order == 3);
+  // Absolute planes replace the whole page on other boards too.
+  BoardConfig::a4 = false;
+  absoluteImageGrayscale = true;
+  order = 0;
   renderGrayscalePass();
   assert(order == 3);
 }

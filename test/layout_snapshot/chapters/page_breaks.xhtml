@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>page_breaks</title>
+<style>
+.before { page-break-before: always }
+.after { page-break-after: always }
+.together { page-break-inside: avoid }
+.with-next { page-break-after: avoid }
+.framed-before { page-break-before: always; border: 1px solid black; padding: 4px }
+</style>
+</head>
+<body>
+<p class="before">A break before the first block makes no empty page.</p>
+<p>Every line of this paragraph is plain text that only fills the page.</p>
+<p class="before">On its own page. Every line of this paragraph is plain text that only fills the page.</p>
+<div class="before"><p>First in a block that breaks once.</p><p>Second in it.</p></div>
+<p class="after">The page ends after this.</p>
+<p>Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page.</p>
+<p class="together">Kept in one piece. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page.</p>
+<p>Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page.</p>
+<p class="with-next">Stays with the next one.</p>
+<p>Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page.</p>
+<div class="framed-before">Framed on a new page.<p>And a paragraph in it.</p></div>
+<h2>A heading in running text</h2>
+<p>Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page.</p>
+<p>Every line of this paragraph is plain text that only fills the page.</p>
+<h2>A heading near the end of a page</h2>
+<p>Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page.</p>
+<p>Short.</p>
+<p>Every line of this paragraph is plain text that only fills the page. Every line of this paragraph is plain text that only fills the page.</p>
+<p class="after">The last block ends its page, and no empty one follows.</p>
+</body>
+</html>

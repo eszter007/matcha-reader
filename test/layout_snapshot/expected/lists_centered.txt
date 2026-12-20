@@ -1,0 +1,89 @@
+page 0 paragraph=1 item=10 text=0
+  style reader center? margin=0,0,0,27
+  line 27,0
+    ¶130:•@1+1  153:First@1+5  235:item@7+4
+  line 27,58
+    ¶19:•@11+1  42:Second@11+6  141:item,@18+5  214:which@24+5  290:is@30+2  328:long@33+4
+  line 27,97
+    0:enough@38+6  94:to@45+2  129:take@48+4  190:a@53+1  212:second@55+6  316:line@62+4  376:on@67+2
+  line 27,136
+    155:the@70+3  195:page.@74+5
+  line 27,194
+    ¶102:•@80+1  126:With@80+4  175:a@85+1  196:list@87+4  252:in@92+2  288:it@95+2
+  line 27,252
+    ¶163:1.@97+2  199:one@97+3
+  line 27,310
+    ¶171:2.@100+2  196:two@100+3
+  style reader center? margin=0,0,0,54
+  line 54,368
+    ¶140:○@103+1  160:circle@103+6
+  style reader center? margin=0,0,0,27
+  line 27,426
+    ¶160:3.@109+2  190:three@109+5
+  line 27,484
+    ¶111:•@114+1  132:After@114+5  213:the@120+3  252:list@124+4
+  style reader center?
+  line 0,542
+    ¶153:1.@129+2  189:Decimal@129+7
+page 1 paragraph=2 item=19 text=136
+  style reader center?
+  line 0,0
+    ¶72:2.@136+2  95:A@136+1  124:paragraph@138+9  250:in@148+2  284:an@151+2  321:item@154+4
+  line 0,58
+    ¶109:and@158+3  153:a@162+1  175:second@164+6  280:one@171+3
+  line 0,116
+    ¶134:■@174+1  162:Own@174+3  216:marker@178+6
+  line 0,174
+    ¶123:3.@184+2  153:Number@184+6  255:three@191+5
+  style reader center? margin=0,0,0,27
+  line 27,232
+    ¶153:■@197+1  181:Square@197+6
+  line 27,290
+    ¶130:■@203+1  158:Bold@203+4/b  236:item@208+4
+  line 27,348
+    ¶138:No@213+2  185:marker@216+6
+  style reader center?
+  line 0,406
+    ¶48:•@223+1  71:Discs@223+5  167:in@229+2  201:a@232+1  223:numbered@234+8  341:list@243+4
+  line 0,464
+    ¶75:•@248+1  96:An@248+2  140:item@251+4  194:outside@256+7  294:a@264+1  315:list@266+4
+  line 0,522
+    ¶21:•@271+1  42:A@271+1  71:numbered@273+8  190:one@282+3  248:outside@286+7  348:a@294+1  369:list@296+4
+page 2 paragraph=2 item=29 text=301
+  style reader center?
+  line 0,0
+    ¶193:1.@301+2  227:1@301+1
+  line 0,58
+    ¶197:1.@302+2  233:2@302+1
+  line 0,116
+    ¶195:1.@303+2  231:3@303+1
+  line 0,174
+    ¶194:1.@304+2  230:4@304+1
+  line 0,232
+    ¶192:1.@305+2  228:5@305+1
+  line 0,290
+    ¶197:1.@306+2  233:6@306+1
+  line 0,348
+    ¶195:1.@307+2  232:7@307+1
+  line 0,406
+    ¶194:1.@308+2  230:8@308+1
+  line 0,464
+    ¶198:2.@309+2  223:9@309+1
+  line 0,522
+    ¶188:3.@310+2  216:10@310+2
+page 3 paragraph=3 item=33 text=312
+  style reader center?
+  line 0,0
+    ¶132:4.@312+2  165:nine@312+4  230:again@317+5
+  line 0,58
+    ¶157:2.@322+2  180:1@322+1  205:again@324+5
+  line 0,116
+    ¶205:1.@330+2
+  line 0,174
+    ¶182:2.@330+2  207:Span@330+4
+  line 0,232
+    ¶124:3.@334+2  154:Break@334+5  247:first@340+5
+  line 0,290
+    ¶120:After@346+5  201:the@352+3  240:lists.@356+6
+chapter
+  characters=363 readable=302 popups=0

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>blocks</title>
+<style>
+body { font-size: 0.8em }
+p.around { margin: 1em 2em; padding: 4px 6px }
+p.indent { text-indent: 1.5em }
+p.no-indent { text-indent: 0 }
+p.hanging { margin-left: 1.5em; text-indent: -1.5em }
+p.percent { margin-left: 5%; text-indent: 10% }
+p.left { text-align: left }
+p.right { text-align: right }
+p.center { text-align: center }
+p.justify { text-align: justify }
+p.big { font-size: 1.2em; margin-left: 1em }
+p.small { font-size: 0.85em }
+p.tight { line-height: 1 }
+p.loose { line-height: 2 }
+p.tracked { letter-spacing: 2px }
+p.upper { text-transform: uppercase }
+p.caps { font-variant: small-caps }
+.dark { color: #ffffff; background-color: #000000; padding: 6px }
+.shade { background-color: #dddddd; padding: 4px }
+div.outer { margin-left: 1em; text-align: right }
+div.inner { margin-left: 1em; padding-right: 1em }
+blockquote { margin: 0.8em 1.5em }
+figcaption { font-size: 0.8em; text-align: center }
+aside { margin: 1em }
+hr.wide { margin: 20px 2em; padding: 3px }
+.gone { display: none }
+.shown { display: block }
+span.line { border: 1px solid black }
+</style>
+</head>
+<body>
+bare text before the first block<p>The first paragraph of the page runs over more than one line so that its justification shows up here.</p>
+<p class="around">Margins and padding on every side make this column narrower than the one above it, and push it down.</p>
+<p class="indent">A first line indent moves only the first line of a paragraph, and the second line starts at the margin.</p>
+<p class="no-indent">No indent at all, which the book asks for, on a paragraph that also takes two lines of the page.</p>
+<p class="hanging">A hanging indent pulls the first line back out of the margin, as a list of contents does it.</p>
+<p class="percent">Percentages are measured against the width of the page, for the margin and for the indent.</p>
+<p class="left">Left aligned text leaves the right edge ragged over the lines of this paragraph, whatever its length.</p>
+<p class="right">Right aligned text leaves the left edge ragged over the lines of this paragraph, whatever its length.</p>
+<p class="center">Centered text leaves both edges ragged over the lines of this paragraph, whatever its length is.</p>
+<p class="justify">Justified text fills every line but the last one, so the gaps between the words are wider there.</p>
+<p class="big">Bigger text with a margin in its own, bigger em.</p>
+<p class="small">Smaller text that is set with another font size of the ladder than the text around it.</p>
+<p class="tight">Tight lines stand close together, one under the other, in this paragraph of two lines.</p>
+<p class="loose">Loose lines stand far apart, one under the other, in this paragraph of two lines.</p>
+<p class="tracked">Tracked letters stand apart, and so do the words, on both lines of this one.</p>
+<p class="upper">upper case by css</p>
+<p class="caps">Small Caps by CSS</p>
+<p class="dark">White text on a black panel that is two lines high, so that the padding shows above and below.</p>
+<p class="shade">Black text on a gray panel.</p>
+<div class="outer">Text of the outer block.<div class="inner">Text of the inner block, which takes its alignment from the outer one.<p>A paragraph inside both.</p>tail of the inner</div>tail of the outer</div>
+<blockquote>A quote <blockquote><p>with a quote in it, set in from both sides a second time, over two lines.</p></blockquote> and the rest of it.</blockquote>
+<section><article><p>In a section and an article.</p></article></section>
+<aside><p>An aside with a margin.</p></aside>
+<figure><p>Figure text</p><figcaption>The caption under it</figcaption></figure>
+<p>Before the rule</p><hr/><p>between the rules</p><hr class="wide"/><p>after the rules<hr/>and in one</p>
+<p>One line<br/>and the next<br/><br/>and one after a gap, long enough to take a second line of its own.</p>
+<br/>
+<p>After a break between paragraphs.</p>
+<br/><br/>
+<p>After two of them.</p>
+<p>Text running into a<div>block</div>and out of it again</p>
+<p class="gone">This paragraph is not shown.</p><div class="gone"><p>Nor <b>is</b> this.</p></div>
+<p>Visible <span class="gone">hidden</span> visible <span hidden="hidden">hidden</span> visible <b HIDDEN="">hidden</b> visible.</p>
+<div epub:type="pagebreak">12</div><span role="doc-pagebreak">13</span><span epub:type="bodymatter" role="none">kept</span>
+<ruby>base<rp><b>(</b></rp><rt>ruby</rt><rp>)</rp></ruby>
+<p class="shown">Shown, and <span class="line">a framed span</span> has no frame.</p>
+<p>The <script>var x = "no";</script><style>p { color: red }</style>last paragraph.</p>
+</body>
+</html>

@@ -108,6 +108,14 @@ TEST_F(ReaderClippingsTest, NeighbouringWordsAreOneUnbrokenHighlight) {
   EXPECT_EQ(renderer.fills, (std::vector<Fill>{{15, 120, 24, 16}, {39, 120, 6, 16}, {45, 120, 24, 16}}));
 }
 
+TEST_F(ReaderClippingsTest, HighlightIsAsWideAsTheScaledText) {
+  const Page page = horizontalPage();
+  clip(8, 11);  // "six", the last word of the line
+  renderer.faceScale = 2;
+  EXPECT_TRUE(clippings.drawHighlights(page, PAGE));
+  EXPECT_EQ(renderer.fills, (std::vector<Fill>{{75, 120, 48, 16}}));
+}
+
 TEST_F(ReaderClippingsTest, AnotherChaptersClippingIsNotShown) {
   const Page page = horizontalPage();
   clip(0, 7, SPINE + 1);

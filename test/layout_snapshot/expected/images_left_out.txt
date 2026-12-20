@@ -1,0 +1,81 @@
+page 0 paragraph=19 item=0 text=0
+  style reader justify?
+  line 0,0
+    ¶14:An@2+2  63:image@5+5  147:in@11+2  188:the@14+3  233:text@18+4  292:and@24+3  343:the@28+3  388:text@32+4
+  line 0,39
+    0:after@37+5  74:it.@43+3
+  line 0,78
+    ¶14:A@47+1  44:word@49+4  110:around@53+6  198:an@60+2  235:image@63+5
+  style reader justify? margin=20,20,0,20 padding=5,5,0,5
+  line 25,142
+    ¶14:A@69+1  43:caption@71+7  152:under@79+5  222:it@85+2
+  style reader justify? margin=20,20,20,20 padding=5,5,10,5
+  line 25,206
+    ¶14:Text@88+4  77:first@93+5
+  style reader justify? margin=20,0,20,0 padding=5,0,5,0
+  line 0,300
+    ¶14:Text@112+4  76:above@117+5  161:an@123+2  199:image@126+5  279:of@132+2  323:the@135+3  365:whole@139+5
+  line 0,339
+    0:page.@145+5
+  style reader justify?
+  line 0,403
+    ¶14:Text@152+4  77:between.@157+8
+  style reader justify? margin=20,0,20,0 padding=5,0,5,0
+  line 0,467
+    ¶14:An@169+2  62:image@172+5  146:with@178+4  207:the@183+3  251:size@187+4  320:at@192+2  353:the@195+3  397:end@199+3
+  line 0,506
+    0:of@203+2  43:the@206+3  83:file:@210+5
+page 1 paragraph=29 item=0 text=217
+  style reader justify?
+  line 0,0
+    ¶14:Not@217+3  69:in@221+2  105:the@224+3  145:book:@228+5
+  line 0,39
+    ¶14:Extracted,@234+10  169:but@245+3  214:no@249+2  254:size@252+4  321:in@257+2  357:it:@260+3
+  line 0,78
+    ¶14:Extracted,@265+10  169:no@276+2  209:decoder:@279+8
+  line 0,117
+    ¶14:No@289+2  61:decoder:@292+8
+  line 0,156
+    ¶14:and@300+3
+  line 0,195
+    ¶14:Text@304+4  77:behind@309+6
+  line 0,234
+    ¶14:In@316+2  55:another@319+7  157:folder:@327+7
+  line 0,273
+    ¶14:No@336+2  61:extension:@339+10
+  line 0,312
+    ¶14:Fragment:@351+9
+  line 0,351
+    ¶14:Hidden:@363+7  103:none@371+4
+  line 0,390
+    ¶14:wwwwwwwwwwwwwwwwwwwwww-@377+22/hyphen
+  line 0,429
+    0:wwwwwwwwwwwwwwwwwwwwwww-@399+23/hyphen
+  line 0,468
+    0:wwwwwwwwwwwwwwwwwwwwwww-@422+23/hyphen
+  line 0,507
+    0:wwwwwwwwwwwwwwwwwwwwwww-@445+23/hyphen
+  line 0,546
+    0:wwwwwwwwwwwwwwwwwwwwwww-@468+23/hyphen
+page 2 paragraph=37 item=0 text=491
+  style reader justify?
+  line 0,0
+    0:wwwwwwwwwwwwwwwwwwwwwww-@491+23/hyphen
+  line 0,39
+    0:wwwwwwwwwwwwwwwwwwwwwww-@514+23/hyphen
+  line 0,78
+    0:wwwwwwwwwwwwwwwwwwwwwww-@537+23/hyphen
+  line 0,117
+    0:wwwwwwwwwwwwwwww@560+16
+  line 0,156
+    ¶14:A@577+1  43:rare@579+4  107:letter:@584+7  192:橋,@592+2  243:and@596+3  290:wo@600+2  334:d.@602+2
+  line 0,195
+    ¶14:Flat@606+4  74:and@611+3  120:narrow:@615+7
+  style reader justify? margin=54,0,0,0 padding=108,0,0,0
+  line 0,396
+    ¶14:No@629+2  62:width@632+5  129:or@638+2  170:no@641+2  210:height:@644+7
+  style reader justify?
+  line 0,435
+    ¶14:The@653+3  61:end.@657+4
+chapter
+  characters=662 readable=542 popups=0

@@ -1,0 +1,402 @@
+page 0 paragraph=1 item=0 text=0
+  style reader justify
+  line 0,0
+    ¶16:Text@1+4  92:before@6+6
+  style reader justify?
+  line 0,44
+    ¶16:The@12+3
+  style reader left
+  line 0,88
+    ¶16:Name@23+4/b
+  line 0,132
+    ¶16:Light@27+5/b
+  line 0,176
+    ¶16:Heavy@32+5/b
+  rule 0,221 300x1
+  line 0,224
+    ¶16:one@38+3
+  line 0,268
+    ¶16:right@41+5
+  line 0,312
+    ¶16:bold@46+4
+  rule 0,357 300x1
+  line 0,360
+    ¶16:both@51+4
+  line 0,404
+    ¶16:italic@55+6
+  line 0,448
+    ¶16:a@61+1  40:cell@63+4  107:with@68+4  172:more@73+4
+  line 0,492
+    0:words@78+5  100:than@84+4  161:fit@89+3  213:on@93+2  261:a@96+1
+  line 0,536
+    0:single@98+6  111:line@105+4
+  rule 0,581 300x1
+page 1 paragraph=1 item=0 text=110
+  style reader justify?
+  line 0,0
+    ¶16:Between@110+7  146:the@118+3  190:tables.@122+7
+  style reader left margin=0,0,0,4
+  line 4,47
+    ¶16:framed@130+6
+  style reader left margin=0,0,0,154
+  line 154,47
+    ¶16:by@136+2
+  line 154,91
+    0:attribute@139+9
+  box 0,44 150x94 top=1/0 right=1/0 bottom=1/0 left=1/0
+  box 150,44 149x94 top=1/0 right=1/0 bottom=1/0 left=1/0
+  style reader left margin=0,0,0,4
+  line 4,141
+    ¶16:a@149+1  40:wide@151+4
+  style reader left margin=0,0,0,154
+  line 154,141
+    ¶16:frame@155+5
+  box 0,138 150x50 top=4/0 right=4/0 bottom=4/0 left=4/0
+  box 150,138 149x50 top=4/0 right=4/0 bottom=4/0 left=4/0
+  style reader left margin=0,0,0,4
+  line 4,188
+    ¶16:no@161+2
+  style reader left margin=0,0,0,154
+  line 154,188
+    ¶16:frame@163+5
+  rule 0,233 300x1
+  style reader left margin=0,0,0,4
+  line 4,236
+    ¶16:framed@169+6
+  style reader left margin=0,0,0,154
+  line 154,236
+    ¶16:by@175+2  57:CSS@178+3
+  rule 0,281 300x1
+  style reader left margin=0,0,0,4
+  line 4,284
+    ¶16:both@182+4
+  style reader left margin=0,0,0,154
+  line 154,284
+    ¶16:framed@186+6
+  rule 0,329 300x1
+  style reader left margin=0,0,0,4
+  line 4,332
+    ¶16:framed@193+6
+  style reader left margin=0,0,0,154
+  line 154,332
+    ¶16:by@199+2  57:a@202+1  81:cell@204+4
+  rule 0,377 300x1
+  style reader left margin=0,0,0,4
+  line 4,380
+    ¶16:second@208+6
+  style reader left margin=0,0,0,154
+  line 154,380
+    ¶16:row@214+3
+  rule 0,425 300x1
+  style reader left
+  line 0,428
+    ¶16:two@218+3  76:columns@222+7
+  line 0,472
+    ¶16:one@229+3
+  rule 0,517 300x1
+  line 0,520
+    ¶16:a@232+1
+page 2 paragraph=1 item=0 text=233
+  style reader left
+  line 0,0
+    ¶16:b@233+1
+  line 0,44
+    ¶16:c@234+1
+  rule 0,89 300x1
+  line 0,92
+    ¶16:two@236+3  76:rows@240+4
+  line 0,136
+    ¶16:one@244+3
+  rule 0,181 300x1
+  line 0,184
+    ¶16:beside@247+6
+  rule 0,229 300x1
+  style reader left margin=0,0,0,4
+  line 4,232
+    ¶16:after@253+5
+  style reader left margin=0,0,0,154
+  line 154,232
+    ¶16:them@258+4
+  rule 0,277 300x1
+  style reader left
+  line 0,280
+    ¶16:all@263+3  61:rows@267+4
+  line 0,324
+    ¶16:one@271+3
+  rule 0,369 300x1
+  line 0,372
+    ¶16:x@274+1
+  line 0,416
+    ¶16:y@275+1
+  rule 0,461 300x1
+  line 0,464
+    ¶16:z@276+1
+  line 0,508
+    ¶16:w@277+1
+  rule 0,553 300x1
+  line 0,556
+    ¶16:huge@279+4
+page 3 paragraph=3 item=1 text=283
+  style reader left
+  line 0,0
+    ¶16:span@283+4
+  rule 0,45 300x1
+  line 0,48
+    ¶16:p@287+1
+  line 0,92
+    ¶16:q@288+1
+  rule 0,137 300x1
+  line 0,140
+    ¶16:not@290+3  74:a@294+1  98:number@296+6
+  line 0,184
+    ¶16:empty@302+5
+  line 0,228
+    ¶16:one@307+3
+  rule 0,273 300x1
+  line 0,276
+    ¶16:1@311+1
+  line 0,320
+    ¶16:2@312+1
+  line 0,364
+    ¶16:3@313+1
+  line 0,408
+    ¶16:4@314+1
+  line 0,452
+    ¶16:five@315+4  88:columns@320+7  211:are@328+3
+  line 0,496
+    0:stacked@332+7
+  rule 0,541 300x1
+  line 0,544
+    ¶16:Blocks@340+6  147:in@346+2  188:a@349+1  212:cell@350+4
+page 4 paragraph=3 item=1 text=354
+  style reader left
+  line 0,0
+    ¶16:run@354+3  73:together@357+8
+  line 0,44
+    ¶16:arule@365+5
+  rule 0,89 300x1
+  line 0,92
+    ¶16:picalt@371+3  109:text@374+4
+  line 0,136
+    ¶16:no@374+2  64:alt@377+3
+  line 0,180
+    ¶16:empty@380+5  84:alt@386+3
+  rule 0,225 300x1
+  style reader left margin=0,0,0,4
+  line 4,228
+    ¶16:outer@390+5
+  style reader left margin=0,0,0,154
+  line 154,228
+    ¶16:beside@417+6
+  style reader left margin=0,0,0,4
+  line 4,272
+    0:nested@395+6
+  line 4,316
+    0:table@401+5
+  line 4,360
+    0:outer@406+5
+  line 4,404
+    0:again@412+5
+  rule 0,449 300x1
+  style reader left
+  line 0,452
+    ¶16:A@424+1  48:link@426+4/u  122:in@431+2  163:a@434+1  187:cell@436+4
+  line 0,496
+    ¶16:stacks@440+6  133:the@447+3  177:row@451+3
+  rule 0,541 300x1
+  style reader left margin=0,0,0,4
+  line 4,544
+    ¶16:bold@454+4/b
+  style reader left margin=0,0,0,154
+  line 154,544
+    ¶16:span@458+4
+  rule 0,589 300x1
+  link 48,452 66x44 #note
+  note "link" #note
+page 5 paragraph=3 item=1 text=463
+  style reader right rtl dir-set margin=0,0,0,154
+  line 154,0
+    ¶43:first@463+5
+  style reader right rtl dir-set margin=0,0,0,4
+  line 4,0
+    ¶15:second@468+6
+  rule 0,45 300x1
+  style reader left dir-set margin=0,0,0,4
+  line 4,48
+    ¶16:left@474+4
+  style reader right rtl dir-set margin=0,0,0,154
+  line 154,48
+    ¶8:to@478+2  49:right@481+5
+  rule 0,93 300x1
+  line 154,96
+    ¶66:row@487+3
+  style reader right rtl dir-set margin=0,0,0,4
+  line 4,96
+    ¶87:rtl@490+3
+  rule 0,141 300x1
+  style reader left margin=0,0,0,4
+  line 4,144
+    ¶16:under@494+5
+  style reader left margin=0,0,0,154
+  line 154,144
+    ¶16:lined@499+5
+  rule 0,189 300x1
+  style reader left
+  line 0,192
+    ¶16:not@505+3  74:shown@509+5
+  rule 0,237 300x1
+  style reader left margin=0,0,0,4
+  line 4,240
+    ¶16:not@515+3
+  style reader left margin=0,0,0,154
+  line 154,240
+    ¶16:shown@524+5
+  style reader left margin=0,0,0,4
+  line 4,284
+    0:shown@519+5
+  rule 0,329 300x1
+  style reader left
+  line 0,332
+    ¶16:not@529+3  74:shown@533+5
+  rule 0,377 300x1
+  line 0,380
+    ¶16:A@539+1  48:cell@541+4  115:with@546+4  180:so@551+2
+  line 0,424
+    0:many@554+4  68:words@559+5  168:in@565+2  209:it@568+2
+  line 0,468
+    0:that@571+4  56:the@576+3  100:text@580+4  168:of@585+2  217:the@588+3
+  line 0,512
+    0:cell@592+4  67:goes@597+4  153:on@602+2  201:for@605+3
+  line 0,556
+    0:longer@609+6  113:than@616+4  174:the@621+3  218:limit@625+5
+page 6 paragraph=4 item=1 text=631
+  style reader left
+  line 0,0
+    0:for@631+3  68:one@635+3  131:cell@639+4  198:of@644+2
+  line 0,44
+    0:a@647+1  24:grid,@649+5  119:which@655+5  208:is@661+2
+  line 0,88
+    0:thirty@664+6  83:two@671+3  143:words,@675+6
+  line 0,132
+    0:and@682+3  52:then@686+4  114:the@691+3  158:row@695+3  226:is@699+2
+  line 0,176
+    0:laid@702+4  59:out@707+3  112:one@711+3  175:cell@715+4
+  line 0,220
+    0:below@720+5  96:the@726+3  140:other@730+5
+  line 0,264
+    0:instead@736+7  114:of@744+2  163:side@747+4  234:by@752+2
+  line 0,308
+    0:side.@755+5
+  line 0,352
+    ¶16:short@760+5
+  rule 0,397 300x1
+  style reader justify?
+  line 0,400
+    ¶16:stray@766+5
+  style reader left dir-set margin=0,0,0,4
+  line 4,444
+    ¶16:no@771+2
+  style reader left dir-set margin=0,0,0,154
+  line 154,444
+    ¶16:frame@773+5
+  rule 0,489 300x1
+  style reader justify?
+  line 0,492
+    ¶16:Framed@779+6  125:caption@786+7/u
+  style reader left
+  line 0,536
+    ¶16:a@809+1  40:1@811+1/u  70:2@813+1/u
+  link 125,492 112x44 #c
+  link 40,536 22x44 #1
+  link 70,536 11x44 #2
+  note "caption" #c
+  note "1" #1
+  note "2" #2
+page 7 paragraph=4 item=1 text=814
+  style reader left
+  line 0,0
+    ¶16:third@814+5
+  rule 0,45 300x1
+  style reader justify?
+  line 0,48
+    ¶16:stray@820+5  101:漢@826+1{かん}  134:link@829+4/u
+  image 120,107 60x40 img_0.png from text/60x40.png
+  style reader left
+  line 0,147
+    ¶16:cell@833+4
+  rule 0,192 300x1
+  image 120,195 60x40 img_1.png from text/60x40.png
+  line 0,235
+    ¶16:cell@838+4
+  rule 0,280 300x1
+  link 134,63 66x44 #s
+  note "link" #s
+page 8 paragraph=4 item=1 text=842
+  image 0,95 300x409 img_2.png from text/440x600.png
+page 9 paragraph=4 item=1 text=842
+  style reader left
+  line 0,0
+    ¶16:cell@842+4
+  rule 0,45 300x1
+  style reader justify?
+  line 0,48
+    ¶16:link@846+4/u
+  style reader left
+  line 0,92
+    ¶16:cell@850+4
+  rule 0,137 300x1
+  line 0,140
+    ¶16:cell@854+4
+  rule 0,185 300x1
+  style reader justify?
+  line 0,188
+    ¶16:漢@858+1{かん}
+  style reader left
+  line 0,247
+    ¶16:cell@861+4
+  rule 0,292 300x1
+  style reader left margin=0,0,0,4
+  line 4,295
+    ¶16:Bold@866+4/b
+  style reader left margin=0,0,0,154
+  line 154,295
+    ¶16:and@870+3/b
+  line 154,339
+    0:still@874+5/b
+  line 154,383
+    0:bold@880+4/b
+  rule 0,428 300x1
+  style reader justify?
+  line 0,431
+    ¶16:stray@885+5
+  style reader left margin=0,0,0,4
+  line 4,475
+    ¶16:after@895+5
+  style reader left margin=0,0,0,154
+  line 154,475
+    ¶16:stray@900+5
+  rule 0,520 300x1
+  style reader justify?
+  line 0,523
+    ¶16:tail@905+4  76:text@910+4
+  link 16,48 66x44 #t
+  note "link" #t
+page 10 paragraph=5 item=1 text=915
+  rule 112,22 75x2
+  style reader left
+  line 0,46
+    ¶16:rule@915+4  81:in@920+2  122:a@923+1  146:table@925+5
+  rule 0,91 300x1
+  style reader justify?
+  line 0,94
+    ¶16:After@931+5  108:the@937+3  152:tables.@941+7
+chapter
+  anchors on page 0: table-1
+  note "link" #note page=4
+  note "caption" #c page=6
+  note "1" #1 page=6
+  note "2" #2 page=6
+  note "link" #s page=7
+  note "link" #t page=9
+  reading 漢 かん
+  characters=949 readable=805 popups=0

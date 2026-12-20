@@ -66,20 +66,20 @@ class DictionaryWordSelectActivity final : public Activity {
   // Screen box of one selectable word. `text` points into the owned Page's
   // TextBlock arena (NUL-terminated), valid for this activity's lifetime.
   struct WordBox {
-    int16_t x;
-    int16_t y;
-    int16_t width;
-    uint16_t row;
-    const char* text;
-    EpdFontFamily::Style style;
+    int16_t x = 0;
+    int16_t y = 0;
+    int16_t width = 0;
+    uint16_t row = 0;
+    const char* text = nullptr;
+    EpdFontFamily::Style style = EpdFontFamily::REGULAR;
     // The font this word was laid out AND drawn with by the page: the block's own font when it
     // carries a CSS font-size, or an inline font-size on the word itself. Measuring the box with
     // one font and repainting the word with another sizes the highlight for text that is not
     // there -- see drawHighlightWithSnapshot.
-    int fontId;
+    int fontId = 0;
     // The 256-based bitmap scale the page drew this word at (a scaled font-size on a single-size
     // SD-card font); TextBlock::WORD_SCALE_ONE when unscaled.
-    uint16_t scale;
+    uint16_t scale = TextBlock::WORD_SCALE_ONE;
     // Layout hyphenation splits a word across a line break ("any-" / "one"), and each half reaches
     // this list as its own selectable token. These link the two halves so either one looks up the
     // whole word; -1 when the word is not part of a split. Indices into `words`.

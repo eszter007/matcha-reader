@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>fonts</title>
+<style>
+body { font-family: "Bookface", serif }
+h2 { font-family: Otherface; font-size: 1.5em }
+h3 { font-size: 1.4em }
+p.other { font-family: "Otherface" }
+p.sized { font-size: 1.5em }
+p.reader { font-family: Otherface }
+.face { font-family: Bookface }
+.other { font-family: Otherface }
+.sized { font-size: 0.75em }
+.face-sized { font-family: Bookface; font-size: 1.5em }
+.face-same { font-family: Bookface; font-size: 1em }
+</style>
+</head>
+<body>
+<p>Text in the font of the book, named on the body, with <span class="other">another family</span> and <span class="sized">a smaller size <span class="face">in the family</span></span> inside it.</p>
+<h2>A heading in another family</h2>
+<h3>A larger heading in the inherited family</h3>
+<p class="other">A paragraph in another family with <span class="face">the family of the book</span>, <span class="face-sized">larger <b>bold</b></span>, <span class="face-same">as large</span> and <span class="sized">small</span>.</p>
+<p class="sized">A larger paragraph with <span class="other">another family</span> and <span class="sized">a smaller size</span>.</p>
+<div class="other"><p>Inherited from a block.</p><p class="face">And set back <span class="other">and forth</span>.</p></div>
+<table><tr><td>In a <span class="face">cell</span></td><td>two</td></tr></table>
+<div class="face"><div class="face"><div class="face"><div class="face"><div class="face"><div class="face"><div class="face"><div class="face"><div class="other">Nine deep</div></div></div></div></div></div></div></div></div>
+<table><tr><span class="other">Outside a cell</span><td>cell</td></tr></table>
+<p>The end.</p>
+</body>
+</html>
