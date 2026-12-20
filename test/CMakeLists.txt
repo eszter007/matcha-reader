@@ -43,6 +43,7 @@ enable_testing()
 include(GoogleTest)
 
 add_subdirectory(chapter_html)
+add_subdirectory(footnote_text)
 add_subdirectory(content_cache)
 add_subdirectory(streaming_json_parser)
 add_subdirectory(release_json_parser)

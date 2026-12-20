@@ -1,6 +1,6 @@
 #pragma once
 
-// In-memory SD card for content_cache and chapter_html: files and folders by full path.
+// In-memory SD card for content_cache, chapter_html and footnote_text: files and folders by full path.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -20,6 +20,8 @@ struct Node {
 inline std::map<std::string, std::shared_ptr<Node>> nodes;
 inline bool failReads = false;
 inline bool failReadOpens = false;
+inline std::string unreadable;  // reads of this file fail
+inline std::string unopenable;  // this file does not open for reading
 inline std::string failRemove;
 inline bool failRename = false;
 // What a failed rename leaves under the new name.
@@ -31,6 +33,8 @@ inline void reset() {
   nodes.clear();
   failReads = false;
   failReadOpens = false;
+  unreadable.clear();
+  unopenable.clear();
   failRemove.clear();
   failRename = false;
   renameLeaves = RenameLeaves::Nothing;
@@ -74,8 +78,9 @@ class HalFile {
     at = pos;
     return true;
   }
+  int available() const { return node ? static_cast<int>(node->bytes.size() - at) : 0; }
   int read(void* buf, size_t count) {
-    if (!node || fake::failReads) return -1;
+    if (!node || fake::failReads || (!fake::unreadable.empty() && path == fake::unreadable)) return -1;
     const size_t n = std::min<size_t>(count, node->bytes.size() - at);
     std::memcpy(buf, node->bytes.data() + at, n);
     at += n;
@@ -112,7 +117,8 @@ class HalStorage {
   bool exists(const char* path) { return fake::has(path); }
   HalFile open(const char* path) { return fake::has(path) ? HalFile(path, fake::nodes[path]) : HalFile(); }
   bool openFileForRead(const char*, const std::string& path, HalFile& out) {
-    if (fake::failReadOpens || !fake::has(path) || fake::nodes[path]->directory) return false;
+    if (fake::failReadOpens || path == fake::unopenable || !fake::has(path) || fake::nodes[path]->directory)
+      return false;
     out = HalFile(path, fake::nodes[path]);
     return true;
   }
