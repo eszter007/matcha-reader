@@ -820,6 +820,36 @@ TEST(SdCardFontTest, RunsAboveTheBmpAreLookedUpOnTheCard) {
   EXPECT_TRUE(font.coversCodepoint(0x20000));
 }
 
+TEST(SdCardFontTest, RunsAboveTheBmpTakeNoMemoryInTheFullTable) {
+  // 65,536 glyphs do not fit the compact table: two runs in the BMP, one run per glyph above it.
+  std::vector<::Run> runs = {{0x20, 0xD7E0}, {0xE000, 0x1FFE}};
+  const uint32_t aboveBmp = 65536 - runs[0].length - runs[1].length;
+  for (uint32_t i = 0; i < aboveBmp; ++i) runs.push_back({0x20000 + i * 2, 1});
+  sdFontTestFile.assign(64 + runs.size() * 12, 0);
+  std::memcpy(sdFontTestFile.data(), "CPFONT\0\0", 8);
+  put16(8, CPFONT_VERSION);
+  sdFontTestFile[12] = 1;
+  put32(36, runs.size());
+  put32(40, 65536);
+  put32(56, 64);
+  uint32_t glyph = 0;
+  for (size_t i = 0; i < runs.size(); ++i) {
+    put32(64 + i * 12, runs[i].first);
+    put32(64 + i * 12 + 4, runs[i].first + runs[i].length - 1);
+    put32(64 + i * 12 + 8, glyph);
+    glyph += runs[i].length;
+  }
+  ArrayTrace trace;
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  ASSERT_EQ(2U, trace.sizes.size());  // style record, interval table
+  EXPECT_EQ(2 * sizeof(EpdUnicodeInterval), trace.sizes[1]);
+  EXPECT_TRUE(font.coversCodepoint(0xFFFD));
+  EXPECT_FALSE(font.coversCodepoint(0xFFFE));
+  EXPECT_TRUE(font.coversCodepoint(runs.back().first));
+  EXPECT_FALSE(font.coversCodepoint(0x20001));
+}
+
 TEST(SdCardFontTest, FailedPrewarmAllocationsLeaveTheFontUsable) {
   makeKerningFont(0, 2, 2, true);
   size_t allocations = 0;

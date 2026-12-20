@@ -1089,7 +1089,7 @@ bool SdCardFont::readBmpIntervals(HalFile& file, PerStyle& s, const uint8_t styl
 }
 
 bool SdCardFont::readFullIntervals(HalFile& file, PerStyle& s, const uint8_t styleIdx) {
-  s.fullIntervals = psramNewArray<EpdUnicodeInterval>(s.header.intervalCount);
+  s.fullIntervals = psramNewArray<EpdUnicodeInterval>(s.residentIntervalCount);
   if (!s.fullIntervals) {
     LOG_ERR("SDCF", "Failed to allocate %u intervals for style %u: %u B (free=%u largest=%u)", s.residentIntervalCount,
             styleIdx, static_cast<unsigned>(s.residentIntervalCount * sizeof(EpdUnicodeInterval)),
