@@ -19,7 +19,7 @@ class MappedInputManager;
 
 // What the EPUB reader prepares in short steps while the reader rests on a page: the indexes of the
 // book's dictionaries, Word Lookup's scan of the page, and the character counts of the book's files.
-// Runs on the loop task. Only charCount() and takeCharCountsChanged() are also used while drawing.
+// Runs on the loop task. Only counts() and takeCharCountsChanged() are also used while drawing.
 class ReaderIdleWork {
  public:
   explicit ReaderIdleWork(const MappedInputManager& input) : input(input) {}
@@ -57,7 +57,7 @@ class ReaderIdleWork {
   void saveCharCounts(const Epub& epub) { charCounts.save(epub); }
   // A laid-out file's own count is the reference and replaces the stored one.
   void setCharCount(int spine, uint32_t chars);
-  uint32_t charCount(int spine) const { return charCounts.get(spine); }
+  const BookCharCounts& counts() const { return charCounts; }
   // True once after the counts changed.
   bool takeCharCountsChanged() const { return charCountsChanged.exchange(false, std::memory_order_relaxed); }
   // Counts one uncounted file, so the status bar's book total becomes exact without opening every

@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "BookPageTotals.h"
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
@@ -24,6 +25,7 @@
 #include "ReaderBookSettings.h"
 #include "ReaderClippings.h"
 #include "ReaderControlRows.h"
+#include "ReaderGrayPass.h"
 #include "ReaderIdleWork.h"
 #include "ReaderMenuCursor.h"
 #include "ReaderPanelControls.h"
@@ -38,13 +40,6 @@ struct TouchPageTurn;
 }
 
 class EpubReaderActivity final : public ReaderActivity {
-#ifdef BOARD_HAS_PSRAM
-  // Reused for this reader's lifetime; never consumes internal RAM.
-  HalMemory::PsramBuffer grayPlanes;
-  size_t grayPlaneCapacity = 0;
-  // Two planes of planeBytes each in grayPlanes; false when PSRAM cannot hold them.
-  bool ensureGrayPlanes(size_t planeBytes);
-#endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section = nullptr;
   std::unique_ptr<VerticalSection> verticalSection = nullptr;
@@ -268,6 +263,26 @@ class EpubReaderActivity final : public ReaderActivity {
            requestedImageRefine_.load(std::memory_order_relaxed) != NO_IMAGE_REFINE;
   }
   void warmNextPageImageCache(uint16_t viewportWidth, uint16_t viewportHeight);
+  // One run of warmNextPageImageCache().
+  struct ImageWarmPass {
+    uint16_t viewportWidth = 0;
+    uint16_t viewportHeight = 0;
+    bool vertical = false;
+    int warmedCount = 0;
+    bool skippedForHeap = false;
+  };
+  // Its steps. The bool ones return false when the run must stop: cancelled, or a page could not be read
+  // (heap or SD), so a scan that reached it is not finished and is tried again later.
+  // A failed picture does not stop the run; the last one is remembered and not tried again.
+  bool warmImage(const ImageBlock& block, ImageWarmPass& pass);
+  bool warmPageImages(const VerticalPage& page, ImageWarmPass& pass);
+  bool warmPageImages(const Page& page, ImageWarmPass& pass);
+  bool warmChapterPage(int page, ImageWarmPass& pass);
+  bool warmRestOfChapter(int pageCount, ImageWarmPass& pass);
+  // Up to `budget` pages of the neighbouring chapter, from its near end.
+  void warmAdjacentChapter(int spine, bool forward, int budget, ImageWarmPass& pass);
+  // Redraws once per page: a cache the render then rejects anyway must not loop render -> warm.
+  void redrawAfterDeferredDecode(int page, const ImageWarmPass& pass);
   // Everything after a page reached the panel, vertical or horizontal: sync-error notice, panel
   // hand-off, screenshot, popups, image warm, and the toolbar redrawn over the new page.
   void finishPageRender(uint16_t viewportWidth, uint16_t viewportHeight);
@@ -317,9 +332,29 @@ class EpubReaderActivity final : public ReaderActivity {
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
 
-  void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
-                      int orientedMarginBottom, int orientedMarginLeft, bool glyphsAlreadyWarm = false,
-                      bool grayscaleRefineOnly = false);
+  // A horizontal page and where its text starts.
+  struct PlacedPage {
+    const Page& page;
+    int fontId = 0;
+    int marginTop = 0;
+    int marginLeft = 0;
+  };
+  // When each step of a horizontal page render ended, for the log.
+  struct PageRenderTimes {
+    unsigned long start = 0;
+    unsigned long prewarm = 0;
+    unsigned long bwRender = 0;
+    unsigned long display = 0;
+  };
+  void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginLeft,
+                      bool glyphsAlreadyWarm = false, bool grayscaleRefineOnly = false);
+  // The two page kinds of renderContents(), which has the glyphs loaded and the image settings applied.
+  void showHorizontalImagePage(const PlacedPage& at, bool textGrays, bool refineOnly);
+  void showHorizontalTextPage(const PlacedPage& at, bool textGrays, uint32_t inputStamp, PageRenderTimes& times);
+  // Puts a page shown without image grays into the framebuffer. True when it may have clipping highlights.
+  bool drawHorizontalTextPage(const PlacedPage& at);
+  // Draws one gray plane of the page.
+  void drawHorizontalGrayPlane(const PlacedPage& at, bool absolute, bool withText);
   // Horizontal analog of prewarmedVPage_: the page index whose glyphs currently sit warm in
   // the font cache from the idle next-page prewarm; -1 = cold/unknown. Written on the render
   // task only.
@@ -351,22 +386,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // warm reuses the single-page cache). Cancelled by input; controller RAM is re-synced either way.
   void renderVerticalGrayPlanes(bool withText, bool withImages);
 
-  // One grayscale pass over the B/W page already on the glass: both planes drawn by `draw` and shown
-  // with one gray waveform. Strip panels upload band by band from a small scratch; panels without
-  // strip uploads (UC8279: X4 Pro, X4C) take whole frames with the B/W page parked meanwhile.
-  // `cancel` is polled between bands and planes; a cancelled pass shows nothing. Either way the
-  // controller is re-synced from the B/W framebuffer for the next differential turn.
-  struct GrayPassSpec {
-    // Band uploads, or whole frames with the B/W page parked. Taken from the capabilities of the
-    // grayscale mode in use (an absolute mode can lack strips where the overlay mode has them).
-    bool strips = true;
-    int stripRows = 80;            // preferred band height; falls back to 80 when the scratch won't fit
-    uint8_t clear = 0x00;          // plane background: 0x00 overlay masks, 0xFF absolute planes
-    bool absolute = false;         // an absolute base already started: abort it if no plane is drawn
-    bool resyncIfSkipped = false;  // re-sync the controller even when no plane could be drawn
-  };
-  enum class GrayPassResult : uint8_t { Shown, Cancelled, Skipped };
-
+  ReaderGrayPass grayPass_{renderer};
   // A page with images, horizontal or vertical: B/W at once, grays once the reader rests on the
   // page (stepImageRefine()'s idle refine), or -- with an absolute waveform -- right behind its base.
   struct ImagePageSpec {
@@ -376,14 +396,14 @@ class EpubReaderActivity final : public ReaderActivity {
     // Start the B/W refresh and return; the caller waits for it (waitRefreshComplete) after the work
     // it overlaps. Only valid where an async refresh can be the later gray pass's base (asyncBase).
     bool asyncBw = false;
-    GrayPassSpec gray;
+    ReaderGrayPass::Spec gray;
   };
   // drawPage puts the B/W page (status bar included) into the framebuffer; drawPlanes draws one
   // gray plane. Both run on the refine too: the B/W page is the baseline the re-sync reads from.
   // wantsGray says whether anything on the page has gray tones (see imageWantsGrayPass). It is asked
   // after drawPage: a first view extracts its images while drawing, and only then can they be probed.
-  template <typename DrawPage, typename DrawPlanes, typename WantsGray>
-  void presentImagePage(const ImagePageSpec& spec, DrawPage&& drawPage, DrawPlanes&& drawPlanes, WantsGray&& wantsGray);
+  void presentImagePage(const ImagePageSpec& spec, const CallRef<void>& drawPage, const CallRef<void>& drawPlanes,
+                        const CallRef<bool>& wantsGray);
   uint32_t imageRefineKey(int page) const {
     return (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(page);
   }
@@ -399,8 +419,6 @@ class EpubReaderActivity final : public ReaderActivity {
     return renderer.supportsAsyncRefresh() && renderer.grayscaleCapabilities().asyncBase;
   }
   static bool imageWantsGrayPass(const std::string& imagePath);
-  template <typename Draw, typename Cancel>
-  GrayPassResult runGrayPass(const GrayPassSpec& spec, Draw&& draw, Cancel&& cancel);
   // Page index whose glyphs currently sit in the SD-font mini cache from the idle next-page
   // warm; -1 = cache cold/unknown. Kindle-class turns: the NEXT page's glyphs are loaded
   // while the reader looks at the current one, so a forward turn renders warm (~200ms)
@@ -868,19 +886,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // the panel repaints from it until it closes. Empty otherwise.
   VerticalPage lookupPage_;
   bool lookupPageHeld_ = false;
-  static constexpr uint16_t kSpineProbeFailed = 0xFFFF;  // session marker: cache probe failed, don't retry
-  // Page numbering across the logical ToC chapter: spine files without their own ToC entry
-  // (inline illustration files etc.) inherit the previous entry's tocIndex, so the "page X/Y"
-  // counter runs to the next REAL chapter instead of resetting at every spine-file boundary.
-  // Sibling counts come from a cheap header-only cache peek; unbuilt siblings are estimated
-  // from byte size. Cached per (spine, live page count, mode); mutable so the const render
-  // path can refresh it.
-  void updateChapterPageSpan(uint16_t viewportWidth, uint16_t viewportHeight) const;
-  // Page-based book progress (pages read / total pages, like Apple Books) instead of the
-  // byte-weighted estimate: furigana markup inflates ruby-dense chapters' byte share, so the
-  // byte model lags several percent behind the rendered-page position on Japanese books.
-  // Real counts come from section-cache headers; unindexed chapters are estimated from their
-  // byte share of the already-indexed ones and refine as sections get built.
+  // Page numbers across the ToC chapter and the book. Mutable so the const render path can refresh them.
+  mutable BookPageTotals bookTotals_;
+  void updateBookTotals(uint16_t viewportWidth, uint16_t viewportHeight) const;
   // Page within the loaded section, 1-based, with that section's page count. Clamped, because a
   // section whose currentPage is briefly out of range must not reach the UI: a mode switch drops
   // both sections and render() repositions afterwards, and anything drawn in between was showing
@@ -901,41 +909,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // The status bar's span when a lookup dropped the vertical build; see lookupPage_.
   SectionPageSpan lookupSpan_{1, 1};
   int pageBasedPercent(int spineIndex, int sectionPage) const;  // sectionPage is 1-based
-  // 1-based page in the whole book, 0 while the page model is unavailable. sectionPage is 1-based.
-  int bookPageFor(int spineIndex, int sectionPage) const;
-  mutable int chapterSpanSpine = -1;
-  mutable int chapterSpanLivePages = -1;
-  // Also keyed on the estimate: inside a build slice the watermark stays put while pages are laid out.
-  mutable int chapterSpanLiveTotal = -1;
-  mutable bool chapterSpanVertical = false;
-  // Part of the memo key: a span computed while a build held the card skipped the per-spine
-  // probes, so it must be recomputed once the build releases it, even if nothing else changed.
-  mutable bool chapterSpanBuildActive = false;
-  mutable int chapterPagesBefore = 0;
-  mutable int chapterPagesTotal = 0;
-  // Counted characters per spine file from its cached layout, 0 = not known. Filled only
-  // while the status bar shows the character count.
-  mutable std::vector<uint32_t> spineCharsReal;
   void stepCharCount();
-  // Characters in the files ahead of the one on screen and in all files, for the ToC chapter and
-  // for the book. A file with no known count is scaled from its size, which marks it estimated.
-  struct CharTotals {
-    uint32_t chapterBefore = 0;
-    uint32_t chapterTotal = 0;
-    uint32_t bookBefore = 0;
-    uint32_t bookTotal = 0;
-    bool chapterEstimated = false;
-    bool bookEstimated = false;
-    bool valid = false;
-  };
-  mutable CharTotals charTotals;
-  mutable bool chapterSpanChars = false;  // part of the memo key: the count was wanted
   CharCount statusBarCharCount(uint8_t mode) const;
-  mutable float chapterEndProgress = 1.0f;            // book progress (0-1) where the ToC chapter on screen ends
-  mutable std::vector<uint16_t> spinePagesReal;       // 0 = not indexed yet
-  mutable std::vector<uint16_t> spinePagesEffective;  // real or byte-estimated, never 0
-  mutable int bookPagesBefore = 0;
-  mutable int bookPagesTotal = 0;
   mutable uint16_t lastViewportWidth = 0;
   mutable uint16_t lastViewportHeight = 0;
   // The font the book is actually laid out and rendered in. Normally the user's selection;
@@ -1093,17 +1068,25 @@ class EpubReaderActivity final : public ReaderActivity {
   // The two page paths of render(): load the chapter if needed, draw the page, then the work after it.
   void renderVerticalPage(uint16_t viewportWidth, uint16_t viewportHeight, int orientedMarginLeft,
                           int orientedMarginTop, bool reflowingInPlace);
-  void renderHorizontalPage(const ReaderRenderSpec& renderSpec, int orientedMarginTop, int orientedMarginRight,
-                            int orientedMarginBottom, int orientedMarginLeft);
+  void renderHorizontalPage(const ReaderRenderSpec& renderSpec, int orientedMarginTop, int orientedMarginLeft);
   // True when the page drawn during the chapter build stays on screen and this render is over.
   bool keepEarlyPage(bool stillBuilding);
-  // Draws a page that is one picture and starts its refresh. True while that refresh still runs.
-  bool drawVerticalImagePage(const VerticalPage& vpage, uint16_t viewportWidth, uint16_t viewportHeight,
-                             int orientedMarginLeft, int orientedMarginTop);
+  // What drawing a vertical page already put on the panel.
+  struct ShownVerticalPage {
+    bool picturesShown = false;   // a page with pictures is on the panel; a text page is still to be shown
+    bool refreshRunning = false;  // its B/W refresh is still running: wait after the tail
+    bool refineOnly = false;      // only the grays of the page on screen were added: this render is over
+  };
+  // Draws a page that is one picture and starts its refresh.
+  ShownVerticalPage drawVerticalImagePage(const VerticalPage& vpage, uint16_t viewportWidth, uint16_t viewportHeight,
+                                          int orientedMarginLeft, int orientedMarginTop);
+  // Draws a text page; one with pictures in the text also starts its refresh.
+  ShownVerticalPage drawVerticalTextPage(const VerticalPage& vpage);
   // Puts a page without pictures on the panel (one with pictures is already there), then runs the work
   // after it.
-  void presentVerticalPage(bool imagePageDisplayed, bool textPageHasImages, bool imagePageRefreshAsync,
-                           uint16_t viewportWidth, uint16_t viewportHeight);
+  void presentVerticalPage(const ShownVerticalPage& shown, uint16_t viewportWidth, uint16_t viewportHeight);
+  // A message in place of the page, with the status bar.
+  void showChapterNotice(const char* text);
   // The page could not be read: frees memory or clears the damaged cache, then asks for another render,
   // or shows an error when that does not help.
   void handleVerticalPageReadFailure();
@@ -1117,6 +1100,16 @@ class EpubReaderActivity final : public ReaderActivity {
   // follows between frames.
   bool loadVerticalChapter(uint16_t viewportWidth, uint16_t viewportHeight, bool finishedBetweenFrames,
                            bool reflowingInPlace);
+  // Its steps. openVerticalSection(): false without memory for the section.
+  bool openVerticalSection();
+  // Lays the chapter out until the page to open is on screen. False as in loadVerticalChapter().
+  bool buildVerticalChapter(uint16_t viewportWidth, uint16_t viewportHeight, bool reflowingInPlace);
+  // Lays out and shows only the page that starts at the saved text. False when the reader is leaving.
+  bool previewAnchoredPage(uint16_t viewportWidth, uint16_t viewportHeight);
+  // Lays out until the page to open has been drawn, and briefly the page after it. earlyTarget: that page,
+  // -1 to lay out the whole chapter.
+  VerticalSection::BuildStep layOutUntilPageShown(uint16_t viewportWidth, uint16_t viewportHeight, int earlyTarget);
+  void placeVerticalPage();
   // Loads the current horizontal chapter, or builds it up to the page to open, and puts it on
   // placeToOpen. False when the load failed and the error is already on screen.
   bool loadHorizontalChapter(const ReaderRenderSpec& renderSpec);
@@ -1125,6 +1118,16 @@ class EpubReaderActivity final : public ReaderActivity {
   // Leaves a partial cache as it is when that already has the page. False as in loadHorizontalChapter().
   bool buildHorizontalChapter(const ReaderRenderSpec& renderSpec, std::optional<uint32_t> textTarget,
                               bool textPastPartial);
+  // The steps of both. openHorizontalSection(): false without memory for the section.
+  bool openHorizontalSection();
+  // Moves placeToOpen into the pages of the loaded cache.
+  void settlePlaceInCache(bool textPastPartial);
+  void placeHorizontalPage(std::optional<uint32_t> textTarget);
+  bool buildWholeHorizontalChapter(const ReaderRenderSpec& renderSpec);
+  // Lays out just enough to show the page to open; loop() builds the rest behind it.
+  bool buildToLandingPage(const ReaderRenderSpec& renderSpec, std::optional<uint32_t> textTarget, bool anchorJump,
+                          int target);
+  bool landingBuildIsSlow(bool anchorJump, int target) const;
   // Builds the open horizontal chapter on until section->currentPage exists, or clamps it to the last
   // page. False as in loadHorizontalChapter().
   bool layOutPageToShow(const ReaderRenderSpec& renderSpec);
