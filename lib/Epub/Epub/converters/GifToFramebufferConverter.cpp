@@ -42,6 +42,9 @@ struct GifContext {
   uint8_t grayPalette[256] = {0};
   std::unique_ptr<uint8_t[]> grayRow;
   std::unique_ptr<uint8_t[]> whiteRow;
+  // An interlaced GIF sends its rows out of order: they are collected here (one gray byte per pixel,
+  // in PSRAM) and drawn top to bottom once the frame is decoded.
+  HalMemory::PsramBuffer canvas;
   PixelCache cache;
   bool caching{false};
   // Warm-task decode: fill the pixel cache only. It runs without the rendering mutex, so it must
@@ -280,10 +283,14 @@ void gifDrawCallback(GIFDRAW* pDraw) {
     return;
   }
 
-  processGapRowsUpTo(canvasY, *ctx);
-  if (!ctx->success) return;
-
-  memcpy(ctx->grayRow.get(), ctx->whiteRow.get(), static_cast<size_t>(ctx->srcWidth));
+  uint8_t* row = ctx->grayRow.get();
+  if (ctx->canvas) {
+    row = ctx->canvas.get() + static_cast<size_t>(canvasY) * ctx->srcWidth;
+  } else {
+    processGapRowsUpTo(canvasY, *ctx);
+    if (!ctx->success) return;
+    memcpy(row, ctx->whiteRow.get(), static_cast<size_t>(ctx->srcWidth));
+  }
   updateGrayPalette(pDraw, *ctx);
 
   const uint8_t* pixels = pDraw->pPixels;
@@ -296,8 +303,9 @@ void gifDrawCallback(GIFDRAW* pDraw) {
     if (srcX < 0) continue;
     const uint8_t index = pixels[i];
     if (hasTransparency && index == transparent) continue;
-    ctx->grayRow[srcX] = ctx->grayPalette[index];
+    row[srcX] = ctx->grayPalette[index];
   }
+  if (ctx->canvas) return;
 
   renderCanvasRow(ctx->grayRow.get(), canvasY, *ctx);
   ctx->nextExpectedSrcY = canvasY + 1;
@@ -335,7 +343,7 @@ bool GifToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
     LOG_ERR("GIF", "Failed to parse GIF header: %s", imagePath.c_str());
     return false;
   }
-  if (info.interlaced) {
+  if (info.interlaced && !HalMemory::hasPsram()) {
     warnUnsupportedFeature("interlaced GIF", imagePath);
     return false;
   }
@@ -411,6 +419,16 @@ bool GifToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
     return false;
   }
   memset(ctx.whiteRow.get(), 255, static_cast<size_t>(ctx.srcWidth));
+  if (HalMemory::hasPsram() && info.interlaced) {
+    const size_t canvasBytes = static_cast<size_t>(ctx.srcWidth) * ctx.srcHeight;
+    ctx.canvas = HalMemory::allocatePsram(canvasBytes);
+    if (!ctx.canvas) {
+      LOG_ERR("GIF", "OOM: interlaced GIF canvas (%u bytes): %s", static_cast<unsigned>(canvasBytes),
+              imagePath.c_str());
+      return false;
+    }
+    memset(ctx.canvas.get(), 255, canvasBytes);
+  }
 
   gif->begin(GIF_PALETTE_RGB888);
   gif->setDrawType(GIF_DRAW_RAW);
@@ -450,7 +468,15 @@ bool GifToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
     return false;
   }
 
-  processGapRowsUpTo(ctx.srcHeight, ctx);
+  if (ctx.canvas) {
+    for (int y = 0; y < ctx.srcHeight && ctx.success; ++y) {
+      ImageToFramebufferDecoder::yieldDuringDecode(ctx.lastYieldMs);
+      renderCanvasRow(ctx.canvas.get() + static_cast<size_t>(y) * ctx.srcWidth, y, ctx);
+    }
+    ctx.canvas.reset();
+  } else {
+    processGapRowsUpTo(ctx.srcHeight, ctx);
+  }
   if (!ctx.success) {
     LOG_ERR("GIF", "GIF post-process failed: %s", imagePath.c_str());
     if (ctx.caching) ctx.cache.abort();
