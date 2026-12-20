@@ -3,6 +3,7 @@
 #include <Epub/converters/ImageDimsProbe.h>
 #include <Epub/parsers/XhtmlDoctype.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -2368,4 +2369,94 @@ TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {
     const bool indic = std::strstr(word, "कि") != nullptr;
     EXPECT_EQ(GfxRenderer::shapingMemoStarts - before, indic ? 1u : 0u) << word;
   }
+}
+
+namespace {
+
+// A page with each record a page can hold, except pictures: their reader is a stub here.
+std::string writeFullPage(const char* name) {
+  Page page;
+  auto line = std::make_unique<TextBlock>(
+      std::vector<std::string>{"漢", "字"}, std::vector<int16_t>{0, 20},
+      std::vector<EpdFontFamily::Style>{EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, std::vector<uint8_t>{},
+      std::vector<uint16_t>{}, BlockStyle(), std::vector<std::string>{"かんかんかんかん", "じ"});
+  EXPECT_TRUE(line->valid());
+  page.elements.push_back(std::make_unique<PageLine>(std::move(line), 1, 2));
+  page.elements.push_back(std::make_unique<PageHorizontalRule>(30, 2, 3, 4));
+  page.elements.push_back(std::make_unique<PageBox>(30, 40, uint8_t{0x1F}, 5, 6));
+  page.addFootnote("1", "notes.xhtml#a-footnote-with-a-long-name");
+  EXPECT_TRUE(page.addLink("chapter2.xhtml", 1, 2, 3, 4));
+  const auto path = (std::filesystem::temp_directory_path() / name).string();
+  HalFile out;
+  EXPECT_TRUE(out.open(path.c_str(), "wb"));
+  EXPECT_TRUE(page.serialize(out));
+  return path;
+}
+
+}  // namespace
+
+TEST(PageRecord, AnyFailedReadFailsThePage) {
+  const auto path = writeFullPage("crosspoint-page-read-error.bin");
+  int reads = 0;
+  for (;; ++reads) {
+    HalFile in;
+    ASSERT_TRUE(in.open(path.c_str(), "rb"));
+    HalFileTest::readsUntilFailure = reads;
+    bool lowMemory = false;
+    const auto page = Page::deserialize(in, &lowMemory);
+    const bool failed = HalFileTest::readsUntilFailure < 0;
+    HalFileTest::readsUntilFailure = -1;
+    if (!failed) {
+      ASSERT_NE(page, nullptr);
+      EXPECT_EQ(page->elements.size(), 3u);
+      EXPECT_EQ(page->footnotes.size(), 1u);
+      EXPECT_EQ(page->links.size(), 1u);
+      break;
+    }
+    EXPECT_EQ(page, nullptr) << "read " << reads;
+    EXPECT_FALSE(lowMemory) << "read " << reads;
+  }
+  EXPECT_GT(reads, 50);
+  std::filesystem::remove(path);
+}
+
+TEST(PageRecord, NoMemoryForAFieldIsLowMemory) {
+  const auto path = writeFullPage("crosspoint-page-low-memory.bin");
+  int checks = 0;
+  for (;; ++checks) {
+    HalFile in;
+    ASSERT_TRUE(in.open(path.c_str(), "rb"));
+    HalMemoryTest::checksUntilLow = checks;
+    bool lowMemory = false;
+    const auto page = Page::deserialize(in, &lowMemory);
+    const bool refused = HalMemoryTest::checksUntilLow < 0;
+    HalMemoryTest::checksUntilLow = -1;
+    if (!refused) {
+      EXPECT_NE(page, nullptr);
+      break;
+    }
+    EXPECT_EQ(page, nullptr) << "check " << checks;
+    EXPECT_TRUE(lowMemory) << "check " << checks;
+  }
+  // The elements, a long furigana, the line's furigana, the footnotes, a footnote's target, the links.
+  EXPECT_EQ(checks, 6);
+  std::filesystem::remove(path);
+}
+
+TEST(PageRecord, ReadsMoreElementsThanItReservesAtFirst) {
+  Page page;
+  for (int i = 0; i < 600; ++i) page.elements.push_back(std::make_unique<PageHorizontalRule>(30, 2, 3, i));
+  const auto path = (std::filesystem::temp_directory_path() / "crosspoint-page-many.bin").string();
+  {
+    HalFile out;
+    ASSERT_TRUE(out.open(path.c_str(), "wb"));
+    ASSERT_TRUE(page.serialize(out));
+  }
+  HalFile in;
+  ASSERT_TRUE(in.open(path.c_str(), "rb"));
+  const auto restored = Page::deserialize(in);
+  ASSERT_NE(restored, nullptr);
+  ASSERT_EQ(restored->elements.size(), 600u);
+  EXPECT_EQ(restored->elements.back()->yPos, 599);
+  std::filesystem::remove(path);
 }

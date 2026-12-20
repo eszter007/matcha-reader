@@ -17,6 +17,7 @@
 #include "Epub/RubyGlossary.h"
 #include "Epub/css/CssParser.h"
 #include "Page.h"
+#include "PageReadHeap.h"
 
 namespace {
 // Stream an (X)HTML file and collect its distinct class-attribute tokens (case-insensitive,
@@ -1217,8 +1218,7 @@ std::unique_ptr<Page> Section::loadPageDuringBuild(const int page, bool* const l
   // the write cursor so the next onPageComplete keeps appending where it left off.
   const uint32_t writePos = file.position();
   const uint32_t fileSize = static_cast<uint32_t>(file.size());
-  file.seek(pos);
-  auto p = Page::deserialize(file, lowMemory);
+  auto p = file.seek(pos) ? Page::deserialize(file, lowMemory) : nullptr;
   if (!file.seek(writePos)) {
     LOG_ERR("SCT", "Failed to seek back to the build position after a page read");
     build_->writePosLost = true;
@@ -1252,6 +1252,8 @@ bool Section::openCommittedFile(HalFile& f) const {
 }
 
 std::unique_ptr<Page> Section::loadPageAt(const int page, bool* const lowMemory) const {
+  constexpr size_t FILE_HANDLE_BYTES = 128;  // opening a file allocates its handle
+  if (!pageReadFits(FILE_HANDLE_BYTES, lowMemory)) return nullptr;
   HalFile f;
   if (!openCommittedFile(f)) {
     return nullptr;
@@ -1259,10 +1261,9 @@ std::unique_ptr<Page> Section::loadPageAt(const int page, bool* const lowMemory)
 
   // Bound by the committed file's own page count, not the caller's: during a build the reader's
   // pageCount runs ahead of a partial on disk, and an index past the LUT reads a garbage position.
-  f.seek(HEADER_SIZE - sizeof(uint32_t) * 5 - sizeof(uint16_t));
   uint16_t filePageCount;
-  serialization::readPod(f, filePageCount);
-  if (page < 0 || page >= filePageCount) {
+  if (!f.seek(HEADER_SIZE - sizeof(uint32_t) * 5 - sizeof(uint16_t)) || !serialization::readPod(f, filePageCount) ||
+      page < 0 || page >= filePageCount) {
     return nullptr;
   }
   uint32_t lutOffset;
@@ -1283,15 +1284,20 @@ std::unique_ptr<Page> Section::loadPageAt(const int page, bool* const lowMemory)
 
   // Read this page's visible-codepoint start offset from the visible-offset LUT (last header slot)
   // in the same open handle, so the reader can persist progress without reopening the section file
-  // on every page turn (see Page::visibleTextOffset). A malformed/old file leaves it at 0.
-  f.seek(HEADER_SIZE - sizeof(uint32_t));
+  // on every page turn (see Page::visibleTextOffset). A malformed/old file leaves it at 0; a failed
+  // read must not, or the book's start would be saved as the place.
   uint32_t visibleLutOffset;
-  serialization::readPod(f, visibleLutOffset);
+  if (!f.seek(HEADER_SIZE - sizeof(uint32_t)) || !serialization::readPod(f, visibleLutOffset)) {
+    LOG_ERR("SCT", "Page %d: failed to read the text offset table position", page);
+    return nullptr;
+  }
   uint32_t visibleTextOffset = 0;
   const uint32_t visibleEntry = visibleLutOffset + sizeof(uint32_t) * page;
   if (visibleLutOffset >= HEADER_SIZE && visibleEntry + sizeof(uint32_t) <= fileSize) {
-    f.seek(visibleEntry);
-    serialization::readPod(f, visibleTextOffset);
+    if (!f.seek(visibleEntry) || !serialization::readPod(f, visibleTextOffset)) {
+      LOG_ERR("SCT", "Page %d: failed to read the text offset", page);
+      return nullptr;
+    }
   }
 
   if (!f.seek(pagePos)) {

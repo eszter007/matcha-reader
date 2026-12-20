@@ -44,6 +44,11 @@ class EpubReaderActivity final : public ReaderActivity {
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section = nullptr;
   std::unique_ptr<VerticalSection> verticalSection = nullptr;
+  // The open chapter in either direction, null when none is. At most one of the two is open.
+  PagedChapter* chapter() const {
+    if (verticalSection) return verticalSection.get();
+    return section.get();
+  }
   // Position in the active layout (vertical or horizontal); `fallback` when no chapter is loaded.
   int shownPage(int fallback) const;
   // Pages laid out so far; while a horizontal chapter builds, only up to its build watermark.
@@ -792,6 +797,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void openTextSettingsFromPanel();
   // The text on the page on screen, empty for an image-only page.
   std::string currentPageText();
+  // The same for a horizontal chapter.
+  std::string horizontalPageText();
   // Dock tools: Contents, Text, Page and More open their panel; Translate runs straight away.
   void openTool(int tool);
   // Closes the overlay and runs an action that leaves the page (a screen, a popup, a dialog).

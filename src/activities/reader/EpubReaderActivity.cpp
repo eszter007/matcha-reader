@@ -544,7 +544,7 @@ void EpubReaderActivity::stepCharCount() {
     // The first page was drawn before the stored counts were read: show them.
     requestUpdate();
   }
-  const uint32_t live = verticalSection ? verticalSection->readableChars : section ? section->readableChars : 0;
+  const uint32_t live = chapter() ? chapter()->readableChars : 0;
   if (live > 0) idleWork_.setCharCount(currentSpineIndex, live);
   if (idleWork_.stepCharCount(pageRest(), epub, RENDER_MIN_FREE_HEAP, &inputHeld)) requestUpdate();
 }
@@ -722,9 +722,14 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
     offerDictionaryDownload(/*unusableInstalled=*/!dictionaryFolders.empty());
     return;
   }
+  // The render task may be laying out this chapter through the file the page is read from, or drop it.
+  RenderLock lock(*this);
   if (!section) return;
-  auto page = section->loadPage(section->currentPage);
+  const int pageIndex = section->currentPage;
+  auto page = section->loadPage(pageIndex);
   if (!page) return;
+  auto nextPage = section->loadPageAt(pageIndex + 1);
+  lock.unlock();
 
   // Word geometry must match render(): viewable-area margins plus screen margin.
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
@@ -736,7 +741,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
   // The start of the next page, so a sentence the page turn cut off can be finished when the word
   // is saved for sentence mining. Words spaced as prose: this path only serves non-Japanese books.
   std::string nextPageText;
-  if (auto nextPage = section->loadPageAt(section->currentPage + 1)) {
+  if (nextPage) {
     nextPageText.reserve(kMiningTailChars + 32);
     for (const auto& el : nextPage->elements) {
       if (nextPageText.size() >= static_cast<size_t>(kMiningTailChars)) break;
@@ -752,6 +757,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
         nextPageText.append(w.data(), w.size());
       }
     }
+    nextPage.reset();
   }
 
   // A lookup ends back on the page no matter how it was opened (menu or
@@ -763,7 +769,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
     LOG_ERR("ERS", "OOM: word select");
     return;
   }
-  wordSelect->setMiningContext(lookupContext(std::move(nextPageText), {}, section->currentPage));
+  wordSelect->setMiningContext(lookupContext(std::move(nextPageText), {}, pageIndex));
   wordSelect->setPageTurnReversed(useReversedPageTurn());
   if (!lookupText.empty()) wordSelect->setLookupText(lookupText);
   startActivityForResult(std::move(wordSelect), [this](const ActivityResult& result) { onLookupPanelResult(result); });
@@ -776,7 +782,7 @@ void EpubReaderActivity::onLookupPanelResult(const ActivityResult& result) {
   }
   if (const auto* clip = std::get_if<ClipStartResult>(&result.data); clip && !result.isCancelled) {
     // No section: the lookup dropped a running build; render() rebuilds it and the clip is lost.
-    if (!section && !verticalSection) {
+    if (!chapter()) {
       requestUpdate();
       return;
     }
@@ -791,6 +797,8 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     startVerticalClipSelection(initialX, initialY, dragX, dragY);
     return;
   }
+  // As in openDictionaryWordSelect(); held for the few page reads only.
+  RenderLock lock(*this);
   if (!section || !epub || section->currentPage < 0 || section->currentPage >= section->pageCount) return;
 
   const int pageNumber = section->currentPage;
@@ -802,7 +810,6 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     auto page = section->loadPage(pageNumber + pageOffset);
     if (!page) break;
     if (pageOffset == 0 && initialX >= 0 && dragX < 0 && CLIPPINGS.hasClippings()) {
-      RenderLock lock;
       const int clippingIndex =
           clippings_.indexAt(*page, clippingPage(section->currentPage, section->pageCount), initialX, initialY);
       if (clippingIndex >= 0) {
@@ -814,6 +821,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     }
     pages.push_back(std::move(page));
   }
+  lock.unlock();
   if (pages.empty()) {
     LOG_ERR("CLIP", "Failed to load page %d for clipping selection", pageNumber);
     requestUpdate();
@@ -864,6 +872,7 @@ void EpubReaderActivity::onClipSelectionResult(const ClippingSource& source, con
   }
   // A vertical selection never leaves its page.
   if (!vertical) {
+    RenderLock lock(*this);
     const uint16_t endPage = static_cast<uint16_t>(source.pageNumber + clipping.endPageOffset);
     if (section && currentSpineIndex == source.spineIndex && endPage < section->pageCount) {
       section->currentPage = endPage;
@@ -889,9 +898,10 @@ void EpubReaderActivity::onClipSelectionResult(const ClippingSource& source, con
     return;
   }
   uint16_t paragraphIndex = UINT16_MAX;
-  if (!vertical && section) {
+  if (!vertical) {
+    RenderLock lock(*this);
     const uint16_t startPage = static_cast<uint16_t>(source.pageNumber + clipping.startPageOffset);
-    paragraphIndex = section->getParagraphIndexForPage(startPage).value_or(UINT16_MAX);
+    if (section) paragraphIndex = section->getParagraphIndexForPage(startPage).value_or(UINT16_MAX);
   }
   invalidatePageSnapshot();
   clippings_.save(source, clipping, paragraphIndex);
@@ -990,8 +1000,8 @@ bool EpubReaderActivity::stepImageRefine() {
   uint32_t pendingRefine = pendingImageRefine_.load(std::memory_order_relaxed);
   // Held back while a vertical chapter still builds between frames: the refine decodes the image
   // again in the heap the layout needs. It runs once the chapter is done.
-  if (pendingRefine != NO_IMAGE_REFINE && (section || verticalSection) && lastRenderCompleteMs != 0 &&
-      !verticalLoad_.loading() && millis() - lastRenderCompleteMs >= IMAGE_REFINE_IDLE_MS && !RenderLock::peek()) {
+  if (pendingRefine != NO_IMAGE_REFINE && chapter() && lastRenderCompleteMs != 0 && !verticalLoad_.loading() &&
+      millis() - lastRenderCompleteMs >= IMAGE_REFINE_IDLE_MS && !RenderLock::peek()) {
     const uint32_t currentKey = (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(shownPage(0));
     if (pendingRefine == currentKey &&
         pendingImageRefine_.compare_exchange_strong(pendingRefine, NO_IMAGE_REFINE, std::memory_order_relaxed)) {
@@ -1297,7 +1307,7 @@ bool EpubReaderActivity::stepAutoPageTurn() {
       return true;
     }
 
-    if (!section && !verticalSection) {
+    if (!chapter()) {
       requestUpdate();
       return true;
     }
@@ -1377,7 +1387,7 @@ bool EpubReaderActivity::handleHomeButtonAction() {
       startClipSelection();
       return true;
     case HomeButtonAction::ReaderMenu:
-      if (usesToolbarMenu() && (section || verticalSection)) {
+      if (usesToolbarMenu() && chapter()) {
         openOverlay(Overlay::Toolbar);
       } else {
         openReaderMenu();
@@ -1423,7 +1433,7 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
         bool onClipping = false;
         {
           RenderLock lock(*this);
-          const VerticalPage* vpage = verticalSection->getPage();
+          const VerticalPage* vpage = verticalSection ? verticalSection->getPage() : nullptr;
           onClipping = vpage && clippings_.indexAt(
                                     *vpage, clippingPage(verticalSection->currentPage, verticalSection->pageCount),
                                     pressX, pressY) >= 0;
@@ -1488,7 +1498,7 @@ void EpubReaderActivity::handleMenuRequest(const bool touchMenu) {
     // Entered the reader with Confirm still held (opened from the file browser); the
     // release ending that press must not also open the menu.
     ignoreNextConfirmRelease = false;
-  } else if (usesToolbarMenu() && (section || verticalSection)) {
+  } else if (usesToolbarMenu() && chapter()) {
     // Toolbar style: the page is on screen and in the framebuffer, so paint the
     // toolbar over it (one refresh) instead of pushing a full-screen menu.
     pendingManualTurn = 0;
@@ -1525,12 +1535,9 @@ bool EpubReaderActivity::handleShortcutButtons(const bool endOfBookMenuOpen) {
 }
 
 void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
-  if (!section && !verticalSection) {
-    // The section was dropped after the latch (re-layout, build failure,
-    // bookmark jump): the queued turn no longer names a page. Both kinds must be
-    // tested -- a vertical book leaves `section` null always, so testing it alone
-    // discarded EVERY latched turn in vertical mode, which is every turn pressed
-    // while a render (or the chapter index that runs in its tail) was in flight.
+  if (!chapter()) {
+    // The chapter was dropped after the latch (re-layout, build failure,
+    // bookmark jump): the queued turn no longer names a page.
     pendingManualTurn = 0;
     return;
   }
@@ -1605,7 +1612,7 @@ void EpubReaderActivity::handlePageTurn(const ReaderUtils::TouchPageTurn& touch,
   }
 
   // No current section, attempt to rerender the book
-  if (!section && !verticalSection) {
+  if (!chapter()) {
     {
       RenderLock lock{RenderLock::Try{}};  // not held: the chapter is loading now, and this is no new try
       if (lock.held()) forgetLoadFailure();
@@ -1874,7 +1881,7 @@ void EpubReaderActivity::openReaderMenu() {
   float bookProgress = 0.0f;
   if (bookTotals_.known()) {
     bookProgress = bookTotals_.bookPercent(sectionPage);
-  } else if (epub->getBookSize() > 0 && (section || verticalSection) && sectionPageCount > 0) {
+  } else if (epub->getBookSize() > 0 && chapter() && sectionPageCount > 0) {
     const float chapterProgress = static_cast<float>(sectionPage - 1) / static_cast<float>(sectionPageCount);
     bookProgress = epub->calculateProgress(currentSpineIndex, chapterProgress) * 100.0f;
   }
@@ -1884,7 +1891,7 @@ void EpubReaderActivity::openReaderMenu() {
   // Word Lookup follows the text's language, not its layout direction: a Japanese book read
   // horizontally keeps it, and so does a book with no CJK language that has vertical text forced on.
   const bool isCjkContent = bookSettings_.mayBeVertical();
-  const bool hasWordLookup = isCjkContent && (verticalSection || section) && DictIndex::isAvailable();
+  const bool hasWordLookup = isCjkContent && chapter() && DictIndex::isAvailable();
   bool hasPageText = false;
   if (verticalSection) {
     // getPage() faults the page into the section's SINGLE shared page slot -- the same slot the
@@ -1895,10 +1902,10 @@ void EpubReaderActivity::openReaderMenu() {
     // clear() as a free() of a non-heap pointer (crash report: heap_caps_free assert inside
     // getPage -> ~basic_string). The lock must also span every use of the returned pointer.
     RenderLock lock(*this);
-    const VerticalPage* page = verticalSection->getPage();
+    const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
     hasPageText = page && !PageTextExtractor::fromVerticalPage(*page).empty();
-  } else if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
-    hasPageText = !section->getTextFromSectionFile().empty();
+  } else {
+    hasPageText = !horizontalPageText().empty();
   }
   refreshSectionFootnotesIfBuilt();
   char jumpBackTarget[8];
@@ -1956,7 +1963,7 @@ void EpubReaderActivity::dropSectionsKeepingPosition() {
   RenderLock lock(*this);
   forgetChapterFailures();
   // Already dropped: the position recorded then is still the one to restore.
-  if (!section && !verticalSection) return;
+  if (!chapter()) return;
   savePageOfUnfinishedLoad();
   // A page number does not survive a new layout, so two things that do go with it, in order of
   // preference: the text position, which both reading directions count the same way, and the chapter's
@@ -2041,7 +2048,7 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   int targetSpineIndex = sync.spineIndex;
   int targetPage = sync.page;
   const int activeTotalPages = chapterPageTotal(0);
-  const bool cachedPageMatchesActiveSection = (section || verticalSection) && sync.totalPages > 0 &&
+  const bool cachedPageMatchesActiveSection = chapter() && sync.totalPages > 0 &&
                                               currentSpineIndex == sync.spineIndex && sync.page >= 0 &&
                                               sync.page < sync.totalPages && activeTotalPages == sync.totalPages;
 
@@ -2058,7 +2065,7 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   RenderLock lock(*this);
   placeToOpen.forgetLayout();
 
-  if (currentSpineIndex != targetSpineIndex || (!section && !verticalSection) || verticalLoading()) {
+  if (currentSpineIndex != targetSpineIndex || !chapter() || verticalLoading()) {
     moveTo(targetSpineIndex, PlaceToOpen::atPage(targetPage));
   } else if (verticalSection && verticalSection->currentPage != targetPage) {
     RenderLock lock(*this);
@@ -2116,7 +2123,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           applyLanguageOverride(menu->languageOverride);
         }
         // A Tategaki/Zhipai change applies to the open book unless it has its own choice.
-        if ((section || verticalSection) && useVerticalText() != (verticalSection != nullptr)) {
+        if (chapter() && useVerticalText() != (verticalSection != nullptr)) {
           dropSectionsKeepingPosition();
         }
         sdFontSystem.ensureLoaded(renderer);
@@ -2130,7 +2137,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
         // Return to the reader MENU (where the user came from), not the page. The list menu
         // is built before the next render and reads the section, so after a switch from the
         // toolbar style dropped it, go back to the page instead.
-        if (!usesToolbarMenu() && !section && !verticalSection) {
+        if (!usesToolbarMenu() && !chapter()) {
           requestUpdate();
           return;
         }
@@ -2202,12 +2209,12 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       std::string pageText;
       if (verticalSection) {
         RenderLock lock(*this);  // shared page slot -- see openReaderMenu()
-        const VerticalPage* page = verticalSection->getPage();
+        const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
         if (page) {
           pageText = PageTextExtractor::fromVerticalPage(*page);
         }
-      } else if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
-        pageText = section->getTextFromSectionFile();
+      } else {
+        pageText = horizontalPageText();
       }
       if (!pageText.empty()) {
         startActivityForResult(std::make_unique<QrDisplayActivity>(renderer, mappedInput, pageText),
@@ -2225,7 +2232,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
     case EpubReaderMenuActivity::MenuAction::DELETE_CACHE: {
       {
         RenderLock lock(*this);
-        if (epub && (section || verticalSection)) {
+        if (epub && chapter()) {
           // The progress file lives in the cache being cleared, so it is written afterwards; its
           // content offset is read first, while the chapter is still loaded, so the book reopens on
           // the same text however the rebuilt cache lays it out.
@@ -2654,10 +2661,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
     // the section is fully built AND we're on its last page do we move to the next spine -- using
     // the live pageCount alone would mistake the build watermark for the end of a giant spine.
     if (curPage < pgCount - 1 || (section && !verticalSection && section->mayHaveMorePages())) {
-      if (verticalSection)
-        verticalSection->currentPage++;
-      else if (section)
-        section->currentPage++;
+      if (chapter()) chapter()->currentPage++;
     } else {
       // We don't want to delete the section mid-render, so grab the semaphore
       {
@@ -2667,10 +2671,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
     }
   } else {
     if (curPage > 0) {
-      if (verticalSection)
-        verticalSection->currentPage--;
-      else if (section)
-        section->currentPage--;
+      if (chapter()) chapter()->currentPage--;
     } else if (currentSpineIndex > 0) {
       // We don't want to delete the section mid-render, so grab the semaphore
       {
@@ -2780,7 +2781,7 @@ void EpubReaderActivity::beginLoanTimeSync() {
 }
 
 bool EpubReaderActivity::remoteShortcut(const RemoteShortcut shortcut) {
-  if (!section && !verticalSection) return false;
+  if (!chapter()) return false;
   automaticPageTurnActive = false;
   switch (shortcut) {
     case RemoteShortcut::ReaderMenu:
@@ -2836,7 +2837,7 @@ bool EpubReaderActivity::skipPages(const int amount) {
     requestUpdate();
     return true;
   }
-  const bool insideChapter = (section || verticalSection) && shownPage(0) > 0;
+  const bool insideChapter = chapter() && shownPage(0) > 0;
   // Back on the book's first page goes nowhere and must not replace a useful origin.
   if (!forward && !insideChapter && currentSpineIndex == 0) return false;
   if (!forward && insideChapter && verticalLoad_.loading()) {
@@ -2847,11 +2848,7 @@ bool EpubReaderActivity::skipPages(const int amount) {
   rememberJumpOrigin();
   lastPageTurnTime = millis();
   if (!forward && insideChapter) {
-    if (verticalSection) {
-      verticalSection->currentPage = 0;
-    } else {
-      section->currentPage = 0;
-    }
+    chapter()->currentPage = 0;
   } else {
     // We don't want to delete the section mid-render, so grab the semaphore
     RenderLock lock(*this);
@@ -3524,7 +3521,7 @@ bool EpubReaderActivity::paintOwedOverlay() {
     case OwedOverlayOp::PaintOver: {
       // The page is still in the framebuffer: paint the chrome over it instead of rendering it.
       const bool firstOpen = owed == OwedOverlayOp::PaintFirstOpen;
-      if (overlayDrawn() && toolbarUi && usesToolbarMenu() && (section || verticalSection) && !pageBufferStale) {
+      if (overlayDrawn() && toolbarUi && usesToolbarMenu() && chapter() && !pageBufferStale) {
         paintOverlayOnPage(firstOpen);
         return true;
       }
@@ -3548,7 +3545,7 @@ bool EpubReaderActivity::reflowIfLayoutChanged(const ReaderRenderSpec& renderSpe
   // one side until the book is reopened. Detect the change and reflow in place,
   // preserving the reading position the same way applyOrientation() does.
   bool reflowingInPlace = false;
-  if ((section || verticalSection) && renderSpec != sectionLayoutSpec) {
+  if (chapter() && renderSpec != sectionLayoutSpec) {
     LOG_DBG("ERS", "Layout params changed; reflowing section in place");
     reflowingInPlace = verticalSection != nullptr;
     dropSectionsKeepingPosition();
@@ -3723,8 +3720,7 @@ bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
 
 // The section stays, so a turn still reaches its other pages and the next redraw tries this one again.
 void EpubReaderActivity::giveUpOnPage(const bool lowHeap) {
-  LOG_ERR("ERS", "Page %d: retry limit reached (%s)",
-          verticalSection ? verticalSection->currentPage : section->currentPage, lowHeap ? "low heap" : "unreadable");
+  LOG_ERR("ERS", "Page %d: retry limit reached (%s)", chapter()->currentPage, lowHeap ? "low heap" : "unreadable");
   forgetPageReadFailures();
   // A gray pass still due for this page would be drawn over the message.
   pendingImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
@@ -4120,6 +4116,7 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
     // Unified page read: the in-progress build's in-RAM table if it has reached the page,
     // otherwise the on-disk file (finalized section, or a partial from a previous session).
     bool lowHeap = false;
+    currentPageVisibleOffset.reset();  // it belongs to the page shown before
     auto p = section->loadPage(section->currentPage, &lowHeap);
     if (!p) {
       handleHorizontalPageReadFailure(lowHeap);
@@ -4219,8 +4216,7 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
     // chapter is still being built in slices (a live Text/Page change) on a board
     // without PSRAM: the copy would take the heap the build needs, and the panels
     // re-render the page without one. With PSRAM the copy lives there.
-    const bool building = verticalLoad_.loading() || (verticalSection && verticalSection->isBuilding()) ||
-                          (section && section->isBuilding());
+    const bool building = verticalLoad_.loading() || (chapter() && chapter()->isBuilding());
     if (building && !HalMemory::hasPsram()) {
       discardOverlayPage();
     } else {
@@ -5035,7 +5031,7 @@ void EpubReaderActivity::updateBookTotals(const uint16_t viewportWidth, const ui
   // The change flag is taken only when everything else is up to date.
   if (bookTotals_.upToDate(key) && !idleWork_.takeCharCountsChanged()) return;
 
-  const uint32_t liveChars = verticalSection ? verticalSection->readableChars : section ? section->readableChars : 0;
+  const uint32_t liveChars = chapter() ? chapter()->readableChars : 0;
   const auto layout = [&] { return readerSpec(viewportWidth, viewportHeight); };
   const CallRef<ReaderRenderSpec> spec(layout);
   bookTotals_.update(key, {epub, renderer, idleWork_.counts(), liveChars, spec});
@@ -5711,7 +5707,7 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
   uint16_t pageCount = 0;
   {
     RenderLock lock(*this);
-    const VerticalPage* vpage = verticalSection->getPage();
+    const VerticalPage* vpage = verticalSection ? verticalSection->getPage() : nullptr;
     if (!vpage || vpage->isImagePage()) {
       requestUpdate();
       return;
@@ -5841,9 +5837,8 @@ void EpubReaderActivity::renderStatusBar() const {
     title = epub->getTitle();
   }
 
-  // section is null in vertical mode (verticalSection owns the chapter there), and null again
-  // between chapters -- upstream can't hit either case, so its call was unguarded.
-  const bool building = (section && section->isBuilding()) || (verticalSection && verticalSection->isBuilding());
+  // No chapter is open while the reader moves to the next one.
+  const bool building = chapter() && chapter()->isBuilding();
   // Time left is measured in the unit the pace learns from, from the top of the page on screen (it
   // is still to be read): characters where the book has a count, else the share of the book's
   // bytes. Pages are the fallback while the position is unknown.
@@ -5871,10 +5866,10 @@ void EpubReaderActivity::renderStatusBar() const {
 
 int32_t EpubReaderActivity::charsReadInFile(int& file) const {
   file = -1;
-  if (!section && !verticalSection) return -1;
+  if (!chapter()) return -1;
   // Zero until the file is laid out to its end.
-  const uint32_t fileChars = verticalSection ? verticalSection->readableChars : section->readableChars;
-  const uint32_t fileVisibleChars = verticalSection ? verticalSection->visibleChars : section->visibleChars;
+  const uint32_t fileChars = chapter()->readableChars;
+  const uint32_t fileVisibleChars = chapter()->visibleChars;
   const auto pageOffset = visibleOffsetForPage(shownPage(-1));
   if (fileChars == 0 || fileVisibleChars == 0 || !pageOffset) return -1;
   file = currentSpineIndex;
@@ -5883,10 +5878,10 @@ int32_t EpubReaderActivity::charsReadInFile(int& file) const {
 
 CharCount EpubReaderActivity::statusBarCharCount(const uint8_t mode) const {
   const auto& totals = bookTotals_.chars();
-  if (mode == CrossPointSettings::CHAR_COUNT_HIDE || !totals.valid || (!section && !verticalSection)) return {};
+  if (mode == CrossPointSettings::CHAR_COUNT_HIDE || !totals.valid || !chapter()) return {};
   // Both totals stay 0 until the chapter is laid out to its end.
-  const uint32_t fileChars = verticalSection ? verticalSection->readableChars : section->readableChars;
-  const uint32_t fileVisibleChars = verticalSection ? verticalSection->visibleChars : section->visibleChars;
+  const uint32_t fileChars = chapter()->readableChars;
+  const uint32_t fileVisibleChars = chapter()->visibleChars;
   const auto pageOffset = visibleOffsetForPage(shownPage(-1));
   if (fileChars == 0 || fileVisibleChars == 0 || !pageOffset) return {};
   const uint32_t inFile = CharCount::countedBefore(*pageOffset, fileChars, fileVisibleChars);
@@ -6002,10 +5997,7 @@ int EpubReaderActivity::effectiveReaderFontId() const {
   return sdFontSystem.effectiveReaderFontId(bookSettings_.fontScript());
 }
 
-int EpubReaderActivity::pageSnapshotIndex() const {
-  if (verticalSection) return verticalSection->currentPage;
-  return section ? section->currentPage : -1;
-}
+int EpubReaderActivity::pageSnapshotIndex() const { return shownPage(-1); }
 
 uint32_t EpubReaderActivity::pageSnapshotSignature() const {
   return readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight)) ^ (useFurigana() ? 1u : 0u);
@@ -6097,7 +6089,12 @@ void EpubReaderActivity::horizontalLookupTail(const int pageIndex, std::string& 
   // Start of the next page, so a word split across the boundary can still be looked up (#201).
   lookupTail.reserve(WordSelectionScan::kLookupContextChars * 4);  // see verticalLookupTail()
   miningTail.reserve(kMiningTailChars * 3);
-  if (auto nextPage = section ? section->loadPageAt(pageIndex + 1) : nullptr) {
+  std::unique_ptr<Page> nextPage;
+  {
+    RenderLock lock(*this);
+    if (section) nextPage = section->loadPageAt(pageIndex + 1);
+  }
+  if (nextPage) {
     // Flattened the way initFromPage() flattens the current page -- a separating space only
     // between two ASCII words, CJK runs concatenated -- so a split Japanese word still meets
     // its continuation. PageTextExtractor spaces EVERY word, which would break that; walking
@@ -6211,6 +6208,7 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
     std::unique_ptr<Activity> panel;
     {
       RenderLock lock(*this);
+      if (!verticalSection) return;  // dropped while this waited
       selectCtx.cellPx = verticalCellPx(renderer, effectiveReaderFontId());
       selectCtx.pageOnScreen = pageOnScreen && !renderer.frameBufferContentsStale();
       pageSnapshotArmed_ = true;  // the panel repaints this page, and so does its close
@@ -6279,7 +6277,7 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
     // no incremental build) worked. loadPage() serves from the active build first.
     std::unique_ptr<Page> page;
     // Read before the suspend: a failed one drops `section` (the page itself is already owned here).
-    const int pageIndex = section->currentPage;
+    int pageIndex = 0;
     // The same word cursor as the vertical page above, on a page set in lines.
     WordSelectContext selectCtx;
     selectCtx.lines = true;
@@ -6294,6 +6292,8 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
     WordSelectionScan::LineGeometry geometry;
     {
       RenderLock lock(*this);
+      if (!section) return;  // dropped while this waited
+      pageIndex = section->currentPage;
       const int fontId = effectiveReaderFontId();
       selectCtx.cellPx = renderer.getLineHeight(fontId);
       selectCtx.pageOnScreen = pageOnScreen && !renderer.frameBufferContentsStale();
@@ -6372,9 +6372,15 @@ void EpubReaderActivity::openTranslationPanel() {
 std::string EpubReaderActivity::currentPageText() {
   if (verticalSection) {
     RenderLock lock(*this);  // shared page slot -- see openReaderMenu()
-    const VerticalPage* page = verticalSection->getPage();
+    const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
     return page ? PageTextExtractor::fromVerticalPage(*page) : std::string();
   }
+  return horizontalPageText();
+}
+
+std::string EpubReaderActivity::horizontalPageText() {
+  // As in openDictionaryWordSelect().
+  RenderLock lock(*this);
   return section ? section->getTextFromSectionFile() : std::string();
 }
 
@@ -6424,7 +6430,7 @@ void EpubReaderActivity::openFootnotesPanel() {
   };
   int startIndex = 0;
   if (!sectionFootnotes.empty()) {
-    const int curPage = verticalSection ? verticalSection->currentPage : section ? section->currentPage : 0;
+    const int curPage = shownPage(0);
     int lastBefore = -1;
     int onPage = -1;
     const size_t hrefBytes =
@@ -6488,7 +6494,7 @@ bool EpubReaderActivity::usesToolbarMenu() const {
 int EpubReaderActivity::currentTocIndex() const {
   if (!epub) return -1;
   const int first = epub->getTocIndexForSpineIndex(currentSpineIndex);
-  if (first < 0 || (!section && !verticalSection)) return first;
+  if (first < 0 || !chapter()) return first;
   const int currentPage = shownPage(0);
   // Bounds the TOC reads for a book with one huge file of many sections.
   static constexpr int MAX_SECTIONS_SCANNED = 64;
@@ -6507,11 +6513,7 @@ int EpubReaderActivity::currentTocIndex() const {
   }
   if (anchors.empty()) return first;
   std::vector<int> pages;
-  if (verticalSection) {
-    verticalSection->findAnchorPages(anchors, pages);
-  } else {
-    section->findAnchorPages(anchors, pages);
-  }
+  chapter()->findAnchorPages(anchors, pages);
   int best = first;
   for (size_t i = 0; i < pages.size(); i++) {
     if (pages[i] < 0) continue;
@@ -6927,7 +6929,7 @@ void EpubReaderActivity::openOverlay(Overlay target) {
   // task at the same time interleaves the two frames. Never wait for it: the
   // render task holds the lock through a whole refresh. It paints the chrome the
   // same way once it is free (render()).
-  if (!(section || verticalSection) || pageBufferStale) {
+  if (!chapter() || pageBufferStale) {
     requestUpdate();  // no page in the framebuffer: renderBook() draws the overlay once it is
     return;
   }
@@ -7034,7 +7036,7 @@ bool EpubReaderActivity::restorePageUnderOverlay() {
 }
 
 void EpubReaderActivity::renderOverlay() {
-  if (!epub || (!section && !verticalSection) || !toolbarUi) return;
+  if (!epub || !chapter() || !toolbarUi) return;
   activityManager.syncGlyphSlab();  // panels are drawn from the loop task too, not only render()
 
   // Read once: the loop task can change it during the paint (dismissPanel()).
@@ -7541,7 +7543,7 @@ void EpubReaderActivity::buildMoreActions() {
   // Mirrors the full menu's row set -- this fork's buildMenuItems takes the Japanese-reading
   // flags -- minus the two rows the toolbar's own Contents and Text panels already cover.
   const bool isCjkContent = bookSettings_.mayBeVertical();
-  const bool hasWordLookup = isCjkContent && (verticalSection || section) && DictIndex::isAvailable();
+  const bool hasWordLookup = isCjkContent && chapter() && DictIndex::isAvailable();
   moreItems = EpubReaderMenuActivity::buildMenuItems(
       !sectionFootnotes.empty() || !currentPageFootnotes.empty(), !cachedBookmarks.empty(), hasWordLookup,
       /*imageReaderMinimal=*/false, /*mangaMode=*/false, /*hideGenericLookup=*/hideGenericLookup(),
@@ -7768,7 +7770,7 @@ void EpubReaderActivity::rememberJumpOrigin() {
   origin.bookPercent = bookPercentFor(position);
   // The content offset survives re-pagination; a child screen may have released the section,
   // leaving the one in placeToOpen.
-  if (section || verticalSection) {
+  if (chapter()) {
     origin.visibleTextOffset = visibleOffsetForPage(origin.page);
   } else {
     origin.visibleTextOffset = placeToOpen.text();
@@ -7792,7 +7794,7 @@ void EpubReaderActivity::prepareForSleep() {
   ReaderActivity::prepareForSleep();
   if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
   // Sync On Sleep runs after this activity is gone, so hand over the position now.
-  // ActivityManager already holds the render lock here; taking it again would deadlock.
+  // ActivityManager already holds the render lock here.
   CrossPointPosition position = getCurrentPosition();
   if (isAtEndOfBook() && epub->getSpineItemsCount() > 0) {
     // The finished screen sits one past the last chapter, which has no size or XPath.
@@ -7818,7 +7820,7 @@ void EpubReaderActivity::loadCachedBookmarks() {
 }
 
 void EpubReaderActivity::addBookmark() {
-  if ((!section && !verticalSection) || !epub) {
+  if (!chapter() || !epub) {
     return;
   }
   const int curPage = shownPage(-1);
@@ -7853,11 +7855,11 @@ void EpubReaderActivity::addBookmark() {
     if (verticalSection) {
       // The render task's warm tail re-faults the section's single page slot; read it under the lock.
       RenderLock lock(*this);
-      const VerticalPage* vp = verticalSection->getPage();
+      const VerticalPage* vp = verticalSection ? verticalSection->getPage() : nullptr;
       if (vp) pageText = PageTextExtractor::fromVerticalPage(*vp);
       offset = visibleOffsetForPage(currentPage);
-    } else if (section && currentPage >= 0 && currentPage < pageCount) {
-      pageText = section->getTextFromSectionFile();
+    } else {
+      pageText = horizontalPageText();
     }
     BookmarkEntry entry;
     entry.percentage = progress.percentage;
@@ -7892,7 +7894,7 @@ void EpubReaderActivity::toggleBookmarkWithMessage() {
 }
 
 void EpubReaderActivity::updateBookmarkFlag() {
-  if ((!section && !verticalSection) || !epub || cachedBookmarks.empty()) {
+  if (!chapter() || !epub || cachedBookmarks.empty()) {
     currentPageBookmarked = false;
     return;
   }
@@ -7913,7 +7915,7 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
   }
   // With the section released (reader left from the chapter list), the saved position stands in.
   const ChapterPosition position = chapterPosition();
-  if (section || verticalSection || position.hasTotal()) {
+  if (chapter() || position.hasTotal()) {
     info.currentPage = position.displayPage();
     info.totalPages = position.totalPages;
     // A vertical chapter still laying out has a partial total, which would overstate progress.
@@ -7936,7 +7938,7 @@ float EpubReaderActivity::textProgress() const {
   if (isAtEndOfBook()) return 1.0f;
   // chapterPosition() answers for the vertical and the horizontal section alike.
   const ChapterPosition position = chapterPosition();
-  if (!epub || (!section && !verticalSection) || !position.hasTotal() || epub->getBookSize() == 0) return -1.0f;
+  if (!epub || !chapter() || !position.hasTotal() || epub->getBookSize() == 0) return -1.0f;
   // A vertical chapter's page count covers only the pages laid out so far while it builds, which
   // would put the page on screen near the chapter's end.
   if (verticalSection && verticalLoad_.loading()) return -1.0f;
@@ -7950,9 +7952,9 @@ int EpubReaderActivity::getProgressBasisPoints() const {
 }
 
 std::optional<uint32_t> EpubReaderActivity::visibleOffsetForPage(const int page) const {
+  // A layout in progress is read through its own file handle (vertical) or page table (horizontal).
+  RenderLock lock;
   if (verticalSection) {
-    RenderLock lock;  // a layout in progress is read through its own file handle
-    if (!verticalSection) return std::nullopt;
     if (showsAnchorPreview() && page == verticalSection->currentPage) return placeToOpen.text();
     return page < verticalSection->pageCount ? verticalSection->getVisibleTextOffsetForPage(page) : std::nullopt;
   }
@@ -7962,16 +7964,12 @@ std::optional<uint32_t> EpubReaderActivity::visibleOffsetForPage(const int page)
   return section->getVisibleTextOffsetForPage(static_cast<uint16_t>(page));
 }
 
-int EpubReaderActivity::shownPage(const int fallback) const {
-  return verticalSection ? verticalSection->currentPage : section ? section->currentPage : fallback;
-}
+int EpubReaderActivity::shownPage(const int fallback) const { return chapter() ? chapter()->currentPage : fallback; }
 
-int EpubReaderActivity::builtPageCount(const int fallback) const {
-  return verticalSection ? verticalSection->pageCount : section ? section->pageCount : fallback;
-}
+int EpubReaderActivity::builtPageCount(const int fallback) const { return chapter() ? chapter()->pageCount : fallback; }
 
 int EpubReaderActivity::chapterPageTotal(const int fallback) const {
-  return verticalSection ? verticalSection->estimatedTotalPages() : section ? section->estimatedTotalPages() : fallback;
+  return chapter() ? chapter()->estimatedTotalPages() : fallback;
 }
 
 bool EpubReaderActivity::chapterLaidOut() const {
@@ -7980,6 +7978,7 @@ bool EpubReaderActivity::chapterLaidOut() const {
 }
 
 CrossPointPosition EpubReaderActivity::getCurrentPosition() const {
+  RenderLock lock;  // the render task may drop the chapter
   const int currentPage = shownPage(placeToOpen.page());
   const int totalPages = chapterPageTotal(placeToOpen.total());
   std::optional<uint16_t> paragraphIndex;

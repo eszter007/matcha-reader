@@ -109,8 +109,6 @@ class TextBlock final : public Block {
   // near this; it exists so a corrupt cache byte cannot hand the glyph scaler a factor
   // that paints over the page. drawCharUpscaled() rejects anything above it.
   static constexpr uint8_t MAX_DROP_CAP_SCALE = 16;
-  // Far more than a line needs: a saved line that asks for more is damaged.
-  static constexpr size_t MAX_LINE_ARENA = 16 * 1024;
 
  private:
   struct RubyDrawInfo;
