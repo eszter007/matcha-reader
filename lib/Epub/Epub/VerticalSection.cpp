@@ -248,7 +248,7 @@ struct TextExtractor {
   static constexpr int MAX_INDENT_LEVELS = 16;
   IndentLevel indentLevels[MAX_INDENT_LEVELS] = {};
   int indentCount = 0;
-  bool pastFirstLine = false;  // a <br> ended the paragraph's first line, the only one text-indent moves
+  bool pastFirstLine = false;  // a <br> or an image ended the paragraph's first line, the only one text-indent moves
   uint8_t currentIndent() const { return indentCount > 0 ? indentLevels[indentCount - 1].quarters : 0; }
   // The lists open now and the items in them. An item's marker waits for the item's first text, so it
   // shares that text's column and page whatever blocks lie between.
@@ -1031,6 +1031,7 @@ struct TextExtractor {
         // for the usual block-level images.)
         self->pushListMarkers(self->visibleTextOffset);
         self->flushParagraph();
+        self->pastFirstLine = true;  // what follows in this paragraph is not its first line
         if (self->anchors) {
           // Every anchor recorded since the last laid-out character points at this image. Stamp it
           // with the image's own offset, which is what its page starts at.

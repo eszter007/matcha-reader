@@ -1422,8 +1422,8 @@ struct VerticalParsedText::LayoutCursor {
     // the word is in the next one, and the gatherer only ever looks within one batch, so placing
     // it now renders "authority" as "au", a blank cell, then "thority". Hold its characters back
     // instead -- the next batch prepends them and gathers the whole word. isFinalFlush means
-    // nothing follows, so there the run really is complete.
-    if (!isFinalFlush && runEnd == o.stream_.size()) {
+    // nothing follows, so there the run really is complete. A line break after it completes it too.
+    if (!isFinalFlush && !o.pendingTrailingBreak_ && runEnd == o.stream_.size()) {
       o.carriedRunTail_.assign(std::make_move_iterator(o.stream_.begin() + static_cast<long>(idx)),
                                std::make_move_iterator(o.stream_.end()));
       // rubyPool_ is cleared with the batch: keep the carried characters' ruby apart.

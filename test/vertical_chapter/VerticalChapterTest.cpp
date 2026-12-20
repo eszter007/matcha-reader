@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "activities/reader/VerticalClipCells.h"
@@ -30,7 +31,8 @@ class VerticalChapter : public testing::Test {
   void build(const std::string& body, const std::string& css = {}, const uint16_t width = VIEWPORT_W,
              const uint32_t anchor = UINT32_MAX) {
     epub = std::make_shared<Epub>();
-    epub->cachePath = dir.path().string();
+    epub->cachePath = (dir.path() / cacheName).string();
+    std::filesystem::create_directories(epub->cachePath);
     epub->html = "<html><head><title>t</title></head><body>" + body + "</body></html>";
     styles = std::make_unique<CssParser>(epub->cachePath);
     if (!css.empty()) {
@@ -85,6 +87,7 @@ class VerticalChapter : public testing::Test {
   }
 
   ScopedTempDir dir;
+  std::string cacheName;  // a folder of its own for each book of a test
   GfxRenderer renderer;
   std::shared_ptr<Epub> epub;
   std::unique_ptr<CssParser> styles;
@@ -214,6 +217,29 @@ TEST_F(VerticalChapter, TheFirstParagraphOfAChapterIsIndented) {
 TEST_F(VerticalChapter, TheFirstParagraphAfterAnImagePageIsIndented) {
   build("<p>一</p><img src=\"a.png\"/><p>二</p>", "p{text-indent:1em}", 40);
   EXPECT_EQ(columns(), (Columns{"1:一", "|", "|", "1:二"}));
+}
+
+TEST_F(VerticalChapter, TextAfterAnImageInAParagraphIsNotIndented) {
+  build("<p>一<img src=\"a.png\"/>二</p><p>三</p>", "p{text-indent:1em}", 40);
+  EXPECT_EQ(columns(), (Columns{"1:一", "|", "|", "0:二", "|", "1:三"}));
+}
+
+TEST_F(VerticalChapter, ALineBreakAfterALatinWordHoldsAtTheEndOfABatch) {
+  for (int length = 150; length < 180; length += 3) {
+    SCOPED_TRACE(length);
+    cacheName = std::to_string(length);
+    std::string body = "<p>";
+    for (int i = 0; i < length; i++) body += "字";
+    build(body + "Hello<br/>world</p>", "p{text-indent:1em}");
+    std::vector<std::string> runs;
+    for (int i = 0; i < section->pageCount; i++) {
+      const VerticalPage* page = section->getPage(i);
+      for (const VerticalGlyph& g : page->glyphs) {
+        if (g.renderKind == VerticalGlyph::RotatedRun) runs.emplace_back(page->glyphText(g));
+      }
+    }
+    EXPECT_EQ(runs, (std::vector<std::string>{"Hello", "world"}));
+  }
 }
 
 TEST_F(VerticalChapter, TextBeforeANestedBlockEndsItsColumn) {
