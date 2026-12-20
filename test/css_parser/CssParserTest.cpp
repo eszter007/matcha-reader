@@ -12,25 +12,12 @@
 
 #include "CssParser.h"
 #include "ReaderFontScale.h"
+#include "test/ScopedTempDir.h"
 
 namespace {
 
-// The plain and PSRAM builds of this suite run in parallel under ctest.
-#ifdef BOARD_HAS_PSRAM
-constexpr char kDirPrefix[] = "cssparser-psram-";
-#else
-constexpr char kDirPrefix[] = "cssparser-";
-#endif
-
 class CssParserTest : public ::testing::Test {
  protected:
-  void SetUp() override {
-    dir_ = std::filesystem::temp_directory_path() /
-           (std::string(kDirPrefix) + std::to_string(::testing::UnitTest::GetInstance()->current_test_info()->line()));
-    std::filesystem::create_directories(dir_);
-  }
-  void TearDown() override { std::filesystem::remove_all(dir_); }
-
   std::string cachePath() const { return dir_.string(); }
 
   // Feeds CSS through the real streaming parser rather than poking the store directly.
@@ -44,7 +31,8 @@ class CssParserTest : public ::testing::Test {
     return parser.loadFromStream(file);
   }
 
-  std::filesystem::path dir_;
+  const ScopedTempDir tempDir_;
+  const std::filesystem::path& dir_ = tempDir_.path();
 };
 
 TEST_F(CssParserTest, FontInheritIsKeptThroughTheCascade) {
