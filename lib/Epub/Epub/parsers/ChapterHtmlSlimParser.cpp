@@ -180,6 +180,18 @@ bool isHeaderOrBlock(const char* name) {
   return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS));
 }
 
+// role="doc-pagebreak" or epub:type="pagebreak": the page number of the printed book.
+static bool isPrintPageBreak(const XML_Char** atts) {
+  if (atts == nullptr) return false;
+  for (int i = 0; atts[i]; i += 2) {
+    if (strcmp(atts[i], "role") == 0 && strcmp(atts[i + 1], "doc-pagebreak") == 0 ||
+        strcmp(atts[i], "epub:type") == 0 && strcmp(atts[i + 1], "pagebreak") == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool isTableStructuralTag(const char* name) {
   return strcmp(name, "table") == 0 || strcmp(name, "tr") == 0 || strcmp(name, "td") == 0 || strcmp(name, "th") == 0;
 }
@@ -1505,6 +1517,1384 @@ void ChapterHtmlSlimParser::finishTableRow() {
   clearLayoutLines();
 }
 
+void ChapterHtmlSlimParser::skipElement() {
+  skipUntilDepth = depth;
+  depth += 1;
+}
+
+void ChapterHtmlSlimParser::deferAnchor(const XML_Char* name, const XML_Char* idValue) {
+  // Defer both anchor recording and TOC page breaks until startNewTextBlock,
+  // after the previous block is flushed to pages via makePages().
+  //
+  // Skip IDs on non-navigable inline elements (e.g. <span>): these are never
+  // link targets in epub content, but reading-system converters can inject tens
+  // of thousands of them per chapter, exhausting the heap. TOC anchors are
+  // always recorded regardless of element type, since they drive page breaks.
+  const bool isTocAnchor = std::find(tocAnchors.begin(), tocAnchors.end(), idValue) != tocAnchors.end();
+  if (isTocAnchor || (!isNonNavigableInlineElement(name) && anchorData.size() < MAX_ANCHORS_PER_CHAPTER)) {
+    // Flush a displaced anchor before overwriting. Consecutive non-block elements
+    // (e.g. <aside id="fn1">text</aside><aside id="fn2">) with no intervening block
+    // never trigger startNewTextBlock, so fn1 gets silently overwritten. That leaves
+    // fn1 missing from the anchor map -> getPageForAnchor returns nullopt -> reader
+    // lands at page 0 (section start) instead of the footnote.
+    if (!pendingAnchorId.empty()) {
+      flushPendingAnchor();
+    }
+    pendingAnchorId = idValue;
+  }
+}
+
+ChapterHtmlSlimParser::TagAttributes ChapterHtmlSlimParser::readTagAttributes(const XML_Char* name,
+                                                                              const XML_Char** atts) {
+  TagAttributes tag;
+  if (atts == nullptr) return tag;
+  for (int i = 0; atts[i]; i += 2) {
+    if (strcmp(atts[i], "class") == 0) {
+      tag.classAttr = atts[i + 1];
+    } else if (strcmp(atts[i], "style") == 0) {
+      tag.styleAttr = atts[i + 1];
+    } else if (strcmp(atts[i], "id") == 0) {
+      deferAnchor(name, atts[i + 1]);
+    } else if (strcmp(atts[i], "dir") == 0) {
+      tag.dirAttr = atts[i + 1];
+    } else if (strcasecmp(atts[i], "hidden") == 0) {  // attribute names are case-insensitive
+      tag.hidden = true;
+    }
+  }
+  return tag;
+}
+
+CssStyle ChapterHtmlSlimParser::cascadeStyle(const XML_Char* name, const TagAttributes& tag) const {
+  CssStyle cssStyle = cssParser->resolveStyle(name, tag.classAttr, &cssPath);
+  if (!tag.styleAttr.empty()) {
+    cssStyle.applyOver(CssParser::parseInlineStyle(tag.styleAttr));
+  }
+  return cssStyle;
+}
+
+CssStyle ChapterHtmlSlimParser::resolveTagStyle(const XML_Char* name, const TagAttributes& tag) const {
+  CssStyle cssStyle;
+  if (cssParser) {
+    cssStyle = cascadeStyle(name, tag);
+    // Embedded Style off, Book Font on: the CSS is here only to say which font draws what.
+    if (!embeddedStyle) cssStyle = cssStyle.fontFamilyOnly();
+  }
+
+  // Resolve explicit inheritance after the cascade, before this element changes the active style.
+  switch (cssStyle.fontWeight) {
+    case CssFontWeight::Normal:
+    case CssFontWeight::Bold:
+      break;
+    case CssFontWeight::Inherit:
+      cssStyle.fontWeight = (effectiveBold || boldUntilDepth < depth) ? CssFontWeight::Bold : CssFontWeight::Normal;
+      break;
+  }
+  switch (cssStyle.fontStyle) {
+    case CssFontStyle::Normal:
+    case CssFontStyle::Italic:
+      break;
+    case CssFontStyle::Inherit:
+      cssStyle.fontStyle = (effectiveItalic || italicUntilDepth < depth) ? CssFontStyle::Italic : CssFontStyle::Normal;
+      break;
+  }
+
+  // A font-size on <html>/<body> is the book restating the size its body text should have --
+  // and that base is the READER's font here, because every font-size resolves against it
+  // (cssBlockFontId, ReaderFontScale.cpp) rather than against a fixed 16px. Applying a root
+  // declaration on top of a base it is itself describing multiplies the user's setting by the
+  // publisher's default: `body { font-size: 0.8em }` drags an entire book a ladder step (or two,
+  // since ties snap down) below the size they chose, and no declaration further in ever brings
+  // it back -- <p> inherits the root font through the block/inline style stack. Dropping it here
+  // costs nothing the book can express elsewhere: every nested font-size still applies, so
+  // headings, captions and small print keep their intended relationship to the body text.
+  if (strcasecmp(name, "body") == 0 || strcasecmp(name, "html") == 0) {
+    cssStyle.defined.fontSize = 0;
+  }
+  return cssStyle;
+}
+
+void ChapterHtmlSlimParser::openInheritedScopes(const XML_Char* name, const CssStyle& cssStyle) {
+  if (cssStyle.hasFontFamily() && fontFamilyScopeCount < MAX_FONT_FAMILY_SCOPES) {
+    fontFamilyScopes[fontFamilyScopeCount++] = {static_cast<uint16_t>(cssPath.depth()),
+                                                bookfonts::fontIdForFamily(cssStyle.fontFamilyKey)};
+  }
+
+  // white-space is inherited: open a scope when this element sets it (or is a <pre>).
+  const bool isPre = strcasecmp(name, "pre") == 0;
+  if ((cssStyle.hasWhiteSpace() || isPre) && whitespaceScopeCount < MAX_WHITESPACE_SCOPES) {
+    const bool preserve = cssStyle.hasWhiteSpace() ? cssStyle.preserveWhitespace() : true;
+    whitespaceScopes[whitespaceScopeCount++] = {static_cast<uint16_t>(cssPath.depth()), preserve};
+    preSpaceRun = 0;
+    preJustOpened = isPre;
+  }
+}
+
+void ChapterHtmlSlimParser::applyHtmlAttributes(const TagAttributes& tag, CssStyle& cssStyle) const {
+  // HTML hidden attribute overrides CSS display.
+  if (tag.hidden) {
+    cssStyle.display = CssDisplay::None;
+    cssStyle.defined.display = 1;
+  }
+
+  // HTML dir attribute overrides CSS direction (case-insensitive per HTML spec)
+  if (!tag.dirAttr.empty()) {
+    if (strcasecmp(tag.dirAttr.c_str(), "rtl") == 0) {
+      cssStyle.direction = CssTextDirection::Rtl;
+      cssStyle.defined.direction = 1;
+    } else if (strcasecmp(tag.dirAttr.c_str(), "ltr") == 0) {
+      cssStyle.direction = CssTextDirection::Ltr;
+      cssStyle.defined.direction = 1;
+    }
+  }
+
+  // Direction is inherited in HTML/CSS. If this element does not define one, carry
+  // the currently active inherited direction into its computed style.
+  if (!cssStyle.hasDirection() && effectiveDirectionDefined) {
+    cssStyle.direction = effectiveDirection;
+    cssStyle.defined.direction = 1;
+  }
+}
+
+void ChapterHtmlSlimParser::startNestedTable() {
+  if (tableDepth == 1 && insideTableCell && partWordBufferIndex > 0) {
+    flushPartWordBuffer();
+  }
+  nextWordContinues = false;
+  tableDepth += 1;
+  depth += 1;
+}
+
+void ChapterHtmlSlimParser::startTable(const XML_Char** atts, const CssStyle& cssStyle) {
+  if (partWordBufferIndex > 0) {
+    flushPartWordBuffer();
+  }
+  if (currentTextBlock && !currentTextBlock->isEmpty()) {
+    makePages();
+    currentTextBlock.reset();
+  }
+  flushPendingAnchor();
+  pushTableTextStyleEntry(cssStyle);
+  tableDepth = 1;
+  insideTableCell = false;
+  tableRowStacked = false;
+  tableRowRtl = cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl;
+  tableRowsSpannedRemaining = 0;
+  tableCellTextBytes = 0;
+  tableBorderSpec = 0;
+  if (const char* borderAttr = getAttribute(atts, "border")) {
+    const int width = atoi(borderAttr);
+    if (width > 0) {
+      tableBorderSpec = CssStyle::makeBorderSpec(CssStyle::BORDER_ALL, CssBorderLineStyle::Solid,
+                                                 static_cast<uint8_t>(std::min(width, 4)));
+    }
+  }
+  if (cssStyle.hasBorder() && cssStyle.borderEdgeMask() != 0) {
+    tableBorderSpec =
+        CssStyle::makeBorderSpec(CssStyle::BORDER_ALL, cssStyle.borderLineStyle(), cssStyle.borderLineWidth());
+  }
+  tableRowCells.clear();
+  tableRowCells.reserve(MAX_GRID_TABLE_COLUMNS);
+  depth += 1;
+}
+
+void ChapterHtmlSlimParser::startTableRow(const CssStyle& cssStyle) {
+  finishTableRow();
+  if (currentTextBlock && !currentTextBlock->isEmpty()) {
+    // Text before the first row is typically a <caption>.
+    makePages();
+  }
+  currentTextBlock.reset();
+  tableRowStacked = tableRowsSpannedRemaining > 0;
+  tableRowRtl = cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl;
+  if (tableRowsSpannedRemaining != UINT16_MAX && tableRowsSpannedRemaining > 0) {
+    tableRowsSpannedRemaining--;
+  }
+  pushTableTextStyleEntry(cssStyle);
+  depth += 1;
+}
+
+void ChapterHtmlSlimParser::startTableCell(const XML_Char* name, const XML_Char** atts, const CssStyle& cssStyle) {
+  if (partWordBufferIndex > 0) {
+    flushPartWordBuffer();
+  }
+  closeTableCell();
+  if (currentTextBlock && !currentTextBlock->isEmpty()) {
+    makePages();
+  }
+  currentTextBlock.reset();
+
+  // A cell's own CSS border frames the grid when the table itself declared none.
+  if (tableBorderSpec == 0 && cssStyle.hasBorder() && cssStyle.borderEdgeMask() != 0) {
+    tableBorderSpec =
+        CssStyle::makeBorderSpec(CssStyle::BORDER_ALL, cssStyle.borderLineStyle(), cssStyle.borderLineWidth());
+  }
+  const uint16_t columnSpan = parseTableSpan(getAttribute(atts, "colspan"));
+  const uint16_t rowSpan = parseTableSpan(getAttribute(atts, "rowspan"));
+  if (columnSpan > 1 || rowSpan > 1) {
+    fallbackTableRowToStacked();
+  }
+  if (rowSpan > 1) {
+    const uint16_t remaining = rowSpan == UINT16_MAX ? UINT16_MAX : static_cast<uint16_t>(rowSpan - 1);
+    tableRowsSpannedRemaining = std::max(tableRowsSpannedRemaining, remaining);
+  }
+
+  auto tableCellBlockStyle = BlockStyle();
+  tableCellBlockStyle.textAlignDefined = true;
+  tableCellBlockStyle.alignment =
+      cssStyle.hasTextAlign()
+          ? cssStyle.textAlign
+          : (effectiveTextAlignDefined
+                 ? effectiveTextAlign
+                 : (cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl ? CssTextAlign::Right
+                                                                                           : CssTextAlign::Left));
+  if (cssStyle.hasDirection()) {
+    tableCellBlockStyle.directionDefined = true;
+    tableCellBlockStyle.isRtl = cssStyle.direction == CssTextDirection::Rtl;
+  }
+
+  currentTextBlock = makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, tableCellBlockStyle,
+                                                   paragraphIndentSpaces);
+  if (!currentTextBlock) {
+    LOG_ERR("EHP", "OOM: table cell");
+    skipElement();
+    return;
+  }
+  insideTableCell = true;
+  tableCellTextBytes = 0;
+  wordsExtractedInBlock = 0;
+  flushPendingAnchor();
+  pushTableTextStyleEntry(cssStyle);
+
+  if (strcmp(name, "th") == 0 && (!cssStyle.hasFontWeight() || cssStyle.fontWeight == CssFontWeight::Bold)) {
+    boldUntilDepth = std::min(boldUntilDepth, depth);
+  }
+
+  depth += 1;
+}
+
+bool ChapterHtmlSlimParser::startTableTag(const XML_Char* name, const XML_Char** atts, const CssStyle& cssStyle) {
+  // Buffer one simple row; oversized rows fall back to full-width flow.
+  if (strcmp(name, "table") == 0) {
+    // Flatten nested content without allocating a recursive row buffer.
+    if (tableDepth > 0) {
+      startNestedTable();
+    } else {
+      startTable(atts, cssStyle);
+    }
+    return true;
+  }
+
+  if (tableDepth == 1 && strcmp(name, "tr") == 0) {
+    startTableRow(cssStyle);
+    return true;
+  }
+
+  if (tableDepth == 1 && (strcmp(name, "td") == 0 || strcmp(name, "th") == 0)) {
+    startTableCell(name, atts, cssStyle);
+    return true;
+  }
+
+  if (tableDepth >= 1 && strcmp(name, "hr") == 0) {
+    depth += 1;
+    return true;
+  }
+
+  if (tableDepth >= 1 && insideTableCell && isHeaderOrBlock(name)) {
+    // Collapse block markup inside a cell to a word boundary.
+    if (partWordBufferIndex > 0) {
+      flushPartWordBuffer();
+    }
+    nextWordContinues = false;
+    depth += 1;
+    return true;
+  }
+
+  if (tableDepth >= 1 && insideTableCell && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
+    // Preserve alt text without allocating an image framebuffer in the row.
+    const char* alt = getAttribute(atts, "alt");
+    if (alt && alt[0] != '\0') {
+      syntheticCharacterData = true;
+      characterData(this, alt, strlen(alt));
+      syntheticCharacterData = false;
+    }
+    skipElement();
+    return true;
+  }
+
+  return false;
+}
+
+bool ChapterHtmlSlimParser::isImageHidden(const TagAttributes& tag) const {
+  if (!cssParser || !embeddedStyle) return false;
+  const CssStyle imgDisplayStyle = cascadeStyle("img", tag);
+  return imgDisplayStyle.hasDisplay() && imgDisplayStyle.display == CssDisplay::None;
+}
+
+void ChapterHtmlSlimParser::showImageAltText(std::string alt) {
+  auto centeredBlockStyle = BlockStyle();
+  centeredBlockStyle.textAlignDefined = true;
+  centeredBlockStyle.alignment = CssTextAlign::Center;
+
+  alt = "[Image: " + alt + "]";
+  startNewTextBlock(blockStyleStack.back()
+                        .getCombinedBlockStyle(centeredBlockStyle, BlockStyle::CombineAxis::Horizontal)
+                        .withoutBottom());
+  italicUntilDepth = std::min(italicUntilDepth, depth);
+  depth += 1;
+  syntheticCharacterData = true;
+  characterData(this, alt.c_str(), alt.length());
+  syntheticCharacterData = false;
+  // Skip any child content (skip until parent as we pre-advanced depth above)
+  skipUntilDepth = depth - 1;
+}
+
+bool ChapterHtmlSlimParser::readStandaloneImageSize(const std::string& resolvedPath, ImageDimensions& dims) {
+  bool gotDimensions = false;
+  // From the header: a PNG decoder needs a 43 KB block just to read the size.
+  bool opened = false;
+  // normalisePath() drops the leading slash of an absolute card path.
+  const std::string filePath = resolvedPath[0] == '/' ? resolvedPath : "/" + resolvedPath;
+  {
+    HalFile file;
+    opened = Storage.openFileForRead("EHP", filePath, file);
+    if (opened) {
+      ImageDimsProbe probe;
+      uint8_t chunk[128];
+      size_t total = 0;
+      int n;
+      while (total < 64 * 1024 && !probe.getDimensions(dims) && (n = file.read(chunk, sizeof(chunk))) > 0) {
+        probe.write(chunk, static_cast<size_t>(n));
+        total += static_cast<size_t>(n);
+      }
+      gotDimensions = probe.getDimensions(dims);
+    }
+  }
+  if (opened && !gotDimensions) {  // a format the header probe does not read (BMP)
+    ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(filePath);
+    gotDimensions = decoder && decoder->getDimensions(filePath, dims);
+  }
+  return gotDimensions;
+}
+
+bool ChapterHtmlSlimParser::extractImageSize(const std::string& resolvedPath, const std::string& cachedImagePath,
+                                             ImageDimensions& dims) {
+  bool gotDimensions = false;
+  // No header within the stream (rare) — fall back to extracting the
+  // whole image and probing the file. That can take seconds, so
+  // surface the indexing popup first (single-shot per parser).
+  if (popupFn && !imagePopupFired) {
+    imagePopupFired = true;
+    popupFn();
+  }
+  HalFile cachedImageFile;
+  bool extractSuccess = false;
+  if (Storage.openFileForWrite("EHP", cachedImagePath, cachedImageFile)) {
+    {
+      // The zip inflate window is one contiguous 32KB block and the heap here is
+      // fragmented, not full: measured 89992 free with a largest block of 30708, so
+      // the malloc fallback fails and the image is lost. Freeing more cannot fix a
+      // fragmentation problem -- font reclaim and suspending the build each moved
+      // maxAlloc by exactly 0.
+      //
+      // InflateStream::init() prefers the lent framebuffer (buildscratch) over the
+      // heap, and 48KB comfortably holds its ~11KB state + 32KB window. The blocking
+      // full build holds a loan throughout and its extractions succeed; the
+      // incremental chunk loop deliberately runs without one (so the popup can draw)
+      // and its extractions fail. Take a loan for the extraction itself, which draws
+      // nothing. Nesting-safe: under an outer loan this is inert and behaviour is
+      // unchanged. The chapter HTML is parsed from a temp file, so no outer inflate
+      // is holding the scratch at this point.
+      GfxRenderer::FrameBufferLoan loan(renderer);
+      extractSuccess = epub->readItemContentsToStream(resolvedPath, cachedImageFile, 4096);
+    }
+    cachedImageFile.flush();
+    cachedImageFile.close();
+  }
+  if (extractSuccess) {
+    // Retry to absorb SD-card sync latency on slow cards, and to close
+    // the silent-drop bug where a single getDimensions failure was fatal.
+    ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(cachedImagePath);
+    for (int attempt = 0; attempt < 3 && !gotDimensions; attempt++) {
+      if (attempt > 0) {
+        delay(50);  // Give a slow SD card time to finish syncing before retrying
+      }
+      gotDimensions = decoder && decoder->getDimensions(cachedImagePath, dims);
+    }
+  } else {
+    LOG_ERR("EHP", "Failed to extract image");
+  }
+  return gotDimensions;
+}
+
+bool ChapterHtmlSlimParser::readBookImageSize(const std::string& resolvedPath, const std::string& cachedImagePath,
+                                              ImageDimensions& dims) {
+  bool gotDimensions = false;
+  {
+    ImageDimsProbe headerProbe;
+    epub->readItemContentsToStream(resolvedPath, headerProbe, 1024, /*allowEarlyStop=*/true);
+    gotDimensions = headerProbe.getDimensions(dims);
+  }
+
+  if (!gotDimensions) {
+    // Retry with framebuffer scratch when the heap cannot fit the inflate window.
+    GfxRenderer::FrameBufferLoan probeLoan(renderer);
+    ImageDimsProbe retryProbe;
+    epub->readItemContentsToStream(resolvedPath, retryProbe, 1024, /*allowEarlyStop=*/true);
+    gotDimensions = retryProbe.getDimensions(dims);
+  }
+
+  if (!gotDimensions) {
+    gotDimensions = extractImageSize(resolvedPath, cachedImagePath, dims);
+  }
+
+  // Neither the header probe nor the full extraction produced dimensions -- on this
+  // device that is almost always a transient OOM, since both need a zip inflate stream
+  // and images arrive mid-parse when the build's heap is at its worst (measured: 11
+  // images in a row failing at "Failed to init inflate stream").
+  //
+  // The image used to be dropped from the layout here and replaced by alt text. Because
+  // no ImageBlock was created, nothing retained resolvedPath, so ImageBlock's lazy
+  // extractor had nothing to attach to and the image stayed gone for the life of the
+  // section cache -- a transient failure made permanent, the same shape as the vertical
+  // bug that VerticalPage::imageSrcPath fixed.
+  //
+  // Reserve a viewport-sized box and let the block carry its source href instead:
+  // render() re-extracts once the heap has recovered, and fits the real image inside
+  // the reserved box. Costs a too-generous reservation on the failure path, which is
+  // strictly better than losing the image. Falls through to the old behaviour when
+  // there is no href to recover from, which is the only genuinely unrecoverable case.
+  if (!gotDimensions && !resolvedPath.empty()) {
+    // Never leave a partial behind: render() skips lazy extraction when the file
+    // already exists, and would then decode a truncated image.
+    Storage.remove(cachedImagePath.c_str());
+    dims.width = static_cast<int>(viewportWidth);
+    dims.height = static_cast<int>(viewportHeight);
+    gotDimensions = true;
+    LOG_INF("EHP", "Image %s unavailable during build; reserving box for lazy extraction", resolvedPath.c_str());
+  }
+  return gotDimensions;
+}
+
+void ChapterHtmlSlimParser::fitImage(const CssStyle& imgStyle, const ImageDimensions& dims, int& displayWidth,
+                                     int& displayHeight) const {
+  const float emSize = static_cast<float>(renderer.getFontAscenderSize(fontId));
+  const bool hasCssHeight = imgStyle.hasImageHeight();
+  const bool hasCssWidth = imgStyle.hasImageWidth();
+
+  // Compute effective container width for percentage-based image sizes.
+  // If the image is inside a block with horizontal margins/padding (e.g.
+  // <div style="margin: 1em 40%">), percentage widths like width:100%
+  // should resolve against the container width, not the full viewport.
+  int containerWidth = viewportWidth;
+  if (currentTextBlock) {
+    const int inset = currentTextBlock->getBlockStyle().totalHorizontalInset();
+    if (inset > 0 && inset < viewportWidth) {
+      containerWidth = viewportWidth - inset;
+    }
+  }
+
+  if (hasCssHeight && hasCssWidth && dims.width > 0 && dims.height > 0) {
+    // Both CSS height and width set: treat them as a bounding box and fit the
+    // image within it preserving its own aspect ratio, the same as the
+    // width-only/height-only branches below, rather than stretching to the
+    // requested box. A stylesheet rule reused across images with different
+    // intrinsic ratios (e.g. a template sized for a wide banner applied to a
+    // roughly-square chapter-heading sketch) would otherwise visibly distort
+    // the artwork.
+    int boxHeight = static_cast<int>(imgStyle.imageHeight.toPixels(emSize, static_cast<float>(viewportHeight)) + 0.5f);
+    int boxWidth = static_cast<int>(imgStyle.imageWidth.toPixels(emSize, static_cast<float>(containerWidth)) + 0.5f);
+    if (boxHeight < 1) boxHeight = 1;
+    if (boxWidth < 1) boxWidth = 1;
+    if (boxWidth > containerWidth) boxWidth = containerWidth;
+    if (boxHeight > viewportHeight) boxHeight = viewportHeight;
+
+    const float scaleX = static_cast<float>(boxWidth) / dims.width;
+    const float scaleY = static_cast<float>(boxHeight) / dims.height;
+    const float scale = (scaleX < scaleY) ? scaleX : scaleY;
+    displayWidth = static_cast<int>(dims.width * scale + 0.5f);
+    displayHeight = static_cast<int>(dims.height * scale + 0.5f);
+    if (displayWidth < 1) displayWidth = 1;
+    if (displayHeight < 1) displayHeight = 1;
+    // Rounding can push the result a pixel past the box; clamp to honor
+    // the "fit within the box" contract exactly.
+    if (displayWidth > boxWidth) displayWidth = boxWidth;
+    if (displayHeight > boxHeight) displayHeight = boxHeight;
+    LOG_DBG("EHP", "Display size from CSS height+width (aspect preserved): %dx%d", displayWidth, displayHeight);
+  } else if (hasCssHeight && !hasCssWidth && dims.width > 0 && dims.height > 0) {
+    // Use CSS height (resolve % against viewport height) and derive width from aspect ratio
+    displayHeight = static_cast<int>(imgStyle.imageHeight.toPixels(emSize, static_cast<float>(viewportHeight)) + 0.5f);
+    if (displayHeight < 1) displayHeight = 1;
+    displayWidth = static_cast<int>(displayHeight * (static_cast<float>(dims.width) / dims.height) + 0.5f);
+    if (displayHeight > viewportHeight) {
+      displayHeight = viewportHeight;
+      // Rescale width to preserve aspect ratio when height is clamped
+      displayWidth = static_cast<int>(displayHeight * (static_cast<float>(dims.width) / dims.height) + 0.5f);
+      if (displayWidth < 1) displayWidth = 1;
+    }
+    if (displayWidth > containerWidth) {
+      displayWidth = containerWidth;
+      // Rescale height to preserve aspect ratio when width is clamped
+      displayHeight = static_cast<int>(displayWidth * (static_cast<float>(dims.height) / dims.width) + 0.5f);
+      if (displayHeight < 1) displayHeight = 1;
+    }
+    if (displayWidth < 1) displayWidth = 1;
+    LOG_DBG("EHP", "Display size from CSS height: %dx%d", displayWidth, displayHeight);
+  } else if (hasCssWidth && !hasCssHeight && dims.width > 0 && dims.height > 0) {
+    // Use CSS width (resolve % against container width) and derive height from aspect ratio
+    displayWidth = static_cast<int>(imgStyle.imageWidth.toPixels(emSize, static_cast<float>(containerWidth)) + 0.5f);
+    if (displayWidth > containerWidth) displayWidth = containerWidth;
+    if (displayWidth < 1) displayWidth = 1;
+    displayHeight = static_cast<int>(displayWidth * (static_cast<float>(dims.height) / dims.width) + 0.5f);
+    if (displayHeight > viewportHeight) {
+      displayHeight = viewportHeight;
+      // Rescale width to preserve aspect ratio when height is clamped
+      displayWidth = static_cast<int>(displayHeight * (static_cast<float>(dims.width) / dims.height) + 0.5f);
+      if (displayWidth < 1) displayWidth = 1;
+    }
+    if (displayHeight < 1) displayHeight = 1;
+    LOG_DBG("EHP", "Display size from CSS width: %dx%d", displayWidth, displayHeight);
+  } else {
+    // Scale to fit container while maintaining aspect ratio
+    int maxWidth = containerWidth;
+    int maxHeight = viewportHeight;
+    float scaleX = (dims.width > maxWidth) ? (float)maxWidth / dims.width : 1.0f;
+    float scaleY = (dims.height > maxHeight) ? (float)maxHeight / dims.height : 1.0f;
+    float scale = (scaleX < scaleY) ? scaleX : scaleY;
+    if (scale > 1.0f) scale = 1.0f;
+
+    displayWidth = (int)(dims.width * scale);
+    displayHeight = (int)(dims.height * scale);
+    LOG_DBG("EHP", "Display size: %dx%d (scale %.2f)", displayWidth, displayHeight, scale);
+  }
+}
+
+void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath, const std::string& resolvedPath,
+                                             const int displayWidth, const int displayHeight, int16_t imageMarginTop) {
+  if (!currentPage) {
+    currentPage.reset(new (std::nothrow) Page());
+    if (!currentPage) {
+      LOG_ERR("EHP", "Failed to create page for inline image");
+      return;
+    }
+    currentPageNextY = 0;
+  }
+  // Does not fit under what is already on the page: carry it to the next one.
+  if (currentPageNextY + imageMarginTop + displayHeight > viewportHeight && !currentPage->elements.empty()) {
+    maybeEmitOpenBoxForPageBreak();
+    completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
+    completedPageCount++;
+    currentPage.reset(new (std::nothrow) Page());
+    if (!currentPage) {
+      LOG_ERR("EHP", "Failed to create page for inline image");
+      return;
+    }
+    currentPageNextY = 0;
+    currentPageVisibleOffsetSet = false;
+    imageMarginTop = 0;
+  }
+  currentPageNextY += imageMarginTop;
+  auto inlineBlock = makeUniqueNoThrow<ImageBlock>(cachedImagePath, resolvedPath, static_cast<int16_t>(displayWidth),
+                                                   static_cast<int16_t>(displayHeight));
+  if (!inlineBlock) {
+    LOG_ERR("EHP", "Failed to create inline ImageBlock");
+    return;
+  }
+  const int inlineX = std::max(0, (viewportWidth - displayWidth) / 2);
+  auto inlineImage = makeUniqueNoThrow<PageImage>(std::move(inlineBlock), static_cast<int16_t>(inlineX),
+                                                  static_cast<int16_t>(currentPageNextY));
+  if (!inlineImage) {
+    LOG_ERR("EHP", "Failed to create inline PageImage");
+    return;
+  }
+  currentPage->elements.push_back(std::move(inlineImage));
+  setCurrentPageVisibleOffset(visibleTextOffset);
+  // The container's bottom margin is applied when it closes -- after a caption, which
+  // must sit right under the image.
+  currentPageNextY += displayHeight;
+  if (currentTextBlock && currentTextBlock->isEmpty()) {
+    BlockStyle resetStyle;
+    resetStyle.alignment = (paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
+                               ? CssTextAlign::Justify
+                               : static_cast<CssTextAlign>(paragraphAlignment);
+    currentTextBlock->setBlockStyle(resetStyle);
+  }
+  depth += 1;
+}
+
+void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, const std::string& resolvedPath,
+                                           const ImageDimensions& dims, const int displayHeight,
+                                           int16_t imageMarginTop) {
+  // Images get their own dedicated page. Complete the current page
+  // if it already has content, then start a fresh page for the image.
+  if (currentPage && !currentPage->elements.empty()) {
+    maybeEmitOpenBoxForPageBreak();
+    completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
+    completedPageCount++;
+  }
+  currentPage.reset(new Page());
+  if (!currentPage) {
+    LOG_ERR("EHP", "Failed to create image page");
+    return;
+  }
+  currentPageNextY = 0;
+  currentPageVisibleOffsetSet = false;
+
+  // Rotate when the image aspect doesn't match the viewport, so it fills the screen (the
+  // user tilts the device to view it). Natural dims are stored deliberately: only
+  // ImageBlock::render() knows the rotated frame, and it fits + centres there.
+  //
+  // This was disabled for one commit (0d4d1aa0) because render() did NOT implement
+  // rotation -- it bounds-checked the natural dims against the upright screen and drew
+  // nothing at all. Re-enabled now that it does. If a wide image ever goes blank
+  // again, check render()'s rotated branch before touching this one.
+  const bool viewportIsPortrait = viewportHeight > viewportWidth;
+  const bool imageIsLandscape = dims.width > dims.height;
+  // A standalone page (no book) keeps its pictures upright: its viewport is a box on
+  // the screen, so the rotated frame's margin would shrink them to a stamp.
+  const bool rotateImage =
+      epub != nullptr && dims.width > 0 && dims.height > 0 && (viewportIsPortrait == imageIsLandscape);
+
+  // Apply top margin from container block. Clamp it so the image never
+  // overflows the page bottom: a full-viewport-height image leaves no room
+  // for the margin, and the break above only fires on non-empty pages, so a
+  // fresh page would otherwise place the image at y=marginTop and run
+  // marginTop pixels past viewportHeight. A large bottom reserve (status
+  // bar / big screen margin) absorbs that overflow silently, but with a
+  // thin reserve it crosses the physical screen edge and fails
+  // ImageBlock::render's bounds check, dropping the image entirely.
+  if (currentPageNextY + imageMarginTop + displayHeight > viewportHeight) {
+    const int room = viewportHeight - displayHeight - currentPageNextY;
+    imageMarginTop = static_cast<int16_t>(room > 0 ? room : 0);
+  }
+  currentPageNextY += imageMarginTop;
+
+  // nothrow: a bare new aborts on OOM under -fno-exceptions, and images arrive
+  // mid-parse when the heap is at its most loaded, so this must fail soft into
+  // the null-check below. Unique ownership since upstream #3518 -- PageImage
+  // takes the block outright.
+  std::unique_ptr<ImageBlock> imageBlock;
+  int xPos = 0;
+  int yPos = 0;
+  if (rotateImage) {
+    // Store natural dims; render() fits and centres them in the rotated frame.
+    imageBlock = makeUniqueNoThrow<ImageBlock>(cachedImagePath, resolvedPath, static_cast<int16_t>(dims.width),
+                                               static_cast<int16_t>(dims.height));
+    if (imageBlock) {
+      const int reserve =
+          std::max(renderer.getScreenWidth() - viewportWidth, renderer.getScreenHeight() - viewportHeight);
+      imageBlock->setRotated(true, static_cast<int16_t>(reserve));
+    }
+  } else {
+    // Scale to fit the full viewport, preserving aspect ratio.
+    // Don't upscale small images beyond their natural size.
+    const float sx = static_cast<float>(viewportWidth) / dims.width;
+    const float sy = static_cast<float>(viewportHeight) / dims.height;
+    float s = std::min(sx, sy);
+    if (s > 1.0f) s = 1.0f;
+    int fitW = static_cast<int>(dims.width * s + 0.5f);
+    int fitH = static_cast<int>(dims.height * s + 0.5f);
+    if (fitW < 1) fitW = 1;
+    if (fitH < 1) fitH = 1;
+    imageBlock = makeUniqueNoThrow<ImageBlock>(cachedImagePath, resolvedPath, static_cast<int16_t>(fitW),
+                                               static_cast<int16_t>(fitH));
+    xPos = (viewportWidth - fitW) / 2;
+    yPos = (viewportHeight - fitH) / 2;
+    if (yPos < 0) yPos = 0;
+  }
+  if (!imageBlock) {
+    LOG_ERR("EHP", "Failed to create ImageBlock");
+    layoutOom = true;
+    depth += 1;
+    return;
+  }
+  auto pageImage =
+      makeUniqueNoThrow<PageImage>(std::move(imageBlock), static_cast<int16_t>(xPos), static_cast<int16_t>(yPos));
+  if (!pageImage) {
+    LOG_ERR("EHP", "Failed to create PageImage");
+    layoutOom = true;
+    depth += 1;
+    return;
+  }
+  currentPage->elements.push_back(std::move(pageImage));
+  setCurrentPageVisibleOffset(visibleTextOffset);
+
+  // Complete the image's dedicated page; start fresh for following text.
+  maybeEmitOpenBoxForPageBreak();
+  completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
+  completedPageCount++;
+  currentPage.reset(new Page());
+  if (!currentPage) {
+    LOG_ERR("EHP", "Failed to create post-image page");
+    return;
+  }
+  currentPageNextY = 0;
+  currentPageVisibleOffsetSet = false;
+
+  // Reset any empty text block's accumulated vertical spacing.
+  if (currentTextBlock && currentTextBlock->isEmpty()) {
+    BlockStyle resetStyle;
+    resetStyle.alignment = (paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
+                               ? CssTextAlign::Justify
+                               : static_cast<CssTextAlign>(paragraphAlignment);
+    currentTextBlock->setBlockStyle(resetStyle);
+  }
+
+  depth += 1;
+}
+
+bool ChapterHtmlSlimParser::placeImage(const std::string& src, const CssStyle& cssStyle) {
+  // Resolve the image path relative to the HTML file
+  std::string resolvedPath = FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(contentBase + src));
+
+  if (!ImageDecoderFactory::isFormatSupported(resolvedPath)) return false;
+  // Create a unique filename for the cached image
+  std::string ext;
+  size_t extPos = resolvedPath.rfind('.');
+  if (extPos != std::string::npos) {
+    ext = resolvedPath.substr(extPos);
+  }
+  std::string cachedImagePath = imageBasePath + std::to_string(imageCounter++) + ext;
+
+  // Probe the dimensions from the entry's first bytes (early-aborted
+  // inflate, a few KB) instead of extracting the whole image now —
+  // extraction is deferred to the first render of the page (see
+  // ImageBlock's lazy extractor). This is what keeps first-open of an
+  // image-heavy chapter from stalling for seconds per image.
+  ImageDimensions dims = {0, 0};
+  bool gotDimensions = false;
+  // A standalone page (e.g. a dictionary entry) has no book: its images are plain files next
+  // to it, used in place, never extracted or removed.
+  const bool standalone = epub == nullptr;
+  if (standalone) {
+    cachedImagePath = resolvedPath;
+    gotDimensions = readStandaloneImageSize(resolvedPath, dims);
+  } else {
+    gotDimensions = readBookImageSize(resolvedPath, cachedImagePath, dims);
+  }
+
+  if (!gotDimensions) {
+    LOG_ERR("EHP", "Failed to get image dimensions");
+    // A card's image is used in place: it is the deck's own file, not an extracted copy.
+    if (!standalone) Storage.remove(cachedImagePath.c_str());
+    return false;
+  }
+  LOG_DBG("EHP", "Image dimensions: %dx%d", dims.width, dims.height);
+
+  int displayWidth = 0;
+  int displayHeight = 0;
+  fitImage(cssStyle, dims, displayWidth, displayHeight);
+
+  // Flush any pending text block so it appears before the image
+  if (partWordBufferIndex > 0) {
+    flushPartWordBuffer();
+  }
+  if (currentTextBlock && !currentTextBlock->isEmpty()) {
+    const BlockStyle parentBlockStyle = currentTextBlock->getBlockStyle();
+    startNewTextBlock(parentBlockStyle);
+  }
+
+  // Apply vertical margins from the container to the image.
+  // Top margin lives on the empty text block (deposited via vertical merge
+  // in startNewTextBlock). Bottom margin was stripped by withoutBottom() for
+  // deferred application at element close, so read it from the stack.
+  int16_t imageMarginTop = 0;
+  int16_t imageMarginBottom = 0;
+  if (currentTextBlock && currentTextBlock->isEmpty()) {
+    const auto& bs = currentTextBlock->getBlockStyle();
+    imageMarginTop = bs.topInset();
+    if (blockStyleStack.size() > 1) {
+      imageMarginBottom = blockStyleStack.back().bottomInset();
+    }
+  }
+
+  (void)imageMarginBottom;
+
+  // An image that does not fill the page flows with the text: placed at the current
+  // position at its layout size, upright, and followed by more text on the same page.
+  // Only one that fills the page in either dimension gets a page of its own below.
+  // Never enlarged past its own pixels, as on its own page: a stylesheet's width:100%
+  // would otherwise make every small figure "fill" the page.
+  if (dims.width > 0 && dims.height > 0 && displayWidth > dims.width) {
+    displayHeight = static_cast<int>(static_cast<int64_t>(displayHeight) * dims.width / displayWidth);
+    displayWidth = dims.width;
+  }
+  if (dims.width > 0 && dims.height > 0 && displayWidth > 0 && displayHeight > 0 &&
+      !ImageBlock::fillsPage(displayWidth, displayHeight, viewportWidth, viewportHeight)) {
+    placeInlineImage(cachedImagePath, resolvedPath, displayWidth, displayHeight, imageMarginTop);
+    return true;
+  }
+
+  placePageImage(cachedImagePath, resolvedPath, dims, displayHeight, imageMarginTop);
+  return true;
+}
+
+void ChapterHtmlSlimParser::startImage(const XML_Char** atts, const TagAttributes& tag, const CssStyle& cssStyle) {
+  std::string src;
+  std::string alt;
+  for (int i = 0; atts[i]; i += 2) {
+    if (strcmp(atts[i], "src") == 0) {
+      src = atts[i + 1];
+    } else if (src.empty() && (strcmp(atts[i], "href") == 0 || strcmp(atts[i], "xlink:href") == 0)) {
+      src = atts[i + 1];
+    } else if (strcmp(atts[i], "alt") == 0) {
+      alt = atts[i + 1];
+    }
+  }
+
+  const size_t fragmentPos = src.find('#');
+  if (fragmentPos != std::string::npos) {
+    src.resize(fragmentPos);
+  }
+
+  // imageRendering: 0=display, 1=placeholder (alt text only), 2=suppress entirely
+  if (imageRendering == 2) {
+    skipElement();
+    return;
+  }
+
+  // Skip image if CSS display:none
+  if (isImageHidden(tag)) {
+    skipElement();
+    return;
+  }
+
+  // Gaiji: a tiny inline image standing in for a rare glyph mid-sentence.
+  // Emitting it through the image path would end the paragraph around it;
+  // append replacement text to the current word instead (see
+  // gaijiReplacementText for the alt/filename/geta-mark order).
+  if (tag.classAttr.find("gaiji") != std::string::npos) {
+    const std::string repl = gaijiReplacementText(src, alt);
+    for (const char c : repl) {
+      if (partWordBufferIndex < MAX_WORD_SIZE) {
+        partWordBuffer[partWordBufferIndex++] = c;
+      }
+    }
+    depth += 1;
+    return;
+  }
+
+  if (!src.empty() && imageRendering != 1) {
+    LOG_DBG("EHP", "Found image: src=%s", src.c_str());
+
+    if (placeImage(src, cssStyle)) return;
+  }
+
+  // Fallback to alt text if image processing fails
+  if (!alt.empty()) {
+    showImageAltText(std::move(alt));
+    return;
+  }
+
+  // No alt text, skip
+  skipElement();
+}
+
+void ChapterHtmlSlimParser::flushWordBeforeInline() {
+  if (partWordBufferIndex > 0) {
+    flushPartWordBuffer();
+    nextWordContinues = true;
+  }
+}
+
+bool ChapterHtmlSlimParser::startRubyTag(const XML_Char* name, const XML_Char** atts) {
+  if (strcmp(name, "ruby") == 0) {
+    // <ruby> is an inline element: a base that follows text with no whitespace between them
+    // continues the same visual word, exactly like <b>/<i> handling in endElement().
+    flushWordBeforeInline();
+    inRuby = true;
+    rubyDropped = generatedRubyHidden && ruby::hasGeneratedClass(atts);
+    rubyStartWordIndex = currentTextBlock ? static_cast<int>(currentTextBlock->size()) : 0;
+    rubyElemBase.clear();
+    rubyElemRuby.clear();
+    rubyElemRunCount = 0;
+    if (currentTextBlock) {
+      currentTextBlock->ensureRubyCapacity();
+    }
+    rubyTextBuffer.clear();
+    depth += 1;
+    return true;
+  }
+  if (strcmp(name, "rt") == 0) {
+    if (partWordBufferIndex > 0) {
+      flushPartWordBuffer();
+    }
+    collectingRubyText = true;
+    depth += 1;
+    return true;
+  }
+  return false;
+}
+
+bool ChapterHtmlSlimParser::startInternalLink(const XML_Char** atts, const CssStyle& cssStyle) {
+  const char* href = getAttribute(atts, "href");
+
+  bool isInternalLink = epub_link::isInternal(href);
+
+  // Special case: javascript:void(0) links with data attributes
+  // Example: <a href="javascript:void(0)"
+  // data-xyz="{&quot;name&quot;:&quot;OPS/ch2.xhtml&quot;,&quot;frag&quot;:&quot;id46&quot;}">
+  if (href && strncmp(href, "javascript:", 11) == 0) {
+    isInternalLink = false;
+    // TODO: Parse data-* attributes to extract actual href
+  }
+
+  if (!isInternalLink) return false;
+
+  // Footnote indices are block-relative, so linked rows use ordinary flow.
+  if (tableDepth >= 1 && insideTableCell && !tableRowStacked) {
+    fallbackTableRowToStacked();
+  }
+
+  flushWordBeforeInline();
+  insideFootnoteLink = true;
+  footnoteLinkDepth = depth;
+  currentFootnoteLinkId = currentTextBlock ? currentTextBlock->addLinkTarget(href) : 0;
+  currentFootnote.href.assign(href, strnlen(href, FOOTNOTE_HREF_LEN - 1));
+  currentFootnote.number[0] = '\0';
+  currentFootnoteLinkTextLen = 0;
+
+  // Apply underline style to visually indicate the link.
+  StyleStackEntry entry;
+  entry.depth = depth;
+  entry.hasTextDecoration = true;
+  entry.textDecoration = CssTextDecoration::Underline;
+  // Carry the link's own resolved CSS bits too: footnote references are typically made
+  // superscript via a class on the <a> itself (.apnb { vertical-align: 70% }) -- the early
+  // return below otherwise skips the generic inline-CSS path entirely and the reference
+  // rendered as a full-size digit on the baseline.
+  if (cssStyle.hasVerticalAlign()) {
+    if (cssStyle.verticalAlign == CssVerticalAlign::Super) {
+      entry.hasSup = true;
+      entry.sup = true;
+    } else if (cssStyle.verticalAlign == CssVerticalAlign::Sub) {
+      entry.hasSub = true;
+      entry.sub = true;
+    }
+  }
+  if (cssStyle.hasFontWeight()) {
+    entry.hasBold = true;
+    entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
+  }
+  if (cssStyle.hasFontStyle()) {
+    entry.hasItalic = true;
+    entry.italic = cssStyle.fontStyle == CssFontStyle::Italic;
+  }
+  applyDirectionToEntry(entry, cssStyle);
+  applyTextTransformToEntry(entry, cssStyle);
+  applyFontVariantToEntry(entry, cssStyle);
+  inlineStyleStack.push_back(entry);
+  updateEffectiveInlineStyle();
+
+  // Skip CSS resolution — we already handled styling for this <a> tag
+  depth += 1;
+  return true;
+}
+
+BlockStyle ChapterHtmlSlimParser::blockStyleFor(const CssStyle& cssStyle, const float emSize,
+                                                const CssTextAlign alignment, const int baseFontId) const {
+  BlockStyle style = BlockStyle::fromCssStyle(cssStyle, emSize, alignment, viewportWidth, honorBookInsets, baseFontId);
+  // A block in an inherited publisher font that sets no font of its own is drawn in that font.
+  if (style.fontId == 0 && baseFontId != fontId) style.fontId = baseFontId;
+  return style;
+}
+
+void ChapterHtmlSlimParser::openBorderBox(const XML_Char* name, const std::string& classAttr, const CssStyle& cssStyle,
+                                          const BlockStyle& ownStyle) {
+  // Defer every block border until its content is placed. This keeps top/bottom pairs together
+  // across page breaks and lets bottom-only heading/worksheet rules render at all.
+  if (openBoxCount < MAX_OPEN_BOXES && cssStyle.hasBorder() && cssStyle.borderEdgeMask() != 0 &&
+      isHeaderOrBlock(name) && tableDepth == 0) {
+    // Text running straight into the box ("Intro<div class=box>") belongs before it, not in it.
+    if (partWordBufferIndex > 0) flushPartWordBuffer();
+    flushPendingBlockLayout();
+    // Adjacent CSS vertical margins collapse. For an empty worksheet paragraph, advancing by the
+    // sum makes each ruled row roughly twice as tall as the publisher intended.
+    const int emptySpacing = std::max(ownStyle.topInset(), ownStyle.bottomInset());
+    const auto emptyAdvance = static_cast<int16_t>(
+        std::clamp(emptySpacing, std::max(1, renderer.getLineHeight(fontId) / 2), static_cast<int>(viewportHeight)));
+    openBox(depth, cssStyle, emptyAdvance, ownStyle);
+    LOG_DBG("EHP", "border open: <%s class=%s> edges=0x%02x style=%u width=%u level=%u", name, classAttr.c_str(),
+            cssStyle.borderEdgeMask(), static_cast<unsigned>(cssStyle.borderLineStyle()), cssStyle.borderLineWidth(),
+            openBoxCount);
+  }
+}
+
+void ChapterHtmlSlimParser::startHorizontalRule(const CssStyle& cssStyle, const float emSize) {
+  auto hrBlockStyle =
+      BlockStyle::fromCssStyle(cssStyle, emSize, CssTextAlign::Left, viewportWidth, honorBookInsets, fontId);
+  if (!embeddedStyle) {
+    hrBlockStyle.marginLeft = 0;
+    hrBlockStyle.marginRight = 0;
+    hrBlockStyle.marginTop = 0;
+    hrBlockStyle.marginBottom = 0;
+    hrBlockStyle.paddingLeft = 0;
+    hrBlockStyle.paddingRight = 0;
+    hrBlockStyle.paddingTop = 0;
+    hrBlockStyle.paddingBottom = 0;
+    hrBlockStyle.textIndentDefined = false;
+    hrBlockStyle.textIndent = 0;
+  }
+  emitHorizontalRule(hrBlockStyle);
+}
+
+void ChapterHtmlSlimParser::startHeading(const CssStyle& cssStyle, const float emSize, const int baseFontId) {
+  // Text running straight into a block ("text<h3>…") is still in the part-word
+  // buffer; flush it into the block it belongs to before that block is replaced.
+  if (partWordBufferIndex > 0) {
+    flushPartWordBuffer();
+  }
+  currentCssStyle = cssStyle;
+  // HTML headings default to left alignment. The former hard-coded Center made every h2/h3
+  // ignore the publisher unless it repeated `text-align:left`, which is why the comparison
+  // book's inline-block headings floated in the middle of the page.
+  const auto headingAlignment = paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None)
+                                    ? CssTextAlign::Left
+                                    : static_cast<CssTextAlign>(paragraphAlignment);
+  auto headerBlockStyle = blockStyleFor(cssStyle, emSize, headingAlignment, baseFontId);
+  headerBlockStyle.textAlignDefined = true;
+  if (embeddedStyle && cssStyle.hasTextAlign()) {
+    headerBlockStyle.alignment = cssStyle.textAlign;
+  }
+  headingDepth = std::min(headingDepth, depth);
+  auto accumulated =
+      blockStyleStack.back().getCombinedBlockStyle(headerBlockStyle, BlockStyle::CombineAxis::Horizontal);
+  fitStyleInsideBox(accumulated);
+  blockStyleStack.push_back(accumulated);
+  startNewTextBlock(accumulated.withoutBottom());
+  currentBlockIsHeading = true;
+  pushBlockFontScaleEntry(cssStyle, baseFontId);
+  // AFTER startNewTextBlock: that call flushes the PREVIOUS block, which must stay on the page
+  // it was already on. The break is spent by the first block laid out from here on.
+  if (cssStyle.pageBreakBefore() == CssPageBreak::Always && !forcedBreakTaken) pendingForcedBreak = true;
+  forcedBreakTaken = false;
+  boldUntilDepth = std::min(boldUntilDepth, depth);
+  updateEffectiveInlineStyle();
+}
+
+void ChapterHtmlSlimParser::openList(const XML_Char* name, const CssStyle& cssStyle) {
+  // Track list nesting for list-style-type markers: <ol> counts decimal by
+  // default, <ul> draws discs; the element's own list-style-type overrides.
+  // Called from startBlock(), so the block CSS of a list --
+  // ul { margin-left: 2.5em } indents, vertical margins, page-breaks -- lays out
+  // through the same stack push/pop every other container gets.
+  if (listDepth < kMaxListDepth) {
+    ListCtx ctx;
+    ctx.counter = 0;
+    ctx.type = cssStyle.hasListStyleType() ? cssStyle.listStyleType
+                                           : (name[0] == 'o' ? CssListStyleType::Decimal : CssListStyleType::Disc);
+    listStack[listDepth] = ctx;
+  }
+  listDepth++;
+}
+
+void ChapterHtmlSlimParser::addListMarker(const CssStyle& cssStyle) {
+  // Marker per list-style-type: the li's own value wins, else the
+  // enclosing list's (bullet when the li sits outside any tracked list).
+  // Markers are synthetic text: anchor them at the current visible offset.
+  ListCtx* ctx = listDepth > 0 ? &listStack[std::min(listDepth, kMaxListDepth) - 1] : nullptr;
+  const CssListStyleType type =
+      cssStyle.hasListStyleType() ? cssStyle.listStyleType : (ctx ? ctx->type : CssListStyleType::Disc);
+  switch (type) {
+    case CssListStyleType::NoMarker:
+      break;
+    case CssListStyleType::Decimal:
+      if (ctx) {
+        char marker[8];
+        snprintf(marker, sizeof(marker), "%u.", static_cast<unsigned>(++ctx->counter));
+        currentTextBlock->addWord(marker, EpdFontFamily::REGULAR, false, false, 0, visibleTextOffset);
+        break;
+      }
+      [[fallthrough]];  // decimal without a list context: plain bullet
+    case CssListStyleType::Disc:
+      currentTextBlock->addWord("\xe2\x80\xa2", EpdFontFamily::REGULAR, false, false, 0,
+                                visibleTextOffset);  // •
+      break;
+    case CssListStyleType::Circle:
+      currentTextBlock->addWord("\xe2\x97\x8b", EpdFontFamily::REGULAR, false, false, 0,
+                                visibleTextOffset);  // ○
+      break;
+    case CssListStyleType::Square:
+      currentTextBlock->addWord("\xe2\x96\xa0", EpdFontFamily::REGULAR, false, false, 0,
+                                visibleTextOffset);  // ■
+      break;
+  }
+  listItemBulletOnly = true;
+}
+
+void ChapterHtmlSlimParser::startLineBreak() {
+  if (partWordBufferIndex > 0) {
+    // flush word preceding <br/> to currentTextBlock before calling startNewTextBlock
+    flushPartWordBuffer();
+  }
+  // A <br> after text is a line break: start the next block with the container's
+  // vertical margins stripped, matching browsers, which never apply paragraph
+  // margins at a <br>. This is what keeps <br>-per-paragraph books (common CJK
+  // web-novel formatting) from re-adding container spacing at every paragraph
+  // and collapsing page capacity.
+  // A <br> on an empty block (consecutive <br>s, or a standalone <br> between
+  // blocks) is a scene-break separator: keep the container margins so deposited
+  // vertical spacing survives. Either way the block is tagged so that if it
+  // stays empty, startNewTextBlock injects a full line-height gap when the next
+  // block opens; once text follows the tag is inert.
+  // Style comes from the block style stack, not the current block, so a closed
+  // element's style can't leak through (#2679).
+  BlockStyle brStyle = blockStyleStack.back();
+  if (currentTextBlock && !currentTextBlock->isEmpty()) {
+    brStyle = brStyle.withoutTop().withoutBottom();
+  }
+  brStyle.fromBrElement = true;
+  startNewTextBlock(brStyle);
+}
+
+void ChapterHtmlSlimParser::startBlock(const XML_Char* name, const std::string& classAttr, const CssStyle& cssStyle,
+                                       const BlockStyle& ownStyle, const int baseFontId) {
+  // Flush pending text before the new block, as startHeading() and startLineBreak() do.
+  if (partWordBufferIndex > 0) {
+    flushPartWordBuffer();
+  }
+  currentCssStyle = cssStyle;
+  auto accumulated = blockStyleStack.back().getCombinedBlockStyle(ownStyle, BlockStyle::CombineAxis::Horizontal);
+  if (preserveWhitespaceActive()) {
+    // Preformatted text is laid out as written: no justification, no first-line indent.
+    accumulated.alignment = CssTextAlign::Left;
+    accumulated.textIndent = 0;
+    accumulated.textIndentDefined = true;
+  }
+  fitStyleInsideBox(accumulated);
+  blockStyleStack.push_back(accumulated);
+  startNewTextBlock(accumulated.withoutBottom());
+  // On the block itself, never on the style stack: a drop cap belongs to this one
+  // paragraph, and the stack is what every nested and sibling block inherits from.
+  applyDropCap(name, classAttr);
+  pushBlockFontScaleEntry(cssStyle, baseFontId);
+  // Raised only once the previous block has been flushed, as in startHeading().
+  if (cssStyle.pageBreakBefore() == CssPageBreak::Always && !forcedBreakTaken) {
+    pendingForcedBreak = true;
+  }
+  forcedBreakTaken = false;
+  updateEffectiveInlineStyle();
+
+  if (strcmp(name, "ol") == 0 || strcmp(name, "ul") == 0) {
+    openList(name, cssStyle);
+  }
+
+  if (strcmp(name, "li") == 0) {
+    addListMarker(cssStyle);
+  }
+}
+
+void ChapterHtmlSlimParser::startBold(const CssStyle& cssStyle) {
+  flushWordBeforeInline();
+  boldUntilDepth = std::min(boldUntilDepth, depth);
+  // Push inline style entry for bold tag
+  StyleStackEntry entry;
+  entry.depth = depth;  // Track depth for matching pop
+  entry.hasBold = true;
+  entry.bold = true;
+  if (cssStyle.hasFontStyle()) {
+    entry.hasItalic = true;
+    entry.italic = cssStyle.fontStyle == CssFontStyle::Italic;
+  }
+  applyTextDecorationToEntry(entry, cssStyle);
+  applyDirectionToEntry(entry, cssStyle);
+  applyTextTransformToEntry(entry, cssStyle);
+  applyFontVariantToEntry(entry, cssStyle);
+  inlineStyleStack.push_back(entry);
+  updateEffectiveInlineStyle();
+}
+
+void ChapterHtmlSlimParser::startItalic(const CssStyle& cssStyle) {
+  flushWordBeforeInline();
+  italicUntilDepth = std::min(italicUntilDepth, depth);
+  // Push inline style entry for italic tag
+  StyleStackEntry entry;
+  entry.depth = depth;  // Track depth for matching pop
+  entry.hasItalic = true;
+  entry.italic = true;
+  if (cssStyle.hasFontWeight()) {
+    entry.hasBold = true;
+    entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
+  }
+  applyTextDecorationToEntry(entry, cssStyle);
+  applyDirectionToEntry(entry, cssStyle);
+  applyTextTransformToEntry(entry, cssStyle);
+  applyFontVariantToEntry(entry, cssStyle);
+  inlineStyleStack.push_back(entry);
+  updateEffectiveInlineStyle();
+}
+
+void ChapterHtmlSlimParser::startSupSub(const XML_Char* name, const CssStyle& cssStyle) {
+  flushWordBeforeInline();
+  StyleStackEntry entry;
+  entry.depth = depth;
+  if (strcmp(name, "sup") == 0) {
+    entry.hasSup = true;
+    entry.sup = true;
+  } else {
+    entry.hasSub = true;
+    entry.sub = true;
+  }
+  // The tag's own CSS: `sup { font-style: italic }` etc. must survive like on any inline
+  // element. font-size is deliberately NOT forwarded -- sup/sub already render at 50% scale.
+  if (cssStyle.hasFontWeight()) {
+    entry.hasBold = true;
+    entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
+  }
+  if (cssStyle.hasFontStyle()) {
+    entry.hasItalic = true;
+    entry.italic = cssStyle.fontStyle == CssFontStyle::Italic;
+  }
+  applyTextDecorationToEntry(entry, cssStyle);
+  applyDirectionToEntry(entry, cssStyle);
+  applyTextTransformToEntry(entry, cssStyle);
+  applyFontVariantToEntry(entry, cssStyle);
+  inlineStyleStack.push_back(entry);
+  updateEffectiveInlineStyle();
+}
+
+void ChapterHtmlSlimParser::applyFontSizeToEntry(StyleStackEntry& entry, const CssStyle& cssStyle) const {
+  if (!cssStyle.hasFontSize() || !(cssFontSizeScale(cssStyle) > 0.0f)) return;
+  entry.hasFontId = true;
+  // em and % compound through the nearest sized inline ancestor (0.8em inside 0.8em is
+  // 0.64 of the body); rem, pt and px are relative to the reader's body size. The ladder
+  // snaps the result to a resident 12/14/16/18pt size; 0 = no distinct size resident (or
+  // an SD-card base font) -> the block font is kept.
+  float parentScale = 1.0f;
+  if (cssFontSizeIsParentRelative(cssStyle)) {
+    for (auto it = inlineStyleStack.rbegin(); it != inlineStyleStack.rend(); ++it) {
+      if (it->hasFontId) {
+        parentScale = it->fontScale;
+        break;
+      }
+    }
+  }
+  entry.fontScale = parentScale * cssFontSizeScale(cssStyle);
+  // A publisher font is resident at one size: its spans scale it, as the block's size does.
+  const uint8_t familySlot = bookfonts::slotForFontId(inheritedFamilyFontId());
+  const int32_t scaleTag = fontScaleTagForScale(entry.fontScale);
+  entry.fontIdOverride = familySlot != 0
+                             ? (scaleTag != 0 ? TextBlock::familyScaleTag(familySlot, static_cast<uint16_t>(-scaleTag))
+                                              : inheritedFamilyFontId())
+                             : fontIdForScale(entry.fontScale, fontId);
+  if (entry.fontIdOverride == 0) {
+    // No resident size can serve the ask: the reader font is a single-size SD-card font
+    // with no ladder, or the nearest step IS the base. Scale the block font's bitmap
+    // instead, so `<small>` really is small rather than silently rendering at body size.
+    entry.fontIdOverride = fontScaleTagForScale(entry.fontScale);
+  }
+}
+
+void ChapterHtmlSlimParser::applyFontFamilyToEntry(StyleStackEntry& entry, const CssStyle& cssStyle) const {
+  // <html>/<body> name the book's font through the family scopes, which blocks inherit; as a
+  // word font it would also override the font a heading inside sets for itself.
+  if (!cssStyle.hasFontFamily() || entry.setsParagraphDirection) return;
+  // A publisher font keeps the span's size (its own or an inherited one) as a scale of it.
+  const int familyFontId = inheritedFamilyFontId();
+  float sizeScale = entry.hasFontId ? entry.fontScale : 1.0f;
+  if (!entry.hasFontId) {
+    for (auto it = inlineStyleStack.rbegin(); it != inlineStyleStack.rend(); ++it) {
+      if (it->hasFontId) {
+        sizeScale = it->fontScale;
+        break;
+      }
+    }
+  }
+  const uint8_t familySlot = bookfonts::slotForFontId(familyFontId);
+  const int32_t scaleTag = familySlot != 0 ? fontScaleTagForScale(sizeScale) : 0;
+  entry.hasFontId = true;
+  entry.fontIdOverride = scaleTag != 0       ? TextBlock::familyScaleTag(familySlot, static_cast<uint16_t>(-scaleTag))
+                         : familyFontId != 0 ? familyFontId
+                                             : fontId;
+  entry.fontScale = scaleTag != 0 ? sizeScale : 1.0f;
+}
+
+void ChapterHtmlSlimParser::startStyledInline(const XML_Char* name, const CssStyle& cssStyle) {
+  // Handle span and other inline elements for CSS styling.
+  const bool inheritedTableTextAlign = tableDepth >= 1 && cssStyle.hasTextAlign();
+  const bool styled = cssStyle.hasFontWeight() || cssStyle.hasFontStyle() || cssStyle.hasTextDecoration() ||
+                      cssStyle.hasDirection() || cssStyle.hasVerticalAlign() || cssStyle.hasTextEmphasis() ||
+                      cssStyle.hasFontVariant() || cssStyle.hasTextTransform() || cssStyle.hasFontSize() ||
+                      (cssStyle.hasFontFamily() && bookfonts::isBookFont(inheritedFamilyFontId())) ||
+                      (cssStyle.hasFontFamily() && currentTextBlock &&
+                       bookfonts::isBookFont(currentTextBlock->getBlockStyle().fontId)) ||
+                      inheritedTableTextAlign;
+  if (!styled) return;
+
+  // Before the flush below, which would make an empty block look non-empty.
+  applyInlineDropCap(cssStyle);
+  flushWordBeforeInline();
+  StyleStackEntry entry;
+  entry.depth = depth;  // Track depth for matching pop
+  if (cssStyle.hasFontWeight()) {
+    entry.hasBold = true;
+    entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
+  }
+  if (cssStyle.hasFontStyle()) {
+    entry.hasItalic = true;
+    entry.italic = cssStyle.fontStyle == CssFontStyle::Italic;
+  }
+  applyTextDecorationToEntry(entry, cssStyle);
+  applyDirectionToEntry(entry, cssStyle);
+  applyTextTransformToEntry(entry, cssStyle);
+  entry.setsParagraphDirection = strcmp(name, "html") == 0 || strcmp(name, "body") == 0;
+  if (inheritedTableTextAlign) {
+    entry.hasTextAlign = true;
+    entry.textAlign = cssStyle.textAlign;
+  }
+  applyVerticalAlignToEntry(entry, cssStyle);
+  if (cssStyle.hasTextEmphasis()) {
+    entry.hasEmphasis = true;
+    entry.emphasis = cssStyle.textEmphasis;
+  }
+  applyFontVariantToEntry(entry, cssStyle);
+  applyFontSizeToEntry(entry, cssStyle);
+  applyFontFamilyToEntry(entry, cssStyle);
+  inlineStyleStack.push_back(entry);
+  updateEffectiveInlineStyle();
+}
+
+void ChapterHtmlSlimParser::startInlineTag(const XML_Char* name, const CssStyle& cssStyle) {
+  if (matches(name, UNDERLINE_TAGS, std::size(UNDERLINE_TAGS))) {
+    flushWordBeforeInline();
+    pushDecorationStyleEntry(CssTextDecoration::Underline, cssStyle);
+  } else if (matches(name, LINETHROUGH_TAGS, std::size(LINETHROUGH_TAGS))) {
+    flushWordBeforeInline();
+    pushDecorationStyleEntry(CssTextDecoration::LineThrough, cssStyle);
+  } else if (matches(name, BOLD_TAGS, std::size(BOLD_TAGS))) {
+    startBold(cssStyle);
+  } else if (matches(name, ITALIC_TAGS, std::size(ITALIC_TAGS))) {
+    startItalic(cssStyle);
+  } else if (strcmp(name, "sup") == 0 || strcmp(name, "sub") == 0) {
+    startSupSub(name, cssStyle);
+  } else {
+    startStyledInline(name, cssStyle);
+  }
+}
+
+void ChapterHtmlSlimParser::startContentTag(const XML_Char* name, const TagAttributes& tag, const CssStyle& cssStyle) {
+  // CSS em inside a block resolves against that block's OWN font size, so an element with a
+  // font-size gets its margins/padding/indent measured in the larger em too.
+  const int blockFontId = cssBlockFontId(cssStyle, fontId);
+  const int baseFontId = blockBaseFontId(cssStyle);
+  const float emSize = static_cast<float>(renderer.getFontAscenderSize(blockFontId != 0 ? blockFontId : fontId));
+  const BlockStyle userAlignmentBlockStyle =
+      blockStyleFor(cssStyle, emSize, static_cast<CssTextAlign>(paragraphAlignment), baseFontId);
+
+  openBorderBox(name, tag.classAttr, cssStyle, userAlignmentBlockStyle);
+
+  if (strcmp(name, "hr") == 0) {
+    startHorizontalRule(cssStyle, emSize);
+  } else if (matches(name, HEADER_TAGS, std::size(HEADER_TAGS))) {
+    startHeading(cssStyle, emSize, baseFontId);
+  } else if (strcmp(name, "br") == 0) {
+    startLineBreak();
+  } else if (matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS))) {
+    startBlock(name, tag.classAttr, cssStyle, userAlignmentBlockStyle, baseFontId);
+  } else {
+    startInlineTag(name, cssStyle);
+  }
+}
+
 void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char* name, const XML_Char** atts) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
   if (strcasecmp(name, "body") == 0) {
@@ -1536,1343 +2926,47 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     self->xpathListItemIndex++;
   }
 
-  // Extract class, style, id, dir and hidden attributes for CSS/RTL processing
-  std::string classAttr;
-  std::string styleAttr;
-  std::string dirAttr;
-  bool hasHiddenAttr = false;
-  if (atts != nullptr) {
-    for (int i = 0; atts[i]; i += 2) {
-      if (strcmp(atts[i], "class") == 0) {
-        classAttr = atts[i + 1];
-      } else if (strcmp(atts[i], "style") == 0) {
-        styleAttr = atts[i + 1];
-      } else if (strcmp(atts[i], "id") == 0) {
-        // Defer both anchor recording and TOC page breaks until startNewTextBlock,
-        // after the previous block is flushed to pages via makePages().
-        //
-        // Skip IDs on non-navigable inline elements (e.g. <span>): these are never
-        // link targets in epub content, but reading-system converters can inject tens
-        // of thousands of them per chapter, exhausting the heap. TOC anchors are
-        // always recorded regardless of element type, since they drive page breaks.
-        const char* idValue = atts[i + 1];
-        const bool isTocAnchor =
-            std::find(self->tocAnchors.begin(), self->tocAnchors.end(), idValue) != self->tocAnchors.end();
-        if (isTocAnchor || (!isNonNavigableInlineElement(name) && self->anchorData.size() < MAX_ANCHORS_PER_CHAPTER)) {
-          // Flush a displaced anchor before overwriting. Consecutive non-block elements
-          // (e.g. <aside id="fn1">text</aside><aside id="fn2">) with no intervening block
-          // never trigger startNewTextBlock, so fn1 gets silently overwritten. That leaves
-          // fn1 missing from the anchor map -> getPageForAnchor returns nullopt -> reader
-          // lands at page 0 (section start) instead of the footnote.
-          if (!self->pendingAnchorId.empty()) {
-            self->flushPendingAnchor();
-          }
-          self->pendingAnchorId = idValue;
-        }
-      } else if (strcmp(atts[i], "dir") == 0) {
-        dirAttr = atts[i + 1];
-      } else if (strcasecmp(atts[i], "hidden") == 0) {  // attribute names are case-insensitive
-        hasHiddenAttr = true;
-      }
-    }
-  }
+  const TagAttributes tag = self->readTagAttributes(name, atts);
 
   // The chain entry for this element was pushed with its tag only; its classes are known
   // now, and a descendant selector needs them for the elements nested inside it.
-  self->cssPath.setTopClasses(classAttr);
-
-  auto centeredBlockStyle = BlockStyle();
-  centeredBlockStyle.textAlignDefined = true;
-  centeredBlockStyle.alignment = CssTextAlign::Center;
+  self->cssPath.setTopClasses(tag.classAttr);
 
   // Compute CSS style for this element early so display:none can short-circuit
   // before tag-specific branches emit any content or metadata.
-  CssStyle cssStyle;
-  if (self->cssParser) {
-    cssStyle = self->cssParser->resolveStyle(name, classAttr, &self->cssPath);
-    if (!styleAttr.empty()) {
-      CssStyle inlineStyle = CssParser::parseInlineStyle(styleAttr);
-      cssStyle.applyOver(inlineStyle);
-    }
-    // Embedded Style off, Book Font on: the CSS is here only to say which font draws what.
-    if (!self->embeddedStyle) cssStyle = cssStyle.fontFamilyOnly();
-  }
+  CssStyle cssStyle = self->resolveTagStyle(name, tag);
 
-  // Resolve explicit inheritance after the cascade, before this element changes the active style.
-  switch (cssStyle.fontWeight) {
-    case CssFontWeight::Normal:
-    case CssFontWeight::Bold:
-      break;
-    case CssFontWeight::Inherit:
-      cssStyle.fontWeight =
-          (self->effectiveBold || self->boldUntilDepth < self->depth) ? CssFontWeight::Bold : CssFontWeight::Normal;
-      break;
-  }
-  switch (cssStyle.fontStyle) {
-    case CssFontStyle::Normal:
-    case CssFontStyle::Italic:
-      break;
-    case CssFontStyle::Inherit:
-      cssStyle.fontStyle =
-          (self->effectiveItalic || self->italicUntilDepth < self->depth) ? CssFontStyle::Italic : CssFontStyle::Normal;
-      break;
-  }
-
-  // A font-size on <html>/<body> is the book restating the size its body text should have --
-  // and that base is the READER's font here, because every font-size resolves against it
-  // (cssBlockFontId, ReaderFontScale.cpp) rather than against a fixed 16px. Applying a root
-  // declaration on top of a base it is itself describing multiplies the user's setting by the
-  // publisher's default: `body { font-size: 0.8em }` drags an entire book a ladder step (or two,
-  // since ties snap down) below the size they chose, and no declaration further in ever brings
-  // it back -- <p> inherits the root font through the block/inline style stack. Dropping it here
-  // costs nothing the book can express elsewhere: every nested font-size still applies, so
-  // headings, captions and small print keep their intended relationship to the body text.
-  if (strcasecmp(name, "body") == 0 || strcasecmp(name, "html") == 0) {
-    cssStyle.defined.fontSize = 0;
-  }
-
-  if (cssStyle.hasFontFamily() && self->fontFamilyScopeCount < MAX_FONT_FAMILY_SCOPES) {
-    self->fontFamilyScopes[self->fontFamilyScopeCount++] = {static_cast<uint16_t>(self->cssPath.depth()),
-                                                            bookfonts::fontIdForFamily(cssStyle.fontFamilyKey)};
-  }
-
-  // white-space is inherited: open a scope when this element sets it (or is a <pre>).
-  {
-    const bool isPre = strcasecmp(name, "pre") == 0;
-    if ((cssStyle.hasWhiteSpace() || isPre) && self->whitespaceScopeCount < MAX_WHITESPACE_SCOPES) {
-      const bool preserve = cssStyle.hasWhiteSpace() ? cssStyle.preserveWhitespace() : true;
-      self->whitespaceScopes[self->whitespaceScopeCount++] = {static_cast<uint16_t>(self->cssPath.depth()), preserve};
-      self->preSpaceRun = 0;
-      self->preJustOpened = isPre;
-    }
-  }
-
-  // HTML hidden attribute overrides CSS display.
-  if (hasHiddenAttr) {
-    cssStyle.display = CssDisplay::None;
-    cssStyle.defined.display = 1;
-  }
-
-  // HTML dir attribute overrides CSS direction (case-insensitive per HTML spec)
-  if (!dirAttr.empty()) {
-    if (strcasecmp(dirAttr.c_str(), "rtl") == 0) {
-      cssStyle.direction = CssTextDirection::Rtl;
-      cssStyle.defined.direction = 1;
-    } else if (strcasecmp(dirAttr.c_str(), "ltr") == 0) {
-      cssStyle.direction = CssTextDirection::Ltr;
-      cssStyle.defined.direction = 1;
-    }
-  }
-
-  // Direction is inherited in HTML/CSS. If this element does not define one, carry
-  // the currently active inherited direction into its computed style.
-  if (!cssStyle.hasDirection() && self->effectiveDirectionDefined) {
-    cssStyle.direction = self->effectiveDirection;
-    cssStyle.defined.direction = 1;
-  }
+  self->openInheritedScopes(name, cssStyle);
+  self->applyHtmlAttributes(tag, cssStyle);
 
   // Skip elements with display:none before all fast paths (tables, links, etc.).
   if (cssStyle.hasDisplay() && cssStyle.display == CssDisplay::None) {
-    self->skipUntilDepth = self->depth;
-    self->depth += 1;
+    self->skipElement();
     return;
   }
 
-  // Buffer one simple row; oversized rows fall back to full-width flow.
-  if (strcmp(name, "table") == 0) {
-    // Flatten nested content without allocating a recursive row buffer.
-    if (self->tableDepth > 0) {
-      if (self->tableDepth == 1 && self->insideTableCell && self->partWordBufferIndex > 0) {
-        self->flushPartWordBuffer();
-      }
-      self->nextWordContinues = false;
-      self->tableDepth += 1;
-      self->depth += 1;
-      return;
-    }
+  if (self->startTableTag(name, atts, cssStyle)) return;
 
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-    }
-    if (self->currentTextBlock && !self->currentTextBlock->isEmpty()) {
-      self->makePages();
-      self->currentTextBlock.reset();
-    }
-    self->flushPendingAnchor();
-    self->pushTableTextStyleEntry(cssStyle);
-    self->tableDepth = 1;
-    self->insideTableCell = false;
-    self->tableRowStacked = false;
-    self->tableRowRtl = cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl;
-    self->tableRowsSpannedRemaining = 0;
-    self->tableCellTextBytes = 0;
-    self->tableBorderSpec = 0;
-    if (const char* borderAttr = getAttribute(atts, "border")) {
-      const int width = atoi(borderAttr);
-      if (width > 0) {
-        self->tableBorderSpec = CssStyle::makeBorderSpec(CssStyle::BORDER_ALL, CssBorderLineStyle::Solid,
-                                                         static_cast<uint8_t>(std::min(width, 4)));
-      }
-    }
-    if (cssStyle.hasBorder() && cssStyle.borderEdgeMask() != 0) {
-      self->tableBorderSpec =
-          CssStyle::makeBorderSpec(CssStyle::BORDER_ALL, cssStyle.borderLineStyle(), cssStyle.borderLineWidth());
-    }
-    self->tableRowCells.clear();
-    self->tableRowCells.reserve(MAX_GRID_TABLE_COLUMNS);
-    self->depth += 1;
+  if (atts != nullptr && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
+    self->startImage(atts, tag, cssStyle);
     return;
   }
 
-  if (self->tableDepth == 1 && strcmp(name, "tr") == 0) {
-    self->finishTableRow();
-    if (self->currentTextBlock && !self->currentTextBlock->isEmpty()) {
-      // Text before the first row is typically a <caption>.
-      self->makePages();
-    }
-    self->currentTextBlock.reset();
-    self->tableRowStacked = self->tableRowsSpannedRemaining > 0;
-    self->tableRowRtl = cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl;
-    if (self->tableRowsSpannedRemaining != UINT16_MAX && self->tableRowsSpannedRemaining > 0) {
-      self->tableRowsSpannedRemaining--;
-    }
-    self->pushTableTextStyleEntry(cssStyle);
-    self->depth += 1;
+  if (self->startRubyTag(name, atts)) return;
+
+  if (VisibleTextUtils::isNonVisibleElement(name) || isPrintPageBreak(atts)) {
+    self->skipElement();
     return;
-  }
-
-  if (self->tableDepth == 1 && (strcmp(name, "td") == 0 || strcmp(name, "th") == 0)) {
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-    }
-    self->closeTableCell();
-    if (self->currentTextBlock && !self->currentTextBlock->isEmpty()) {
-      self->makePages();
-    }
-    self->currentTextBlock.reset();
-
-    // A cell's own CSS border frames the grid when the table itself declared none.
-    if (self->tableBorderSpec == 0 && cssStyle.hasBorder() && cssStyle.borderEdgeMask() != 0) {
-      self->tableBorderSpec =
-          CssStyle::makeBorderSpec(CssStyle::BORDER_ALL, cssStyle.borderLineStyle(), cssStyle.borderLineWidth());
-    }
-    const uint16_t columnSpan = parseTableSpan(getAttribute(atts, "colspan"));
-    const uint16_t rowSpan = parseTableSpan(getAttribute(atts, "rowspan"));
-    if (columnSpan > 1 || rowSpan > 1) {
-      self->fallbackTableRowToStacked();
-    }
-    if (rowSpan > 1) {
-      const uint16_t remaining = rowSpan == UINT16_MAX ? UINT16_MAX : static_cast<uint16_t>(rowSpan - 1);
-      self->tableRowsSpannedRemaining = std::max(self->tableRowsSpannedRemaining, remaining);
-    }
-
-    auto tableCellBlockStyle = BlockStyle();
-    tableCellBlockStyle.textAlignDefined = true;
-    tableCellBlockStyle.alignment =
-        cssStyle.hasTextAlign()
-            ? cssStyle.textAlign
-            : (self->effectiveTextAlignDefined
-                   ? self->effectiveTextAlign
-                   : (cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl ? CssTextAlign::Right
-                                                                                             : CssTextAlign::Left));
-    if (cssStyle.hasDirection()) {
-      tableCellBlockStyle.directionDefined = true;
-      tableCellBlockStyle.isRtl = cssStyle.direction == CssTextDirection::Rtl;
-    }
-
-    self->currentTextBlock = makeUniqueNoThrow<ParsedText>(self->hyphenationEnabled, self->focusReadingEnabled,
-                                                           tableCellBlockStyle, self->paragraphIndentSpaces);
-    if (!self->currentTextBlock) {
-      LOG_ERR("EHP", "OOM: table cell");
-      self->skipUntilDepth = self->depth;
-      self->depth += 1;
-      return;
-    }
-    self->insideTableCell = true;
-    self->tableCellTextBytes = 0;
-    self->wordsExtractedInBlock = 0;
-    self->flushPendingAnchor();
-    self->pushTableTextStyleEntry(cssStyle);
-
-    if (strcmp(name, "th") == 0 && (!cssStyle.hasFontWeight() || cssStyle.fontWeight == CssFontWeight::Bold)) {
-      self->boldUntilDepth = std::min(self->boldUntilDepth, self->depth);
-    }
-
-    self->depth += 1;
-    return;
-  }
-
-  if (self->tableDepth >= 1 && strcmp(name, "hr") == 0) {
-    self->depth += 1;
-    return;
-  }
-
-  if (self->tableDepth >= 1 && self->insideTableCell && isHeaderOrBlock(name)) {
-    // Collapse block markup inside a cell to a word boundary.
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-    }
-    self->nextWordContinues = false;
-    self->depth += 1;
-    return;
-  }
-
-  if (self->tableDepth >= 1 && self->insideTableCell && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
-    // Preserve alt text without allocating an image framebuffer in the row.
-    const char* alt = getAttribute(atts, "alt");
-    if (alt && alt[0] != '\0') {
-      self->syntheticCharacterData = true;
-      self->characterData(userData, alt, strlen(alt));
-      self->syntheticCharacterData = false;
-    }
-    self->skipUntilDepth = self->depth;
-    self->depth += 1;
-    return;
-  }
-
-  if (matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
-    std::string src;
-    std::string alt;
-    if (atts != nullptr) {
-      for (int i = 0; atts[i]; i += 2) {
-        if (strcmp(atts[i], "src") == 0) {
-          src = atts[i + 1];
-        } else if (src.empty() && (strcmp(atts[i], "href") == 0 || strcmp(atts[i], "xlink:href") == 0)) {
-          src = atts[i + 1];
-        } else if (strcmp(atts[i], "alt") == 0) {
-          alt = atts[i + 1];
-        }
-      }
-
-      const size_t fragmentPos = src.find('#');
-      if (fragmentPos != std::string::npos) {
-        src.resize(fragmentPos);
-      }
-
-      // imageRendering: 0=display, 1=placeholder (alt text only), 2=suppress entirely
-      if (self->imageRendering == 2) {
-        self->skipUntilDepth = self->depth;
-        self->depth += 1;
-        return;
-      }
-
-      // Skip image if CSS display:none
-      if (self->cssParser && self->embeddedStyle) {
-        CssStyle imgDisplayStyle = self->cssParser->resolveStyle("img", classAttr, &self->cssPath);
-        if (!styleAttr.empty()) {
-          imgDisplayStyle.applyOver(CssParser::parseInlineStyle(styleAttr));
-        }
-        if (imgDisplayStyle.hasDisplay() && imgDisplayStyle.display == CssDisplay::None) {
-          self->skipUntilDepth = self->depth;
-          self->depth += 1;
-          return;
-        }
-      }
-
-      // Gaiji: a tiny inline image standing in for a rare glyph mid-sentence.
-      // Emitting it through the image path would end the paragraph around it;
-      // append replacement text to the current word instead (see
-      // gaijiReplacementText for the alt/filename/geta-mark order).
-      if (classAttr.find("gaiji") != std::string::npos) {
-        const std::string repl = gaijiReplacementText(src, alt);
-        for (const char c : repl) {
-          if (self->partWordBufferIndex < MAX_WORD_SIZE) {
-            self->partWordBuffer[self->partWordBufferIndex++] = c;
-          }
-        }
-        self->depth += 1;
-        return;
-      }
-
-      if (!src.empty() && self->imageRendering != 1) {
-        LOG_DBG("EHP", "Found image: src=%s", src.c_str());
-
-        {
-          // Resolve the image path relative to the HTML file
-          std::string resolvedPath = FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(self->contentBase + src));
-
-          if (ImageDecoderFactory::isFormatSupported(resolvedPath)) {
-            // Create a unique filename for the cached image
-            std::string ext;
-            size_t extPos = resolvedPath.rfind('.');
-            if (extPos != std::string::npos) {
-              ext = resolvedPath.substr(extPos);
-            }
-            std::string cachedImagePath = self->imageBasePath + std::to_string(self->imageCounter++) + ext;
-
-            {
-              // Probe the dimensions from the entry's first bytes (early-aborted
-              // inflate, a few KB) instead of extracting the whole image now —
-              // extraction is deferred to the first render of the page (see
-              // ImageBlock's lazy extractor). This is what keeps first-open of an
-              // image-heavy chapter from stalling for seconds per image.
-              ImageDimensions dims = {0, 0};
-              bool gotDimensions = false;
-              // A standalone page (e.g. a dictionary entry) has no book: its images are plain files next
-              // to it, used in place, never extracted or removed.
-              const bool standalone = self->epub == nullptr;
-              if (standalone) {
-                cachedImagePath = resolvedPath;
-                // From the header: a PNG decoder needs a 43 KB block just to read the size.
-                bool opened = false;
-                // normalisePath() drops the leading slash of an absolute card path.
-                const std::string filePath = resolvedPath[0] == '/' ? resolvedPath : "/" + resolvedPath;
-                {
-                  HalFile file;
-                  opened = Storage.openFileForRead("EHP", filePath, file);
-                  if (opened) {
-                    ImageDimsProbe probe;
-                    uint8_t chunk[128];
-                    size_t total = 0;
-                    int n;
-                    while (total < 64 * 1024 && !probe.getDimensions(dims) &&
-                           (n = file.read(chunk, sizeof(chunk))) > 0) {
-                      probe.write(chunk, static_cast<size_t>(n));
-                      total += static_cast<size_t>(n);
-                    }
-                    gotDimensions = probe.getDimensions(dims);
-                  }
-                }
-                if (opened && !gotDimensions) {  // a format the header probe does not read (BMP)
-                  ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(filePath);
-                  gotDimensions = decoder && decoder->getDimensions(filePath, dims);
-                }
-              } else {
-                ImageDimsProbe headerProbe;
-                self->epub->readItemContentsToStream(resolvedPath, headerProbe, 1024, /*allowEarlyStop=*/true);
-                gotDimensions = headerProbe.getDimensions(dims);
-              }
-
-              if (!gotDimensions && !standalone) {
-                // Retry with framebuffer scratch when the heap cannot fit the inflate window.
-                GfxRenderer::FrameBufferLoan probeLoan(self->renderer);
-                ImageDimsProbe retryProbe;
-                self->epub->readItemContentsToStream(resolvedPath, retryProbe, 1024, /*allowEarlyStop=*/true);
-                gotDimensions = retryProbe.getDimensions(dims);
-              }
-
-              if (!gotDimensions && !standalone) {
-                // No header within the stream (rare) — fall back to extracting the
-                // whole image and probing the file. That can take seconds, so
-                // surface the indexing popup first (single-shot per parser).
-                if (self->popupFn && !self->imagePopupFired) {
-                  self->imagePopupFired = true;
-                  self->popupFn();
-                }
-                HalFile cachedImageFile;
-                bool extractSuccess = false;
-                if (Storage.openFileForWrite("EHP", cachedImagePath, cachedImageFile)) {
-                  {
-                    // The zip inflate window is one contiguous 32KB block and the heap here is
-                    // fragmented, not full: measured 89992 free with a largest block of 30708, so
-                    // the malloc fallback fails and the image is lost. Freeing more cannot fix a
-                    // fragmentation problem -- font reclaim and suspending the build each moved
-                    // maxAlloc by exactly 0.
-                    //
-                    // InflateStream::init() prefers the lent framebuffer (buildscratch) over the
-                    // heap, and 48KB comfortably holds its ~11KB state + 32KB window. The blocking
-                    // full build holds a loan throughout and its extractions succeed; the
-                    // incremental chunk loop deliberately runs without one (so the popup can draw)
-                    // and its extractions fail. Take a loan for the extraction itself, which draws
-                    // nothing. Nesting-safe: under an outer loan this is inert and behaviour is
-                    // unchanged. The chapter HTML is parsed from a temp file, so no outer inflate
-                    // is holding the scratch at this point.
-                    GfxRenderer::FrameBufferLoan loan(self->renderer);
-                    extractSuccess = self->epub->readItemContentsToStream(resolvedPath, cachedImageFile, 4096);
-                  }
-                  cachedImageFile.flush();
-                  cachedImageFile.close();
-                }
-                if (extractSuccess) {
-                  // Retry to absorb SD-card sync latency on slow cards, and to close
-                  // the silent-drop bug where a single getDimensions failure was fatal.
-                  ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(cachedImagePath);
-                  for (int attempt = 0; attempt < 3 && !gotDimensions; attempt++) {
-                    if (attempt > 0) {
-                      delay(50);  // Give a slow SD card time to finish syncing before retrying
-                    }
-                    gotDimensions = decoder && decoder->getDimensions(cachedImagePath, dims);
-                  }
-                } else {
-                  LOG_ERR("EHP", "Failed to extract image");
-                }
-              }
-
-              // Neither the header probe nor the full extraction produced dimensions -- on this
-              // device that is almost always a transient OOM, since both need a zip inflate stream
-              // and images arrive mid-parse when the build's heap is at its worst (measured: 11
-              // images in a row failing at "Failed to init inflate stream").
-              //
-              // The image used to be dropped from the layout here and replaced by alt text. Because
-              // no ImageBlock was created, nothing retained resolvedPath, so ImageBlock's lazy
-              // extractor had nothing to attach to and the image stayed gone for the life of the
-              // section cache -- a transient failure made permanent, the same shape as the vertical
-              // bug that VerticalPage::imageSrcPath fixed.
-              //
-              // Reserve a viewport-sized box and let the block carry its source href instead:
-              // render() re-extracts once the heap has recovered, and fits the real image inside
-              // the reserved box. Costs a too-generous reservation on the failure path, which is
-              // strictly better than losing the image. Falls through to the old behaviour when
-              // there is no href to recover from, which is the only genuinely unrecoverable case.
-              if (!gotDimensions && !resolvedPath.empty() && !standalone) {
-                // Never leave a partial behind: render() skips lazy extraction when the file
-                // already exists, and would then decode a truncated image.
-                Storage.remove(cachedImagePath.c_str());
-                dims.width = static_cast<int>(self->viewportWidth);
-                dims.height = static_cast<int>(self->viewportHeight);
-                gotDimensions = true;
-                LOG_INF("EHP", "Image %s unavailable during build; reserving box for lazy extraction",
-                        resolvedPath.c_str());
-              }
-
-              if (gotDimensions) {
-                LOG_DBG("EHP", "Image dimensions: %dx%d", dims.width, dims.height);
-
-                int displayWidth = 0;
-                int displayHeight = 0;
-                const float emSize = static_cast<float>(self->renderer.getFontAscenderSize(self->fontId));
-                const CssStyle& imgStyle = cssStyle;
-                const bool hasCssHeight = imgStyle.hasImageHeight();
-                const bool hasCssWidth = imgStyle.hasImageWidth();
-
-                // Compute effective container width for percentage-based image sizes.
-                // If the image is inside a block with horizontal margins/padding (e.g.
-                // <div style="margin: 1em 40%">), percentage widths like width:100%
-                // should resolve against the container width, not the full viewport.
-                int containerWidth = self->viewportWidth;
-                if (self->currentTextBlock) {
-                  const int inset = self->currentTextBlock->getBlockStyle().totalHorizontalInset();
-                  if (inset > 0 && inset < self->viewportWidth) {
-                    containerWidth = self->viewportWidth - inset;
-                  }
-                }
-
-                if (hasCssHeight && hasCssWidth && dims.width > 0 && dims.height > 0) {
-                  // Both CSS height and width set: treat them as a bounding box and fit the
-                  // image within it preserving its own aspect ratio, the same as the
-                  // width-only/height-only branches below, rather than stretching to the
-                  // requested box. A stylesheet rule reused across images with different
-                  // intrinsic ratios (e.g. a template sized for a wide banner applied to a
-                  // roughly-square chapter-heading sketch) would otherwise visibly distort
-                  // the artwork.
-                  int boxHeight = static_cast<int>(
-                      imgStyle.imageHeight.toPixels(emSize, static_cast<float>(self->viewportHeight)) + 0.5f);
-                  int boxWidth =
-                      static_cast<int>(imgStyle.imageWidth.toPixels(emSize, static_cast<float>(containerWidth)) + 0.5f);
-                  if (boxHeight < 1) boxHeight = 1;
-                  if (boxWidth < 1) boxWidth = 1;
-                  if (boxWidth > containerWidth) boxWidth = containerWidth;
-                  if (boxHeight > self->viewportHeight) boxHeight = self->viewportHeight;
-
-                  const float scaleX = static_cast<float>(boxWidth) / dims.width;
-                  const float scaleY = static_cast<float>(boxHeight) / dims.height;
-                  const float scale = (scaleX < scaleY) ? scaleX : scaleY;
-                  displayWidth = static_cast<int>(dims.width * scale + 0.5f);
-                  displayHeight = static_cast<int>(dims.height * scale + 0.5f);
-                  if (displayWidth < 1) displayWidth = 1;
-                  if (displayHeight < 1) displayHeight = 1;
-                  // Rounding can push the result a pixel past the box; clamp to honor
-                  // the "fit within the box" contract exactly.
-                  if (displayWidth > boxWidth) displayWidth = boxWidth;
-                  if (displayHeight > boxHeight) displayHeight = boxHeight;
-                  LOG_DBG("EHP", "Display size from CSS height+width (aspect preserved): %dx%d", displayWidth,
-                          displayHeight);
-                } else if (hasCssHeight && !hasCssWidth && dims.width > 0 && dims.height > 0) {
-                  // Use CSS height (resolve % against viewport height) and derive width from aspect ratio
-                  displayHeight = static_cast<int>(
-                      imgStyle.imageHeight.toPixels(emSize, static_cast<float>(self->viewportHeight)) + 0.5f);
-                  if (displayHeight < 1) displayHeight = 1;
-                  displayWidth =
-                      static_cast<int>(displayHeight * (static_cast<float>(dims.width) / dims.height) + 0.5f);
-                  if (displayHeight > self->viewportHeight) {
-                    displayHeight = self->viewportHeight;
-                    // Rescale width to preserve aspect ratio when height is clamped
-                    displayWidth =
-                        static_cast<int>(displayHeight * (static_cast<float>(dims.width) / dims.height) + 0.5f);
-                    if (displayWidth < 1) displayWidth = 1;
-                  }
-                  if (displayWidth > containerWidth) {
-                    displayWidth = containerWidth;
-                    // Rescale height to preserve aspect ratio when width is clamped
-                    displayHeight =
-                        static_cast<int>(displayWidth * (static_cast<float>(dims.height) / dims.width) + 0.5f);
-                    if (displayHeight < 1) displayHeight = 1;
-                  }
-                  if (displayWidth < 1) displayWidth = 1;
-                  LOG_DBG("EHP", "Display size from CSS height: %dx%d", displayWidth, displayHeight);
-                } else if (hasCssWidth && !hasCssHeight && dims.width > 0 && dims.height > 0) {
-                  // Use CSS width (resolve % against container width) and derive height from aspect ratio
-                  displayWidth =
-                      static_cast<int>(imgStyle.imageWidth.toPixels(emSize, static_cast<float>(containerWidth)) + 0.5f);
-                  if (displayWidth > containerWidth) displayWidth = containerWidth;
-                  if (displayWidth < 1) displayWidth = 1;
-                  displayHeight =
-                      static_cast<int>(displayWidth * (static_cast<float>(dims.height) / dims.width) + 0.5f);
-                  if (displayHeight > self->viewportHeight) {
-                    displayHeight = self->viewportHeight;
-                    // Rescale width to preserve aspect ratio when height is clamped
-                    displayWidth =
-                        static_cast<int>(displayHeight * (static_cast<float>(dims.width) / dims.height) + 0.5f);
-                    if (displayWidth < 1) displayWidth = 1;
-                  }
-                  if (displayHeight < 1) displayHeight = 1;
-                  LOG_DBG("EHP", "Display size from CSS width: %dx%d", displayWidth, displayHeight);
-                } else {
-                  // Scale to fit container while maintaining aspect ratio
-                  int maxWidth = containerWidth;
-                  int maxHeight = self->viewportHeight;
-                  float scaleX = (dims.width > maxWidth) ? (float)maxWidth / dims.width : 1.0f;
-                  float scaleY = (dims.height > maxHeight) ? (float)maxHeight / dims.height : 1.0f;
-                  float scale = (scaleX < scaleY) ? scaleX : scaleY;
-                  if (scale > 1.0f) scale = 1.0f;
-
-                  displayWidth = (int)(dims.width * scale);
-                  displayHeight = (int)(dims.height * scale);
-                  LOG_DBG("EHP", "Display size: %dx%d (scale %.2f)", displayWidth, displayHeight, scale);
-                }
-
-                // Flush any pending text block so it appears before the image
-                if (self->partWordBufferIndex > 0) {
-                  self->flushPartWordBuffer();
-                }
-                if (self->currentTextBlock && !self->currentTextBlock->isEmpty()) {
-                  const BlockStyle parentBlockStyle = self->currentTextBlock->getBlockStyle();
-                  self->startNewTextBlock(parentBlockStyle);
-                }
-
-                // Apply vertical margins from the container to the image.
-                // Top margin lives on the empty text block (deposited via vertical merge
-                // in startNewTextBlock). Bottom margin was stripped by withoutBottom() for
-                // deferred application at element close, so read it from the stack.
-                int16_t imageMarginTop = 0;
-                int16_t imageMarginBottom = 0;
-                if (self->currentTextBlock && self->currentTextBlock->isEmpty()) {
-                  const auto& bs = self->currentTextBlock->getBlockStyle();
-                  imageMarginTop = bs.topInset();
-                  if (self->blockStyleStack.size() > 1) {
-                    imageMarginBottom = self->blockStyleStack.back().bottomInset();
-                  }
-                }
-
-                (void)imageMarginBottom;
-
-                // An image that does not fill the page flows with the text: placed at the current
-                // position at its layout size, upright, and followed by more text on the same page.
-                // Only one that fills the page in either dimension gets a page of its own below.
-                // Never enlarged past its own pixels, as on its own page: a stylesheet's width:100%
-                // would otherwise make every small figure "fill" the page.
-                if (dims.width > 0 && dims.height > 0 && displayWidth > dims.width) {
-                  displayHeight = static_cast<int>(static_cast<int64_t>(displayHeight) * dims.width / displayWidth);
-                  displayWidth = dims.width;
-                }
-                if (dims.width > 0 && dims.height > 0 && displayWidth > 0 && displayHeight > 0 &&
-                    !ImageBlock::fillsPage(displayWidth, displayHeight, self->viewportWidth, self->viewportHeight)) {
-                  if (!self->currentPage) {
-                    self->currentPage.reset(new (std::nothrow) Page());
-                    if (!self->currentPage) {
-                      LOG_ERR("EHP", "Failed to create page for inline image");
-                      return;
-                    }
-                    self->currentPageNextY = 0;
-                  }
-                  // Does not fit under what is already on the page: carry it to the next one.
-                  if (self->currentPageNextY + imageMarginTop + displayHeight > self->viewportHeight &&
-                      !self->currentPage->elements.empty()) {
-                    self->maybeEmitOpenBoxForPageBreak();
-                    self->completePageFn(std::move(self->currentPage), self->xpathParagraphIndex,
-                                         self->xpathListItemIndex, self->currentPageVisibleOffset);
-                    self->completedPageCount++;
-                    self->currentPage.reset(new (std::nothrow) Page());
-                    if (!self->currentPage) {
-                      LOG_ERR("EHP", "Failed to create page for inline image");
-                      return;
-                    }
-                    self->currentPageNextY = 0;
-                    self->currentPageVisibleOffsetSet = false;
-                    imageMarginTop = 0;
-                  }
-                  self->currentPageNextY += imageMarginTop;
-                  auto inlineBlock =
-                      makeUniqueNoThrow<ImageBlock>(cachedImagePath, resolvedPath, static_cast<int16_t>(displayWidth),
-                                                    static_cast<int16_t>(displayHeight));
-                  if (!inlineBlock) {
-                    LOG_ERR("EHP", "Failed to create inline ImageBlock");
-                    return;
-                  }
-                  const int inlineX = std::max(0, (self->viewportWidth - displayWidth) / 2);
-                  auto inlineImage = makeUniqueNoThrow<PageImage>(std::move(inlineBlock), static_cast<int16_t>(inlineX),
-                                                                  static_cast<int16_t>(self->currentPageNextY));
-                  if (!inlineImage) {
-                    LOG_ERR("EHP", "Failed to create inline PageImage");
-                    return;
-                  }
-                  self->currentPage->elements.push_back(std::move(inlineImage));
-                  self->setCurrentPageVisibleOffset(self->visibleTextOffset);
-                  // The container's bottom margin is applied when it closes -- after a caption, which
-                  // must sit right under the image.
-                  self->currentPageNextY += displayHeight;
-                  if (self->currentTextBlock && self->currentTextBlock->isEmpty()) {
-                    BlockStyle resetStyle;
-                    resetStyle.alignment = (self->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
-                                               ? CssTextAlign::Justify
-                                               : static_cast<CssTextAlign>(self->paragraphAlignment);
-                    self->currentTextBlock->setBlockStyle(resetStyle);
-                  }
-                  self->depth += 1;
-                  return;
-                }
-
-                // Images get their own dedicated page. Complete the current page
-                // if it already has content, then start a fresh page for the image.
-                if (self->currentPage && !self->currentPage->elements.empty()) {
-                  self->maybeEmitOpenBoxForPageBreak();
-                  self->completePageFn(std::move(self->currentPage), self->xpathParagraphIndex,
-                                       self->xpathListItemIndex, self->currentPageVisibleOffset);
-                  self->completedPageCount++;
-                }
-                self->currentPage.reset(new Page());
-                if (!self->currentPage) {
-                  LOG_ERR("EHP", "Failed to create image page");
-                  return;
-                }
-                self->currentPageNextY = 0;
-                self->currentPageVisibleOffsetSet = false;
-
-                // Rotate when the image aspect doesn't match the viewport, so it fills the screen (the
-                // user tilts the device to view it). Natural dims are stored deliberately: only
-                // ImageBlock::render() knows the rotated frame, and it fits + centres there.
-                //
-                // This was disabled for one commit (0d4d1aa0) because render() did NOT implement
-                // rotation -- it bounds-checked the natural dims against the upright screen and drew
-                // nothing at all. Re-enabled now that it does. If a wide image ever goes blank
-                // again, check render()'s rotated branch before touching this one.
-                const bool viewportIsPortrait = self->viewportHeight > self->viewportWidth;
-                const bool imageIsLandscape = dims.width > dims.height;
-                // A standalone page (no book) keeps its pictures upright: its viewport is a box on
-                // the screen, so the rotated frame's margin would shrink them to a stamp.
-                const bool rotateImage = self->epub != nullptr && dims.width > 0 && dims.height > 0 &&
-                                         (viewportIsPortrait == imageIsLandscape);
-
-                // Apply top margin from container block. Clamp it so the image never
-                // overflows the page bottom: a full-viewport-height image leaves no room
-                // for the margin, and the break above only fires on non-empty pages, so a
-                // fresh page would otherwise place the image at y=marginTop and run
-                // marginTop pixels past viewportHeight. A large bottom reserve (status
-                // bar / big screen margin) absorbs that overflow silently, but with a
-                // thin reserve it crosses the physical screen edge and fails
-                // ImageBlock::render's bounds check, dropping the image entirely.
-                if (self->currentPageNextY + imageMarginTop + displayHeight > self->viewportHeight) {
-                  const int room = self->viewportHeight - displayHeight - self->currentPageNextY;
-                  imageMarginTop = static_cast<int16_t>(room > 0 ? room : 0);
-                }
-                self->currentPageNextY += imageMarginTop;
-
-                // nothrow: a bare new aborts on OOM under -fno-exceptions, and images arrive
-                // mid-parse when the heap is at its most loaded, so this must fail soft into
-                // the null-check below. Unique ownership since upstream #3518 -- PageImage
-                // takes the block outright.
-                std::unique_ptr<ImageBlock> imageBlock;
-                int xPos = 0;
-                int yPos = 0;
-                if (rotateImage) {
-                  // Store natural dims; render() fits and centres them in the rotated frame.
-                  imageBlock =
-                      makeUniqueNoThrow<ImageBlock>(cachedImagePath, resolvedPath, static_cast<int16_t>(dims.width),
-                                                    static_cast<int16_t>(dims.height));
-                  if (imageBlock) {
-                    const int reserve = std::max(self->renderer.getScreenWidth() - self->viewportWidth,
-                                                 self->renderer.getScreenHeight() - self->viewportHeight);
-                    imageBlock->setRotated(true, static_cast<int16_t>(reserve));
-                  }
-                } else {
-                  // Scale to fit the full viewport, preserving aspect ratio.
-                  // Don't upscale small images beyond their natural size.
-                  const float sx = static_cast<float>(self->viewportWidth) / dims.width;
-                  const float sy = static_cast<float>(self->viewportHeight) / dims.height;
-                  float s = std::min(sx, sy);
-                  if (s > 1.0f) s = 1.0f;
-                  int fitW = static_cast<int>(dims.width * s + 0.5f);
-                  int fitH = static_cast<int>(dims.height * s + 0.5f);
-                  if (fitW < 1) fitW = 1;
-                  if (fitH < 1) fitH = 1;
-                  imageBlock = makeUniqueNoThrow<ImageBlock>(cachedImagePath, resolvedPath, static_cast<int16_t>(fitW),
-                                                             static_cast<int16_t>(fitH));
-                  xPos = (self->viewportWidth - fitW) / 2;
-                  yPos = (self->viewportHeight - fitH) / 2;
-                  if (yPos < 0) yPos = 0;
-                }
-                if (!imageBlock) {
-                  LOG_ERR("EHP", "Failed to create ImageBlock");
-                  self->layoutOom = true;
-                  self->depth += 1;
-                  return;
-                }
-                auto pageImage = makeUniqueNoThrow<PageImage>(std::move(imageBlock), static_cast<int16_t>(xPos),
-                                                              static_cast<int16_t>(yPos));
-                if (!pageImage) {
-                  LOG_ERR("EHP", "Failed to create PageImage");
-                  self->layoutOom = true;
-                  self->depth += 1;
-                  return;
-                }
-                self->currentPage->elements.push_back(std::move(pageImage));
-                self->setCurrentPageVisibleOffset(self->visibleTextOffset);
-
-                // Complete the image's dedicated page; start fresh for following text.
-                self->maybeEmitOpenBoxForPageBreak();
-                self->completePageFn(std::move(self->currentPage), self->xpathParagraphIndex, self->xpathListItemIndex,
-                                     self->currentPageVisibleOffset);
-                self->completedPageCount++;
-                self->currentPage.reset(new Page());
-                if (!self->currentPage) {
-                  LOG_ERR("EHP", "Failed to create post-image page");
-                  return;
-                }
-                self->currentPageNextY = 0;
-                self->currentPageVisibleOffsetSet = false;
-
-                // Reset any empty text block's accumulated vertical spacing.
-                if (self->currentTextBlock && self->currentTextBlock->isEmpty()) {
-                  BlockStyle resetStyle;
-                  resetStyle.alignment = (self->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
-                                             ? CssTextAlign::Justify
-                                             : static_cast<CssTextAlign>(self->paragraphAlignment);
-                  self->currentTextBlock->setBlockStyle(resetStyle);
-                }
-
-                self->depth += 1;
-                return;
-              } else {
-                LOG_ERR("EHP", "Failed to get image dimensions");
-                // A card's image is used in place: it is the deck's own file, not an extracted copy.
-                if (!standalone) Storage.remove(cachedImagePath.c_str());
-              }
-            }
-          }  // isFormatSupported
-        }
-      }
-
-      // Fallback to alt text if image processing fails
-      if (!alt.empty()) {
-        alt = "[Image: " + alt + "]";
-        self->startNewTextBlock(self->blockStyleStack.back()
-                                    .getCombinedBlockStyle(centeredBlockStyle, BlockStyle::CombineAxis::Horizontal)
-                                    .withoutBottom());
-        self->italicUntilDepth = std::min(self->italicUntilDepth, self->depth);
-        self->depth += 1;
-        self->syntheticCharacterData = true;
-        self->characterData(userData, alt.c_str(), alt.length());
-        self->syntheticCharacterData = false;
-        // Skip any child content (skip until parent as we pre-advanced depth above)
-        self->skipUntilDepth = self->depth - 1;
-        return;
-      }
-
-      // No alt text, skip
-      self->skipUntilDepth = self->depth;
-      self->depth += 1;
-      return;
-    }
-  }
-
-  // Ruby tag handling
-  if (strcmp(name, "ruby") == 0) {
-    // <ruby> is an inline element: a base that follows text with no whitespace between them
-    // continues the same visual word, exactly like <b>/<i> handling in endElement().
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-      self->nextWordContinues = true;
-    }
-    self->inRuby = true;
-    self->rubyDropped = self->generatedRubyHidden && ruby::hasGeneratedClass(atts);
-    self->rubyStartWordIndex = self->currentTextBlock ? static_cast<int>(self->currentTextBlock->size()) : 0;
-    self->rubyElemBase.clear();
-    self->rubyElemRuby.clear();
-    self->rubyElemRunCount = 0;
-    if (self->currentTextBlock) {
-      self->currentTextBlock->ensureRubyCapacity();
-    }
-    self->rubyTextBuffer.clear();
-    self->depth += 1;
-    return;
-  }
-  if (strcmp(name, "rt") == 0) {
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-    }
-    self->collectingRubyText = true;
-    self->depth += 1;
-    return;
-  }
-
-  if (VisibleTextUtils::isNonVisibleElement(name)) {
-    // start skip
-    self->skipUntilDepth = self->depth;
-    self->depth += 1;
-    return;
-  }
-
-  // Skip blocks with role="doc-pagebreak" and epub:type="pagebreak"
-  if (atts != nullptr) {
-    for (int i = 0; atts[i]; i += 2) {
-      if (strcmp(atts[i], "role") == 0 && strcmp(atts[i + 1], "doc-pagebreak") == 0 ||
-          strcmp(atts[i], "epub:type") == 0 && strcmp(atts[i + 1], "pagebreak") == 0) {
-        self->skipUntilDepth = self->depth;
-        self->depth += 1;
-        return;
-      }
-    }
   }
 
   // Detect internal <a href="..."> links (footnotes, cross-references)
   // Note: <aside epub:type="footnote"> elements are rendered as normal content
   // without special handling. Links pointing to them are collected as footnotes.
-  if (strcmp(name, "a") == 0) {
-    const char* href = getAttribute(atts, "href");
+  if (strcmp(name, "a") == 0 && self->startInternalLink(atts, cssStyle)) return;
 
-    bool isInternalLink = epub_link::isInternal(href);
+  self->startContentTag(name, tag, cssStyle);
 
-    // Special case: javascript:void(0) links with data attributes
-    // Example: <a href="javascript:void(0)"
-    // data-xyz="{&quot;name&quot;:&quot;OPS/ch2.xhtml&quot;,&quot;frag&quot;:&quot;id46&quot;}">
-    if (href && strncmp(href, "javascript:", 11) == 0) {
-      isInternalLink = false;
-      // TODO: Parse data-* attributes to extract actual href
-    }
-
-    if (isInternalLink) {
-      // Footnote indices are block-relative, so linked rows use ordinary flow.
-      if (self->tableDepth >= 1 && self->insideTableCell && !self->tableRowStacked) {
-        self->fallbackTableRowToStacked();
-      }
-
-      // Flush buffer before style change
-      if (self->partWordBufferIndex > 0) {
-        self->flushPartWordBuffer();
-        self->nextWordContinues = true;
-      }
-      self->insideFootnoteLink = true;
-      self->footnoteLinkDepth = self->depth;
-      self->currentFootnoteLinkId = self->currentTextBlock ? self->currentTextBlock->addLinkTarget(href) : 0;
-      self->currentFootnote.href.assign(href, strnlen(href, FOOTNOTE_HREF_LEN - 1));
-      self->currentFootnote.number[0] = '\0';
-      self->currentFootnoteLinkTextLen = 0;
-
-      // Apply underline style to visually indicate the link.
-      StyleStackEntry entry;
-      entry.depth = self->depth;
-      entry.hasTextDecoration = true;
-      entry.textDecoration = CssTextDecoration::Underline;
-      // Carry the link's own resolved CSS bits too: footnote references are typically made
-      // superscript via a class on the <a> itself (.apnb { vertical-align: 70% }) -- the early
-      // return below otherwise skips the generic inline-CSS path entirely and the reference
-      // rendered as a full-size digit on the baseline.
-      if (cssStyle.hasVerticalAlign()) {
-        if (cssStyle.verticalAlign == CssVerticalAlign::Super) {
-          entry.hasSup = true;
-          entry.sup = true;
-        } else if (cssStyle.verticalAlign == CssVerticalAlign::Sub) {
-          entry.hasSub = true;
-          entry.sub = true;
-        }
-      }
-      if (cssStyle.hasFontWeight()) {
-        entry.hasBold = true;
-        entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
-      }
-      if (cssStyle.hasFontStyle()) {
-        entry.hasItalic = true;
-        entry.italic = cssStyle.fontStyle == CssFontStyle::Italic;
-      }
-      applyDirectionToEntry(entry, cssStyle);
-      applyTextTransformToEntry(entry, cssStyle);
-      applyFontVariantToEntry(entry, cssStyle);
-      self->inlineStyleStack.push_back(entry);
-      self->updateEffectiveInlineStyle();
-
-      // Skip CSS resolution — we already handled styling for this <a> tag
-      self->depth += 1;
-      return;
-    }
-  }
-
-  // CSS em inside a block resolves against that block's OWN font size, so an element with a
-  // font-size gets its margins/padding/indent measured in the larger em too.
-  const int blockFontId = cssBlockFontId(cssStyle, self->fontId);
-  const int blockBaseFontId = self->blockBaseFontId(cssStyle);
-  // A block in an inherited publisher font that sets no font of its own is drawn in that font.
-  const auto withFamily = [&](BlockStyle style) {
-    if (style.fontId == 0 && blockBaseFontId != self->fontId) style.fontId = blockBaseFontId;
-    return style;
-  };
-  const float emSize =
-      static_cast<float>(self->renderer.getFontAscenderSize(blockFontId != 0 ? blockFontId : self->fontId));
-  const auto userAlignmentBlockStyle =
-      withFamily(BlockStyle::fromCssStyle(cssStyle, emSize, static_cast<CssTextAlign>(self->paragraphAlignment),
-                                          self->viewportWidth, self->honorBookInsets, blockBaseFontId));
-
-  // Defer every block border until its content is placed. This keeps top/bottom pairs together
-  // across page breaks and lets bottom-only heading/worksheet rules render at all.
-  if (self->openBoxCount < MAX_OPEN_BOXES && cssStyle.hasBorder() && cssStyle.borderEdgeMask() != 0 &&
-      isHeaderOrBlock(name) && self->tableDepth == 0) {
-    // Text running straight into the box ("Intro<div class=box>") belongs before it, not in it.
-    if (self->partWordBufferIndex > 0) self->flushPartWordBuffer();
-    self->flushPendingBlockLayout();
-    // Adjacent CSS vertical margins collapse. For an empty worksheet paragraph, advancing by the
-    // sum makes each ruled row roughly twice as tall as the publisher intended.
-    const int emptySpacing = std::max(userAlignmentBlockStyle.topInset(), userAlignmentBlockStyle.bottomInset());
-    const auto emptyAdvance =
-        static_cast<int16_t>(std::clamp(emptySpacing, std::max(1, self->renderer.getLineHeight(self->fontId) / 2),
-                                        static_cast<int>(self->viewportHeight)));
-    self->openBox(self->depth, cssStyle, emptyAdvance, userAlignmentBlockStyle);
-    LOG_DBG("EHP", "border open: <%s class=%s> edges=0x%02x style=%u width=%u level=%u", name, classAttr.c_str(),
-            cssStyle.borderEdgeMask(), static_cast<unsigned>(cssStyle.borderLineStyle()), cssStyle.borderLineWidth(),
-            self->openBoxCount);
-  }
-
-  if (strcmp(name, "hr") == 0) {
-    auto hrBlockStyle = BlockStyle::fromCssStyle(cssStyle, emSize, CssTextAlign::Left, self->viewportWidth,
-                                                 self->honorBookInsets, self->fontId);
-    if (!self->embeddedStyle) {
-      hrBlockStyle.marginLeft = 0;
-      hrBlockStyle.marginRight = 0;
-      hrBlockStyle.marginTop = 0;
-      hrBlockStyle.marginBottom = 0;
-      hrBlockStyle.paddingLeft = 0;
-      hrBlockStyle.paddingRight = 0;
-      hrBlockStyle.paddingTop = 0;
-      hrBlockStyle.paddingBottom = 0;
-      hrBlockStyle.textIndentDefined = false;
-      hrBlockStyle.textIndent = 0;
-    }
-    self->emitHorizontalRule(hrBlockStyle);
-    self->depth += 1;
-    return;
-  }
-
-  if (matches(name, HEADER_TAGS, std::size(HEADER_TAGS))) {
-    // Text running straight into a block ("text<h3>…") is still in the part-word
-    // buffer; flush it into the block it belongs to before that block is replaced.
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-    }
-    self->currentCssStyle = cssStyle;
-    // HTML headings default to left alignment. The former hard-coded Center made every h2/h3
-    // ignore the publisher unless it repeated `text-align:left`, which is why the comparison
-    // book's inline-block headings floated in the middle of the page.
-    const auto headingAlignment = self->paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None)
-                                      ? CssTextAlign::Left
-                                      : static_cast<CssTextAlign>(self->paragraphAlignment);
-    auto headerBlockStyle = withFamily(BlockStyle::fromCssStyle(cssStyle, emSize, headingAlignment, self->viewportWidth,
-                                                                self->honorBookInsets, blockBaseFontId));
-    headerBlockStyle.textAlignDefined = true;
-    if (self->embeddedStyle && cssStyle.hasTextAlign()) {
-      headerBlockStyle.alignment = cssStyle.textAlign;
-    }
-    self->headingDepth = std::min(self->headingDepth, self->depth);
-    auto accumulated =
-        self->blockStyleStack.back().getCombinedBlockStyle(headerBlockStyle, BlockStyle::CombineAxis::Horizontal);
-    self->fitStyleInsideBox(accumulated);
-    self->blockStyleStack.push_back(accumulated);
-    self->startNewTextBlock(accumulated.withoutBottom());
-    self->currentBlockIsHeading = true;
-    self->pushBlockFontScaleEntry(cssStyle, blockBaseFontId);
-    // AFTER startNewTextBlock: that call flushes the PREVIOUS block, which must stay on the page
-    // it was already on. The break is spent by the first block laid out from here on.
-    if (cssStyle.pageBreakBefore() == CssPageBreak::Always && !self->forcedBreakTaken) self->pendingForcedBreak = true;
-    self->forcedBreakTaken = false;
-    self->boldUntilDepth = std::min(self->boldUntilDepth, self->depth);
-    self->updateEffectiveInlineStyle();
-  } else if (matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS))) {
-    if (strcmp(name, "br") == 0) {
-      if (self->partWordBufferIndex > 0) {
-        // flush word preceding <br/> to currentTextBlock before calling startNewTextBlock
-        self->flushPartWordBuffer();
-      }
-      // A <br> after text is a line break: start the next block with the container's
-      // vertical margins stripped, matching browsers, which never apply paragraph
-      // margins at a <br>. This is what keeps <br>-per-paragraph books (common CJK
-      // web-novel formatting) from re-adding container spacing at every paragraph
-      // and collapsing page capacity.
-      // A <br> on an empty block (consecutive <br>s, or a standalone <br> between
-      // blocks) is a scene-break separator: keep the container margins so deposited
-      // vertical spacing survives. Either way the block is tagged so that if it
-      // stays empty, startNewTextBlock injects a full line-height gap when the next
-      // block opens; once text follows the tag is inert.
-      // Style comes from the block style stack, not the current block, so a closed
-      // element's style can't leak through (#2679).
-      BlockStyle brStyle = self->blockStyleStack.back();
-      if (self->currentTextBlock && !self->currentTextBlock->isEmpty()) {
-        brStyle = brStyle.withoutTop().withoutBottom();
-      }
-      brStyle.fromBrElement = true;
-      self->startNewTextBlock(brStyle);
-    } else {
-      // Flush pending text before the new block, as the header and <br/> branches do.
-      if (self->partWordBufferIndex > 0) {
-        self->flushPartWordBuffer();
-      }
-      self->currentCssStyle = cssStyle;
-      auto accumulated = self->blockStyleStack.back().getCombinedBlockStyle(userAlignmentBlockStyle,
-                                                                            BlockStyle::CombineAxis::Horizontal);
-      if (self->preserveWhitespaceActive()) {
-        // Preformatted text is laid out as written: no justification, no first-line indent.
-        accumulated.alignment = CssTextAlign::Left;
-        accumulated.textIndent = 0;
-        accumulated.textIndentDefined = true;
-      }
-      self->fitStyleInsideBox(accumulated);
-      self->blockStyleStack.push_back(accumulated);
-      self->startNewTextBlock(accumulated.withoutBottom());
-      // On the block itself, never on the style stack: a drop cap belongs to this one
-      // paragraph, and the stack is what every nested and sibling block inherits from.
-      self->applyDropCap(name, classAttr);
-      self->pushBlockFontScaleEntry(cssStyle, blockBaseFontId);
-      // See the header branch above: raised only once the previous block has been flushed.
-      if (cssStyle.pageBreakBefore() == CssPageBreak::Always && !self->forcedBreakTaken) {
-        self->pendingForcedBreak = true;
-      }
-      self->forcedBreakTaken = false;
-      self->updateEffectiveInlineStyle();
-
-      if (strcmp(name, "ol") == 0 || strcmp(name, "ul") == 0) {
-        // Track list nesting for list-style-type markers: <ol> counts decimal by
-        // default, <ul> draws discs; the element's own list-style-type overrides.
-        // Lists sit in the block branch (not a bare side branch) so their block CSS --
-        // ul { margin-left: 2.5em } indents, vertical margins, page-breaks -- lays out
-        // through the same stack push/pop every other container gets.
-        if (self->listDepth < kMaxListDepth) {
-          ListCtx ctx;
-          ctx.counter = 0;
-          ctx.type = cssStyle.hasListStyleType()
-                         ? cssStyle.listStyleType
-                         : (name[0] == 'o' ? CssListStyleType::Decimal : CssListStyleType::Disc);
-          self->listStack[self->listDepth] = ctx;
-        }
-        self->listDepth++;
-      }
-
-      if (strcmp(name, "li") == 0) {
-        // Marker per list-style-type: the li's own value wins, else the
-        // enclosing list's (bullet when the li sits outside any tracked list).
-        // Markers are synthetic text: anchor them at the current visible offset.
-        ListCtx* ctx = self->listDepth > 0 ? &self->listStack[std::min(self->listDepth, kMaxListDepth) - 1] : nullptr;
-        const CssListStyleType type =
-            cssStyle.hasListStyleType() ? cssStyle.listStyleType : (ctx ? ctx->type : CssListStyleType::Disc);
-        switch (type) {
-          case CssListStyleType::NoMarker:
-            break;
-          case CssListStyleType::Decimal:
-            if (ctx) {
-              char marker[8];
-              snprintf(marker, sizeof(marker), "%u.", static_cast<unsigned>(++ctx->counter));
-              self->currentTextBlock->addWord(marker, EpdFontFamily::REGULAR, false, false, 0, self->visibleTextOffset);
-              break;
-            }
-            [[fallthrough]];  // decimal without a list context: plain bullet
-          case CssListStyleType::Disc:
-            self->currentTextBlock->addWord("\xe2\x80\xa2", EpdFontFamily::REGULAR, false, false, 0,
-                                            self->visibleTextOffset);  // •
-            break;
-          case CssListStyleType::Circle:
-            self->currentTextBlock->addWord("\xe2\x97\x8b", EpdFontFamily::REGULAR, false, false, 0,
-                                            self->visibleTextOffset);  // ○
-            break;
-          case CssListStyleType::Square:
-            self->currentTextBlock->addWord("\xe2\x96\xa0", EpdFontFamily::REGULAR, false, false, 0,
-                                            self->visibleTextOffset);  // ■
-            break;
-        }
-        self->listItemBulletOnly = true;
-      }
-    }
-  } else if (matches(name, UNDERLINE_TAGS, std::size(UNDERLINE_TAGS))) {
-    // Flush buffer before style change so preceding text gets current style
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-      self->nextWordContinues = true;
-    }
-    self->pushDecorationStyleEntry(CssTextDecoration::Underline, cssStyle);
-  } else if (matches(name, LINETHROUGH_TAGS, std::size(LINETHROUGH_TAGS))) {
-    // Flush buffer before style change so preceding text gets current style
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-      self->nextWordContinues = true;
-    }
-    self->pushDecorationStyleEntry(CssTextDecoration::LineThrough, cssStyle);
-  } else if (matches(name, BOLD_TAGS, std::size(BOLD_TAGS))) {
-    // Flush buffer before style change so preceding text gets current style
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-      self->nextWordContinues = true;
-    }
-    self->boldUntilDepth = std::min(self->boldUntilDepth, self->depth);
-    // Push inline style entry for bold tag
-    StyleStackEntry entry;
-    entry.depth = self->depth;  // Track depth for matching pop
-    entry.hasBold = true;
-    entry.bold = true;
-    if (cssStyle.hasFontStyle()) {
-      entry.hasItalic = true;
-      entry.italic = cssStyle.fontStyle == CssFontStyle::Italic;
-    }
-    applyTextDecorationToEntry(entry, cssStyle);
-    applyDirectionToEntry(entry, cssStyle);
-    applyTextTransformToEntry(entry, cssStyle);
-    applyFontVariantToEntry(entry, cssStyle);
-    self->inlineStyleStack.push_back(entry);
-    self->updateEffectiveInlineStyle();
-  } else if (matches(name, ITALIC_TAGS, std::size(ITALIC_TAGS))) {
-    // Flush buffer before style change so preceding text gets current style
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-      self->nextWordContinues = true;
-    }
-    self->italicUntilDepth = std::min(self->italicUntilDepth, self->depth);
-    // Push inline style entry for italic tag
-    StyleStackEntry entry;
-    entry.depth = self->depth;  // Track depth for matching pop
-    entry.hasItalic = true;
-    entry.italic = true;
-    if (cssStyle.hasFontWeight()) {
-      entry.hasBold = true;
-      entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
-    }
-    applyTextDecorationToEntry(entry, cssStyle);
-    applyDirectionToEntry(entry, cssStyle);
-    applyTextTransformToEntry(entry, cssStyle);
-    applyFontVariantToEntry(entry, cssStyle);
-    self->inlineStyleStack.push_back(entry);
-    self->updateEffectiveInlineStyle();
-  } else if (strcmp(name, "sup") == 0 || strcmp(name, "sub") == 0) {
-    if (self->partWordBufferIndex > 0) {
-      self->flushPartWordBuffer();
-      self->nextWordContinues = true;
-    }
-    StyleStackEntry entry;
-    entry.depth = self->depth;
-    if (strcmp(name, "sup") == 0) {
-      entry.hasSup = true;
-      entry.sup = true;
-    } else {
-      entry.hasSub = true;
-      entry.sub = true;
-    }
-    // The tag's own CSS: `sup { font-style: italic }` etc. must survive like on any inline
-    // element. font-size is deliberately NOT forwarded -- sup/sub already render at 50% scale.
-    if (cssStyle.hasFontWeight()) {
-      entry.hasBold = true;
-      entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
-    }
-    if (cssStyle.hasFontStyle()) {
-      entry.hasItalic = true;
-      entry.italic = cssStyle.fontStyle == CssFontStyle::Italic;
-    }
-    applyTextDecorationToEntry(entry, cssStyle);
-    applyDirectionToEntry(entry, cssStyle);
-    applyTextTransformToEntry(entry, cssStyle);
-    applyFontVariantToEntry(entry, cssStyle);
-    self->inlineStyleStack.push_back(entry);
-    self->updateEffectiveInlineStyle();
-  } else if (strcmp(name, "span") == 0 || !isHeaderOrBlock(name)) {
-    // Handle span and other inline elements for CSS styling.
-    const bool inheritedTableTextAlign = self->tableDepth >= 1 && cssStyle.hasTextAlign();
-    if (cssStyle.hasFontWeight() || cssStyle.hasFontStyle() || cssStyle.hasTextDecoration() ||
-        cssStyle.hasDirection() || cssStyle.hasVerticalAlign() || cssStyle.hasTextEmphasis() ||
-        cssStyle.hasFontVariant() || cssStyle.hasTextTransform() || cssStyle.hasFontSize() ||
-        (cssStyle.hasFontFamily() && bookfonts::isBookFont(self->inheritedFamilyFontId())) ||
-        (cssStyle.hasFontFamily() && self->currentTextBlock &&
-         bookfonts::isBookFont(self->currentTextBlock->getBlockStyle().fontId)) ||
-        inheritedTableTextAlign) {
-      // Before the flush below, which would make an empty block look non-empty.
-      self->applyInlineDropCap(cssStyle);
-      // Flush buffer before style change so preceding text gets current style
-      if (self->partWordBufferIndex > 0) {
-        self->flushPartWordBuffer();
-        self->nextWordContinues = true;
-      }
-      StyleStackEntry entry;
-      entry.depth = self->depth;  // Track depth for matching pop
-      if (cssStyle.hasFontWeight()) {
-        entry.hasBold = true;
-        entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
-      }
-      if (cssStyle.hasFontStyle()) {
-        entry.hasItalic = true;
-        entry.italic = cssStyle.fontStyle == CssFontStyle::Italic;
-      }
-      applyTextDecorationToEntry(entry, cssStyle);
-      applyDirectionToEntry(entry, cssStyle);
-      applyTextTransformToEntry(entry, cssStyle);
-      entry.setsParagraphDirection = strcmp(name, "html") == 0 || strcmp(name, "body") == 0;
-      if (inheritedTableTextAlign) {
-        entry.hasTextAlign = true;
-        entry.textAlign = cssStyle.textAlign;
-      }
-      applyVerticalAlignToEntry(entry, cssStyle);
-      if (cssStyle.hasTextEmphasis()) {
-        entry.hasEmphasis = true;
-        entry.emphasis = cssStyle.textEmphasis;
-      }
-      applyFontVariantToEntry(entry, cssStyle);
-      if (cssStyle.hasFontSize() && cssFontSizeScale(cssStyle) > 0.0f) {
-        entry.hasFontId = true;
-        // em and % compound through the nearest sized inline ancestor (0.8em inside 0.8em is
-        // 0.64 of the body); rem, pt and px are relative to the reader's body size. The ladder
-        // snaps the result to a resident 12/14/16/18pt size; 0 = no distinct size resident (or
-        // an SD-card base font) -> the block font is kept.
-        float parentScale = 1.0f;
-        if (cssFontSizeIsParentRelative(cssStyle)) {
-          for (auto it = self->inlineStyleStack.rbegin(); it != self->inlineStyleStack.rend(); ++it) {
-            if (it->hasFontId) {
-              parentScale = it->fontScale;
-              break;
-            }
-          }
-        }
-        entry.fontScale = parentScale * cssFontSizeScale(cssStyle);
-        // A publisher font is resident at one size: its spans scale it, as the block's size does.
-        const uint8_t familySlot = bookfonts::slotForFontId(self->inheritedFamilyFontId());
-        const int32_t scaleTag = fontScaleTagForScale(entry.fontScale);
-        entry.fontIdOverride =
-            familySlot != 0 ? (scaleTag != 0 ? TextBlock::familyScaleTag(familySlot, static_cast<uint16_t>(-scaleTag))
-                                             : self->inheritedFamilyFontId())
-                            : fontIdForScale(entry.fontScale, self->fontId);
-        if (entry.fontIdOverride == 0) {
-          // No resident size can serve the ask: the reader font is a single-size SD-card font
-          // with no ladder, or the nearest step IS the base. Scale the block font's bitmap
-          // instead, so `<small>` really is small rather than silently rendering at body size.
-          entry.fontIdOverride = fontScaleTagForScale(entry.fontScale);
-        }
-      }
-      // <html>/<body> name the book's font through the family scopes, which blocks inherit; as a
-      // word font it would also override the font a heading inside sets for itself.
-      if (cssStyle.hasFontFamily() && !entry.setsParagraphDirection) {
-        // A publisher font keeps the span's size (its own or an inherited one) as a scale of it.
-        const int familyFontId = self->inheritedFamilyFontId();
-        float sizeScale = entry.hasFontId ? entry.fontScale : 1.0f;
-        if (!entry.hasFontId) {
-          for (auto it = self->inlineStyleStack.rbegin(); it != self->inlineStyleStack.rend(); ++it) {
-            if (it->hasFontId) {
-              sizeScale = it->fontScale;
-              break;
-            }
-          }
-        }
-        const uint8_t familySlot = bookfonts::slotForFontId(familyFontId);
-        const int32_t scaleTag = familySlot != 0 ? fontScaleTagForScale(sizeScale) : 0;
-        entry.hasFontId = true;
-        entry.fontIdOverride = scaleTag != 0 ? TextBlock::familyScaleTag(familySlot, static_cast<uint16_t>(-scaleTag))
-                               : familyFontId != 0 ? familyFontId
-                                                   : self->fontId;
-        entry.fontScale = scaleTag != 0 ? sizeScale : 1.0f;
-      }
-      self->inlineStyleStack.push_back(entry);
-      self->updateEffectiveInlineStyle();
-    }
-  }
-
-  // Unprocessed tag, just increasing depth and continue forward
+  // The steps that return early count depth themselves.
   self->depth += 1;
 }
 
