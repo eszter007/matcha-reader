@@ -187,10 +187,11 @@ bool isTableStructuralTag(const char* name) {
   return strcmp(name, "table") == 0 || strcmp(name, "tr") == 0 || strcmp(name, "td") == 0 || strcmp(name, "th") == 0;
 }
 
-void ChapterHtmlSlimParser::applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css) {
+void ChapterHtmlSlimParser::applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css) const {
   if (css.hasDirection()) {
     entry.hasDirection = true;
     entry.direction = css.direction;
+    entry.directionBlockLevel = blockStyleStack.size();
   }
 }
 
@@ -321,6 +322,7 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
     paragraphDirectionDefined = blockStyle.directionDefined;
     paragraphIsRtl = blockStyle.isRtl;
   }
+  const bool blockDirectionDefined = paragraphDirectionDefined;
   effectiveDirectionDefined = paragraphDirectionDefined;
   effectiveDirection = paragraphIsRtl ? CssTextDirection::Rtl : CssTextDirection::Ltr;
   effectiveTextAlignDefined = currentCssStyle.hasTextAlign();
@@ -345,7 +347,9 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
     if (entry.hasTextDecoration) {
       effectiveTextDecoration = effectiveTextDecoration | entry.textDecoration;
     }
-    if (entry.hasDirection) {
+    // A block opened inside this element (a paragraph in <body>) has inherited or replaced its direction.
+    const bool blockReplacesDirection = blockDirectionDefined && entry.directionBlockLevel < blockStyleStack.size();
+    if (entry.hasDirection && !blockReplacesDirection) {
       effectiveDirectionDefined = true;
       effectiveDirection = entry.direction;
       if (entry.setsParagraphDirection) {

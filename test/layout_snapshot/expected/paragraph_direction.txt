@@ -5,42 +5,49 @@ page 0 paragraph=9 item=0 text=0
     272:וגם@11+3
     323:עולם@6+4
     ¶379:שלום@1+4
+  style reader justify? dir-set
   line 0,39
-    39:in@47+2
-    75:it.@50+3
-    114:שלום@42+4
-    ¶167:Left@20+4
-    230:to@25+2
-    265:right,@28+6
-    357:with@35+4
-    412:a@40+1
+    ¶14:Left@20+4
+    77:to@25+2
+    112:right,@28+6
+    204:with@35+4
+    259:a@40+1
+    281:שלום@42+4
+    335:in@47+2
+    371:it.@50+3
   line 0,78
-    ¶163:The@54+3  210:same@58+4  277:by@63+2  313:CSS@66+3  360:(1).@70+4
-  style reader left rtl dir-set
+    ¶14:The@54+3  61:same@58+4  128:by@63+2  164:CSS@66+3  211:(1).@70+4
+  style reader left dir-set
   line 0,117
-    ¶0:A@75+1/b  30:heading@77+7/b  147:(2).@85+4/b
-  style reader justify? rtl dir-set
+    ¶14:A@75+1/b  44:heading@77+7/b  161:(2).@85+4/b
+  style reader justify? dir-set
   line 0,156
-    ¶213:In@90+2  254:a@93+1  276:block@95+5  366:(3).@101+4
+    ¶14:In@90+2  55:a@93+1  77:block@95+5  167:(3).@101+4
+  style reader justify? rtl dir-set
   line 0,195
     237:(4).@115+4
     306:ימין@110+4
     ¶374:ושוב@105+4
+  style reader justify? dir-set
   line 0,234
-    ¶125:Text@119+4  188:of@124+2  231:the@127+3  271:block@131+5  361:(5).@137+4
+    ¶14:Text@119+4  77:of@124+2  120:the@127+3  160:block@131+5  250:(5).@137+4
+  style reader justify? rtl dir-set
   line 0,273
     ¶60:Right@142+5  141:to@148+2  175:left@151+4  230:by@156+2  266:the@159+3  306:body@163+4  370:(6).@168+4
+  style reader justify? dir-set
   line 0,312
-    ¶241:In@173+2  282:a@176+1  304:span@178+4  367:(7).@183+4
+    ¶14:In@173+2  55:a@176+1  77:span@178+4  140:(7).@183+4
+  style reader justify? rtl dir-set
   line 0,351
     305:(8).@192+4
     ¶370:בתוך@187+4
+  style reader justify? dir-set
   line 0,390
-    128:span@211+4
-    191:(9).@216+4
-    262:עולם@206+4/b
-    327:שלום@201+4
-    ¶381:One@197+3
+    ¶14:One@197+3
+    66:עולם@206+4/b
+    131:שלום@201+4
+    185:span@211+4
+    248:(9).@216+4
   style reader left dir-set margin=0,0,0,224
   line 224,429
     ¶14:Cell@221+4  67:(10).@226+5
@@ -49,11 +56,11 @@ page 0 paragraph=9 item=0 text=0
     81:(11).@234+5
     ¶173:תא@231+2
   rule 0,468 440x1
+  style reader left dir-set margin=0,0,0,4
+  line 4,471
+    ¶14:Cell@240+4  67:(12).@245+5
   style reader right rtl dir-set margin=0,0,0,224
   line 224,471
-    ¶69:Cell@240+4  122:(12).@245+5
-  style reader right rtl dir-set margin=0,0,0,4
-  line 4,471
     87:(13).@253+5
     ¶173:תא@250+2
   rule 0,510 440x1

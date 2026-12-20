@@ -66,6 +66,7 @@ const Case CASES[] = {
     {"rtl_text_centered", "rtl_text", {.alignment = CssTextAlign::Center, .language = "ar"}},
     {"mixed_direction", "mixed_direction"},
     {"paragraph_direction", "paragraph_direction"},
+    {"paragraph_direction_ltr_body", "paragraph_direction_ltr_body"},
     {"mixed_direction_focus",
      "mixed_direction",
      {.alignment = CssTextAlign::Right, .characterSpacing = 1, .focusReading = true}},

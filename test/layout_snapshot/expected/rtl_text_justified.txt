@@ -180,96 +180,98 @@ page 1 paragraph=9 item=0 text=394
   link 181,490 147x38 #he
   note "קישור אחד" #he
 page 2 paragraph=13 item=0 text=729
-  style reader justify? rtl dir-set letter-spacing=1 character-spacing=1
+  style reader justify? dir-set letter-spacing=1 character-spacing=1
   line 0,0
-    ¶2:An@729+2  71:English@732+7  214:paragraph@740+9  373:with@750+4
+    ¶14:An@729+2  83:English@732+7  226:paragraph@740+9  385:with@750+4
   line 0,39
-    1:too,@780+4
-    83:עברית@774+5
-    177:in@763+2
-    222:it,@766+3
-    276:and@770+3
-    333:العربية@755+7
+    0:العربية@755+7
+    122:in@763+2
+    167:it,@766+3
+    221:and@770+3
+    277:עברית@774+5
+    371:too,@780+4
   line 0,78
     0:in@785+2  42:a@788+1  70:left@790+4  135:to@795+2  178:right@798+5  262:paragraph@804+9  403:of@814+2
   line 0,117
-    4:the@817+3  57:book@821+4  152:that@826+4  214:is@831+2  264:long@834+4  348:enough@839+6
+    0:the@817+3  53:book@821+4  148:that@826+4  210:is@831+2  260:long@834+4  344:enough@839+6
   line 0,156
-    293:for@846+3  353:lines.@850+6
-  style reader justify rtl dir-set letter-spacing=1 character-spacing=1
+    0:for@846+3  60:lines.@850+6
+  style reader justify dir-set letter-spacing=1 character-spacing=1
   line 0,195
-    0:in@879+2
-    51:it,@882+3
-    114:العربية@871+7
-    ¶242:Centered@857+8
-    373:with@866+4
+    ¶14:Centered@857+8
+    145:with@866+4
+    220:العربية@871+7
+    348:in@879+2
+    399:it,@882+3
   line 0,234
-    4:long@886+4  83:enough@891+6  188:for@898+3  254:two@902+3  314:lines@906+5  403:of@912+2
+    0:long@886+4  79:enough@891+6  184:for@898+3  250:two@902+3  310:lines@906+5  399:of@912+2
   line 0,273
-    127:the@915+3  170:page,@919+5  254:or@925+2  295:a@928+1  318:bit@930+3  367:more.@934+5
+    0:the@915+3  43:page,@919+5  127:or@925+2  168:a@928+1  191:bit@930+3  240:more.@934+5
   line 0,312
-    0:in@959+2
-    40:it,@962+3
-    90:long@966+4
-    167:العربية@951+7
-    ¶284:Right@940+5
-    373:with@946+4
+    ¶14:Right@940+5
+    102:with@946+4
+    165:العربية@951+7
+    281:in@959+2
+    320:it,@962+3
+    369:long@966+4
   line 0,351
     0:enough@971+6  112:for@978+3  185:two@982+3  252:lines@986+5  348:of@992+2  405:the@995+3
   line 0,390
-    170:page,@999+5  254:or@1005+2  295:a@1008+1  318:bit@1010+3  367:more.@1014+5
+    0:page,@999+5  84:or@1005+2  125:a@1008+1  148:bit@1010+3  197:more.@1014+5
   line 0,429
-    0:in@1043+2
-    40:it,@1046+3
-    91:␣@1042+1
-    99:العربية@1035+7
-    206:␣@1034+1
-    ¶223:Justified@1020+9
-    373:with@1030+4
+    ¶14:Justified@1020+9
+    168:with@1030+4
+    221:␣@1034+1
+    235:العربية@1035+7
+    342:␣@1042+1
+    355:in@1043+2
+    399:it,@1046+3
   line 0,468
-    4:long@1050+4  83:enough@1055+6  188:for@1062+3  254:two@1066+3  314:lines@1070+5  403:of@1076+2
+    0:long@1050+4  79:enough@1055+6  184:for@1062+3  250:two@1066+3  310:lines@1070+5  399:of@1076+2
   line 0,507
     0:the@1079+3  53:page,@1083+5  147:or@1089+2  198:a@1092+1  231:bit@1094+3  290:more@1098+4  372:big@1103+3/serif18
   line 0,557
-    344:words.@1107+6
+    0:words.@1107+6
 page 3 paragraph=20 item=0 text=1114
-  style reader justify rtl dir-set letter-spacing=1 character-spacing=1
+  style reader justify dir-set letter-spacing=1 character-spacing=1
   line 0,0
-    0:in@1137+2
-    46:it,@1140+3
-    104:طويل@1132+4
-    153:␣@1131+1
-    168:عربي@1127+4
-    233:␣@1126+1
-    248:نص@1124+2
-    ¶297:Left@1114+4
-    373:with@1119+4
+    ¶14:Left@1114+4
+    89:with@1119+4
+    158:طويل@1132+4
+    207:␣@1131+1
+    221:عربي@1127+4
+    286:␣@1126+1
+    300:نص@1124+2
+    349:in@1137+2
+    394:it,@1140+3
   line 0,39
-    129:too.@1163+4
-    198:عربي@1158+4/u
-    271:نص@1155+2/u
-    311:and@1144+3
-    358:a@1148+1/u
-    380:link@1150+4/u
+    0:and@1144+3
+    47:a@1148+1/u
+    69:link@1150+4/u
+    137:عربي@1158+4/u
+    210:نص@1155+2/u
+    252:too.@1163+4
   line 0,78
-    312:␣@1175+1
-    319:عربي@1171+4
-    ¶392:نص@1168+2
+    14:عربي@1171+4
+    ¶87:نص@1168+2
+    129:␣@1175+1
   style reader justify? rtl dir-set letter-spacing=1 character-spacing=1
   line 0,117
     244:␣@1189+1
     251:بمسافة@1183+6
     ¶342:نهاية@1177+5
+  style reader justify? dir-set letter-spacing=1 character-spacing=1
   line 0,156
-    4:then@1196+4
-    62:English@1201+7
-    182:set@1209+3
-    234:to@1213+2
-    271:rtl@1216+3
-    312:and@1220+3
-    ¶361:عربي@1191+4
+    ¶14:عربي@1191+4
+    87:then@1196+4
+    145:English@1201+7
+    265:set@1209+3
+    317:to@1213+2
+    354:rtl@1216+3
+    395:and@1220+3
   line 0,195
-    395:ltr@1224+3  430:.@1227+1
+    0:ltr@1224+3  35:.@1227+1
+  style reader justify? rtl dir-set letter-spacing=1 character-spacing=1
   line 0,234
     ¶1:An@1229+2  57:unknown@1232+7  193:direction@1240+9  347:keeps@1250+5
   line 0,273
@@ -287,7 +289,7 @@ page 3 paragraph=20 item=0 text=1114
     4:left@1397+4  63:in@1402+2  99:a@1405+1  122:right@1407+5  200:to@1413+2  236:left@1416+4  295:paragraph,@1421+10
   line 0,507
     63:long@1432+4  137:enough@1437+6  237:for@1444+3  298:two@1448+3  353:lines.@1452+6
-  link 198,39 242x38 #en
+  link 47,39 197x38 #en
   note "a link نص عربي" #en
 page 4 paragraph=24 item=2 text=1459
   style reader justify rtl dir-set letter-spacing=1 character-spacing=1
@@ -312,8 +314,10 @@ page 4 paragraph=24 item=2 text=1459
     285:ثان@1637+3
     334:عنصر@1632+4
     ¶410:•@1632+1
+  style reader justify? dir-set letter-spacing=1 character-spacing=1
   line 0,312
-    ¶153:Left@1641+4  220:to@1646+2  257:right@1649+5  335:by@1655+2  373:CSS.@1658+4
+    ¶14:Left@1641+4  81:to@1646+2  118:right@1649+5  196:by@1655+2  234:CSS.@1658+4
+  style reader justify? rtl dir-set letter-spacing=1 character-spacing=1
   line 0,351
     276:بالعكس@1667+6
     ¶370:وهذا@1662+4
