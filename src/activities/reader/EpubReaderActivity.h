@@ -15,6 +15,7 @@
 
 #include "BookPageTotals.h"
 #include "BookmarkEntry.h"
+#include "ChapterBuildGate.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
@@ -84,6 +85,7 @@ class EpubReaderActivity final : public ReaderActivity {
     forgetLoadFailure();
     backgroundBuildFailedSpine = -1;
     openingFailedSpine = -1;
+    parkedBuildPolicy = {};
     silentIndexFailures_ = 0;
   }
   int currentSpineIndex = 0;
@@ -627,6 +629,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Spine that failed while it opened. Its next builds lay out no page behind the one to show, but the background
   // build still runs.
   int openingFailedSpine = -1;
+  ParkedBuildPolicy parkedBuildPolicy;
   // Bluetooth page turner: every chapter build stops the radio until the chapter is built and its
   // page is shown. False: the radio still holds or is taking the heap, and the build must not run.
   std::atomic<bool> radioReleasedForBuild{false};
@@ -1049,6 +1052,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void stepVerticalBuild();
   // Lays out the next pages of a horizontal chapter.
   void stepSectionBuild();
+  void stepParkedBuild();
   // A button press ends the image warm and drops the pending refine.
   void cancelImageWork();
   // Updates Recent Books and the pending move to /Read/ when the end of the book is reached or left.

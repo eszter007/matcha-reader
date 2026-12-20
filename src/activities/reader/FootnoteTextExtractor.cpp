@@ -98,12 +98,9 @@ void XMLCALL characterData(void* userData, const char* s, const int len) {
   }
 }
 
-}  // namespace
-
-namespace FootnoteText {
-
-bool extract(const Epub& epub, const int currentSpineIndex, const std::string& href, std::string& out,
-             const size_t maxBytes) {
+// One try. cacheFailed is set when the card could not read the chapter's cached HTML.
+bool extractFrom(const bool useCache, bool& cacheFailed, const Epub& epub, const int currentSpineIndex,
+                 const std::string& href, std::string& out, const size_t maxBytes) {
   out.clear();
 
   std::string anchor;
@@ -126,11 +123,11 @@ bool extract(const Epub& epub, const int currentSpineIndex, const std::string& h
   // is unchanged (a chapter's notes nearly all share one).
   const std::string cachedHtml = ChapterHtml::cachedPath(epub.getCachePath(), spineIdx);
   const unsigned long stageStart = millis();
-  const bool cacheHit = Storage.exists(cachedHtml.c_str());
+  const bool cacheHit = useCache && Storage.exists(cachedHtml.c_str());
   const std::string parsePath = cacheHit ? cachedHtml : epub.getCachePath() + "/fn_tmp.html";
   const bool restaged = !cacheHit && (stagedPath != parsePath || stagedItem != itemHref);
   if (restaged) {
-    releaseStaging();
+    FootnoteText::releaseStaging();
     HalFile tmp;
     if (!Storage.openFileForWrite("FNX", parsePath, tmp)) return false;
     if (!epub.readItemContentsToStream(itemHref, tmp, PARSE_CHUNK)) {
@@ -151,7 +148,7 @@ bool extract(const Epub& epub, const int currentSpineIndex, const std::string& h
 
   XML_Parser parser = XML_ParserCreate(nullptr);
   if (!parser) {
-    releaseStaging();
+    FootnoteText::releaseStaging();
     return false;
   }
   st.parser = parser;
@@ -165,12 +162,19 @@ bool extract(const Epub& epub, const int currentSpineIndex, const std::string& h
     HalFile f;
     if (!Storage.openFileForRead("FNX", parsePath, f)) {
       ok = false;
+      cacheFailed = cacheHit;
     } else {
       char buf[PARSE_CHUNK];
       for (;;) {
         const int len = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf));
+        if (len < 0 || (len == 0 && f.available() > 0)) {
+          LOG_ERR("FNX", "Read error in %s", parsePath.c_str());
+          ok = false;
+          cacheFailed = cacheHit;
+          break;
+        }
         const bool last = len < static_cast<int>(sizeof(buf));
-        if (XML_Parse(parser, buf, len < 0 ? 0 : len, last) == XML_STATUS_ERROR) {
+        if (XML_Parse(parser, buf, len, last) == XML_STATUS_ERROR) {
           // XML_StopParser surfaces as an ABORTED error -- that's our own early exit.
           if (XML_GetErrorCode(parser) != XML_ERROR_ABORTED) {
             LOG_DBG("FNX", "Parse error in %s: %s", itemHref.c_str(), XML_ErrorString(XML_GetErrorCode(parser)));
@@ -188,6 +192,18 @@ bool extract(const Epub& epub, const int currentSpineIndex, const std::string& h
 
   while (!out.empty() && out.back() == ' ') out.pop_back();
   return ok && !out.empty();
+}
+
+}  // namespace
+
+namespace FootnoteText {
+
+bool extract(const Epub& epub, const int currentSpineIndex, const std::string& href, std::string& out,
+             const size_t maxBytes) {
+  bool cacheFailed = false;
+  if (extractFrom(true, cacheFailed, epub, currentSpineIndex, href, out, maxBytes)) return true;
+  // The book still has the text. The cached file stays: the next build of that chapter decides about it.
+  return cacheFailed && extractFrom(false, cacheFailed, epub, currentSpineIndex, href, out, maxBytes);
 }
 
 void releaseStaging() {
