@@ -170,7 +170,8 @@ class EpubReaderActivity final : public ReaderActivity {
   static_assert(std::size(kToolPanels) == ReaderMenuCursor::kToolCount, "one panel entry per dock tool");
   static_assert(kToolPanels[ReaderMenuCursor::kTranslateTool] == Overlay::None, "Translate has no panel");
   // The Text and Page panels: control rows instead of a list.
-  bool controlPanelOpen() const { return overlay == Overlay::Text || overlay == Overlay::Page; }
+  static bool isControlPanel(const Overlay panel) { return panel == Overlay::Text || panel == Overlay::Page; }
+  bool controlPanelOpen() const { return isControlPanel(overlay); }
   // The glyph slab only while a panel is up: page text is prewarmed and never uses it, and its
   // 24KB split the heap the page and Word Lookup need; panels keep their fast redraws.
   bool wantsGlyphSlab() const override { return overlay != Overlay::None; }
@@ -748,8 +749,9 @@ class EpubReaderActivity final : public ReaderActivity {
   const Epub* vocabularyMetadataBook = nullptr;
   using TextControl = panelcontrols::Control;
   // Which control panel is open; only for controlPanelOpen().
-  panelcontrols::Panel controlPanel() const {
-    return overlay == Overlay::Text ? panelcontrols::Panel::Text : panelcontrols::Panel::Page;
+  panelcontrols::Panel controlPanel() const { return controlPanel(overlay); }
+  static panelcontrols::Panel controlPanel(const Overlay panel) {
+    return panel == Overlay::Text ? panelcontrols::Panel::Text : panelcontrols::Panel::Page;
   }
   panelcontrols::Book panelBook() const;
   // The values in effect, which the Page panel shows and a draft starts from.

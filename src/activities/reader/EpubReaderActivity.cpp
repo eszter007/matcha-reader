@@ -1908,6 +1908,9 @@ void EpubReaderActivity::openReaderMenu() {
 // it actually differs from the book's current effective state.
 void EpubReaderActivity::applyVerticalFuriganaOverride(const int8_t verticalOverrideIn,
                                                        const int8_t furiganaOverrideIn) {
+  if (!bookSettings_.isNewVerticalText(verticalOverrideIn) && !bookSettings_.isNewFurigana(furiganaOverrideIn)) return;
+  // The render task reads both, and must not draw while the fonts change either.
+  RenderLock lock(*this);
   if (bookSettings_.setVerticalText(verticalOverrideIn)) {
     dropSectionsKeepingPosition();
     // Forcing vertical text on a non-CJK book is the same signal the book's script covers at
@@ -6726,11 +6729,11 @@ void EpubReaderActivity::showFontPopup() {
 // screen Settings uses. Back returns to the Text panel.
 void EpubReaderActivity::openTextSettingsFromPanel() {
   applyPageDraft();  // first, or it would overwrite what the screen changes
-  overlay = Overlay::None;
-  overlayPopup.dismiss();
-  discardOverlayPage();
   {
-    RenderLock lock;  // the picker paints the framebuffer next
+    RenderLock lock;  // the render task may be painting the panel; the picker paints the framebuffer next
+    overlay = Overlay::None;
+    overlayPopup.dismiss();
+    discardOverlayPage();
     settleOverlayRefresh();
   }
   dropSectionsKeepingPosition();  // room for the picker; reloaded on return
@@ -6976,16 +6979,18 @@ void EpubReaderActivity::renderOverlay() {
   if (!epub || (!section && !verticalSection) || !toolbarUi) return;
   activityManager.syncGlyphSlab();  // panels are drawn from the loop task too, not only render()
 
+  // Read once: the loop task can change it during the paint (dismissPanel()).
+  const Overlay shown = overlay;
   ReaderToolbarUi::Model model;
   // The dock's button cursor is tap-first (same convention as the panel lists): it only
   // shows once a button has moved it. On a panel the open tool is underlined instead.
-  model.toolbarFocus = cursor_.drawnControl(overlay == Overlay::Toolbar);
-  model.activeTool = overlay == Overlay::Toolbar ? -1 : cursor_.openTool();
+  model.toolbarFocus = cursor_.drawnControl(shown == Overlay::Toolbar);
+  model.activeTool = shown == Overlay::Toolbar ? -1 : cursor_.openTool();
   model.hideTranslate = !cursor_.translateShown();
   // Strings the model points at live here until render() returns.
   std::string chapterTitle, pageInfo, fontName;
 
-  if (overlay == Overlay::Toolbar) {
+  if (shown == Overlay::Toolbar) {
     chapterTitle = currentChapterTitle();
     // The same numbers as the status bar: pages of the ToC chapter, not of this spine file.
     const auto [currentPage, pageCount, bookPercent] = chapterPageInfo();
@@ -7009,14 +7014,14 @@ void EpubReaderActivity::renderOverlay() {
   // Tap-first: the cursor is only drawn once a button has moved it, so a
   // tapped row does not stay inverted after its action.
   model.selectedIndex = cursor_.drawnRow();
-  if (overlay == Overlay::Contents) {
+  if (shown == Overlay::Contents) {
     model.itemCount = epub->getTocItemsCount();
     model.rowText = [this](int i) {
       const auto item = epub->getTocItem(i);
       const int depth = item.level > 1 ? (item.level - 1) * 2 : 0;
       return std::string(depth, ' ') + item.title;
     };
-  } else if (controlPanelOpen()) {
+  } else if (isControlPanel(shown)) {
     if (bookHasFonts_ && SETTINGS.bookFontSelected()) {
       fontName = tr(STR_BOOK_FONT);
     } else if (SETTINGS.sdFontFamilyName[0] != '\0') {
@@ -7025,13 +7030,13 @@ void EpubReaderActivity::renderOverlay() {
       fontName = tr(STR_NOTO_SERIF);
     }
     // A draft shows what closing the toolbar will apply.
-    controlRows_.build(controlPanel(), panelBook(), pageDraft_.active() ? pageDraft_.values() : pageValues(),
+    controlRows_.build(controlPanel(shown), panelBook(), pageDraft_.active() ? pageDraft_.values() : pageValues(),
                        fontName.c_str());
     // A control can drop out (Writing off removes it): keep the cursor on a row that exists.
     cursor_.setRow(std::min(cursor_.row(), controlRows_.count() - 1));
     model.textRows = controlRows_.rows();
     model.textRowCount = controlRows_.count();
-    model.pageGrid = overlay == Overlay::Page;
+    model.pageGrid = shown == Overlay::Page;
     toolbarUi->setModel(model);
     toolbarUi->render();
     return;
@@ -7222,13 +7227,15 @@ void EpubReaderActivity::dismissPanel() {
     closeOverlayToPage();  // applies the draft, see activatePanelRow()
     return;
   }
+  // Never waits for the render task. One that is painting the panel now finishes it as a panel (see
+  // renderOverlay()) and paints the toolbar next.
+  RenderLock lock{RenderLock::Try{}};
   cursor_.leavePanel();
   overlay = Overlay::Toolbar;
   // Restore the snapshotted page under the toolbar instead of re-rendering
   // it (2+ refreshes -> one FAST). Re-store right away so another panel
   // round-trip can restore again.
   if (overlayPageStored) {
-    RenderLock lock{RenderLock::Try{}};  // the render task shares the framebuffer
     if (!lock.held()) {
       // The render task paints it next: snapshot restore and chrome, as below.
       oweOverlayPaint(/*firstOpen=*/false);
