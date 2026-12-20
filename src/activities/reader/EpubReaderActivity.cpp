@@ -1595,9 +1595,15 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
       // or, when a tap already does that, starts a clipping with the finger still down.
       // Buzzed while the finger is still down, so the reader feels when a hold took over from a tap.
       if (section && CLIPPINGS.hasClippings()) {
-        auto page = section->loadPage(section->currentPage);
-        if (page &&
-            clippings_.indexAt(*page, clippingPage(section->currentPage, section->pageCount), pressX, pressY) >= 0) {
+        bool onClipping = false;
+        {
+          // The render task may drop the section, and measuring may load glyphs that it reads.
+          RenderLock lock(*this);
+          const auto page = section ? section->loadPage(section->currentPage) : nullptr;
+          onClipping = page && clippings_.indexAt(*page, clippingPage(section->currentPage, section->pageCount), pressX,
+                                                  pressY) >= 0;
+        }
+        if (onClipping) {
           haptic_feedback::touchAction(/*longPress=*/true);
           startClipSelection(pressX, pressY);
           return true;
@@ -5006,7 +5012,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // Reuse the image-warm input generation, which is bumped on every input/page turn.
   const uint32_t inputStamp = imageWarmInputStamp_.load(std::memory_order_relaxed);
   const int fontId = effectiveReaderFontId();
-  if (!grayscaleRefineOnly) recordTapLines(*page, fontId, orientedMarginTop, orientedMarginLeft);
   // The failure memo is scoped to ONE page render (the BW double-refresh plus every grayscale
   // band pass), so a transient decode failure is retried on the next page rather than remembered.
   ImageBlock::clearRenderFailures();
@@ -5038,6 +5043,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     renderStatusBar();
     prewarm->endScanAndPrewarm();
   }
+  // Measures words, so it needs the glyphs loaded above.
+  if (!grayscaleRefineOnly) recordTapLines(*page, fontId, orientedMarginTop, orientedMarginLeft);
   const auto tPrewarm = millis();
 
   // Black & White images: the page turns as plain B/W, images dither in the
@@ -5082,8 +5089,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // nothing in flight to overlap.
   const bool overlapRefresh = tiledGrayscale && grayscale.asyncBase && !pageHasImages;
   auto renderGrayscalePass = [&]() {
-    // A4 gray planes replace the full page, including its clipping highlights.
-    if (BoardConfig::isEegoA4()) drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
+    // Absolute and A4 gray planes replace the full page, including its clipping highlights.
+    if (absoluteImageGrayscale || BoardConfig::isEegoA4())
+      drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
     if (absoluteImageGrayscale || needsTextGrayscale) {
       page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop, !useFurigana());
     } else {
@@ -5106,6 +5114,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     presentImagePage(
         spec,
         [&] {
+          drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
           page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop, !useFurigana());
           renderStatusBar();
         },

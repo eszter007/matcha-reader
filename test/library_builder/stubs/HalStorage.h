@@ -25,6 +25,7 @@ inline int shortWrite = -1;
 inline int failTruncate = -1;
 inline int failRename = -1;
 inline int failAlloc = -1;
+inline void (*onWrite)() = nullptr;  // runs before each write, like another task would
 inline std::string failClosePath;
 inline std::string failWritePath;
 inline unsigned parses = 0;
@@ -57,6 +58,7 @@ inline void reset() {
   failTruncate = -1;
   failRename = -1;
   failAlloc = -1;
+  onWrite = nullptr;
   failClosePath.clear();
   failWritePath.clear();
   parses = 0;
@@ -183,6 +185,7 @@ class HalFile {
   size_t write(const uint8_t* data, size_t size) {
     if (size == 0) return 0;
     fake::writesByPath[path]++;
+    if (fake::onWrite) fake::onWrite();
     if (!fake::failWritePath.empty() && path == fake::failWritePath) {
       fake::failWritePath.clear();
       fake::failureTriggered = true;

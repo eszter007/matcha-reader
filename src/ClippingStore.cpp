@@ -216,13 +216,13 @@ ClippingStore::AddResult ClippingStore::addClipping(const uint16_t spineIndex, c
   copyBounded(clipping.chapterTitle, sizeof(clipping.chapterTitle), chapterTitle);
   clipping.textLength = static_cast<uint16_t>(std::min(text.size(), CLIPPING_TEXT_MAX));
 
-  clippingRef(clippingSize++) = clipping;
-  dirty = true;
-  if (!writeToFile(&text, clippingSize - 1)) {
-    --clippingSize;
+  // Counted only once it is saved: the render task may be reading the clippings meanwhile.
+  clippingRef(clippingSize) = clipping;
+  if (!writeToFile(clippingSize + 1, &text, clippingSize)) {
     dirty = true;
     return AddResult::SaveFailed;
   }
+  ++clippingSize;
   dirty = false;
   return AddResult::Added;
 }
@@ -316,7 +316,7 @@ bool ClippingStore::readClippingText(const Clipping& clipping, std::string& out)
 bool ClippingStore::saveToFile() {
   if (!loaded) return false;
   if (!dirty) return true;
-  if (writeToFile()) {
+  if (writeToFile(clippingSize)) {
     dirty = false;
     return true;
   }
@@ -392,11 +392,9 @@ bool ClippingStore::applyRemote(const Clipping& clipping, const std::string& tex
       LOG_ERR("CLIP", "Remote clipping exceeds local capacity");
       return false;
     }
-    clippingRef(clippingSize++) = clipping;
-    if (!writeToFile(&text, index)) {
-      --clippingSize;
-      return false;
-    }
+    clippingRef(index) = clipping;
+    if (!writeToFile(clippingSize + 1, &text, index)) return false;
+    ++clippingSize;
     return true;
   }
   if (!deleted && clippingRef(index).syncRevision == clipping.syncRevision && !clippingRef(index).pendingUpload)
@@ -408,7 +406,7 @@ bool ClippingStore::applyRemote(const Clipping& clipping, const std::string& tex
   } else {
     clippingRef(index) = clipping;
   }
-  if (writeToFile(deleted ? nullptr : &text, index)) return true;
+  if (writeToFile(clippingSize, deleted ? nullptr : &text, index)) return true;
   if (deleted) {
     for (size_t i = clippingSize; i > index; --i) clippingRef(i) = clippingRef(i - 1);
     ++clippingSize;
@@ -522,14 +520,15 @@ bool ClippingStore::readFromFile() {
   return true;
 }
 
-bool ClippingStore::writeToFile(const std::string* replacementText, const size_t replacementIndex) {
+bool ClippingStore::writeToFile(const size_t recordCount, const std::string* replacementText,
+                                const size_t replacementIndex) {
   if (!loaded || storeFilePath.empty() || bookTitle.size() > HEADER_STRING_MAX ||
       bookAuthor.size() > HEADER_STRING_MAX || bookFilePath.size() > HEADER_STRING_MAX ||
-      clippingSize > CLIPPING_MAX_PER_BOOK || (replacementText && replacementText->size() > CLIPPING_TEXT_MAX)) {
+      recordCount > CLIPPING_MAX_PER_BOOK || (replacementText && replacementText->size() > CLIPPING_TEXT_MAX)) {
     LOG_ERR("CLIP", "Refusing to write invalid or incompletely loaded clipping store");
     return false;
   }
-  const uint16_t count = static_cast<uint16_t>(clippingSize);
+  const uint16_t count = static_cast<uint16_t>(recordCount);
   auto newTextOffsets = makeUniqueNoThrow<uint32_t[]>(count);
   if (count && !newTextOffsets) {
     LOG_ERR("CLIP", "OOM: clipping text offsets");
