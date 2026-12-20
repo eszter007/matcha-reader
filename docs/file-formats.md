@@ -791,6 +791,12 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 169
+
+No change to the records. A table row starts a new column. Its cells follow each other down the column with a gap
+of two characters, and a row too long for one column goes on in the next column, one character lower. Header cells
+(`<th>`) are bold. `colspan` and `rowspan` change nothing. Text offsets are the same as before. Cached chapters are laid out again.
+
 ### Version 168
 
 No change to the records. A CSS `text-indent` moves only the first line of a paragraph, not the lines after a

@@ -1594,6 +1594,11 @@ lower than the text around the list, and a list inside a list starts lower still
 stop and always count from 1. The book chooses between numbers, bullets and no marker. With **Embedded Style** off,
 numbered lists have numbers and all other lists have bullets.
 
+**Tables.** Each row of a table starts a new column. Its cells follow each other down the column with a gap of two
+characters, and header cells are bold. A row too long for one column goes on in the next column, one character
+lower. Cells that span several columns or rows are shown once, in their place in the row. A table inside a table is
+shown as plain text in order.
+
 **Furigana.** The reader shows the furigana that a book already has. It cannot add furigana itself. For a book
 without them, you can add them once on a computer before copying the book to the card:
 

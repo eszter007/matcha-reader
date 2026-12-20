@@ -22,6 +22,7 @@
 #include "ChapterHtml.h"
 #include "Epub/EpubLink.h"
 #include "Epub/RubyGlossary.h"
+#include "Epub/TableStructure.h"
 #include "Epub/VerticalBatch.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/converters/ImageDecoderFactory.h"
@@ -155,7 +156,8 @@ namespace {
 // and <pre> start their own columns.
 // v168: no format change. text-indent: on the first line of a paragraph only, also in the first paragraph of a
 // chapter and in a styled block. Empty lines (<br/><br/>, a paragraph of &nbsp;) are blank columns.
-constexpr uint8_t VSECTION_FILE_VERSION = 168;
+// v169: no format change. A table row starts a column and its cells follow each other with a gap; th is bold.
+constexpr uint8_t VSECTION_FILE_VERSION = 169;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -255,7 +257,7 @@ struct TextExtractor {
   bool lineHasNbsp = false;
   bool lineHasText = false;
   bool paragraphHasText = false;
-  void noteText() { lineHasText = paragraphHasText = true; }
+  void noteText() { lineHasText = paragraphHasText = cellHasText = true; }
   void startLine(const bool afterBreak) {
     lineAfterBreak = afterBreak;
     lineHasNbsp = lineHasText = false;
@@ -272,7 +274,140 @@ struct TextExtractor {
   // The size that ends a run. Where a run ends decides the text offsets after it (see LINE_BREAK), so the
   // blank lines, which are no text of the book, must not move it.
   size_t blankLineBytes = 0;
-  size_t currentTextBytes() const { return currentText.size() - blankLineBytes; }
+  size_t currentTextBytes() const { return currentText.size() - blankLineBytes + splitBytes; }
+
+  // A table has no grid in vertical text. Each row starts a column and its cells follow each other down
+  // it, with a gap between them; the row's further columns hang one cell lower.
+  TableStructure table;
+  int itemsOutsideTable = 0;  // the list items the table is in
+  bool tableRowOpen = false;
+  bool rowHasCell = false;
+  bool headerCell = false;       // <th>: bold
+  bool cellHasText = false;      // a block that opens its cell starts no column
+  bool rowStartPending = false;  // like a list marker, the marks wait for the row's first text
+  uint8_t gapsPending = 0;       // an empty cell leaves its gap
+  static constexpr uint8_t MAX_GAPS = 3;
+
+  // The size of the text split off by splitRun(), and how far its count was ahead of the source's (see
+  // LINE_BREAK). What follows goes on from there, so a split in a table moves no text offset.
+  size_t splitBytes = 0;
+  uint32_t splitAhead = 0;
+  void splitRun(const bool paragraphEnds) {
+    size_t bytes = splitBytes;
+    uint32_t ahead = splitAhead;
+    if (!currentText.empty()) {
+      bytes = currentTextBytes();
+      ahead = currentTextOffset + VerticalParsedText::countedChars(currentText) - visibleTextOffset;
+    }
+    if (paragraphEnds) {
+      emitRuns(true);
+    } else {
+      flushCurrentText();
+      // A long row is one paragraph of many runs (see SOFT_FLUSH_RUNS).
+      if (currentRuns.size() >= SOFT_FLUSH_RUNS) emitRuns(false);
+    }
+    splitBytes = bytes;
+    splitAhead = ahead;
+  }
+  // A <br> that ends a cell adds no column.
+  void dropTrailingBreaks() {
+    for (size_t i = currentText.size(); i > 0 && strchr(" \t\r\n\v\f", currentText[i - 1]); i--) {
+      if (currentText[i - 1] == VerticalParsedText::LINE_BREAK) currentText[i - 1] = '\t';
+      if (currentText[i - 1] == VerticalParsedText::BLANK_LINE) {
+        currentText.erase(i - 1, 1);
+        blankLineBytes--;
+      }
+    }
+  }
+  // The text before this point and the text after it are in different columns, and no line goes on.
+  void startTablePart() {
+    splitRun(true);
+    midParagraph = false;
+    pastFirstLine = false;
+    startLine(false);
+    paragraphHasText = false;
+    cellHasText = false;
+    gapsPending = 0;
+    rowStartPending = false;
+  }
+  void openTable() {
+    if (!table.isOpen()) {
+      startTablePart();
+      itemsOutsideTable = itemCount;
+    } else {
+      startNestedCell();
+    }
+    table.openTable();
+  }
+  void closeTable() {
+    if (table.depth() == 1) {
+      closeCell();
+      startTablePart();
+      tableRowOpen = false;
+    }
+    table.closeTable();
+  }
+  void openRow() {
+    closeCell();
+    startTablePart();
+    table.openRow();
+    tableRowOpen = rowStartPending = true;
+    rowHasCell = false;
+  }
+  void openCell(const char* name, const char** atts) {
+    if (!tableRowOpen) openRow();
+    closeCell();
+    if (rowHasCell) gapsPending = std::min<uint8_t>(gapsPending + 1, MAX_GAPS);
+    rowHasCell = true;
+    table.openCell(atts);
+    headerCell = TableStructure::isHeaderCell(name);
+    continueRow();
+  }
+  void closeCell() {
+    if (!table.inCell()) return;
+    dropTrailingBreaks();
+    splitRun(false);
+    table.closeCell();
+    headerCell = false;
+  }
+  // The next text goes on in the row's column, whatever blocks the cell before it had.
+  void continueRow() {
+    if (currentRuns.empty()) midParagraph = !rowStartPending;
+    cellHasText = false;
+    pastFirstLine = false;
+    startLine(false);
+    paragraphHasText = false;
+  }
+  // A table in a cell is plain text in order.
+  void startNestedCell() {
+    if (!table.inCell() || !cellHasText) return;
+    splitRun(false);
+    gapsPending = 1;
+    continueRow();
+  }
+  void pushTableMarks(const uint32_t textOffset) {
+    const auto push = [&](const char mark) {
+      RubyRun run;
+      run.baseText.assign(1, mark);
+      run.listRows = currentListRows();
+      run.scale8 = currentScale8();
+      run.visibleTextOffset = textOffset;
+      if (inRuby) rubyElemFirstRun++;
+      appendRun(std::move(run));
+    };
+    if (rowStartPending) push(VerticalParsedText::ROW_START);
+    for (; gapsPending > 0; gapsPending--) push(VerticalParsedText::CELL_GAP);
+    rowStartPending = false;
+  }
+  // The source's line ends are no columns in a cell: one after a Latin word is a space.
+  void joinCellLines(const size_t from) {
+    for (size_t i = from; i < currentText.size(); i++) {
+      const char before = i > 0 ? currentText[i - 1] : '\t';
+      const bool afterSpace = strchr(" \t\v\f", before) != nullptr;
+      char& c = currentText[i];
+      if (c == '\n' || c == '\r' || (c == ' ' && afterSpace)) c = before > ' ' && before < 0x7f ? ' ' : '\t';
+    }
+  }
   uint8_t currentIndent() const { return indentCount > 0 ? indentLevels[indentCount - 1].quarters : 0; }
   // The lists open now and the items in them. An item's marker waits for the item's first text, so it
   // shares that text's column and page whatever blocks lie between.
@@ -284,7 +419,10 @@ struct TextExtractor {
   ListMarkers listMarkers;
   ItemLevel items[ListMarkers::MAX_NESTING];
   int itemCount = 0;
-  uint8_t currentListRows() const { return itemCount > 0 ? items[itemCount - 1].rows : 0; }
+  uint8_t currentListRows() const {
+    const uint8_t rows = itemCount > 0 ? items[itemCount - 1].rows : 0;
+    return tableRowOpen && itemCount == itemsOutsideTable ? rows + 1 : rows;
+  }
   void openListItem(const char* name, const char** atts) {
     if (itemCount == ListMarkers::MAX_NESTING) return;
     const ListMarker marker = listMarkers.nextItem(resolveListType(name, atts));
@@ -295,12 +433,16 @@ struct TextExtractor {
   }
   void closeListItemAt(const int depth) {
     if (itemCount == 0 || items[itemCount - 1].depth - 1 != depth) return;
-    if (items[itemCount - 1].marker.visible()) pushListMarkers(visibleTextOffset);  // an empty item
+    if (items[itemCount - 1].marker.visible()) {  // an empty item
+      pushListMarkers(visibleTextOffset);
+      cellHasText = true;
+    }
     flushParagraph();
     itemCount--;
   }
   void pushListMarkers(const uint32_t textOffset) {
     for (int i = 0; i < itemCount; i++) {
+      if (i == itemsOutsideTable) pushTableMarks(textOffset);
       if (!items[i].marker.visible()) continue;
       RubyRun run;
       run.marker = items[i].marker;
@@ -311,6 +453,7 @@ struct TextExtractor {
       if (inRuby) rubyElemFirstRun++;
       appendRun(std::move(run));
     }
+    if (itemCount <= itemsOutsideTable) pushTableMarks(textOffset);
   }
   // This element's own list-style-type: its rules, then its style="" over them.
   std::optional<CssListStyleType> resolveListType(const char* name, const char** atts) const {
@@ -383,7 +526,7 @@ struct TextExtractor {
   // occupies no counted source position -- the horizontal parser does not count it either --
   // so a run it opens is attributed to the position the next real character will take.
   void beginTextRunIfEmpty() {
-    if (currentText.empty()) currentTextOffset = visibleTextOffset;
+    if (currentText.empty()) currentTextOffset = visibleTextOffset + splitAhead;
   }
   void beginRubyBaseIfEmpty() {
     noteRubyBaseLink();
@@ -530,8 +673,8 @@ struct TextExtractor {
   static bool isItalicTag(const char* name) { return strcasecmp(name, "i") == 0 || strcasecmp(name, "em") == 0; }
   uint8_t currentStyle() const {
     uint8_t s = 0;
-    if (boldStack.active()) s |= 1;    // EpdFontFamily::BOLD
-    if (italicStack.active()) s |= 2;  // EpdFontFamily::ITALIC
+    if (boldStack.active() || headerCell) s |= 1;  // EpdFontFamily::BOLD
+    if (italicStack.active()) s |= 2;              // EpdFontFamily::ITALIC
     return s;
   }
 
@@ -639,7 +782,7 @@ struct TextExtractor {
 
   // Closes the run where a link starts or ends. The text goes on, as if the link were not there.
   void flushCurrentTextAtLink() {
-    const bool continues = !currentText.empty() || textContinues;
+    const bool continues = !currentText.empty() || splitBytes > 0 || textContinues;
     flushCurrentText();
     // Each link leaves runs behind without currentText ever growing (see SOFT_FLUSH_RUNS).
     if (currentRuns.size() >= SOFT_FLUSH_RUNS) emitRuns(false);
@@ -648,6 +791,8 @@ struct TextExtractor {
 
   void flushCurrentText() {
     textContinues = false;
+    splitBytes = 0;
+    splitAhead = 0;
     if (currentText.empty()) return;
     blankLineBytes = 0;
     // COPY, don't move, while the heap allows it: moving handed currentText's grown buffer to a
@@ -735,6 +880,15 @@ struct TextExtractor {
   }
 
   void flushParagraph() {
+    if (table.isOpen()) {
+      if (table.inCell()) dropTrailingBreaks();
+      emitRuns(true);
+      midParagraph = table.inCell() && !cellHasText && !rowStartPending;
+      pastFirstLine = false;
+      startLine(false);
+      paragraphHasText = false;
+      return;
+    }
     // A paragraph of &nbsp; or of a lone <br>; a <br> after the paragraph's last text adds nothing.
     if (!lineHasText && (lineHasNbsp || (lineAfterBreak && !paragraphHasText))) addBlankLine();
     emitRuns(true);
@@ -935,7 +1089,7 @@ struct TextExtractor {
           self->mergedAtDepth = self->elementDepth;
         }
         mergeBlockParams(self->openParams, params);
-        if (self->sink) self->sink->onBlockStyleSet(self->openParams);
+        if (self->sink && !self->table.isOpen()) self->sink->onBlockStyleSet(self->openParams);
       }
     } else if (self->boxOpenedAtDepth < 0) {
       VerticalBlockParams params;
@@ -946,12 +1100,21 @@ struct TextExtractor {
             "styled block open: <%s> start=%.1f hang=%.1f before=%.1f after=%.1f center=%d end=%d block=%d edges=0x%X",
             name, params.startEm, params.hangEm, params.beforeEm, params.afterEm, params.alignCenter, params.alignEnd,
             static_cast<int>(params.blockAlign), params.borderEdges);
-        if (self->sink) self->sink->onBlockStyleStart(params);
+        if (self->sink && !self->table.isOpen()) self->sink->onBlockStyleStart(params);
         self->boxOpenedAtDepth = self->elementDepth;
         self->boxHasText = false;
         self->openParams = params;
         self->mergedAtDepth = -1;
       }
+    }
+    if (TableStructure::isTable(name)) {
+      self->openTable();
+    } else if (self->table.depth() == 1 && TableStructure::isRow(name)) {
+      self->openRow();
+    } else if (self->table.depth() == 1 && TableStructure::isCell(name)) {
+      self->openCell(name, atts);
+    } else if (self->table.isOpen() && TableStructure::isPart(name)) {
+      self->startNestedCell();
     }
     if (parser_rules::isVerticalBlockTag(name)) {
       self->flushParagraph();
@@ -1075,6 +1238,8 @@ struct TextExtractor {
         // rare mid-paragraph image this places the partial text before the image, where the old
         // accumulate-then-interleave code placed the image before the whole paragraph; identical
         // for the usual block-level images.)
+        self->rowStartPending = false;
+        self->gapsPending = 0;
         self->pushListMarkers(self->visibleTextOffset);
         self->lineHasNbsp = false;  // the image fills the line
         self->flushParagraph();
@@ -1096,6 +1261,10 @@ struct TextExtractor {
       if (!self->inRuby) {
         self->anchorsPending = 0;  // a blank line is laid out
         self->beginTextRunIfEmpty();
+        if (self->table.inCell() && !self->cellHasText) {
+          self->currentText.push_back('\t');  // keeps its place in the text, but the cell has no line to end
+          return;
+        }
         if (!self->lineHasText && (self->lineAfterBreak || self->lineHasNbsp)) self->addBlankLine();
         self->startLine(true);
         self->currentText.push_back(VerticalParsedText::LINE_BREAK);
@@ -1117,6 +1286,18 @@ struct TextExtractor {
     // </body> occupies no visible position, and the two counters only mean the same thing while
     // they agree on where the body ends.
     if (strcasecmp(name, "body") == 0) self->insideBody = false;
+    const bool inTable = self->table.isOpen();
+    if (self->table.depth() == 1 && TableStructure::isCell(name)) {
+      self->closeCell();
+    } else if (self->table.depth() == 1 && TableStructure::isRow(name)) {
+      self->closeCell();
+      self->startTablePart();
+      self->tableRowOpen = false;
+    } else if (inTable && TableStructure::isTable(name)) {
+      self->closeTable();
+    }
+    // The styles of rows, cells and blocks in them are not laid out; the table's own is.
+    const bool showBlockStyle = !inTable || !self->table.isOpen();
     if (self->mergedAtDepth >= 0 && self->elementDepth == self->mergedAtDepth - 1) {
       // The merged element closes: what follows belongs to the outer element alone.
       self->mergedAtDepth = -1;
@@ -1125,18 +1306,18 @@ struct TextExtractor {
         self->flushStyledElement(name);
         VerticalBlockParams rest = self->preMergeParams;
         rest.beforeEm = 0;  // the same element continuing, not a new block to set apart
-        if (self->sink) {
+        if (self->sink && showBlockStyle) {
           self->sink->onBlockStyleEnd();
           self->sink->onBlockStyleStart(rest);
         }
         self->boxHasText = false;
-      } else if (self->sink) {
+      } else if (self->sink && showBlockStyle) {
         self->sink->onBlockStyleSet(self->openParams);
       }
     }
     if (self->boxOpenedAtDepth >= 0 && self->elementDepth == self->boxOpenedAtDepth - 1) {
       self->flushStyledElement(name);
-      if (self->sink) self->sink->onBlockStyleEnd();
+      if (self->sink && showBlockStyle) self->sink->onBlockStyleEnd();
       self->boxOpenedAtDepth = -1;
       self->mergedAtDepth = -1;
     }
@@ -1279,27 +1460,35 @@ struct TextExtractor {
       // intentional line breaks arrive as LINE_BREAK from <br/> in startElement, and
       // whitespace inside running text lands with currentText already non-empty.
       if (self->currentText.empty() && self->textContinues) {
-        self->currentTextOffset = offsetOfThisRun;
+        self->currentTextOffset = offsetOfThisRun + self->splitAhead;
       } else if (self->currentText.empty()) {
         int firstInk = 0;
         while (firstInk < len &&
                (s[firstInk] == '\n' || s[firstInk] == '\r' || s[firstInk] == '\t' || s[firstInk] == ' ')) {
           firstInk++;
         }
-        if (firstInk == len) return;
-        if (self->boxOpenedAtDepth >= 0) self->boxHasText = true;
+        // Spaces left out before a run that goes on from splitRun() count for its size.
+        if (self->splitBytes > 0) self->splitBytes += static_cast<size_t>(firstInk);
+        if (firstInk == len) {
+          if (self->splitBytes >= SOFT_FLUSH_BYTES) self->splitBytes = self->splitAhead = 0;
+          return;
+        }
+        // Text that goes on from splitRun() does not begin here.
+        if (self->boxOpenedAtDepth >= 0 && self->splitBytes == 0) self->boxHasText = true;
         s += firstInk;
         len -= firstInk;
         // The dropped whitespace was counted above, so the surviving text starts that many
         // codepoints later. All of it is ASCII, so bytes and codepoints agree here.
-        self->currentTextOffset = offsetOfThisRun + static_cast<uint32_t>(firstInk);
+        self->currentTextOffset = offsetOfThisRun + static_cast<uint32_t>(firstInk) + self->splitAhead;
       }
       self->anchorsPending = 0;  // text that is laid out
+      const size_t textBefore = self->currentText.size();
       if (!self->appendChecked(self->currentText, s, static_cast<size_t>(len))) {
         // Hand the buffered text on (frees it, allocates nothing) and try once more before dropping.
         self->emitRuns(false);
         self->appendChecked(self->currentText, s, static_cast<size_t>(len));
       }
+      if (self->table.isOpen()) self->joinCellLines(std::min(textBefore, self->currentText.size()));
       // Streaming cadence: hand the buffered text onward as a seamless continuation well
       // before it grows large (see SOFT_FLUSH_BYTES).
       if (self->currentTextBytes() >= SOFT_FLUSH_BYTES) self->emitRuns(false);

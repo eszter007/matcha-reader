@@ -293,7 +293,7 @@ class VerticalParsedText {
     uint8_t scale8 = 8;
     uint8_t fontSlot = 0;  // see VerticalGlyph::fontSlot
     uint8_t linkId = 0;    // see VerticalGlyph::linkId
-    uint8_t listRows = 0;  // cells the columns of a list item start further down
+    uint8_t listRows = 0;  // cells the columns of a list item or a table row start further down
     // A list item's marker, a run of its own before the item's text: without text, and at the offset of
     // the text after it. Its text starts listRows down, the marker listMarkerRows() above that.
     ListMarker marker{};
@@ -462,12 +462,18 @@ class VerticalParsedText {
   // List markers: stream entries past the last Unicode codepoint, so no text rule applies to them.
   static constexpr uint32_t LIST_NUMBER_BASE = 0x110000;                    // + the number
   static constexpr uint32_t LIST_BULLET_BASE = LIST_NUMBER_BASE + 0x10000;  // + the CssListStyleType
-  // Two control characters that XML does not allow in a book, so the extractor can put them in a run's
+  // Control characters that XML does not allow in a book, so the extractor can put them in a run's
   // text. A line break counts as a character in text offsets: saved highlights, bookmarks and positions were
-  // made that way. A blank line counts as none.
-  static constexpr char LINE_BREAK = '\v';  // <br>
-  static constexpr char BLANK_LINE = '\f';  // keeps the current column blank, except at the top of a page
-  static bool isCounted(const char c) { return (static_cast<uint8_t>(c) & 0xC0) != 0x80 && c != BLANK_LINE; }
+  // made that way. The others count as none.
+  static constexpr char LINE_BREAK = '\v';   // <br>
+  static constexpr char BLANK_LINE = '\f';   // keeps the current column blank, except at the top of a page
+  static constexpr char ROW_START = '\x0e';  // the first column of a table row starts above the others
+  static constexpr char CELL_GAP = '\x0f';   // the space between two cells of a table row
+  static constexpr int CELL_GAP_ROWS = 2;
+  static bool isLayoutMark(const uint32_t cp) { return cp == BLANK_LINE || cp == ROW_START || cp == CELL_GAP; }
+  static bool isCounted(const char c) {
+    return (static_cast<uint8_t>(c) & 0xC0) != 0x80 && !isLayoutMark(static_cast<uint8_t>(c));
+  }
   static uint32_t countedChars(const std::string& s) {
     return static_cast<uint32_t>(std::count_if(s.begin(), s.end(), isCounted));
   }
