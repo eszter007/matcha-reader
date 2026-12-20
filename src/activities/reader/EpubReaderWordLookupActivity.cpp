@@ -18,6 +18,7 @@
 #include <WordLookup.h>
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <climits>
 #include <cstdlib>
@@ -80,6 +81,21 @@ EpubReaderWordLookupActivity::EpubReaderWordLookupActivity(GfxRenderer& renderer
   // Horizontal glyphs all carry paragraphIndex 0, so the context matches by construction.
   if (!lookupContext.empty()) scan.appendLookupContext(lookupContext, 0);
   initScanFromCacheOrBurst("horizontal");
+}
+
+// No bookCachePath: only an EPUB build writes the furigana glossary.
+EpubReaderWordLookupActivity::EpubReaderWordLookupActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                                                           const std::string& text, std::string scanCachePath,
+                                                           const uint16_t pageIndex, const uint16_t panelIndex,
+                                                           const int targetGlyph)
+    : Activity("WordLookup", renderer, mappedInput),
+      targetGlyph(targetGlyph),
+      scanCachePath(std::move(scanCachePath)),
+      scanSpine(pageIndex),
+      scanPage(panelIndex) {
+  heapCare.reclaimAtOpen(renderer, "WLA");  // before building the scan
+  scan.initFromUtf8Text(text);
+  initScanFromCacheOrBurst("text");
 }
 
 void EpubReaderWordLookupActivity::beginSelectMode() {
@@ -188,19 +204,52 @@ void EpubReaderWordLookupActivity::onEnter() {
     return;
   }
 
+  // A picked character beats the restored position: the reader pointed at something.
+  if (targetGlyph >= 0) {
+    const int hit = selectableForGlyph(static_cast<size_t>(targetGlyph));
+    if (hit >= 0) {
+      cursorIndex = hit;
+      performLookup();
+      requestUpdate();
+      return;
+    }
+  }
   if (restored) {
     performLookup();
     requestUpdate();
     return;
   }
-  // Find first position with a match
+  // Find first position with a match. A word that matched but could not load is not skipped.
   const int maxIdx = static_cast<int>(scan.selectableGlyphs.size()) - 1;
   for (cursorIndex = 0; cursorIndex <= maxIdx; cursorIndex++) {
     performLookup();
-    if (hasResult) break;
+    if (hasResult || lowMemoryResult) break;
   }
   if (cursorIndex > maxIdx) cursorIndex = 0;
   requestUpdate();
+}
+
+int EpubReaderWordLookupActivity::selectableForGlyph(const size_t glyph) {
+  // Segmentation is sequential, so the word covering `glyph` is known once the scan has mapped a
+  // word starting past it, or has finished. The text is a few bubbles, so this is short.
+  const auto mappedPast = [&] { return !scan.selectToAllIdx.empty() && scan.selectToAllIdx.back() > glyph; };
+  while (!scan.isDone() && !mappedPast()) stepScan(50);
+
+  int nearest = -1;
+  size_t nearestDistance = SIZE_MAX;
+  for (size_t i = 0; i < scan.selectToAllIdx.size(); i++) {
+    const size_t start = scan.selectToAllIdx[i];
+    const size_t span = std::max<size_t>(scan.selectableGlyphs[i].matchLen, 1);
+    if (glyph >= start && glyph < start + span) return static_cast<int>(i);
+    // A character no word covers (punctuation, a particle the dictionary skipped): the closest
+    // word, the earlier one on a tie.
+    const size_t distance = glyph >= start + span ? glyph - (start + span - 1) : start - glyph;
+    if (distance < nearestDistance) {
+      nearestDistance = distance;
+      nearest = static_cast<int>(i);
+    }
+  }
+  return nearest;
 }
 
 void EpubReaderWordLookupActivity::onExit() {
@@ -256,6 +305,7 @@ void EpubReaderWordLookupActivity::moveCursor(int delta) {
     if (newIndex > maxIdx) newIndex = maxIdx;
   }
   cursorIndex = newIndex;
+  targetGlyph = -1;  // a word stepped to was not picked
   performLookup();
 }
 
@@ -1597,8 +1647,11 @@ void EpubReaderWordLookupActivity::performLookup() {
     performLookupImpl();
     lowMemoryResult = japanese_lookup::HeapCare::entryDropped(hasResult, resultDefinition);
     lastLookupHeapLimited = true;
-    if (lowMemoryResult)
+    if (lowMemoryResult) {
       LOG_ERR("WLA", "Definition still unloadable after reclaim (maxAlloc=%u)", ESP.getMaxAllocHeap());
+      // One text is shown as low memory, not as an empty entry.
+      if (!pagedDefinition()) hasResult = false;
+    }
   } else {
     lowMemoryResult = false;
     lastLookupHeapLimited = false;
@@ -1774,7 +1827,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     // capital"); its grammar entry is the one meant.
     std::string gramHeadword, gramDefinition;
     if (japanese_lookup::shortHiraganaGrammar(text, result.matchLength, resultHeadword, gramHeadword, gramDefinition)) {
-      if (!pagedDefinition()) {
+      if (!keepsWordGrammar()) {
         // One scrolling block: the grammar entry replaces the vocab one rather than making the
         // reader scroll past both.
         resultDefinition = std::move(gramDefinition);
@@ -1787,7 +1840,8 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
         resultDict = DictIndex::DICT_GRAMMAR;
         resultSource = dictsource::name(resultDict);
       } else {
-        // Paged: the grammar entry gets its own page beside the vocab one, and opens first.
+        // Paged, the grammar entry gets its own page beside the vocab one and opens first. In one
+        // text it follows the vocab entry.
         hasGrammar = true;
         grammarFirst = true;
         promotedGrammarLen = chars;
@@ -1856,10 +1910,10 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   }
 
   // A grammar pattern around the cursor (ことになる with the cursor on こと). A longer one replaces
-  // the word's own grammar entry found above. In one scrolling block the word's own entry is left
-  // out (see above).
+  // the word's own grammar entry found above, which is otherwise left out where it replaced the
+  // vocab entry (see above).
   int bestGramLen = promotedGrammarLen;
-  japanese_lookup::grammarAround(scan, currentAllGlyphIndex(), pagedDefinition() ? nullptr : &resultHeadword,
+  japanese_lookup::grammarAround(scan, currentAllGlyphIndex(), keepsWordGrammar() ? nullptr : &resultHeadword,
                                  bestGramLen, grammarHeadword, grammarDefinition, "WLA");
   if (bestGramLen > promotedGrammarLen) {
     hasGrammar = true;
@@ -1877,6 +1931,10 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     DefinitionText::formatEntryBody(resultDefinition,
                                     resultDict == DictIndex::DICT_GRAMMAR ? resultHeadword : std::string(),
                                     resultGrammar, resultDict == DictIndex::DICT_NAMES);
+  // One text keeps its kanji pages after the formatted entry; appendEntries() gives each its page.
+  if (!pagedDefinition() && hasResult && !resultDefinition.empty()) {
+    kanjipages::appendTo(resultHeadword, resultDefinition);
+  }
   requestUpdate();
 }
 
@@ -2051,24 +2109,7 @@ void EpubReaderWordLookupActivity::loop() {
   if (mode == Mode::Select) {
     if (!handleSelectInput()) return;
   } else if (!panelOpen) {
-    // Waiting for the word's entry: it opens in the definition panel as soon as it is there (a
-    // selection's walk fills the panel itself).
-    if (!panelFailed && !lookupInFlight && (hasResult || selectionWalk == SelectionWalk::Running)) {
-      openPanel();
-      return;
-    }
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back) || ReaderUtils::wordLookupPowerClick(mappedInput) ||
-        ReaderUtils::wordLookupSideToggle(mappedInput)) {
-      finishCancelled();
-      return;
-    }
-    // No match, or a lookup the heap refused: Confirm tries again.
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-      panelFailed = false;
-      performLookup();
-      requestUpdate();
-      return;
-    }
+    if (!handleWaitingInput()) return;
   }
 
   // Progressive background scan: keep mapping the page's selectable words in small slices
@@ -2085,8 +2126,9 @@ void EpubReaderWordLookupActivity::loop() {
     if (mode == Mode::Definition) {
       // The open can show "No match" if the initial burst found nothing yet -- promote the first
       // word as soon as the background scan discovers it.
-      // A selection's walk fills page 1 itself; a lookup here would end it.
-      if (!hasResult && !scan.selectableGlyphs.empty() && selectionWalk != SelectionWalk::Running) {
+      // A selection's walk fills page 1 itself; a lookup here would end it. Not after low memory:
+      // each retry releases all fonts. Confirm retries instead.
+      if (!hasResult && !lowMemoryResult && !scan.selectableGlyphs.empty() && selectionWalk != SelectionWalk::Running) {
         performLookup();
         requestUpdate();
       }
@@ -2114,6 +2156,29 @@ void EpubReaderWordLookupActivity::loop() {
   }
 
   if (mode == Mode::Select) resolvePendingMove();
+}
+
+// Waiting for the word's entry: it opens in the definition panel as soon as it is there (a
+// selection's walk fills the panel itself). Until then Back, the power click and a side button
+// bound to Word Lookup return to the book, and Confirm tries again.
+bool EpubReaderWordLookupActivity::handleWaitingInput() {
+  if (!panelFailed && !lookupInFlight && (hasResult || selectionWalk == SelectionWalk::Running)) {
+    openPanel();
+    return false;
+  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back) || ReaderUtils::wordLookupPowerClick(mappedInput) ||
+      ReaderUtils::wordLookupSideToggle(mappedInput)) {
+    finishCancelled();
+    return false;
+  }
+  // No match, or a lookup the heap refused.
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    panelFailed = false;
+    performLookup();
+    requestUpdate();
+    return false;
+  }
+  return true;
 }
 
 // The neighbouring entry page: the next source in the paged view, the next word otherwise.
@@ -2455,9 +2520,33 @@ void EpubReaderWordLookupActivity::appendEntries(const size_t first,
   };
   if (sectionText.empty()) {
     if (first > 0 || !hasResult) return;
-    // One scrolling text: the opened word without per-source pages.
+    // One scrolling text: the opened word without per-source pages, then its kanji pages, cut off
+    // its end (see performLookupImpl).
+    static const std::string kKanjiSep = std::string("\n\n") + kanjipages::kMarker;
+    std::array<std::string, kanjipages::kMaxPages> kanji;
+    const size_t kanjiAt = resultDefinition.find(kKanjiSep);
+    if (kanjiAt != std::string::npos) {
+      size_t count = 0;
+      for (size_t at = kanjiAt; at != std::string::npos && count < kanji.size();) {
+        const size_t next = resultDefinition.find(kKanjiSep, at + kKanjiSep.size());
+        kanji[count++] = resultDefinition.substr(at + 2, next == std::string::npos ? std::string::npos : next - at - 2);
+        at = next;
+      }
+      resultDefinition.resize(kanjiAt);
+    }
+    out.reserve(out.size() + 1 + kanjipages::kMaxPages);
     add(resultHeadword, std::move(resultDefinition), resultReading, resultGrammar,
         resultSource ? dictsource::kind(resultDict) : StrId::STR_NONE_OPT, resultLabel, std::string(), resultFurigana);
+    for (std::string& page : kanji) {
+      std::string character;
+      if (!kanjipages::takeHeading(page, character)) continue;
+      DefinitionText::EntryMetadata metadata;
+      DefinitionText::extractEntryMetadata(page, character, metadata);
+      DefinitionText::formatEntryBody(page, std::string(), metadata.grammar);
+      const std::string label = metadata.source.empty() ? dictsource::name(DictIndex::DICT_KANJI) : metadata.source;
+      add(std::move(character), std::move(page), std::move(metadata.reading), std::move(metadata.grammar),
+          dictsource::kind(DictIndex::DICT_KANJI), label, std::string(), std::string());
+    }
     return;
   }
   out.reserve(out.size() + (sectionText.size() - std::min(first, sectionText.size())));

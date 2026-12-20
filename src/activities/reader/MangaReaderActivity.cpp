@@ -26,10 +26,10 @@
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "EpubReaderTranslationActivity.h"
+#include "EpubReaderWordLookupActivity.h"
 #include "HapticFeedback.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
-#include "MangaWordLookupActivity.h"
 #include "MappedInputManager.h"
 #include "ProgressFile.h"
 #include "QrDisplayActivity.h"
@@ -1258,7 +1258,7 @@ void MangaReaderActivity::stepLookupPrescan() {
     if (text.empty()) return;
     auto scan = makeUniqueNoThrow<WordSelectionScan>();
     if (!scan) return;
-    scan->initFromUtf8Text(text);  // as MangaWordLookupActivity builds it, or the cache would not match
+    scan->initFromUtf8Text(text);  // as the lookup's text constructor builds it, or the cache would not match
     if (scan->tryLoadCache(cachePath, static_cast<uint16_t>(currentPage), static_cast<uint16_t>(panel))) return;
     prescan_ = std::move(scan);
     return;
@@ -1412,9 +1412,9 @@ void MangaReaderActivity::launchWordLookupAt(std::string combined, const int gly
     sdFontSystem.ensureLoaded(renderer);
     sdFontSystem.setCjkFallbackNeeded(renderer, mangaScript(book.get()));
   }
-  auto lookup = makeUniqueNoThrow<MangaWordLookupActivity>(
-      renderer, mappedInput, std::move(combined), book->getCachePath() + "/wlscan.bin",
-      static_cast<uint16_t>(currentPage), static_cast<uint16_t>(currentPanel + 1), glyph);
+  auto lookup = makeUniqueNoThrow<EpubReaderWordLookupActivity>(
+      renderer, mappedInput, combined, book->getCachePath() + "/wlscan.bin", static_cast<uint16_t>(currentPage),
+      static_cast<uint16_t>(currentPanel + 1), glyph);
   if (!lookup) {
     LOG_ERR("MRA", "OOM: word lookup");
     RenderLock lock;
