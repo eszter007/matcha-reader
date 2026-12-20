@@ -46,7 +46,7 @@ class FontInstaller {
 
   /// Check a downloaded .cpfont at "<destPath>.part" and move it to destPath.
   /// On an error the old font stays, or the next font scan restores it.
-  Error installStagedFile(const char* destPath, uint32_t crc32);
+  static Error installStagedFile(const char* destPath, uint32_t crc32);
 
   /// Remove a "<destPath>.part" left by a download that lost power.
   static void removeStagedFile(const char* destPath);
