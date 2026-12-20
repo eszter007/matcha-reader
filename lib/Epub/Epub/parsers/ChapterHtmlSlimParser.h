@@ -16,6 +16,7 @@
 #include "Epub/ListMarkers.h"
 #include "Epub/ParsedText.h"
 #include "Epub/RubyGlossary.h"
+#include "Epub/TableStructure.h"
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
@@ -270,11 +271,9 @@ class ChapterHtmlSlimParser {
   static constexpr size_t MAX_GRID_TABLE_COLUMNS = 4;
   static constexpr size_t MAX_GRID_TABLE_CELL_WORDS = 32;
   static constexpr size_t MAX_GRID_TABLE_CELL_BYTES = 512;
-  int tableDepth = 0;
-  bool insideTableCell = false;
+  TableStructure table;
   bool tableRowStacked = false;
   bool tableRowRtl = false;
-  uint16_t tableRowsSpannedRemaining = 0;
   size_t tableCellTextBytes = 0;
   // Border spec (CssStyle::makeBorderSpec) framing every grid cell: from <table border="N"> or a
   // CSS border on the table or a cell. 0 keeps the plain rule under each row.

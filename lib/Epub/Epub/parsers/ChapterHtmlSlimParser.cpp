@@ -167,19 +167,6 @@ const char* getAttribute(const XML_Char** atts, const char* attrName) {
   return nullptr;
 }
 
-uint16_t parseTableSpan(const char* value) {
-  if (!value || value[0] == '\0') return 1;
-
-  uint32_t span = 0;
-  for (const char* current = value; *current != '\0'; ++current) {
-    if (*current < '0' || *current > '9') return 1;
-    const uint32_t digit = static_cast<uint32_t>(*current - '0');
-    if (span > (UINT16_MAX - digit) / 10) return UINT16_MAX;
-    span = span * 10 + digit;
-  }
-  return span == 0 ? UINT16_MAX : static_cast<uint16_t>(span);
-}
-
 // Returns true if the HTML element is a purely inline, non-navigable wrapper.
 // IDs on these elements are never meaningful navigation targets in epub content.
 // Reading-system converters (Kobo KePub, Calibre, etc.) frequently inject thousands
@@ -202,10 +189,6 @@ static bool isPrintPageBreak(const XML_Char** atts) {
     }
   }
   return false;
-}
-
-bool isTableStructuralTag(const char* name) {
-  return strcmp(name, "table") == 0 || strcmp(name, "tr") == 0 || strcmp(name, "td") == 0 || strcmp(name, "th") == 0;
 }
 
 void ChapterHtmlSlimParser::applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css) const {
@@ -566,7 +549,7 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
   }
   // Grid-table cell budgets, checked around the same addWord this fork passes wordFontId to.
   const size_t wordBytes = static_cast<size_t>(partWordBufferIndex);
-  if (insideTableCell && !tableRowStacked && tableCellTextBytes + wordBytes > MAX_GRID_TABLE_CELL_BYTES) {
+  if (table.inCell() && !tableRowStacked && tableCellTextBytes + wordBytes > MAX_GRID_TABLE_CELL_BYTES) {
     fallbackTableRowToStacked();
   }
   uint8_t linkId = 0;
@@ -617,7 +600,7 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
     currentTextBlock->addWord(partWordBuffer, fontStyle, false, nextWordContinues, wordFontId, partWordVisibleOffset,
                               linkId);
   }
-  if (insideTableCell && !tableRowStacked) {
+  if (table.inCell() && !tableRowStacked) {
     tableCellTextBytes += wordBytes;
     if (currentTextBlock->size() > MAX_GRID_TABLE_CELL_WORDS) {
       fallbackTableRowToStacked();
@@ -798,7 +781,7 @@ uint8_t ChapterHtmlSlimParser::linesToCarry() const {
 }
 
 bool ChapterHtmlSlimParser::canCarry(const uint8_t count) const {
-  if (count == 0 || count > recentLineCount || !currentPage || tableDepth > 0) return false;
+  if (count == 0 || count > recentLineCount || !currentPage || table.depth() > 0) return false;
   if (openBoxCount > 0) return false;
   const size_t elements = currentPage->elements.size();
   // Never the whole page, and only when the page's tail is exactly the recorded lines.
@@ -1316,10 +1299,10 @@ void ChapterHtmlSlimParser::fallbackTableRowToStacked() {
 }
 
 void ChapterHtmlSlimParser::closeTableCell() {
-  if (!insideTableCell) {
+  if (!table.inCell()) {
     return;
   }
-  insideTableCell = false;
+  table.closeCell();
 
   if (!currentTextBlock) {
     return;
@@ -1677,11 +1660,11 @@ void ChapterHtmlSlimParser::applyHtmlAttributes(const TagAttributes& tag, CssSty
 }
 
 void ChapterHtmlSlimParser::startNestedTable() {
-  if (tableDepth == 1 && insideTableCell && partWordBufferIndex > 0) {
+  if (table.depth() == 1 && table.inCell() && partWordBufferIndex > 0) {
     flushPartWordBuffer();
   }
   nextWordContinues = false;
-  tableDepth += 1;
+  table.openTable();
   depth += 1;
 }
 
@@ -1695,11 +1678,9 @@ void ChapterHtmlSlimParser::startTable(const XML_Char** atts, const CssStyle& cs
   }
   flushPendingAnchor();
   pushTableTextStyleEntry(cssStyle);
-  tableDepth = 1;
-  insideTableCell = false;
+  table.openTable();
   tableRowStacked = false;
   tableRowRtl = cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl;
-  tableRowsSpannedRemaining = 0;
   tableCellTextBytes = 0;
   tableBorderSpec = 0;
   if (const char* borderAttr = getAttribute(atts, "border")) {
@@ -1725,11 +1706,8 @@ void ChapterHtmlSlimParser::startTableRow(const CssStyle& cssStyle) {
     makePages();
   }
   discardTextBlock();
-  tableRowStacked = tableRowsSpannedRemaining > 0;
+  tableRowStacked = table.openRow();
   tableRowRtl = cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl;
-  if (tableRowsSpannedRemaining != UINT16_MAX && tableRowsSpannedRemaining > 0) {
-    tableRowsSpannedRemaining--;
-  }
   pushTableTextStyleEntry(cssStyle);
   depth += 1;
 }
@@ -1749,14 +1727,9 @@ void ChapterHtmlSlimParser::startTableCell(const XML_Char* name, const XML_Char*
     tableBorderSpec =
         CssStyle::makeBorderSpec(CssStyle::BORDER_ALL, cssStyle.borderLineStyle(), cssStyle.borderLineWidth());
   }
-  const uint16_t columnSpan = parseTableSpan(getAttribute(atts, "colspan"));
-  const uint16_t rowSpan = parseTableSpan(getAttribute(atts, "rowspan"));
-  if (columnSpan > 1 || rowSpan > 1) {
+  const TableStructure::Span span = table.openCell(atts);
+  if (span.columns > 1 || span.rows > 1) {
     fallbackTableRowToStacked();
-  }
-  if (rowSpan > 1) {
-    const uint16_t remaining = rowSpan == UINT16_MAX ? UINT16_MAX : static_cast<uint16_t>(rowSpan - 1);
-    tableRowsSpannedRemaining = std::max(tableRowsSpannedRemaining, remaining);
   }
 
   auto tableCellBlockStyle = BlockStyle();
@@ -1776,17 +1749,17 @@ void ChapterHtmlSlimParser::startTableCell(const XML_Char* name, const XML_Char*
   currentTextBlock = makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, tableCellBlockStyle,
                                                    paragraphIndentSpaces);
   if (!currentTextBlock) {
+    table.closeCell();
     contentLost("table cell");
     skipElement();
     return;
   }
-  insideTableCell = true;
   tableCellTextBytes = 0;
   wordsExtractedInBlock = 0;
   flushPendingAnchor();
   pushTableTextStyleEntry(cssStyle);
 
-  if (strcmp(name, "th") == 0 && (!cssStyle.hasFontWeight() || cssStyle.fontWeight == CssFontWeight::Bold)) {
+  if (TableStructure::isHeaderCell(name) && (!cssStyle.hasFontWeight() || cssStyle.fontWeight == CssFontWeight::Bold)) {
     boldUntilDepth = std::min(boldUntilDepth, depth);
   }
 
@@ -1795,9 +1768,9 @@ void ChapterHtmlSlimParser::startTableCell(const XML_Char* name, const XML_Char*
 
 bool ChapterHtmlSlimParser::startTableTag(const XML_Char* name, const XML_Char** atts, const CssStyle& cssStyle) {
   // Buffer one simple row; oversized rows fall back to full-width flow.
-  if (strcmp(name, "table") == 0) {
+  if (TableStructure::isTable(name)) {
     // Flatten nested content without allocating a recursive row buffer.
-    if (tableDepth > 0) {
+    if (table.depth() > 0) {
       startNestedTable();
     } else {
       startTable(atts, cssStyle);
@@ -1805,22 +1778,22 @@ bool ChapterHtmlSlimParser::startTableTag(const XML_Char* name, const XML_Char**
     return true;
   }
 
-  if (tableDepth == 1 && strcmp(name, "tr") == 0) {
+  if (table.depth() == 1 && TableStructure::isRow(name)) {
     startTableRow(cssStyle);
     return true;
   }
 
-  if (tableDepth == 1 && (strcmp(name, "td") == 0 || strcmp(name, "th") == 0)) {
+  if (table.depth() == 1 && TableStructure::isCell(name)) {
     startTableCell(name, atts, cssStyle);
     return true;
   }
 
-  if (tableDepth >= 1 && strcmp(name, "hr") == 0) {
+  if (table.isOpen() && strcmp(name, "hr") == 0) {
     depth += 1;
     return true;
   }
 
-  if (tableDepth >= 1 && insideTableCell && isHeaderOrBlock(name)) {
+  if (table.isOpen() && table.inCell() && isHeaderOrBlock(name)) {
     // Collapse block markup inside a cell to a word boundary.
     if (partWordBufferIndex > 0) {
       flushPartWordBuffer();
@@ -1830,7 +1803,7 @@ bool ChapterHtmlSlimParser::startTableTag(const XML_Char* name, const XML_Char**
     return true;
   }
 
-  if (tableDepth >= 1 && insideTableCell && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
+  if (table.isOpen() && table.inCell() && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
     // Preserve alt text without allocating an image framebuffer in the row.
     const char* alt = getAttribute(atts, "alt");
     if (alt && alt[0] != '\0') {
@@ -2469,7 +2442,7 @@ bool ChapterHtmlSlimParser::startInternalLink(const XML_Char** atts, const CssSt
   if (!isInternalLink) return false;
 
   // Footnote indices are block-relative, so linked rows use ordinary flow.
-  if (tableDepth >= 1 && insideTableCell && !tableRowStacked) {
+  if (table.isOpen() && table.inCell() && !tableRowStacked) {
     fallbackTableRowToStacked();
   }
 
@@ -2531,7 +2504,7 @@ void ChapterHtmlSlimParser::openBorderBox(const XML_Char* name, const std::strin
   // Defer every block border until its content is placed. This keeps top/bottom pairs together
   // across page breaks and lets bottom-only heading/worksheet rules render at all.
   if (openBoxCount < MAX_OPEN_BOXES && cssStyle.hasBorder() && cssStyle.borderEdgeMask() != 0 &&
-      isHeaderOrBlock(name) && tableDepth == 0) {
+      isHeaderOrBlock(name) && table.depth() == 0) {
     // Text running straight into the box ("Intro<div class=box>") belongs before it, not in it.
     if (partWordBufferIndex > 0) flushPartWordBuffer();
     flushPendingBlockLayout();
@@ -2807,7 +2780,7 @@ void ChapterHtmlSlimParser::applyFontFamilyToEntry(StyleStackEntry& entry, const
 
 void ChapterHtmlSlimParser::startStyledInline(const XML_Char* name, const CssStyle& cssStyle) {
   // Handle span and other inline elements for CSS styling.
-  const bool inheritedTableTextAlign = tableDepth >= 1 && cssStyle.hasTextAlign();
+  const bool inheritedTableTextAlign = table.isOpen() && cssStyle.hasTextAlign();
   const bool styled = cssStyle.hasFontWeight() || cssStyle.hasFontStyle() || cssStyle.hasTextDecoration() ||
                       cssStyle.hasDirection() || cssStyle.hasVerticalAlign() || cssStyle.hasTextEmphasis() ||
                       cssStyle.hasFontVariant() || cssStyle.hasTextTransform() || cssStyle.hasFontSize() ||
@@ -2991,7 +2964,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
   }
 
   // Nested content needs an enclosing bounded cell collector.
-  if (self->tableDepth > 1 && !self->insideTableCell) {
+  if (self->table.depth() > 1 && !self->table.inCell()) {
     return;
   }
 
@@ -3006,7 +2979,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     return;
   }
 
-  if (self->tableDepth == 1 && !self->insideTableCell) {
+  if (self->table.depth() == 1 && !self->table.inCell()) {
     bool onlyWhitespace = true;
     for (int i = 0; i < len; ++i) {
       if (!isWhitespace(s[i])) {
@@ -3318,20 +3291,20 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
 
   const bool styleWillChange = willPopStyleStack || willClearBold || willClearItalic;
   const bool headerOrBlockTag = isHeaderOrBlock(name);
-  const bool tableStructuralTag = isTableStructuralTag(name);
+  const bool tableStructuralTag = TableStructure::isPart(name);
 
-  if (!insideSkippedSubtree && self->tableDepth > 1 && strcmp(name, "table") == 0) {
+  if (!insideSkippedSubtree && self->table.depth() > 1 && TableStructure::isTable(name)) {
     if (self->partWordBufferIndex > 0) {
       self->flushPartWordBuffer();
     }
     self->nextWordContinues = false;
-    self->tableDepth -= 1;
+    self->table.closeTable();
     self->depth -= 1;
     LOG_DBG("EHP", "nested table flattened into enclosing cell");
     return;
   }
 
-  if (!insideSkippedSubtree && self->tableDepth >= 1 && self->insideTableCell && headerOrBlockTag) {
+  if (!insideSkippedSubtree && self->table.isOpen() && self->table.inCell() && headerOrBlockTag) {
     if (self->partWordBufferIndex > 0) {
       self->flushPartWordBuffer();
     }
@@ -3401,7 +3374,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     self->skipUntilDepth = INT_MAX;
   }
 
-  if (!insideSkippedSubtree && self->tableDepth == 1 && (strcmp(name, "td") == 0 || strcmp(name, "th") == 0)) {
+  if (!insideSkippedSubtree && self->table.depth() == 1 && TableStructure::isCell(name)) {
     self->closeTableCell();
     self->nextWordContinues = false;
     // The cell's CSS was made current at <td>/<th>; td/th are not block tags, so the generic
@@ -3410,21 +3383,19 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     self->updateEffectiveInlineStyle();
   }
 
-  if (!insideSkippedSubtree && self->tableDepth == 1 && (strcmp(name, "tr") == 0)) {
+  if (!insideSkippedSubtree && self->table.depth() == 1 && TableStructure::isRow(name)) {
     self->finishTableRow();
     self->nextWordContinues = false;
   }
 
-  if (!insideSkippedSubtree && self->tableDepth == 1 && strcmp(name, "table") == 0) {
+  if (!insideSkippedSubtree && self->table.depth() == 1 && TableStructure::isTable(name)) {
     self->finishTableRow();
     if (self->currentTextBlock && !self->currentTextBlock->isEmpty()) {
       self->makePages();
     }
     self->discardTextBlock();
-    self->tableDepth = 0;
-    self->insideTableCell = false;
+    self->table.closeTable();
     self->tableRowStacked = false;
-    self->tableRowsSpannedRemaining = 0;
     self->tableCellTextBytes = 0;
     self->tableBorderSpec = 0;
     self->tableRowCells.clear();
@@ -3529,10 +3500,8 @@ bool ChapterHtmlSlimParser::beginParse() {
   blockStyleStack.push_back(rootBlockStyle);
 
   listMarkers.clear();
-  tableDepth = 0;
-  insideTableCell = false;
+  table.clear();
   tableRowStacked = false;
-  tableRowsSpannedRemaining = 0;
   tableCellTextBytes = 0;
   tableRowCells.clear();
   for (auto& lines : tableCellLines) {
