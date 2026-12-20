@@ -140,6 +140,7 @@ add_subdirectory(glyph_bitmap)
 add_subdirectory(bmp_stream_writer)
 
 add_subdirectory(clipping_store)
+add_subdirectory(reader_book_settings)
 add_subdirectory(reader_clippings)
 add_subdirectory(reader_places)
 add_subdirectory(reader_session)

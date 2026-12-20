@@ -21,6 +21,7 @@
 #include "PlaceToOpen.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
+#include "ReaderBookSettings.h"
 #include "ReaderClippings.h"
 #include "ReaderControlRows.h"
 #include "ReaderIdleWork.h"
@@ -30,7 +31,6 @@
 #include "ReaderToolbarUi.h"
 #include "VerticalChapterLoad.h"
 #include "components/OptionPopup.h"
-#include "util/CjkScript.h"
 #include "util/SentenceMining.h"
 
 namespace ReaderUtils {
@@ -88,53 +88,13 @@ class EpubReaderActivity final : public ReaderActivity {
   // so a setting that invalidates the cache file also reflows the page in place.
   ReaderRenderSpec sectionLayoutSpec;
 
-  // Per-book reader preferences. The global settings page (opened from home)
-  // holds the DEFAULTS: a book with no prefs file opens with them. Once a book
-  // has been opened, its reading-relevant settings are pinned to the book
-  // (readerprefs.bin in its cache dir) and reapplied on every open; settings
-  // edited while reading affect only the book -- the global values captured in
-  // globalPrefsSnapshot are restored (RAM and, if a mid-session save leaked
-  // book values into the global file, re-saved) on exit. Vertical/furigana
-  // overrides already live per-book in progress.bin and are untouched.
-  static constexpr uint8_t BOOK_FONT_UNSET = 0xFF;
-  struct ReaderPrefs {
-    uint8_t fontFamily = 0;
-    char sdFontFamilyName[32] = {};
-    // Point size since the 1.5.0 merge (was a size-enum slot); see PREFS_VERSION.
-    uint8_t fontPointSize = 0;
-    uint8_t lineSpacing = 0;
-    uint8_t screenMargin = 0;
-    uint8_t bookCssMargins = 0;
-    uint8_t paragraphAlignment = 0;
-    uint8_t embeddedStyle = 0;
-    uint8_t hyphenationEnabled = 0;
-    uint8_t focusReadingEnabled = 0;
-    uint8_t imageRendering = 0;
-    uint8_t orientation = 0;
-    // Last: a v2 file is this struct without it, and loads as BOOK_FONT_UNSET.
-    uint8_t publisherFonts = 1;
-    bool operator==(const ReaderPrefs&) const = default;
-  };
   std::string paceFilePath() const override { return epub ? epub->getCachePath() + "/pace.bin" : std::string(); }
-  ReaderPrefs globalPrefsSnapshot;
   // The book ships a font Book Font can draw with; without one the font lists leave the row out.
   bool bookHasFonts_ = false;
-  // Text profiles: a book reads with its script's profile (CrossPointSettings::textProfile).
-  // latinTextProfile_ is the Latin profile as it was on open; openTextProfile_ the values the book
-  // opened with, so on close only what the reader changed goes back into the book's profile.
-  CrossPointSettings::TextProfileId bookTextProfile_ = CrossPointSettings::TextProfileId::Latin;
-  bool bookPrefsApplied_ = false;
-  bool bookFontPinned_ = false;  // the book's prefs say whether it uses Book Font
-  CrossPointSettings::TextProfile latinTextProfile_{};
-  CrossPointSettings::TextProfile openTextProfile_{};
+  ReaderBookSettings bookSettings_;
   void applyBookTextProfile();
-  void storeBookTextProfile();
   // Pins the reading settings to the book and puts the global ones back. Needs epub.
   void restoreGlobalReaderSettings();
-  static ReaderPrefs capturePrefsFromSettings();
-  static void applyPrefsToSettings(const ReaderPrefs& prefs);
-  bool loadBookPrefs(ReaderPrefs& out) const;
-  void saveBookPrefs(const ReaderPrefs& prefs) const;
   // Visible-codepoint offset of the page currently on screen, captured when the page is loaded
   // (Page::visibleTextOffset). Lets saveProgress persist the offset without reopening section.bin.
   std::optional<uint32_t> currentPageVisibleOffset;
@@ -183,20 +143,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // Tracks whether this book is currently removed from Recent Books by the
   // removeReadBooksFromRecents feature (set at End-of-Book, cleared if paged back in).
   bool recentsEntryRemoved = false;
-  // Per-book vertical text override: -1 = auto (detect from language), 0 = off, 1 = on
-  int8_t verticalOverride = -1;
-  // Per-book furigana override: -1 = follow the text profile, 0 = off, 1 = on
-  int8_t furiganaOverride = -1;
-  // Per-book Furigana Size override: -1 = follow the text profile, else the size index. Stored with
-  // furiganaOverride (EpubReaderUtils::packFurigana).
-  int8_t furiganaSizeOverride = -1;
-  // Per-book language (cjk::LanguageChoice): LANG_AUTO follows the tag, else the user's pick for a
-  // mis-tagged book. Kept with the sniff result in the book's language.bin.
-  uint8_t languageOverride = 0;
-  // What the content sniff found when the tag named no CJK language: 0 = not yet sniffed,
-  // a LanguageChoice, or LANGUAGE_SNIFFED_NONE for a Latin book (so it is not sniffed again).
-  uint8_t detectedLanguage = 0;
-  static constexpr uint8_t LANGUAGE_SNIFFED_NONE = 0xFF;
   unsigned long bookmarkMessageTime = 0UL;
   // Set when the reader is left at end-of-book and SETTINGS.moveFinishedToReadFolder is on.
   // Consumed in onExit() to relocate the finished book into /Read/.
@@ -558,7 +504,7 @@ class EpubReaderActivity final : public ReaderActivity {
   static void anchorPageThunk(void* ctx, int pageIndex);
   void silentIndexNextChapterIfNeeded(uint16_t viewportWidth, uint16_t viewportHeight);
   // fallbackOffset: the content offset to record when the page has no layout to read one from.
-  bool saveProgress(int spineIndex, int currentPage, int pageCount, int8_t vertOverride, int8_t furiOverride,
+  bool saveProgress(int spineIndex, int currentPage, int pageCount,
                     std::optional<uint32_t> fallbackOffset = std::nullopt);
   // Pages laid out per incremental-build pump: on the render path (catching up to the page
   // being shown) and per loop() tick (background build of a large chapter). Kept small so a
@@ -1006,9 +952,7 @@ class EpubReaderActivity final : public ReaderActivity {
   ReaderRenderSpec readerSpec(uint16_t viewportWidth, uint16_t viewportHeight) const;
   void syncBookFonts();
   void restoreSavedPosition();
-  bool useVerticalText() const;
-  // What the Tategaki/Zhipai setting picks for this book when it has no choice of its own.
-  bool globalVerticalText() const;
+  bool useVerticalText() const { return bookSettings_.useVerticalText(); }
   // True when page turning should be reversed for this book: the toggle is on AND this book
   // actually reads right-to-left (vertical text). A horizontal Latin book is never reversed, even
   // with the toggle left on from a Japanese one.
@@ -1022,50 +966,16 @@ class EpubReaderActivity final : public ReaderActivity {
   // status bar is taller (~24px with a clock), which would drop that ink onto the clock.
   uint8_t readerBottomReserve(bool verticalMode) const;
 
-  bool useFurigana() const;
-  // The Furigana Size index in effect: the book's override, else the text profile's.
-  uint8_t furiganaSize() const;
-  bool isJapaneseBook() const;
-  bool isChineseBook() const;
-  // Japanese or Chinese: contiguous CJK text that uses the scan-based word lookup, the vertical
-  // layout engine and a CJK companion font.
-  bool isCjkBook() const { return bookScript() != CjkScript::None; }
-  // From dc:language. None for every non-CJK tag.
-  CjkScript bookScript() const;
-  // Recomputed where the language settles (after the open-time sniff, and on an override):
-  // bookScript() sits on the render path and must not build the language tag each call.
-  void refreshBookScript();
+  bool useFurigana() const { return bookSettings_.useFurigana(); }
   // Everything that follows from the book's language: its script, the companion font, the
   // dictionary folder and the vertical punctuation mode. Run at open and on an override.
   void applyLanguageState();
-  CjkScript bookScript_ = CjkScript::None;
-  std::string effectiveLanguage_;
-  // What the page is set in: the book's script, or Japanese when vertical text is forced on a
-  // book with no CJK tag (the same signal useVerticalText() reads).
-  CjkScript fontScript() const;
-  bool showVerticalToggle() const;
   bool hideGenericLookup() const;
   void applyVerticalFuriganaOverride(int8_t verticalOverrideIn, int8_t furiganaOverrideIn);
-  // The vertical-text setting of the book's script (Tategaki or Zhipai), what a book with no
-  // choice of its own follows.
-  uint8_t profileVerticalMode() const;
-  // Around Text Settings: a vertical text or furigana value changed there applies to this book
-  // too, so the book's own choice for that value is dropped.
-  void rememberTextProfile();
-  void followTextProfileChanges();
-  uint8_t verticalModeBefore_ = 0;
-  uint8_t furiganaBefore_ = 1;
-  uint8_t furiganaSizeBefore_ = 1;
-  bool textProfileVisitOpen_ = false;
-  // The language the book is read as: the override, else the EPUB tag when it names a CJK
-  // language, else what the content sniff found, else the tag as written (possibly empty).
-  std::string effectiveLanguage() const;
+  // After Text Settings, see ReaderBookSettings::followTextProfile().
+  bool followTextProfileChanges();
   // Book Language from Reader Settings: re-tags the book and rebuilds the layout for it.
   void applyLanguageOverride(int8_t choice);
-  // Decide a tagless or mis-tagged book's language from its text, once per book.
-  void sniffLanguageIfNeeded();
-  void loadLanguageChoice();
-  void saveLanguageChoice() const;
   // Drops the loaded chapter and keeps the reading position in placeToOpen, for a chapter that may come
   // back in a different layout. Failed builds and Word Lookup set placeToOpen themselves.
   void dropSectionsKeepingPosition();
@@ -1103,7 +1013,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // a sniffed Chinese book under zh, not under its wrong tag.
   const char* getBookLanguage() const override {
     if (!epub) return nullptr;
-    return effectiveLanguage_.empty() ? epub->getLanguage().c_str() : effectiveLanguage_.c_str();
+    return bookSettings_.language().empty() ? epub->getLanguage().c_str() : bookSettings_.language().c_str();
   }
   void onReaderEnter() override;
   void onReaderExit() override;

@@ -25,7 +25,6 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <Serialization.h>
 #include <TrustedTime.h>
 #include <Utf8.h>
 #include <VectorFontSupport.h>
@@ -92,6 +91,7 @@
 #include "util/BookInsights.h"
 #include "util/BookProgress.h"
 #include "util/BookmarkUtil.h"
+#include "util/CjkScript.h"
 #include "util/PageGlyphSnapshot.h"
 #if CROSSPOINT_VECTOR_FONTS
 #include <TtfEpdFont.h>
@@ -103,7 +103,6 @@
 #include "util/RemoteProgress.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SyncedPosition.h"
-#include "util/TextProfiles.h"
 
 namespace {
 using ProgressFile::readSavedSpot;
@@ -152,12 +151,6 @@ constexpr uint32_t RESUME_HEAP_FLOOR = 40 * 1024;
 // rebuild cost: below this, every page falls back to 40-70 individual on-demand SD glyph loads.
 constexpr uint32_t PREWARM_MIN_ALLOC_READ = 12 * 1024;
 constexpr float bookmarkProgressEpsilon = 0.0001f;
-// Bump when ReaderPrefs gains/changes fields; stale files fall back to globals.
-// v2: reader font size is a point size, not a size-enum slot (upstream 1.5.0). A v1 file's
-// enum value would read as an absurdly small point size, so old per-book prefs are dropped.
-// v3: adds publisherFonts at the end; a v2 file is still read.
-constexpr uint8_t READER_PREFS_VERSION = 3;
-constexpr char READER_PREFS_FILE[] = "/readerprefs.bin";
 
 // Largest-contiguous-block floor for the background image warm. The warm needs the same
 // working set the page-turn decode it replaces would need (JPEG decoder ~20KB contiguous +
@@ -339,156 +332,28 @@ EpubReaderActivity::~EpubReaderActivity() {
   if (radioReleasedForBuild.load()) bleturner::afterPaint();
 }
 
-EpubReaderActivity::ReaderPrefs EpubReaderActivity::capturePrefsFromSettings() {
-  ReaderPrefs p;
-  p.fontFamily = SETTINGS.fontFamily;
-  strncpy(p.sdFontFamilyName, SETTINGS.sdFontFamilyName, sizeof(p.sdFontFamilyName) - 1);
-  p.sdFontFamilyName[sizeof(p.sdFontFamilyName) - 1] = '\0';
-  p.fontPointSize = SETTINGS.fontPointSize;
-  p.lineSpacing = SETTINGS.lineSpacing;
-  p.screenMargin = SETTINGS.screenMargin;
-  p.bookCssMargins = SETTINGS.bookCssMargins;
-  p.paragraphAlignment = SETTINGS.paragraphAlignment;
-  p.embeddedStyle = SETTINGS.embeddedStyle;
-  p.hyphenationEnabled = SETTINGS.hyphenationEnabled;
-  p.focusReadingEnabled = SETTINGS.focusReadingEnabled;
-  p.imageRendering = SETTINGS.imageRendering;
-  p.orientation = SETTINGS.orientation;
-  p.publisherFonts = SETTINGS.publisherFonts;
-  return p;
-}
-
 // The language is known only now, after the per-book prefs went in: a book in another script
 // switches to its profile, keeping what the book pinned for itself (font, size, line spacing).
 void EpubReaderActivity::applyBookTextProfile() {
-  latinTextProfile_ = SETTINGS.liveTextProfile();
-  latinTextProfile_.fontPointSize = globalPrefsSnapshot.fontPointSize;
-  latinTextProfile_.lineSpacing = globalPrefsSnapshot.lineSpacing;
-  latinTextProfile_.fontFamily = globalPrefsSnapshot.fontFamily;
-  latinTextProfile_.publisherFonts = globalPrefsSnapshot.publisherFonts;
-  memcpy(latinTextProfile_.sdFontFamilyName, globalPrefsSnapshot.sdFontFamilyName,
-         sizeof(latinTextProfile_.sdFontFamilyName));
-  bookTextProfile_ = textprofile::forBook(bookScript(), effectiveLanguage());
-  const bool latin = bookTextProfile_ == CrossPointSettings::TextProfileId::Latin;
-  CrossPointSettings::TextProfile profile = latin ? latinTextProfile_ : SETTINGS.textProfile(bookTextProfile_);
-  // A v2 book with a card font other than its profile's keeps that font.
-  if (bookPrefsApplied_ && !bookFontPinned_ && SETTINGS.sdFontFamilyName[0] != '\0' &&
-      strcmp(SETTINGS.sdFontFamilyName, profile.sdFontFamilyName) != 0) {
-    SETTINGS.publisherFonts = 0;
-    bookFontPinned_ = true;
-    syncBookFonts();
-  }
-  if (!latin) {
-    if (bookPrefsApplied_) {
-      const auto pinned = SETTINGS.liveTextProfile();
-      profile.fontPointSize = pinned.fontPointSize;
-      profile.lineSpacing = pinned.lineSpacing;
-      profile.fontFamily = pinned.fontFamily;
-      if (bookFontPinned_) profile.publisherFonts = pinned.publisherFonts;
-      memcpy(profile.sdFontFamilyName, pinned.sdFontFamilyName, sizeof(profile.sdFontFamilyName));
-    }
-    SETTINGS.holdLatinTextProfile(latinTextProfile_);
-    SETTINGS.setLiveTextProfile(profile);
+  if (bookSettings_.chooseTextProfile()) syncBookFonts();
+  if (bookSettings_.applyTextProfile()) {
     sdFontSystem.ensureLoaded(renderer);
     syncBookFonts();  // the profile has its own Book Font choice and size
-    LOG_DBG("ERS", "Text profile %d", static_cast<int>(bookTextProfile_));
+    LOG_DBG("ERS", "Text profile %d", static_cast<int>(bookSettings_.textProfile()));
   }
-  openTextProfile_ = SETTINGS.liveTextProfile();
-}
-
-// Whatever the reader changed while the book was open becomes its profile's value; values the
-// book merely pinned for itself do not. The font stays the book's own: a profile's font is set in
-// Settings.
-void EpubReaderActivity::storeBookTextProfile() {
-  const auto now = SETTINGS.liveTextProfile();
-  const bool latin = bookTextProfile_ == CrossPointSettings::TextProfileId::Latin;
-  CrossPointSettings::TextProfile profile = latin ? latinTextProfile_ : SETTINGS.textProfile(bookTextProfile_);
-  if (now.fontPointSize != openTextProfile_.fontPointSize) profile.fontPointSize = now.fontPointSize;
-  if (now.lineSpacing != openTextProfile_.lineSpacing) profile.lineSpacing = now.lineSpacing;
-  if (now.characterSpacing != openTextProfile_.characterSpacing) profile.characterSpacing = now.characterSpacing;
-  if (now.wordSpacing != openTextProfile_.wordSpacing) profile.wordSpacing = now.wordSpacing;
-  if (now.lookupWordMarks != openTextProfile_.lookupWordMarks) profile.lookupWordMarks = now.lookupWordMarks;
-  if (now.furigana != openTextProfile_.furigana) profile.furigana = now.furigana;
-  if (now.furiganaSize != openTextProfile_.furiganaSize) profile.furiganaSize = now.furiganaSize;
-  if (latin) {
-    latinTextProfile_ = profile;
-  } else {
-    SETTINGS.setTextProfile(bookTextProfile_, profile);
-  }
+  bookSettings_.noteOpenTextProfile();
 }
 
 // Runs once per open book: on exit, or earlier when KOReader Sync frees the book first.
 void EpubReaderActivity::restoreGlobalReaderSettings() {
-  // Per-book reader prefs: pin the current reading settings to this book, then
-  // restore the global defaults. Settings edited while reading (via the pushed
-  // settings screen or the orientation shortcut) saved themselves into the
-  // global file mid-session; re-saving after the restore keeps the global page
-  // as the untouched default for books without their own prefs.
-  //
   // Deliberately AFTER the section resets: restoring can swap the SD font, and
   // SdCardFontSystem's loadFamily fails (and clears the selection) under a
   // tight heap. With the chapter freed first, the load gets the coalesced heap
   // instead of running at the worst moment with the whole book still resident.
   if (!epub) return;
-  const ReaderPrefs current = capturePrefsFromSettings();
-  ReaderPrefs existing;
-  if (!loadBookPrefs(existing) || !(existing == current)) {
-    saveBookPrefs(current);
-  }
-  storeBookTextProfile();
-  if (!(current == globalPrefsSnapshot) || bookTextProfile_ != CrossPointSettings::TextProfileId::Latin) {
-    applyPrefsToSettings(globalPrefsSnapshot);
-    SETTINGS.releaseLatinTextProfile();  // returns the held copy of latinTextProfile_
-    SETTINGS.setLiveTextProfile(latinTextProfile_);
-    SETTINGS.saveToFile();
-    // Re-sync the loaded SD font to the restored globals so the next
-    // consumer (home UI thumbnails, TXT/XTC readers) sees a consistent state.
-    sdFontSystem.ensureLoaded(renderer);
-  }
-}
-
-void EpubReaderActivity::applyPrefsToSettings(const ReaderPrefs& prefs) {
-  SETTINGS.fontFamily = prefs.fontFamily;
-  strncpy(SETTINGS.sdFontFamilyName, prefs.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName) - 1);
-  SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
-  SETTINGS.fontPointSize = prefs.fontPointSize;
-  SETTINGS.lineSpacing = prefs.lineSpacing;
-  SETTINGS.screenMargin = prefs.screenMargin;
-  SETTINGS.bookCssMargins = prefs.bookCssMargins;
-  SETTINGS.paragraphAlignment = prefs.paragraphAlignment;
-  SETTINGS.embeddedStyle = prefs.embeddedStyle;
-  SETTINGS.hyphenationEnabled = prefs.hyphenationEnabled;
-  SETTINGS.focusReadingEnabled = prefs.focusReadingEnabled;
-  SETTINGS.imageRendering = prefs.imageRendering;
-  SETTINGS.orientation = prefs.orientation;
-  if (prefs.publisherFonts != BOOK_FONT_UNSET) SETTINGS.publisherFonts = prefs.publisherFonts;
-}
-
-bool EpubReaderActivity::loadBookPrefs(ReaderPrefs& out) const {
-  if (!epub) return false;
-  const std::string path = epub->getCachePath() + READER_PREFS_FILE;
-  if (!Storage.exists(path.c_str())) return false;
-  HalFile f;
-  if (!Storage.openFileForRead("ERS", path, f)) return false;
-  uint8_t version = 0;
-  serialization::readPod(f, version);
-  if (version != 2 && version != READER_PREFS_VERSION) return false;
-  ReaderPrefs p;
-  p.publisherFonts = BOOK_FONT_UNSET;  // a v2 file does not say: the book follows its text profile
-  static_assert(offsetof(ReaderPrefs, publisherFonts) + 1 == sizeof(ReaderPrefs));
-  const size_t size = version == 2 ? offsetof(ReaderPrefs, publisherFonts) : sizeof(p);
-  if (f.read(reinterpret_cast<uint8_t*>(&p), size) != static_cast<int>(size)) return false;
-  out = p;
-  return true;
-}
-
-void EpubReaderActivity::saveBookPrefs(const ReaderPrefs& prefs) const {
-  if (!epub) return;
-  const std::string path = epub->getCachePath() + READER_PREFS_FILE;
-  HalFile f;
-  if (!Storage.openFileForWrite("ERS", path, f)) return;
-  serialization::writePod(f, READER_PREFS_VERSION);
-  f.write(reinterpret_cast<const uint8_t*>(&prefs), sizeof(prefs));
+  // Re-sync the loaded SD font to the restored globals so the next
+  // consumer (home UI thumbnails, TXT/XTC readers) sees a consistent state.
+  if (bookSettings_.restoreGlobals(*epub)) sdFontSystem.ensureLoaded(renderer);
 }
 
 bool EpubReaderActivity::loadBook() {
@@ -561,16 +426,7 @@ void EpubReaderActivity::onReaderEnter() {
   // Per-book reader prefs: snapshot the global defaults, then pin this book's
   // saved settings if it has been opened before. Must run before orientation
   // and any font use so layout math and the SD font selection match the book.
-  globalPrefsSnapshot = capturePrefsFromSettings();
-  {
-    ReaderPrefs bookPrefs;
-    bookPrefsApplied_ = loadBookPrefs(bookPrefs);
-    bookFontPinned_ = bookPrefsApplied_ && bookPrefs.publisherFonts != BOOK_FONT_UNSET;
-    if (bookPrefsApplied_ && !(bookPrefs == globalPrefsSnapshot)) {
-      LOG_DBG("ERS", "Applying per-book reader prefs");
-      applyPrefsToSettings(bookPrefs);
-    }
-  }
+  bookSettings_.pinPrefs(*epub);
   // Always re-sync the SD font system, even when the book's prefs match the
   // globals: SETTINGS naming a family does not guarantee the manager has it
   // loaded (a failed load elsewhere clears the manager but the name can
@@ -620,16 +476,9 @@ void EpubReaderActivity::onReaderEnter() {
       // Stock keeps no per-book vertical or furigana choice; the overrides stay on auto.
       LOG_DBG("ERS", "Loaded stock-layout cache: spine=%d page=%d", currentSpineIndex, placeToOpen.page());
     } else if (dataSize >= 8) {
-      verticalOverride = static_cast<int8_t>(data[6]);
-      EpubReaderUtils::unpackFurigana(data[7], furiganaOverride, furiganaSizeOverride);
-      // Drop a forced-vertical flag stored against a non-CJK book (set before
-      // vertical was restricted to CJK books, or on a book whose language was
-      // later corrected). useVerticalText() already ignores it; clearing it here
-      // keeps the stored state honest, so the reader menu shows what is in effect.
-      // Rewritten to progress.bin by the next save.
-      // Checked again below once the book's language (override, tag or sniff) is settled.
+      bookSettings_.loadChoices(data[6], data[7]);
       LOG_DBG("ERS", "Loaded cache: spine=%d page=%d vertical=%d furigana=%d", currentSpineIndex, placeToOpen.page(),
-              verticalOverride, furiganaOverride);
+              bookSettings_.verticalByte(), bookSettings_.ownFurigana());
     }
   }
 
@@ -646,8 +495,8 @@ void EpubReaderActivity::onReaderEnter() {
   // The book's language decides everything below. A tag that names no CJK language is checked
   // against the text once, so a Chinese EPUB tagged "en" (common in the wild) still gets its
   // dictionary, font and layout; Reader Settings' Book Language overrides either.
-  loadLanguageChoice();
-  sniffLanguageIfNeeded();
+  bookSettings_.loadLanguage(*epub);
+  bookSettings_.sniffLanguage(*epub, currentSpineIndex);
   applyLanguageState();
   applyBookTextProfile();
   restorePageGlyphSnapshot();
@@ -733,16 +582,10 @@ void EpubReaderActivity::onReaderExit() {
   // Kept so that Back still returns to a followed link when the book reopens.
   if (epub) places_.save(epub->getCachePath());
   // Left from Text Settings without coming back (sleep, Home): its result never ran.
-  if (textProfileVisitOpen_ && epub) {
-    const int8_t vertical = verticalOverride;
-    const int8_t furigana = furiganaOverride;
-    const int8_t furiganaSize = furiganaSizeOverride;
-    followTextProfileChanges();
-    if (verticalOverride != vertical || furiganaOverride != furigana || furiganaSizeOverride != furiganaSize) {
-      // Text Settings freed the layout; the offset recorded then keeps the exact position.
-      saveProgress(currentSpineIndex, shownPage(placeToOpen.page()), chapterPageTotal(placeToOpen.total()),
-                   verticalOverride, furiganaOverride, placeToOpen.text());
-    }
+  if (epub && followTextProfileChanges()) {
+    // Text Settings freed the layout; the offset recorded then keeps the exact position.
+    saveProgress(currentSpineIndex, shownPage(placeToOpen.page()), chapterPageTotal(placeToOpen.total()),
+                 placeToOpen.text());
   }
 
   section.reset();
@@ -872,12 +715,12 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
                                                   const std::string& lookupText) {
   // Japanese always takes the scan-based panel. Chinese does too once its converted dictionary
   // is on the card; without one it still gets the StarDict picker below, character by character.
-  if (isJapaneseBook() || (isChineseBook() && DictIndex::isAvailable())) {
+  if (bookSettings_.isJapanese() || (bookSettings_.isChinese() && DictIndex::isAvailable())) {
     openWordLookupPanel(pageOnScreen, lookupAtX, lookupAtY, lookupText);
     return;
   }
   std::vector<std::string> dictionaryFolders;
-  ReaderIdleWork::dictionaryFolders(effectiveLanguage(), dictionaryFolders);
+  ReaderIdleWork::dictionaryFolders(bookSettings_.language(), dictionaryFolders);
   // The StarDict picker only reads horizontal pages, so in vertical text it counts as no dictionary.
   if (dictionaryFolders.empty() || verticalSection) {
     // No usable dictionary for this language: a hold on a word is then a clipping on that word, finger
@@ -925,7 +768,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
   // long-press): the user is mid-reading, not mid-menu.
   auto wordSelect = makeUniqueNoThrow<DictionaryWordSelectActivity>(
       renderer, mappedInput, std::move(page), orientedMarginLeft, orientedMarginTop, std::move(dictionaryFolders),
-      effectiveLanguage(), effectiveReaderFontId(), lookupAtX, lookupAtY);
+      bookSettings_.language(), effectiveReaderFontId(), lookupAtX, lookupAtY);
   if (!wordSelect) {
     LOG_ERR("ERS", "OOM: word select");
     return;
@@ -1367,11 +1210,11 @@ bool EpubReaderActivity::runBackgroundWork() {
   stepRemote();
   if (stepOrientation()) return true;
   if (stepImageRefine()) return true;
-  idleWork_.stepSpxBuild(pageRest(), epub.get(), isJapaneseBook() || isChineseBook());
-  idleWork_.stepLookupScan(pageRest(), epub.get(), isJapaneseBook() || isChineseBook(), currentSpineIndex,
-                           shownPage(-1), {this, &fillLookupScan});
+  idleWork_.stepSpxBuild(pageRest(), epub.get(), bookSettings_.isCjk());
+  idleWork_.stepLookupScan(pageRest(), epub.get(), bookSettings_.isCjk(), currentSpineIndex, shownPage(-1),
+                           {this, &fillLookupScan});
   // Japanese, and Chinese with its converted dictionary, look up through the scan panel instead.
-  if (epub && !hideGenericLookup()) idleWork_.stepDictionaryIndexing(pageRest(), effectiveLanguage_);
+  if (epub && !hideGenericLookup()) idleWork_.stepDictionaryIndexing(pageRest(), bookSettings_.language());
   stepCharCount();
   stepGlyphPrewarm();
   stepPartialExtension();
@@ -2036,14 +1879,9 @@ void EpubReaderActivity::openReaderMenu() {
   const int currentPage = chapterPagesBefore + sectionPage;
   const int totalPages = std::max(chapterPagesTotal, currentPage);
   const int bookProgressPercent = shownBookPercent(bookProgress);
-  // Word Lookup is about the text's language, not its layout direction, so it must not be
-  // gated by verticalOverride==0 (explicitly reading a Japanese book horizontally shouldn't
-  // hide the dictionary) -- but a book whose EPUB metadata doesn't declare a CJK language
-  // should still get it if the user has explicitly forced vertical mode on for it, since
-  // that's the same signal useVerticalText() already treats as sufficient evidence of
-  // Japanese content. Previously this used isJapaneseBook() alone, so a mis-tagged EPUB with
-  // vertical text manually forced on would render vertically but never show Word Lookup at all.
-  const bool isCjkContent = isCjkBook() || verticalOverride == 1;
+  // Word Lookup follows the text's language, not its layout direction: a Japanese book read
+  // horizontally keeps it, and so does a book with no CJK language that has vertical text forced on.
+  const bool isCjkContent = bookSettings_.mayBeVertical();
   const bool hasWordLookup = isCjkContent && (verticalSection || section) && DictIndex::isAvailable();
   bool hasPageText = false;
   if (verticalSection) {
@@ -2091,36 +1929,20 @@ void EpubReaderActivity::openReaderMenu() {
 // it actually differs from the book's current effective state.
 void EpubReaderActivity::applyVerticalFuriganaOverride(const int8_t verticalOverrideIn,
                                                        const int8_t furiganaOverrideIn) {
-  if (verticalOverrideIn >= 0 && verticalOverrideIn != (useVerticalText() ? 1 : 0)) {
-    // Choosing what the global setting would pick clears the book's own choice, so a toggle and
-    // back returns the book to Automatic.
-    const bool matchesGlobal = isCjkBook() && verticalOverrideIn == (globalVerticalText() ? 1 : 0);
-    verticalOverride = matchesGlobal ? int8_t{-1} : verticalOverrideIn;
+  if (bookSettings_.setVerticalText(verticalOverrideIn)) {
     dropSectionsKeepingPosition();
     // Forcing vertical text on a non-CJK book is the same signal the book's script covers at
     // open: the companion font follows it.
-    sdFontSystem.setCjkFallbackNeeded(renderer, fontScript());
+    sdFontSystem.setCjkFallbackNeeded(renderer, bookSettings_.fontScript());
     syncBookFonts();
   }
-  if (furiganaOverrideIn >= 0 && furiganaOverrideIn != (useFurigana() ? 1 : 0)) {
-    furiganaOverride = furiganaOverrideIn;
-  }
+  bookSettings_.setFurigana(furiganaOverrideIn);
 }
 
-void EpubReaderActivity::rememberTextProfile() {
-  verticalModeBefore_ = profileVerticalMode();
-  furiganaBefore_ = SETTINGS.furigana;
-  furiganaSizeBefore_ = SETTINGS.furiganaSize;
-  textProfileVisitOpen_ = true;
-}
-
-void EpubReaderActivity::followTextProfileChanges() {
-  if (!textProfileVisitOpen_) return;
-  textProfileVisitOpen_ = false;
+bool EpubReaderActivity::followTextProfileChanges() {
+  if (!bookSettings_.textProfileVisitOpen()) return false;
   RenderLock lock(*this);  // the render task reads both overrides
-  if (profileVerticalMode() != verticalModeBefore_) verticalOverride = -1;
-  if (SETTINGS.furigana != furiganaBefore_) furiganaOverride = -1;
-  if (SETTINGS.furiganaSize != furiganaSizeBefore_) furiganaSizeOverride = -1;
+  return bookSettings_.followTextProfile();
 }
 
 void EpubReaderActivity::dropSectionsKeepingPosition() {
@@ -2145,164 +1967,34 @@ void EpubReaderActivity::dropSectionsKeepingPosition() {
 }
 
 void EpubReaderActivity::applyLanguageOverride(const int8_t choice) {
-  if (choice < 0 || choice >= cjk::LANGUAGE_CHOICE_COUNT || choice == static_cast<int8_t>(languageOverride)) return;
+  if (!bookSettings_.isNewLanguage(choice)) return;
   // Held across the section drop and the process-wide switches below (punctuation mode,
   // dictionary folder), so no render builds the new section with the old mode in between.
   RenderLock lock(*this);
-  languageOverride = static_cast<uint8_t>(choice);
-  saveLanguageChoice();
+  bookSettings_.chooseLanguage(*epub, choice);
   // The language decides direction, line breaking, dictionary folder and font, so the layout is
   // rebuilt. Cached vertical layouts bake the punctuation mode and quote forms in and are keyed by
   // font and viewport only, so a Japanese cache would serve the book now read as Chinese.
   dropSectionsKeepingPosition();
   Storage.removeDir((epub->getCachePath() + "/vsections").c_str());
   applyLanguageState();
-  LOG_INF("ERS", "Book language override: %u -> %s", languageOverride, effectiveLanguage().c_str());
+  LOG_INF("ERS", "Book language override: %u -> %s", bookSettings_.ownLanguage(), bookSettings_.language().c_str());
 }
 
 void EpubReaderActivity::applyLanguageState() {
   // The book's language picks its dictionaries: index the new ones, not the old.
   idleWork_.restartDictionaryIndexing();
-  refreshBookScript();
-  // A forced-vertical flag left over from a different language no longer applies.
-  if (verticalOverride == 1 && !isCjkBook()) {
-    LOG_INF("ERS", "Clearing forced-vertical flag on a non-CJK book");
-    verticalOverride = -1;
-  }
+  bookSettings_.settleLanguage(*epub);
   // CJK books (or forced vertical text) need the proper-size companion font; plain Latin books
   // must not pay its SD load / RAM (user-reported).
-  sdFontSystem.setCjkFallbackNeeded(renderer, fontScript());
+  sdFontSystem.setCjkFallbackNeeded(renderer, bookSettings_.fontScript());
   syncBookFonts();
   // Word lookup reads the converted dictionary of the book's language, and traditional Chinese
   // sets its vertical punctuation differently from Japanese. Both are process-wide and decided
   // here, before any layout or lookup runs.
-  DictIndex::setLanguageFolder(DictIndex::installedFolderFor(cjk::dictFolderFor(effectiveLanguage(), fontScript())));
-  Kinsoku::setCentredPunctuation(bookScript() == CjkScript::TraditionalChinese);
-}
-
-namespace {
-// Print sink for the language sniff: feeds the sample and stops the stream once it has enough.
-class SniffSink : public Print {
- public:
-  cjk::ScriptSniff sniff;
-  size_t fed = 0;
-  // A Latin chapter never reaches enough(): cap what one item costs instead of inflating it whole.
-  static constexpr size_t kMaxBytesPerItem = 24 * 1024;
-  size_t write(const uint8_t b) override { return write(&b, 1); }
-  size_t write(const uint8_t* buffer, const size_t size) override {
-    if (sniff.enough() || fed >= kMaxBytesPerItem) return 0;  // a short write ends the stream (allowEarlyStop)
-    sniff.feed(buffer, size);
-    fed += size;
-    return size;
-  }
-};
-}  // namespace
-
-void EpubReaderActivity::sniffLanguageIfNeeded() {
-  if (!epub || languageOverride != cjk::LANG_AUTO || detectedLanguage != 0) return;
-  // The tag is enough -- unless it is Chinese without a script, where it is only a default, or
-  // Hong Kong Chinese, which may be Cantonese.
-  if (cjk::scriptForLanguage(epub->getLanguage()) != CjkScript::None &&
-      !cjk::isUnscriptedChinese(epub->getLanguage()) && !cjk::isHongKongChinese(epub->getLanguage())) {
-    return;
-  }
-  const int spineCount = epub->getSpineItemsCount();
-  if (currentSpineIndex < 0 || currentSpineIndex >= spineCount) return;
-  // The sink is ~50 bytes; the stream reads an item in 1KB chunks and stops after a few hundred
-  // CJK characters or 24 KB. Up to three items are read, each judged on its own: an English
-  // copyright page ahead of the first chapter must not outvote the chapter, and a cover page
-  // with no text decides nothing. The first CJK verdict wins; Latin is settled only when every
-  // item that held text was Latin and at least one did. Nothing is written down otherwise (a
-  // failed read, a book of images), so the next open looks again.
-  auto sink = makeUniqueNoThrow<SniffSink>();
-  if (!sink) return;
-  constexpr uint32_t kTextEnoughToJudge = 300;  // letters and CJK characters
-  CjkScript found = CjkScript::None;
-  int itemsWithText = 0;
-  int latinItems = 0;
-  for (int spine = currentSpineIndex; spine < spineCount && spine < currentSpineIndex + 3; spine++) {
-    sink->sniff = cjk::ScriptSniff{};
-    sink->fed = 0;
-    epub->readItemContentsToStream(epub->getSpineItem(spine).href, *sink, 1024, /*allowEarlyStop=*/true);
-    const cjk::ScriptSniff& sn = sink->sniff;
-    found = sn.verdict();
-    if (found != CjkScript::None) break;
-    if (sn.han + sn.kana + sn.latin >= kTextEnoughToJudge) {
-      itemsWithText++;
-      latinItems++;
-    }
-  }
-  const cjk::ScriptSniff& sn = sink->sniff;
-  const bool judged = found != CjkScript::None || (latinItems > 0 && latinItems == itemsWithText);
-  switch (found) {
-    case CjkScript::Japanese:
-      detectedLanguage = cjk::LANG_JA;
-      break;
-    case CjkScript::SimplifiedChinese:
-      // Cantonese particles decide it before the script does: a short sample may hold none of
-      // the traditional-only characters the script count looks for.
-      detectedLanguage = sn.isCantonese() ? cjk::LANG_YUE : cjk::LANG_ZH_HANS;
-      break;
-    case CjkScript::TraditionalChinese:
-      detectedLanguage = sn.isCantonese() ? cjk::LANG_YUE : cjk::LANG_ZH_HANT;
-      break;
-    default:
-      detectedLanguage = LANGUAGE_SNIFFED_NONE;
-      break;
-  }
-  LOG_INF("ERS", "Language sniff: tag '%s' -> %u (han %u kana %u latin %u%s)", epub->getLanguage().c_str(),
-          detectedLanguage, sn.han, sn.kana, sn.latin, judged ? "" : ", not saved");
-  if (judged) saveLanguageChoice();
-}
-
-std::string EpubReaderActivity::effectiveLanguage() const {
-  if (const char* forced = cjk::languageTagForChoice(languageOverride)) return forced;
-  if (!epub) return {};
-  const std::string& tag = epub->getLanguage();
-  if (cjk::isUnscriptedChinese(tag)) {
-    // Plain "zh": the text decides between the two scripts; anything else it found (a page of
-    // English front matter) leaves the tag's own default standing.
-    return detectedLanguage == cjk::LANG_ZH_HANT || detectedLanguage == cjk::LANG_YUE
-               ? cjk::languageTagForChoice(detectedLanguage)
-               : tag;
-  }
-  if (cjk::isHongKongChinese(tag) && detectedLanguage == cjk::LANG_YUE) return "yue";
-  if (cjk::scriptForLanguage(tag) != CjkScript::None) return tag;
-  if (const char* sniffed = cjk::languageTagForChoice(detectedLanguage)) return sniffed;
-  return tag;
-}
-
-// language.bin beside progress.bin: [0] the user's Book Language choice, [1] the sniff result,
-// [2] the sniff's version. Separate from progress.bin, whose layout other readers of it depend on.
-// A sniff result from an older version is dropped so the book is judged again (it could not
-// tell Cantonese); the user's own choice is kept.
-namespace {
-constexpr uint8_t kLanguageSniffVersion = 1;
-}
-
-void EpubReaderActivity::loadLanguageChoice() {
-  languageOverride = cjk::LANG_AUTO;
-  detectedLanguage = 0;
-  if (!epub) return;
-  HalFile f;
-  if (!Storage.openFileForRead("ERS", (epub->getCachePath() + "/language.bin").c_str(), f)) return;
-  uint8_t data[3] = {0, 0, 0};
-  const int n = f.read(data, sizeof(data));
-  if (n < 1) return;
-  if (data[0] < cjk::LANGUAGE_CHOICE_COUNT) languageOverride = data[0];
-  if (n < 3 || data[2] != kLanguageSniffVersion) return;
-  if (data[1] < cjk::LANGUAGE_CHOICE_COUNT || data[1] == LANGUAGE_SNIFFED_NONE) detectedLanguage = data[1];
-}
-
-void EpubReaderActivity::saveLanguageChoice() const {
-  if (!epub) return;
-  HalFile f;
-  if (!Storage.openFileForWrite("ERS", (epub->getCachePath() + "/language.bin").c_str(), f)) {
-    LOG_ERR("ERS", "Cannot save language choice");
-    return;
-  }
-  const uint8_t data[3] = {languageOverride, detectedLanguage, kLanguageSniffVersion};
-  f.write(data, sizeof(data));
+  DictIndex::setLanguageFolder(
+      DictIndex::installedFolderFor(cjk::dictFolderFor(bookSettings_.language(), bookSettings_.fontScript())));
+  Kinsoku::setCentredPunctuation(bookSettings_.script() == CjkScript::TraditionalChinese);
 }
 
 void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
@@ -2403,14 +2095,14 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       // sets none when it showed no such row.
       auto readerSettings = std::make_unique<ReaderSettingsActivity>(
           renderer, mappedInput, /*initialCategory=*/1,
-          /*finishOnBack=*/true, bookScript(), effectiveLanguage(),
+          /*finishOnBack=*/true, bookSettings_.script(), bookSettings_.language(),
           /*mangaMode=*/false,
-          /*hideMangaOnlySettings=*/true, StrId::STR_NONE_OPT, static_cast<int8_t>(languageOverride));
-      readerSettings->setBookTextProfile(bookTextProfile_);
+          /*hideMangaOnlySettings=*/true, StrId::STR_NONE_OPT, static_cast<int8_t>(bookSettings_.ownLanguage()));
+      readerSettings->setBookTextProfile(bookSettings_.textProfile());
       readerSettings->setBookLayout(useVerticalText(), epub->pageProgressionRtl());
       readerSettings->setHyphenationPack(hyphpacks::packFor(epub->getLanguage()), epub->getPath());
       readerSettings->setBookFontOffered(bookHasFonts_);
-      rememberTextProfile();
+      bookSettings_.rememberTextProfile();
       startActivityForResult(std::move(readerSettings), [this](const ActivityResult& result) {
         // Before Book Language, which can switch the book to another script and profile.
         followTextProfileChanges();
@@ -2422,7 +2114,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           dropSectionsKeepingPosition();
         }
         sdFontSystem.ensureLoaded(renderer);
-        sdFontSystem.setCjkFallbackNeeded(renderer, fontScript());
+        sdFontSystem.setCjkFallbackNeeded(renderer, bookSettings_.fontScript());
         syncBookFonts();
         // Reading Orientation now only changes via this screen (removed from the reader's
         // own quick menu, which used to apply it straight from the popup via
@@ -2540,9 +2232,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           dropVerticalSection();
           epub->clearCache();
           epub->setupCacheDir();
-          if (!EpubReaderUtils::saveProgress(*epub, spine, page, total, verticalOverride,
-                                             EpubReaderUtils::packFurigana(furiganaOverride, furiganaSizeOverride),
-                                             percent, offset)) {
+          if (!EpubReaderUtils::saveProgress(*epub, spine, page, total, bookSettings_.verticalByte(),
+                                             bookSettings_.furiganaByte(), percent, offset)) {
             LOG_ERR("ERS", "Failed to save progress before cache clear");
           }
         }
@@ -2660,7 +2351,7 @@ void EpubReaderActivity::offerDictionaryDownload(const bool unusableInstalled) {
   static constexpr StrId TITLES[] = {StrId::STR_DICT_STATUS_JA, StrId::STR_DICT_STATUS_ZH, StrId::STR_DICT_STATUS_YUE};
   static_assert(sizeof(TITLES) / sizeof(TITLES[0]) == sizeof(dictinstall::FOLDERS) / sizeof(dictinstall::FOLDERS[0]),
                 "one title per download folder");
-  const std::string lang = DictionaryRegistry::languageFolder(effectiveLanguage());
+  const std::string lang = DictionaryRegistry::languageFolder(bookSettings_.language());
   const char* folder = nullptr;
   StrId title = StrId::STR_DICT_NO_DICT_SET;
   for (size_t i = 0; i < sizeof(TITLES) / sizeof(TITLES[0]); ++i) {
@@ -2800,7 +2491,7 @@ bool EpubReaderActivity::launchKOReaderSync(const bool withClockAndInsights) {
 
   // Persist current position so the reader resumes at the right page on return.
   // goToReader() depends on this file, so abort the sync if the write fails.
-  if (!saveProgress(currentSpineIndex, currentPage, totalPages, verticalOverride, furiganaOverride)) {
+  if (!saveProgress(currentSpineIndex, currentPage, totalPages)) {
     LOG_ERR("KOSync", "Aborting sync because current progress could not be saved");
     pendingSyncSaveError = true;
     requestUpdate();
@@ -3867,7 +3558,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // Show end of book screen
   if (currentSpineIndex == epub->getSpineItemsCount()) {
     // Save progress at spine=spineCount so the library shows 100%.
-    saveProgress(currentSpineIndex, 0, 1, verticalOverride, furiganaOverride);
+    saveProgress(currentSpineIndex, 0, 1);
     renderEndOfBook("ERS");
     automaticPageTurnActive = false;
     showPendingSyncSaveError();
@@ -3907,8 +3598,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
 bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
   if (!stillBuilding && verticalLoad_.takeDrawnPage(verticalSection->currentPage)) {
     lastRenderedVPage_ = verticalSection->currentPage;
-    saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount, verticalOverride,
-                 furiganaOverride);
+    saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount);
     LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
     markPageRendered();
     // The build lent the framebuffer after the page was drawn and handed it back white. The panel
@@ -4696,7 +4386,7 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   const int page = vertical ? verticalSection->currentPage : section->currentPage;
   const int pageCount = vertical ? verticalSection->estimatedTotalPages() : section->estimatedTotalPages();
   if (currentSpineIndex != lastSavedSpineIndex || page != lastSavedPage || pageCount != lastSavedPageCount) {
-    saveProgress(currentSpineIndex, page, pageCount, verticalOverride, furiganaOverride);
+    saveProgress(currentSpineIndex, page, pageCount);
   }
 }
 
@@ -4953,8 +4643,8 @@ void EpubReaderActivity::warmNextPageImageCache(const uint16_t viewportWidth, co
   }
 }
 
-bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount, int8_t vertOverride,
-                                      int8_t furiOverride, const std::optional<uint32_t> fallbackOffset) {
+bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount,
+                                      const std::optional<uint32_t> fallbackOffset) {
   const uint8_t percent = static_cast<uint8_t>(pageBasedPercent(spineIndex, currentPage + 1));
   // The content offset lets the position survive re-pagination, and lets progress saved in one
   // layout (vertical or horizontal) resolve exactly in the other.
@@ -4965,9 +4655,8 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
     places_.noteRecentPage(spineIndex, currentPage, pageCount, bookPageFor(spineIndex, currentPage + 1), percent,
                            offset);
   }
-  if (!EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, vertOverride,
-                                     EpubReaderUtils::packFurigana(furiOverride, furiganaSizeOverride), percent,
-                                     offset)) {
+  if (!EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, bookSettings_.verticalByte(),
+                                     bookSettings_.furiganaByte(), percent, offset)) {
     return false;
   }
   // Every path that saves records it, so the render's "position unchanged" check compares against
@@ -4989,7 +4678,7 @@ void EpubReaderActivity::savePageOfUnfinishedLoad() {
   if (verticalLoad_.strayedTo(page)) return;  // shown only for lack of memory
   // The preview after a size change is the place already saved, and has no page number yet.
   if (showsAnchorPreview()) return;
-  saveProgress(currentSpineIndex, page, verticalSection->estimatedTotalPages(), verticalOverride, furiganaOverride);
+  saveProgress(currentSpineIndex, page, verticalSection->estimatedTotalPages());
 }
 
 bool EpubReaderActivity::showsAnchorPreview() const {
@@ -6534,7 +6223,7 @@ ReaderRenderSpec EpubReaderActivity::readerSpec(const uint16_t viewportWidth, co
   spec.fontId = effectiveReaderFontId();
   spec.furiganaEnabled = useFurigana();
   spec.generatedRubyHidden = SETTINGS.furigana == CrossPointSettings::FURIGANA_BOOK;
-  spec.furiganaSize = furiganaSize();
+  spec.furiganaSize = bookSettings_.furiganaSize();
   spec.rubyScale = ruby::scaleForSize(spec.furiganaSize);
   // Drawing reads the ruby scale from the renderer; it follows the spec the pages are laid out with.
   renderer.setRubyScale(spec.rubyScale);
@@ -6630,7 +6319,7 @@ int EpubReaderActivity::effectiveReaderFontId() const {
   // The substitution itself lives on SdCardFontSystem so the settings preview reaches the same
   // answer -- it used to ask getReaderFontId() directly and drew a Japanese book in the built-in
   // face at a size the built-in does not have, disagreeing with the page on both counts.
-  return sdFontSystem.effectiveReaderFontId(fontScript());
+  return sdFontSystem.effectiveReaderFontId(bookSettings_.fontScript());
 }
 
 int EpubReaderActivity::pageSnapshotIndex() const {
@@ -6888,7 +6577,7 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
         if (!lookup) {
           LOG_ERR("ERS", "OOM: word lookup panel");
         } else {
-          lookup->setMiningContext(lookupContext(std::move(miningTail), effectiveLanguage(), pageIndex));
+          lookup->setMiningContext(lookupContext(std::move(miningTail), bookSettings_.language(), pageIndex));
           lookup->setPageTurnReversed(useReversedPageTurn());
           panel = std::move(lookup);
         }
@@ -6964,7 +6653,7 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
         requestUpdate();  // the build was suspended for the panel; the next render resumes it
         return;
       }
-      lookup->setMiningContext(lookupContext(std::move(miningTail), effectiveLanguage(), pageIndex));
+      lookup->setMiningContext(lookupContext(std::move(miningTail), bookSettings_.language(), pageIndex));
       lookup->setPageTurnReversed(useReversedPageTurn());
       startActivityForResult(std::move(lookup), [this](const ActivityResult& result) { onLookupPanelResult(result); });
     }
@@ -7184,11 +6873,11 @@ std::string EpubReaderActivity::currentChapterTitle() const {
 }
 
 panelcontrols::Book EpubReaderActivity::panelBook() const {
-  return {.cjk = isCjkBook(),
-          .chinese = isChineseBook(),
-          .canBeVertical = showVerticalToggle(),
+  return {.cjk = bookSettings_.isCjk(),
+          .chinese = bookSettings_.isChinese(),
+          .canBeVertical = bookSettings_.mayBeVertical(),
           .furigana = useFurigana(),
-          .furiganaSize = furiganaSize(),
+          .furiganaSize = bookSettings_.furiganaSize(),
           .focusReading = SETTINGS.focusReadingEnabled != 0};
 }
 
@@ -7210,7 +6899,7 @@ void EpubReaderActivity::changeTextControl(const TextControl control, const int 
   const auto before = layoutState();
   switch (control) {
     case TextControl::Size: {
-      const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), fontScript());
+      const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), bookSettings_.fontScript());
       if (sizes.empty()) return;
       const uint8_t next = steppedPointSize(sizes, SETTINGS.fontPointSize, option >= 0 ? (option == 0 ? -1 : 1) : step);
       if (next == SETTINGS.fontPointSize) return;
@@ -7291,13 +6980,13 @@ void EpubReaderActivity::showFuriganaSizePopup() {
              static_cast<unsigned>((ruby::SIZE_SCALES[i] * 100 + 128) / 256));
     options[i] = labels[i];
   }
-  overlayPopup.showMessage(isChineseBook() ? tr(STR_PINYIN_SIZE) : tr(STR_FURIGANA_SIZE),
-                           isChineseBook() ? tr(STR_PINYIN_SIZE_HELP) : tr(STR_FURIGANA_SIZE_HELP), options,
-                           ruby::SIZE_COUNT, furiganaSize(), [this](const int idx) {
-                             if (idx < 0 || idx >= ruby::SIZE_COUNT || idx == furiganaSize()) return;
+  overlayPopup.showMessage(bookSettings_.isChinese() ? tr(STR_PINYIN_SIZE) : tr(STR_FURIGANA_SIZE),
+                           bookSettings_.isChinese() ? tr(STR_PINYIN_SIZE_HELP) : tr(STR_FURIGANA_SIZE_HELP), options,
+                           ruby::SIZE_COUNT, bookSettings_.furiganaSize(), [this](const int idx) {
+                             if (idx < 0 || idx >= ruby::SIZE_COUNT || idx == bookSettings_.furiganaSize()) return;
                              {
                                RenderLock lock(*this);  // the render task reads the override
-                               furiganaSizeOverride = static_cast<int8_t>(idx);
+                               bookSettings_.setFuriganaSize(idx);
                              }
                              // A section-cache layout parameter, like the Furigana toggle.
                              discardOverlayPage();
@@ -7308,7 +6997,7 @@ void EpubReaderActivity::showFuriganaSizePopup() {
 
 // The point sizes this book can render at, as a picker (Select on the Size row).
 void EpubReaderActivity::showSizePopup() {
-  const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), fontScript());
+  const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), bookSettings_.fontScript());
   if (sizes.empty()) return;
   std::vector<std::string> labels;
   labels.reserve(sizes.size());
@@ -7329,7 +7018,7 @@ void EpubReaderActivity::stepPageDraft(const TextControl control, const int step
     pageDraft_.step(control, step);
     return;
   }
-  const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), fontScript());
+  const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), bookSettings_.fontScript());
   if (!sizes.empty()) pageDraft_.setPointSize(steppedPointSize(sizes, pageDraft_.values().fontPointSize, step));
 }
 
@@ -7425,10 +7114,11 @@ void EpubReaderActivity::openTextSettingsFromPanel() {
     settleOverlayRefresh();
   }
   dropSectionsKeepingPosition();  // room for the picker; reloaded on return
-  rememberTextProfile();
-  auto textSettings = std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
-                                                             bookTextProfile_, bookScript(), useVerticalText(),
-                                                             /*editStoredProfile=*/false, epub->pageProgressionRtl());
+  bookSettings_.rememberTextProfile();
+  auto textSettings =
+      std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
+                                             bookSettings_.textProfile(), bookSettings_.script(), useVerticalText(),
+                                             /*editStoredProfile=*/false, epub->pageProgressionRtl());
   textSettings->setHyphenationPack(hyphpacks::packFor(epub->getLanguage()), epub->getPath());
   textSettings->setBookFontOffered(bookHasFonts_);
   startActivityForResult(std::move(textSettings), [this](const ActivityResult&) {
@@ -8163,7 +7853,7 @@ void EpubReaderActivity::buildMoreActions() {
   refreshSectionFootnotesIfBuilt();
   // Mirrors the full menu's row set -- this fork's buildMenuItems takes the Japanese-reading
   // flags -- minus the two rows the toolbar's own Contents and Text panels already cover.
-  const bool isCjkContent = isCjkBook() || verticalOverride == 1;
+  const bool isCjkContent = bookSettings_.mayBeVertical();
   const bool hasWordLookup = isCjkContent && (verticalSection || section) && DictIndex::isAvailable();
   moreItems = EpubReaderMenuActivity::buildMenuItems(
       !sectionFootnotes.empty() || !currentPageFootnotes.empty(), !cachedBookmarks.empty(), hasWordLookup,
@@ -8629,38 +8319,11 @@ CrossPointPosition EpubReaderActivity::getCurrentPosition() const {
   return localPos;
 }
 
-CjkScript EpubReaderActivity::bookScript() const { return bookScript_; }
-
-void EpubReaderActivity::refreshBookScript() {
-  effectiveLanguage_ = effectiveLanguage();
-  bookScript_ = cjk::scriptForLanguage(effectiveLanguage_);
-}
-
-CjkScript EpubReaderActivity::fontScript() const {
-  const CjkScript script = bookScript();
-  if (script != CjkScript::None) return script;
-  return verticalOverride == 1 ? CjkScript::Japanese : CjkScript::None;
-}
-
-bool EpubReaderActivity::isJapaneseBook() const { return bookScript() == CjkScript::Japanese; }
-
-bool EpubReaderActivity::isChineseBook() const { return cjk::isChinese(bookScript()); }
-
 // The generic (StarDict) lookup row is redundant where the scan-based panel serves the book:
 // always for Japanese, and for Chinese once its converted dictionary is present.
 bool EpubReaderActivity::hideGenericLookup() const {
-  return isJapaneseBook() || (isChineseBook() && DictIndex::isAvailable());
+  return bookSettings_.isJapanese() || (bookSettings_.isChinese() && DictIndex::isAvailable());
 }
-
-// Whether Vertical Text / Furigana are meaningful for this book at all -- shared by opening
-// Reader Settings (to decide whether to show the two toggles there) and this menu's own
-// MenuResult (kept in sync even though nothing here can change them anymore).
-//
-// verticalOverride is persisted per book in progress.bin, so a book whose metadata isn't a CJK
-// language but that has vertical forced on reopens in tategaki -- vertical columns, CJK
-// breaking, no word spaces. Gating on isCjkBook() alone would then hide the only control
-// that turns it back off, leaving the book permanently unreadable.
-bool EpubReaderActivity::showVerticalToggle() const { return isCjkBook() || verticalOverride == 1; }
 
 bool EpubReaderActivity::useReversedPageTurn() const {
   // Gated on useVerticalText(), not just the toggle: that is already the authority on whether this
@@ -8668,31 +8331,6 @@ bool EpubReaderActivity::useReversedPageTurn() const {
   // Latin book stays normal even if the toggle is still on from a Japanese one -- which is what
   // the setting's own name promises by scoping itself to vertical text and manga.
   return SETTINGS.reversePageTurn != 0 && useVerticalText();
-}
-
-bool EpubReaderActivity::useVerticalText() const {
-  // Vertical (tategaki) is a CJK typesetting mode: it stacks characters in
-  // columns and breaks per-character, so a Latin book laid out this way loses its
-  // word spaces and is unreadable. Never apply it to a non-CJK book, not even
-  // with the per-book override forced on -- that override is persisted in
-  // progress.bin, so once set it would follow the book forever.
-  if (!isCjkBook()) return false;
-  if (verticalOverride == 0) return false;
-  if (verticalOverride == 1) return true;
-  // No per-book choice: Tategaki (Japanese) or the Zhipai setting of the book's Chinese script
-  // decides. Automatic opens a spine declared right-to-left (Japanese novels; Taiwanese novels from
-  // Readmoo, Kobo, Books.com.tw) in columns, anything else horizontal.
-  return globalVerticalText();
-}
-
-bool EpubReaderActivity::globalVerticalText() const {
-  return CrossPointSettings::verticalFor(profileVerticalMode(), epub && epub->pageProgressionRtl());
-}
-
-uint8_t EpubReaderActivity::profileVerticalMode() const {
-  return isJapaneseBook()                               ? SETTINGS.tategaki
-         : bookScript() == CjkScript::SimplifiedChinese ? SETTINGS.zhipaiSimplified
-                                                        : SETTINGS.zhipai;
 }
 
 uint8_t EpubReaderActivity::readerBottomReserve(const bool verticalMode) const {
@@ -8707,15 +8345,4 @@ uint8_t EpubReaderActivity::readerBottomReserve(const bool verticalMode) const {
       statusBarHeight + (needsPageTurnLane ? UITheme::getInstance().getMetrics().statusBarVerticalMargin : 0));
   return verticalMode ? static_cast<uint8_t>(drawnHeight + SETTINGS.screenMargin)
                       : std::max(SETTINGS.screenMargin, drawnHeight);
-}
-
-uint8_t EpubReaderActivity::furiganaSize() const {
-  const int size = furiganaSizeOverride >= 0 ? furiganaSizeOverride : SETTINGS.furiganaSize;
-  return size < ruby::SIZE_COUNT ? static_cast<uint8_t>(size) : ruby::DEFAULT_SIZE;
-}
-
-bool EpubReaderActivity::useFurigana() const {
-  if (furiganaOverride == 0) return false;
-  if (furiganaOverride == 1) return true;
-  return SETTINGS.furigana != 0;
 }
