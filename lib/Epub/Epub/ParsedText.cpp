@@ -1020,16 +1020,21 @@ std::vector<size_t> ParsedText::computeDropCapLineBreaks(const GfxRenderer& rend
   const size_t total = words.size();
   size_t start = 0;
   for (uint8_t line = 0; line < blockStyle.dropCapLines && start < total; ++line) {
+    if (line > 0) start = skipCarriedSpaces(start, total);
     const int avail = pageWidth - resolveLineIndent(line, renderer, fontId);
     int used = 0;
     size_t best = start;  // words committed at the last break the boundary flags allow
+    size_t wideGroupBreak = start;
 
     for (size_t j = start; j < total; ++j) {
       int gap = 0;
       if (j > start) {
         if (continuesVec[j]) {
-          gap = renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)), wordStyles[j - 1]);
-        } else if (!noSpaceBeforeVec[j]) {
+          gap = renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)), wordStyles[j - 1],
+                                    blockStyle.characterSpacing);
+        } else if (noSpaceBeforeVec[j]) {
+          gap = blockStyle.characterSpacing;
+        } else {
           gap = scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)),
                                                     wordStyles[j - 1], blockStyle.letterSpacing),
                            wordSpacingPercent);
@@ -1038,10 +1043,16 @@ std::vector<size_t> ParsedText::computeDropCapLineBreaks(const GfxRenderer& rend
       const int candidate = used + gap + wordWidths[j];
       const bool overflows = candidate > avail;
       if (overflows && best > start) break;  // this word does not fit; keep the last legal break
+      if (overflows && wideGroupBreak > start) {
+        best = wideGroupBreak;
+        break;
+      }
       used = candidate;
       if (j + 1 >= total || TokenBoundary::allowsBreak(continuesVec[j + 1], noSpaceBeforeVec[j + 1])) {
         best = j + 1;
         if (overflows) break;  // an unbreakable run had to overflow to reach a legal break
+      } else if (canBreakWideGroupBefore(j + 1)) {
+        wideGroupBreak = j + 1;
       }
     }
 
@@ -1157,8 +1168,9 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int ba
                   fontId);
     }
     if (!dropCapBreaks.empty()) {
-      consumeWords(dropCapBreaks.back());
-      wordWidths.erase(wordWidths.begin(), wordWidths.begin() + std::min(dropCapBreaks.back(), wordWidths.size()));
+      const size_t consumed = skipCarriedSpaces(dropCapBreaks.back(), words.size());
+      consumeWords(consumed);
+      wordWidths.erase(wordWidths.begin(), wordWidths.begin() + std::min(consumed, wordWidths.size()));
     }
     // Cleared together: the column is behind us, so the remaining lines take the full width,
     // and the paragraph tail's own first line -- which reaches extractLine with breakIndex 0
@@ -1407,6 +1419,18 @@ std::vector<uint16_t> ParsedText::calculateWordWidths(const GfxRenderer& rendere
   return wordWidths;
 }
 
+// A no-break space carried across a soft wrap must not indent the next line.
+size_t ParsedText::skipCarriedSpaces(size_t lineStart, const size_t end) const {
+  while (lineStart + 1 < end && wordContinues[lineStart] && wordAt(lineStart) == " ") ++lineStart;
+  return lineStart;
+}
+
+// A group held together by no-break spaces that is wider than the line has to break somewhere: before a
+// no-break space, which the next line then skips. A run of spaces stays together.
+bool ParsedText::canBreakWideGroupBefore(const size_t wordIndex) const {
+  return wordContinues[wordIndex] && wordAt(wordIndex) == " " && wordAt(wordIndex - 1) != " ";
+}
+
 std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, const int fontId, const int pageWidth,
                                                   std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
                                                   std::vector<bool>& noSpaceBeforeVec) {
@@ -1448,35 +1472,41 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
     // First line has reduced width due to text-indent
     const int effectivePageWidth = i == 0 ? pageWidth - firstLineIndent : pageWidth;
 
-    for (size_t j = i; j < totalWordCount; ++j) {
+    const size_t lineStart =
+        i > 0 || firstLineConsumed ? skipCarriedSpaces(static_cast<size_t>(i), totalWordCount) : static_cast<size_t>(i);
+    size_t wideGroupEnd = lineStart;
+
+    for (size_t j = lineStart; j < totalWordCount; ++j) {
       // Add space before word j, unless it's the first word on the line or a continuation
       int gap = 0;
-      if (j > static_cast<size_t>(i) && continuesVec[j]) {
+      if (j > lineStart && continuesVec[j]) {
         // Attached and breakable-attached boundaries both use kerning when kept on one line.
         gap = renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)),
                                   getWordStyleAt(j - 1), blockStyle.characterSpacing);
-      } else if (j > static_cast<size_t>(i) && noSpaceBeforeVec[j]) {
+      } else if (j > lineStart && noSpaceBeforeVec[j]) {
         gap = blockStyle.characterSpacing;
-      } else if (j > static_cast<size_t>(i)) {
+      } else if (j > lineStart) {
         gap = scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)),
                                                   getWordStyleAt(j - 1), blockStyle.letterSpacing),
                          wordSpacingPercent);
       }
 
-      // Calculate extraStartOffset for the first word on the line (i) (protect left margin)
-      const int extraStartOffset = (j == i) ? calculateRubyExtraStartOffset(i, totalWordCount, renderer, fontId) : 0;
+      // Calculate extraStartOffset for the first word on the line (protect left margin)
+      const int extraStartOffset =
+          j == lineStart ? calculateRubyExtraStartOffset(lineStart, totalWordCount, renderer, fontId) : 0;
 
-      currlen += wordWidths[j] + gap + (j == i ? extraStartOffset : 0);
+      currlen += wordWidths[j] + gap + extraStartOffset;
 
       if (currlen > effectivePageWidth) {
         break;
       }
 
       if (j + 1 < totalWordCount && !TokenBoundary::allowsBreak(continuesVec[j + 1], noSpaceBeforeVec[j + 1])) {
+        if (canBreakWideGroupBefore(j + 1)) wideGroupEnd = j;
         continue;
       }
 
-      const int extraEndOffset = calculateRubyExtraEndOffset(i, j + 1, renderer, fontId);
+      const int extraEndOffset = calculateRubyExtraEndOffset(lineStart, j + 1, renderer, fontId);
 
       if (currlen + extraEndOffset > effectivePageWidth) {
         continue;  // Cannot split here as it would overflow the right margin
@@ -1505,13 +1535,14 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
       }
     }
 
-    // Handle oversized word: if no valid configuration found, force single-word line
+    // Handle an oversized word or group: if no valid configuration found, force a line that ends at the
+    // last no-break space that fits, or holds a single word.
     // This prevents cascade failure where one oversized word breaks all preceding words
     if (dp[i] == MAX_COST) {
-      ans[i] = i;  // Just this word on its own line
+      ans[i] = wideGroupEnd;
       // Inherit cost from next word to allow subsequent words to find valid configurations
-      if (i + 1 < static_cast<int>(totalWordCount)) {
-        dp[i] = dp[i + 1];
+      if (wideGroupEnd + 1 < totalWordCount) {
+        dp[i] = dp[wideGroupEnd + 1];
       } else {
         dp[i] = 0;
       }
@@ -1553,6 +1584,7 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
   bool isFirstLine = !firstLineConsumed;
 
   while (currentIndex < wordWidths.size()) {
+    if (!isFirstLine) currentIndex = skipCarriedSpaces(currentIndex, wordWidths.size());
     const size_t lineStart = currentIndex;
     int lineWidth = 0;
 
@@ -1605,9 +1637,15 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
 
     // Don't break before a continuation word (e.g., orphaned "?" after "question").
     // Backtrack to the start of the continuation group so the whole group moves to the next line.
-    while (currentIndex > lineStart + 1 && currentIndex < wordWidths.size() &&
+    const size_t overflowIndex = currentIndex;
+    while (currentIndex > lineStart && currentIndex < wordWidths.size() &&
            !TokenBoundary::allowsBreak(continuesVec[currentIndex], noSpaceBeforeVec[currentIndex])) {
       --currentIndex;
+    }
+    if (currentIndex == lineStart) {
+      // The group alone is wider than the line.
+      currentIndex = overflowIndex;
+      while (currentIndex > lineStart + 1 && !canBreakWideGroupBefore(currentIndex)) --currentIndex;
     }
 
     lineBreakIndices.push_back(currentIndex);
@@ -1812,12 +1850,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
                              const GfxRenderer& renderer, const int fontId) {
   const size_t lineBreak = lineBreakIndices[breakIndex];
   size_t lastBreakAt = breakIndex > 0 ? lineBreakIndices[breakIndex - 1] : 0;
-  // A no-break space carried across a soft wrap must not indent the next line.
-  if (breakIndex > 0 || firstLineConsumed) {
-    while (lastBreakAt + 1 < lineBreak && continuesVec[lastBreakAt] && wordAt(lastBreakAt) == " ") {
-      ++lastBreakAt;
-    }
-  }
+  if (breakIndex > 0 || firstLineConsumed) lastBreakAt = skipCarriedSpaces(lastBreakAt, lineBreak);
   const size_t lineWordCount = lineBreak - lastBreakAt;
   const uint32_t lineVisibleOffset = visibleOffsetAt(lastBreakAt);
 
@@ -1967,7 +2000,8 @@ ParsedText::LineWidth ParsedText::measureLine(const LineLayout& line) const {
     }
     if (line.continuesVec[boundaryIdx]) {
       totalNaturalGaps += line.renderer.getKerning(line.fontId, lastCodepoint(line.words[wordIdx - 1]),
-                                                   firstCodepoint(line.words[wordIdx]), line.styles[wordIdx - 1]);
+                                                   firstCodepoint(line.words[wordIdx]), line.styles[wordIdx - 1],
+                                                   blockStyle.characterSpacing);
     } else if (line.noSpaceBeforeVec[boundaryIdx]) {
       // Same tracking the placeWords functions add at a CJK boundary, so the line's measured
       // width and its drawn x positions agree.

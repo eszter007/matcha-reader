@@ -136,6 +136,27 @@ bool matches(const char* tag_name, const char* const* possible_tags, size_t coun
   return false;
 }
 
+// A tag name in lower case, so <P> is the same tag as <p> in every comparison. KOReader sync also ignores
+// case when it counts text and paragraphs. A name too long for the buffer matches no tag and is kept as
+// written.
+class LowerCaseTagName {
+  char buffer[CssElementPath::MAX_TAG_LEN + 1];
+  const char* name;
+
+ public:
+  explicit LowerCaseTagName(const XML_Char* source) : name(buffer) {
+    for (size_t i = 0; i < sizeof(buffer); ++i) {
+      const char c = source[i];
+      buffer[i] = c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+      if (c == '\0') return;
+    }
+    name = source;
+  }
+  LowerCaseTagName(const LowerCaseTagName&) = delete;
+  LowerCaseTagName& operator=(const LowerCaseTagName&) = delete;
+  const char* get() const { return name; }
+};
+
 bool isNonVisibleTextTag(const char* name) { return VisibleTextUtils::isNonVisibleElement(name); }
 
 const char* getAttribute(const XML_Char** atts, const char* attrName) {
@@ -187,10 +208,11 @@ bool isTableStructuralTag(const char* name) {
   return strcmp(name, "table") == 0 || strcmp(name, "tr") == 0 || strcmp(name, "td") == 0 || strcmp(name, "th") == 0;
 }
 
-void ChapterHtmlSlimParser::applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css) {
+void ChapterHtmlSlimParser::applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css) const {
   if (css.hasDirection()) {
     entry.hasDirection = true;
     entry.direction = css.direction;
+    entry.directionBlockLevel = blockStyleStack.size();
   }
 }
 
@@ -321,6 +343,7 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
     paragraphDirectionDefined = blockStyle.directionDefined;
     paragraphIsRtl = blockStyle.isRtl;
   }
+  const bool blockDirectionDefined = paragraphDirectionDefined;
   effectiveDirectionDefined = paragraphDirectionDefined;
   effectiveDirection = paragraphIsRtl ? CssTextDirection::Rtl : CssTextDirection::Ltr;
   effectiveTextAlignDefined = currentCssStyle.hasTextAlign();
@@ -345,7 +368,9 @@ void ChapterHtmlSlimParser::updateEffectiveInlineStyle() {
     if (entry.hasTextDecoration) {
       effectiveTextDecoration = effectiveTextDecoration | entry.textDecoration;
     }
-    if (entry.hasDirection) {
+    // A block opened inside this element (a paragraph in <body>) has inherited or replaced its direction.
+    const bool blockReplacesDirection = blockDirectionDefined && entry.directionBlockLevel < blockStyleStack.size();
+    if (entry.hasDirection && !blockReplacesDirection) {
       effectiveDirectionDefined = true;
       effectiveDirection = entry.direction;
       if (entry.setsParagraphDirection) {
@@ -398,7 +423,11 @@ void ChapterHtmlSlimParser::flushPendingAnchor() {
       maybeEmitOpenBoxForPageBreak();
       completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
       completedPageCount++;
-      currentPage.reset(new Page());
+      currentPage.reset(new (std::nothrow) Page());
+      if (!currentPage) {
+        LOG_ERR("EHP", "OOM: page for chapter start");
+        layoutOom = true;
+      }
       currentPageNextY = 0;
       currentPageVisibleOffsetSet = false;
     }
@@ -1598,7 +1627,7 @@ CssStyle ChapterHtmlSlimParser::resolveTagStyle(const XML_Char* name, const TagA
   // it back -- <p> inherits the root font through the block/inline style stack. Dropping it here
   // costs nothing the book can express elsewhere: every nested font-size still applies, so
   // headings, captions and small print keep their intended relationship to the body text.
-  if (strcasecmp(name, "body") == 0 || strcasecmp(name, "html") == 0) {
+  if (strcmp(name, "body") == 0 || strcmp(name, "html") == 0) {
     cssStyle.defined.fontSize = 0;
   }
   return cssStyle;
@@ -1611,7 +1640,7 @@ void ChapterHtmlSlimParser::openInheritedScopes(const XML_Char* name, const CssS
   }
 
   // white-space is inherited: open a scope when this element sets it (or is a <pre>).
-  const bool isPre = strcasecmp(name, "pre") == 0;
+  const bool isPre = strcmp(name, "pre") == 0;
   if ((cssStyle.hasWhiteSpace() || isPre) && whitespaceScopeCount < MAX_WHITESPACE_SCOPES) {
     const bool preserve = cssStyle.hasWhiteSpace() ? cssStyle.preserveWhitespace() : true;
     whitespaceScopes[whitespaceScopeCount++] = {static_cast<uint16_t>(cssPath.depth()), preserve};
@@ -2065,6 +2094,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
       LOG_ERR("EHP", "Failed to create page for inline image");
+      layoutOom = true;
       return;
     }
     currentPageNextY = 0;
@@ -2077,6 +2107,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
       LOG_ERR("EHP", "Failed to create page for inline image");
+      layoutOom = true;
       return;
     }
     currentPageNextY = 0;
@@ -2088,6 +2119,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
                                                    static_cast<int16_t>(displayHeight));
   if (!inlineBlock) {
     LOG_ERR("EHP", "Failed to create inline ImageBlock");
+    layoutOom = true;
     return;
   }
   const int inlineX = std::max(0, (viewportWidth - displayWidth) / 2);
@@ -2095,6 +2127,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
                                                   static_cast<int16_t>(currentPageNextY));
   if (!inlineImage) {
     LOG_ERR("EHP", "Failed to create inline PageImage");
+    layoutOom = true;
     return;
   }
   currentPage->elements.push_back(std::move(inlineImage));
@@ -2109,7 +2142,6 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
                                : static_cast<CssTextAlign>(paragraphAlignment);
     currentTextBlock->setBlockStyle(resetStyle);
   }
-  depth += 1;
 }
 
 void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, const std::string& resolvedPath,
@@ -2122,9 +2154,10 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
     completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
     completedPageCount++;
   }
-  currentPage.reset(new Page());
+  currentPage.reset(new (std::nothrow) Page());
   if (!currentPage) {
     LOG_ERR("EHP", "Failed to create image page");
+    layoutOom = true;
     return;
   }
   currentPageNextY = 0;
@@ -2195,7 +2228,6 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
   if (!imageBlock) {
     LOG_ERR("EHP", "Failed to create ImageBlock");
     layoutOom = true;
-    depth += 1;
     return;
   }
   auto pageImage =
@@ -2203,7 +2235,6 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
   if (!pageImage) {
     LOG_ERR("EHP", "Failed to create PageImage");
     layoutOom = true;
-    depth += 1;
     return;
   }
   currentPage->elements.push_back(std::move(pageImage));
@@ -2213,9 +2244,10 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
   maybeEmitOpenBoxForPageBreak();
   completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
   completedPageCount++;
-  currentPage.reset(new Page());
+  currentPage.reset(new (std::nothrow) Page());
   if (!currentPage) {
     LOG_ERR("EHP", "Failed to create post-image page");
+    layoutOom = true;
     return;
   }
   currentPageNextY = 0;
@@ -2229,8 +2261,6 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
                                : static_cast<CssTextAlign>(paragraphAlignment);
     currentTextBlock->setBlockStyle(resetStyle);
   }
-
-  depth += 1;
 }
 
 bool ChapterHtmlSlimParser::placeImage(const std::string& src, const CssStyle& cssStyle) {
@@ -2312,10 +2342,11 @@ bool ChapterHtmlSlimParser::placeImage(const std::string& src, const CssStyle& c
   if (dims.width > 0 && dims.height > 0 && displayWidth > 0 && displayHeight > 0 &&
       !ImageBlock::fillsPage(displayWidth, displayHeight, viewportWidth, viewportHeight)) {
     placeInlineImage(cachedImagePath, resolvedPath, displayWidth, displayHeight, imageMarginTop);
-    return true;
+  } else {
+    placePageImage(cachedImagePath, resolvedPath, dims, displayHeight, imageMarginTop);
   }
-
-  placePageImage(cachedImagePath, resolvedPath, dims, displayHeight, imageMarginTop);
+  // Also when the picture was not placed: its end tag counts depth down again.
+  depth += 1;
   return true;
 }
 
@@ -2886,12 +2917,11 @@ void ChapterHtmlSlimParser::startContentTag(const XML_Char* name, const TagAttri
   }
 }
 
-void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char* name, const XML_Char** atts) {
+void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char* xmlName, const XML_Char** atts) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
-  if (strcasecmp(name, "body") == 0) {
-    // Case-insensitive to match ParagraphStreamer's tag matching (ProgressMapper). A case
-    // mismatch here would leave visibleTextOffset at 0 for the whole section, so every page
-    // would record offset 0 while the sync resolver still counts a non-zero offset.
+  const LowerCaseTagName lowerCaseName(xmlName);
+  const char* name = lowerCaseName.get();
+  if (strcmp(name, "body") == 0) {
     self->insideBody = true;
   }
   if (self->insideBody && (self->nonVisibleTextDepth > 0 || isNonVisibleTextTag(name))) {
@@ -3203,8 +3233,10 @@ void XMLCALL ChapterHtmlSlimParser::defaultHandlerExpand(void* userData, const X
   // Not an entity we recognize - skip it
 }
 
-void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* name) {
+void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* xmlName) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
+  const LowerCaseTagName lowerCaseName(xmlName);
+  const char* name = lowerCaseName.get();
   if (self->nonVisibleTextDepth > 0) {
     self->nonVisibleTextDepth--;
   }
@@ -3227,8 +3259,11 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   // phantom ancestor.
   self->cssPath.pop();
 
-  // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state
-  if (strcmp(name, "rt") == 0) {
+  const bool insideSkippedSubtree = self->depth - 1 >= self->skipUntilDepth;
+
+  // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state. Hidden ones take the
+  // common path below, which ends the skip.
+  if (!insideSkippedSubtree && strcmp(name, "rt") == 0) {
     self->collectingRubyText = false;
     if (self->inRuby && self->currentTextBlock) {
       const int currentWordCount = static_cast<int>(self->currentTextBlock->size());
@@ -3274,7 +3309,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     self->depth -= 1;
     return;
   }
-  if (strcmp(name, "ruby") == 0 && self->inRuby) {
+  if (!insideSkippedSubtree && strcmp(name, "ruby") == 0 && self->inRuby) {
     // Mono-ruby element (per-kanji <rt>s): also record the compound as one pair, so
     // 林檎/りんご is found even though the book annotated 林/りん and 檎/ご.
     if (self->rubyElemRunCount >= 2) {
@@ -3305,7 +3340,6 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   const bool styleWillChange = willPopStyleStack || willClearBold || willClearItalic;
   const bool headerOrBlockTag = isHeaderOrBlock(name);
   const bool tableStructuralTag = isTableStructuralTag(name);
-  const bool insideSkippedSubtree = self->depth - 1 >= self->skipUntilDepth;
 
   if (!insideSkippedSubtree && self->tableDepth > 1 && strcmp(name, "table") == 0) {
     if (self->partWordBufferIndex > 0) {
@@ -3363,7 +3397,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     self->closeBoxBlock();
   }
 
-  if (strcmp(name, "ol") == 0 || strcmp(name, "ul") == 0) {
+  if (!insideSkippedSubtree && (strcmp(name, "ol") == 0 || strcmp(name, "ul") == 0)) {
     if (self->listDepth > 0) self->listDepth--;
   }
 
@@ -3492,12 +3526,10 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       self->listItemBulletOnly = false;
     }
   }
-  // startElement() matches these case-insensitively; closing them exactly meant a chapter written
-  // <BODY> never left the body, counting trailing text the resolver does not.
-  if (strcasecmp(name, "body") == 0) {
+  if (strcmp(name, "body") == 0) {
     self->insideBody = false;
   }
-  if (strcasecmp(name, "html") == 0) {
+  if (strcmp(name, "html") == 0) {
     self->htmlEnded_ = true;
   }
 }
@@ -3772,7 +3804,12 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   }
 
   if (!currentPage) {
-    currentPage.reset(new Page());
+    currentPage.reset(new (std::nothrow) Page());
+    if (!currentPage) {
+      LOG_ERR("EHP", "OOM: page for text");
+      layoutOom = true;
+      return;
+    }
     currentPageNextY = 0;
     currentPageVisibleOffsetSet = false;
   }
@@ -3881,7 +3918,12 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine) {
   }
 
   if (!currentPage) {
-    currentPage.reset(new Page());
+    currentPage.reset(new (std::nothrow) Page());
+    if (!currentPage) {
+      LOG_ERR("EHP", "OOM: page for text");
+      layoutOom = true;
+      return;
+    }
     currentPageNextY = 0;
     currentPageVisibleOffsetSet = false;
   }

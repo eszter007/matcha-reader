@@ -187,37 +187,38 @@ page 1 paragraph=11 item=0 text=477
     272:עד@706+2/focus2>17
     311:אחד@702+3/u/focus2>37
     364:קישור@696+5/u/focus4>43
+  style reader justify? dir-set
   line 0,333
-    1:العربية@755+7/focus6>59
-    ¶106:An@729+2/focus1>22
-    148:English@732+7/focus3>58
-    260:paragraph@740+9/focus4>56
-    380:with@750+4/focus1>19
+    ¶12:An@729+2/focus1>22
+    54:English@732+7/focus3>58
+    166:paragraph@740+9/focus4>56
+    286:with@750+4/focus1>19
+    338:العربية@755+7/focus6>59
   line 0,369
-    1:too@780+3/focus1>10
-    47:,@783+1
-    73:in@785+2/focus1>14
-    111:a@788+1/b
-    133:left@790+4/focus1>11
-    191:to@795+2/focus1>10
-    228:עברית@774+5/focus4>45
-    314:in@763+2/focus1>14
-    352:it@766+2/focus1>14
-    374:,@768+1
-    400:and@770+3/focus1>15
+    0:in@763+2/focus1>14
+    38:it@766+2/focus1>14
+    60:,@768+1
+    86:and@770+3/focus1>15
+    135:עברית@774+5/focus4>45
+    221:too@780+3/focus1>10
+    267:,@783+1
+    293:in@785+2/focus1>14
+    331:a@788+1/b
+    353:left@790+4/focus1>11
+    411:to@795+2/focus1>10
   line 0,405
-    5:right@798+5/focus2>29  76:paragraph@804+9/focus4>56  199:of@814+2/focus1>20  242:the@817+3/focus1>10  281:book@821+4/focus1>18  361:that@826+4/focus1>10  408:is@831+2/focus1>15
+    0:right@798+5/focus2>29  71:paragraph@804+9/focus4>56  194:of@814+2/focus1>20  237:the@817+3/focus1>10  276:book@821+4/focus1>18  356:that@826+4/focus1>10  403:is@831+2/focus1>15
   line 0,441
-    147:long@834+4/focus1>11  213:enough@839+6/focus2>32  307:for@846+3/focus1>18  363:lines@850+5/focus2>25  431:.@855+1
-  style reader center rtl dir-set
+    0:long@834+4/focus1>11  66:enough@839+6/focus2>32  160:for@846+3/focus1>18  216:lines@850+5/focus2>25  284:.@855+1
+  style reader center dir-set
   line 0,477
-    19:in@879+2/focus1>14
-    53:it@882+2/focus1>14
-    75:,@884+1
-    97:long@886+4/focus1>11
-    161:العربية@871+7/focus6>59
-    ¶266:Centered@857+8/focus3>47
-    373:with@866+4/focus1>19
+    ¶19:Centered@857+8/focus3>47
+    126:with@866+4/focus1>19
+    178:العربية@871+7/focus6>59
+    283:in@879+2/focus1>14
+    317:it@882+2/focus1>14
+    339:,@884+1
+    361:long@886+4/focus1>11
   line 0,513
     7:enough@891+6/focus2>32  101:for@898+3/focus1>18  157:two@902+3/focus1>10  208:lines@906+5/focus2>25  282:of@912+2/focus1>20  324:the@915+3/focus1>10  363:page@919+4/focus1>10  417:,@923+1
   line 0,549
@@ -225,80 +226,82 @@ page 1 paragraph=11 item=0 text=477
   link 311,297 129x36 #he
   note "קישור אחד" #he
 page 2 paragraph=18 item=0 text=940
-  style reader right rtl dir-set
+  style reader right dir-set
   line 0,0
-    59:in@959+2/focus1>14
-    93:it@962+2/focus1>14
-    115:,@964+1
-    137:long@966+4/focus1>11
-    201:العربية@951+7/focus6>59
-    ¶305:Right@940+5/focus2>36
-    380:with@946+4/focus1>19
+    ¶70:Right@940+5/focus2>36
+    145:with@946+4/focus1>19
+    197:العربية@951+7/focus6>59
+    302:in@959+2/focus1>14
+    336:it@962+2/focus1>14
+    358:,@964+1
+    380:long@966+4/focus1>11
   line 0,36
     14:enough@971+6/focus2>32  108:for@978+3/focus1>18  164:two@982+3/focus1>10  215:lines@986+5/focus2>25  289:of@992+2/focus1>20  331:the@995+3/focus1>10  370:page@999+4/focus1>10  424:,@1003+1
   line 0,72
     267:or@1005+2/focus1>20  307:a@1008+1/b  328:bit@1010+3/focus1>17  372:more@1014+4/focus1>14  431:.@1018+1
-  style reader justify rtl dir-set
+  style reader justify dir-set
   line 0,108
-    -10:in@1043+2/focus1>14
-    24:it@1046+2/focus1>14
-    46:,@1048+1
-    68:long@1050+4/focus1>11
-    134:␣@1042+1
-    138:العربية@1035+7/focus6>59
-    237:␣@1034+1
-    ¶249:Justified@1020+9/focus4>66
-    380:with@1030+4/focus1>19
+    ¶12:Justified@1020+9/focus4>66
+    143:with@1030+4/focus1>19
+    191:␣@1034+1
+    195:العربية@1035+7/focus6>59
+    294:␣@1042+1
+    300:in@1043+2/focus1>14
+    334:it@1046+2/focus1>14
+    356:,@1048+1
+    378:long@1050+4/focus1>11
   line 0,144
-    2:enough@1055+6/focus2>32  98:for@1062+3/focus1>18  156:two@1066+3/focus1>10  209:lines@1070+5/focus2>25  285:of@1076+2/focus1>20  329:the@1079+3/focus1>10  370:page@1083+4/focus1>10  424:,@1087+1
+    0:enough@1055+6/focus2>32  96:for@1062+3/focus1>18  154:two@1066+3/focus1>10  207:lines@1070+5/focus2>25  283:of@1076+2/focus1>20  327:the@1079+3/focus1>10  368:page@1083+4/focus1>10  422:,@1087+1
   line 0,180
-    120:or@1089+2/focus1>20  160:a@1092+1/b  181:bit@1094+3/focus1>17  225:more@1098+4/focus1>14  289:big@1103+3/reader*320/focus1>21  352:words@1107+5/focus2>39  431:.@1112+1
-  style reader left rtl dir-set
+    0:or@1089+2/focus1>20  40:a@1092+1/b  61:bit@1094+3/focus1>17  105:more@1098+4/focus1>14  169:big@1103+3/reader*320/focus1>21  232:words@1107+5/focus2>39  311:.@1112+1
+  style reader left dir-set
   line 0,225
-    0:in@1137+2/focus1>14
-    34:it@1140+2/focus1>14
-    56:,@1142+1
-    78:and@1144+3/focus1>15
-    124:a@1148+1/bu
-    143:طويل@1132+4/focus2>35
-    188:␣@1131+1
-    194:عربي@1127+4/focus2>43
-    253:␣@1126+1
-    259:نص@1124+2/focus2>15
-    ¶298:Left@1114+4/focus1>18
-    357:with@1119+4/focus1>19
+    ¶12:Left@1114+4/focus1>18
+    71:with@1119+4/focus1>19
+    123:طويل@1132+4/focus2>35
+    168:␣@1131+1
+    174:عربي@1127+4/focus2>43
+    233:␣@1126+1
+    239:نص@1124+2/focus2>15
+    278:in@1137+2/focus1>14
+    312:it@1140+2/focus1>14
+    334:,@1142+1
+    356:and@1144+3/focus1>15
+    402:a@1148+1/bu
   line 0,261
-    0:.@1166+1
-    9:too@1163+3/focus1>10
-    61:عربي@1158+4/u/focus2>43
-    126:نص@1155+2/u/focus2>15
-    165:link@1150+4/u/focus1>11
-  style reader justify rtl dir-set
+    0:link@1150+4/u/focus1>11
+    65:عربي@1158+4/u/focus2>43
+    130:نص@1155+2/u/focus2>15
+    169:too@1163+3/focus1>10
+    213:.@1166+1
+  style reader justify dir-set
   line 0,297
-    324:␣@1175+1
-    330:عربي@1171+4/focus2>43
-    ¶395:نص@1168+2/focus2>15
+    12:عربي@1171+4/focus2>43
+    ¶77:نص@1168+2/focus2>15
+    116:␣@1175+1
   style reader justify? rtl dir-set
   line 0,333
     258:␣@1189+1
     264:بمسافة@1183+6/focus4>47
     ¶347:نهاية@1177+5/focus4>42
+  style reader justify? dir-set
   line 0,369
-    5:then@1196+4/focus1>10
-    64:English@1201+7/focus3>58
-    182:set@1209+3/focus1>19
-    232:to@1213+2/focus1>10
-    271:rtl@1216+3/focus1>17
-    317:and@1220+3/focus1>15
-    ¶369:عربي@1191+4/focus2>43
+    ¶12:عربي@1191+4/focus2>43
+    83:then@1196+4/focus1>10
+    142:English@1201+7/focus3>58
+    260:set@1209+3/focus1>19
+    310:to@1213+2/focus1>10
+    349:rtl@1216+3/focus1>17
+    395:and@1220+3/focus1>15
   line 0,405
-    398:ltr@1224+3/focus1>11  431:.@1227+1
+    0:ltr@1224+3/focus1>11  33:.@1227+1
+  style reader justify? rtl dir-set
   line 0,441
     ¶1:An@1229+2/focus1>22  48:unknown@1232+7/focus3>50  173:direction@1240+9/focus4>57  310:keeps@1250+5/focus2>36  395:the@1256+3/focus1>10
   line 0,477
     270:inherited@1260+9/focus4>57  386:one@1270+3/focus1>19  431:.@1273+1
-  link 124,225 15x36 #en
-  link 61,261 162x36 #en
+  link 402,225 15x36 #en
+  link 0,261 163x36 #en
   note "a link نص عربي" #en
 page 3 paragraph=24 item=2 text=1275
   style reader justify? rtl dir-set
@@ -338,8 +341,10 @@ page 3 paragraph=24 item=2 text=1275
     306:ثان@1637+3/focus2>24
     348:عنصر@1632+4/focus2>46
     ¶413:•@1632+1
+  style reader justify? dir-set
   line 0,504
-    ¶184:Left@1641+4/focus1>18  245:to@1646+2/focus1>10  278:right@1649+5/focus2>29  347:by@1655+2/focus1>17  380:CSS@1658+3/focus1>15  419:.@1661+1
+    ¶12:Left@1641+4/focus1>18  73:to@1646+2/focus1>10  106:right@1649+5/focus2>29  175:by@1655+2/focus1>17  208:CSS@1658+3/focus1>15  247:.@1661+1
+  style reader justify? rtl dir-set
   line 0,540
     293:بالعكس@1667+6/focus4>51
     ¶377:وهذا@1662+4/focus2>39

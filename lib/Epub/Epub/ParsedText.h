@@ -148,6 +148,8 @@ class ParsedText {
                                                const std::vector<uint16_t>& wordWidths,
                                                const std::vector<bool>& continuesVec,
                                                const std::vector<bool>& noSpaceBeforeVec) const;
+  size_t skipCarriedSpaces(size_t lineStart, size_t end) const;
+  bool canBreakWideGroupBefore(size_t wordIndex) const;
   std::vector<size_t> computeLineBreaks(const GfxRenderer& renderer, int fontId, int pageWidth,
                                         std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
                                         std::vector<bool>& noSpaceBeforeVec);

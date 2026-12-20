@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>paragraph_direction</title>
+<style>
+p.left-to-right { direction: ltr }
+td.ltr { direction: ltr }
+</style>
+</head>
+<body dir="rtl">
+<p>שלום עולם וגם abc.</p>
+<p dir="ltr">Left to right, with a שלום in it.</p>
+<p class="left-to-right">The same by CSS (1).</p>
+<h2 dir="ltr">A heading (2).</h2>
+<div dir="ltr"><p>In a block (3).</p><p dir="rtl">ושוב ימין (4).</p>Text of the block (5).</div>
+<p>Right to left by the body (6).</p>
+<span dir="ltr"><p>In a span (7).</p><p dir="rtl">בתוך (8).</p></span>
+<p dir="ltr">One <span dir="rtl">שלום <b>עולם</b></span> span (9).</p>
+<table><tr><td class="ltr">Cell (10).</td><td>תא (11).</td></tr></table>
+<div dir="ltr"><table><tr><td>Cell (12).</td><td dir="rtl">תא (13).</td></tr></table></div>
+</body>
+</html>

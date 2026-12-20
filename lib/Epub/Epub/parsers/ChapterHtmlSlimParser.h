@@ -227,6 +227,7 @@ class ChapterHtmlSlimParser {
     bool hasDirection = false;
     CssTextDirection direction = CssTextDirection::Ltr;
     bool setsParagraphDirection = false;
+    size_t directionBlockLevel = 0;  // blockStyleStack.size() when the direction was set
     bool hasTextAlign = false;
     CssTextAlign textAlign = CssTextAlign::Left;
     bool hasSup = false, sup = false;
@@ -390,7 +391,7 @@ class ChapterHtmlSlimParser {
   void setCurrentPageVisibleOffset(uint32_t offset);
   void makePages(bool includeLastLine = true);
   static EpdFontFamily::Style fontStyleForTextDecoration(CssTextDecoration decoration);
-  static void applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css);
+  void applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css) const;
   static void applyTextDecorationToEntry(StyleStackEntry& entry, const CssStyle& css);
   static void applyTextTransformToEntry(StyleStackEntry& entry, const CssStyle& css);
   static void applyFontVariantToEntry(StyleStackEntry& entry, const CssStyle& css);

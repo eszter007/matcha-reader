@@ -9,12 +9,14 @@
 #include <array>
 #include <climits>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <new>
 #include <set>
 #include <string>
 #include <string_view>
@@ -39,6 +41,29 @@
 // scope on purpose -- an extern inside the anonymous namespace would name a different symbol.
 extern std::vector<std::vector<std::string>> stubLineWords;
 extern std::vector<std::vector<int16_t>> stubLineXPos;
+
+namespace {
+
+// The allocation that runs out of memory: 1 is the next one, 0 none. Counts every nothrow new of a
+// single object, and a plain new of a Page.
+int failingAllocation = 0;
+
+bool runsOutOfMemory() { return failingAllocation > 0 && --failingAllocation == 0; }
+
+}  // namespace
+
+// A failed plain new throws here and restarts the device.
+void* operator new(const size_t size) {
+  void* allocation = size == sizeof(Page) && runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
+  if (allocation == nullptr) throw std::bad_alloc();
+  return allocation;
+}
+void* operator new(const size_t size, const std::nothrow_t&) noexcept {
+  return runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
+}
+void operator delete(void* allocation) noexcept { std::free(allocation); }
+void operator delete(void* allocation, size_t) noexcept { std::free(allocation); }
+void operator delete(void* allocation, const std::nothrow_t&) noexcept { std::free(allocation); }
 
 namespace {
 
@@ -1211,6 +1236,76 @@ TEST(TextSpacingLayout, TrackingSeparatesCjkTokensAndScalesWordSpaces) {
   EXPECT_EQ(renderer.getSpaceWidth(0, EpdFontFamily::REGULAR), 4);
 }
 
+// "ab" made of two tokens, as in a<b>b</b>: the spacing between them is part of the line's width.
+TEST(TextSpacingLayout, TrackedLinesEndAtTheRightEdge) {
+  GfxRenderer renderer;
+  constexpr int width = 100;
+  for (const CssTextAlign alignment : {CssTextAlign::Right, CssTextAlign::Justify}) {
+    for (const int8_t tracking : {-2, 0, 3}) {
+      BlockStyle style;
+      style.alignment = alignment;
+      ParsedText text(false, false, style, 0);
+      for (int i = 0; i < 12; ++i) {
+        text.addWord("a", EpdFontFamily::REGULAR);
+        text.addWord("b", EpdFontFamily::BOLD, false, true);
+      }
+      std::vector<int> ends;
+      text.layoutAndExtractLines(
+          renderer, 0, width,
+          [&](std::unique_ptr<TextBlock> line, auto) {
+            const uint16_t last = line->wordCount() - 1;
+            ends.push_back(line->wordXpos(last) +
+                           renderer.getTextAdvanceX(0, line->wordText(last), line->wordStyle(last)));
+          },
+          true, 1.0f, tracking, 100);
+      ASSERT_GT(ends.size(), 1u);
+      if (alignment == CssTextAlign::Justify) ends.pop_back();  // the last line is not stretched
+      for (const int end : ends) {
+        EXPECT_LE(end, width) << "tracking " << int{tracking};
+        EXPECT_GE(end, alignment == CssTextAlign::Right ? width : width - 4) << "tracking " << int{tracking};
+      }
+    }
+  }
+}
+
+TEST(TextSpacingLayout, NoBreakSpacesLeaveNoBlankLine) {
+  GfxRenderer renderer;
+  for (const bool hyphenation : {false, true}) {
+    for (int width = 48; width <= 240; ++width) {
+      SCOPED_TRACE("width " + std::to_string(width) + (hyphenation ? " hyphenated" : ""));
+      BlockStyle style;
+      style.alignment = CssTextAlign::Justify;
+      ParsedText text(hyphenation, false, style, 0);
+      const auto addGroup = [&text](std::initializer_list<const char*> words) {
+        for (const char* word : words) {
+          if (word != *words.begin()) text.addWord(" ", EpdFontFamily::REGULAR, false, true);
+          text.addWord(word, EpdFontFamily::REGULAR, false, word != *words.begin());
+        }
+      };
+      addGroup({"Then"});
+      addGroup({"Mr.", "Smith"});
+      addGroup({"and"});
+      addGroup({"one", "two", "three", "four", "five", "six", "seven", "eight"});
+      std::string lines;
+      text.layoutAndExtractLines(renderer, 0, static_cast<uint16_t>(width), [&](std::unique_ptr<TextBlock> line, auto) {
+        std::string words;
+        for (uint16_t i = 0; i < line->wordCount(); ++i) words += line->wordText(i);
+        EXPECT_NE(words.find_first_not_of(' '), std::string::npos) << "blank line after " << lines;
+        EXPECT_EQ(words.find_first_not_of(' '), 0u);
+        const uint16_t last = line->wordCount() - 1;
+        EXPECT_LE(line->wordXpos(last) + renderer.getTextAdvanceX(0, line->wordText(last), line->wordStyle(last)),
+                  width);
+        lines += words + "|";
+      });
+      // 8 px a letter and 4 px a space: a group that fits a line stays whole.
+      if (width >= 68) EXPECT_NE(lines.find("Mr. Smith"), std::string::npos) << lines;
+      if (width < 68) EXPECT_NE(lines.find("Mr.|Smith"), std::string::npos) << lines;
+      // A wider one fills its lines.
+      if (width >= 100 && width < 120) EXPECT_NE(lines.find("|one two three|"), std::string::npos) << lines;
+    }
+  }
+}
+
 TEST(TextSpacingLayout, WordSpacingChangesWrapThreshold) {
   GfxRenderer renderer;
   for (uint8_t percent : {50, 100, 125, 200}) {
@@ -1972,6 +2067,83 @@ TEST_F(ChapterWidowOrphanTest, LinkAboveTheCarryStaysOnItsPage) {
   EXPECT_EQ(pageObjects[1]->links.size(), 0u);
   ASSERT_EQ(parser->sectionFootnoteData.size(), 1u);
   EXPECT_EQ(parser->sectionFootnoteData[0].first, 0);
+}
+
+// A chapter is never saved without a picture that there was no memory for, and the tags after the picture still match
+// theirs.
+class ChapterPictureMemoryTest : public ChapterPagingTest {
+ protected:
+  // Shows a picture after a line of text, with the given allocation failing. False when the picture
+  // needs fewer allocations.
+  bool showPicture(const uint8_t width, const uint8_t height, const int allocation) {
+    makeParser("", 100);
+    parser->epub = std::make_shared<Epub>();
+    parser->epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', width, 0, height, 0};
+    Epub::enableGifProbeForTest = true;
+    const XML_Char* attributes[] = {"src", "picture.gif", nullptr};
+    open("div");
+    text("before ");
+    const int depth = parser->depth;
+    failingAllocation = allocation;
+    EXPECT_NO_THROW(ChapterHtmlSlimParser::startElement(parser.get(), "img", attributes));
+    const bool failed = failingAllocation == 0;
+    failingAllocation = 0;
+    EXPECT_EQ(parser->depth, depth + 1) << "allocation " << allocation;
+    close("img");
+    text(" after");
+    close("div");
+    EXPECT_EQ(parser->depth, 0) << "allocation " << allocation;
+    const bool saved = parser->finishParse();
+    const auto pictures = std::count_if(pageObjects.begin(), pageObjects.end(), [](const auto& page) {
+      return std::any_of(page->elements.begin(), page->elements.end(),
+                         [](const auto& element) { return element->getTag() == TAG_PageImage; });
+    });
+    EXPECT_TRUE(!saved || pictures == 1) << "allocation " << allocation;
+    pageObjects.clear();
+    return failed;
+  }
+  void TearDown() override {
+    failingAllocation = 0;
+    Epub::enableGifProbeForTest = false;
+  }
+};
+
+TEST_F(ChapterPictureMemoryTest, PictureInTheText) {
+  int allocation = 1;
+  while (showPicture(20, 20, allocation)) ++allocation;
+  EXPECT_GT(allocation, 3);  // at least the page, the block and the page element
+}
+
+TEST_F(ChapterPictureMemoryTest, PictureThatMovesToTheNextPage) {
+  int allocation = 1;
+  while (showPicture(20, 90, allocation)) ++allocation;
+  EXPECT_GT(allocation, 4);
+}
+
+TEST_F(ChapterPictureMemoryTest, PictureOnItsOwnPage) {
+  int allocation = 1;
+  while (showPicture(200, 255, allocation)) ++allocation;
+  EXPECT_GT(allocation, 5);
+}
+
+TEST_F(ChapterPictureMemoryTest, NoMemoryForAPageOfTextDoesNotRestart) {
+  bool failed = true;
+  for (int allocation = 1; failed; ++allocation) {
+    makeParser("", 100);
+    failingAllocation = allocation;
+    EXPECT_NO_THROW({
+      for (int paragraph = 0; paragraph < 12; ++paragraph) {
+        open("p");
+        text("text");
+        close("p");
+      }
+      parser->finishParse();
+    }) << "allocation "
+       << allocation;
+    failed = failingAllocation == 0;
+    failingAllocation = 0;
+    pageObjects.clear();
+  }
 }
 
 }  // namespace

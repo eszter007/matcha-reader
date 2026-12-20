@@ -1,4 +1,4 @@
-page 0 paragraph=2 item=0 text=0
+page 0 paragraph=3 item=0 text=0
   style reader justify? letter-spacing=-1 character-spacing=-1
   line 0,0
     ¶12:The@1+3/focus1>20  75:characteristic@5+14/focus6>112  319:incom-@20+5/hyphen/focus5>97
@@ -7,7 +7,7 @@ page 0 paragraph=2 item=0 text=0
   line 0,88
     0:tive@53+4  76:documentation@58+13/focus5>90  308:notwith-@72+7/hyphen/focus6>101
   line 0,132
-    0:standing@79+8  121:,@87+1  165:internationaliza-@89+16/hyphen/focus9>143
+    0:standing@79+8  121:,@87+1  166:internationaliza-@89+16/hyphen/focus9>143
   line 0,176
     0:tion@105+4  81:requires@110+8/focus3>51  229:straightfor-@119+11/hyphen/focus6>111
   line 0,220
@@ -17,210 +17,203 @@ page 0 paragraph=2 item=0 text=0
   line 0,308
     0:typographical@181+13/focus5>84  203:relationships@195+13/focus5>74  400:.@208+1
   line 0,352
-    ¶12:No@210+2/focus1>28  61:-@212+1  83:break@213+5/focus2>42  323:spaces@219+6/focus2>33  427::@225+1
+    ¶12:No@210+2/focus1>28  61:-@212+1  83:break@213+5/focus2>42  326:spaces@219+6/focus2>33  430::@225+1
   line 0,396
     0:200@227+3  45:␣@230+1  97:kilometres@231+10/focus4>75  258:,@241+1  326:5@243+1  348:␣@244+1  397:%,@245+2
   line 0,440
-    0:Mr@248+2/focus1>25
+    0:Mr@248+2/focus1>25  42:.@250+1  53:␣@251+1  67:Smith@252+5/focus2>31  132:␣@257+1  146:and@258+3/focus1>17  192:␣@261+1  206:Mrs@262+3/focus1>25  268:.@265+1  279:␣@266+1  293:Smith@267+5/focus2>31  358:␣@272+1  372:went@273+4/focus1>23
   line 0,484
-    0:.@250+1
+    0:together@278+8/focus3>60  122:,@286+1  151:and@288+3/focus1>17  207:the@292+3/focus1>12  254:line@296+4/focus1>13  323:after@301+5/focus2>38  410:it@307+2/focus1>17
   line 0,528
-    0:␣@251+1
-page 1 paragraph=6 item=0 text=252
+    0:goes@310+4/focus1>26  86:on@315+2/focus1>24  134:for@318+3/focus1>21  201:a@322+1/b  225:while@324+5/focus2>35  299:.@329+1
+page 1 paragraph=6 item=0 text=331
   style reader justify? letter-spacing=-1 character-spacing=-1
   line 0,0
-    0:Smith@252+5/focus2>31
+    ¶12:␣@331+1  18:A@332+1/b  53:leading@334+7/focus3>46  171:no@342+2/focus1>20  212:-@344+1  234:break@345+5/focus2>42  336:space@351+5/focus2>33  420:,@356+1
   line 0,44
-    0:and@258+3/focus1>17  46:␣@261+1  58:Mrs@262+3/focus1>25  120:.@265+1  131:␣@266+1  143:Smith@267+5/focus2>31  208:␣@272+1  220:went@273+4/focus1>23  284:␣@277+1  296:together@278+8/focus3>60  418:,@286+1
-  line 0,88
-    0:and@288+3/focus1>17  58:the@292+3/focus1>12  107:line@296+4/focus1>13  178:after@301+5/focus2>38  267:it@307+2/focus1>17  306:goes@310+4/focus1>26  398:on@315+2/focus1>24
-  line 0,132
-    0:for@318+3/focus1>21  67:a@322+1/b  91:while@324+5/focus2>35  165:.@329+1
-  line 0,176
-    ¶12:␣@331+1  18:A@332+1/b  52:leading@334+7/focus3>46  169:no@342+2/focus1>20  210:-@344+1  232:break@345+5/focus2>42  333:space@351+5/focus2>33  417:,@356+1
-  line 0,220
     0:and@358+3/focus1>17  52:more@362+4/focus1>14  126:of@367+2/focus1>24  175:them@370+4/focus1>12  221::@374+1  237:a@376+1/b  255:␣@377+1  260:␣@378+1  266:b@379+1/b  285:,@380+1  310:which@382+5/focus2>35  398:is@388+2/focus1>17
-  line 0,264
+  line 0,88
     0:enough@391+6/focus2>36  120:text@398+4/focus1>12  198:to@403+2/focus1>12  250:fill@406+4/focus1>21  324:a@411+1/b  360:whole@413+5/focus2>35
-  line 0,308
+  line 0,132
     0:line@419+4/focus1>13  65:and@424+3/focus1>17  117:start@428+5/focus2>34  199:another@434+7/focus3>59  313:one@442+3/focus1>24  368:.@445+1
-  line 0,352
+  line 0,176
     ¶12:No@447+2/focus1>28  62:␣@449+1  68:gap@450+3/focus1>25  117:␣@453+1  123:to@454+2/focus1>12  157:␣@456+1  163:widen@457+5/focus2>37  241:.@462+1
-  line 0,396
+  line 0,220
     ¶12:A@464+1/b  48:no@466+2/focus1>20  89:-@468+1  111:break@469+5/focus2>42  214:space@475+5/focus2>33  309:at@481+2/focus1>18  347:the@484+3/focus1>12  392:end@488+3/focus1>17
-  line 0,440
+  line 0,264
     0:of@492+2/focus1>24  49:a@495+1/b  73:paragraph@497+9/focus4>65  212:␣@506+1
-  line 0,484
+  line 0,308
     ¶12:Soft@508+4/focus1>16  173:hy@513+2/focus1>13  198:@515+1  236:phens@516+5/focus2>24  404:in@522+2/focus1>17
-  line 0,528
+  line 0,352
     0:ex@525+2/focus1>17
-page 2 paragraph=8 item=0 text=527
-  style reader justify? letter-spacing=-1 character-spacing=-1
-  line 0,0
+  line 0,396
     0:@527+1  38:tra@528+3/focus1>12  82:@531+1  120:or@532+2/focus1>24  161:@534+1  199:di@535+2/focus1>13  226:@537+1  264:nar@538+3/focus1>20  316:@541+1  354:i@542+1/b  370:@543+1  408:ly@544+2/focus1>13
-  line 0,44
+  line 0,440
     0:long@547+4/focus1>13  344:words@552+5/focus2>47
-  line 0,88
-    0:com@558+3/focus1>25  59:@561+1  97:mu@562+2/focus1>17  126:@564+1  164:ni@565+2/focus1>20  198:@567+1  236:cate@568+4/focus1>25  311:where@573+5/focus2>35  400:the@579+3/focus1>12
-  line 0,132
+  line 0,484
+    0:com@558+3/focus1>25  59:@561+1  97:mu@562+2/focus1>17  126:@564+1  164:ni@565+2/focus1>20  198:@567+1  236:cate@568+4/focus1>25  312:where@573+5/focus2>35  402:the@579+3/focus1>12
+page 2 paragraph=8 item=0 text=583
+  style reader justify? letter-spacing=-1 character-spacing=-1
+  line 0,0
     0:word@583+4/focus1>24  83:may@588+3/focus1>16  134:be@592+2/focus1>22  179:di@595+2/focus1>13  206:@597+1  244:vid@598+3/focus1>19  288:@601+1  326:ed@602+2/focus1>17  363:at@605+2/focus1>18  399:the@608+3/focus1>12
-  line 0,176
+  line 0,44
     0:end@612+3/focus1>17  52:of@616+2/focus1>24  101:the@619+3/focus1>12  144:line@623+4/focus1>13  202:.@627+1
+  line 0,88
+    ¶12:Hard@629+4/focus1>22  97:hyphens@634+7/focus3>38  194::@641+1  223:a@643+1/b  260:well@645+4/focus1>23  316:-@649+1  338:known@650+5/focus2>43
+  line 0,132
+    0:mother@656+6/focus2>37  86:-@662+1  108:in@663+2/focus1>17  142:-@665+1  164:law@666+3/focus1>12  224:state@670+5/focus2>34  296:-@675+1  318:of@676+2/focus1>24  360:-@678+1  382:the@679+3/focus1>12  417:-@682+1
+  line 0,176
+    0:art@683+3/focus1>18  64:twenty@687+6/focus2>34  148:-@693+1  170:five@694+4/focus1>21  232:-@698+1  254:year@699+4/focus1>15  316:-@703+1  338:old@704+3/focus1>23  400:e@708+1/b  417:-@709+1
   line 0,220
-    ¶12:Hard@629+4/focus1>22  96:hyphens@634+7/focus3>38  193::@641+1  221:a@643+1/b  257:well@645+4/focus1>23  313:-@649+1  335:known@650+5/focus2>43
+    0:mail@710+4/focus1>16  54:,@714+1  81:and@716+3/focus1>17  135:dashes@720+6/focus2>29  228:—@726+1  240:like@727+4/focus1>13  311:these@732+5/focus2>24  383:—@737+1  396:or@738+2/focus1>24
   line 0,264
-    0:mother@656+6/focus2>37  86:-@662+1  108:in@663+2/focus1>17  142:-@665+1  164:law@666+3/focus1>12  218:state@670+5/focus2>34  290:-@675+1  312:of@676+2/focus1>24  354:-@678+1  376:the@679+3/focus1>12  411:-@682+1
-  line 0,308
-    0:art@683+3/focus1>18  60:twenty@687+6/focus2>34  144:-@693+1  166:five@694+4/focus1>21  228:-@698+1  250:year@699+4/focus1>15  312:-@703+1  334:old@704+3/focus1>23  392:e@708+1/b  409:-@709+1
-  line 0,352
-    0:mail@710+4/focus1>16  54:,@714+1  80:and@716+3/focus1>17  133:dashes@720+6/focus2>29  226:—@726+1  238:like@727+4/focus1>13  308:these@732+5/focus2>24  380:—@737+1  393:or@738+2/focus1>24
-  line 0,396
     0:–@741+1  28:these@743+5/focus2>24  107:–@749+1  135:ones@751+4/focus1>24  211:…@755+1
-  line 0,440
+  line 0,308
     ¶12:AVeryLongWordThatDoesN-@757+22/hyphen/focus9>186
-  line 0,484
+  line 0,352
     0:otFitOnASingleLineOfTheP-@779+24/hyphen
-  line 0,528
+  line 0,396
     0:ageBecauseItHasNoPlace-@803+22/hyphen
-page 3 paragraph=8 item=0 text=825
-  style reader justify? letter-spacing=-1 character-spacing=-1
-  line 0,0
+  line 0,440
     0:ToBreakItAnywhere@825+17  314:and@843+3/focus1>17  385:then@847+4/focus1>12
-  line 0,44
+  line 0,484
     0:https@852+5/focus2>25
-  line 0,88
+  line 0,528
     0:://@857+3
-  line 0,132
+page 3 paragraph=8 item=0 text=860
+  style reader justify? letter-spacing=-1 character-spacing=-1
+  line 0,0
     0:example@860+7/focus3>59
-  line 0,176
+  line 0,44
     0:.@867+1
-  line 0,220
+  line 0,88
     0:com@868+3/focus1>25
-  line 0,264
+  line 0,132
     0:/@871+1
-  line 0,308
+  line 0,176
     0:a@872+1/b
-  line 0,352
+  line 0,220
     0:/@873+1
-  line 0,396
+  line 0,264
     0:very@874+4/focus1>19
-  line 0,440
+  line 0,308
     0:/@878+1
-  line 0,484
+  line 0,352
     0:long@879+4/focus1>13
-  line 0,528
+  line 0,396
     0:/@883+1
-page 4 paragraph=9 item=0 text=884
-  style reader justify? letter-spacing=-1 character-spacing=-1
-  line 0,0
+  line 0,440
     0:path@884+4/focus1>12
-  line 0,44
+  line 0,484
     0:/@888+1
-  line 0,88
+  line 0,528
     0:to@889+2/focus1>12
-  line 0,132
+page 4 paragraph=9 item=0 text=891
+  style reader justify? letter-spacing=-1 character-spacing=-1
+  line 0,0
     0:/@891+1
-  line 0,176
+  line 0,44
     0:some@892+4/focus1>23
-  line 0,220
+  line 0,88
     0:/@896+1
-  line 0,264
+  line 0,132
     0:file@897+4/focus1>21
-  line 0,308
+  line 0,176
     0:?@901+1  11:with@902+4/focus1>21  63:=@906+1  83:query@907+5/focus2>30  152:&@912+1  164:and@913+3/focus1>17  209:=@916+1  229:more@917+4/focus1>14  296:#@921+1  313:frag-@922+4/hyphen/focus3>57
-  line 0,352
+  line 0,220
     0:ment@926+4  52:.@930+1
-  line 0,396
+  line 0,264
     ¶12:xxxxxxxxxxxxxxxx-@932+16/hyphen/focus9>235
-  line 0,440
-    0:xxxxxxxxxxxxxxxxxxx-@948+19/hyphen
-  line 0,484
-    0:xxxxxxxxxxxxxxxxxxx-@967+19/hyphen
-  line 0,528
-    0:xxxxxxxxxxxxxxxxxxx-@986+19/hyphen
-page 5 paragraph=9 item=0 text=1005
-  style reader justify? letter-spacing=-1 character-spacing=-1
-  line 0,0
-    0:xxxxxxxxxxxxxxxxxxx-@1005+19/hyphen
-  line 0,44
-    0:xxxxxxxxxxxxxxxxxxx-@1024+19/hyphen
-  line 0,88
-    0:xxxxxxxxxxxxxxxxxxx-@1043+19/hyphen
-  line 0,132
-    0:xxxxxxxxxxxxxxxxxxx-@1062+19/hyphen
-  line 0,176
-    0:xxxxxxxxxxxxxxxxxxx-@1081+19/hyphen
-  line 0,220
-    0:xxxxxxxxxxxxxxxxxxx-@1100+19/hyphen
-  line 0,264
-    0:xxxxxxxxxxxxx@1119+13
   line 0,308
-    0:xxxxxxxxxxxxxxxxx-@1132+17/hyphen/focus9>235
+    0:xxxxxxxxxxxxxxxxxxx-@948+19/hyphen
   line 0,352
-    0:xxxxxxxxxxxxxxxxxxx-@1149+19/hyphen
+    0:xxxxxxxxxxxxxxxxxxx-@967+19/hyphen
   line 0,396
-    0:xxxxxxxxxxxxxxxxxxx-@1168+19/hyphen
+    0:xxxxxxxxxxxxxxxxxxx-@986+19/hyphen
   line 0,440
-    0:xxxxxxxxxxxxxxxxxxx-@1187+19/hyphen
+    0:xxxxxxxxxxxxxxxxxxx-@1005+19/hyphen
   line 0,484
-    0:xxxxxxxxxxxxxxxxxxx-@1206+19/hyphen
+    0:xxxxxxxxxxxxxxxxxxx-@1024+19/hyphen
   line 0,528
-    0:xxxxxxxxxxxxxxxxxxx-@1225+19/hyphen
-page 6 paragraph=12 item=0 text=1244
+    0:xxxxxxxxxxxxxxxxxxx-@1043+19/hyphen
+page 5 paragraph=9 item=0 text=1062
   style reader justify? letter-spacing=-1 character-spacing=-1
   line 0,0
-    0:xxxxxxxxxxxxxxxxxxx-@1244+19/hyphen
+    0:xxxxxxxxxxxxxxxxxxx-@1062+19/hyphen
   line 0,44
-    0:xxxxxxxxxxxxxxxxxxx-@1263+19/hyphen
+    0:xxxxxxxxxxxxxxxxxxx-@1081+19/hyphen
   line 0,88
-    0:xxxxxxxxxxxxxxxxxxx-@1282+19/hyphen
+    0:xxxxxxxxxxxxxxxxxxx-@1100+19/hyphen
   line 0,132
-    0:xxxxxxxxxxxxxxxxxxx-@1301+19/hyphen
+    0:xxxxxxxxxxxxx@1119+13
   line 0,176
-    0:xxxxxxxxxxxx@1320+12
+    0:xxxxxxxxxxxxxxxxx-@1132+17/hyphen/focus9>235
   line 0,220
-    0:xxxxxxxxxxxxxxxxx-@1332+17/hyphen/focus9>235
+    0:xxxxxxxxxxxxxxxxxxx-@1149+19/hyphen
   line 0,264
+    0:xxxxxxxxxxxxxxxxxxx-@1168+19/hyphen
+  line 0,308
+    0:xxxxxxxxxxxxxxxxxxx-@1187+19/hyphen
+  line 0,352
+    0:xxxxxxxxxxxxxxxxxxx-@1206+19/hyphen
+  line 0,396
+    0:xxxxxxxxxxxxxxxxxxx-@1225+19/hyphen
+  line 0,440
+    0:xxxxxxxxxxxxxxxxxxx-@1244+19/hyphen
+  line 0,484
+    0:xxxxxxxxxxxxxxxxxxx-@1263+19/hyphen
+  line 0,528
+    0:xxxxxxxxxxxxxxxxxxx-@1282+19/hyphen
+page 6 paragraph=12 item=0 text=1301
+  style reader justify? letter-spacing=-1 character-spacing=-1
+  line 0,0
+    0:xxxxxxxxxxxxxxxxxxx-@1301+19/hyphen
+  line 0,44
+    0:xxxxxxxxxxxx@1320+12
+  line 0,88
+    0:xxxxxxxxxxxxxxxxx-@1332+17/hyphen/focus9>235
+  line 0,132
     0:xxx@1349+3
   style reader center letter-spacing=-1 character-spacing=-1
-  line 0,308
-    ¶8:Centered@1353+8/focus3>52  130:no@1362+2/focus1>20  171:-@1364+1  193:break@1365+5/focus2>42  286:␣@1370+1  292:space@1371+5/focus2>33  383:and@1377+3/focus1>17
-  line 0,352
+  line 0,176
+    ¶9:Centered@1353+8/focus3>52  131:no@1362+2/focus1>20  172:-@1364+1  194:break@1365+5/focus2>42  287:␣@1370+1  293:space@1371+5/focus2>33  384:and@1377+3/focus1>17
+  line 0,220
     16:more@1381+4/focus1>14  90:words@1386+5/focus2>47  190:to@1392+2/focus1>12  230:fill@1395+4/focus1>21  292:the@1400+3/focus1>12  335:line@1404+4/focus1>13  398:up@1409+2/focus1>15
-  line 0,396
-    51:to@1412+2/focus1>12  91:its@1415+3/focus1>17  140:end@1419+3/focus1>17  192:and@1423+3/focus1>17  244:beyond@1427+6/focus2>38  350:it@1434+2/focus1>17  376:.@1436+1
+  line 0,264
+    52:to@1412+2/focus1>12  92:its@1415+3/focus1>17  141:end@1419+3/focus1>17  193:and@1423+3/focus1>17  245:beyond@1427+6/focus2>38  351:it@1434+2/focus1>17  377:.@1436+1
   style reader right letter-spacing=-1 character-spacing=-1
-  line 0,440
-    ¶47:Right@1438+5/focus2>44  139:no@1444+2/focus1>20  180:-@1446+1  202:break@1447+5/focus2>42  295:␣@1452+1  301:space@1453+5/focus2>33  392:and@1459+3/focus1>17
-  line 0,484
+  line 0,308
+    ¶49:Right@1438+5/focus2>44  141:no@1444+2/focus1>20  182:-@1446+1  204:break@1447+5/focus2>42  297:␣@1452+1  303:space@1453+5/focus2>33  394:and@1459+3/focus1>17
+  line 0,352
     33:more@1463+4/focus1>14  107:words@1468+5/focus2>47  207:to@1474+2/focus1>12  247:fill@1477+4/focus1>21  309:the@1482+3/focus1>12  352:line@1486+4/focus1>13  415:up@1491+2/focus1>15
-  line 0,528
-    103:to@1494+2/focus1>12  143:its@1497+3/focus1>17  192:end@1501+3/focus1>17  244:and@1505+3/focus1>17  296:beyond@1509+6/focus2>38  402:it@1516+2/focus1>17  428:.@1518+1
-page 7 paragraph=14 item=0 text=1520
+  line 0,396
+    104:to@1494+2/focus1>12  144:its@1497+3/focus1>17  193:end@1501+3/focus1>17  245:and@1505+3/focus1>17  297:beyond@1509+6/focus2>38  403:it@1516+2/focus1>17  429:.@1518+1
+  style reader justify? letter-spacing=-1 character-spacing=-1
+  line 0,440
+    ¶12:Hyphenation@1520+11/focus4>59  189:suppressed@1532+10/focus4>58  355:by@1543+2/focus1>22  401:the@1546+3/focus1>12
+  line 0,484
+    0:book@1550+4/focus1>22  118:for@1555+3/focus1>21  211:characteristic@1559+14/focus6>112
+page 7 paragraph=14 item=0 text=1574
   style reader justify? letter-spacing=-1 character-spacing=-1
   line 0,0
-    ¶12:Hyphenation@1520+11/focus4>59  189:suppressed@1532+10/focus4>58  355:by@1543+2/focus1>22  401:the@1546+3/focus1>12
-  line 0,44
-    0:book@1550+4/focus1>22  118:for@1555+3/focus1>21  211:characteristic@1559+14/focus6>112
-  line 0,88
     0:incomprehensibility@1574+19/focus8>143  394:and@1594+3/focus1>17
-  line 0,132
+  line 0,44
     0:internationalization@1598+20/focus9>143  310:.@1618+1
-  line 0,176
+  line 0,88
     ¶12:Accents@1620+7/focus3>70  142::@1627+1  171:café@1629+4/focus1>25  261:café@1634+5/focus1>25  351:naïve@1640+6/focus2>37
-  line 0,220
+  line 0,132
     0:Tiếng@1648+5/focus2>35  104:Việt@1654+6/focus1>27  181:ſ@1661+1/b  207:ﬁ@1663+1/b  230:“@1665+1  239:quoted@1666+6/focus2>30  324:”@1672+1  346:‘sin-@1674+4/hyphen/focus5>52
-  line 0,264
+  line 0,176
     0:gle’@1678+4  68:€@1683+1  97:—@1685+1  116:…@1687+1  140:&@1689+1  151:unknown@1690+7/focus3>57  282:;@1697+1  301:<@1699+1  317:tag@1700+3/focus1>12  366:>@1703+1
+  line 0,220
+    ¶12:Wo@1705+2/focus1>17  51:rd@1707+2/b  83:s@1709+1/b  163:joi@1711+3/focus1>20  218:ned@1714+3/i/focus1>19  321:across@1718+6/focus2>40
+  line 0,264
+    0:styles@1725+6/u/focus2>33  90:,@1731+1  131:a@1733+1/b  148:,@1734+1/b  191:b@1736+1/b  212:.@1737+1/i  244:and@1739+3/focus1>17  312:"@1743+1  324:quotes@1744+6/b  425:"@1750+1
   line 0,308
-    ¶12:Wo@1705+2/focus1>17  51:rd@1707+2/b  83:s@1709+1/b  161:joi@1711+3/focus1>20  216:ned@1714+3/i/focus1>19  317:across@1718+6/focus2>40
+    0:(@1752+1  19:brackets@1753+8/i/focus3>55  153:)@1761+1  184:end@1763+3/focus1>17  227:ing@1766+3/b  297:in@1770+2/b  343:a@1773+1/b  371:very@1775+4/b
   line 0,352
-    0:styles@1725+6/u/focus2>33  90:,@1731+1  130:a@1733+1/b  147:,@1734+1/b  189:b@1736+1/b  210:.@1737+1/i  241:and@1739+3/focus1>17  308:"@1743+1  320:quotes@1744+6/b  421:"@1750+1
-  line 0,396
-    0:(@1752+1  19:brackets@1753+8/i/focus3>55  153:)@1761+1  183:end@1763+3/focus1>17  226:ing@1766+3/b  295:in@1770+2/b  340:a@1773+1/b  367:very@1775+4/b
-  line 0,440
     0:long@1780+4/b  123:bold@1785+4/b  236:stretch@1790+7/b  396:of@1798+2/b
-  line 0,484
+  line 0,396
     0:text@1801+4/b  64:that@1805+4/focus1>12  118:is@1810+2/focus1>17  160:glued@1813+5/focus2>37  241:to@1819+2/focus1>12  281:the@1822+3/focus1>12  324:next@1826+4/focus1>20  391:.@1830+1
 chapter
   characters=1832 readable=1633 popups=0

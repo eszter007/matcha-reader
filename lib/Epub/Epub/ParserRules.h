@@ -31,7 +31,7 @@ inline constexpr const char* BLOCK_TAGS[] = {"p",     "li",      "div",     "br"
 // pre: the vertical reader has no layout of its own for preformatted text.
 inline constexpr const char* HORIZONTAL_ONLY_BLOCK_TAGS[] = {"br", "ol", "ul", "pre"};
 
-// Upper and lower case count as the same here. The horizontal reader compares exactly.
+// Upper and lower case count as the same here. The horizontal reader makes the name lower case first.
 inline bool isVerticalBlockTag(const char* name) {
   const auto isIn = [name](const auto& tags) {
     return std::any_of(std::begin(tags), std::end(tags),

@@ -23,7 +23,7 @@ page 0 paragraph=5 item=0 text=0
     ¶14:Italic@156+6/i  100:by@163+2/i  133:its@166+3/i  178:section.@170+8/i
   line 0,466
     ¶14:Not@178+3  69:this@182+4  125:one.@187+4
-page 1 paragraph=5 item=0 text=192
+page 1 paragraph=6 item=0 text=192
   style reader left dir-set
   line 0,0
     ¶14:Not@192+3/b  78:bold@196+4/b  149:by@201+2/b  188:CSS,@204+4/b  259:but@209+3/b  311:by@213+2/b  350:the@216+3/b
@@ -31,8 +31,10 @@ page 1 paragraph=5 item=0 text=192
     0:tag@220+3/b
   style reader justify? dir-set
   line 0,78
-    ¶14:Upper@224+5  87:case@230+4  161:tags@235+4  228:are@240+3  278:unknown.@244+8
+    ¶14:Upper@224+5  99:case@230+4  185:tags@235+4  264:are@240+3  326:the@244+3  378:same@248+4
   line 0,117
-    ¶14:The@253+3  61:end.@257+4
+    0:tags.@253+5
+  line 0,156
+    ¶14:The@259+3  61:end.@263+4
 chapter
-  characters=262 readable=212 popups=0
+  characters=268 readable=216 popups=0

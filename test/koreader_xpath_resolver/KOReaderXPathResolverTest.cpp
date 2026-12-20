@@ -185,6 +185,13 @@ TEST(KOReaderXPathResolver, ResolvesInsideUppercaseBody) {
             "/body/DocFragment[1]/body/p[1]/text()[1].6");
 }
 
+TEST(KOReaderXPathResolver, CountsUppercaseParagraphs) {
+  // The layout counts <P> and <LI> too, so paragraph 3 is the same one in both.
+  const auto epub = epubWith("<html><body><P>One</P><ul><LI>Two</LI></ul><div><p>Three</p></div></body></html>");
+
+  EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epub, 0, 3), "/body/DocFragment[1]/body/div[1]/p[1]");
+}
+
 TEST(KOReaderXPathResolver, SkipsPagebreakSubtrees) {
   // The layout parser skips pagebreak markers, so their text must not advance the offset.
   const auto epub =

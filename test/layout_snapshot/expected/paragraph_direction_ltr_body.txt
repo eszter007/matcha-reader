@@ -1,0 +1,14 @@
+page 0 paragraph=3 item=0 text=0
+  style reader justify? rtl dir-set
+  line 0,0
+    257:abc.@11+4
+    323:עולם@6+4
+    ¶379:שלום@1+4
+  style reader justify? dir-set
+  line 0,39
+    ¶14:Left.@15+5
+  style reader justify? rtl dir-set
+  line 0,78
+    ¶50:English@20+7  163:set@28+3  212:to@32+2  247:the@35+3  287:right@39+5  360:(1).@45+4
+chapter
+  characters=49 readable=41 popups=0
