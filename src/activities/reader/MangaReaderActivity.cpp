@@ -790,21 +790,20 @@ bool MangaReaderActivity::resolveFullPageGeom(const std::string& imgPath, const 
   return true;
 }
 
-void MangaReaderActivity::showFullPageInGray(const CachedImage& image) {
+bool MangaReaderActivity::showFullPageInGray(const CachedImage& image) {
   // Display with grayscale: BW first, then LSB/MSB planes for 4-level gray.
 #ifdef BOARD_HAS_PSRAM
   // The BW refresh leaves the framebuffer intact (the one-pass path relies on it too), so the
   // fallback may store it afterwards.
   ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
-  const bool grayDone =
-      showGrayFromCacheOnePass(image.cache, image.config.x, image.config.y, image.width, image.height);
-  if (!grayDone) renderer.storeBwBuffer();
+  if (showGrayFromCacheOnePass(image.cache, image.config.x, image.config.y, image.width, image.height)) return true;
+  const bool stored = renderer.storeBwBuffer();
 #else
-  renderer.storeBwBuffer();
+  const bool stored = renderer.storeBwBuffer();
   ReaderUtils::displayGrayBaseWithRefreshCycle(renderer, pagesUntilFullRefresh);
-  constexpr bool grayDone = false;
 #endif
-  if (!grayDone) image.drawGrayPlanes(renderer);
+  image.drawGrayPlanes(renderer);
+  return stored;
 }
 
 void MangaReaderActivity::renderFullPage() {
@@ -879,23 +878,29 @@ void MangaReaderActivity::renderFullPage() {
   // single BW pass and one FAST wave -- no grayscale planes, no displayGrayBuffer, no pixel
   // cache. Roughly halves the page render for line-art manga (the whole point of BMP support).
   const bool bwOnly = currentPageBwOnly;
-  if (bwOnly) {
-    renderer.setRenderMode(GfxRenderer::BW);
-    decoder->decodeToFramebuffer(imgPath, renderer, config);
-  } else {
-    image.drawBase(renderer);
-  }
-
-  drawWordOutline();
-
   char pageNumber[32];
   snprintf(pageNumber, sizeof(pageNumber), "%u/%u", currentPage + 1, book->getPageCount());
-  drawCornerLabel(renderer, pageNumber, g.screenW, g.screenH, /*rightCorner=*/true);
+  const auto drawPage = [&] {
+    if (bwOnly) {
+      renderer.setRenderMode(GfxRenderer::BW);
+      decoder->decodeToFramebuffer(imgPath, renderer, config);
+    } else {
+      image.drawBase(renderer);
+    }
+    drawWordOutline();
+    drawCornerLabel(renderer, pageNumber, g.screenW, g.screenH, /*rightCorner=*/true);
+  };
+  drawPage();
 
   if (bwOnly) {
     ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-  } else {
-    showFullPageInGray(image);
+  } else if (!showFullPageInGray(image)) {
+    // No memory for a copy of the page: draw it again. Popups are drawn over it, and the panel
+    // compares the next page with it.
+    LOG_DBG("MRA", "Page copy did not fit; drawing the page again");
+    renderer.clearScreen();
+    drawPage();
+    renderer.cleanupGrayscaleWithFrameBuffer();
   }
 
   if (g.rotated) {
@@ -977,9 +982,8 @@ void MangaReaderActivity::showPanelGrayUpgrade(const CachedImage& image) {
   if (grayDone) {
     // Planes were built from the pixel cache in one read.
   } else if (!renderer.storeBwBuffer()) {
-    // OOM saving the BW framebuffer. Unlike a full page, a panel can degrade cleanly here: the
-    // fast BW panel is already on screen, so just skip the gray upgrade (no clearScreen, no plane
-    // build, no restoreBwBuffer of chunks that were never stored) and leave the BW image up.
+    // The fast BW panel is already on screen, so just skip the gray upgrade (no clearScreen, no
+    // plane build, no restoreBwBuffer of chunks that were never stored) and leave the BW image up.
     LOG_ERR("MRA", "storeBwBuffer OOM; keeping on-screen BW panel, skipping gray upgrade");
   } else {
     image.drawGrayPlanes(renderer);
