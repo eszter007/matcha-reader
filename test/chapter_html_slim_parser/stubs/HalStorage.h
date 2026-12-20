@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 
 namespace HalFileTest {
@@ -87,6 +88,7 @@ class HalStorage {
   }
   bool openFileForWrite(const char*, const std::string& path, HalFile& file) { return file.open(path.c_str(), "wb"); }
   bool openFileForAppend(const char*, const char* path, HalFile& file) { return file.open(path, "ab"); }
+  bool mkdir(const char* path) { return std::filesystem::create_directories(path); }
   bool exists(const char* path) const {
     std::FILE* file = std::fopen(path, "rb");
     if (!file) return false;

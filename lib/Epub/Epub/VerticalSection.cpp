@@ -151,7 +151,9 @@ namespace {
 // sets the ruby length, the column gap and the first-column ruby room.
 // v166: page records hold their links, glyphs the id of their link, and a link table sits between the
 // page index and the anchor table. Runs over 170 characters keep their CSS size, font and indent.
-constexpr uint8_t VSECTION_FILE_VERSION = 166;
+// v167: list items have their marker (a glyph kind of its own) and an indent; text before a nested block
+// and <pre> start their own columns.
+constexpr uint8_t VSECTION_FILE_VERSION = 167;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -222,7 +224,6 @@ struct TextExtractor {
 
   std::vector<RubyRun> currentRuns;
   std::string currentText;
-  int blockDepth = 0;
   int skipDepth = -1;
 
   // Pathological books put an entire chapter in one <p>/<div>. currentText/currentRuns are the
@@ -247,6 +248,56 @@ struct TextExtractor {
   IndentLevel indentLevels[MAX_INDENT_LEVELS] = {};
   int indentCount = 0;
   uint8_t currentIndent() const { return indentCount > 0 ? indentLevels[indentCount - 1].quarters : 0; }
+  // The lists open now and the items in them. An item's marker waits for the item's first text, so it
+  // shares that text's column and page whatever blocks lie between.
+  struct ItemLevel {
+    int depth = 0;
+    uint8_t rows = 0;   // see RubyRun::listRows
+    ListMarker marker;  // none once it is handed on
+  };
+  ListMarkers listMarkers;
+  ItemLevel items[ListMarkers::MAX_NESTING];
+  int itemCount = 0;
+  uint8_t currentListRows() const { return itemCount > 0 ? items[itemCount - 1].rows : 0; }
+  void openListItem(const char* name, const char** atts) {
+    if (itemCount == ListMarkers::MAX_NESTING) return;
+    const ListMarker marker = listMarkers.nextItem(resolveListType(name, atts));
+    // Items without a marker keep the text edge of the list, but a nested one still steps in.
+    const int step = marker.visible() ? VerticalParsedText::listMarkerRows(marker) : (itemCount > 0 ? 1 : 0);
+    const auto rows = static_cast<uint8_t>(currentListRows() + step);
+    items[itemCount++] = {elementDepth, rows, marker};
+  }
+  void closeListItemAt(const int depth) {
+    if (itemCount == 0 || items[itemCount - 1].depth - 1 != depth) return;
+    if (items[itemCount - 1].marker.visible()) pushListMarkers(visibleTextOffset);  // an empty item
+    flushParagraph();
+    itemCount--;
+  }
+  void pushListMarkers(const uint32_t textOffset) {
+    for (int i = 0; i < itemCount; i++) {
+      if (!items[i].marker.visible()) continue;
+      RubyRun run;
+      run.marker = items[i].marker;
+      run.listRows = items[i].rows;
+      run.scale8 = currentScale8();
+      run.visibleTextOffset = textOffset;
+      items[i].marker = {};
+      if (inRuby) rubyElemFirstRun++;
+      appendRun(std::move(run));
+    }
+  }
+  // This element's own list-style-type: its rules, then its style="" over them.
+  std::optional<CssListStyleType> resolveListType(const char* name, const char** atts) const {
+    std::optional<CssListStyleType> type;
+    if (blockStyles) {
+      forEachRule(name, atts, [&type](const CssParser::VerticalBlockStyle& style) {
+        if (style.listType()) type = style.listType();
+      });
+    }
+    CssParser::VerticalBlockStyle own;
+    if (inlineBlockStyle(atts, own) && own.listType()) type = own.listType();
+    return type;
+  }
   int boxOpenedAtDepth = -1;
   // Whether the open styled block has had any text yet. Until it has, styled elements nested in it
   // (EBPAJ wraps a rule in indent divs: start-1em > k-solid-top > start-1em) merge into it.
@@ -513,18 +564,24 @@ struct TextExtractor {
   // furigana-dense chapter reached maxAlloc=2548 and aborted inside flushCurrentText's string
   // copy). Draining to the sink first frees every run's text and needs no allocation, so a tight
   // heap costs one extra paragraph continuation instead of a reboot.
-  void pushRun(RubyRun&& run) {
+  void appendRun(RubyRun&& run) {
     if (currentRuns.size() == currentRuns.capacity() && !canAllocate(currentRuns.capacity() * 2 * sizeof(RubyRun)) &&
         sink && !currentRuns.empty()) {
       sink->onParagraph(currentRuns, midParagraph);
       currentRuns.clear();
       midParagraph = true;
     }
+    currentRuns.push_back(std::move(run));
+  }
+
+  void pushRun(RubyRun&& run) {
+    pushListMarkers(run.visibleTextOffset);
     run.indentQuarters = currentIndent();
     run.scale8 = currentScale8();
     run.fontSlot = currentFontSlot();
     run.linkId = inRuby ? rubyLinkId : linkId;
-    currentRuns.push_back(std::move(run));
+    run.listRows = currentListRows();
+    appendRun(std::move(run));
   }
 
   // Jukugo ruby (one reading per character of a compound) where one reading is longer than its
@@ -667,6 +724,17 @@ struct TextExtractor {
   }
 
   bool resolveRules(const char* name, const char** atts, VerticalBlockParams& params) const {
+    bool matched = false;
+    forEachRule(name, atts, [&](const CssParser::VerticalBlockStyle& style) {
+      matched = true;
+      applyBlockStyle(style, params);
+    });
+    return matched;
+  }
+
+  // Calls visit(style) for each rule of blockStyles that matches the element, in order.
+  template <typename Visit>
+  void forEachRule(const char* name, const char** atts, Visit visit) const {
     // The element's tag and class tokens, hashed once; rules match on the same hashes.
     const uint32_t tagHash = CssParser::blockSelectorHash(name, strlen(name));
     constexpr int MAX_CLASSES = 16;
@@ -682,17 +750,14 @@ struct TextExtractor {
         if (val > start) classHashes[classCount++] = CssParser::blockSelectorHash(start, val - start);
       }
     }
-    bool matched = false;
     for (const auto& rule : *blockStyles) {
       if (rule.tagHash != 0 && rule.tagHash != tagHash) continue;
       if (rule.classHash != 0 &&
           std::find(classHashes, classHashes + classCount, rule.classHash) == classHashes + classCount) {
         continue;
       }
-      matched = true;
-      applyBlockStyle(rule.style, params);
+      visit(rule.style);
     }
-    return matched;
   }
 
   static void applyBlockStyle(const CssParser::VerticalBlockStyle& vs, VerticalBlockParams& params) {
@@ -839,10 +904,13 @@ struct TextExtractor {
       }
     }
     if (parser_rules::isVerticalBlockTag(name)) {
-      if (self->blockDepth == 0) {
-        self->flushParagraph();
+      self->flushParagraph();
+      const bool ordered = strcasecmp(name, "ol") == 0;
+      if (ordered || strcasecmp(name, "ul") == 0) {
+        self->listMarkers.open(self->elementDepth, ordered, self->resolveListType(name, atts));
+      } else if (strcasecmp(name, "li") == 0) {
+        self->openListItem(name, atts);
       }
-      self->blockDepth++;
       uint8_t quarters = 0;
       if (self->indentCount < MAX_INDENT_LEVELS && self->resolveIndent(name, atts, quarters)) {
         // Text before it keeps the indent it was written under.
@@ -956,6 +1024,7 @@ struct TextExtractor {
         // rare mid-paragraph image this places the partial text before the image, where the old
         // accumulate-then-interleave code placed the image before the whole paragraph; identical
         // for the usual block-level images.)
+        self->pushListMarkers(self->visibleTextOffset);
         self->flushParagraph();
         if (self->anchors) {
           // Every anchor recorded since the last laid-out character points at this image. Stamp it
@@ -1092,16 +1161,12 @@ struct TextExtractor {
         self->flushCurrentText();
         self->indentCount--;
       }
-      self->blockDepth--;
-      if (self->blockDepth <= 0) {
-        self->blockDepth = 0;
-        self->flushParagraph();
-      } else {
-        // A nested block ends its paragraph too. The source newline after </p> cannot be relied on: it
-        // is dropped as leading whitespace when the text ended inside an inline element (Kobo books
-        // wrap every sentence in a span). Also clears midParagraph after a streaming drain.
-        self->flushParagraph();
-      }
+      // A nested block ends its paragraph too. The source newline after </p> cannot be relied on: it
+      // is dropped as leading whitespace when the text ended inside an inline element (Kobo books
+      // wrap every sentence in a span). Also clears midParagraph after a streaming drain.
+      self->flushParagraph();
+      self->closeListItemAt(self->elementDepth);
+      self->listMarkers.close(self->elementDepth + 1);
     }
   }
 
@@ -1748,13 +1813,24 @@ struct LayoutPageSink final : ParagraphSink {
     return n;
   }
 
+  // Ends the page in progress. One that holds nothing but list markers is dropped: it belongs to an item
+  // that opens with an image page, which has no place for them.
+  void writePendingTail() {
+    VerticalPage page;
+    if (failed || !layout.finalizePendingPage(page)) return;
+    const bool onlyMarkers =
+        !page.glyphs.empty() && std::all_of(page.glyphs.begin(), page.glyphs.end(), [](const VerticalGlyph& g) {
+          return g.renderKind == VerticalGlyph::ListMarker;
+        });
+    if (!onlyMarkers) writeOne(page);
+  }
+
   // The page break before the anchor: pages so far are written, the next page starts here.
   void reachAnchor() {
     if (!anchorPreviewOnly) {
       // Written while anchorReached is still false, so none of these pages serves a request.
       flushText();
-      VerticalPage pendingTail;
-      if (!failed && layout.finalizePendingPage(pendingTail)) writeOne(pendingTail);
+      writePendingTail();
     }
     anchorReached = true;
     if (anchorPreviewOnly) return;
@@ -1949,8 +2025,7 @@ struct LayoutPageSink final : ParagraphSink {
       }
     }
     flushText();
-    VerticalPage pendingTail;
-    if (layout.finalizePendingPage(pendingTail)) writeOne(pendingTail);
+    writePendingTail();
     imagePage.visibleTextOffset = visibleTextOffset;
     writeOne(imagePage);
   }
@@ -2066,7 +2141,7 @@ struct LayoutPageSink final : ParagraphSink {
     // a run's whole string. Whitespace is not on the page, so this may run slightly behind.
     uint32_t pageChars = 0;
     for (const auto& g : p.glyphs) {
-      if (VerticalParsedText::isImageMarker(g.codepoint)) continue;
+      if (VerticalParsedText::isImageMarker(g.codepoint) || g.renderKind == VerticalGlyph::ListMarker) continue;
       const auto text = static_cast<uint32_t>(utf8Count(p.glyphTextStr(g)));
       const bool run = g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun;
       pageChars += run ? std::max<uint32_t>(text, 1) : 1 + text;

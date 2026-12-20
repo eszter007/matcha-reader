@@ -1,0 +1,252 @@
+// Vertical chapters through the whole build: HTML and CSS in, the saved pages read back.
+#include <Epub.h>
+#include <Epub/PageTextExtractor.h>
+#include <Epub/VerticalSection.h>
+#include <Epub/blocks/ImageBlock.h>
+#include <GfxRenderer.h>
+#include <HalStorage.h>
+#include <Utf8.h>
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "activities/reader/VerticalClipCells.h"
+#include "test/ScopedTempDir.h"
+
+// The images of these chapters are smaller than the page.
+void ImageBlock::fitWithin(int, int, int&, int&) {}
+
+namespace {
+
+// 10 columns of 10 cells.
+constexpr uint16_t VIEWPORT_W = 400;
+constexpr uint16_t VIEWPORT_H = 200;
+
+class VerticalChapter : public testing::Test {
+ protected:
+  void build(const std::string& body, const std::string& css = {}, const uint16_t width = VIEWPORT_W,
+             const uint32_t anchor = UINT32_MAX) {
+    epub = std::make_shared<Epub>();
+    epub->cachePath = dir.path().string();
+    epub->html = "<html><head><title>t</title></head><body>" + body + "</body></html>";
+    styles = std::make_unique<CssParser>(epub->cachePath);
+    if (!css.empty()) {
+      const std::string path = (dir.path() / "s.css").string();
+      HalFile out;
+      ASSERT_TRUE(out.open(path.c_str(), "wb"));
+      out.write(css.data(), css.size());
+      out.close();
+      HalFile in;
+      ASSERT_TRUE(in.open(path.c_str(), "rb"));
+      ASSERT_TRUE(styles->loadFromStream(in));
+      ASSERT_TRUE(styles->saveToCache());
+    }
+    epub->css = styles.get();
+    ReaderRenderSpec spec;
+    spec.viewportWidth = width;
+    spec.viewportHeight = VIEWPORT_H;
+    section = std::make_unique<VerticalSection>(epub, 0, renderer);
+    if (anchor != UINT32_MAX) section->setAnchor(anchor, false, nullptr);
+    ASSERT_TRUE(section->createSectionFile(spec));
+  }
+
+  // Each column as "row:text", a marker in brackets with its own row: "[0:1]2:牛乳". Pages end with "|".
+  std::vector<std::string> columns() {
+    std::vector<std::string> out;
+    for (int i = 0; i < section->pageCount; i++) {
+      const VerticalPage* page = section->getPage(i);
+      int column = -1;
+      bool text = false;
+      for (const VerticalGlyph& g : page->glyphs) {
+        if (g.column != column) {
+          out.emplace_back();
+          column = g.column;
+          text = false;
+        }
+        std::string& line = out.back();
+        if (g.renderKind == VerticalGlyph::ListMarker) {
+          line += "[" + std::to_string(g.row) + ":" + page->glyphText(g) + "]";
+          continue;
+        }
+        if (!text) line += std::to_string(g.row) + ":";
+        text = true;
+        if (g.codepoint != 0) {
+          utf8AppendCodepoint(g.codepoint, line);
+        } else {
+          line += page->glyphText(g);
+        }
+      }
+      if (i + 1 < section->pageCount) out.emplace_back("|");
+    }
+    return out;
+  }
+
+  ScopedTempDir dir;
+  GfxRenderer renderer;
+  std::shared_ptr<Epub> epub;
+  std::unique_ptr<CssParser> styles;
+  std::unique_ptr<VerticalSection> section;
+};
+
+using Columns = std::vector<std::string>;
+
+}  // namespace
+
+TEST_F(VerticalChapter, ListItemsHaveNumbersAndBullets) {
+  build("<p>前</p><ol><li>牛乳</li><li>本</li></ol><ul><li>梨</li></ul><p>後</p>");
+  EXPECT_EQ(columns(), (Columns{"0:前", "[0:1]2:牛乳", "[0:2]2:本", "[0:•]1:梨", "0:後"}));
+}
+
+TEST_F(VerticalChapter, TheColumnsOfAnItemHangBelowItsMarker) {
+  build("<ol><li>あいうえおかきくけこさ<p>しす</p></li></ol>");
+  EXPECT_EQ(columns(), (Columns{"[0:1]2:あいうえおかきく", "2:けこさ", "2:しす"}));
+}
+
+TEST_F(VerticalChapter, AnItemThatEndsAtTheFootLeavesNoEmptyColumn) {
+  build(
+      "<ol><li>あいうえおかきく</li><li>け</li></ol><p>あいうえおかきくけこ</p><ul><li>あいうえおかきくけ</li></"
+      "ul><p>後</p>");
+  EXPECT_EQ(columns(), (Columns{"[0:1]2:あいうえおかきく", "[0:2]2:け", "0:あいうえおかきくけこ",
+                                "[0:•]1:あいうえおかきくけ", "0:後"}));
+  const VerticalPage* page = section->getPage(0);
+  EXPECT_EQ(page->glyphs.back().column, 4);
+}
+
+TEST_F(VerticalChapter, NestedListsStepInAndTheOuterOneCountsOn) {
+  build("<ol><li>外<ul><li>中<ul><li>奥</li></ul></li></ul>続</li><li>次</li></ol>");
+  EXPECT_EQ(columns(), (Columns{"[0:1]2:外", "[2:•]3:中", "[3:•]4:奥", "2:続", "[0:2]2:次"}));
+}
+
+TEST_F(VerticalChapter, AHiddenListChangesNoNumber) {
+  build("<ol><li>一<ul hidden=\"hidden\"><li>隠</li></ul></li><li hidden=\"hidden\">隠</li><li>二</li></ol>");
+  EXPECT_EQ(columns(), (Columns{"[0:1]2:一", "[0:2]2:二"}));
+}
+
+TEST_F(VerticalChapter, TheBookChoosesTheMarker) {
+  build(
+      "<ul class=\"none\"><li>無<ul class=\"none\"><li>内</li></ul></li></ul>"
+      "<ol class=\"c\"><li>丸</li><li class=\"s\">角</li><li style=\"list-style-type:decimal\">数</li></ol>",
+      ".none{list-style-type:none} ol.c{list-style-type:circle} .s{list-style-type:square}");
+  EXPECT_EQ(columns(), (Columns{"0:無", "1:内", "[0:○]1:丸", "[0:■]1:角", "[0:1]2:数"}));
+}
+
+TEST_F(VerticalChapter, AMarkerStaysWithTheFirstTextOfItsItem) {
+  build(
+      "<ol><li>\n <p>\n "
+      "段</p></li><li><ol><li>内</li></ol></li><li></li><li><ruby>学<rt>がっこうう</rt>校<rt>こ</rt></ruby></li></ol>");
+  EXPECT_EQ(columns(), (Columns{"[0:1]2:段", "[0:2][2:1]4:内", "[0:3]", "[0:4]2:学校"}));
+  // The compound has one reading over both characters, as outside a list.
+  const VerticalPage* page = section->getPage(0);
+  EXPECT_TRUE(page->glyphs.back().style & EpdFontFamily::RUBY_CONTINUE);
+}
+
+TEST_F(VerticalChapter, AMarkerComesBeforeAnImageThatOpensTheItem) {
+  build("<ul><li><img src=\"a.png\"/>絵</li><li>文</li></ul>");
+  const VerticalPage* page = section->getPage(0);
+  ASSERT_EQ(page->glyphs.size(), 5u);
+  EXPECT_EQ(page->glyphs[0].renderKind, VerticalGlyph::ListMarker);
+  EXPECT_TRUE(VerticalParsedText::isImageMarker(page->glyphs[1].codepoint));
+  EXPECT_EQ(page->glyphs[2].codepoint, U'絵');
+  EXPECT_EQ(page->glyphs[2].row, 1);
+  EXPECT_EQ(page->glyphs[3].renderKind, VerticalGlyph::ListMarker);
+}
+
+// An image of 20 px on a page of 400 sits among the columns; on one of 40 it has a page of its own.
+TEST_F(VerticalChapter, AnImagePageLeavesNoPageWithOnlyItsMarker) {
+  const std::string html = "<ul><li><img src=\"a.png\"/></li><li><img src=\"b.png\"/></li></ul>";
+  build(html, {}, 40);
+  ASSERT_EQ(section->pageCount, 2);
+  EXPECT_TRUE(section->getPage(0)->isImagePage());
+  EXPECT_TRUE(section->getPage(1)->isImagePage());
+
+  // Laid out again from the image the reader is on, as after a change of font size.
+  build(html, {}, 40, 0);
+  EXPECT_EQ(section->pageCount, 2);
+}
+
+TEST_F(VerticalChapter, ALineBreakBeforeAnIndentedParagraphLeavesNoEmptyColumn) {
+  build("<h1>題</h1><div><p>一</p><br/><p>二</p></div>", "p{text-indent:1em}");
+  EXPECT_EQ(columns(), (Columns{"0:題", "1:一", "1:二"}));
+  EXPECT_EQ(section->getPage(0)->glyphs.back().column, 2);
+}
+
+TEST_F(VerticalChapter, EveryItemOfALongListKeepsItsNumber) {
+  std::string body = "<ol>";
+  for (int i = 1; i <= 120; i++) {
+    body += "<li>";
+    for (int k = 0; k < 1 + i % 4; k++) body += "字";
+    body += "</li>";
+  }
+  build(body + "</ol>");
+  Columns expected;
+  for (int i = 1; i <= 120; i++) {
+    std::string line = "[0:" + std::to_string(i) + "]2:";
+    for (int k = 0; k < 1 + i % 4; k++) line += "字";
+    expected.push_back(line);
+  }
+  Columns got;
+  for (const std::string& line : columns()) {
+    if (line != "|") got.push_back(line);
+  }
+  EXPECT_EQ(got, expected);
+}
+
+TEST_F(VerticalChapter, TextBeforeANestedBlockEndsItsColumn) {
+  build("<ul><li>甲<ul><li>乙</li></ul></li></ul><div>前<p>中</p>後</div>");
+  EXPECT_EQ(columns(), (Columns{"[0:•]1:甲", "[1:•]2:乙", "0:前", "0:中", "0:後"}));
+}
+
+TEST_F(VerticalChapter, PreformattedTextStartsItsOwnColumns) {
+  build("前<pre>一\n二</pre>後");
+  EXPECT_EQ(columns(), (Columns{"0:前", "0:一", "0:二", "0:後"}));
+}
+
+TEST_F(VerticalChapter, MarkersTakeNoTextPosition) {
+  // The visible text, with its positions: a marker must not move any of them.
+  const std::u32string text = U"前牛乳あいうえおかきくけこ本";
+  build("<p>前</p><ol><li>牛乳</li><li><a href=\"x.xhtml\">あいうえおかきくけこ</a></li><li>本</li></ol>");
+  struct Seen {
+    const std::u32string& text;
+    const VerticalPage* page = nullptr;
+    size_t count = 0;
+  } seen{text, section->getPage(0)};
+  forEachVerticalClipCell(
+      renderer, *seen.page, 0, 0, 0, &seen,
+      [](void* ctx, const VerticalClipCell& cell) {
+        Seen& s = *static_cast<Seen*>(ctx);
+        EXPECT_EQ(cell.startOffset, s.count);
+        EXPECT_EQ(s.page->glyphs[cell.glyphIndex].codepoint, s.text[s.count]);
+        s.count++;
+        return true;
+      },
+      0);
+  EXPECT_EQ(seen.count, text.size());
+
+  ASSERT_EQ(seen.page->links.size(), 1u);
+  size_t linked = 0;
+  for (const VerticalGlyph& g : seen.page->glyphs) {
+    linked += g.linkId != 0;
+    if (g.renderKind == VerticalGlyph::ListMarker) EXPECT_EQ(g.linkId, 0);
+  }
+  EXPECT_EQ(linked, 10u);
+  EXPECT_EQ(PageTextExtractor::fromVerticalPage(*seen.page), "前\n牛乳\nあいうえおかきくけこ\n本");
+  EXPECT_EQ(PageTextExtractor::fromVerticalPage(*seen.page, EpdFontFamily::REGULAR),
+            "前1\n牛乳2\nあいうえおかきくけこ3\n本");
+}
+
+TEST_F(VerticalChapter, APageThatStartsWithAMarkerIsFoundByItsText) {
+  std::string body = "<ol>";
+  for (int i = 0; i < 25; i++) body += "<li>\n字</li>\n";
+  build(body + "</ol>");
+  ASSERT_GE(section->pageCount, 2);
+  for (int i = 1; i < section->pageCount; i++) {
+    const auto offset = section->getVisibleTextOffsetForPage(i);
+    ASSERT_TRUE(offset);
+    EXPECT_EQ(section->getPageForVisibleTextOffset(*offset), i);
+    EXPECT_EQ(section->getPageForVisibleTextOffset(*offset - 1), i - 1);
+    EXPECT_EQ(section->getPage(i)->glyphs.front().renderKind, VerticalGlyph::ListMarker);
+  }
+}

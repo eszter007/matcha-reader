@@ -103,9 +103,14 @@ Lives beside `css_rules.cache` in the book's cache directory. It holds the verti
 table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
 scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
 
+### Version 3
+
+Layout unchanged. The block alignment byte of a rule keeps the alignment in its low half. Its high half is
+`list-style-type` + 1, 0 when the rule does not set it.
+
 ### Version 1
 
-- `u8` version (1)
+- `u8` version
 - `u32` size of `css_rules.cache` when this file was written. A different size means other rules, and the
   file is ignored.
 - Up to 4 entries (`VSTYLES_MAX_ENTRIES`) until the end of the file, one per stylesheet filter:
@@ -785,6 +790,13 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 167
+
+No change to the records. A glyph's render kind can be 5: the number or bullet of a list item. Its codepoint is
+0 and its text (`1`, `•`) is in the page's text pool. It is not part of the book's text, so nothing that counts
+characters counts it. The columns of a list item start lower than the text around the list. Text directly before
+a nested block, and `<pre>`, start their own columns. Cached chapters are laid out again.
 
 ### Version 166
 
