@@ -40,6 +40,10 @@ ChapterHtml& ChapterHtml::operator=(ChapterHtml&& other) noexcept {
 
 bool ChapterHtml::open(const char* module, const std::string& cachePath, const int spineIndex, const UnpackFn unpack,
                        const void* ctx) {
+  // Older firmware unpacked a vertical chapter to this file, which a power loss could leave behind.
+  const std::string oldVerticalTemp = cachePath + "/.tmp_v" + std::to_string(spineIndex) + ".html";
+  if (Storage.exists(oldVerticalTemp.c_str())) Storage.remove(oldVerticalTemp.c_str());
+
   const std::string finalPath = cachedPath(cachePath, spineIndex);
   // A power loss during the rename can leave the new name without its data.
   const bool cached = Storage.exists(finalPath.c_str());

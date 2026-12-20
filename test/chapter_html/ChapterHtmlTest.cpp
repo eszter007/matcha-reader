@@ -56,6 +56,21 @@ TEST_F(ChapterHtmlTest, UnpacksOnceAndReusesTheFile) {
   EXPECT_EQ(book.calls, 1);
 }
 
+TEST_F(ChapterHtmlTest, RemovesTheTempFileOfOlderVerticalBuilds) {
+  const std::string oldTemp = CACHE + "/.tmp_v4.html";
+  const std::string otherChapter = CACHE + "/.tmp_v5.html";
+  fake::addFile(oldTemp, "half a chapter");
+  fake::addFile(otherChapter, "half a chapter");
+  fake::addDir(CACHE + "/html");
+  fake::addFile(CACHED, book.text);
+
+  ChapterHtml html;
+  ASSERT_TRUE(open(html, book));
+  EXPECT_FALSE(fake::has(oldTemp));
+  EXPECT_TRUE(fake::has(otherChapter));  // removed when its chapter is opened
+  EXPECT_EQ(book.calls, 0);
+}
+
 TEST_F(ChapterHtmlTest, RetriesAFailedUnpackFromAnEmptyFile) {
   book.failures = 2;
   ChapterHtml html;
