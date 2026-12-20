@@ -18,6 +18,9 @@ enum class SideButtonAction : uint8_t {
   CreateClipping,
   SyncStatsClock,
   SyncClock,
+  Home,
+  Confirm,
+  Screenshot,
   Count
 };
 

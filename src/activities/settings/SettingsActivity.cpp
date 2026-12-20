@@ -154,6 +154,7 @@ SettingsSection sectionFor(const SettingInfo& setting) {
 bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
   const auto field = setting.valuePtr;
   const bool power = field == &CrossPointSettings::shortPwrBtn || field == &CrossPointSettings::powerUpAction ||
+                     field == &CrossPointSettings::powerDownAction ||
                      (setting.key && std::strcmp(setting.key, "doublePwrBtn") == 0);
   const bool menu = setting.key && std::strcmp(setting.key, "longPressMenuFunction") == 0;
   const bool shared = field == &CrossPointSettings::longPressButtonBehavior;

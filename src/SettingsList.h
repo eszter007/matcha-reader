@@ -345,16 +345,19 @@ inline SettingInfo buildLongPressMenuSetting() {
                                   setLongPressMenuFromDisplayValue, "longPressMenuFunction", StrId::STR_CAT_SHORTCUTS);
 }
 
-// Side-button and Power + Up actions, indexed by stored SIDE_BUTTON_ACTION value.
+// Side-button and Power + Up/Down actions, indexed by stored SIDE_BUTTON_ACTION value.
 inline std::vector<StrId> sideButtonActionLabels() {
-  return {StrId::STR_DEFAULT_VALUE,    StrId::STR_SLEEP,         StrId::STR_PREVIOUS_PAGE,
-          StrId::STR_NEXT_PAGE_OPT,    StrId::STR_FORCE_REFRESH, StrId::STR_FOOTNOTES,
-          StrId::STR_WORD_LOOKUP,      StrId::STR_STATE_OFF,     StrId::STR_SAVE_CLIPPING,
-          StrId::STR_SYNC_STATS_CLOCK, StrId::STR_CLOCK_SYNC};
+  return {StrId::STR_DEFAULT_VALUE, StrId::STR_SLEEP,
+          StrId::STR_PREVIOUS_PAGE, StrId::STR_NEXT_PAGE_OPT,
+          StrId::STR_FORCE_REFRESH, StrId::STR_FOOTNOTES,
+          StrId::STR_WORD_LOOKUP,   StrId::STR_STATE_OFF,
+          StrId::STR_SAVE_CLIPPING, StrId::STR_SYNC_STATS_CLOCK,
+          StrId::STR_CLOCK_SYNC,    StrId::STR_EOB_HOME,
+          StrId::STR_CONFIRM,       StrId::STR_SCREENSHOT_BUTTON};
 }
 
 // Default first where offered, then Off. Default (the side buttons' page turn) is not a role
-// Power + Up can have.
+// Power + Up/Down can have.
 inline std::vector<uint8_t> sideButtonOrder(const bool powerUp) {
   std::vector<uint8_t> order;
   if (!powerUp) order.push_back(CrossPointSettings::SIDE_BTN_DEFAULT);
@@ -363,7 +366,15 @@ inline std::vector<uint8_t> sideButtonOrder(const bool powerUp) {
                              CrossPointSettings::SIDE_BTN_SLEEP, CrossPointSettings::SIDE_BTN_REFRESH,
                              CrossPointSettings::SIDE_BTN_FOOTNOTES, CrossPointSettings::SIDE_BTN_WORD_LOOKUP,
                              CrossPointSettings::SIDE_BTN_CREATE_CLIPPING,
-                             CrossPointSettings::SIDE_BTN_SYNC_STATS_CLOCK, CrossPointSettings::SIDE_BTN_SYNC_CLOCK});
+                             CrossPointSettings::SIDE_BTN_SYNC_STATS_CLOCK, CrossPointSettings::SIDE_BTN_SYNC_CLOCK,
+                             CrossPointSettings::SIDE_BTN_HOME, CrossPointSettings::SIDE_BTN_CONFIRM});
+  return order;
+}
+
+// Power + Down can also keep the built-in screenshot action.
+inline std::vector<uint8_t> powerDownButtonOrder() {
+  auto order = sideButtonOrder(/*powerUp=*/true);
+  order.insert(order.begin(), CrossPointSettings::SIDE_BTN_SCREENSHOT);
   return order;
 }
 
@@ -372,10 +383,10 @@ inline std::vector<uint8_t> sideButtonOrder(const bool powerUp) {
 // without a Home key, which have no other button for them.
 inline std::vector<uint8_t> shortPowerButtonOrder() {
   std::vector<uint8_t> order = {
-      CrossPointSettings::IGNORE,        CrossPointSettings::PWR_PREV_PAGE,   CrossPointSettings::PAGE_TURN,
-      CrossPointSettings::SLEEP,         CrossPointSettings::FORCE_REFRESH,   CrossPointSettings::FOOTNOTES,
-      CrossPointSettings::WORD_LOOKUP,   CrossPointSettings::CREATE_CLIPPING, CrossPointSettings::PWR_SYNC_STATS_CLOCK,
-      CrossPointSettings::PWR_SYNC_CLOCK};
+      CrossPointSettings::IGNORE,         CrossPointSettings::PWR_PREV_PAGE,   CrossPointSettings::PAGE_TURN,
+      CrossPointSettings::SLEEP,          CrossPointSettings::FORCE_REFRESH,   CrossPointSettings::FOOTNOTES,
+      CrossPointSettings::WORD_LOOKUP,    CrossPointSettings::CREATE_CLIPPING, CrossPointSettings::PWR_SYNC_STATS_CLOCK,
+      CrossPointSettings::PWR_SYNC_CLOCK, CrossPointSettings::PWR_HOME};
   if (BoardConfig::hasTouch()) order.push_back(CrossPointSettings::PWR_CONFIRM);
   // The EEGO A4 offers them on the power button as well.
   if (BoardConfig::hasTouch() && (!BoardConfig::hasHomeKey() || BoardConfig::isEegoA4())) {
@@ -390,7 +401,7 @@ inline std::vector<StrId> shortPowerButtonLabels() {
   return {StrId::STR_STATE_OFF,        StrId::STR_SLEEP,           StrId::STR_NEXT_PAGE_OPT, StrId::STR_FORCE_REFRESH,
           StrId::STR_FOOTNOTES,        StrId::STR_WORD_LOOKUP,     StrId::STR_CONFIRM,       StrId::STR_PREVIOUS_PAGE,
           StrId::STR_SAVE_CLIPPING,    StrId::STR_BOOKMARK_OPTION, StrId::STR_KOSYNC,        StrId::STR_READER_MENU,
-          StrId::STR_SYNC_STATS_CLOCK, StrId::STR_CLOCK_SYNC,      StrId::STR_FRONTLIGHT};
+          StrId::STR_SYNC_STATS_CLOCK, StrId::STR_CLOCK_SYNC,      StrId::STR_FRONTLIGHT,    StrId::STR_EOB_HOME};
 }
 
 // Power double click (hasPowerDoubleClick()): the short-click actions plus Frontlight where there is one.

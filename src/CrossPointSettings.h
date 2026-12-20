@@ -123,6 +123,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     SIDE_BTN_CREATE_CLIPPING = 8,
     SIDE_BTN_SYNC_STATS_CLOCK = 9,
     SIDE_BTN_SYNC_CLOCK = 10,
+    SIDE_BTN_HOME = 11,
+    SIDE_BTN_CONFIRM = 12,
+    SIDE_BTN_SCREENSHOT = 13,
     SIDE_BUTTON_ACTION_COUNT
   };
   static_assert(static_cast<uint8_t>(SideButtonAction::Default) == SIDE_BTN_DEFAULT);
@@ -136,6 +139,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   static_assert(static_cast<uint8_t>(SideButtonAction::CreateClipping) == SIDE_BTN_CREATE_CLIPPING);
   static_assert(static_cast<uint8_t>(SideButtonAction::SyncStatsClock) == SIDE_BTN_SYNC_STATS_CLOCK);
   static_assert(static_cast<uint8_t>(SideButtonAction::SyncClock) == SIDE_BTN_SYNC_CLOCK);
+  static_assert(static_cast<uint8_t>(SideButtonAction::Home) == SIDE_BTN_HOME);
+  static_assert(static_cast<uint8_t>(SideButtonAction::Confirm) == SIDE_BTN_CONFIRM);
+  static_assert(static_cast<uint8_t>(SideButtonAction::Screenshot) == SIDE_BTN_SCREENSHOT);
   static_assert(static_cast<uint8_t>(SideButtonAction::Count) == SIDE_BUTTON_ACTION_COUNT);
 
   // Pre-1.5 single "Side Button Layout" setting, kept only so fromJson() can migrate a stored
@@ -222,6 +228,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     PWR_SYNC_CLOCK = 13,
     // Upstream's 10: the X4 Pro double-click default, appended like the entries above.
     PWR_FRONTLIGHT = 14,
+    PWR_HOME = 15,
     SHORT_PWRBTN_COUNT
   };
 
@@ -392,6 +399,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Power + Side Up, a SIDE_BUTTON_ACTION. Sleep, Refresh and the syncs work on any screen; the
   // rest only in a book. Default is never offered: the combination has no built-in role.
   uint8_t powerUpAction = SIDE_BTN_NONE;
+  // Power + Side Down. Defaults to screenshot to preserve existing behavior.
+  uint8_t powerDownAction = SIDE_BTN_SCREENSHOT;
   uint8_t homeButtonTapAction = static_cast<uint8_t>(HomeButtonAction::Home);
   uint8_t homeButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::ToggleFrontlight);
   uint8_t homeButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::ReaderMenu);

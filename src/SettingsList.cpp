@@ -247,6 +247,9 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_POWER_UP_ACTION, &CrossPointSettings::powerUpAction, sideButtonActionLabels(),
                          "powerUpAction", StrId::STR_CAT_SHORTCUTS)
            .withEnumOrder(sideButtonOrder(/*powerUp=*/true)));
+  emit(SettingInfo::Enum(StrId::STR_POWER_DOWN_ACTION, &CrossPointSettings::powerDownAction, sideButtonActionLabels(),
+                         "powerDownAction", StrId::STR_CAT_SHORTCUTS)
+           .withEnumOrder(powerDownButtonOrder()));
   // Power double click: every board whose power button is not also its Confirm.
   if (CrossPointSettings::hasPowerDoubleClick()) emit(buildDoublePowerButtonSetting());
   // Word Lookup keeps index 5 on every board -- it is Matcha's and already persisted.
