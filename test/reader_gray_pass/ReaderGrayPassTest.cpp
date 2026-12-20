@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 
 #include <cstdlib>
-#include <new>
 #include <string>
 
 #include "ReaderGrayPass.h"
@@ -16,9 +15,9 @@ int succeedFirst = 0;
 size_t psramBytes = 0;
 }  // namespace
 
-void* operator new[](const size_t size, const std::nothrow_t&) noexcept {
+uint8_t* allocateBytes(const size_t size) {
   if (size >= failFrom && succeedFirst-- <= 0) return nullptr;
-  return std::malloc(size);
+  return new uint8_t[size]();
 }
 
 void HalMemory::PsramDeleter::operator()(uint8_t* buffer) const { std::free(buffer); }

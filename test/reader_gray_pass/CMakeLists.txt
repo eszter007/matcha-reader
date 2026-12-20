@@ -9,7 +9,6 @@ foreach(variant Internal Psram)
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${REPO_ROOT}/src/activities/reader
     ${REPO_ROOT}/lib/hal
-    ${REPO_ROOT}/lib/Memory
   )
   target_link_libraries(${target} PRIVATE crosspoint_test_common GTest::gtest_main)
   if(variant STREQUAL "Psram")
