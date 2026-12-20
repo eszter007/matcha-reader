@@ -3233,8 +3233,11 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   // phantom ancestor.
   self->cssPath.pop();
 
-  // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state
-  if (strcmp(name, "rt") == 0) {
+  const bool insideSkippedSubtree = self->depth - 1 >= self->skipUntilDepth;
+
+  // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state. Hidden ones take the
+  // common path below, which ends the skip.
+  if (!insideSkippedSubtree && strcmp(name, "rt") == 0) {
     self->collectingRubyText = false;
     if (self->inRuby && self->currentTextBlock) {
       const int currentWordCount = static_cast<int>(self->currentTextBlock->size());
@@ -3280,7 +3283,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     self->depth -= 1;
     return;
   }
-  if (strcmp(name, "ruby") == 0 && self->inRuby) {
+  if (!insideSkippedSubtree && strcmp(name, "ruby") == 0 && self->inRuby) {
     // Mono-ruby element (per-kanji <rt>s): also record the compound as one pair, so
     // 林檎/りんご is found even though the book annotated 林/りん and 檎/ご.
     if (self->rubyElemRunCount >= 2) {
@@ -3311,7 +3314,6 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   const bool styleWillChange = willPopStyleStack || willClearBold || willClearItalic;
   const bool headerOrBlockTag = isHeaderOrBlock(name);
   const bool tableStructuralTag = isTableStructuralTag(name);
-  const bool insideSkippedSubtree = self->depth - 1 >= self->skipUntilDepth;
 
   if (!insideSkippedSubtree && self->tableDepth > 1 && strcmp(name, "table") == 0) {
     if (self->partWordBufferIndex > 0) {
