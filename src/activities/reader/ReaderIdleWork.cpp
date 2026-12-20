@@ -175,7 +175,8 @@ bool ReaderIdleWork::stepCharCount(const PageRest& rest, const std::shared_ptr<E
     nextCharCountSpine = spine + 1;
     charCountsChanged.store(true, std::memory_order_relaxed);
     LOG_DBG("ERS", "Counted spine %d: %u chars in %lums", spine, static_cast<unsigned>(chars), millis() - t0);
-    if (++unsavedCharCounts >= SAVE_EVERY) {
+    // The last file is left to the branch above, which saves and asks for the redraw.
+    if (++unsavedCharCounts >= SAVE_EVERY && charCounts.nextUnknown(nextCharCountSpine) >= 0) {
       charCounts.save(*epub);
       unsavedCharCounts = 0;
     }

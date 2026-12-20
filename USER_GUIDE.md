@@ -1184,7 +1184,7 @@ You can also pick any chapter from the **[Reader Menu](#5-reader-menu)**.
 
 ### Auto Page Turn
 
-Auto Page Turn moves to the next page on its own, so you can read without touching the device. Open the **[Reader Menu](#5-reader-menu)**, choose **Auto Turn (Pages Per Minute)** and pick a speed: 1, 3, 6 or 12 pages per minute. Choose **Off** to stop.
+Auto Page Turn moves to the next page on its own, so you can read without touching the device. Open the **[Reader Menu](#5-reader-menu)**, choose **Auto Turn (Pages Per Minute)** and pick a speed: 1, 3, 6 or 12 pages per minute. It starts when you close the menu, in books and in manga. To stop, press **Confirm** or **Back**, or tap the middle of the page on a touch device.
 
 ### Tilt Page Turn (X3 only)
 
@@ -1292,7 +1292,7 @@ The menu shows these entries, top to bottom. Some only appear when they apply to
 * **Text:** the font size (the small and large A step it down and up), the font, **Focus Reading**, and **More text settings** for the full list (word spacing, hyphenation, indents and more). Japanese and Chinese books show **Furigana** (**Pinyin / Zhuyin** in Chinese books) instead of Focus Reading, and while it is on, **Furigana Size** (40% to 70% of the text, 50% by default) for this book only.
 * **Page:** line spacing, margins, alignment and orientation as small page pictures: tap one to choose it. Japanese and Chinese books get **Vertical Text** (lines or columns) instead of alignment.
 
-With buttons, Left and Right move between the dock's controls and Select uses one. In the Text and Page panels, Up and Down choose a row, and Left and Right change it one step at a time, which reaches every value, not just the ones the pictures show. On the Text panel's Font and More text settings rows, Left and Right switch to the next panel instead; on the Page panel, go back to the dock to change panel. Back steps from a panel to the dock, and from the dock to the page.
+With buttons, Left and Right move between the dock's controls and Select uses one. In the Text and Page panels, Up and Down choose a row. On the Page panel, Left and Right move from one picture to the next, e.g. from +20% to +45% line spacing. For the values in between, open **Text → More text settings**. The page changes when you press Select or Back, which also closes the menu. On the Text panel, Left and Right turn **Focus Reading** or **Furigana** on and off; on the other rows they switch to the next panel. From the Page panel, press Down on the last row to reach the panel buttons at the bottom, then choose one with Left and Right and press Select. Back steps from a panel to the dock, and from the dock to the page.
 
 ### 5.1 Chapter Selection
 

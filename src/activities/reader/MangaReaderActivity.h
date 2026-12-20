@@ -333,7 +333,8 @@ class MangaReaderActivity final : public PagedReaderActivity {
   // cannot be read.
   bool resolveFullPageGeom(const std::string& imgPath, const ImageToFramebufferDecoder& decoder,
                            const PixelCacheIO::Reader& cache, FullPageGeom& out);
-  void showFullPageInGray(const CachedImage& image);
+  // False when the gray planes overwrote the page in the framebuffer: there was no memory for a copy.
+  bool showFullPageInGray(const CachedImage& image);
   void renderPanelZoom();
   // Decoder for the current panel's crop, with its size in panelDims. Null when there is no usable
   // crop, so the full page is shown instead.
