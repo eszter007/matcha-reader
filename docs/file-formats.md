@@ -753,6 +753,25 @@ if (parsedSize != fileSize) {
 }
 ```
 
+## `html/<spine>.html` (unpacked chapter HTML)
+
+The chapter's HTML as stored in the book, unpacked the first time the chapter is laid out. For a TXT or
+Markdown book it is the HTML made by `TxtToHtml`, which starts with a version tag: another tag or file size
+deletes it. No reader setting changes the file. `sections/` and `vsections/` builds both read it, so a new
+font size, margin or text direction does not unpack the chapter again. It is removed with the book's cache.
+
+The file is written as `html/.tmp_<spine>.html` and renamed when it is complete. A leftover `.tmp_` file is
+overwritten when that chapter is unpacked again. A file that is empty or does not parse is deleted and
+unpacked again by the next build.
+
+If an SD error stops the rename halfway, the `.tmp_` file can stay, pointing to the same clusters as the final
+file. The build leaves it alone, because deleting it would free the data of both. Clearing the cache later
+deletes both names and can free the same clusters twice, so check the card on a computer after such an error
+(`Could not move ... into the cache` in the serial log).
+
+Space: the uncompressed size of each chapter that was laid out. The sum for a book is listed by
+`unzip -l book.epub` for its XHTML files.
+
 ## `vsections/<spine>.bin` (vertical section cache)
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by

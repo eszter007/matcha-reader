@@ -1,6 +1,7 @@
 #include "FootnoteTextExtractor.h"
 
 #include <Epub.h>
+#include <Epub/ChapterHtml.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <expat.h>
@@ -123,7 +124,7 @@ bool extract(const Epub& epub, const int currentSpineIndex, const std::string& h
   // makes the panel survive a tight heap, since the inflate is what fails first there.
   // Otherwise stage the item ourselves, reusing the previous lookup's staging when the target
   // is unchanged (a chapter's notes nearly all share one).
-  const std::string cachedHtml = epub.getCachePath() + "/html/" + std::to_string(spineIdx) + ".html";
+  const std::string cachedHtml = ChapterHtml::cachedPath(epub.getCachePath(), spineIdx);
   const unsigned long stageStart = millis();
   const bool cacheHit = Storage.exists(cachedHtml.c_str());
   const std::string parsePath = cacheHit ? cachedHtml : epub.getCachePath() + "/fn_tmp.html";

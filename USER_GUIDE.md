@@ -2169,7 +2169,7 @@ book. If a book crashes while opening, the next start goes to Home on its own.
 **Broken cache or settings:** delete the `.crosspoint` folder on the SD card. This also removes your reading
 positions, saved Wi-Fi networks and settings. Your reading insights are kept. To lose less, delete only part of it:
 `settings.json` resets your settings, `state.json` resets what the device remembers between restarts, and the
-`epub_*` folders hold each book's prepared pages and reading position. A book's folder name includes its file size
-and date, so copying a changed file over a book starts that book fresh. Folders made by older firmware are renamed
-the first time the book is opened or shown, so reading positions are kept after an update. The folder of a replaced
-book stays on the card until you clear the cache.
+`epub_*` folders hold each book's unpacked text, prepared pages and reading position. A book's folder name
+includes its file size and date, so copying a changed file over a book starts that book fresh. Folders made by
+older firmware are renamed the first time the book is opened or shown, so reading positions are kept after an
+update. The folder of a replaced book stays on the card until you clear the cache.

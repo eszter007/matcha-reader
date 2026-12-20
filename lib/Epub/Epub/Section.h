@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "ChapterHtml.h"
 #include "Epub.h"
 #include "FootnoteEntry.h"
 #include "PageCountEstimate.h"
@@ -43,14 +44,11 @@ class Section {
   // doubling past 1024 pages needs 24 KB contiguous, and a failed allocation aborts. The deque
   // (like the parser's anchor list) takes one ~0.5 KB node as soon as the build starts.
   struct BuildContext {
+    ChapterHtml html;  // before the parser, which holds the file open
     std::unique_ptr<ChapterHtmlSlimParser> parser;
     std::deque<PageLutEntry> lut;
-    std::string parsePath;
     std::string contentBase;
     std::string imageBasePath;
-    std::string htmlPath;
-    std::string tmpHtmlPath;
-    bool reusedHtml = false;
     CssParser* cssParser = nullptr;
     // HTML byte progress, for estimating the section's total page count while it's still building.
     uint32_t bytesConsumed = 0;

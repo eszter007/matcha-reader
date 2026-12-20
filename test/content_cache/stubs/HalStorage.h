@@ -1,6 +1,6 @@
 #pragma once
 
-// In-memory SD card for content_cache: files and folders by full path.
+// In-memory SD card for content_cache and chapter_html: files and folders by full path.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fake {
@@ -18,11 +19,23 @@ struct Node {
 };
 inline std::map<std::string, std::shared_ptr<Node>> nodes;
 inline bool failReads = false;
+inline bool failReadOpens = false;
 inline std::string failRemove;
+inline bool failRename = false;
+// What a failed rename leaves under the new name.
+enum class RenameLeaves { Nothing, EmptyFile, SharedData, OnlyNewName };
+inline RenameLeaves renameLeaves = RenameLeaves::Nothing;
+inline int failOpens = 0;   // this many openFileForWrite() calls fail
+inline int failCloses = 0;  // this many close() calls on a written file fail
 inline void reset() {
   nodes.clear();
   failReads = false;
+  failReadOpens = false;
   failRemove.clear();
+  failRename = false;
+  renameLeaves = RenameLeaves::Nothing;
+  failOpens = 0;
+  failCloses = 0;
 }
 inline void addDir(const std::string& path) {
   auto n = std::make_shared<Node>();
@@ -46,8 +59,9 @@ class HalFile {
   bool isDirectory() const { return node && node->directory; }
   bool close() {
     node.reset();
-    return true;
+    return !std::exchange(written, false) || fake::failCloses == 0 || fake::failCloses-- == 0;
   }
+  size_t size() const { return node ? node->bytes.size() : 0; }
   size_t getName(char* name, size_t len) {
     const std::string base = path.substr(path.rfind('/') + 1);
     std::snprintf(name, len, "%s", base.c_str());
@@ -71,6 +85,7 @@ class HalFile {
     if (!node) return 0;
     const auto* b = static_cast<const uint8_t*>(buf);
     node->bytes.insert(node->bytes.end(), b, b + count);
+    written = true;
     return count;
   }
   HalFile openNextFile() {
@@ -88,6 +103,7 @@ class HalFile {
   std::string path;
   std::shared_ptr<fake::Node> node;
   uint64_t at = 0;
+  bool written = false;
   std::string lastChild;
 };
 
@@ -96,14 +112,33 @@ class HalStorage {
   bool exists(const char* path) { return fake::has(path); }
   HalFile open(const char* path) { return fake::has(path) ? HalFile(path, fake::nodes[path]) : HalFile(); }
   bool openFileForRead(const char*, const std::string& path, HalFile& out) {
-    if (!fake::has(path) || fake::nodes[path]->directory) return false;
+    if (fake::failReadOpens || !fake::has(path) || fake::nodes[path]->directory) return false;
     out = HalFile(path, fake::nodes[path]);
     return true;
   }
   bool openFileForWrite(const char*, const std::string& path, HalFile& out) {
+    if (fake::failOpens > 0 && fake::failOpens-- > 0) return false;
     fake::addFile(path, "");
     out = HalFile(path, fake::nodes[path]);
     return true;
+  }
+  bool mkdir(const char* path) {
+    if (!fake::has(path)) fake::addDir(path);
+    return true;
+  }
+  bool rename(const char* from, const char* to) {
+    if (!fake::has(from) || fake::has(to)) return false;
+    if (fake::failRename) {
+      if (fake::renameLeaves == fake::RenameLeaves::EmptyFile) fake::addFile(to, "");
+      if (fake::renameLeaves == fake::RenameLeaves::SharedData) fake::nodes[to] = fake::nodes[from];
+      if (fake::renameLeaves == fake::RenameLeaves::OnlyNewName) {
+        fake::nodes[to] = fake::nodes[from];
+        fake::nodes.erase(from);
+      }
+      return false;
+    }
+    fake::nodes[to] = fake::nodes[from];
+    return fake::nodes.erase(from) != 0;
   }
   bool remove(const char* path) { return fake::nodes.erase(path) != 0; }
   bool removeDir(const char* path) {
