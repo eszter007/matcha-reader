@@ -435,6 +435,52 @@ TEST(SdCardFontTest, PagesCanUseAll255KernClasses) {
   EXPECT_EQ(0, epd->getKerning(0x100, 0x1FC));
 }
 
+TEST(SdCardFontTest, PagesWithScatteredKernClassesReadTheRightMatrixCells) {
+  struct Case {
+    uint8_t classCount;
+    size_t largestBlock;  // a small one reads the matrix row by row
+  };
+  struct HeapReportGuard {
+    ~HeapReportGuard() { ESP.largestBlock = 200 * 1024; }
+  } guard;
+  for (const Case& c : {Case{100, 200 * 1024}, Case{100, 8 * 1024}, Case{255, 200 * 1024}}) {
+    SCOPED_TRACE(testing::Message() << int{c.classCount} << " classes, largest block " << c.largestBlock);
+    // U+0100 onwards use classes 3, 4, ... on both sides.
+    const uint16_t extraEntries = c.classCount - 2;
+    makeKerningFont(extraEntries, c.classCount, 0);
+    const size_t matrixAt = 64 + 24 + 7 * sizeof(EpdGlyph) + (2 + extraEntries) * 3 * 2;
+    const auto cell = [&](uint32_t left, uint32_t right) {
+      return static_cast<int8_t>((left * 31 + right * 7) % 251 - 125);
+    };
+    for (uint32_t left = 1; left <= c.classCount; ++left) {
+      for (uint32_t right = 1; right <= c.classCount; ++right) {
+        sdFontTestFile[matrixAt + (left - 1) * c.classCount + right - 1] = static_cast<uint8_t>(cell(left, right));
+      }
+    }
+    std::vector<uint32_t> classes;
+    std::string text = "AB";  // left class 1, right class 1
+    for (const uint32_t id : {3U, 31U, 32U, 33U, 63U, 64U, 100U, 127U, 128U, 254U, 255U}) {
+      if (id > c.classCount) continue;
+      classes.push_back(id);
+      text += latinPage("", 0x100 + id - 3, 1);
+    }
+    SdCardFont font;
+    ASSERT_TRUE(font.load("fixture"));
+    ESP.largestBlock = c.largestBlock;
+    font.prewarm(text.c_str(), 1, false, true, false);
+    ESP.largestBlock = 200 * 1024;
+    const EpdFont* epd = font.getEpdFont();
+    for (const uint32_t left : classes) {
+      EXPECT_EQ(cell(left, 1), epd->getKerning(0x100 + left - 3, 'B')) << left;
+      EXPECT_EQ(cell(1, left), epd->getKerning('A', 0x100 + left - 3)) << left;
+      for (const uint32_t right : classes) {
+        EXPECT_EQ(cell(left, right), epd->getKerning(0x100 + left - 3, 0x100 + right - 3)) << left << "," << right;
+      }
+    }
+    EXPECT_EQ(0, epd->getKerning('A', 0x100 + 4 - 3));  // class 4 is not on the page
+  }
+}
+
 TEST(SdCardFontTest, AFailedKernBuildKeepsTheLigatures) {
   makeKerningFont(253, 255, 0, true);
   SdCardFont font;
@@ -818,6 +864,36 @@ TEST(SdCardFontTest, RunsAboveTheBmpAreLookedUpOnTheCard) {
   EXPECT_FALSE(font.coversCodepoint(0x20000));
   sdFontTestOpens = true;
   EXPECT_TRUE(font.coversCodepoint(0x20000));
+}
+
+TEST(SdCardFontTest, RunsAboveTheBmpTakeNoMemoryInTheFullTable) {
+  // 65,536 glyphs do not fit the compact table: two runs in the BMP, one run per glyph above it.
+  std::vector<::Run> runs = {{0x20, 0xD7E0}, {0xE000, 0x1FFE}};
+  const uint32_t aboveBmp = 65536 - runs[0].length - runs[1].length;
+  for (uint32_t i = 0; i < aboveBmp; ++i) runs.push_back({0x20000 + i * 2, 1});
+  sdFontTestFile.assign(64 + runs.size() * 12, 0);
+  std::memcpy(sdFontTestFile.data(), "CPFONT\0\0", 8);
+  put16(8, CPFONT_VERSION);
+  sdFontTestFile[12] = 1;
+  put32(36, runs.size());
+  put32(40, 65536);
+  put32(56, 64);
+  uint32_t glyph = 0;
+  for (size_t i = 0; i < runs.size(); ++i) {
+    put32(64 + i * 12, runs[i].first);
+    put32(64 + i * 12 + 4, runs[i].first + runs[i].length - 1);
+    put32(64 + i * 12 + 8, glyph);
+    glyph += runs[i].length;
+  }
+  ArrayTrace trace;
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  ASSERT_EQ(2U, trace.sizes.size());  // style record, interval table
+  EXPECT_EQ(2 * sizeof(EpdUnicodeInterval), trace.sizes[1]);
+  EXPECT_TRUE(font.coversCodepoint(0xFFFD));
+  EXPECT_FALSE(font.coversCodepoint(0xFFFE));
+  EXPECT_TRUE(font.coversCodepoint(runs.back().first));
+  EXPECT_FALSE(font.coversCodepoint(0x20001));
 }
 
 TEST(SdCardFontTest, FailedPrewarmAllocationsLeaveTheFontUsable) {

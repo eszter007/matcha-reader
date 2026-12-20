@@ -450,8 +450,8 @@ class SdCardFont {
   bool buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, uint32_t cpCount);
   // Steps of buildMiniKernMatrix().
   struct PageKernClasses;
-  static void numberPageKernClasses(const PerStyle& s, const uint32_t* codepoints, uint32_t cpCount,
-                                    PageKernClasses& classes);
+  static void collectPageKernClasses(const PerStyle& s, const uint32_t* codepoints, uint32_t cpCount,
+                                     PageKernClasses& classes);
   static void fillMiniKernClasses(PerStyle& s, const uint32_t* codepoints, uint32_t cpCount,
                                   const PageKernClasses& classes, uint16_t& leftEntries, uint16_t& rightEntries);
   // Caller holds fontFileMutex_. On failure the mini kern tables are freed.
