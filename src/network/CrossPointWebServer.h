@@ -150,7 +150,8 @@ class CrossPointWebServer {
   void handleFontDelete();
 
   FontUpload fontUpload;
-  bool fontUploadOk = false;  // The last upload put its font in place
+  static constexpr const char* NO_FONT_FILE = "No file received";
+  const char* fontUploadError = NO_FONT_FILE;  // nullptr if the last upload put its font in place
 
   // OPDS server handlers
   void handleGetOpdsServers() const;

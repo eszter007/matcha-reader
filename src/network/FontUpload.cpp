@@ -9,6 +9,7 @@
 
 namespace {
 constexpr size_t MAGIC_SIZE = 8;
+constexpr const char* INVALID_FONT = "Invalid font file";
 
 // True if the first MAGIC_SIZE bytes of a font file match its type.
 bool hasFontMagic(const uint8_t* data, const bool isVector) {
@@ -25,6 +26,7 @@ bool FontUpload::begin(const char* path, const bool vector) {
   isVector = vector;
   magicChecked = false;
   bufferPos = 0;
+  failure = CARD_ERROR;
   // Restore the old font before its .part file is overwritten: this upload can fail too.
   if (SdCardFontRegistry::isReplaceInterrupted(fontPath) && !Storage.recoverWrittenFile(path)) {
     LOG_ERR("WEB", "Could not restore font: %s", path);
@@ -34,6 +36,7 @@ bool FontUpload::begin(const char* path, const bool vector) {
   buffer = makeUniqueNoThrow<uint8_t[]>(BUFFER_SIZE);
   if (!buffer) {
     LOG_ERR("WEB", "OOM: font upload buffer");
+    failure = "Not enough memory. Try again.";
     return false;
   }
   if (!Storage.openFileForWrite("WEB", partPath(), file)) {
@@ -66,6 +69,7 @@ bool FontUpload::write(const uint8_t* data, size_t length) {
     if (!magicChecked && bufferPos >= MAGIC_SIZE) {
       if (!hasFontMagic(buffer.get(), isVector)) {
         LOG_ERR("WEB", "Invalid font magic bytes");
+        failure = INVALID_FONT;
         abort();
         return false;
       }
@@ -81,7 +85,10 @@ bool FontUpload::write(const uint8_t* data, size_t length) {
 
 bool FontUpload::finish() {
   if (!active()) return false;
-  if (!magicChecked) LOG_ERR("WEB", "Font file too small");
+  if (!magicChecked) {
+    LOG_ERR("WEB", "Font file too small");
+    failure = INVALID_FONT;
+  }
   if (!magicChecked || !flush()) {
     abort();
     return false;
@@ -95,13 +102,7 @@ bool FontUpload::finish() {
     Storage.remove(part.c_str());
     return false;
   }
-  if (!Storage.replaceFile(part.c_str(), fontPath.c_str())) {
-    LOG_ERR("WEB", "Font replace failed: %s", fontPath.c_str());
-    // The installed font can be stuck as .bak: the font scan restores it if the .part file is there too.
-    if (!Storage.exists((fontPath + ".bak").c_str())) Storage.remove(part.c_str());
-    return false;
-  }
-  return true;
+  return SdCardFontRegistry::replaceFont(fontPath);
 }
 
 void FontUpload::abort() {
