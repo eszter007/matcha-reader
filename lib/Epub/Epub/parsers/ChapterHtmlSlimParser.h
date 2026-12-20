@@ -58,6 +58,7 @@ class ChapterHtmlSlimParser {
   // The open <ruby> is tool-generated and its annotation is dropped (see generatedRubyHidden).
   bool rubyDropped = false;
   int rubyStartWordIndex = -1;
+  int rubyHiddenBaseEnd = -1;  // word after the base of the last hidden <rt> in this <ruby>
   bool collectingRubyText = false;
   std::string rubyTextBuffer;
   std::unique_ptr<Page> currentPage = nullptr;

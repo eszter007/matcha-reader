@@ -2429,6 +2429,7 @@ bool ChapterHtmlSlimParser::startRubyTag(const XML_Char* name, const XML_Char** 
     inRuby = true;
     rubyDropped = generatedRubyHidden && ruby::hasGeneratedClass(atts);
     rubyStartWordIndex = currentTextBlock ? static_cast<int>(currentTextBlock->size()) : 0;
+    rubyHiddenBaseEnd = -1;
     rubyElemBase.clear();
     rubyElemRuby.clear();
     rubyElemRunCount = 0;
@@ -2965,6 +2966,10 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
 
   // Skip elements with display:none before all fast paths (tables, links, etc.).
   if (cssStyle.hasDisplay() && cssStyle.display == CssDisplay::None) {
+    if (self->inRuby && self->currentTextBlock && strcmp(name, "rt") == 0) {
+      self->flushWordBeforeInline();
+      self->rubyHiddenBaseEnd = static_cast<int>(self->currentTextBlock->size());
+    }
     self->skipElement();
     return;
   }
@@ -3270,6 +3275,10 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     self->collectingRubyText = false;
     if (self->inRuby && self->currentTextBlock) {
       const int currentWordCount = static_cast<int>(self->currentTextBlock->size());
+      // Text after a hidden <rt> is a base of its own. Without any, both <rt> annotate the same base.
+      if (self->rubyHiddenBaseEnd > self->rubyStartWordIndex && self->rubyHiddenBaseEnd < currentWordCount) {
+        self->rubyStartWordIndex = self->rubyHiddenBaseEnd;
+      }
       const int baseWordCount = currentWordCount - self->rubyStartWordIndex;
       std::string cleanRuby = trimAndNormalize(self->rubyTextBuffer);
       if (!cleanRuby.empty()) {
