@@ -2061,9 +2061,7 @@ void EpubReaderActivity::openReaderMenu() {
       }
     }
     overlay = Overlay::Toolbar;
-    focusedTool = 0;
-    panelHoldJumped = false;
-    panelCursorShown = !mappedInput.hasTouch();
+    cursor_.reopenToolbar(!mappedInput.hasTouch());
     toolbarUi->begin();
     discardOverlayPage();
     requestUpdate();
@@ -7224,26 +7222,18 @@ void EpubReaderActivity::openFootnotesPanel() {
 // ---------------------------------------------------------------------------
 
 namespace {
-// The Text panel's pictures stand for these values; buttons step through every value.
-constexpr uint8_t kSpacingPicks[] = {CrossPointSettings::LINE_SPACING_100, CrossPointSettings::LINE_SPACING_120,
-                                     CrossPointSettings::LINE_SPACING_145, CrossPointSettings::LINE_SPACING_175};
-constexpr uint8_t kMarginPicks[] = {CrossPointSettings::SCREEN_MARGIN_MIN, 15, 30};
-static_assert(kMarginPicks[2] <= CrossPointSettings::SCREEN_MARGIN_MAX, "margin pictures in range");
-static_assert(std::size(kSpacingPicks) < ReaderToolbarUi::kOptionStride &&
-                  CrossPointSettings::ORIENTATION_COUNT < ReaderToolbarUi::kOptionStride,
-              "options fit the event packing");
-// Justify, left, centre, right: the PARAGRAPH_ALIGNMENT values the pictures draw. Book's
-// own style stays in the full text settings.
-constexpr int kAlignPicks = 4;
-
-// The picture closest to `value`, so a value set between two pictures still lights one.
-template <size_t N>
-int nearestPick(const uint8_t (&picks)[N], const int value) {
-  int best = 0;
-  for (size_t i = 1; i < N; ++i) {
-    if (std::abs(picks[i] - value) < std::abs(picks[best] - value)) best = static_cast<int>(i);
+// Where `pt`, or the size nearest to it, is in `sizes`.
+int pointSizeIndex(const std::vector<uint8_t>& sizes, const uint8_t pt) {
+  const uint8_t cur = snapToNearestPointSize(sizes, pt);
+  int idx = 0;
+  for (size_t i = 0; i < sizes.size(); ++i) {
+    if (sizes[i] == cur) idx = static_cast<int>(i);
   }
-  return best;
+  return idx;
+}
+
+uint8_t steppedPointSize(const std::vector<uint8_t>& sizes, const uint8_t pt, const int step) {
+  return sizes[std::clamp(pointSizeIndex(sizes, pt) + step, 0, static_cast<int>(sizes.size()) - 1)];
 }
 }  // namespace
 
@@ -7322,25 +7312,22 @@ std::string EpubReaderActivity::currentChapterTitle() const {
   return tr(STR_UNNAMED);
 }
 
-int EpubReaderActivity::textControls(TextControl* out) const {
-  int n = 0;
-  const bool cjk = isCjkBook();
-  const bool vertical = cjk || showVerticalToggle();
-  if (overlay == Overlay::Text) {
-    out[n++] = TextControl::Size;
-    out[n++] = TextControl::Font;
-    if (vertical) out[n++] = TextControl::Furigana;
-    if (vertical && useFurigana()) out[n++] = TextControl::FuriganaSize;
-    if (!cjk) out[n++] = TextControl::FocusReading;
-    out[n++] = TextControl::MoreSettings;
-  } else {
-    out[n++] = TextControl::LineSpacing;
-    out[n++] = TextControl::Margins;
-    if (!cjk) out[n++] = TextControl::Alignment;
-    out[n++] = TextControl::Orientation;
-    if (vertical) out[n++] = TextControl::Writing;
-  }
-  return n;
+panelcontrols::Book EpubReaderActivity::panelBook() const {
+  return {.cjk = isCjkBook(),
+          .chinese = isChineseBook(),
+          .canBeVertical = showVerticalToggle(),
+          .furigana = useFurigana(),
+          .furiganaSize = furiganaSize(),
+          .focusReading = SETTINGS.focusReadingEnabled != 0};
+}
+
+panelcontrols::PageValues EpubReaderActivity::pageValues() const {
+  return {.fontPointSize = SETTINGS.fontPointSize,
+          .lineSpacing = SETTINGS.lineSpacing,
+          .screenMargin = SETTINGS.screenMargin,
+          .paragraphAlignment = SETTINGS.paragraphAlignment,
+          .orientation = SETTINGS.orientation,
+          .vertical = useVerticalText()};
 }
 
 void EpubReaderActivity::changeTextControl(const TextControl control, const int option, const int step) {
@@ -7350,50 +7337,31 @@ void EpubReaderActivity::changeTextControl(const TextControl control, const int 
                                   SETTINGS.paragraphAlignment, SETTINGS.focusReadingEnabled};
   };
   const auto before = layoutState();
-  const auto cycle = [](const int value, const int delta, const int count) { return (value + delta + count) % count; };
   switch (control) {
     case TextControl::Size: {
       const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), fontScript());
       if (sizes.empty()) return;
-      const uint8_t cur = snapToNearestPointSize(sizes, SETTINGS.fontPointSize);
-      int idx = 0;
-      for (size_t i = 0; i < sizes.size(); ++i) {
-        if (sizes[i] == cur) idx = static_cast<int>(i);
-      }
-      const int delta = option >= 0 ? (option == 0 ? -1 : 1) : step;
-      const int next = std::clamp(idx + delta, 0, static_cast<int>(sizes.size()) - 1);
-      if (sizes[next] == SETTINGS.fontPointSize) return;
-      SETTINGS.fontPointSize = sizes[next];
+      const uint8_t next = steppedPointSize(sizes, SETTINGS.fontPointSize, option >= 0 ? (option == 0 ? -1 : 1) : step);
+      if (next == SETTINGS.fontPointSize) return;
+      SETTINGS.fontPointSize = next;
       break;
     }
     case TextControl::LineSpacing:
-      SETTINGS.lineSpacing = option >= 0
-                                 ? kSpacingPicks[option % std::size(kSpacingPicks)]
-                                 : static_cast<uint8_t>(std::clamp(SETTINGS.lineSpacing + step, 0,
-                                                                   CrossPointSettings::LINE_COMPRESSION_COUNT - 1));
+      SETTINGS.lineSpacing = panelcontrols::changedLineSpacing(SETTINGS.lineSpacing, option, step);
       break;
     case TextControl::Margins:
-      SETTINGS.screenMargin =
-          option >= 0
-              ? kMarginPicks[option % std::size(kMarginPicks)]
-              : static_cast<uint8_t>(std::clamp(SETTINGS.screenMargin + step * CrossPointSettings::SCREEN_MARGIN_STEP,
-                                                static_cast<int>(CrossPointSettings::SCREEN_MARGIN_MIN),
-                                                static_cast<int>(CrossPointSettings::SCREEN_MARGIN_MAX)));
+      SETTINGS.screenMargin = panelcontrols::changedMargin(SETTINGS.screenMargin, option, step);
       break;
     case TextControl::Alignment:
-      SETTINGS.paragraphAlignment = static_cast<uint8_t>(
-          option >= 0
-              ? option % kAlignPicks
-              : cycle(SETTINGS.paragraphAlignment < kAlignPicks ? SETTINGS.paragraphAlignment : 0, step, kAlignPicks));
+      SETTINGS.paragraphAlignment = panelcontrols::changedAlignment(SETTINGS.paragraphAlignment, option, step);
       break;
     case TextControl::FocusReading:
       SETTINGS.focusReadingEnabled = SETTINGS.focusReadingEnabled ? 0 : 1;
       break;
     case TextControl::Orientation: {
-      const int target = option >= 0 ? option % CrossPointSettings::ORIENTATION_COUNT
-                                     : cycle(SETTINGS.orientation, step, CrossPointSettings::ORIENTATION_COUNT);
+      const uint8_t target = panelcontrols::changedOrientation(SETTINGS.orientation, option, step);
       if (target == SETTINGS.orientation) return;
-      applyOrientation(static_cast<uint8_t>(target));
+      applyOrientation(target);
       discardOverlayPage();  // laid out for the old orientation
       requestUpdate();
       return;
@@ -7474,11 +7442,7 @@ void EpubReaderActivity::showSizePopup() {
   std::vector<std::string> labels;
   labels.reserve(sizes.size());
   for (const uint8_t size : sizes) labels.push_back(std::to_string(size) + " pt");
-  const uint8_t cur = snapToNearestPointSize(sizes, SETTINGS.fontPointSize);
-  int curIdx = 0;
-  for (size_t i = 0; i < sizes.size(); ++i) {
-    if (sizes[i] == cur) curIdx = static_cast<int>(i);
-  }
+  const int curIdx = pointSizeIndex(sizes, SETTINGS.fontPointSize);
   overlayPopup.show(StrId::STR_FONT_SIZE, labels, curIdx, [this, sizes](int idx) {
     if (idx < 0 || idx >= static_cast<int>(sizes.size())) return;
     applyPageDraft();  // first, or closing the toolbar would put the drafted size back
@@ -7489,58 +7453,19 @@ void EpubReaderActivity::showSizePopup() {
 }
 
 void EpubReaderActivity::stepPageDraft(const TextControl control, const int step) {
-  if (!pageDraft_.active) {
-    pageDraft_ = {true,
-                  SETTINGS.fontPointSize,
-                  SETTINGS.lineSpacing,
-                  SETTINGS.screenMargin,
-                  SETTINGS.paragraphAlignment,
-                  SETTINGS.orientation,
-                  static_cast<int8_t>(useVerticalText() ? 1 : 0)};
+  if (!pageDraft_.active()) pageDraft_.start(pageValues());
+  if (control != TextControl::Size) {
+    pageDraft_.step(control, step);
+    return;
   }
-  const auto cycle = [](const int value, const int delta, const int count) { return (value + delta + count) % count; };
-  PageDraft& d = pageDraft_;
-  switch (control) {
-    case TextControl::Size: {
-      const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), fontScript());
-      if (sizes.empty()) break;
-      const uint8_t cur = snapToNearestPointSize(sizes, d.fontPointSize);
-      int idx = 0;
-      for (size_t i = 0; i < sizes.size(); ++i) {
-        if (sizes[i] == cur) idx = static_cast<int>(i);
-      }
-      d.fontPointSize = sizes[std::clamp(idx + step, 0, static_cast<int>(sizes.size()) - 1)];
-      break;
-    }
-    // Picture to picture, so each press moves the frame (More text settings has the values between).
-    case TextControl::LineSpacing:
-      d.lineSpacing = kSpacingPicks[std::clamp(nearestPick(kSpacingPicks, d.lineSpacing) + step, 0,
-                                               static_cast<int>(std::size(kSpacingPicks)) - 1)];
-      break;
-    case TextControl::Margins:
-      d.screenMargin = kMarginPicks[std::clamp(nearestPick(kMarginPicks, d.screenMargin) + step, 0,
-                                               static_cast<int>(std::size(kMarginPicks)) - 1)];
-      break;
-    case TextControl::Alignment:
-      d.paragraphAlignment =
-          static_cast<uint8_t>(cycle(d.paragraphAlignment < kAlignPicks ? d.paragraphAlignment : 0, step, kAlignPicks));
-      break;
-    case TextControl::Orientation:
-      d.orientation = static_cast<uint8_t>(cycle(d.orientation, step, CrossPointSettings::ORIENTATION_COUNT));
-      break;
-    case TextControl::Writing:
-      d.vertical = static_cast<int8_t>(1 - d.vertical);
-      break;
-    default:
-      break;
-  }
+  const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), fontScript());
+  if (!sizes.empty()) pageDraft_.setPointSize(steppedPointSize(sizes, pageDraft_.values().fontPointSize, step));
 }
 
 // One re-layout for every Page change the buttons drafted.
 void EpubReaderActivity::applyPageDraft() {
-  if (!pageDraft_.active) return;
-  const PageDraft d = pageDraft_;
-  pageDraft_.active = false;
+  if (!pageDraft_.active()) return;
+  const panelcontrols::PageValues d = pageDraft_.take();
   if (d.fontPointSize != SETTINGS.fontPointSize || d.lineSpacing != SETTINGS.lineSpacing ||
       d.screenMargin != SETTINGS.screenMargin || d.paragraphAlignment != SETTINGS.paragraphAlignment) {
     SETTINGS.fontPointSize = d.fontPointSize;
@@ -7554,8 +7479,8 @@ void EpubReaderActivity::applyPageDraft() {
     discardOverlayPage();
     requestUpdate();
   }
-  if (d.vertical != (useVerticalText() ? 1 : 0)) {
-    applyVerticalFuriganaOverride(d.vertical, -1);
+  if (d.vertical != useVerticalText()) {
+    applyVerticalFuriganaOverride(d.vertical ? 1 : 0, -1);
     discardOverlayPage();
     requestUpdate();
   }
@@ -7639,7 +7564,7 @@ void EpubReaderActivity::openTextSettingsFromPanel() {
     followTextProfileChanges();
     applyReaderTextSettings();
     overlay = Overlay::Text;  // back to the Text panel
-    panelIndex = 0;
+    cursor_.setRow(0);
     if (toolbarUi) toolbarUi->begin();  // the picker drew its own FUI screen
     requestUpdate();                    // re-render page + Text panel
   });
@@ -7713,37 +7638,35 @@ void EpubReaderActivity::openOverlay(Overlay target) {
   overlay = target;
   if (previous == Overlay::None) {
     toolbarUi->begin();
-    pageDraft_.active = false;
-    translateAvailable_ = gemini::hasKey();
+    pageDraft_.drop();
+    cursor_.setTranslateShown(gemini::hasKey());
   }
-  // Buttons show a cursor from the start; touch boards only once a button moves it.
-  panelCursorShown = !mappedInput.hasTouch();
-  panelToolRowFocused = false;
+  const bool cursorShown = !mappedInput.hasTouch();
   switch (target) {
     case Overlay::Toolbar:
-      focusedTool = 0;
-      toolbarControl = ReaderToolbarUi::kFocusFirstTool;
+      cursor_.openToolbar(cursorShown);
       break;
-    case Overlay::Contents:
-      panelIndex = std::max(0, currentTocIndex());
+    case Overlay::Contents: {
       // Fresh viewport opening on the current chapter, cursor shown or not.
-      toolbarUi->nav().reset(panelIndex);
-      toolbarUi->nav().top = panelIndex;
+      const int row = std::max(0, currentTocIndex());
+      cursor_.openPanel(row, cursorShown);
+      toolbarUi->nav().reset(row);
+      toolbarUi->nav().top = row;
       break;
+    }
     case Overlay::Text:
     case Overlay::Page:
-      panelIndex = 0;
+      cursor_.openPanel(0, cursorShown);
       toolbarUi->nav().reset();
       break;
     case Overlay::More:
-      panelIndex = 0;
+      cursor_.openPanel(0, cursorShown);
       buildMoreActions();
       toolbarUi->nav().reset();
       break;
     default:
       break;
   }
-  panelHoldJumped = false;
   overlayReady_.store(true, std::memory_order_release);
   setupLock.reset();
 
@@ -7875,9 +7798,9 @@ void EpubReaderActivity::renderOverlay() {
   ReaderToolbarUi::Model model;
   // The dock's button cursor is tap-first (same convention as the panel lists): it only
   // shows once a button has moved it. On a panel the open tool is underlined instead.
-  model.toolbarFocus = (overlay == Overlay::Toolbar || panelToolRowFocused) && panelCursorShown ? toolbarControl : -1;
-  model.activeTool = overlay == Overlay::Toolbar ? -1 : focusedTool;
-  model.hideTranslate = !translateAvailable_;
+  model.toolbarFocus = cursor_.drawnControl(overlay == Overlay::Toolbar);
+  model.activeTool = overlay == Overlay::Toolbar ? -1 : cursor_.openTool();
+  model.hideTranslate = !cursor_.translateShown();
   // Strings the model points at live here until render() returns.
   std::string chapterTitle, pageInfo, fontName;
 
@@ -7904,7 +7827,7 @@ void EpubReaderActivity::renderOverlay() {
   }
   // Tap-first: the cursor is only drawn once a button has moved it, so a
   // tapped row does not stay inverted after its action.
-  model.selectedIndex = panelCursorShown && !panelToolRowFocused ? panelIndex : -1;
+  model.selectedIndex = cursor_.drawnRow();
   if (overlay == Overlay::Contents) {
     model.itemCount = epub->getTocItemsCount();
     model.rowText = [this](int i) {
@@ -7913,22 +7836,6 @@ void EpubReaderActivity::renderOverlay() {
       return std::string(depth, ' ') + item.title;
     };
   } else if (controlPanelOpen()) {
-    using Row = ReaderToolbarUi::TextRow;
-    TextControl* controls = panelControls_;
-    const int count = textControls(controls);
-    Row* rows = panelRows_;
-    // A control can drop out (Writing off removes it): keep the cursor on a row that exists.
-    panelIndex = std::min(panelIndex, count - 1);
-    char sizeValue[8];
-    // A draft shows what closing the toolbar will apply.
-    const bool draft = pageDraft_.active;
-    snprintf(sizeValue, sizeof(sizeValue), "%u",
-             static_cast<unsigned>(draft ? pageDraft_.fontPointSize : SETTINGS.fontPointSize));
-    const uint8_t lineSpacing = draft ? pageDraft_.lineSpacing : SETTINGS.lineSpacing;
-    const uint8_t screenMargin = draft ? pageDraft_.screenMargin : SETTINGS.screenMargin;
-    const uint8_t alignment = draft ? pageDraft_.paragraphAlignment : SETTINGS.paragraphAlignment;
-    const uint8_t orientation = draft ? pageDraft_.orientation : SETTINGS.orientation;
-    const bool vertical = draft ? pageDraft_.vertical == 1 : useVerticalText();
     if (bookHasFonts_ && SETTINGS.bookFontSelected()) {
       fontName = tr(STR_BOOK_FONT);
     } else if (SETTINGS.sdFontFamilyName[0] != '\0') {
@@ -7936,85 +7843,13 @@ void EpubReaderActivity::renderOverlay() {
     } else {
       fontName = tr(STR_NOTO_SERIF);
     }
-    for (int i = 0; i < count; ++i) {
-      Row& r = rows[i];
-      switch (controls[i]) {
-        case TextControl::Size:
-          r = {Row::Kind::Stepper, Row::Picture::None, tr(STR_SIZE), sizeValue, 0, -1};
-          break;
-        case TextControl::Font:
-          r = {Row::Kind::Chooser, Row::Picture::None, tr(STR_FONT), fontName.c_str(), 0, -1};
-          break;
-        case TextControl::LineSpacing:
-          r = {Row::Kind::Options,
-               Row::Picture::LineSpacing,
-               tr(STR_LINE_SPACING),
-               nullptr,
-               static_cast<uint8_t>(std::size(kSpacingPicks)),
-               static_cast<int8_t>(nearestPick(kSpacingPicks, lineSpacing))};
-          break;
-        case TextControl::Margins:
-          r = {Row::Kind::Options,
-               Row::Picture::Margins,
-               tr(STR_MARGINS),
-               nullptr,
-               static_cast<uint8_t>(std::size(kMarginPicks)),
-               static_cast<int8_t>(nearestPick(kMarginPicks, screenMargin))};
-          break;
-        case TextControl::Alignment:
-          r = {Row::Kind::Options, Row::Picture::Alignment,
-               tr(STR_ALIGNMENT),  nullptr,
-               kAlignPicks,        static_cast<int8_t>(alignment < kAlignPicks ? alignment : -1)};
-          break;
-        case TextControl::Orientation:
-          r = {Row::Kind::Options,
-               Row::Picture::Orientation,
-               tr(STR_ORIENTATION_SHORT),
-               nullptr,
-               CrossPointSettings::ORIENTATION_COUNT,
-               static_cast<int8_t>(orientation)};
-          break;
-        case TextControl::Writing:
-          r = {Row::Kind::Options,
-               Row::Picture::Writing,
-               tr(STR_VERTICAL_TEXT_LABEL),
-               nullptr,
-               2,
-               static_cast<int8_t>(vertical ? 1 : 0)};
-          break;
-        case TextControl::Furigana:
-          r = {Row::Kind::Toggle,
-               Row::Picture::None,
-               isChineseBook() ? tr(STR_PINYIN_LABEL) : tr(STR_FURIGANA_LABEL),
-               nullptr,
-               0,
-               static_cast<int8_t>(useFurigana() ? 1 : 0)};
-          break;
-        case TextControl::FuriganaSize:
-          snprintf(furiganaSizeLabel_, sizeof(furiganaSizeLabel_), tr(STR_PERCENT_VALUE_FORMAT),
-                   static_cast<unsigned>((ruby::SIZE_SCALES[furiganaSize()] * 100 + 128) / 256));
-          r = {Row::Kind::Chooser,
-               Row::Picture::None,
-               isChineseBook() ? tr(STR_PINYIN_SIZE) : tr(STR_FURIGANA_SIZE),
-               furiganaSizeLabel_,
-               0,
-               -1};
-          break;
-        case TextControl::FocusReading:
-          r = {Row::Kind::Toggle,
-               Row::Picture::None,
-               tr(STR_FOCUS_READING),
-               nullptr,
-               0,
-               static_cast<int8_t>(SETTINGS.focusReadingEnabled ? 1 : 0)};
-          break;
-        case TextControl::MoreSettings:
-          r = {Row::Kind::Chooser, Row::Picture::None, tr(STR_MORE_TEXT_SETTINGS), nullptr, 0, -1};
-          break;
-      }
-    }
-    model.textRows = rows;
-    model.textRowCount = count;
+    // A draft shows what closing the toolbar will apply.
+    controlRows_.build(controlPanel(), panelBook(), pageDraft_.active() ? pageDraft_.values() : pageValues(),
+                       fontName.c_str());
+    // A control can drop out (Writing off removes it): keep the cursor on a row that exists.
+    cursor_.setRow(std::min(cursor_.row(), controlRows_.count() - 1));
+    model.textRows = controlRows_.rows();
+    model.textRowCount = controlRows_.count();
     model.pageGrid = overlay == Overlay::Page;
     toolbarUi->setModel(model);
     toolbarUi->render();
@@ -8098,7 +7933,7 @@ bool EpubReaderActivity::handleToolbarTouch(const ReaderToolbarUi::Routed& route
       closeOverlayToPage();
       return true;
     case ReaderToolbarUi::Event::Tool:
-      toolbarControl = ReaderToolbarUi::kFocusFirstTool + routed.value;
+      cursor_.setControlTool(routed.value);
       openTool(routed.value);
       return true;
     case ReaderToolbarUi::Event::Bookmark:
@@ -8131,25 +7966,20 @@ void EpubReaderActivity::handleToolbarButtons() {
   const bool nextControl = mappedInput.wasLongPressed(MappedInputManager::Button::ScreenRight, 0) ||
                            mappedInput.wasLongPressed(MappedInputManager::Button::ScreenDown, 0);
   if (previousControl || nextControl) {
-    constexpr int kCount = ReaderToolbarUi::kFocusCount;
-    do {
-      toolbarControl = (toolbarControl + (nextControl ? 1 : kCount - 1)) % kCount;
-    } while (toolbarControl >= ReaderToolbarUi::kFocusFirstTool &&
-             !toolShown(toolbarControl - ReaderToolbarUi::kFocusFirstTool));
-    panelCursorShown = true;
+    cursor_.stepControl(nextControl);
     redrawOverlay();
     return;
   }
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 0)) {
-    if (toolbarControl == ReaderToolbarUi::kFocusPrevChapter) {
+    if (cursor_.control() == ReaderMenuCursor::kPrevChapter) {
       scrubToSpine(currentSpineIndex - 1);
-    } else if (toolbarControl == ReaderToolbarUi::kFocusNextChapter) {
+    } else if (cursor_.control() == ReaderMenuCursor::kNextChapter) {
       scrubToSpine(currentSpineIndex + 1);
-    } else if (toolbarControl == ReaderToolbarUi::kFocusBookmark) {
+    } else if (cursor_.control() == ReaderMenuCursor::kBookmark) {
       addBookmark();
       redrawOverlay();
     } else {
-      openTool(toolbarControl - ReaderToolbarUi::kFocusFirstTool);
+      openTool(cursor_.controlTool());
     }
     return;
   }
@@ -8157,7 +7987,7 @@ void EpubReaderActivity::handleToolbarButtons() {
 
 EpubReaderActivity::PanelRows EpubReaderActivity::currentPanelRows() const {
   PanelRows rows;
-  rows.textCount = controlPanelOpen() ? textControls(rows.textCtl) : 0;
+  rows.textCount = controlPanelOpen() ? panelcontrols::list(controlPanel(), panelBook(), rows.textCtl) : 0;
   rows.count = overlay == Overlay::Contents ? epub->getTocItemsCount()
                : controlPanelOpen()         ? rows.textCount
                                             : static_cast<int>(moreItems.size());
@@ -8168,24 +7998,25 @@ EpubReaderActivity::PanelRows EpubReaderActivity::currentPanelRows() const {
 // Activate the highlighted row: change a value / jump to a chapter / run an
 // action. Shared by the Confirm button and a row tap.
 void EpubReaderActivity::activatePanelRow(const PanelRows& rows) {
-  if (panelIndex < 0 || panelIndex >= rows.count) return;
+  const int row = cursor_.row();
+  if (row < 0 || row >= rows.count) return;
   if (controlPanelOpen()) {
     // Select: a picker for Size and Font, More opens the text settings, a toggle flips. On the
     // Page panel it applies what Left/Right drafted.
-    const TextControl control = rows.textCtl[panelIndex];
+    const TextControl control = rows.textCtl[row];
     if (control == TextControl::Size) {
       showSizePopup();
-    } else if (overlay == Overlay::Page && pageDraft_.active) {
+    } else if (overlay == Overlay::Page && pageDraft_.active()) {
       // Applied on the way out: a vertical chapter re-lays out without the panel on top.
       closeOverlayToPage();
-    } else if (overlay == Overlay::Page && panelCursorShown) {
+    } else if (overlay == Overlay::Page && cursor_.shown()) {
       // Buttons with nothing drafted: Left/Right choose, Confirm only applies.
     } else {
       changeTextControl(control, -1, 1);
     }
   } else if (overlay == Overlay::Contents) {
     applyPageDraft();
-    const auto item = epub->getTocItem(panelIndex);
+    const auto item = epub->getTocItem(row);
     if (item.spineIndex != -1) {
       rememberJumpOrigin();
       RenderLock lock;
@@ -8199,20 +8030,19 @@ void EpubReaderActivity::activatePanelRow(const PanelRows& rows) {
     discardOverlayPage();
     requestUpdate();
   } else if (overlay == Overlay::More) {
-    activateMoreRow(panelIndex);
+    activateMoreRow(row);
   }
 }
 
 // Steps up to the toolbar -- the Back button and a tap on the page above
 // the sheet.
 void EpubReaderActivity::dismissPanel() {
-  if (pageDraft_.active) {
+  if (pageDraft_.active()) {
     closeOverlayToPage();  // applies the draft, see activatePanelRow()
     return;
   }
-  panelToolRowFocused = false;
+  cursor_.leavePanel();
   overlay = Overlay::Toolbar;
-  toolbarControl = ReaderToolbarUi::kFocusFirstTool + focusedTool;
   // Restore the snapshotted page under the toolbar instead of re-rendering
   // it (2+ refreshes -> one FAST). Re-store right away so another panel
   // round-trip can restore again.
@@ -8237,8 +8067,8 @@ void EpubReaderActivity::pagePanelList(const PanelRows& rows, const int directio
   if (rows.count <= 0) return;
   if (controlPanelOpen()) return;  // shown whole, never paged
   const bool moved = toolbarUi->nav().scrollBy(direction * rows.pageRows, rows.count);
-  if (panelCursorShown) {
-    panelIndex = std::clamp(panelIndex + direction * rows.pageRows, 0, rows.count - 1);
+  if (cursor_.shown()) {
+    cursor_.scrollRows(direction * rows.pageRows, rows.count);
     redrawOverlay();
     return;
   }
@@ -8252,13 +8082,13 @@ bool EpubReaderActivity::handlePanelTouch(const ReaderToolbarUi::Routed& routed,
       return true;
     case ReaderToolbarUi::Event::Tool:
       // Sheet-bottom tool switcher: hop straight to another panel (or translate).
-      if (routed.value != focusedTool) openTool(routed.value);
+      if (routed.value != cursor_.openTool()) openTool(routed.value);
       return true;
     case ReaderToolbarUi::Event::Option: {
       const int row = routed.value / ReaderToolbarUi::kOptionStride;
       if (controlPanelOpen() && row >= 0 && row < rows.textCount) {
-        panelIndex = row;
-        panelToolRowFocused = false;
+        cursor_.setRow(row);
+        cursor_.leaveToolRow();
         // The Size stepper only drafts the number; the toolbar closing lays the book out once.
         if (rows.textCtl[row] == TextControl::Size) {
           stepPageDraft(TextControl::Size, routed.value % ReaderToolbarUi::kOptionStride == 0 ? -1 : 1);
@@ -8271,10 +8101,10 @@ bool EpubReaderActivity::handlePanelTouch(const ReaderToolbarUi::Routed& routed,
       return true;
     }
     case ReaderToolbarUi::Event::Row:
-      panelToolRowFocused = false;
+      cursor_.leaveToolRow();
       if (controlPanelOpen()) {
-        panelIndex = routed.value;
-        panelCursorShown = false;
+        cursor_.setRow(routed.value);
+        cursor_.hide();
         activatePanelRow(rows);
         return true;
       }
@@ -8285,8 +8115,8 @@ bool EpubReaderActivity::handlePanelTouch(const ReaderToolbarUi::Routed& routed,
         pagePanelList(rows, routed.y >= renderer.getScreenHeight() - (renderer.getScreenHeight() * 62) / 200 ? 1 : -1);
         return true;
       }
-      panelIndex = routed.value;
-      panelCursorShown = false;
+      cursor_.setRow(routed.value);
+      cursor_.hide();
       activatePanelRow(rows);
       return true;
     default:
@@ -8304,77 +8134,45 @@ bool EpubReaderActivity::handlePanelTouch(const ReaderToolbarUi::Routed& routed,
   return routed.routed;  // consumed by the chrome (title band, dead space)
 }
 
-void EpubReaderActivity::stepPanelToolRow(const bool nextPanel) {
-  constexpr int kTools = ReaderToolbarUi::kToolCount;
-  int tool = toolbarControl - ReaderToolbarUi::kFocusFirstTool;
-  do {
-    tool = (tool + (nextPanel ? 1 : kTools - 1)) % kTools;
-  } while (!toolShown(tool));
-  toolbarControl = ReaderToolbarUi::kFocusFirstTool + tool;
-  redrawOverlay();
-}
-
-void EpubReaderActivity::confirmPanelToolRow() {
-  const int tool = toolbarControl - ReaderToolbarUi::kFocusFirstTool;
-  if (tool == focusedTool) {
-    panelToolRowFocused = false;
-    redrawOverlay();
-  } else {
-    openTool(tool);
-  }
-}
-
 void EpubReaderActivity::changeRowOrPanel(const PanelRows& rows, const bool nextPanel) {
-  if (controlPanelOpen() && panelIndex >= 0 && panelIndex < rows.textCount) {
-    const TextControl control = rows.textCtl[panelIndex];
+  const int row = cursor_.row();
+  if (controlPanelOpen() && row >= 0 && row < rows.textCount) {
+    const TextControl control = rows.textCtl[row];
     // Page rows: Left/Right draft the value; only the panel redraws until it is applied.
     if (overlay == Overlay::Page) {
-      panelCursorShown = true;
+      cursor_.show();
       stepPageDraft(control, nextPanel ? 1 : -1);
       redrawOverlay();
       return;
     }
     // Text toggles flip; Size and Font take Confirm and their picker.
     if (control == TextControl::Furigana || control == TextControl::FocusReading) {
-      panelCursorShown = true;
+      cursor_.show();
       changeTextControl(control, -1, 1);
       return;
     }
   }
   // Otherwise they switch to the next tool with a panel (Translate has none).
-  int tool = focusedTool;
-  do {
-    tool = (tool + (nextPanel ? 1 : ReaderToolbarUi::kToolCount - 1)) % ReaderToolbarUi::kToolCount;
-  } while (kToolPanels[tool] == Overlay::None);
-  openTool(tool);
+  openTool(cursor_.neighbourPanelTool(nextPanel));
 }
 
 // Up/Down (side) move the cursor; past either end it reaches the tool row. A tap steps one row,
-// holding past PANEL_HOLD_MS jumps PANEL_HOLD_STEP rows in one go, which is how you cross a
+// holding past PANEL_HOLD_MS jumps ReaderMenuCursor::kHoldRows rows in one go, which is how you cross a
 // hundreds-of-chapters contents list without a press per row. The jump fires once on the hold
 // and swallows the release that ends it, so it never doubles up with the tap step.
 void EpubReaderActivity::movePanelCursor(const int count, const bool pressedUp, const bool pressedDown) {
   if (count > 0) {
     if (pressedUp || pressedDown) {
-      panelCursorShown = true;
-      if ((pressedDown && panelIndex >= count - 1) || (pressedUp && panelIndex <= 0)) {
-        panelToolRowFocused = true;
-        toolbarControl = ReaderToolbarUi::kFocusFirstTool + focusedTool;
-      } else {
-        panelIndex += pressedUp ? -1 : 1;
-      }
+      cursor_.stepRow(pressedUp, pressedDown, count);
       redrawOverlay();
       return;
     }
 
     const bool up = mappedInput.isPressed(MappedInputManager::Button::ScreenUp);
     const bool down = mappedInput.isPressed(MappedInputManager::Button::ScreenDown);
-    if (!up && !down) panelHoldJumped = false;
-    if (!panelHoldJumped && (up || down) && mappedInput.getHeldTime() >= PANEL_HOLD_MS) {
-      const int step = down ? PANEL_HOLD_STEP : -PANEL_HOLD_STEP;
-      panelIndex = std::clamp(panelIndex + step, 0, count - 1);
-      panelHoldJumped = true;
-      panelCursorShown = true;
+    if (!up && !down) cursor_.holdReleased();
+    if (!cursor_.holdJumped() && (up || down) && mappedInput.getHeldTime() >= PANEL_HOLD_MS) {
+      cursor_.holdJump(down, count);
       redrawOverlay();
       return;
     }
@@ -8394,14 +8192,18 @@ void EpubReaderActivity::handlePanelButtons(const PanelRows& rows) {
   const bool confirm = mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 0);
 
   // The tool row below the rows: Left/Right pick a tool, Confirm opens it, Up/Down go back to the rows.
-  if (panelToolRowFocused) {
+  if (cursor_.onToolRow()) {
     if (previousPanel || nextPanel) {
-      stepPanelToolRow(nextPanel);
+      cursor_.stepTool(nextPanel);
+      redrawOverlay();
+    } else if (confirm && cursor_.controlTool() != cursor_.openTool()) {
+      openTool(cursor_.controlTool());
     } else if (confirm) {
-      confirmPanelToolRow();
+      cursor_.leaveToolRow();
+      redrawOverlay();
     } else if ((pressedUp || pressedDown) && rows.count > 0) {
-      panelToolRowFocused = false;
-      panelIndex = pressedUp ? rows.count - 1 : 0;
+      cursor_.leaveToolRow();
+      cursor_.setRow(pressedUp ? rows.count - 1 : 0);
       redrawOverlay();
     }
     return;
@@ -8604,15 +8406,15 @@ void EpubReaderActivity::activateMoreRow(int row) {
 
 void EpubReaderActivity::openTool(const int tool) {
   using MA = EpubReaderMenuActivity::MenuAction;
-  if (tool == ReaderToolbarUi::kTranslateTool) {
-    if (!translateAvailable_) return;
+  if (tool == ReaderMenuCursor::kTranslateTool) {
+    if (!cursor_.translateShown()) return;
     // An image-only page has nothing to translate: stay on the dock, as the list menu greys it out.
     if (currentPageText().empty()) return;
     runOverlayLeafAction(MA::TRANSLATE_PAGE);
     return;
   }
-  focusedTool = tool;
-  openOverlay(kToolPanels[tool % ReaderToolbarUi::kToolCount]);
+  cursor_.setOpenTool(tool);
+  openOverlay(kToolPanels[tool % ReaderMenuCursor::kToolCount]);
 }
 
 void EpubReaderActivity::runOverlayLeafAction(const EpubReaderMenuActivity::MenuAction action) {

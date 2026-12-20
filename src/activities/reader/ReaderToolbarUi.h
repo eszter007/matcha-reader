@@ -3,6 +3,7 @@
 #include <functional>
 #include <string>
 
+#include "ReaderMenuCursor.h"
 #include "components/UiAppHost.h"
 #include "components/lists/list.h"
 
@@ -40,17 +41,8 @@ class ReaderToolbarUi : public UiAppHost {
     Option = 8
   };
 
-  static constexpr int kToolCount = 5;  // Contents, Text, Page, Translate, More
-  static constexpr int kTranslateTool = 3;
   // Event::Option packs a control row and its option as row * kOptionStride + option.
   static constexpr int kOptionStride = 16;
-  // Toolbar button cursor: the chapter steps, the bookmark, then the tools.
-  static constexpr int kFocusPrevChapter = 0;
-  static constexpr int kFocusNextChapter = 1;
-  static constexpr int kFocusBookmark = 2;
-  static constexpr int kFocusFirstTool = 3;
-  static constexpr int kFocusCount = kFocusFirstTool + kToolCount;
-
   // One Text or Page panel row: a label and the control that changes it. On the Page panel the
   // Options rows show page pictures.
   struct TextRow {
@@ -71,7 +63,7 @@ class ReaderToolbarUi : public UiAppHost {
     const char* chapterTitle = nullptr;
     const char* pageInfo = nullptr;  // "p. 12/40 · 51%"
     int progressPermille = 0;        // 0..1000 book progress (scrub handle)
-    int toolbarFocus = -1;           // button cursor (kFocus*), -1 = none shown; on a panel, its tool row
+    int toolbarFocus = -1;           // ReaderMenuCursor control, -1 = none shown; on a panel, its tool row
     bool bookmarked = false;         // the page carries a bookmark
     // Panel
     int itemCount = 0;

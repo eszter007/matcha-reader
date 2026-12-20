@@ -215,10 +215,10 @@ void ReaderToolbarUi::screenFn(UiScreen& screen, void* user) {
 // panel's name is bold and underlined; on the dock a button cursor outlines its slot instead.
 void ReaderToolbarUi::buildToolRow(UiScreen& screen, const fui::LayoutAnchor anchor, const int16_t sideInset) {
   const auto& tokens = screen.theme();
-  static const uint8_t* const kToolIcons[kToolCount] = {DockToolContentsIcon, DockToolTextIcon, DockToolPageIcon,
-                                                        DockToolTranslateIcon, DockToolMoreIcon};
-  static constexpr StrId kNames[kToolCount] = {StrId::STR_TOOL_CONTENTS, StrId::STR_TOOL_TEXT, StrId::STR_TOOL_PAGE,
-                                               StrId::STR_TRANSLATE, StrId::STR_TOOL_MORE};
+  static const uint8_t* const kToolIcons[ReaderMenuCursor::kToolCount] = {
+      DockToolContentsIcon, DockToolTextIcon, DockToolPageIcon, DockToolTranslateIcon, DockToolMoreIcon};
+  static constexpr StrId kNames[ReaderMenuCursor::kToolCount] = {
+      StrId::STR_TOOL_CONTENTS, StrId::STR_TOOL_TEXT, StrId::STR_TOOL_PAGE, StrId::STR_TRANSLATE, StrId::STR_TOOL_MORE};
   // sideInset absorbs the difference between the two hosts' content bands (the toolbar's is
   // inset, the panel's is full width): the tools must land on the same x either way, or they jump
   // when a tap swaps the toolbar for a panel.
@@ -228,15 +228,16 @@ void ReaderToolbarUi::buildToolRow(UiScreen& screen, const fui::LayoutAnchor anc
   const int16_t nameH = t.lineHeight(nameStyle.font);
   // The selected tool (the button cursor's, else the open panel's) shows its name beside the icon;
   // the others are icon only, which leaves room for long names.
-  const int labeled =
-      model_.toolbarFocus >= kFocusFirstTool ? model_.toolbarFocus - kFocusFirstTool : model_.activeTool;
+  const int labeled = model_.toolbarFocus >= ReaderMenuCursor::kFirstTool
+                          ? model_.toolbarFocus - ReaderMenuCursor::kFirstTool
+                          : model_.activeTool;
   // Tool indices stay fixed (they are the action values); only the shown ones get a slot.
-  int shown[kToolCount];
+  int shown[ReaderMenuCursor::kToolCount];
   int shownCount = 0;
-  for (int i = 0; i < kToolCount; ++i) {
-    if (i != kTranslateTool || !model_.hideTranslate) shown[shownCount++] = i;
+  for (int i = 0; i < ReaderMenuCursor::kToolCount; ++i) {
+    if (i != ReaderMenuCursor::kTranslateTool || !model_.hideTranslate) shown[shownCount++] = i;
   }
-  int16_t blockW[kToolCount] = {};
+  int16_t blockW[ReaderMenuCursor::kToolCount] = {};
   int16_t used = 0;
   for (int k = 0; k < shownCount; ++k) {
     const int i = shown[k];
@@ -252,7 +253,7 @@ void ReaderToolbarUi::buildToolRow(UiScreen& screen, const fui::LayoutAnchor anc
   const int16_t inkLeft = static_cast<int16_t>(row.x + kEdgeInk);
   const int16_t inkRight = static_cast<int16_t>(row.right() - kEdgeInk);
   const int16_t gap = static_cast<int16_t>(std::max(0, (inkRight - inkLeft - used) / std::max(1, shownCount - 1)));
-  int16_t blockX[kToolCount] = {};
+  int16_t blockX[ReaderMenuCursor::kToolCount] = {};
   int16_t x = inkLeft;
   for (int k = 0; k < shownCount; ++k) {
     const int i = shown[k];
@@ -267,7 +268,7 @@ void ReaderToolbarUi::buildToolRow(UiScreen& screen, const fui::LayoutAnchor anc
     const int16_t from = k == 0 ? row.x : static_cast<int16_t>(blockX[i] - gap / 2);
     const int16_t to = k == shownCount - 1 ? row.right() : static_cast<int16_t>(blockX[i] + blockW[i] + gap / 2);
     const fui::Rect slot{from, row.y, static_cast<int16_t>(to - from), row.height};
-    if (model_.toolbarFocus == kFocusFirstTool + i) {
+    if (model_.toolbarFocus == ReaderMenuCursor::kFirstTool + i) {
       cursor(t, fui::Rect{static_cast<int16_t>(blockX[i] - 8), static_cast<int16_t>(row.y + 2),
                           static_cast<int16_t>(blockW[i] + 16), static_cast<int16_t>(row.height - 4)});
     }
@@ -315,8 +316,8 @@ void ReaderToolbarUi::buildToolbar(UiScreen& screen) {
       return fui::Rect{static_cast<int16_t>(r.x + (r.width - kIcon) / 2),
                        static_cast<int16_t>(r.y + (r.height - kIcon) / 2), kIcon, kIcon};
     };
-    if (model_.toolbarFocus == kFocusPrevChapter) cursor(screen.target(), previousRect);
-    if (model_.toolbarFocus == kFocusNextChapter) cursor(screen.target(), nextRect);
+    if (model_.toolbarFocus == ReaderMenuCursor::kPrevChapter) cursor(screen.target(), previousRect);
+    if (model_.toolbarFocus == ReaderMenuCursor::kNextChapter) cursor(screen.target(), nextRect);
     screen.target().bitmap(iconIn(previousRect), icon24(DockPrevChapterIcon), fui::BitmapMode::Center);
     screen.target().bitmap(iconIn(nextRect), icon24(DockNextChapterIcon), fui::BitmapMode::Center);
     screen.frame().hit(previousRect, ACTION_PREV, 0, fui::InputTouch);
@@ -356,7 +357,7 @@ void ReaderToolbarUi::buildToolbar(UiScreen& screen) {
     const fui::Rect infoRect{static_cast<int16_t>(markX + 4 - infoW - tokens.spaceMd), line.y, infoW, line.height};
     const fui::Rect titleRect{inkLeft, line.y, static_cast<int16_t>(infoRect.x - inkLeft - tokens.spaceMd),
                               line.height};
-    if (model_.toolbarFocus == kFocusBookmark) cursor(screen.target(), markRect);
+    if (model_.toolbarFocus == ReaderMenuCursor::kBookmark) cursor(screen.target(), markRect);
     centredText(screen.target(), titleRect, model_.chapterTitle, titleStyle);
     centredText(screen.target(), infoRect, model_.pageInfo, infoStyle);
     screen.target().bitmap(fui::Rect{markX, static_cast<int16_t>(line.y + (kBookmarkHit - kIcon) / 2), kIcon, kIcon},
