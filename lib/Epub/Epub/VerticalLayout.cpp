@@ -414,6 +414,7 @@ struct VerticalParsedText::LayoutCursor {
   int nextGlyphInkOffset(const size_t nextIdx, const uint32_t paragraphIndex) {
     if (nextIdx >= o.stream_.size() || o.stream_[nextIdx].paragraphIndex != paragraphIndex) return -1;
     const auto& next = o.stream_[nextIdx];
+    if (next.codepoint == BLANK_LINE) return -1;
     const uint32_t key = (next.codepoint & 0x00FFFFFFu) | (static_cast<uint32_t>(next.style & 3) << 24);
     auto& slot = inkOffsetCache[key % INK_CACHE_SLOTS];
     if (slot.key == key) return slot.offset;
@@ -802,7 +803,7 @@ struct VerticalParsedText::LayoutCursor {
       page.visibleTextOffset = o.lastCharOffset_;
       reservePageGlyphs(page);
       column = 0;
-      setRow(0);
+      startColumnAt(0);
     }
   }
 
@@ -1009,9 +1010,9 @@ struct VerticalParsedText::LayoutCursor {
     advanceRows(1);
     if (rowsLeft() <= 0) {
       column++;
-      setRow(0);
+      startColumnAt(0);
       finalizePageIfNeeded();
-      setRow(columnStartRow(false));
+      startColumnAt(columnStartRow(false));
     }
   }
 
@@ -1043,6 +1044,11 @@ struct VerticalParsedText::LayoutCursor {
   void setRow(const uint16_t r) {
     row = r;
     rowY = static_cast<int>(r) * geom.rowPitchPx;
+  }
+  // The row the current column's text starts at.
+  void startColumnAt(const uint16_t r) {
+    setRow(r);
+    o.pendingStartRow_ = r;
   }
   void advanceRows(const int n) {
     row = static_cast<uint16_t>(row + n);
@@ -1100,11 +1106,12 @@ struct VerticalParsedText::LayoutCursor {
     if (!columnEmpty || widthBefore(column) + geom.cellPx <= base.usableWidthPx) return;
     forcePageBreak = true;
     finalizePageIfNeeded();
-    setRow(columnStartRow(false));
+    startColumnAt(columnStartRow(false));
   }
 
   // --- Driver state for one layoutPages() pass ------------------------------------------------
   bool isFinalFlush = true;
+  // The next paragraph start. One at the head of a fresh page opens no new column, but has its indent.
   size_t nextParagraphBreakIdx = 0;
   size_t nextBoxStartIdx = 0;
   size_t nextBoxEndIdx = 0;
@@ -1113,24 +1120,33 @@ struct VerticalParsedText::LayoutCursor {
   // Ends the current column; a new page opens when this one has no column left.
   void breakColumn() {
     column++;
-    setRow(0);
+    startColumnAt(0);
     finalizePageIfNeeded();
   }
   // Ends the current column and opens the next one at its start row.
   void nextColumn() {
     breakColumn();
-    setRow(columnStartRow(false));
+    startColumnAt(columnStartRow(false));
+  }
+  // Something is placed in the current column, or it is kept blank (see BLANK_LINE).
+  bool columnUsed() const {
+    return row != o.pendingStartRow_ || (!page.glyphs.empty() && page.glyphs.back().column >= column);
   }
   // Opens a fresh column unless the current one is still empty.
   void ensureFreshColumn() {
-    // A list item that ends at the foot leaves an empty column open at its indent. An indented block can too,
-    // which is not handled here.
-    if (o.listRows_ > 0 && (page.glyphs.empty() || page.glyphs.back().column < column)) return;
-    if (row != 0) breakColumn();
+    if (columnUsed()) breakColumn();
   }
   // The columns from here on belong to a list item (0: to none). A deep item keeps half of each.
   void setListRows(const int rows) {
     o.listRows_ = static_cast<uint8_t>(std::min(rows, std::max(2, base.rowsPerColumn / 2)));
+  }
+
+  // The row of a paragraph's first text: the book's text-indent starts its first column that many cells down.
+  void setParagraphStartRow(const size_t idx) {
+    startColumnAt(columnStartRow(true));
+    if (idx >= o.stream_.size() || o.stream_[idx].indentQuarters == 0) return;
+    const int indentRows = (o.stream_[idx].indentQuarters + 2) / 4;
+    startColumnAt(static_cast<uint16_t>(std::min<int>(rowsAvailable() - 1, row + indentRows)));
   }
 
   // Where the next paragraph begins, or the batch's end: runs are gathered only up to it.
@@ -1141,13 +1157,22 @@ struct VerticalParsedText::LayoutCursor {
   }
 
   // Box END before the paragraph break: the box's content ended with the previous glyph, so its
-  // rect closes at the CURRENT column -- the break below then advances to a fresh one.
+  // rect closes at the last column in use -- the break below then advances to a fresh one.
   void closeBlocksAt(const size_t idx) {
     while (nextBoxEndIdx < o.boxEndsBeforeIndex_.size() && idx == o.boxEndsBeforeIndex_[nextBoxEndIdx]) {
       if (o.inBox_) {
-        o.appendBoxRectToPage(page, o.boxStartCol_, column, /*openLeft=*/false,
-                              /*openRight=*/o.boxContinuedFromPrevPage_);
-        if (o.activeBlock_.aligns()) o.alignBlockColumns(page, o.boxStartCol_, column);
+        // Nothing of the block is on this page when its text ended at the foot of the one before.
+        if (columnUsed() || (!page.glyphs.empty() && page.glyphs.back().column >= o.boxStartCol_)) {
+          const uint16_t lastCol = columnUsed() ? column : lastBlockColumn(page, o.boxStartCol_);
+          o.appendBoxRectToPage(page, o.boxStartCol_, lastCol, /*openLeft=*/false,
+                                /*openRight=*/o.boxContinuedFromPrevPage_);
+          if (o.activeBlock_.aligns()) o.alignBlockColumns(page, o.boxStartCol_, lastCol);
+        } else if (o.boxContinuedFromPrevPage_ && !pages.empty() && !pages.back().boxes.empty()) {
+          // That page's frame was left open for more columns: close it.
+          uint8_t& edges = pages.back().boxes.back().edges;
+          edges &= static_cast<uint8_t>(~VerticalBoxRect::EXTEND_LEFT);
+          edges |= o.activeBlock_.borderEdges & VerticalBoxRect::DRAW_LEFT;
+        }
         // A BORDERED block always takes the gap, whatever margin-after the CSS asks for: its
         // LEFT rule sits in the column gap that the next column's furigana occupies (furigana is
         // set to the left of its own column in tategaki), so anything placed immediately after
@@ -1175,12 +1200,7 @@ struct VerticalParsedText::LayoutCursor {
       if (!fired) ensureFreshColumn();  // two breaks at one place open one column
       fired = true;
       setListRows(idx < o.stream_.size() ? o.stream_[idx].listRows : 0);
-      setRow(columnStartRow(true));
-      // The book's text-indent: the paragraph's first column starts that many cells down.
-      if (idx < o.stream_.size() && o.stream_[idx].indentQuarters > 0) {
-        const int indentRows = (o.stream_[idx].indentQuarters + 2) / 4;
-        setRow(static_cast<uint16_t>(std::min<int>(rowsAvailable() - 1, row + indentRows)));
-      }
+      setParagraphStartRow(idx);
       nextParagraphBreakIdx++;
     }
     return fired;
@@ -1207,7 +1227,7 @@ struct VerticalParsedText::LayoutCursor {
         o.activeBlock_ = params;
         o.inBox_ = true;
         o.boxStartCol_ = column;
-        setRow(columnStartRow(true));
+        setParagraphStartRow(idx);
         LOG_DBG("VPT", "block active at col=%u row=%u start=%.1f hang=%.1f edges=0x%X", column, row,
                 o.activeBlock_.startEm, o.activeBlock_.hangEm, o.activeBlock_.borderEdges);
       }
@@ -1245,9 +1265,9 @@ struct VerticalParsedText::LayoutCursor {
       lastCellTop = 0;
       pushGlyph(page, g, o.inlineImages_[id].info);
       column += span;
-      setRow(0);
+      startColumnAt(0);
       finalizePageIfNeeded();
-      setRow(columnStartRow(true));
+      startColumnAt(columnStartRow(true));
     }
     idx++;
     return true;
@@ -1421,8 +1441,8 @@ struct VerticalParsedText::LayoutCursor {
     // the word is in the next one, and the gatherer only ever looks within one batch, so placing
     // it now renders "authority" as "au", a blank cell, then "thority". Hold its characters back
     // instead -- the next batch prepends them and gathers the whole word. isFinalFlush means
-    // nothing follows, so there the run really is complete.
-    if (!isFinalFlush && runEnd == o.stream_.size()) {
+    // nothing follows, so there the run really is complete. A line break after it completes it too.
+    if (!isFinalFlush && !o.pendingTrailingBreak_ && runEnd == o.stream_.size()) {
       o.carriedRunTail_.assign(std::make_move_iterator(o.stream_.begin() + static_cast<long>(idx)),
                                std::make_move_iterator(o.stream_.end()));
       // rubyPool_ is cleared with the batch: keep the carried characters' ruby apart.
@@ -1894,9 +1914,9 @@ struct VerticalParsedText::LayoutCursor {
         size_t nextIdx = idx + 1;
         if (absorbIntoClosingColumn(nextIdx)) idx = nextIdx - 1;  // the idx++ below steps past it
       }
-      setRow(0);
+      startColumnAt(0);
       finalizePageIfNeeded();
-      setRow(columnStartRow(false));
+      startColumnAt(columnStartRow(false));
     }
     idx++;
   }
@@ -2000,16 +2020,6 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
                             .columnsPerPage = columnsPerPage};
   InkMemo inkMemo;
 
-  // Index into paragraphBreaksBeforeIndex_ of the *next* paragraph start,
-  // so we know when we've crossed into a new paragraph and should force a
-  // fresh column. For a chapter-fresh call (no pending page), index 0 is the chapter's very
-  // first paragraph, already "started" at the top of a fresh page -- skip it. For a RESUMED
-  // call (pendingPageValid_, checked before the init block below sets it), a break recorded at
-  // stream index 0 is a real paragraph starting exactly at the batch boundary and must force
-  // its fresh column like any other; continuation chunks no longer record one (see
-  // addAnnotatedParagraph), so honoring it can't split a paragraph mid-flow anymore.
-  size_t nextParagraphBreakIdx = pendingPageValid_ ? 0 : 1;
-
   // Snapshot the geometry for box-rect building: finalizePendingPage() runs OUTSIDE this
   // function and must still be able to close an open box on the final page.
   boxGeomCellPx_ = cellPx;
@@ -2103,6 +2113,7 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
     cur.reservePageGlyphs(recycledPage_);
     pendingColumn_ = 0;
     pendingRow_ = 0;
+    pendingStartRow_ = 0;
     pendingRowY_ = 0;
     pendingLastCellTop_ = 0;
     pendingColumnYShift_ = 0;
@@ -2115,12 +2126,11 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
 
   cur.useScale(8);
   if (freshPage) {
-    // This page starts without a paragraph break: a chapter's first text, or the text after an image.
+    // Text that goes on from an earlier page comes without a paragraph break.
     cur.setListRows(stream_.empty() ? 0 : stream_[0].listRows);
-    if (listRows_ > 0) cur.setRow(cur.columnStartRow(true));
+    if (listRows_ > 0) cur.startColumnAt(cur.columnStartRow(true));
   }
   cur.isFinalFlush = isFinalFlush;
-  cur.nextParagraphBreakIdx = nextParagraphBreakIdx;
   size_t idx = 0;
   // Kinsoku oidashi rewinds one character (idx--) so a prohibited pair starts a column together.
   // Re-running the SAME rewind forever is possible when the re-placed character lands right back
@@ -2150,7 +2160,7 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
       everSplitForHeap_ = true;
       cur.forcePageBreak = true;
       cur.finalizePageIfNeeded();
-      cur.setRow(cur.columnStartRow(false));
+      cur.startColumnAt(cur.columnStartRow(false));
     }
 
     // Stamp the page with its first character's position. "No glyphs yet" stands in for "nothing
@@ -2179,6 +2189,12 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
 
     const size_t limit = cur.boundaryLimit();
     const uint32_t cp = pc.codepoint;
+    if (cp == BLANK_LINE) {
+      // No row has this value, so the column counts as used.
+      if (!page.glyphs.empty() || column != 0) pendingStartRow_ = UINT16_MAX;
+      idx++;
+      continue;
+    }
     constexpr uint8_t CONT = EpdFontFamily::RUBY_CONTINUE;
     const bool rubyHead =
         (pc.style & CONT) == 0 && (pc.rubyLen > 0 || (idx + 1 < limit && (stream_[idx + 1].style & CONT) != 0));

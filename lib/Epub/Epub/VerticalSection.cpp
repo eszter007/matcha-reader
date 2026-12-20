@@ -153,7 +153,9 @@ namespace {
 // page index and the anchor table. Runs over 170 characters keep their CSS size, font and indent.
 // v167: list items have their marker (a glyph kind of its own) and an indent; text before a nested block
 // and <pre> start their own columns.
-constexpr uint8_t VSECTION_FILE_VERSION = 167;
+// v168: no format change. text-indent: on the first line of a paragraph only, also in the first paragraph of a
+// chapter and in a styled block. Empty lines (<br/><br/>, a paragraph of &nbsp;) are blank columns.
+constexpr uint8_t VSECTION_FILE_VERSION = 168;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -247,6 +249,30 @@ struct TextExtractor {
   static constexpr int MAX_INDENT_LEVELS = 16;
   IndentLevel indentLevels[MAX_INDENT_LEVELS] = {};
   int indentCount = 0;
+  bool pastFirstLine = false;  // a <br> or an image ended the paragraph's first line, the only one text-indent moves
+  // The line in progress, from a <br> or the paragraph's start. One without text can be a blank column.
+  bool lineAfterBreak = false;
+  bool lineHasNbsp = false;
+  bool lineHasText = false;
+  bool paragraphHasText = false;
+  void noteText() { lineHasText = paragraphHasText = true; }
+  void startLine(const bool afterBreak) {
+    lineAfterBreak = afterBreak;
+    lineHasNbsp = lineHasText = false;
+  }
+  void addBlankLine() {
+    // The spaces keep their place in the text but are not laid out.
+    for (size_t i = currentText.size(); i > 0 && strchr(" \t\r\n", currentText[i - 1]); i--) {
+      if (currentText[i - 1] == ' ') currentText[i - 1] = '\t';
+    }
+    beginTextRunIfEmpty();
+    currentText.push_back(VerticalParsedText::BLANK_LINE);
+    blankLineBytes++;
+  }
+  // The size that ends a run. Where a run ends decides the text offsets after it (see LINE_BREAK), so the
+  // blank lines, which are no text of the book, must not move it.
+  size_t blankLineBytes = 0;
+  size_t currentTextBytes() const { return currentText.size() - blankLineBytes; }
   uint8_t currentIndent() const { return indentCount > 0 ? indentLevels[indentCount - 1].quarters : 0; }
   // The lists open now and the items in them. An item's marker waits for the item's first text, so it
   // shares that text's column and page whatever blocks lie between.
@@ -576,7 +602,8 @@ struct TextExtractor {
 
   void pushRun(RubyRun&& run) {
     pushListMarkers(run.visibleTextOffset);
-    run.indentQuarters = currentIndent();
+    run.indentQuarters = pastFirstLine ? 0 : currentIndent();
+    if (run.baseText.find(VerticalParsedText::LINE_BREAK) != std::string::npos) pastFirstLine = true;
     run.scale8 = currentScale8();
     run.fontSlot = currentFontSlot();
     run.linkId = inRuby ? rubyLinkId : linkId;
@@ -622,6 +649,7 @@ struct TextExtractor {
   void flushCurrentText() {
     textContinues = false;
     if (currentText.empty()) return;
+    blankLineBytes = 0;
     // COPY, don't move, while the heap allows it: moving handed currentText's grown buffer to a
     // transient RubyRun and restarted this one at TEXT_RESERVE_HINT, so every paragraph re-grew it
     // by doubling (alloc-copy-free per step, hundreds of times per chapter) -- the main planter of
@@ -706,7 +734,29 @@ struct TextExtractor {
     }
   }
 
-  void flushParagraph() { emitRuns(true); }
+  void flushParagraph() {
+    // A paragraph of &nbsp; or of a lone <br>; a <br> after the paragraph's last text adds nothing.
+    if (!lineHasText && (lineHasNbsp || (lineAfterBreak && !paragraphHasText))) addBlankLine();
+    emitRuns(true);
+    pastFirstLine = false;
+    startLine(false);
+    paragraphHasText = false;
+  }
+
+  // An element with a block style starts or ends. An inline one is set as a block, but the paragraph
+  // around it goes on.
+  void flushStyledElement(const char* name) {
+    // Blocks that start a paragraph only when they have a style of their own (see BLOCK_TAGS).
+    constexpr const char* STYLED_BLOCK_TAGS[] = {"dl", "dt",   "dd",     "table",  "tr",  "td",
+                                                 "th", "main", "header", "footer", "nav", "center"};
+    if (parser_rules::isVerticalBlockTag(name) ||
+        std::any_of(std::begin(STYLED_BLOCK_TAGS), std::end(STYLED_BLOCK_TAGS),
+                    [name](const char* tag) { return strcasecmp(name, tag) == 0; })) {
+      flushParagraph();
+    } else {
+      emitRuns(true);
+    }
+  }
 
   // Merge every matching styled-block entry for this element into params. Supports the selector
   // forms the CSS map stores: "tag", ".class", "tag.class" (case-insensitive, class-attr token
@@ -890,7 +940,7 @@ struct TextExtractor {
     } else if (self->boxOpenedAtDepth < 0) {
       VerticalBlockParams params;
       if (self->resolveBlockStyle(name, atts, params) && params.any()) {
-        self->flushParagraph();
+        self->flushStyledElement(name);
         LOG_DBG(
             "VSC",
             "styled block open: <%s> start=%.1f hang=%.1f before=%.1f after=%.1f center=%d end=%d block=%d edges=0x%X",
@@ -1019,13 +1069,17 @@ struct TextExtractor {
         const std::string replacement = gaijiReplacementText(src ? src : "", alt ? alt : "");
         self->addLinkText(replacement.data(), static_cast<int>(replacement.size()));
         self->currentText += replacement;
+        self->noteText();
       } else if (src && src[0] != '\0') {
         // Complete the paragraph built so far, then emit the image in document order. (For the
         // rare mid-paragraph image this places the partial text before the image, where the old
         // accumulate-then-interleave code placed the image before the whole paragraph; identical
         // for the usual block-level images.)
         self->pushListMarkers(self->visibleTextOffset);
+        self->lineHasNbsp = false;  // the image fills the line
         self->flushParagraph();
+        self->pastFirstLine = true;  // what follows in this paragraph is not its first line
+        self->noteText();
         if (self->anchors) {
           // Every anchor recorded since the last laid-out character points at this image. Stamp it
           // with the image's own offset, which is what its page starts at.
@@ -1042,7 +1096,9 @@ struct TextExtractor {
       if (!self->inRuby) {
         self->anchorsPending = 0;  // a blank line is laid out
         self->beginTextRunIfEmpty();
-        self->currentText.push_back('\n');
+        if (!self->lineHasText && (self->lineAfterBreak || self->lineHasNbsp)) self->addBlankLine();
+        self->startLine(true);
+        self->currentText.push_back(VerticalParsedText::LINE_BREAK);
       }
     }
   }
@@ -1066,7 +1122,7 @@ struct TextExtractor {
       self->mergedAtDepth = -1;
       self->openParams = self->preMergeParams;
       if (self->boxHasText) {
-        self->flushParagraph();
+        self->flushStyledElement(name);
         VerticalBlockParams rest = self->preMergeParams;
         rest.beforeEm = 0;  // the same element continuing, not a new block to set apart
         if (self->sink) {
@@ -1079,7 +1135,7 @@ struct TextExtractor {
       }
     }
     if (self->boxOpenedAtDepth >= 0 && self->elementDepth == self->boxOpenedAtDepth - 1) {
-      self->flushParagraph();
+      self->flushStyledElement(name);
       if (self->sink) self->sink->onBlockStyleEnd();
       self->boxOpenedAtDepth = -1;
       self->mergedAtDepth = -1;
@@ -1197,7 +1253,10 @@ struct TextExtractor {
     }
     if (self->skipDepth >= 0) return;
     if (self->inRp) return;
-    if (!self->inRt) self->addLinkText(s, len);
+    if (!self->inRt) {
+      self->addLinkText(s, len);
+      if (std::any_of(s, s + len, [](const char c) { return static_cast<uint8_t>(c) > ' '; })) self->noteText();
+    }
     if (self->inRt) {
       self->anchorsPending = 0;
       self->appendChecked(self->rubyAnnotation, s, static_cast<size_t>(len));
@@ -1210,14 +1269,14 @@ struct TextExtractor {
     } else {
       // Forced split for markup-less mega-paragraphs; see MAX_PARAGRAPH_BYTES. (Not applied
       // inside <ruby> -- ruby runs are a handful of characters by nature.)
-      if (self->currentText.size() + static_cast<size_t>(len) > MAX_PARAGRAPH_BYTES) {
+      if (self->currentTextBytes() + static_cast<size_t>(len) > MAX_PARAGRAPH_BYTES) {
         LOG_DBG("VSC", "MAX_PARAGRAPH_BYTES forced split at %u bytes", static_cast<unsigned>(self->currentText.size()));
         self->flushParagraph();
       }
       // Drop inter-tag whitespace (the "\n" text nodes between <p>/<div> in pretty-printed
       // xhtml): laid out as real paragraphs they produced phantom blank pages -- e.g. an
       // empty page BEFORE a cover chapter's image page. Only leading whitespace is dropped;
-      // intentional blank lines arrive as explicit '\n' from <br/> in startElement, and
+      // intentional line breaks arrive as LINE_BREAK from <br/> in startElement, and
       // whitespace inside running text lands with currentText already non-empty.
       if (self->currentText.empty() && self->textContinues) {
         self->currentTextOffset = offsetOfThisRun;
@@ -1243,7 +1302,7 @@ struct TextExtractor {
       }
       // Streaming cadence: hand the buffered text onward as a seamless continuation well
       // before it grows large (see SOFT_FLUSH_BYTES).
-      if (self->currentText.size() >= SOFT_FLUSH_BYTES) self->emitRuns(false);
+      if (self->currentTextBytes() >= SOFT_FLUSH_BYTES) self->emitRuns(false);
     }
   }
 
@@ -1285,6 +1344,11 @@ struct TextExtractor {
       } else {
         self->beginTextRunIfEmpty();
         self->currentText.append(resolved);
+        if (resolved != " ") {
+          self->noteText();
+        } else if (self->insideBody && self->skipDepth < 0) {
+          self->lineHasNbsp = true;
+        }
       }
     }
   }
@@ -1805,14 +1869,6 @@ struct LayoutPageSink final : ParagraphSink {
         viewportWidth(viewportWidth),
         viewportHeight(viewportHeight) {}
 
-  static size_t utf8Count(const std::string& s) {
-    size_t n = 0;
-    for (const char c : s) {
-      if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) n++;
-    }
-    return n;
-  }
-
   // Ends the page in progress. One that holds nothing but list markers is dropped: it belongs to an item
   // that opens with an image page, which has no place for them.
   void writePendingTail() {
@@ -1841,8 +1897,11 @@ struct LayoutPageSink final : ParagraphSink {
   void onParagraph(std::vector<RubyRun>& runs, const bool continuesPrevious) override {
     if (failed) return;
     if (anchorOffset != UINT32_MAX && !anchorReached && !runs.empty()) {
-      const RubyRun& last = runs.back();
-      if (last.visibleTextOffset + utf8Count(last.baseText) <= anchorOffset) {
+      // A blank line that ends the paragraph can be a run of its own, without any text.
+      const bool blankLast = runs.size() > 1 && runs.back().baseText.size() == 1 &&
+                             runs.back().baseText[0] == VerticalParsedText::BLANK_LINE;
+      const RubyRun& last = blankLast ? runs[runs.size() - 2] : runs.back();
+      if (last.visibleTextOffset + VerticalParsedText::countedChars(last.baseText) <= anchorOffset) {
         if (anchorPreviewOnly) {
           runs.clear();
           // No page comes of this text to drop its links. The last one may go on past the anchor.
@@ -1856,7 +1915,7 @@ struct LayoutPageSink final : ParagraphSink {
         size_t i = 0;
         while (i < runs.size()) {
           RubyRun& r = runs[i];
-          const uint32_t len = static_cast<uint32_t>(utf8Count(r.baseText));
+          const uint32_t len = VerticalParsedText::countedChars(r.baseText);
           if (r.visibleTextOffset >= anchorOffset) break;
           if (r.visibleTextOffset + len <= anchorOffset || !r.rubyText.empty()) {
             if (!r.rubyText.empty() && r.visibleTextOffset + len > anchorOffset) break;
@@ -1867,7 +1926,7 @@ struct LayoutPageSink final : ParagraphSink {
           const uint32_t keep = anchorOffset - r.visibleTextOffset;
           size_t pos = 0;
           for (uint32_t cp = 0; pos < r.baseText.size();) {
-            if ((static_cast<unsigned char>(r.baseText[pos]) & 0xC0) != 0x80) {
+            if (VerticalParsedText::isCounted(r.baseText[pos])) {
               if (cp == keep) break;
               ++cp;
             }
@@ -1973,7 +2032,8 @@ struct LayoutPageSink final : ParagraphSink {
           RubyRun slice = run;  // its text is in base
           slice.baseText = base.substr(pos, end - pos);
           slice.visibleTextOffset = run.visibleTextOffset + cpConsumed;
-          cpConsumed += static_cast<uint32_t>(chars);
+          cpConsumed += VerticalParsedText::countedChars(slice.baseText);
+          if (slice.baseText.find(VerticalParsedText::LINE_BREAK) != std::string::npos) run.indentQuarters = 0;
           pushRun(std::move(slice));
           pos = end;
         }
@@ -2142,7 +2202,7 @@ struct LayoutPageSink final : ParagraphSink {
     uint32_t pageChars = 0;
     for (const auto& g : p.glyphs) {
       if (VerticalParsedText::isImageMarker(g.codepoint) || g.renderKind == VerticalGlyph::ListMarker) continue;
-      const auto text = static_cast<uint32_t>(utf8Count(p.glyphTextStr(g)));
+      const auto text = VerticalParsedText::countedChars(p.glyphTextStr(g));
       const bool run = g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun;
       pageChars += run ? std::max<uint32_t>(text, 1) : 1 + text;
     }

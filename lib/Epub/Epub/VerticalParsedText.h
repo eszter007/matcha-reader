@@ -462,6 +462,15 @@ class VerticalParsedText {
   // List markers: stream entries past the last Unicode codepoint, so no text rule applies to them.
   static constexpr uint32_t LIST_NUMBER_BASE = 0x110000;                    // + the number
   static constexpr uint32_t LIST_BULLET_BASE = LIST_NUMBER_BASE + 0x10000;  // + the CssListStyleType
+  // Two control characters that XML does not allow in a book, so the extractor can put them in a run's
+  // text. A line break counts as a character in text offsets: saved highlights, bookmarks and positions were
+  // made that way. A blank line counts as none.
+  static constexpr char LINE_BREAK = '\v';  // <br>
+  static constexpr char BLANK_LINE = '\f';  // keeps the current column blank, except at the top of a page
+  static bool isCounted(const char c) { return (static_cast<uint8_t>(c) & 0xC0) != 0x80 && c != BLANK_LINE; }
+  static uint32_t countedChars(const std::string& s) {
+    return static_cast<uint32_t>(std::count_if(s.begin(), s.end(), isCounted));
+  }
   static bool isListMarker(const uint32_t cp) { return cp >= LIST_NUMBER_BASE; }
   static uint32_t codepointOf(const ListMarker& marker) {
     return marker.isNumber() ? LIST_NUMBER_BASE + marker.number : LIST_BULLET_BASE + static_cast<uint32_t>(marker.type);
@@ -632,8 +641,9 @@ class VerticalParsedText {
   bool pendingTrailingBreak_ = false;
   uint16_t pendingColumn_ = 0;
   uint16_t pendingRow_ = 0;
-  int pendingRowY_ = 0;         // pixel top of the next cell in the pending column, carried like the row
-  int pendingLastCellTop_ = 0;  // cell top of the last glyph placed, for rules that add to its column
+  uint16_t pendingStartRow_ = 0;  // the row the pending column's text starts at
+  int pendingRowY_ = 0;           // pixel top of the next cell in the pending column, carried like the row
+  int pendingLastCellTop_ = 0;    // cell top of the last glyph placed, for rules that add to its column
   // The current column's slide (see layoutPages()): carried like the row, or a batch boundary
   // inside a slid column drops it and the next glyph lands on the one before (#415).
   int pendingColumnYShift_ = 0;
