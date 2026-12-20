@@ -88,7 +88,7 @@ class Section {
   std::string binTmpPath() const { return filePath + ".part"; }
   // Read a page already laid out by the in-progress build (page < build LUT size), from
   // the partially-written tmp .bin without disturbing the build's write cursor.
-  std::unique_ptr<Page> loadPageDuringBuild(int page);
+  std::unique_ptr<Page> loadPageDuringBuild(int page, bool* lowMemory);
 
  public:
   uint16_t pageCount = 0;
@@ -115,7 +115,7 @@ class Section {
   // member file handle, no build state. That is what makes it safe from the render task's
   // background image warm while the loop task owns the build. Returns nullptr if the
   // committed file doesn't have that page yet.
-  std::unique_ptr<Page> loadPageAt(int page) const;
+  std::unique_ptr<Page> loadPageAt(int page, bool* lowMemory = nullptr) const;
   bool createSectionFile(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr);
 
   // Incremental build: lay out the section a few pages at a time so a large chapter
@@ -155,7 +155,8 @@ class Section {
 
   // Unified page read: from the active build if it has reached the page, otherwise from
   // the on-disk file (finalized section, or a partial the rebuild hasn't caught up to).
-  std::unique_ptr<Page> loadPage(int page);
+  // lowMemory is set when the page is null for lack of memory, so the file may be fine.
+  std::unique_ptr<Page> loadPage(int page, bool* lowMemory = nullptr);
 
   std::string getTextFromSectionFile();
 

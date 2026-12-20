@@ -2883,6 +2883,7 @@ bool EpubReaderActivity::openHorizontalSection() {
   const auto filepath = epub->getSpineItem(currentSpineIndex).href;
   LOG_DBG("ERS", "Loading file: %s, index: %d", filepath.c_str(), currentSpineIndex);
   prewarmedHPage_ = -1;  // fresh section: any page warmed for the previous one is stale
+  lowHeapReadSinceMs_ = 0;
   // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
   // instead of returning null, and this allocation can land on a badly fragmented heap.
   section = makeUniqueNoThrow<Section>(epub, currentSpineIndex, renderer);
@@ -3694,9 +3695,9 @@ bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
 }
 
 // The section stays, so a turn still reaches its other pages and the next redraw tries this one again.
-void EpubReaderActivity::giveUpOnVerticalPage(const bool lowHeap) {
-  LOG_ERR("ERS", "Vertical page %d: retry limit reached (%s)", verticalSection->currentPage,
-          lowHeap ? "low heap" : "unreadable");
+void EpubReaderActivity::giveUpOnPage(const bool lowHeap) {
+  LOG_ERR("ERS", "Page %d: retry limit reached (%s)",
+          verticalSection ? verticalSection->currentPage : section->currentPage, lowHeap ? "low heap" : "unreadable");
   forgetPageReadFailures();
   // A gray pass still due for this page would be drawn over the message.
   pendingImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
@@ -3704,7 +3705,7 @@ void EpubReaderActivity::giveUpOnVerticalPage(const bool lowHeap) {
   if (lowHeap) {
     // No status bar: its page counts and titles allocate without a check.
     releaseReloadableMemory();
-    verticalSection->releasePageCache();
+    if (verticalSection) verticalSection->releasePageCache();
     renderer.clearScreen();
     pageBufferStale = false;
     const int margin = SETTINGS.screenMargin;
@@ -3716,17 +3717,15 @@ void EpubReaderActivity::giveUpOnVerticalPage(const bool lowHeap) {
   } else {
     showPageLoadError();
   }
-  if (verticalSection->isBuilding()) {
+  if (verticalSection && verticalSection->isBuilding()) {
     // The end of a build keeps the early page without a refresh, but the message now covers it.
     earlyPageNeedsRepaint_ = true;
     releaseRenderFontMemory();  // the build needs its headroom back, as after any page drawn during it
   }
 }
 
-void EpubReaderActivity::handleVerticalPageReadFailure() {
+bool EpubReaderActivity::keepChapterAfterFailedRead(const bool lowHeap, const bool canReadAgain) {
   automaticPageTurnActive = false;
-  duringEarlyBuildRender_ = false;
-  const bool lowHeap = verticalSection->lastReadHeapRefused();
   bool giveUp;
   if (lowHeap) {
     // A try takes milliseconds and memory can come back a moment later: a time limit, not a count.
@@ -3736,22 +3735,36 @@ void EpubReaderActivity::handleVerticalPageReadFailure() {
     giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
   }
   if (giveUp) {
-    giveUpOnVerticalPage(lowHeap);
-    return;
+    giveUpOnPage(lowHeap);
+    return true;
   }
   if (lowHeap) {
-    // Transient low heap, NOT corruption: the on-disk cache is valid. Clearing it here
-    // would force an expensive rebuild (which needs far more heap and would fail too).
-    // Reclaim the font and picture memory to recover headroom and re-render; the retry may then fit.
-    LOG_ERR("ERS", "Vertical page read refused on low heap; keeping cache and retrying");
+    // The saved pages are valid, and a rebuild would need far more memory than the read.
+    LOG_ERR("ERS", "Page read refused on low heap; keeping cache and retrying");
     releaseReloadableMemory();
     ImageBlock::releaseRenderCache();
+  } else if (pageLoadRetryCount == 1 && canReadAgain) {
+    // A card error can pass; a damaged page fails again.
+    LOG_ERR("ERS", "Page read failed; reading it again");
   } else {
-    LOG_ERR("ERS", "Failed to get vertical page");
-    keepVerticalPage(verticalSection->currentPage);
-    verticalSection->clearCache();
-    dropVerticalSection();
+    return false;
   }
+  // The render cleared the framebuffer for this page: until the next try draws it, nothing may be painted
+  // on it, and the end of a build may not take it for the early page.
+  pageBufferStale = true;
+  if (verticalSection && verticalSection->isBuilding()) earlyPageNeedsRepaint_ = true;
+  requestUpdate();
+  showPendingSyncSaveError();
+  return true;
+}
+
+void EpubReaderActivity::handleVerticalPageReadFailure() {
+  duringEarlyBuildRender_ = false;
+  if (keepChapterAfterFailedRead(verticalSection->lastReadHeapRefused(), !verticalSection->buildBroken())) return;
+  LOG_ERR("ERS", "Failed to get vertical page");
+  keepVerticalPage(verticalSection->currentPage);
+  verticalSection->clearCache();
+  dropVerticalSection();
   requestUpdate();
   showPendingSyncSaveError();
 }
@@ -4025,29 +4038,17 @@ void EpubReaderActivity::presentVerticalPage(const ShownVerticalPage& shown, con
   finishPageRender(viewportWidth, viewportHeight);
 }
 
-void EpubReaderActivity::handleHorizontalPageReadFailure() {
-  LOG_ERR("ERS", "Failed to load page %d of %u from SD - clearing section cache", section->currentPage,
+void EpubReaderActivity::handleHorizontalPageReadFailure(const bool lowHeap) {
+  if (keepChapterAfterFailedRead(lowHeap, /*canReadAgain=*/true)) return;
+  LOG_ERR("ERS", "Page %d of %u still unreadable, clearing section cache", section->currentPage,
           static_cast<unsigned>(section->pageCount));
-  automaticPageTurnActive = false;
-  // Retrying rebuilds a transiently corrupt section and usually recovers, but a page that keeps
-  // failing would loop forever on a blank screen, so bound the retries before giving up.
-  const bool giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
   placeToOpen.setPage(section->currentPage);
   // Abandon (not suspend) any active build BEFORE clearing: clearCache deletes the files,
   // and the destructor's suspend would otherwise commit tables into a deleted handle.
   section->abandonBuild(/*keepPartial=*/false);
   section->clearCache();
   section.reset();
-  if (giveUp) {
-    LOG_ERR("ERS", "Page load retry limit reached, aborting");
-    pageLoadRetryCount = 0;  // Reset so a later user-initiated navigation can try afresh
-    renderer.clearScreen();
-    renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
-    renderer.displayBuffer();
-    showPendingSyncSaveError();
-    return;
-  }
-  requestUpdate();  // Try again after clearing cache
+  requestUpdate();
   showPendingSyncSaveError();
 }
 
@@ -4091,12 +4092,13 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
   {
     // Unified page read: the in-progress build's in-RAM table if it has reached the page,
     // otherwise the on-disk file (finalized section, or a partial from a previous session).
-    auto p = section->loadPage(section->currentPage);
+    bool lowHeap = false;
+    auto p = section->loadPage(section->currentPage, &lowHeap);
     if (!p) {
-      handleHorizontalPageReadFailure();
+      handleHorizontalPageReadFailure(lowHeap);
       return;
     }
-    pageLoadRetryCount = 0;  // Reset the retry counter once a page loads cleanly
+    forgetPageReadFailures();
 
     // A page that loads without error but draws nothing is indistinguishable from a render
     // fault on screen, so name it. Only the fault is logged -- this runs on every page turn.
@@ -4378,6 +4380,7 @@ void EpubReaderActivity::moveTo(const int spineIndex, PlaceToOpen place) {
   section.reset();
   dropVerticalSection();
   forgetChapterFailures();
+  forgetPageReadFailures();
 }
 
 // Speculative + bookkeeping work that runs while the finished page is on screen. Order and gating

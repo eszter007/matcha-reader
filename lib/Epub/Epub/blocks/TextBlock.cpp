@@ -627,7 +627,7 @@ bool TextBlock::serialize(HalFile& file) const {
   return true;
 }
 
-std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
+std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const lowMemory) {
   uint16_t wc;
   uint8_t flags;
   uint16_t textBytes;
@@ -660,6 +660,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   std::unique_ptr<TextBlock> block(new (std::nothrow) TextBlock());
   if (!block) {
     LOG_ERR("TXB", "OOM: TextBlock");
+    if (lowMemory) *lowMemory = true;
     return nullptr;
   }
   block->numWords = wc;
@@ -675,6 +676,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
     block->arena = makeUniqueNoThrow<uint8_t[]>(size);
     if (!block->arena) {
       LOG_ERR("TXB", "OOM: arena %u bytes", static_cast<uint32_t>(size));
+      if (lowMemory) *lowMemory = size <= MAX_LINE_ARENA;
       return nullptr;
     }
     if (file.read(block->arena.get(), size) != size) {

@@ -121,11 +121,11 @@ class EpubReaderActivity final : public ReaderActivity {
   bool pendingScreenshot = false;
   bool pendingSyncSaveError = false;
   void showPendingSyncSaveError();
-  // Consecutive page-load failures. Each failure drops the section and rebuilds on the next render,
-  // which recovers a transiently corrupt cache; capped so a persistently bad page can't spin forever.
+  // Consecutive failed page reads. The first is read again, the next ones drop the section and lay it out
+  // anew, and after MAX_PAGE_LOAD_RETRIES the reader gets a message.
   uint8_t pageLoadRetryCount = 0;
   static constexpr uint8_t MAX_PAGE_LOAD_RETRIES = 3;
-  // Start of the current run of vertical page reads refused on low heap, 0 when there is none. The chapter
+  // Start of the current run of page reads refused on low heap, 0 when there is none. The chapter
   // and its cache are kept; after LOW_HEAP_READ_RETRY_MS the reader gets a message instead of more tries.
   uint32_t lowHeapReadSinceMs_ = 0;
   static constexpr uint32_t LOW_HEAP_READ_RETRY_MS = 2000;
@@ -1127,14 +1127,15 @@ class EpubReaderActivity final : public ReaderActivity {
   void presentVerticalPage(const ShownVerticalPage& shown, uint16_t viewportWidth, uint16_t viewportHeight);
   // A message in place of the page, with the status bar.
   void showChapterNotice(const char* text);
-  // The page could not be read: frees memory or clears the damaged cache, then asks for another render,
-  // or shows an error when that does not help.
+  // The page could not be read: tries again, then lays the chapter out anew, and shows an error when that
+  // does not help.
   void handleVerticalPageReadFailure();
-  // The message for a vertical page that still cannot be read.
-  void giveUpOnVerticalPage(bool lowHeap);
-  // A horizontal page could not be read: clears the cache and asks for another render, or shows an error
-  // after MAX_PAGE_LOAD_RETRIES.
-  void handleHorizontalPageReadFailure();
+  void handleHorizontalPageReadFailure(bool lowHeap);
+  // Their common part: frees memory or reads the page once more, or gives up. False when the saved pages
+  // are damaged and have to be laid out again. canReadAgain: false when a second read cannot help.
+  bool keepChapterAfterFailedRead(bool lowHeap, bool canReadAgain);
+  // The message for a page that still cannot be read.
+  void giveUpOnPage(bool lowHeap);
   // Loads or builds the current vertical chapter and puts it on placeToOpen. False when this render is
   // over: the load failed, the reader is leaving, or the page is on screen and the rest of the chapter
   // follows between frames.

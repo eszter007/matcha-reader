@@ -43,7 +43,7 @@ class PageLine final : public PageElement {
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageLine; }
-  static std::unique_ptr<PageLine> deserialize(HalFile& file);
+  static std::unique_ptr<PageLine> deserialize(HalFile& file, bool* lowMemory = nullptr);
 };
 
 // New PageImage class
@@ -57,7 +57,7 @@ class PageImage final : public PageElement {
   void renderPlaceholder(GfxRenderer& renderer, int xOffset, int yOffset) const;
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageImage; }
-  static std::unique_ptr<PageImage> deserialize(HalFile& file);
+  static std::unique_ptr<PageImage> deserialize(HalFile& file, bool* lowMemory = nullptr);
   const ImageBlock& getImageBlock() const { return *imageBlock; }
 };
 
@@ -72,7 +72,7 @@ class PageHorizontalRule final : public PageElement {
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageHorizontalRule; }
-  static std::unique_ptr<PageHorizontalRule> deserialize(HalFile& file);
+  static std::unique_ptr<PageHorizontalRule> deserialize(HalFile& file, bool* lowMemory = nullptr);
 };
 
 // Border rectangle for a boxed (kakomi) block -- a block element whose CSS defines borders.
@@ -108,7 +108,7 @@ class PageBox final : public PageElement {
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageBox; }
-  static std::unique_ptr<PageBox> deserialize(HalFile& file);
+  static std::unique_ptr<PageBox> deserialize(HalFile& file, bool* lowMemory = nullptr);
 };
 
 class Page {
@@ -156,7 +156,8 @@ class Page {
   void renderImages(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   void renderWithImagePlaceholders(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   bool serialize(HalFile& file) const;
-  static std::unique_ptr<Page> deserialize(HalFile& file);
+  // lowMemory is set when the page is null for lack of memory, so what the file holds may be fine.
+  static std::unique_ptr<Page> deserialize(HalFile& file, bool* lowMemory = nullptr);
 
   // Check if page contains any images (used to force full refresh)
   bool hasImages() const {
