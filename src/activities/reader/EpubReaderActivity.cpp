@@ -4130,6 +4130,7 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
     // Unified page read: the in-progress build's in-RAM table if it has reached the page,
     // otherwise the on-disk file (finalized section, or a partial from a previous session).
     bool lowHeap = false;
+    currentPageVisibleOffset.reset();  // it belongs to the page shown before
     auto p = section->loadPage(section->currentPage, &lowHeap);
     if (!p) {
       handleHorizontalPageReadFailure(lowHeap);
