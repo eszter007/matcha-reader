@@ -893,6 +893,11 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
   const uint32_t startMs = millis();
   for (;;) {
     const auto status = build_->parser->parseStep();
+    if (status == ChapterHtmlSlimParser::ParseStatus::OutOfMemory) {
+      LOG_ERR("SCT", "Out of memory during incremental build; keeping the chapter HTML");
+      abandonBuild();
+      return false;
+    }
     if (status == ChapterHtmlSlimParser::ParseStatus::Error) {
       LOG_ERR("SCT", "Parse error during incremental build");
       // A cached extraction that does not parse is poison, not truth: a chapter HTML write

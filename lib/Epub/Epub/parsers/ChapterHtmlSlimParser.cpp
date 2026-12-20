@@ -1153,7 +1153,7 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
   }
   if (!currentTextBlock) {
     LOG_ERR("EHP", "OOM: ParsedText");
-    layoutOom = true;  // parseStep() turns this into ParseStatus::Error
+    layoutOom = true;  // parseStep() turns this into ParseStatus::OutOfMemory
   }
   wordsExtractedInBlock = 0;
   listItemBulletOnly = false;
@@ -3600,11 +3600,17 @@ bool ChapterHtmlSlimParser::beginParse() {
   return true;
 }
 
+// What stopped the XML parser: low memory, or the file.
+static ChapterHtmlSlimParser::ParseStatus parseFailure(const XML_Parser parser) {
+  using Status = ChapterHtmlSlimParser::ParseStatus;
+  return XML_GetErrorCode(parser) == XML_ERROR_NO_MEMORY ? Status::OutOfMemory : Status::Error;
+}
+
 ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
   void* const buf = XML_GetBuffer(xmlParser_, PARSE_BUFFER_SIZE);
   if (!buf) {
     LOG_ERR("EHP", "Couldn't allocate memory for buffer");
-    return ParseStatus::Error;
+    return ParseStatus::OutOfMemory;
   }
 
   const int got = parseFile_.read(buf, PARSE_BUFFER_SIZE);
@@ -3623,7 +3629,7 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
           XML_Parse(xmlParser_, xhtml::kExternalDoctype, sizeof(xhtml::kExternalDoctype) - 1, 0) == XML_STATUS_ERROR ||
           !parseFile_.seek(patch.keep + patch.skip)) {
         LOG_ERR("EHP", "Parse error in prolog: %s", XML_ErrorString(XML_GetErrorCode(xmlParser_)));
-        return ParseStatus::Error;
+        return parseFailure(xmlParser_);
       }
       return ParseStatus::More;
     }
@@ -3638,13 +3644,13 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
     }
     LOG_ERR("EHP", "Parse error at line %lu:\n%s", XML_GetCurrentLineNumber(xmlParser_),
             XML_ErrorString(XML_GetErrorCode(xmlParser_)));
-    return ParseStatus::Error;
+    return parseFailure(xmlParser_);
   }
 
   // In the step that lost it: the pages of a step that returns More may be saved.
   if (hasLostContent()) {
     LOG_ERR("EHP", "Text layout dropped content (OOM); failing section build");
-    return ParseStatus::Error;
+    return ParseStatus::OutOfMemory;
   }
   return done ? ParseStatus::Done : ParseStatus::More;
 }
@@ -3714,7 +3720,7 @@ bool ChapterHtmlSlimParser::parseAndBuildPages() {
   }
   for (;;) {
     const ParseStatus status = parseStep();
-    if (status == ParseStatus::Error) {
+    if (status == ParseStatus::Error || status == ParseStatus::OutOfMemory) {
       abortParse();
       return false;
     }

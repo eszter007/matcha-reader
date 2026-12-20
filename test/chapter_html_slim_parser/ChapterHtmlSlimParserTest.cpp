@@ -2136,6 +2136,12 @@ class ChapterMemoryTest : public ChapterPagingTest {
     std::vector<size_t> pagesAfterStep;  // a build suspended after a step saves these pages
   };
 
+  ChapterHtmlSlimParser::ParseStatus parseToEnd() {
+    auto status = ChapterHtmlSlimParser::ParseStatus::More;
+    while (status == ChapterHtmlSlimParser::ParseStatus::More) status = parser->parseStep();
+    return status;
+  }
+
   Build build(const std::string& css, const int allocation) {
     Build result;
     pages.clear();
@@ -2163,15 +2169,16 @@ class ChapterMemoryTest : public ChapterPagingTest {
     return result;
   }
 
+  void writeChapter(const std::string& html) {
+    filepath = caseDir() + "/chapter.xhtml";
+    HalFile file;
+    ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+    ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+  }
+
   // A build that fails is fine, one that saves pages with something missing is not.
   void expectNoGaps(const std::string& body, const std::string& css = "") {
-    filepath = caseDir() + "/chapter.xhtml";
-    const std::string html = "<html><body>" + body + "</body></html>";
-    {
-      HalFile file;
-      ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
-      ASSERT_EQ(file.write(html.data(), html.size()), html.size());
-    }
+    writeChapter("<html><body>" + body + "</body></html>");
     const Build whole = build(css, 0);
     ASSERT_TRUE(whole.saved);
     ASSERT_GT(whole.pages.size(), 1u);
@@ -2197,8 +2204,57 @@ class ChapterMemoryTest : public ChapterPagingTest {
     return all;
   }
 
-  void TearDown() override { failingAllocation = 0; }
+  void TearDown() override {
+    failingAllocation = 0;
+    xmlAllocationsLeft = INT_MAX;
+  }
+
+  static inline int xmlAllocationsLeft = INT_MAX;
+  static void* xmlMalloc(const size_t size) { return xmlAllocationsLeft-- > 0 ? std::malloc(size) : nullptr; }
+  static void* xmlRealloc(void* old, const size_t size) {
+    return xmlAllocationsLeft-- > 0 ? std::realloc(old, size) : nullptr;
+  }
 };
+
+// The section build deletes the chapter HTML after an Error, and must keep it after an OutOfMemory.
+TEST_F(ChapterMemoryTest, OnlyDamagedHtmlIsAnError) {
+  writeChapter("<html><body><p>text</p><p>cut sho");
+  makeParser("");
+  ASSERT_TRUE(parser->beginParse());
+  EXPECT_EQ(parseToEnd(), ChapterHtmlSlimParser::ParseStatus::Error);
+
+  writeChapter("<html><body>" + repeat("<p>some words of text</p>", 60) + "</body></html>");
+  int outOfMemory = 0;
+  for (int allocation = 1; allocation <= 20; ++allocation) {
+    makeParser("", 100);
+    ASSERT_TRUE(parser->beginParse());
+    failingAllocation = allocation;
+    const auto status = parseToEnd();
+    failingAllocation = 0;
+    EXPECT_NE(status, ChapterHtmlSlimParser::ParseStatus::Error) << "allocation " << allocation;
+    if (status == ChapterHtmlSlimParser::ParseStatus::OutOfMemory) ++outOfMemory;
+  }
+  EXPECT_GT(outOfMemory, 0);
+}
+
+TEST_F(ChapterMemoryTest, XmlParserOutOfMemoryIsNotAnError) {
+  writeChapter("<!DOCTYPE html><html><body>" + repeat("<p class=\"one\" id=\"two\">text</p>", 60) + "</body></html>");
+  const XML_Memory_Handling_Suite memory = {xmlMalloc, xmlRealloc, std::free};
+  auto status = ChapterHtmlSlimParser::ParseStatus::OutOfMemory;
+  int allocations = 0;
+  for (; status != ChapterHtmlSlimParser::ParseStatus::Done; ++allocations) {
+    makeParser("");
+    ASSERT_TRUE(parser->beginParse());
+    XML_ParserFree(parser->xmlParser_);
+    parser->xmlParser_ = XML_ParserCreate_MM(nullptr, &memory, nullptr);
+    xmlAllocationsLeft = allocations;
+    status = parseToEnd();
+    xmlAllocationsLeft = INT_MAX;
+    ASSERT_NE(status, ChapterHtmlSlimParser::ParseStatus::Error) << allocations << " allocations";
+    parser.reset();
+  }
+  EXPECT_GT(allocations, 3);
+}
 
 TEST_F(ChapterMemoryTest, Paragraphs) { expectNoGaps(repeat("<p>some words of text</p>", 60)); }
 
