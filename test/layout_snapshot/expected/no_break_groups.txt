@@ -1,4 +1,4 @@
-page 0 paragraph=2 item=0 text=0
+page 0 paragraph=4 item=0 text=0
   style reader justify?
   line 0,0
     ¶14:Then@1+4  92:Mr.@6+3  136:␣@9+1  160:Smith@10+5  240:and@16+3
@@ -11,173 +11,43 @@ page 0 paragraph=2 item=0 text=0
   line 0,156
     0:10@72+2  36:␣@74+1  43:Downing@75+7  161:␣@82+1  168:Street.@83+7
   line 0,195
-    ¶14:A@91+1
+    ¶14:A@91+1  36:␣@92+1  53:group@93+5  128:␣@98+1  144:of@99+2  180:␣@101+1  197:words@102+5
   line 0,234
-    0:␣@92+1
+    0:that@108+4  41:␣@112+1  51:is@113+2  83:␣@115+1  93:far@116+3  139:␣@119+1  150:wider@120+5  218:␣@125+1  228:than@126+4
   line 0,273
-    0:group@93+5
+    0:one@131+3  51:␣@134+1  63:line@135+4  116:␣@139+1  129:of@140+2  165:␣@142+1  178:the@143+3  211:␣@146+1  224:page@147+4
   line 0,312
-    0:␣@98+1
+    0:and@152+3  39:␣@155+1  47:has@156+3  90:␣@159+1  98:no@160+2  131:␣@162+1  139:other@163+5  206:␣@168+1  214:place@169+5
   line 0,351
-    0:of@99+2
+    0:to@175+2  28:␣@177+1  35:break.@178+6
   line 0,390
-    0:␣@101+1
-  line 0,429
-    0:words@102+5
-  line 0,468
-    0:␣@107+1
-  line 0,507
-    0:that@108+4
-  line 0,546
-    0:␣@112+1
-page 1 paragraph=2 item=0 text=113
-  style reader justify?
-  line 0,0
-    0:is@113+2
-  line 0,39
-    0:␣@115+1
-  line 0,78
-    0:far@116+3
-  line 0,117
-    0:␣@119+1
-  line 0,156
-    0:wider@120+5
-  line 0,195
-    0:␣@125+1
-  line 0,234
-    0:than@126+4
-  line 0,273
-    0:␣@130+1
-  line 0,312
-    0:one@131+3
-  line 0,351
-    0:␣@134+1
-  line 0,390
-    0:line@135+4
-  line 0,429
-    0:␣@139+1
-  line 0,468
-    0:of@140+2
-  line 0,507
-    0:␣@142+1
-  line 0,546
-    0:the@143+3
-page 2 paragraph=3 item=0 text=146
-  style reader justify?
-  line 0,0
-    0:␣@146+1
-  line 0,39
-    0:page@147+4
-  line 0,78
-    0:␣@151+1
-  line 0,117
-    0:and@152+3
-  line 0,156
-    0:␣@155+1
-  line 0,195
-    0:has@156+3
-  line 0,234
-    0:␣@159+1
-  line 0,273
-    0:no@160+2
-  line 0,312
-    0:other@163+5  67:␣@168+1  74:place@169+5  139:␣@174+1  146:to@175+2  174:␣@177+1  181:break.@178+6
-  line 0,351
     ¶14:Some@185+4
-  line 0,390
-    0:text@190+4
   line 0,429
-    0:␣@194+1
+    0:text@190+4  49:␣@194+1  82:␣@195+1  116:with@196+4  166:␣@200+1  199:␣@201+1  232:two@202+3
   line 0,468
-    0:␣@195+1
+    0:spaces@207+6  93:␣@213+1  101:␣@214+1  109:in@215+2  138:␣@217+1  146:␣@218+1  152:a@219+1  167:␣@220+1  175:␣@221+1  183:row@222+3  233:␣@225+1  241:␣@226+1  247:all@227+3
   line 0,507
-    0:with@196+4
-  line 0,546
-    0:␣@200+1
-page 3 paragraph=4 item=0 text=201
+    0:along@232+5  77:␣@237+1  84:␣@238+1  91:the@239+3  124:␣@242+1  131:␣@243+1  137:line.@244+5
+page 1 paragraph=6 item=0 text=250
   style reader justify?
   line 0,0
-    0:␣@201+1
+    ¶14:No@250+2  54:␣@252+1  79:break@253+5  158:␣@258+1  183:before@259+6
   line 0,39
-    0:two@202+3
-  line 0,78
-    0:␣@205+1
-  line 0,117
-    0:␣@206+1
-  line 0,156
-    0:spaces@207+6
-  line 0,195
-    0:␣@213+1
-  line 0,234
-    0:␣@214+1
-  line 0,273
-    0:in@215+2
-  line 0,312
-    0:␣@217+1
-  line 0,351
-    0:␣@218+1
-  line 0,390
-    0:a@219+1
-  line 0,429
-    0:␣@220+1
-  line 0,468
-    0:␣@221+1
-  line 0,507
-    0:row@222+3
-  line 0,546
-    0:all@227+3  32:␣@230+1  39:␣@231+1  44:along@232+5  121:␣@237+1  128:␣@238+1  135:the@239+3  168:␣@242+1  175:␣@243+1  181:line.@244+5
-page 4 paragraph=5 item=0 text=250
-  style reader justify?
-  line 0,0
-    ¶14:No@250+2
-  line 0,39
-    0:␣@252+1
-  line 0,78
-    0:break@253+5
-  line 0,117
-    0:␣@258+1
-  line 0,156
-    0:before@259+6
-  line 0,195
     0:xxxxxxxxxxxx-@266+12/hyphen
-  line 0,234
-    0:xxxxxxxxxxxx-@278+12/hyphen
-  line 0,273
-    0:xxxxxxxxxxxx-@290+12/hyphen
-  line 0,312
-    0:xxxxxxxxxxxx-@302+12/hyphen
-  line 0,351
-    0:xxxxxxx@314+7  147:␣@321+1  154:or@322+2  188:␣@324+1  193:after.@325+6
-  line 0,390
-    ¶14:␣@332+1
-  line 0,429
-    0:␣@333+1
-  line 0,468
-    0:Leading@334+7
-  line 0,507
-    0:␣@341+1
-  line 0,546
-    0:spaces@342+6
-page 5 paragraph=6 item=0 text=348
-  style reader justify?
-  line 0,0
-    0:␣@348+1
-  line 0,39
-    0:of@349+2
   line 0,78
-    0:␣@351+1
+    0:xxxxxxxxxxxx-@278+12/hyphen
   line 0,117
-    0:a@352+1
+    0:xxxxxxxxxxxx-@290+12/hyphen
   line 0,156
-    0:␣@353+1
+    0:xxxxxxxxxxxx-@302+12/hyphen
   line 0,195
-    0:group@354+5
+    0:xxxxxxx@314+7  147:␣@321+1  154:or@322+2  188:␣@324+1  193:after.@325+6
   line 0,234
-    0:␣@359+1
+    ¶14:␣@332+1  21:␣@333+1  29:Leading@334+7  131:␣@341+1  140:spaces@342+6  233:␣@348+1  242:of@349+2
   line 0,273
-    0:that@360+4
+    0:a@352+1  15:␣@353+1  27:group@354+5  102:␣@359+1  113:that@360+4  154:␣@364+1  165:is@365+2  197:␣@367+1  209:wider@368+5
   line 0,312
-    0:is@365+2  32:␣@367+1  40:wider@368+5  108:␣@373+1  115:than@374+4  164:␣@378+1  169:a@379+1  184:␣@380+1  190:line.@381+5
+    0:than@374+4  49:␣@378+1  54:a@379+1  69:␣@380+1  75:line.@381+5
   line 0,351
     ¶14:Glued@387+5
   line 0,390
@@ -190,11 +60,21 @@ page 5 paragraph=6 item=0 text=348
     0:italic@406+6/i
   line 0,546
     0:bold@412+4/b
-page 6 paragraph=6 item=0 text=416
+page 2 paragraph=7 item=0 text=416
   style reader justify?
   line 0,0
     0:italic@416+6/i  72:bold@422+4/b  135:italic@426+6/i  207:bold@432+4/b
   line 0,39
     0:without@437+7  96:a@445+1  118:space.@447+6
+  line 0,78 drop-cap U+0057 prefix U+0000 at 0,8 scale=6 face=0
+    ¶67:ords@454+4  130:␣@459+1  156:beside@460+6  241:␣@466+1  265:a@467+1
+  line 0,117
+    67:drop@469+4  120:␣@473+1  131:cap@474+3  175:␣@477+1  186:that@478+4  227:␣@482+1  236:are@483+3
+  line 0,156
+    67:wider@487+5  135:␣@492+1  142:than@493+4  191:␣@497+1  198:the@498+3
+  line 0,195
+    ¶0:lines@502+5  72:␣@507+1  83:next@508+4  142:␣@512+1  153:to@513+2  181:␣@515+1  192:it,@516+3  240:and@520+3
+  line 0,234
+    0:Mr.@524+3  44:␣@527+1  51:Smith@528+5  116:below@534+5  198:it.@540+3
 chapter
-  characters=454 readable=369 popups=0
+  characters=544 readable=440 popups=0

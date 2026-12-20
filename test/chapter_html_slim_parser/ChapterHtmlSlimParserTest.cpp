@@ -1268,6 +1268,44 @@ TEST(TextSpacingLayout, TrackedLinesEndAtTheRightEdge) {
   }
 }
 
+TEST(TextSpacingLayout, NoBreakSpacesLeaveNoBlankLine) {
+  GfxRenderer renderer;
+  for (const bool hyphenation : {false, true}) {
+    for (int width = 48; width <= 240; ++width) {
+      SCOPED_TRACE("width " + std::to_string(width) + (hyphenation ? " hyphenated" : ""));
+      BlockStyle style;
+      style.alignment = CssTextAlign::Justify;
+      ParsedText text(hyphenation, false, style, 0);
+      const auto addGroup = [&text](std::initializer_list<const char*> words) {
+        for (const char* word : words) {
+          if (word != *words.begin()) text.addWord(" ", EpdFontFamily::REGULAR, false, true);
+          text.addWord(word, EpdFontFamily::REGULAR, false, word != *words.begin());
+        }
+      };
+      addGroup({"Then"});
+      addGroup({"Mr.", "Smith"});
+      addGroup({"and"});
+      addGroup({"one", "two", "three", "four", "five", "six", "seven", "eight"});
+      std::string lines;
+      text.layoutAndExtractLines(renderer, 0, static_cast<uint16_t>(width), [&](std::unique_ptr<TextBlock> line, auto) {
+        std::string words;
+        for (uint16_t i = 0; i < line->wordCount(); ++i) words += line->wordText(i);
+        EXPECT_NE(words.find_first_not_of(' '), std::string::npos) << "blank line after " << lines;
+        EXPECT_EQ(words.find_first_not_of(' '), 0u);
+        const uint16_t last = line->wordCount() - 1;
+        EXPECT_LE(line->wordXpos(last) + renderer.getTextAdvanceX(0, line->wordText(last), line->wordStyle(last)),
+                  width);
+        lines += words + "|";
+      });
+      // 8 px a letter and 4 px a space: a group that fits a line stays whole.
+      if (width >= 68) EXPECT_NE(lines.find("Mr. Smith"), std::string::npos) << lines;
+      if (width < 68) EXPECT_NE(lines.find("Mr.|Smith"), std::string::npos) << lines;
+      // A wider one fills its lines.
+      if (width >= 100 && width < 120) EXPECT_NE(lines.find("|one two three|"), std::string::npos) << lines;
+    }
+  }
+}
+
 TEST(TextSpacingLayout, WordSpacingChangesWrapThreshold) {
   GfxRenderer renderer;
   for (uint8_t percent : {50, 100, 125, 200}) {
