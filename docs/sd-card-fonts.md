@@ -28,8 +28,12 @@ OTF files through File Transfer.
    row with the font they widen)
 5. If a download stops or is cancelled, the sizes that are complete stay on the
    card. If at least one is complete, the family shows **Update** in the list:
-   select it to download the missing sizes. To delete it instead, use the
-   **Fonts** tab of the web interface (option 2)
+   select it to download the missing sizes
+6. To delete a family that is installed or partly installed, select it and hold
+   **Confirm** for one second (on a touch device, long-press its row), then
+   choose **Confirm** in the dialog. Selecting an installed family that has
+   nothing to update also asks to delete it. If it was the reading font, the
+   reader goes back to the built-in font
 
 ### Option 2: Upload via web browser
 

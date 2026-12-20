@@ -63,10 +63,13 @@ constexpr size_t FONT_BUILD_HEADROOM = 12 * 1024;
 // mid-download. Fewer repaints, fewer windows for the collision.
 constexpr int DOWNLOAD_PROGRESS_STEP_PERCENT = 5;
 constexpr unsigned long DOWNLOAD_PROGRESS_MIN_UPDATE_MS = 5000;
+// Holding Confirm this long on a family that is on the card asks to delete it.
+constexpr unsigned long DELETE_HOLD_MS = 1000;
 }  // namespace
 
 FontDownloadActivity::FontDownloadActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : UiListActivity("FontDownload", renderer, mappedInput), fontInstaller_(sdFontSystem.registry()) {}
+    : UiListActivity("FontDownload", renderer, mappedInput, /*wantsTouchLongPress=*/true),
+      fontInstaller_(sdFontSystem.registry()) {}
 
 void FontDownloadActivity::activateIndex(const int index) {
   switch (state_) {
@@ -89,6 +92,27 @@ void FontDownloadActivity::activateIndex(const int index) {
     case ERROR:
       return;
   }
+}
+
+void FontDownloadActivity::onRowLongPress(const int index) {
+  // A long touch on a group still opens it.
+  if (state_ == GROUP_LIST) {
+    activateIndex(index);
+    return;
+  }
+  // The base already moved the selection to the pressed row.
+  if (state_ != FAMILY_LIST || !isSelectedFamilyOnCard()) return;
+  app.clearTapFlash();
+  promptDeleteSelectedFamily();
+}
+
+bool FontDownloadActivity::handleButtons() {
+  // The hold is consumed on every row, so it never also starts a download.
+  if (state_ == FAMILY_LIST && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, DELETE_HOLD_MS)) {
+    if (isSelectedFamilyOnCard()) promptDeleteSelectedFamily();
+    return true;
+  }
+  return UiListActivity::handleButtons();
 }
 
 fui::ListNav& FontDownloadActivity::activeNav() { return state_ == GROUP_LIST ? groupNav_ : nav; }
@@ -900,10 +924,13 @@ void FontDownloadActivity::promptDeleteSelectedFamily() {
     return;
   }
 
-  std::string heading = tr(STR_DELETE);
-  const auto& family = families_[pendingDeleteFamilyIndex];
-  std::string body = str(family.name);
-  startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, body),
+  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE),
+                                                              str(families_[pendingDeleteFamilyIndex].name));
+  if (!confirmation) {
+    LOG_ERR("FONT", "OOM: delete confirmation");
+    return;
+  }
+  startActivityForResult(std::move(confirmation),
                          [this](const ActivityResult& result) { onDeleteConfirmationResult(result); });
 }
 
@@ -938,11 +965,14 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
   requestUpdate();
 }
 
-bool FontDownloadActivity::isSelectedFamilyDeletable() const {
+bool FontDownloadActivity::isSelectedFamilyOnCard() const {
   if (isDownloadAllRow(nav.selected) || isUpdateAllRow(nav.selected)) return false;
   if (nav.selected < specialRowCount() || nav.selected >= listItemCount()) return false;
-  const auto& family = families_[familyIndexFromList(nav.selected)];
-  return family.installed && !family.hasUpdate;
+  return families_[familyIndexFromList(nav.selected)].installed;
+}
+
+bool FontDownloadActivity::isSelectedFamilyDeletable() const {
+  return isSelectedFamilyOnCard() && !families_[familyIndexFromList(nav.selected)].hasUpdate;
 }
 
 void FontDownloadActivity::trimCatalogTo(const std::vector<int>& familyIndices) {
@@ -1102,8 +1132,8 @@ void FontDownloadActivity::buildScreen(UiScreen& screen) {
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
-  props.valueInset = 8;               // air between the status and the row edge
+  props.inputMask = fui::InputTouch | fui::InputLongPress;  // physical buttons stay in loop()
+  props.valueInset = 8;                                     // air between the status and the row edge
   syncListViewport(screen, props);
   screen.list(props);
 }
