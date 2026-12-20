@@ -521,8 +521,9 @@ to that book only.
       - A book without its own fonts, and any character a book font lacks, uses the font you picked before
         **Book Font** (**Noto Serif** if you never picked one). The preview shows that font too.
       - All of a book's font families are used while memory lasts (up to 30). TrueType and OpenType fonts work,
-        OpenType with CFF outlines included. Inside a book that ships no fonts, only WOFF fonts, or only font files
-        larger than 4 MB (common for full Japanese or Chinese fonts), the list leaves **Book Font** out.
+        OpenType with CFF outlines included (not on the Sticky and the OnePage Reader). Inside a book that ships no
+        fonts, only WOFF fonts, or only font files larger than 4 MB (common for full Japanese or Chinese fonts), the
+        list leaves **Book Font** out.
       - Text the book sets larger or smaller is drawn by scaling the font, so it can look slightly softer.
       - It replaces the **Publisher Fonts** switch. The update selects **Book Font** once, also for books you have
         already opened. If you had picked a font from the SD card and that switch was off, your font stays selected.
@@ -1112,6 +1113,8 @@ Put 480x800 images (X4) or 528x792 images (X3) in `.sleep-overlay` on the card, 
 You can add fonts from the SD card. Use them for a different look, or for Chinese, Japanese, Korean and other scripts that the built-in fonts do not cover.
 
 Fonts come in `.cpfont` files, one file per size. You can convert any TTF or OTF font yourself with [Matcha Reader Tools](https://eszter007.github.io/matcha-reader-tools/) in your browser. On boards with extra memory (PSRAM), the device can also read `.ttf`, `.otf` and `.ttc` files directly, without converting them. The dictionary panel then uses that font too, for characters its own font lacks such as IPA, except in Japanese and Chinese books.
+
+The Sticky and the OnePage Reader cannot read fonts with CFF outlines, a format many `.otf` files use. If an `.otf` font does not appear in the font list on these devices, convert it to `.cpfont` or `.ttf` first.
 
 **Ways to install a font**
 
