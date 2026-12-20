@@ -81,6 +81,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void forgetChapterFailures() {
     forgetLoadFailure();
     backgroundBuildFailedSpine = -1;
+    openingFailedSpine = -1;
     silentIndexFailures_ = 0;
   }
   int currentSpineIndex = 0;
@@ -611,6 +612,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // forgetChapterFailures() the spine is built only as far as the reader goes; pages from earlier build steps stay
   // readable.
   int backgroundBuildFailedSpine = -1;
+  // Spine that failed while it opened. Its next builds lay out no page behind the one to show, but the background
+  // build still runs.
+  int openingFailedSpine = -1;
   // Bluetooth page turner: every chapter build stops the radio until the chapter is built and its
   // page is shown. False: the radio still holds or is taking the heap, and the build must not run.
   std::atomic<bool> radioReleasedForBuild{false};
