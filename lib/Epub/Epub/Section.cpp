@@ -14,6 +14,7 @@
 #include <optional>
 
 #include "Epub/FootnoteHrefIo.h"
+#include "Epub/FootnoteTableIo.h"
 #include "Epub/RubyGlossary.h"
 #include "Epub/css/CssParser.h"
 #include "Page.h"
@@ -1524,31 +1525,7 @@ std::optional<uint16_t> Section::getPageForListItemIndex(const uint16_t liIndex)
 bool Section::loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) {
   out.clear();
   HalFile f;
-  if (!openCommittedFile(f)) return false;
-  const size_t fileSize = f.size();
-  if (fileSize < sizeof(uint32_t)) return false;
-  f.seek(fileSize - sizeof(uint32_t));
-  uint32_t tableOffset = 0;
-  serialization::readPod(f, tableOffset);
-  if (tableOffset == 0 || tableOffset >= fileSize - sizeof(uint32_t)) return false;
-  f.seek(tableOffset);
-  uint16_t count = 0;
-  serialization::readPod(f, count);
-  if (count > MAX_LINKS_PER_CHAPTER) return false;
-  out.reserve(count);
-  for (uint16_t i = 0; i < count; i++) {
-    uint16_t pageIdx = 0;
-    FootnoteEntry fn;
-    serialization::readPod(f, pageIdx);
-    if (f.read(reinterpret_cast<uint8_t*>(fn.number), sizeof(fn.number)) != sizeof(fn.number) ||
-        !readFootnoteHref(f, fn.href)) {
-      out.clear();
-      return false;
-    }
-    fn.number[sizeof(fn.number) - 1] = '\0';
-    out.push_back({pageIdx, std::move(fn)});
-  }
-  return true;
+  return openCommittedFile(f) && readFootnoteTable(f, out);
 }
 
 std::optional<uint32_t> Section::getVisibleTextOffsetForPage(const uint16_t page) const {
