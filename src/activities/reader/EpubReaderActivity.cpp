@@ -4459,7 +4459,8 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   // and after a contents link this is the page being read. Back returns through the link stack.
   const int page = vertical ? verticalSection->currentPage : section->currentPage;
   const int pageCount = vertical ? verticalSection->estimatedTotalPages() : section->estimatedTotalPages();
-  if (currentSpineIndex != lastSavedSpineIndex || page != lastSavedPage || pageCount != lastSavedPageCount) {
+  const SavedRecord now{currentSpineIndex, page, pageCount, bookSettings_.verticalByte(), bookSettings_.furiganaByte()};
+  if (now != lastSaved_) {
     saveProgress(currentSpineIndex, page, pageCount);
   }
 }
@@ -4736,9 +4737,7 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
   // what is really on the card. Otherwise a page saved by another path (the early-rendered page)
   // left the record behind, and returning to the page recorded there -- Jump Back, Recent Pages --
   // was taken for no change and not saved.
-  lastSavedSpineIndex = spineIndex;
-  lastSavedPage = currentPage;
-  lastSavedPageCount = pageCount;
+  lastSaved_ = {spineIndex, currentPage, pageCount, bookSettings_.verticalByte(), bookSettings_.furiganaByte()};
   return true;
 }
 

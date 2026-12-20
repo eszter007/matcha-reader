@@ -344,11 +344,17 @@ class EpubReaderActivity final : public ReaderActivity {
   uint8_t stallRestartsLeft = 0;
   static constexpr uint8_t MAX_STALL_RESTARTS = 2;
 
-  // Last position persisted by render()'s saveProgress, used to skip redundant
-  // writeAtomic calls on no-op re-renders (menu/bookmark/screenshot).
-  int lastSavedSpineIndex = -1;
-  int lastSavedPage = -1;
-  int lastSavedPageCount = -1;
+  // What saveProgress() last wrote: the position and the book's own vertical text and furigana choices.
+  // Used to skip redundant writeAtomic calls on no-op re-renders (menu/bookmark/screenshot).
+  struct SavedRecord {
+    int spine = -1;
+    int page = -1;
+    int pageCount = -1;
+    int8_t vertical = -1;
+    int8_t furigana = -1;
+    bool operator==(const SavedRecord&) const = default;
+  };
+  SavedRecord lastSaved_;
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
