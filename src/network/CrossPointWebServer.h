@@ -9,6 +9,8 @@
 #include <span>
 #include <string>
 
+#include "FontUpload.h"
+
 // Structure to hold file information
 struct FileInfo {
   String name;
@@ -145,24 +147,10 @@ class CrossPointWebServer {
   void handleFontUpload();
   void handleFontUploadData();
   void startFontUpload(const HTTPUpload& part);
-  void writeFontUpload(const HTTPUpload& part);
-  void finishFontUpload();
-  void abortFontUpload();
   void handleFontDelete();
 
-  // Font upload state
-  struct FontUploadState {
-    HalFile file;
-    std::string familyName;
-    std::string filePath;
-    bool valid = false;
-    bool magicChecked = false;
-    bool isVector = false;  // .ttf/.otf upload (PSRAM boards only) vs .cpfont
-    size_t bytesWritten = 0;
-    static constexpr size_t BUFFER_SIZE = 4096;
-    std::unique_ptr<uint8_t[]> buffer;
-    size_t bufferPos = 0;
-  } fontUpload;
+  FontUpload fontUpload;
+  bool fontUploadOk = false;  // The last upload put its font in place
 
   // OPDS server handlers
   void handleGetOpdsServers() const;

@@ -345,7 +345,9 @@ curl -X POST \
 
 The handler validates the family name, filename extension, and magic bytes
 (`CPFONT`, or a TrueType/OpenType header for `.ttf`/`.otf`) before accepting the
-file.
+file. An installed file with the same name in that family is replaced only after
+the whole new file is on the card; a failed upload leaves it as it was. The card
+needs free space for both copies while the upload runs.
 
 Successful response:
 

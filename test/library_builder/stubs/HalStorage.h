@@ -266,6 +266,28 @@ class HalStorage {
     for (auto& [path, node] : moved) fake::files[path] = std::move(node);
     return true;
   }
+  // The same steps as SDCardManager.
+  bool recoverWrittenFile(const char* path) {
+    const std::string backup = std::string(path) + ".bak";
+    if (!exists(backup.c_str())) return true;
+    if (exists(path) && !remove(path)) return false;
+    return rename(backup.c_str(), path);
+  }
+  bool replaceFile(const char* tmpPath, const char* path) {
+    if (!recoverWrittenFile(path)) return false;
+    const std::string backup = std::string(path) + ".bak";
+    const bool previous = exists(path);
+    if (previous && !rename(path, backup.c_str())) return false;
+    if (!rename(tmpPath, path)) {
+      if (previous) recoverWrittenFile(path);
+      return false;
+    }
+    if (previous && !remove(backup.c_str())) {
+      recoverWrittenFile(path);
+      return false;
+    }
+    return true;
+  }
 };
 
 #define Storage HalStorage::getInstance()
