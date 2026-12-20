@@ -3371,7 +3371,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
     self->closeBoxBlock();
   }
 
-  if (strcmp(name, "ol") == 0 || strcmp(name, "ul") == 0) {
+  if (!insideSkippedSubtree && (strcmp(name, "ol") == 0 || strcmp(name, "ul") == 0)) {
     if (self->listDepth > 0) self->listDepth--;
   }
 
