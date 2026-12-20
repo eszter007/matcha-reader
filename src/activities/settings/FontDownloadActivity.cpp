@@ -743,7 +743,7 @@ bool FontDownloadActivity::hasMissingOrChangedFile(const ManifestFamily& family)
   return false;
 }
 
-void FontDownloadActivity::endFailedDownload(ManifestFamily& family) {
+void FontDownloadActivity::rereadFamilyFromCard(ManifestFamily& family) {
   sdFontSystem.refreshRegistry();
   family.installed = fontInstaller_.isFamilyInstalled(str(family.name));
   family.hasUpdate = family.installed && hasMissingOrChangedFile(family);
@@ -867,7 +867,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false);
 
     if (result == HttpDownloader::ABORTED) {
-      endFailedDownload(family);
+      rereadFamilyFromCard(family);
       if (goHomeRequested_) {
         onGoHome();
         return;
@@ -901,7 +901,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
       }
     }
     if (failure) {
-      endFailedDownload(family);
+      rereadFamilyFromCard(family);
       RenderLock lock(*this);
       currentFileIndex_ = firstFileIndex;  // Retry counts the family's files again
       state_ = ERROR;
@@ -952,10 +952,18 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
   }
   auto& family = families_[familyIndex];
 
-  suspendFontsForMutation(str(family.name));
-  if (fontInstaller_.deleteFamily(str(family.name)) != FontInstaller::Error::OK) {
+  const char* familyName = str(family.name);
+  suspendFontsForMutation(familyName);
+  auto deleted = fontInstaller_.deleteFamily(familyName);
+  if (deleted != FontInstaller::Error::OK) {
+    rereadFamilyFromCard(family);  // some files may be gone
+    // No font left, so the folder went too: delete again to forget the family in the settings.
+    if (!family.installed) deleted = fontInstaller_.deleteFamily(familyName);
+  }
+  if (deleted != FontInstaller::Error::OK) {
     RenderLock lock(*this);
     state_ = ERROR;
+    deleteFailed_ = true;
     errorMessage_ = tr(STR_DICT_WRITE_FAILED);
   } else {
     sdFontSystem.refreshRegistry();
@@ -1238,10 +1246,11 @@ bool FontDownloadActivity::handleCustomInput() {
       {
         RenderLock lock(*this);
         state_ = FAMILY_LIST;
-        rowsDirty_ = true;  // the failed download changed installed/hasUpdate
+        deleteFailed_ = false;
+        rowsDirty_ = true;  // the failed download or delete changed installed/hasUpdate
       }
       requestUpdate();
-    } else {
+    } else if (!deleteFailed_) {
       int x = 0;
       int y = 0;
       if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
@@ -1358,8 +1367,8 @@ void FontDownloadActivity::render(RenderLock&& lock) {
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (state_ == ERROR) {
-    renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight, tr(STR_FONT_INSTALL_FAILED), true,
-                              EpdFontFamily::BOLD);
+    renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight,
+                              deleteFailed_ ? tr(STR_DELETE) : tr(STR_FONT_INSTALL_FAILED), true, EpdFontFamily::BOLD);
     if (!errorMessage_.empty()) {
       // A download error names the file on a second line: a translated reason and a long file name
       // do not fit on one.
@@ -1370,7 +1379,7 @@ void FontDownloadActivity::render(RenderLock&& lock) {
         renderer.drawCenteredText(UI_10_FONT_ID, messageY + lineHeight, errorMessage_.c_str() + split + 1);
       }
     }
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_RETRY), "", "");
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), deleteFailed_ ? "" : tr(STR_RETRY), "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
 
