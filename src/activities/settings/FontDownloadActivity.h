@@ -136,6 +136,9 @@ class FontDownloadActivity final : public UiListActivity {
   void activateIndex(int index) override;
   freeink::ui::ListNav& activeNav() override;
   void onBackButton() override;
+  // Long press (touch or Confirm held) on a family on the card asks to delete it.
+  void onRowLongPress(int index) override;
+  bool handleButtons() override;
   // Non-list states (loading, downloading, complete, error) consume the loop
   // pass here; the group and family lists use the base list protocol.
   bool handleCustomInput() override;
@@ -166,6 +169,9 @@ class FontDownloadActivity final : public UiListActivity {
   int specialRowCount() const;
   bool isDownloadAllRow(int index) const;
   bool isUpdateAllRow(int index) const;
+  // Installed or partly installed; not a Download all / Update all row.
+  bool isSelectedFamilyOnCard() const;
+  // On the card with nothing to update: a short press deletes it too.
   bool isSelectedFamilyDeletable() const;
   void promptDeleteSelectedFamily();
   void onDeleteConfirmationResult(const ActivityResult& result);
