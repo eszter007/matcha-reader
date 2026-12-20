@@ -538,7 +538,10 @@ class EpubReaderActivity final : public ReaderActivity {
   void earlyRenderVerticalPage(const VerticalPage& page, int pageIndex);
   // The kept early page must be drawn again when its build ends; see repaintEarlyPageIfNeeded().
   bool earlyPageNeedsRepaint_ = false;
-  void repaintEarlyPageIfNeeded();
+  // False when the page could not be read: nothing was drawn, and the caller draws it as any other page.
+  bool repaintEarlyPageIfNeeded();
+  // The current vertical page with its status bar, without a refresh. False when it could not be read.
+  bool drawVerticalPageIntoBuffer();
   // True when the page currently on the panel drew images. Overlays opened on top
   // of it need a HALF pass to scrub the charge a FAST diff leaves behind.
   bool shownPageHasImages_ = false;

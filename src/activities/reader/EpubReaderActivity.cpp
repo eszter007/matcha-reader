@@ -3669,16 +3669,15 @@ void EpubReaderActivity::render(RenderLock&& lock) {
 
 bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
   if (!stillBuilding && verticalLoad_.takeDrawnPage(verticalSection->currentPage)) {
-    lastRenderedVPage_ = verticalSection->currentPage;
-    saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount);
-    LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
-    markPageRendered();
     // The build lent the framebuffer after the page was drawn and handed it back white. The panel
     // still shows the page, but a transparent sleep screen draws over the buffer: repaint it.
     if (renderer.frameBufferLoanCount() != earlyPageLoanCount_) earlyPageNeedsRepaint_ = true;
     // Under an open toolbar or panel the page and chrome on screen stay as they are; the status bar
     // catches up with the next page drawn.
-    if (!overlayDrawn()) repaintEarlyPageIfNeeded();
+    if (!overlayDrawn() && !repaintEarlyPageIfNeeded()) return false;
+    saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount);
+    LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
+    markPageRendered();
     showPendingSyncSaveError();
     return true;
   }
@@ -5445,19 +5444,26 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   LOG_DBG("ERS", "Early first render of page %d in %dms", pageIndex, millis() - start);
 }
 
-void EpubReaderActivity::repaintEarlyPageIfNeeded() {
+bool EpubReaderActivity::repaintEarlyPageIfNeeded() {
   // The early page's status bar shows an estimated page count ("~"); the next page drawn shows the
   // real one, so a changed count alone costs no refresh. Repaint only when the page must be drawn
   // again (an overlay closed over it, or the build lent the framebuffer and handed it back white).
-  if (!earlyPageNeedsRepaint_ || !renderer.hasFrameBuffer()) return;
+  if (!earlyPageNeedsRepaint_ || !renderer.hasFrameBuffer()) return true;
   earlyPageNeedsRepaint_ = false;
+  if (!drawVerticalPageIntoBuffer()) return false;
+  renderer.displayBuffer();
+  return true;
+}
+
+bool EpubReaderActivity::drawVerticalPageIntoBuffer() {
   updateBookTotals(lastViewportWidth, lastViewportHeight);
   const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
-  if (!page) return;  // not now: the next page turn draws the bar anyway
+  if (!page) return false;
   renderer.clearScreen();
   renderVerticalPageBody(*page);
+  ImageBlock::releaseRenderCache();
   renderStatusBar();
-  renderer.displayBuffer();
+  return true;
 }
 
 void EpubReaderActivity::recordTapLines(const Page& page, const int fontId, const int marginTop, const int marginLeft) {
