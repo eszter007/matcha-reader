@@ -251,6 +251,16 @@ class HalStorage {
     return openFileForWrite(module, path.c_str(), file);
   }
   bool remove(const char* path) { return fake::files.erase(path) != 0; }
+  bool removeDir(const char* path) {
+    const std::string prefix = std::string(path) + "/";
+    std::erase_if(fake::files, [&](const auto& file) { return file.first.starts_with(prefix); });
+    return remove(path);
+  }
+  bool rmdir(const char* path) {
+    const auto next = fake::files.upper_bound(path);
+    if (next != fake::files.end() && next->first.starts_with(std::string(path) + "/")) return false;
+    return remove(path);
+  }
   bool rename(const char* from, const char* to) {
     if (fake::fail(fake::failRename) || !exists(from) || exists(to)) return false;
     std::vector<std::pair<std::string, std::shared_ptr<fake::Node>>> moved;

@@ -10,7 +10,6 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
-#include <esp_rom_crc.h>
 #include <strings.h>
 
 #include <algorithm>
@@ -552,28 +551,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
 
     family.installed = fontInstaller_.isFamilyInstalled(str(family.name));
 
-    // Detect updates by comparing manifest file sizes with files on disk.
-    // Not a checksum, but a size mismatch reliably indicates a rebuild in practice.
-    if (family.installed) {
-      for (uint32_t i = 0; i < family.fileCount; i++) {
-        const ManifestFile& file = files_[family.fileStart + i];
-        char path[128];
-        FontInstaller::buildFontPath(str(family.name), str(file.name), path, sizeof(path));
-        HalFile f;
-        if (Storage.openFileForRead("FONT", path, f)) {
-          size_t actual = f.fileSize();
-          f.close();
-          if (actual != file.size) {
-            family.hasUpdate = true;
-            break;
-          }
-        } else {
-          // File missing on disk but family dir exists — treat as update
-          family.hasUpdate = true;
-          break;
-        }
-      }
-    }
+    family.hasUpdate = family.installed && hasMissingOrChangedFile(family);
 
     families_.push_back(family);
   }
@@ -723,22 +701,23 @@ size_t FontDownloadActivity::totalUpdateSize() const {
   return total;
 }
 
-// Standard CRC32 matching zlib/Python zlib.crc32().
-bool FontDownloadActivity::computeFileCrc32(const char* path, uint32_t& outCrc) {
-  HalFile f;
-  if (!Storage.openFileForRead("FONT", path, f)) {
-    return false;
+// Compares sizes, not checksums: a rebuilt font has another size in practice.
+bool FontDownloadActivity::hasMissingOrChangedFile(const ManifestFamily& family) const {
+  for (uint32_t i = 0; i < family.fileCount; i++) {
+    const ManifestFile& file = files_[family.fileStart + i];
+    char path[128];
+    FontInstaller::buildFontPath(str(family.name), str(file.name), path, sizeof(path));
+    HalFile f;
+    if (!Storage.openFileForRead("FONT", path, f) || f.fileSize() != file.size) return true;
   }
-  constexpr size_t BUF_SIZE = 128;
-  uint8_t buf[BUF_SIZE];
-  uint32_t crc = 0;
-  while (f.available()) {
-    const int n = f.read(buf, BUF_SIZE);
-    if (n <= 0) break;
-    crc = esp_rom_crc32_le(crc, buf, static_cast<uint32_t>(n));
-  }
-  outCrc = crc;
-  return true;
+  return false;
+}
+
+void FontDownloadActivity::endFailedDownload(ManifestFamily& family) {
+  sdFontSystem.refreshRegistry();
+  family.installed = fontInstaller_.isFamilyInstalled(str(family.name));
+  family.hasUpdate = family.installed && hasMissingOrChangedFile(family);
+  if (!family.installed) fontInstaller_.removeEmptyFamilyDir(str(family.name));
 }
 
 void FontDownloadActivity::suspendFontsForMutation(const char* familyName) {
@@ -795,8 +774,17 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     return;
   }
 
+  const size_t firstFileIndex = currentFileIndex_;
   for (uint32_t i = 0; i < family.fileCount; i++) {
     const ManifestFile& file = files_[family.fileStart + i];
+    char destPath[128];
+    FontInstaller::buildFontPath(str(family.name), str(file.name), destPath, sizeof(destPath));
+
+    // A retry or an update downloads only the files that are missing or different.
+    if (family.installed && FontInstaller::isFileCurrent(destPath, file.size, file.crc32)) {
+      currentFileIndex_++;
+      continue;
+    }
 
     {
       RenderLock lock(*this);
@@ -805,15 +793,15 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     }
     requestUpdateAndWait();
 
-    char destPath[128];
-    FontInstaller::buildFontPath(str(family.name), str(file.name), destPath, sizeof(destPath));
-
+    // Checked under this name first, so a bad file never replaces a working one.
+    const std::string stagedPath = std::string(destPath) + ".part";
+    FontInstaller::removeStagedFile(destPath);
     downloadUrl_.assign(baseUrl_).append(str(file.name));
 
     int lastRenderedPercent = -1;
     unsigned long lastProgressUpdateMs = 0;
     auto result = HttpDownloader::downloadToFile(
-        downloadUrl_, destPath,
+        downloadUrl_, stagedPath,
         [this, &lastRenderedPercent, &lastProgressUpdateMs](size_t downloaded, size_t total) {
           fileProgress_ = downloaded;
           fileTotal_ = total;
@@ -849,9 +837,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false);
 
     if (result == HttpDownloader::ABORTED) {
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
+      endFailedDownload(family);
       if (goHomeRequested_) {
         onGoHome();
         return;
@@ -864,50 +850,36 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
       return;
     }
 
+    const char* failure = nullptr;
     if (result != HttpDownloader::OK) {
       LOG_ERR("FONT", "Download failed: %s (%d)", str(file.name), result);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
+      failure = "Download failed: ";
+    } else {
+      switch (fontInstaller_.installStagedFile(destPath, file.crc32)) {
+        case FontInstaller::Error::OK:
+          break;
+        case FontInstaller::Error::CHECKSUM_MISMATCH:
+          failure = "Checksum mismatch: ";
+          break;
+        case FontInstaller::Error::INVALID_FILE:
+          failure = "Invalid font file: ";
+          break;
+        case FontInstaller::Error::SD_WRITE_ERROR:
+        case FontInstaller::Error::INVALID_FAMILY_NAME:
+        case FontInstaller::Error::MAX_FAMILIES_REACHED:
+          failure = "Download failed: ";
+          break;
+      }
+    }
+    if (failure) {
+      endFailedDownload(family);
       RenderLock lock(*this);
+      currentFileIndex_ = firstFileIndex;  // Retry counts the family's files again
       state_ = ERROR;
-      errorMessage_ = std::string("Download failed: ") + str(file.name);
+      errorMessage_ = std::string(failure) + str(file.name);
       return;
     }
-
-    uint32_t actualCrc = 0;
-    if (!computeFileCrc32(destPath, actualCrc)) {
-      LOG_ERR("FONT", "Failed to open file for CRC check: %s", destPath);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
-      RenderLock lock(*this);
-      state_ = ERROR;
-      errorMessage_ = std::string("Failed to compute checksum: ") + str(file.name);
-      return;
-    }
-    if (actualCrc != file.crc32) {
-      LOG_ERR("FONT", "CRC32 mismatch for %s: got %08x expected %08x", str(file.name), actualCrc, file.crc32);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
-      RenderLock lock(*this);
-      state_ = ERROR;
-      errorMessage_ = std::string("Checksum mismatch: ") + str(file.name);
-      return;
-    }
-    LOG_DBG("FONT", "Downloaded %s (size=%u crc32=%08x)", str(file.name), file.size, actualCrc);
-
-    if (!fontInstaller_.validateCpfontFile(destPath)) {
-      LOG_ERR("FONT", "Invalid .cpfont: %s", destPath);
-      fontInstaller_.deleteFamily(str(family.name));
-      family.installed = false;
-      family.hasUpdate = false;
-      RenderLock lock(*this);
-      state_ = ERROR;
-      errorMessage_ = std::string("Invalid font file: ") + str(file.name);
-      return;
-    }
+    LOG_DBG("FONT", "Downloaded %s (size=%u crc32=%08x)", str(file.name), file.size, file.crc32);
     currentFileIndex_++;
   }
 
@@ -1231,7 +1203,7 @@ bool FontDownloadActivity::handleCustomInput() {
       {
         RenderLock lock(*this);
         state_ = FAMILY_LIST;
-        rowsDirty_ = true;  // the failed download reset installed/hasUpdate
+        rowsDirty_ = true;  // the failed download changed installed/hasUpdate
       }
       requestUpdate();
     } else {

@@ -13,6 +13,7 @@ class FontInstaller {
     OK,
     INVALID_FAMILY_NAME,
     INVALID_FILE,
+    CHECKSUM_MISMATCH,
     SD_WRITE_ERROR,
     MAX_FAMILIES_REACHED,
   };
@@ -39,6 +40,19 @@ class FontInstaller {
 
   /// Validate a .cpfont file on disk (check magic bytes).
   bool validateCpfontFile(const char* path);
+
+  /// Whether the file at path has exactly this size and CRC32 (zlib's crc32()).
+  static bool isFileCurrent(const char* path, size_t size, uint32_t crc32);
+
+  /// Check a downloaded .cpfont at "<destPath>.part" and move it to destPath.
+  /// On an error the old font stays, or the next font scan restores it.
+  Error installStagedFile(const char* destPath, uint32_t crc32);
+
+  /// Remove a "<destPath>.part" left by a download that lost power.
+  static void removeStagedFile(const char* destPath);
+
+  /// Remove the family directory if a failed first download left it empty.
+  void removeEmptyFamilyDir(const char* familyName);
 
   /// Build the full SD path for a font file.
   /// Writes "/<root>/<family>/<filename>" to outBuf, choosing <root> the same

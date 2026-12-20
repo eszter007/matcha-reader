@@ -25,6 +25,10 @@ OTF files through File Transfer.
 4. Downloaded fonts appear immediately in **Settings > Reader > Font Family**
    (see [Coverage variants](#coverage-variants) for the families that share a
    row with the font they widen)
+5. If a download stops or is cancelled, the sizes that are complete stay on the
+   card. If at least one is complete, the family shows **Update** in the list:
+   select it to download the missing sizes. To delete it instead, use the
+   **Fonts** tab of the web interface (option 2)
 
 ### Option 2: Upload via web browser
 
