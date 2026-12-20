@@ -465,6 +465,7 @@ void MangaReaderActivity::stepAutoPageTurn(const bool touchMenu) {
     } else {
       nextPage();
     }
+    notePageTurn(true, true);
     lastPageTurnTime = millis();
   }
 }
@@ -1541,14 +1542,9 @@ void MangaReaderActivity::launchMenu() {
           SETTINGS.saveToFile();
           ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
         }
-        if (!result.isCancelled) {
-          const auto action = static_cast<EpubReaderMenuActivity::MenuAction>(menu.action);
-          if (action == EpubReaderMenuActivity::MenuAction::AUTO_PAGE_TURN) {
-            toggleAutoPageTurn(menu.pageTurnOption);
-          } else {
-            onReaderMenuConfirm(action);
-          }
-        }
+        // The speed is picked inside the menu, which stays open: it counts however the menu closes.
+        toggleAutoPageTurn(menu.pageTurnOption);
+        if (!result.isCancelled) onReaderMenuConfirm(static_cast<EpubReaderMenuActivity::MenuAction>(menu.action));
         requestUpdate();
       });
 }
@@ -1673,8 +1669,7 @@ void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction
       break;
     }
     default:
-      // AUTO_PAGE_TURN handled above in launchMenu(); FOOTNOTES,
-      // TOGGLE_VERTICAL, TOGGLE_FURIGANA are not applicable for manga.
+      // FOOTNOTES, TOGGLE_VERTICAL, TOGGLE_FURIGANA are not applicable for manga.
       break;
   }
 }

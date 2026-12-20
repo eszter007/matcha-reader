@@ -1187,7 +1187,7 @@ You can also pick any chapter from the **[Reader Menu](#5-reader-menu)**.
 
 ### Auto Page Turn
 
-Auto Page Turn moves to the next page on its own, so you can read without touching the device. Open the **[Reader Menu](#5-reader-menu)**, choose **Auto Turn (Pages Per Minute)** and pick a speed: 1, 3, 6 or 12 pages per minute. Choose **Off** to stop.
+Auto Page Turn moves to the next page on its own, so you can read without touching the device. Open the **[Reader Menu](#5-reader-menu)**, choose **Auto Turn (Pages Per Minute)** and pick a speed: 1, 3, 6 or 12 pages per minute. It starts when you close the menu, in books and in manga. To stop, press **Confirm** or **Back**, or tap the middle of the page on a touch device.
 
 ### Tilt Page Turn (X3 only)
 
