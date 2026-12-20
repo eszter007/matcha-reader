@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en">
+<head>
+<title>direction_and_inheritance</title>
+<style>
+div.styled { text-indent: 1em; text-align: center; font-size: 1.2em; line-height: 1.6; letter-spacing: 1px; text-transform: uppercase; hyphens: none }
+div.styled p.reset { text-indent: 0; text-align: left; font-size: 1em; line-height: 1.2; letter-spacing: normal; text-transform: none }
+div > p { margin-left: 10px }
+section p { font-style: italic }
+section p.up { font-style: normal }
+h1, h2 { font-weight: normal }
+html { font-size: 2em; direction: ltr }
+</style>
+</head>
+<body class="x" dir="ltr">
+<div class="styled"><p>Everything is inherited from the block around it, over two lines.</p><p class="reset">And everything is set back here, over two lines of the page or so.</p>Bare text of the block.</div>
+<section><p>Italic by its section.</p><p class="up">Not this one.</p></section>
+<h1>Not bold by CSS, but by the tag</h1>
+<P>Upper case tags are unknown.</P>
+<p>The end.</p>
+</body>
+</html>

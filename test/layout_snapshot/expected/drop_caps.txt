@@ -1,0 +1,152 @@
+page 0 paragraph=4 item=0 text=0
+  style reader justify?
+  line 0,0 drop-cap U+0054 prefix U+0000 at 0,8 scale=6 face=0
+    ¶91:he@1+2  132:opening@5+7  251:letter@13+6  337:of@20+2  390:this@23+4
+  line 0,39
+    91:paragraph@28+9  239:stands@38+6  355:beside@45+6
+  line 0,78
+    91:its@52+3  139:first@56+5  213:lines,@62+6  305:and@69+3  351:the@73+3
+  line 0,117
+    ¶0:text@77+4  57:flows@82+5  145:around@88+6  236:it@95+2  265:until@98+5  330:the@104+3  370:letter@108+6
+  line 0,156
+    0:ends;@115+5  79:from@121+4  152:there@126+5  224:on@132+2  270:the@135+3  312:lines@139+5  394:use@145+3
+  line 0,195
+    0:the@149+3  40:full@153+4  95:width@158+5  162:of@164+2  205:the@167+3  245:page@171+4  305:again.@176+6
+  line 0,234 drop-cap U+0049 prefix U+0000 at 0,8 scale=6 face=2
+    ¶109:talic@183+5/i  180:openings@190+8  315:keep@199+4  382:their@204+5
+  line 0,273
+    109:italic@210+6  208:letter@217+6  299:beside@224+6  406:the@231+3
+  line 0,312
+    109:lines@235+5  188:that@241+4  236:follow@246+6  332:it@253+2  360:in@256+2
+  line 0,351
+    ¶0:this@259+4  56:paragraph@264+9  182:of@274+2  225:the@277+3  265:book.@281+5
+  line 0,390 drop-cap U+0054 prefix U+0000 at 0,8 scale=4 face=0
+    ¶63:wo@287+2  116:lines@291+5  205:high@297+4  273:is@302+2  322:the@305+3  371:letter@309+6
+  line 0,429
+    63:here,@316+5  138:and@322+3  184:the@326+3  224:third@330+5  282:line@336+4  342:of@341+2  385:the@344+3
+  line 0,468
+    ¶0:text@348+4  63:goes@353+4  148:back@358+4  231:to@363+2  272:the@366+3  318:full@370+4  379:width@375+5
+  line 0,507
+    0:of@381+2  43:the@384+3  83:page,@388+5  160:as@394+2  200:it@397+2  228:should.@400+7
+page 1 paragraph=10 item=0 text=408
+  style reader justify?
+  line 0,0
+    ¶14:Four@408+4  96:lines@413+5  181:is@419+2  226:the@422+3  272:most@426+4  341:a@431+1  368:letter@433+6
+  line 0,39
+    0:can@440+3  75:take,@444+5  174:whatever@450+8  306:the@459+3  364:book@463+4
+  line 0,78
+    0:asks@468+4  82:for@473+3  144:in@477+2  184:its@480+3  236:style@484+5  309:sheet.@490+6  397:The@497+3
+  line 0,117
+    0:text@501+4  67:has@506+3  128:to@510+2  174:be@513+2  222:long@516+4  303:enough@521+6  408:to@528+2
+  line 0,156
+    0:show@531+4  74:that,@536+5  142:so@542+2  189:here@545+4  249:are@550+3  299:a@554+1  323:few@556+3  379:more@560+4
+  line 0,195
+    0:words,@565+6  101:and@572+3  147:some@576+4  219:more.@581+5
+  line 0,234
+    ¶14:Mildly@587+6  98:larger@594+6  197:letters@601+7  296:stay@609+4  362:in@614+2  404:the@617+3
+  line 0,273
+    0:line.@621+5
+  line 0,312
+    ¶14:«Quoted@627+7  122:openings@635+8  262:begin@644+5  359:with@650+4  423:a@655+1
+  line 0,351
+    0:mark.@657+5
+  line 0,390 drop-cap U+004D prefix U+0000 at 0,8 scale=6 face=0
+    ¶115:arked@667+5  203:up@673+2  238:as@676+2  285:a@679+1  316:span,@681+5  405:the@687+3
+  line 0,429
+    115:letter@691+6  197:is@698+2  242:enlarged@701+8  365:in@710+2  407:the@713+3
+  line 0,468
+    115:same@717+4  183:way,@722+4  248:and@727+3  294:the@731+3  334:text@735+4
+  line 0,507
+    ¶0:flows@740+5  88:around@746+6  179:it@753+2  208:for@756+3  265:as@760+2  305:long@763+4  374:as@768+2  415:it@771+2
+  line 0,546
+    0:goes.@774+5
+page 2 paragraph=14 item=0 text=780
+  style reader justify?
+  line 0,0
+    ¶14:Not@780+3/serif18  97:one@784+3/serif18  178:letter,@788+7  282:so@796+2  338:this@799+4  405:is@804+2
+  line 0,50
+    0:large@807+5  79:text.@813+5
+  line 0,89 drop-cap U+0044 prefix U+2014 at 18,8 scale=6 face=0
+    ¶121:ialogue@822+7  248:opens@830+5  350:with@836+4  424:a@841+1
+  line 0,128
+    121:dash@843+4  191:before@848+6  304:the@855+3  353:letter,@859+7
+  line 0,167
+    121:and@867+3  167:the@871+3  207:dash@875+4  268:goes@880+4  348:with@885+4  405:the@890+3
+  line 0,206
+    ¶0:letter@894+6  79:and@901+3  130:not@905+3  184:with@909+4  246:the@914+3  291:text@918+4  352:beside@923+6
+  line 0,245
+    0:it.@930+3
+  line 0,284
+    ¶14:Later@934+5  89:in@940+2  126:the@943+3  167:text@947+4  222:a@952+1/serif18  249:large@954+5  328:letter@960+6  405:is@967+2
+  line 0,334
+    0:no@970+2  40:initial.@973+8
+  style reader center
+  line 0,373 drop-cap U+0043 prefix U+0000 at 0,8 scale=6 face=0
+    ¶84:entered@982+7  179:text@991+4  235:beside@996+6  327:the@1003+3  366:letter@1007+6
+  line 0,412
+    95:stays@1014+5  174:clear@1020+5  251:of@1026+2  294:the@1029+3  334:column@1033+6
+  line 0,451
+    84:that@1040+4  132:is@1045+2  171:reserved@1048+8  294:for@1057+3  352:it,@1061+3  398:on@1065+2
+  line 0,490
+    ¶68:each@1068+4  133:of@1073+2  176:its@1076+3  223:lines@1080+5  302:there.@1086+6
+page 3 paragraph=17 item=0 text=1093
+  style reader right
+  line 0,0 drop-cap U+0052 prefix U+0000 at 0,8 scale=6 face=0
+    ¶140:ight@1093+4  195:aligned@1099+7  299:text@1107+4  355:beside@1112+6
+  line 0,39
+    133:the@1119+3  172:letter@1123+6  248:stays@1130+5  327:clear@1136+5  404:of@1142+2
+  line 0,78
+    224:the@1145+3  264:column@1149+6  360:that@1156+4  408:is@1161+2
+  line 0,117
+    ¶21:reserved@1164+8  144:for@1173+3  202:it,@1177+3  248:on@1181+2  291:each@1184+4  356:of@1189+2  399:its@1192+3
+  line 0,156
+    358:lines.@1196+6
+  style reader left
+  line 0,195 drop-cap U+004C prefix U+0000 at 0,8 scale=6 face=0
+    ¶97:eft@1203+3  141:aligned@1208+7  245:text@1216+4  301:beside@1221+6  393:the@1228+3
+  line 0,234
+    97:letter@1232+6  173:stays@1239+5  252:clear@1245+5  329:of@1251+2  372:the@1254+3
+  line 0,273
+    97:column@1258+6  193:that@1265+4  241:is@1270+2  280:reserved@1273+8
+  line 0,312
+    ¶0:for@1282+3  58:it,@1286+3  104:on@1290+2  147:each@1293+4  212:of@1298+2  255:its@1301+3  302:lines.@1305+6
+  style reader justify? rtl dir-set
+  line 0,351 drop-cap U+05E2 prefix U+0000 at 362,8 scale=6 face=0
+    0:בצד@1335+3
+    64:גדולה@1329+5
+    144:באות@1324+4
+    213:פותחת@1318+5
+    ¶295:ברית@1312+4
+  line 0,390
+    0:עד@1363+2
+    42:סביבה@1357+5
+    115:זורם@1352+4
+    191:והטקסט@1345+6
+    277:ימין,@1339+5
+  line 0,429
+    56:השורות@1383+6
+    147:ואז@1379+3
+    196:נגמרת,@1372+6
+    296:שהאות@1366+5
+  line 0,468
+    83:העמוד.@1411+6
+    175:של@1408+2
+    202:המלא@1403+4
+    254:לרוחב@1397+5
+    ¶340:חוזרות@1390+6
+  style reader justify?
+  line 0,507 drop-cap U+004C prefix U+0000 at 0,8 scale=6 face=0
+    ¶97:inked@1418+5/u  190:first@1425+5  280:words@1431+5  382:keep@1437+4
+  line 0,546
+    97:their@1442+5  191:link@1448+4  285:beside@1453+6  407:the@1460+3
+  link 97,507 73x38 #x
+  note "Linked" #x
+page 4 paragraph=17 item=0 text=1464
+  style reader justify?
+  line 0,0
+    97:letter,@1464+7  190:over@1472+4  260:the@1477+3  299:lines@1481+5  378:of@1487+2
+  line 0,39
+    ¶0:the@1490+3  40:text.@1494+5
+chapter
+  note "Linked" #x page=3
+  characters=1500 readable=1205 popups=0

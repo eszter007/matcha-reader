@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>lists</title>
+<style>
+ul.circle { list-style-type: circle }
+ul.square { list-style-type: square }
+ul.none { list-style-type: none }
+li.own { list-style-type: square }
+ol.discs { list-style-type: disc }
+ul { margin-left: 1em }
+</style>
+</head>
+<body>
+<ul><li>First item</li><li>Second item, which is long enough to take a second line on the page.</li>
+<li>With a list in it<ol><li>one</li><li>two<ul class="circle"><li>circle</li></ul></li><li>three</li></ol></li><li>After the list</li></ul>
+<ol><li>Decimal</li><li><p>A paragraph in an item</p><p>and a second one</p></li><li class="own">Own marker</li><li>Number three</li></ol>
+<ul class="square"><li>Square</li><li><b>Bold</b> item</li></ul>
+<ul class="none"><li>No marker</li></ul>
+<ol class="discs"><li>Discs in a numbered list</li></ol>
+<li>An item outside a list</li>
+<li style="list-style-type: decimal">A numbered one outside a list</li>
+<ol><li>1<ol><li>2<ol><li>3<ol><li>4<ol><li>5<ol><li>6<ol><li>7<ol><li>8<ol><li>9<ol><li>10</li></ol></li><li>nine again</li></ol></li></ol></li></ol></li></ol></li></ol></li></ol></li></ol></li></ol></li><li>1 again</li></ol>
+<ol><li></li><li><span>Span</span></li><li><br/>Break first</li></ol>
+<p>After the lists.</p>
+</body>
+</html>

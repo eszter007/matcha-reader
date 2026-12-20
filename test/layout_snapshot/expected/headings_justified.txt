@@ -1,0 +1,90 @@
+page 0 paragraph=3 item=0 text=0
+  style reader justify
+  line 0,0
+    ¶14:The@1+3/b  82:first@5+5/b  188:heading@11+7/b
+  line 0,39
+    0:of@19+2/b  48:the@22+3/b  95:chapter,@26+8/b  227:long@35+4/b
+  line 0,78
+    0:enough@40+6/b  145:for@47+3/b  248:two@51+3/b
+  line 0,117
+    0:lines@55+5/b
+  style reader justify?
+  line 0,156
+    ¶14:Text@61+4  92:under@66+5  177:the@72+3  232:head-@76+4/hyphen
+  line 0,195
+    0:ing,@80+4  115:with@85+4  213:enough@90+6
+  line 0,234
+    0:words@97+5  104:in@103+2  156:it@106+2  200:to@109+2  251:fill@112+4
+  line 0,273
+    0:more@117+4  69:than@122+4  124:a@127+1  147:single@129+6  245:line@136+4
+  line 0,312
+    0:of@141+2  43:the@144+3  83:page@148+4  145:here.@153+5
+  style reader center margin=27,0,13,0
+  line 0,378
+    ¶3:Centered@159+8/b  129:by@168+2/b  168:the@171+3/b  214:book@175+4/b
+  style reader justify?
+  line 0,430
+    ¶14:Text@180+4  81:under@185+5  155:the@191+3  199:second@195+6
+  line 0,469
+    0:heading.@202+8
+  style serif16 justify
+  line 0,508
+    ¶16:Larger,@211+7/b  161:not@219+3/b  225:bold@223+4/b
+  style reader justify?
+  line 0,552
+    ¶14:Text@228+4  77:under@233+5  147:the@239+3  187:third.@243+6
+page 1 paragraph=4 item=0 text=250
+  style serif16 right
+  line 0,0
+    ¶52:Right@250+5/b  155:aligned,@256+8/b
+  line 0,44
+    32:part@265+4/b  102:bold@270+4/b  182:and@275+3/b  242:part@279+4/bi
+  line 0,88
+    204:italic@284+6/bi
+  style reader justify?
+  line 0,132
+    ¶14:Running@291+7  133:text@299+4
+  style serif16 justify
+  line 0,171
+    ¶16:straight@303+8/b  183:into@312+4/b  282:a@317+1/b
+  line 0,215
+    0:heading@319+7/b
+  style reader justify?
+  line 0,259
+    ¶14:and@326+3  60:out@330+3  107:of@334+2  150:it.@337+3
+page 2 paragraph=7 item=0 text=341
+  style reader justify
+  line 0,0
+    ¶14:On@341+2/b  53:a@344+1/b  76:new@346+3/b  136:page@350+4/b
+  style reader justify?
+  line 0,39
+    ¶14:Text@355+4  77:under@360+5  147:the@366+3  187:fourth.@370+7
+  style reader justify
+  line 0,78
+    ¶14:Stays@378+5/b  97:with@384+4/b  162:the@389+3/b  208:next@393+4/b
+  line 0,126
+    ¶14:A@398+1/b  63:paragraph@400+9/b  226:in@410+2/b  284:a@413+1/b
+  line 0,174
+    0:heading@415+7/b
+  style reader justify?
+  line 0,222
+    ¶14:Text@423+4  77:under@428+5  147:the@434+3  187:fifth.@438+6
+page 3 paragraph=8 item=0 text=445
+  style reader justify
+  line 0,0
+    ¶14:Framed@445+6/b  129:below,@452+6/b  246:new@459+3/b
+  line 0,39
+    0:page@463+4/b
+  box 2,0 295x78 bottom=1/0
+  line 0,78
+    ¶14:Two@468+3/b  150:headings,@472+9/b
+  line 0,117
+    0:weight@482+6/b  102:inherited@489+9/b
+  style reader center margin=27,0,13,0
+  line 0,183
+    ¶90:in@498+2/b  129:a@501+1/b  152:row@503+3/b
+  style reader justify?
+  line 0,235
+    ¶14:The@507+3  61:end.@511+4
+chapter
+  characters=516 readable=420 popups=0

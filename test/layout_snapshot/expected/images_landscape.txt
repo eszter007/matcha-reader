@@ -1,0 +1,182 @@
+page 0 paragraph=0 item=0 text=0
+  image 20,0 720x400 img_0.png from text/900x500.png
+page 1 paragraph=3 item=0 text=2
+  style reader right?
+  line 0,0
+    ¶511:An@2+2  555:image@5+5  634:in@11+2  670:the@14+3  710:text@18+4
+  image 350,39 60x40 img_1.png from text/60x40.png
+  line 0,79
+    ¶514:and@24+3  560:the@28+3  600:text@32+4  654:after@37+5  728:it.@43+3
+  line 0,118
+    ¶668:A@47+1  698:word@49+4
+  image 350,157 60x40 img_2.png from text/60x40.png
+  line 0,197
+    ¶563:around@53+6  651:an@60+2  688:image@63+5
+  image 320,261 120x90 img_3.png from text/120x90.png
+  style reader right? margin=0,20,0,20 padding=0,5,0,5
+  line 25,351
+    ¶480:A@69+1  509:caption@71+7  618:under@79+5  688:it@85+2
+page 2 paragraph=4 item=0 text=88
+  style reader right? margin=20,20,20,20 padding=5,5,5,5
+  line 25,0
+    ¶578:Text@88+4  641:first@93+5
+  image 320,89 120x90 img_4.png from text/120x90.png
+  image 190,179 380x190 img_5.png from text/400x200.png
+page 3 paragraph=8 item=0 text=100
+  image 202,0 355x178 img_6.png from text/400x200.png
+  image 355,178 50x50 img_7.png from text/50x50.png
+  image 330,228 100x50 img_8.png from text/400x200.png
+  image 379,278 1x1 img_9.png from text/400x200.png
+page 4 paragraph=9 item=0 text=104
+  image 230,0 300x200 img_10.png from text/300x200.png
+page 5 paragraph=9 item=0 text=105
+  image 0,0 100x2000 rotated reserve=400 img_11.png from text/100x2000.png
+page 6 paragraph=11 item=0 text=106
+  image 335,0 90x60 img_12.png from text/300x200.png
+  image 339,60 81x54 img_13.png from text/300x200.png
+  image 379,114 2x1 img_14.png from text/300x200.png
+page 7 paragraph=11 item=0 text=107
+  image 0,187 760x25 img_15.png from text/3000x100.png
+page 8 paragraph=13 item=0 text=108
+  image 230,0 300x200 img_16.png from text/300x200.png
+page 9 paragraph=13 item=0 text=109
+  image 0,0 5x3000 rotated reserve=400 img_17.png from text/5x3000.png
+page 10 paragraph=16 item=0 text=110
+  image 330,0 100x67 img_18.png from text/300x200.png
+  image 346,67 67x100 img_19.png from text/200x300.png
+  image 379,167 1x1 img_20.png from text/300x200.png
+  image 230,168 300x200 img_21.png from text/300x200.png
+page 11 paragraph=16 item=0 text=112
+  style reader right?
+  line 0,0
+    ¶274:Text@112+4  335:above@117+5  419:an@123+2  456:image@126+5  535:of@132+2  578:the@135+3  619:whole@139+5  697:page.@145+5
+page 12 paragraph=16 item=0 text=151
+  image 0,0 440x600 rotated reserve=400 img_22.png from text/440x600.png
+page 13 paragraph=17 item=0 text=152
+  style reader right?
+  line 0,0
+    ¶586:Text@152+4  649:between.@157+8
+page 14 paragraph=17 item=0 text=166
+  image 20,0 720x400 img_23.png from text/900x500.png
+page 15 paragraph=17 item=0 text=167
+  image 0,0 500x900 rotated reserve=400 img_24.png from text/500x900.png
+page 16 paragraph=17 item=0 text=168
+  image 0,0 430x560 rotated reserve=400 img_25.png from text/430x560.png
+page 17 paragraph=19 item=0 text=169
+  style reader right? margin=0,0,20,0 padding=0,0,5,0
+  line 0,0
+    ¶216:An@169+2  260:image@172+5  340:with@178+4  397:the@183+3  437:size@187+4  502:at@192+2  531:the@195+3  571:end@199+3  615:of@203+2  658:the@206+3  698:file:@210+5
+  image 305,64 150x100 img_26.png from text/150x100-late.png
+  style reader right?
+  line 0,164
+    ¶545:Not@217+3  600:in@221+2  636:the@224+3  676:book:@228+5
+page 18 paragraph=19 item=0 text=233
+  image 0,0 760x400 img_27.png from text/missing.png
+page 19 paragraph=20 item=0 text=234
+  style reader right?
+  line 0,0
+    ¶386:Extracted,@234+10  541:but@245+3  586:no@249+2  626:size@252+4  693:in@257+2  729:it:@260+3
+page 20 paragraph=20 item=0 text=264
+  image 0,0 760x400 img_28.png from text/0x0-late.png
+page 21 paragraph=21 item=0 text=265
+  style reader right?
+  line 0,0
+    ¶458:Extracted,@265+10  613:no@276+2  653:decoder:@279+8
+page 22 paragraph=21 item=0 text=288
+  image 0,0 760x400 img_29.webp from text/90x60-late.webp
+page 23 paragraph=27 item=0 text=289
+  style reader right?
+  line 0,0
+    ¶606:No@289+2  653:decoder:@292+8
+  style reader center
+  line 0,39
+    ¶256:[Image:@300+7/i  365:A@300+1/i  392:drawing]@300+8/i
+  style reader right?
+  line 0,78
+    ¶720:and@300+3
+  style reader center
+  line 0,117
+    ¶251:[Image:@303+7/i  359:Only@303+4/i  412:alt@303+3/i  448:text]@303+5/i
+  line 0,156
+    ¶148:Text[Image:@304+4/i  312:alt@308+3/i  348:in@308+2/i  383:a@308+1/i  403:paragraph]@308+1/i  533:behind@309+6
+  style reader right?
+  line 0,195
+    ¶526:In@316+2  567:another@319+7  669:folder:@327+7
+  image 345,234 70x50 img_30.png from pictures/70x50.png
+  line 0,284
+    ¶568:No@336+2  615:extension:@339+10
+  image 345,323 70x50 img_31 from text/70x50
+page 24 paragraph=29 item=0 text=351
+  style reader right?
+  line 0,0
+    ¶629:Fragment:@351+9
+  image 345,39 70x50 img_32.png from text/70x50.png
+  image 340,89 80x60 img_33.png from text/80x60.png
+  image 340,149 80x50 img_34.png from text/80x50.png
+  image 340,199 80x40 img_35.png from text/80x40.png
+  line 0,239
+    ¶606:Hidden:@363+7  695:none@371+4
+  image 350,278 60x40 img_36.png from text/60x40.png
+  image 355,318 50x33 img_37.png from text/60x40.png
+page 25 paragraph=31 item=0 text=377
+  style reader right?
+  line 0,0
+    ¶2:wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-@377+41/hyphen
+  line 0,39
+    2:wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-@418+41/hyphen
+  line 0,78
+    2:wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-@459+41/hyphen
+  line 0,117
+    2:wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-@500+41/hyphen
+  line 0,156
+    117:wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww�@541+36
+  line 0,195
+    ¶333:A@577+1  362:rare@579+4  426:letter:@584+7  511:髙@584+1  547:橋,@592+2  600:〓@592+1  634:and@596+3  681:wor@600+2  740:d.@602+2
+page 26 paragraph=33 item=0 text=605
+  image 280,0 200x180 img_38.png from text/200x180.png
+  image 280,180 200x180 img_39.png from text/200x180.png
+page 27 paragraph=35 item=0 text=605
+  image 280,0 200x180 img_40.png from text/200x180.png
+  image 280,180 200x180 img_41.png from text/200x180.png
+  style reader right?
+  line 0,360
+    ¶548:Flat@606+4  608:and@611+3  654:narrow:@615+7
+  image 330,399 100x1 img_42.png from text/3000x2.png
+page 28 paragraph=35 item=0 text=623
+  image 379,0 1x100 img_43.png from text/2x3000.png
+  image 330,100 100x1 img_44.png from text/3000x2.png
+page 29 paragraph=35 item=0 text=623
+  image 0,0 1x3000 rotated reserve=400 img_45.png from text/1x3000.png
+page 30 paragraph=35 item=0 text=623
+  image 379,0 1x60 img_46.png from text/2x3000.png
+page 31 paragraph=35 item=0 text=623
+  image 0,0 1x3000 rotated reserve=400 img_47.png from text/1x3000.png
+page 32 paragraph=35 item=0 text=623
+  image 0,199 760x1 img_48.png from text/3000x2.png
+page 33 paragraph=35 item=0 text=624
+  image 0,199 760x1 img_49.png from text/3000x1.png
+page 34 paragraph=35 item=0 text=624
+  image 0,0 2x3000 rotated reserve=400 img_50.png from text/2x3000.png
+page 35 paragraph=35 item=0 text=626
+  image 325,0 110x55 img_51.png from text/400x200.png
+page 36 paragraph=35 item=0 text=627
+  image 0,0 440x600 rotated reserve=400 img_52.png from text/440x600.png
+page 37 paragraph=35 item=0 text=627
+  image 0,0 380x520 rotated reserve=400 img_53.png from text/380x520.png
+page 38 paragraph=35 item=0 text=628
+  image 0,0 430x580 rotated reserve=400 img_54.png from text/430x580.png
+page 39 paragraph=36 item=0 text=629
+  style reader right?
+  line 0,0
+    ¶481:No@629+2  529:width@632+5  596:or@638+2  637:no@641+2  677:height:@644+7
+page 40 paragraph=36 item=0 text=652
+  image 0,0 760x400 img_55.png from text/0x40.png
+page 41 paragraph=37 item=0 text=652
+  image 330,0 100x53 img_56.png from text/40x0.png
+  image 330,53 100x53 img_57.png from text/0x40.png
+  image 323,106 114x60 img_58.png from text/40x0.png
+  style reader right?
+  line 0,166
+    ¶665:The@653+3  712:end.@657+4
+chapter
+  characters=662 readable=542 popups=1
