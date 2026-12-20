@@ -67,6 +67,19 @@ TEST_F(VectorFontRegistryFileNamesTest, LooseFilesAlsoRequireSuccessfulInspectio
   EXPECT_EQ(registry.findFamily("Unavailable"), nullptr);
 }
 
+TEST_F(VectorFontRegistryFileNamesTest, PowerLossDuringALooseFontReplaceRestoresTheOldFont) {
+  addFont("/fonts/Another.ttf");
+  addFont("/fonts/Loose.ttf.bak");
+  fake::add("/fonts/Loose.ttf.part", "new");
+
+  ASSERT_TRUE(registry.discover());
+  EXPECT_EQ(registry.getFamilyCount(), 2);
+  EXPECT_NE(registry.findFamily("Another"), nullptr);
+  EXPECT_NE(registry.findFamily("Loose"), nullptr);
+  EXPECT_EQ(fake::files.count("/fonts/Loose.ttf"), 1u);
+  EXPECT_EQ(fake::files.count("/fonts/Loose.ttf.bak"), 0u);
+}
+
 TEST_F(VectorFontRegistryFileNamesTest, UnsupportedExtensionsAndBackupSuffixesAreNotDiscovered) {
   for (const char* filename :
        {"Family-Regular.tf", "Family-Regular.ot", "Family-Regular.tc", "Family-Regular.ttff", "Family-Regular.ttf.bak",

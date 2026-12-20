@@ -179,6 +179,35 @@ TEST_F(SdFontRegistryTest, FailedRestoreDoesNotRepeatTheScan) {
   EXPECT_EQ(fake::files.count("/.fonts/Bitter/Bitter_14.cpfont.bak"), 1u);
 }
 
+TEST_F(SdFontRegistryTest, PrepareReplaceRestoresAnInterruptedReplace) {
+  fake::add("/fonts/Bitter/Bitter_14.cpfont.bak", "old");
+  fake::add("/fonts/Bitter/Bitter_14.cpfont.part", "new");
+  EXPECT_TRUE(SdCardFontRegistry::prepareReplace("/fonts/Bitter/Bitter_14.cpfont"));
+  EXPECT_EQ(fake::files["/fonts/Bitter/Bitter_14.cpfont"]->bytes[0], 'o');
+  EXPECT_EQ(fake::files.count("/fonts/Bitter/Bitter_14.cpfont.bak"), 0u);
+
+  // A copy the user made, with no .part file beside it.
+  fake::add("/fonts/Bitter/Bitter_16.cpfont.bak", "mine");
+  EXPECT_TRUE(SdCardFontRegistry::prepareReplace("/fonts/Bitter/Bitter_16.cpfont"));
+  EXPECT_EQ(fake::files.count("/fonts/Bitter/Bitter_16.cpfont"), 0u);
+
+  fake::add("/fonts/Bitter/Bitter_18.cpfont.bak", "old");
+  fake::add("/fonts/Bitter/Bitter_18.cpfont.part", "new");
+  fake::failRename = 0;
+  EXPECT_FALSE(SdCardFontRegistry::prepareReplace("/fonts/Bitter/Bitter_18.cpfont"));
+}
+
+TEST_F(SdFontRegistryTest, ScannedFontPathsAreFoundInAnyCase) {
+  EXPECT_TRUE(SdCardFontRegistry::isInFontRoot("/fonts/Bitter/Bitter_14.cpfont"));
+  EXPECT_TRUE(SdCardFontRegistry::isInFontRoot("/.fonts/Bitter/Bitter_14.cpfont"));
+  EXPECT_TRUE(SdCardFontRegistry::isInFontRoot("/Fonts/Loose.ttf"));
+  EXPECT_FALSE(SdCardFontRegistry::isInFontRoot("/fonts"));
+  EXPECT_FALSE(SdCardFontRegistry::isInFontRoot("/fontsx/Loose.ttf"));
+  EXPECT_FALSE(SdCardFontRegistry::isInFontRoot("/books/fonts/Loose.ttf"));
+  // Deeper than the font scan reads.
+  EXPECT_FALSE(SdCardFontRegistry::isInFontRoot("/fonts/Bitter/old/Bitter_14.cpfont"));
+}
+
 TEST_F(SdFontRegistryTest, FilePathReportsTruncation) {
   fake::add("/.fonts/Bitter/Bitter_14.cpfont");
   ASSERT_TRUE(registry.discover());

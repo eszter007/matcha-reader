@@ -125,6 +125,17 @@ bool SdCardFontFamilyInfo::filePath(const SdCardFontFileInfo& file, char* out, c
 
 // --- SdCardFontRegistry ---
 
+bool SdCardFontRegistry::isInFontRoot(const char* path) {
+  for (const char* root : {FONTS_DIR_HIDDEN, FONTS_DIR_VISIBLE}) {
+    const size_t len = strlen(root);
+    // FAT names ignore case.
+    if (strncasecmp(path, root, len) != 0 || path[len] != '/') continue;
+    const char* folderEnd = strchr(path + len + 1, '/');
+    return !folderEnd || !strchr(folderEnd + 1, '/');
+  }
+  return false;
+}
+
 bool SdCardFontRegistry::isReplaceInterrupted(const std::string& fontPath) {
   // Without the .part file, the .bak file is the user's own copy.
   if (!Storage.exists((fontPath + ".bak").c_str()) || !Storage.exists((fontPath + ".part").c_str())) return false;
@@ -132,6 +143,12 @@ bool SdCardFontRegistry::isReplaceInterrupted(const std::string& fontPath) {
   if (!Storage.exists(fontPath.c_str())) return true;
   HalFile font = Storage.open(fontPath.c_str());
   return font && font.size() == 0;
+}
+
+bool SdCardFontRegistry::prepareReplace(const std::string& fontPath) {
+  if (!isReplaceInterrupted(fontPath) || Storage.recoverWrittenFile(fontPath.c_str())) return true;
+  LOG_ERR("SDREG", "Could not restore font: %s", fontPath.c_str());
+  return false;
 }
 
 bool SdCardFontRegistry::replaceFont(const std::string& fontPath) {
@@ -557,12 +574,17 @@ void SdCardFontRegistry::scanRoot(const char* rootPath) {
                 static_cast<int>(families_.back().files.size()), rootPath);
       }
     } else {
-#if CROSSPOINT_VECTOR_FONTS
-      // Loose TrueType/OpenType file directly under the root (e.g.
-      // /fonts/Bookerly.ttf). Rendered at any size via the FreeInkFont engine.
       entry.getName(nameBuffer, sizeof(nameBuffer));
       entry.close();
       if (nameBuffer[0] == '.' || nameBuffer[0] == '_') continue;
+      if (restoreInterruptedReplace(rootPath, nameBuffer)) {
+        // The restore changed the folder: list it again. Families already found are skipped by name.
+        root.rewindDirectory();
+        continue;
+      }
+#if CROSSPOINT_VECTOR_FONTS
+      // Loose TrueType/OpenType file directly under the root (e.g.
+      // /fonts/Bookerly.ttf). Rendered at any size via the FreeInkFont engine.
       size_t baseLen = 0;
       if (!parseVectorFontName(nameBuffer, baseLen)) continue;
 

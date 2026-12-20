@@ -78,9 +78,16 @@ class SdCardFontRegistry {
   // the two roots exists, otherwise the hidden root.
   static const char* defaultWriteRoot();
 
+  // True for a file the font scan reads: directly in /fonts or /.fonts, or in a folder there.
+  static bool isInFontRoot(const char* path);
+
   // True if power was lost while Storage.replaceFile() moved "<font>.part" over an installed font:
   // the old font is only left as "<font>.bak". Storage.recoverWrittenFile() puts it back.
   static bool isReplaceInterrupted(const std::string& fontPath);
+
+  // Call before writing "<font>.part": puts back a font that an interrupted replace left as .bak.
+  // False if it could not.
+  static bool prepareReplace(const std::string& fontPath);
 
   // Moves the finished "<font>.part" over the font. On failure the old font stays, or the next font
   // scan restores it.
