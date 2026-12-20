@@ -425,8 +425,7 @@ void ChapterHtmlSlimParser::flushPendingAnchor() {
       completedPageCount++;
       currentPage.reset(new (std::nothrow) Page());
       if (!currentPage) {
-        LOG_ERR("EHP", "OOM: page for chapter start");
-        layoutOom = true;
+        contentLost("page for chapter start");
       }
       currentPageNextY = 0;
       currentPageVisibleOffsetSet = false;
@@ -1152,8 +1151,7 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
                                                      paragraphIndentSpaces);
   }
   if (!currentTextBlock) {
-    LOG_ERR("EHP", "OOM: ParsedText");
-    layoutOom = true;  // parseStep() turns this into ParseStatus::OutOfMemory
+    contentLost("text block");
   }
   wordsExtractedInBlock = 0;
   listItemBulletOnly = false;
@@ -1726,7 +1724,7 @@ void ChapterHtmlSlimParser::startTableRow(const CssStyle& cssStyle) {
     // Text before the first row is typically a <caption>.
     makePages();
   }
-  currentTextBlock.reset();
+  discardTextBlock();
   tableRowStacked = tableRowsSpannedRemaining > 0;
   tableRowRtl = cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl;
   if (tableRowsSpannedRemaining != UINT16_MAX && tableRowsSpannedRemaining > 0) {
@@ -1744,7 +1742,7 @@ void ChapterHtmlSlimParser::startTableCell(const XML_Char* name, const XML_Char*
   if (currentTextBlock && !currentTextBlock->isEmpty()) {
     makePages();
   }
-  currentTextBlock.reset();
+  discardTextBlock();
 
   // A cell's own CSS border frames the grid when the table itself declared none.
   if (tableBorderSpec == 0 && cssStyle.hasBorder() && cssStyle.borderEdgeMask() != 0) {
@@ -2096,8 +2094,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
   if (!currentPage) {
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
-      LOG_ERR("EHP", "Failed to create page for inline image");
-      layoutOom = true;
+      contentLost("page for inline image");
       return;
     }
     currentPageNextY = 0;
@@ -2109,8 +2106,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
     completedPageCount++;
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
-      LOG_ERR("EHP", "Failed to create page for inline image");
-      layoutOom = true;
+      contentLost("page for inline image");
       return;
     }
     currentPageNextY = 0;
@@ -2121,16 +2117,14 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
   auto inlineBlock = makeUniqueNoThrow<ImageBlock>(cachedImagePath, resolvedPath, static_cast<int16_t>(displayWidth),
                                                    static_cast<int16_t>(displayHeight));
   if (!inlineBlock) {
-    LOG_ERR("EHP", "Failed to create inline ImageBlock");
-    layoutOom = true;
+    contentLost("inline image block");
     return;
   }
   const int inlineX = std::max(0, (viewportWidth - displayWidth) / 2);
   auto inlineImage = makeUniqueNoThrow<PageImage>(std::move(inlineBlock), static_cast<int16_t>(inlineX),
                                                   static_cast<int16_t>(currentPageNextY));
   if (!inlineImage) {
-    LOG_ERR("EHP", "Failed to create inline PageImage");
-    layoutOom = true;
+    contentLost("inline page image");
     return;
   }
   currentPage->elements.push_back(std::move(inlineImage));
@@ -2159,8 +2153,7 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
   }
   currentPage.reset(new (std::nothrow) Page());
   if (!currentPage) {
-    LOG_ERR("EHP", "Failed to create image page");
-    layoutOom = true;
+    contentLost("image page");
     return;
   }
   currentPageNextY = 0;
@@ -2229,15 +2222,13 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
     if (yPos < 0) yPos = 0;
   }
   if (!imageBlock) {
-    LOG_ERR("EHP", "Failed to create ImageBlock");
-    layoutOom = true;
+    contentLost("image block");
     return;
   }
   auto pageImage =
       makeUniqueNoThrow<PageImage>(std::move(imageBlock), static_cast<int16_t>(xPos), static_cast<int16_t>(yPos));
   if (!pageImage) {
-    LOG_ERR("EHP", "Failed to create PageImage");
-    layoutOom = true;
+    contentLost("page image");
     return;
   }
   currentPage->elements.push_back(std::move(pageImage));
@@ -2249,8 +2240,7 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
   completedPageCount++;
   currentPage.reset(new (std::nothrow) Page());
   if (!currentPage) {
-    LOG_ERR("EHP", "Failed to create post-image page");
-    layoutOom = true;
+    contentLost("page after image");
     return;
   }
   currentPageNextY = 0;
@@ -2421,6 +2411,20 @@ void ChapterHtmlSlimParser::flushWordBeforeInline() {
   }
 }
 
+void ChapterHtmlSlimParser::resetRubyCompound() {
+  rubyElemBase.clear();
+  rubyElemRuby.clear();
+  rubyElemRunCount = 0;
+}
+
+// Text after a hidden <rt> is a base of its own. Without any, both <rt> annotate the same base.
+void ChapterHtmlSlimParser::skipHiddenRubyBase() {
+  if (rubyHiddenBaseEnd <= rubyStartWordIndex || rubyHiddenBaseEnd >= static_cast<int>(currentTextBlock->size()))
+    return;
+  rubyStartWordIndex = rubyHiddenBaseEnd;
+  resetRubyCompound();  // the skipped base has no reading here
+}
+
 bool ChapterHtmlSlimParser::startRubyTag(const XML_Char* name, const XML_Char** atts) {
   if (strcmp(name, "ruby") == 0) {
     // <ruby> is an inline element: a base that follows text with no whitespace between them
@@ -2430,9 +2434,7 @@ bool ChapterHtmlSlimParser::startRubyTag(const XML_Char* name, const XML_Char** 
     rubyDropped = generatedRubyHidden && ruby::hasGeneratedClass(atts);
     rubyStartWordIndex = currentTextBlock ? static_cast<int>(currentTextBlock->size()) : 0;
     rubyHiddenBaseEnd = -1;
-    rubyElemBase.clear();
-    rubyElemRuby.clear();
-    rubyElemRunCount = 0;
+    resetRubyCompound();
     if (currentTextBlock) {
       currentTextBlock->ensureRubyCapacity();
     }
@@ -2614,6 +2616,7 @@ void ChapterHtmlSlimParser::openList(const XML_Char* name, const CssStyle& cssSt
 }
 
 void ChapterHtmlSlimParser::addListMarker(const CssStyle& cssStyle) {
+  if (!currentTextBlock) return;
   // Marker per list-style-type: the li's own value wins, else the
   // enclosing list's (bullet when the li sits outside any tracked list).
   // Markers are synthetic text: anchor them at the current visible offset.
@@ -2968,6 +2971,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
   if (cssStyle.hasDisplay() && cssStyle.display == CssDisplay::None) {
     if (self->inRuby && self->currentTextBlock && strcmp(name, "rt") == 0) {
       self->flushWordBeforeInline();
+      self->skipHiddenRubyBase();
       self->rubyHiddenBaseEnd = static_cast<int>(self->currentTextBlock->size());
     }
     self->skipElement();
@@ -3275,10 +3279,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     self->collectingRubyText = false;
     if (self->inRuby && self->currentTextBlock) {
       const int currentWordCount = static_cast<int>(self->currentTextBlock->size());
-      // Text after a hidden <rt> is a base of its own. Without any, both <rt> annotate the same base.
-      if (self->rubyHiddenBaseEnd > self->rubyStartWordIndex && self->rubyHiddenBaseEnd < currentWordCount) {
-        self->rubyStartWordIndex = self->rubyHiddenBaseEnd;
-      }
+      self->skipHiddenRubyBase();
       const int baseWordCount = currentWordCount - self->rubyStartWordIndex;
       std::string cleanRuby = trimAndNormalize(self->rubyTextBuffer);
       if (!cleanRuby.empty()) {
@@ -3327,9 +3328,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     if (self->rubyElemRunCount >= 2) {
       RubyGlossary::collect(self->rubyHarvest, self->rubyElemBase, self->rubyElemRuby);
     }
-    self->rubyElemBase.clear();
-    self->rubyElemRuby.clear();
-    self->rubyElemRunCount = 0;
+    self->resetRubyCompound();
     self->inRuby = false;
     self->rubyDropped = false;
     self->rubyStartWordIndex = -1;
@@ -3453,7 +3452,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     if (self->currentTextBlock && !self->currentTextBlock->isEmpty()) {
       self->makePages();
     }
-    self->currentTextBlock.reset();
+    self->discardTextBlock();
     self->tableDepth = 0;
     self->insideTableCell = false;
     self->tableRowStacked = false;
@@ -3656,7 +3655,7 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
     return parseFailure(xmlParser_);
   }
 
-  // In the step that lost it: the pages of a step that returns More may be saved.
+  // Checked before returning More: the caller may save the pages of this step.
   if (hasLostContent()) {
     LOG_ERR("EHP", "Text layout dropped content (OOM); failing section build");
     return ParseStatus::OutOfMemory;
@@ -3671,6 +3670,12 @@ bool ChapterHtmlSlimParser::hasLostContent() const {
 void ChapterHtmlSlimParser::contentLost(const char* what) {
   LOG_ERR("EHP", "OOM: %s", what);
   layoutOom = true;
+}
+
+void ChapterHtmlSlimParser::discardTextBlock() {
+  // A block whose only words were dropped is empty too.
+  if (currentTextBlock && currentTextBlock->hadDroppedWords()) layoutOom = true;
+  currentTextBlock.reset();
 }
 
 void ChapterHtmlSlimParser::abortParse() {
@@ -3830,8 +3835,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   if (!currentPage) {
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
-      LOG_ERR("EHP", "OOM: page for text");
-      layoutOom = true;
+      contentLost("page for text");
       return;
     }
     currentPageNextY = 0;
@@ -3937,8 +3941,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine) {
   if (!currentPage) {
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
-      LOG_ERR("EHP", "OOM: page for text");
-      layoutOom = true;
+      contentLost("page for text");
       return;
     }
     currentPageNextY = 0;

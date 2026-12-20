@@ -1427,8 +1427,9 @@ size_t ParsedText::skipCarriedSpaces(size_t lineStart, const size_t end) const {
   return lineStart;
 }
 
-// A group held together by no-break spaces that is wider than the line has to break somewhere: before a
-// no-break space, which the next line then skips. A run of spaces stays together.
+// A group of attached words that is wider than the line has to break somewhere: before the last no-break
+// space that fits, which the next line then skips, or else after the last word that fits. A run of spaces
+// stays together.
 bool ParsedText::canBreakWideGroupBefore(const size_t wordIndex) const {
   return wordContinues[wordIndex] && wordAt(wordIndex) == " " && wordAt(wordIndex - 1) != " ";
 }

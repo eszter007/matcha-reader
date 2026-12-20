@@ -44,23 +44,34 @@ extern std::vector<std::vector<int16_t>> stubLineXPos;
 
 namespace {
 
-// The allocation that runs out of memory: 1 is the next one, 0 none. Counts every nothrow new of a
-// single object, and a plain new of a Page.
-int failingAllocation = 0;
+bool plainPageNewFails = true;  // off where another object has the size of a Page
 
-bool runsOutOfMemory() { return failingAllocation > 0 && --failingAllocation == 0; }
+// The allocation that runs out of memory: 1 is the next one, 0 none. Counts every nothrow new, and a
+// plain new of a Page.
+int failingAllocation = 0;
+int failuresInARow = 1;  // a second try after releasing the caches fails as well with 2
+
+bool runsOutOfMemory() {
+  static int failures = 0;
+  if (failingAllocation == 0 || (failures == 0 && --failingAllocation > 0)) return false;
+  failingAllocation = ++failures < failuresInARow ? 1 : 0;
+  if (failingAllocation == 0) failures = 0;
+  return true;
+}
 
 }  // namespace
 
 // A failed plain new throws here and restarts the device.
 void* operator new(const size_t size) {
-  void* allocation = size == sizeof(Page) && runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
+  void* allocation =
+      size == sizeof(Page) && plainPageNewFails && runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
   if (allocation == nullptr) throw std::bad_alloc();
   return allocation;
 }
 void* operator new(const size_t size, const std::nothrow_t&) noexcept {
   return runsOutOfMemory() ? nullptr : std::malloc(size == 0 ? 1 : size);
 }
+void* operator new[](const size_t size, const std::nothrow_t& tag) noexcept { return operator new(size, tag); }
 void operator delete(void* allocation) noexcept { std::free(allocation); }
 void operator delete(void* allocation, size_t) noexcept { std::free(allocation); }
 void operator delete(void* allocation, const std::nothrow_t&) noexcept { std::free(allocation); }
@@ -2201,17 +2212,19 @@ class ChapterMemoryTest : public ChapterPagingTest {
     ASSERT_TRUE(whole.saved);
     ASSERT_GT(whole.pages.size(), 1u);
     ASSERT_FALSE(whole.pagesAfterStep.empty());
-    bool failed = true;
-    for (int allocation = 1; failed; ++allocation) {
-      const Build low = build(css, allocation);
-      failed = low.failed;
-      if (low.saved) {
-        EXPECT_EQ(low.pages, whole.pages) << "allocation " << allocation;
-      }
-      const size_t kept = low.pagesAfterStep.empty() ? 0 : low.pagesAfterStep.back();
-      ASSERT_LE(kept, whole.pages.size());
-      for (size_t page = 0; page < kept; ++page) {
-        EXPECT_EQ(low.pages[page], whole.pages[page]) << "allocation " << allocation << ", page " << page;
+    for (const int inARow : {1, 2, 8}) {
+      failuresInARow = inARow;
+      bool failed = true;
+      for (int allocation = 1; failed; ++allocation) {
+        SCOPED_TRACE("allocation " + std::to_string(allocation) + ", " + std::to_string(inARow) + " in a row");
+        const Build low = build(css, allocation);
+        failed = low.failed;
+        if (low.saved) {
+          EXPECT_EQ(low.pages, whole.pages);
+        }
+        const size_t kept = low.pagesAfterStep.empty() ? 0 : low.pagesAfterStep.back();
+        ASSERT_LE(kept, whole.pages.size());
+        for (size_t page = 0; page < kept; ++page) EXPECT_EQ(low.pages[page], whole.pages[page]) << "page " << page;
       }
     }
   }
@@ -2224,6 +2237,8 @@ class ChapterMemoryTest : public ChapterPagingTest {
 
   void TearDown() override {
     failingAllocation = 0;
+    failuresInARow = 1;
+    plainPageNewFails = true;
     xmlAllocationsLeft = INT_MAX;
   }
 
@@ -2286,6 +2301,13 @@ TEST_F(ChapterMemoryTest, TableRows) {
              "caption",
              12));
 }
+
+TEST_F(ChapterMemoryTest, TextAroundTables) {
+  plainPageNewFails = false;
+  expectNoGaps(repeat("<p>before</p><table><caption>title</caption><tr>loose<td>one</td></tr></table>after", 18));
+}
+
+TEST_F(ChapterMemoryTest, Lists) { expectNoGaps(repeat("<ol><li>one</li><li><p>two</p></li></ol>", 30)); }
 
 TEST_F(ChapterMemoryTest, FramesAndPanels) {
   expectNoGaps(

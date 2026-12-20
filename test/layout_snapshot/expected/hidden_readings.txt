@@ -1,4 +1,4 @@
-page 0 paragraph=5 item=0 text=0
+page 0 paragraph=7 item=0 text=0
   style reader justify?
   line 0,0
     ¶14:前@1+1  43:の@2+1  72:漢@3+1  101:字@4+1{じ}  130:の@6+1  159:後。@7+2
@@ -9,9 +9,14 @@ page 0 paragraph=5 item=0 text=0
   line 0,156
     ¶14:前@31+1  43:の@32+1  72:漢@33+1{かんじ}  101:字@34+1/r  130:の@38+1  159:後。@39+2
   line 0,208
-    ¶14:A@42+1  43:first@44+5  118:second@50+6{two}  223:base.@60+5
+    ¶14:前@42+1  43:の@43+1  72:漢@44+1  101:字@45+1{じ}  130:の@47+1  159:後。@48+2
+  line 0,260
+    ¶14:前@51+1  43:の@52+1  72:漢@53+1{かん}  101:字@56+1  130:体@57+1{たい}  159:の@60+1  188:後。@61+2
+  line 0,312
+    ¶14:A@64+1  43:first@66+5  118:second@72+6{two}  223:base.@82+5
 chapter
   reading 字 じ
   reading 漢 かん
   reading 漢字 かんじ
-  characters=66 readable=45 popups=0
+  reading 体 たい
+  characters=88 readable=60 popups=0

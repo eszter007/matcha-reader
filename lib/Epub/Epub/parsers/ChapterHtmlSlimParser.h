@@ -322,6 +322,8 @@ class ChapterHtmlSlimParser {
   std::string rubyElemBase;
   std::string rubyElemRuby;
   int rubyElemRunCount = 0;
+  void resetRubyCompound();
+  void skipHiddenRubyBase();
 
  public:
   // Per-book furigana glossary harvest: unique (base, ruby) pairs seen during this parse,
@@ -344,6 +346,7 @@ class ChapterHtmlSlimParser {
   bool layoutOom = false;
   bool hasLostContent() const;
   void contentLost(const char* what);  // logs what could not be created and sets layoutOom
+  void discardTextBlock();
 
   // Resumable parse state. The one-shot parseAndBuildPages() drives these
   // internally; the incremental section builder drives them across render ticks

@@ -145,8 +145,8 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 Binary layout unchanged. These chapters are laid out differently, so cached pages are rebuilt:
 
 - The Character Spacing setting is added once to a paragraph. Before, it grew down a long paragraph.
-- Parts joined without any space (a web address, bold and italic letters inside a word) that are wider than
-  a line fill their lines. Before, each part had a line of its own.
+- Parts joined without any space (bold and italic letters inside a word, or a web address with Focus
+  Reading on) that are wider than a line fill their lines. Before, each part had a line of its own.
 - In a `<ruby>` with a hidden and a visible `<rt>`, the visible reading sits over its own characters only.
 
 ### Version 128 (fork numbering)
