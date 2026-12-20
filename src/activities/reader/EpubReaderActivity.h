@@ -318,6 +318,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // Set when the lazy extension start failed, so loop() doesn't retry (and log) every
   // tick; the blocking extension in layOutPageToShow() remains the fallback past the watermark.
   bool partialRebuildStartFailed = false;
+  // Laying out pages ahead failed in this section: from now on only the page asked for.
+  bool lookAheadFailed_ = false;
+  // No build starts by itself in this section: only a turn past the watermark lays out more.
+  bool extensionGivenUp() const { return partialRebuildStartFailed || currentSpineIndex == backgroundBuildFailedSpine; }
   // Lazy restarts still allowed in this section after a heap stall suspended its build. Each
   // waits until the heap is back above the build floors.
   uint8_t stallRestartsLeft = 0;
@@ -1131,6 +1135,14 @@ class EpubReaderActivity final : public ReaderActivity {
   // Builds the open horizontal chapter on until section->currentPage exists, or clamps it to the last
   // page. False as in loadHorizontalChapter().
   bool layOutPageToShow(const ReaderRenderSpec& renderSpec);
+  // layOutPageToShow() failed. After a turn the reader goes back to lastReadable, the last page there was before it;
+  // the next forward turn tries again. Shows `message`, or the page load error.
+  void giveUpLayingOutPage(int lastReadable, const char* message = nullptr);
+  // Pages for the next build step towards `page`. After a failure only the missing ones, so a later page that
+  // cannot be laid out does not cost this one.
+  int buildStepTo(int page) const;
+  // Set by giveUpLayingOutPage() on the render task: the loop drops the turns queued behind the failed one.
+  std::atomic<bool> dropQueuedTurns_{false};
   // The chapter could not be built; `message` replaces the default text.
   void showBuildError(const char* message = nullptr);
   // The chapter failed earlier in this visit, or there is no memory to open it.
