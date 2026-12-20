@@ -229,6 +229,11 @@ class SdCardFontSystem {
   ///    card (extension families first) at the reader size and use that
   ///  - no CJK family on the card -> the built-in jōyō-subset fallback captured at begin()
   void ensureSelectedLoaded(GfxRenderer& renderer, bool registryWasDirty);
+  // Points a saved selection the picker no longer offers at the row that replaced it.
+  void migrateHiddenSelection();
+  // The wanted family is already loaded: true when nothing needs reloading, or when the family is
+  // gone from the card and was unloaded.
+  bool keepLoadedFamily(GfxRenderer& renderer, const std::string& wantedFamily, bool standingIn, bool registryWasDirty);
 
   /// Base family a coverage variant widens ("NotoSerifExtended" -> "NotoSerif"), or empty when
   /// the name carries none of the known suffixes. Does not check that the base exists.
@@ -258,6 +263,10 @@ class SdCardFontSystem {
   static constexpr uint32_t COMPANION_LOAD_HEADROOM = 40 * 1024;
 
   void ensureCjkFallback(GfxRenderer& renderer, uint8_t pointSize);
+  // Families to try as the CJK companion, best match first.
+  std::vector<const SdCardFontFamilyInfo*> companionCandidates(const std::string& selected) const;
+  // True when `fam` now serves as the companion. False when it fails to load or lacks CJK or Latin.
+  bool tryCompanion(GfxRenderer& renderer, const SdCardFontFamilyInfo& fam, uint8_t loadPt, bool selectedHasCjk);
   void updateGlobalFallback(GfxRenderer& renderer);
   bool loadedFamilyCovers(const SdCardFontManager& mgr, const std::string& name, uint32_t cp) const;
   // The script the companion is wanted for: the open book's, else the UI's, else the one a Chinese
