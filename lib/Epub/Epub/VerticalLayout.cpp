@@ -1105,6 +1105,7 @@ struct VerticalParsedText::LayoutCursor {
 
   // --- Driver state for one layoutPages() pass ------------------------------------------------
   bool isFinalFlush = true;
+  // The next paragraph start. One at the head of a fresh page opens no new column, but has its indent.
   size_t nextParagraphBreakIdx = 0;
   size_t nextBoxStartIdx = 0;
   size_t nextBoxEndIdx = 0;
@@ -2000,16 +2001,6 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
                             .columnsPerPage = columnsPerPage};
   InkMemo inkMemo;
 
-  // Index into paragraphBreaksBeforeIndex_ of the *next* paragraph start,
-  // so we know when we've crossed into a new paragraph and should force a
-  // fresh column. For a chapter-fresh call (no pending page), index 0 is the chapter's very
-  // first paragraph, already "started" at the top of a fresh page -- skip it. For a RESUMED
-  // call (pendingPageValid_, checked before the init block below sets it), a break recorded at
-  // stream index 0 is a real paragraph starting exactly at the batch boundary and must force
-  // its fresh column like any other; continuation chunks no longer record one (see
-  // addAnnotatedParagraph), so honoring it can't split a paragraph mid-flow anymore.
-  size_t nextParagraphBreakIdx = pendingPageValid_ ? 0 : 1;
-
   // Snapshot the geometry for box-rect building: finalizePendingPage() runs OUTSIDE this
   // function and must still be able to close an open box on the final page.
   boxGeomCellPx_ = cellPx;
@@ -2115,12 +2106,11 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
 
   cur.useScale(8);
   if (freshPage) {
-    // This page starts without a paragraph break: a chapter's first text, or the text after an image.
+    // Text that goes on from an earlier page comes without a paragraph break.
     cur.setListRows(stream_.empty() ? 0 : stream_[0].listRows);
     if (listRows_ > 0) cur.setRow(cur.columnStartRow(true));
   }
   cur.isFinalFlush = isFinalFlush;
-  cur.nextParagraphBreakIdx = nextParagraphBreakIdx;
   size_t idx = 0;
   // Kinsoku oidashi rewinds one character (idx--) so a prohibited pair starts a column together.
   // Re-running the SAME rewind forever is possible when the re-placed character lands right back

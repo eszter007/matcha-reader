@@ -797,7 +797,8 @@ No change to the records. A glyph's render kind can be 5: the number or bullet o
 0 and its text (`1`, `•`) is in the page's text pool. It is not part of the book's text, so nothing that counts
 characters counts it. The columns of a list item start lower than the text around the list. Text directly before
 a nested block, and `<pre>`, start their own columns. A CSS `text-indent` moves only the first line of a
-paragraph, not the lines after a `<br>`. Cached chapters are laid out again.
+paragraph, not the lines after a `<br>`, and also works in the first paragraph of a chapter or after an image
+page. Cached chapters are laid out again.
 
 ### Version 166
 

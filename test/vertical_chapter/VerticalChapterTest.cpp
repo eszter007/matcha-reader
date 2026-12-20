@@ -205,6 +205,17 @@ TEST_F(VerticalChapter, ALineBreakKeepsTheIndentOfAListItem) {
   EXPECT_EQ(columns(), (Columns{"[0:1]2:一", "2:二"}));
 }
 
+TEST_F(VerticalChapter, TheFirstParagraphOfAChapterIsIndented) {
+  build("<p>一</p><p>二</p>", "p{text-indent:1em}");
+  EXPECT_EQ(columns(), (Columns{"1:一", "1:二"}));
+}
+
+// 40 px wide, so the image has a page of its own.
+TEST_F(VerticalChapter, TheFirstParagraphAfterAnImagePageIsIndented) {
+  build("<p>一</p><img src=\"a.png\"/><p>二</p>", "p{text-indent:1em}", 40);
+  EXPECT_EQ(columns(), (Columns{"1:一", "|", "|", "1:二"}));
+}
+
 TEST_F(VerticalChapter, TextBeforeANestedBlockEndsItsColumn) {
   build("<ul><li>甲<ul><li>乙</li></ul></li></ul><div>前<p>中</p>後</div>");
   EXPECT_EQ(columns(), (Columns{"[0:•]1:甲", "[1:•]2:乙", "0:前", "0:中", "0:後"}));
