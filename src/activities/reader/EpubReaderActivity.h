@@ -1172,19 +1172,17 @@ class EpubReaderActivity final : public ReaderActivity {
   // it from page 0. Reverts to normal power behavior the moment the build finishes,
   // and while the build is heap-paused (no work is happening, so spinning at full
   // speed would only burn battery; the paused gate still retries every loop pass).
-  // The watermark window below MUST mirror the background-build gate in loop() (the
-  // isPartial()/BUILD_WINDOW_AHEAD test): once a first-open build has laid out its
-  // look-ahead window it parks (isBuilding() stays true but loop() stops pumping it),
-  // so keying only on isBuilding() would spin at full clock indefinitely while idle on
-  // a page -- doing no build work and blocking idle light-sleep. Gate on "a build tick
-  // will actually run this pass" instead. Read unlocked like the other power heuristics
-  // (setPowerSaving/lightSleep): a stale read costs at most one loop pass either way.
+  // Only for a build that stepSectionBuild() advances: after a failed background build the
+  // next one parks (isBuilding() stays true, no step runs), so keying only on isBuilding()
+  // would spin at full clock indefinitely while idle on a page and block idle light-sleep.
+  // A first-open build needs it only until its look-ahead window is laid out. Read unlocked like the other power
+  // heuristics (setPowerSaving/lightSleep): a stale read costs at most one loop pass either way.
   bool skipLoopDelay() override {
     // A vertical chapter build left running by render() advances one slice per loop pass: no delay
     // between passes, or the chapter takes several times as long to finish.
     // A lookup prescan runs in slices too; idle pacing would stretch a 2 s scan to minutes.
     return overlay != Overlay::None || verticalLoad_.loading() || idleWork_.lookupScanRunning() ||
-           (section && section->isBuilding() && !buildHeapPaused &&
+           (backgroundBuildWanted() && !buildHeapPaused &&
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }
   bool supportsRemoteShortcuts() const override { return true; }
