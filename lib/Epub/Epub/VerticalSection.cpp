@@ -1048,6 +1048,7 @@ struct TextExtractor {
       if (!self->inRuby) {
         self->anchorsPending = 0;  // a blank line is laid out
         self->beginTextRunIfEmpty();
+        self->keepBlankLine();
         self->currentText.push_back('\n');
         if (self->currentIndent() > 0 && !self->pastFirstLine) {
           self->flushCurrentText();
@@ -1055,6 +1056,15 @@ struct TextExtractor {
         }
       }
     }
+  }
+
+  // A line of one &nbsp; between two <br>: U+00A0 takes a cell, so its column stays blank. Only in indented
+  // text, where a space alone would do the same on the first line.
+  void keepBlankLine() {
+    const size_t size = currentText.size();
+    if (size == 0 || currentText[size - 1] != ' ' || (size > 1 && currentText[size - 2] != '\n')) return;
+    if (pastFirstLine || (boxOpenedAtDepth >= 0 && openParams.startEm >= 0.5f))
+      currentText.replace(size - 1, 1, "\u00A0");
   }
 
   static void XMLCALL endElement(void* userData, const char* name) {

@@ -632,8 +632,9 @@ class VerticalParsedText {
   bool pendingTrailingBreak_ = false;
   uint16_t pendingColumn_ = 0;
   uint16_t pendingRow_ = 0;
-  int pendingRowY_ = 0;         // pixel top of the next cell in the pending column, carried like the row
-  int pendingLastCellTop_ = 0;  // cell top of the last glyph placed, for rules that add to its column
+  uint16_t pendingStartRow_ = 0;  // the row the pending column's text starts at
+  int pendingRowY_ = 0;           // pixel top of the next cell in the pending column, carried like the row
+  int pendingLastCellTop_ = 0;    // cell top of the last glyph placed, for rules that add to its column
   // The current column's slide (see layoutPages()): carried like the row, or a batch boundary
   // inside a slid column drops it and the next glyph lands on the one before (#415).
   int pendingColumnYShift_ = 0;

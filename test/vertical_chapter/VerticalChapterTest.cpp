@@ -8,6 +8,7 @@
 #include <Utf8.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -217,6 +218,104 @@ TEST_F(VerticalChapter, TheFirstParagraphOfAChapterIsIndented) {
 TEST_F(VerticalChapter, TheFirstParagraphAfterAnImagePageIsIndented) {
   build("<p>一</p><img src=\"a.png\"/><p>二</p>", "p{text-indent:1em}", 40);
   EXPECT_EQ(columns(), (Columns{"1:一", "|", "|", "1:二"}));
+}
+
+// Against the same block without text-indent: the same columns, one row further down.
+TEST_F(VerticalChapter, TextIndentInAStyledBlockOpensNoColumnOfItsOwn) {
+  constexpr const char* BODY = "<div class=\"s\"><p>一</p><p>二</p></div><p class=\"t\">三</p><p class=\"t\">四</p>";
+  int i = 0;
+  for (const char* css : {".t{margin-top:2em}", ".t{margin-right:1em}", ".s{margin-top:3em}", ".s{margin-right:1em}",
+                          ".t{border:1px solid}", ".s{border:1px solid;margin-top:1em}"}) {
+    SCOPED_TRACE(css);
+    cacheName = std::to_string(i++);
+    build(BODY, css);
+    const std::vector<VerticalGlyph> plain = section->getPage(0)->glyphs;
+    cacheName = std::to_string(i++);
+    build(BODY, std::string(css) + " p{text-indent:1em}");
+    const std::vector<VerticalGlyph>& indented = section->getPage(0)->glyphs;
+    EXPECT_EQ(indented.front().column, 0);
+    ASSERT_EQ(indented.size(), plain.size());
+    for (size_t g = 0; g < plain.size(); g++) {
+      EXPECT_EQ(indented[g].column, plain[g].column) << g;
+      EXPECT_EQ(indented[g].row, plain[g].row + 1) << g;
+    }
+  }
+}
+
+// An empty paragraph is how books make a blank line.
+TEST_F(VerticalChapter, AParagraphOfSpaceKeepsItsColumn) {
+  int i = 0;
+  for (const char* space : {"&#160;", "&nbsp;", "&#12288;"}) {
+    SCOPED_TRACE(space);
+    cacheName = std::to_string(i++);
+    build(std::string("<h1>題</h1><p>一</p><p>") + space + "</p><p>二</p>", "p{text-indent:1em}");
+    EXPECT_EQ(section->getPage(0)->glyphs.back().column, 3);
+  }
+}
+
+TEST_F(VerticalChapter, ALineOfSpaceBetweenLineBreaksKeepsItsColumn) {
+  int i = 0;
+  for (const char* css : {"div{margin-top:3em}", "div{text-indent:1em}"}) {
+    SCOPED_TRACE(css);
+    cacheName = std::to_string(i++);
+    build("<div>一<br/>&nbsp;<br/>二</div>", css);
+    EXPECT_EQ(section->getPage(0)->glyphs.back().column, 2);
+  }
+}
+
+// The layout gets a chapter in batches of about 160 characters: the lengths move the end of one past the text.
+TEST_F(VerticalChapter, SpacesAtTheEndOfABatchOpenNoColumn) {
+  for (int length = 1; length < 9; length++) {
+    SCOPED_TRACE(length);
+    cacheName = std::to_string(length);
+    std::string body = "<ul>";
+    for (int item = 0; item < 60; item++) {
+      body += "<li>";
+      for (int i = 0; i < length; i++) body += "字";
+      body += "\n    </li>";
+    }
+    build(body + "</ul>", "", 4000);
+    const std::vector<VerticalGlyph>& glyphs = section->getPage(0)->glyphs;
+    for (size_t i = 1; i < glyphs.size(); i++) EXPECT_LE(glyphs[i].column, glyphs[i - 1].column + 1) << i;
+  }
+}
+
+TEST_F(VerticalChapter, AParagraphOfSpaceKeepsItsColumnAtTheEndOfABatch) {
+  // Each end, and the blank columns after it.
+  const std::pair<const char*, int> ends[] = {{"OK</p><p>&nbsp;</p>", 1}, {"</p><p>&nbsp;</p><p>&nbsp;</p>", 2}};
+  for (const auto& [end, blank] : ends) {
+    for (int length = 150; length < 175; length++) {
+      if (length % 9 == 0) continue;  // the text ends at the foot
+      SCOPED_TRACE(end + std::to_string(length));
+      cacheName = std::to_string(blank * 1000 + length);
+      std::string body = "<p>";
+      for (int i = 0; i < length; i++) body += "字";
+      build(body + end + "<p>二</p>", "p{text-indent:1em}", 4000);
+      const std::vector<VerticalGlyph>& glyphs = section->getPage(0)->glyphs;
+      ASSERT_GT(glyphs.size(), 2U);
+      EXPECT_EQ(glyphs.back().column, glyphs[glyphs.size() - 2].column + blank + 1);
+    }
+  }
+}
+
+TEST_F(VerticalChapter, ABlockThatEndsAtTheFootOfAPageLeavesNoFrameOnTheNext) {
+  int i = 0;
+  for (const char* css : {".s{border:1px solid;margin-top:1em}", ".s{border:1px solid}"}) {
+    // One of these lengths fills the page to its foot.
+    for (int length = 1; length < 25; length++) {
+      SCOPED_TRACE(std::string(css) + std::to_string(length));
+      cacheName = std::to_string(i++);
+      std::string body = "<div class=\"s\"><p>";
+      for (int n = 0; n < length; n++) body += "字";
+      build(body + "</p></div><p>後</p>", css, 60);
+      const VerticalPage* last = section->getPage(section->pageCount - 1);
+      for (const auto& box : last->boxes) {
+        EXPECT_TRUE(std::any_of(last->glyphs.begin(), last->glyphs.end(), [&](const VerticalGlyph& g) {
+          return g.codepoint != 0x5F8C && g.x >= box.x && g.x < box.x + box.w;
+        }));
+      }
+    }
+  }
 }
 
 TEST_F(VerticalChapter, TextAfterAnImageInAParagraphIsNotIndented) {
