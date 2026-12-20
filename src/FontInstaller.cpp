@@ -4,6 +4,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <esp_rom_crc.h>
+#include <strings.h>
 
 #include <cctype>
 #include <cstring>
@@ -189,7 +190,6 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
 
   // A family may exist in either root (or, edge case, both). Remove from both.
   const char* roots[] = {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE};
-  bool removedAny = false;
   bool sawAny = false;
   for (const char* root : roots) {
     char dirPath[160];
@@ -200,19 +200,33 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
       LOG_ERR("FONT", "Failed to remove family dir: %s", dirPath);
       return Error::SD_WRITE_ERROR;
     }
-    removedAny = true;
   }
+  // Already gone: the settings may still name it.
+  if (!sawAny) LOG_DBG("FONT", "Family not found in any fonts root: %s", familyName);
 
-  if (!sawAny) {
-    LOG_DBG("FONT", "Family not found in any fonts root: %s", familyName);
-    return Error::OK;  // Already gone
+  // FAT ignores case, so a setting that spells the name in another case named the removed folder too.
+  // The live fields hold the profile in use; the others wait in their stored copies.
+  bool clearedSetting = false;
+  if (strcasecmp(SETTINGS.sdFontFamilyName, familyName) == 0) {
+    SETTINGS.sdFontFamilyName[0] = '\0';
+    clearedSetting = true;
   }
-  (void)removedAny;
-
-  // If this was the active font, clear the setting
-  if (strcmp(SETTINGS.sdFontFamilyName, familyName) == 0) {
-    SETTINGS.clearSdFontFamily();
-    LOG_DBG("FONT", "Cleared active SD font (deleted family: %s)", familyName);
+  using ProfileId = CrossPointSettings::TextProfileId;
+  for (int i = 0; i < static_cast<int>(ProfileId::Count); i++) {
+    const auto id = static_cast<ProfileId>(i);
+    auto profile = SETTINGS.textProfile(id);
+    if (strcasecmp(profile.sdFontFamilyName, familyName) != 0) continue;
+    profile.sdFontFamilyName[0] = '\0';
+    SETTINGS.setTextProfile(id, profile);
+    clearedSetting = true;
+  }
+  if (strcasecmp(SETTINGS.uiFontFamilyName, familyName) == 0) {
+    SETTINGS.uiFontFamilyName[0] = '\0';
+    clearedSetting = true;
+  }
+  if (clearedSetting) {
+    SETTINGS.saveToFile();
+    LOG_DBG("FONT", "Cleared font settings naming deleted family: %s", familyName);
   }
 
   return Error::OK;
