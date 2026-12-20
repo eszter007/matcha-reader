@@ -89,6 +89,9 @@ class CrossPointWebServer {
   // WebSocket upload state
   void onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length);
   static void wsEventCallback(uint8_t num, WStype_t type, uint8_t* payload, size_t length);
+  void startWsUpload(uint8_t num, const String& msg);
+  void receiveWsUpload(uint8_t num, const uint8_t* payload, size_t length);
+  void finishWsUpload(uint8_t num);
   void abortWsUpload(const char* tag);
 
   // File scanning
@@ -98,6 +101,11 @@ class CrossPointWebServer {
 
   // Dispatches every route from one table, defined in the .cpp file.
   class RouteHandler;
+
+  static void sendStaticContent(WebServer* server, const char* data, size_t len, const char* etag,
+                                const char* contentType);
+  // Frees the parsed arguments, which hold the whole JSON body, before the handler returns.
+  static void releaseRequestArguments(WebServer* server);
 
   // Request handlers
   void handleRoot() const;
@@ -113,6 +121,7 @@ class CrossPointWebServer {
   // closes the file.
   void streamFileToClient(HalFile& file) const;
   void handleUpload(UploadState& state) const;
+  void startUpload(UploadState& state) const;
   void handleUploadPost(UploadState& state) const;
   void handleCreateFolder() const;
   void handleRename() const;
@@ -135,6 +144,10 @@ class CrossPointWebServer {
   void handleFontList() const;
   void handleFontUpload();
   void handleFontUploadData();
+  void startFontUpload(const HTTPUpload& part);
+  void writeFontUpload(const HTTPUpload& part);
+  void finishFontUpload();
+  void abortFontUpload();
   void handleFontDelete();
 
   // Font upload state

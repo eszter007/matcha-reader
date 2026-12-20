@@ -156,7 +156,7 @@ async function runPluginsPage(plugins) {
 }
 
 test('plugin list handler preserves the 64 KiB manifest read limit', () => {
-  const source = fs.readFileSync(path.join(root, 'src/network/CrossPointWebServer.cpp'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'src/network/CrossPointWebServerPlugins.cpp'), 'utf8');
   const handler = source.split('void CrossPointWebServer::handlePluginList() const {')[1]
     .split('// GET /plugin?name=')[0];
   const limit = handler.match(/strcmp\(filename, "manifest\.json"\) == 0 \? (\d+) \* 1024 : \d+/);
