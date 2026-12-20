@@ -791,14 +791,18 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 168
+
+No change to the records. A CSS `text-indent` moves only the first line of a paragraph, not the lines after a
+`<br>`. It also works in the first paragraph of a chapter or after an image page, and in a block with a margin
+or a border. Cached chapters are laid out again.
+
 ### Version 167
 
 No change to the records. A glyph's render kind can be 5: the number or bullet of a list item. Its codepoint is
 0 and its text (`1`, `•`) is in the page's text pool. It is not part of the book's text, so nothing that counts
 characters counts it. The columns of a list item start lower than the text around the list. Text directly before
-a nested block, and `<pre>`, start their own columns. A CSS `text-indent` moves only the first line of a
-paragraph, not the lines after a `<br>`, and also works in the first paragraph of a chapter or after an image
-page. Cached chapters are laid out again.
+a nested block, and `<pre>`, start their own columns. Cached chapters are laid out again.
 
 ### Version 166
 

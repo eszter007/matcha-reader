@@ -152,9 +152,10 @@ namespace {
 // v166: page records hold their links, glyphs the id of their link, and a link table sits between the
 // page index and the anchor table. Runs over 170 characters keep their CSS size, font and indent.
 // v167: list items have their marker (a glyph kind of its own) and an indent; text before a nested block
-// and <pre> start their own columns. text-indent: on the first line only, not after a
-// <br>, and also in the first paragraph of a chapter.
-constexpr uint8_t VSECTION_FILE_VERSION = 167;
+// and <pre> start their own columns.
+// v168: no format change. text-indent: on the first line of a paragraph only, also in the first paragraph of a
+// chapter and in a styled block.
+constexpr uint8_t VSECTION_FILE_VERSION = 168;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
