@@ -331,7 +331,10 @@ namespace {
 //       names ignore case, a block's own direction wins over the body's, character spacing stays inside
 //       the right edge, and words joined by no-break spaces fill their lines. Lines move. The framing is
 //       unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 128;
+// v129: character spacing no longer grows down a long paragraph, joined parts without a no-break space
+//       fill their lines too, and a reading after hidden furigana sits over its own base. Lines move. The
+//       framing is unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 129;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
