@@ -25,6 +25,7 @@
 #include "Epub.h"
 #include "Epub/EpubLink.h"
 #include "Epub/Page.h"
+#include "Epub/ParserRules.h"
 #include "Epub/ReaderFontScale.h"
 #include "Epub/TextTransform.h"
 #include "Epub/VisibleTextUtils.h"
@@ -49,25 +50,15 @@ constexpr size_t TEXT_BLOCK_SOFT_FLUSH_WORDS = 750;
 // page at font size 14
 constexpr size_t TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS = 320;
 
-// Hard cap on the number of anchor IDs recorded per chapter. Legitimate navigation
-// anchors (TOC entries, footnotes, cross-references) rarely exceed a few hundred per
-// chapter. A runaway count usually means a converter injected machine-generated IDs on
-// every text fragment (e.g. Kobo KePub spans). The cap prevents unbounded heap growth
-// on resource-constrained devices (~380KB heap). TOC anchors bypass this cap.
-constexpr size_t MAX_ANCHORS_PER_CHAPTER = 1024;
+using parser_rules::BLOCK_TAGS;
+using parser_rules::HEADER_TAGS;
+using parser_rules::MAX_ANCHORS_PER_CHAPTER;
 
 // Reuse serializable PageLine/PageHorizontalRule elements for a small grid.
 constexpr int16_t TABLE_CELL_HORIZONTAL_PADDING = 4;
 constexpr int16_t TABLE_ROW_SEPARATOR_GAP = 4;
 constexpr uint8_t TABLE_ROW_SEPARATOR_THICKNESS = 1;
 constexpr int16_t TABLE_MIN_CELL_WIDTH_LINE_HEIGHTS = 3;
-
-constexpr const char* HEADER_TAGS[] = {"h1", "h2", "h3", "h4", "h5", "h6"};
-// HTML5 sectioning/grouping tags (aside, section, ...) are block-level in every browser and
-// publishers hang block CSS on them (e.g. <aside class="box"> with border+padding for call-out
-// boxes). Treating them as inline dropped their margins, borders and text-align entirely.
-constexpr const char* BLOCK_TAGS[] = {"p",     "li",      "div",     "br",     "blockquote", "ol", "ul",
-                                      "aside", "section", "article", "figure", "figcaption", "pre"};
 
 // UTF-8 mark glyph for a text-emphasis style (JP bouten), nullptr for none.
 const char* emphasisMarkUtf8(const CssTextEmphasis e) {

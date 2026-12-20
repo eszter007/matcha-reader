@@ -28,6 +28,7 @@
 #include "Epub/parsers/XhtmlDoctype.h"
 #include "GfxRenderer.h"
 #include "PageCountEstimate.h"
+#include "ParserRules.h"
 #include "ReaderFontScale.h"
 #include "VisibleTextUtils.h"
 
@@ -64,7 +65,7 @@ namespace {
 // (the displayW/displayH fallback when getDimensions fails). config.useExactDimensions stretches
 // the decode to exactly that box, so those pages rendered visibly distorted once the image finally
 // became available. Extraction is reliable now (dee87656), so a rebuild records true dimensions.
-// v102: aside/figure/figcaption joined isBlockTag (parity with the horizontal parser's
+// v102: aside/figure/figcaption became block tags (parity with the horizontal parser's
 // SECTION_FILE_VERSION 68 bump), so kakomi boxes and figure blocks on those tags now break
 // paragraphs and pick up styled-block params. A v101 cache flowed them as inline text.
 // v103: no format change -- bumped so every vertical cache re-paginates once with the
@@ -154,9 +155,6 @@ constexpr uint8_t VSECTION_FILE_VERSION = 166;
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
 constexpr uint32_t ANCHOR_BEFORE_IMAGE = 0x80000000u;
-// Same policy as the horizontal parser (ChapterHtmlSlimParser): <span> ids are converter noise
-// (one per Kobo text fragment, thousands per chapter), never link targets; the rest is capped.
-constexpr size_t MAX_ANCHORS_PER_CHAPTER = 1024;
 // 4KB, not 1KB: chapter builds are SD-latency-bound -- the inflate staging write, the
 // staging read-back, and the expat feed each touch the card once per chunk, so quadrupling
 // the chunk quarters the transaction count for ~12KB of transient buffers.
@@ -652,16 +650,6 @@ struct TextExtractor {
 
   void flushParagraph() { emitRuns(true); }
 
-  static bool isBlockTag(const char* name) {
-    static constexpr const char* blockTags[] = {"p",       "div",     "h1",    "h2",     "h3",
-                                                "h4",      "h5",      "h6",    "li",     "blockquote",
-                                                "section", "article", "aside", "figure", "figcaption"};
-    for (const auto* tag : blockTags) {
-      if (strcasecmp(name, tag) == 0) return true;
-    }
-    return false;
-  }
-
   // Merge every matching styled-block entry for this element into params. Supports the selector
   // forms the CSS map stores: "tag", ".class", "tag.class" (case-insensitive, class-attr token
   // match). Returns true if anything matched.
@@ -804,7 +792,10 @@ struct TextExtractor {
       if (at > 0) self->bodyStartByte = static_cast<uint32_t>(at);
     }
     if (self->anchors) {
-      const bool general = strcasecmp(name, "span") != 0 && self->anchors->size() < MAX_ANCHORS_PER_CHAPTER;
+      // Same policy as the horizontal parser (ChapterHtmlSlimParser): <span> ids are converter noise
+      // (one per Kobo text fragment, thousands per chapter), never link targets; the rest is capped.
+      const bool general =
+          strcasecmp(name, "span") != 0 && self->anchors->size() < parser_rules::MAX_ANCHORS_PER_CHAPTER;
       const bool hasToc = self->tocAnchors && !self->tocAnchors->empty();
       if (general || hasToc) {
         for (int i = 0; atts[i]; i += 2) {
@@ -846,7 +837,7 @@ struct TextExtractor {
         self->mergedAtDepth = -1;
       }
     }
-    if (isBlockTag(name)) {
+    if (parser_rules::isVerticalBlockTag(name)) {
       if (self->blockDepth == 0) {
         self->flushParagraph();
       }
@@ -1095,7 +1086,7 @@ struct TextExtractor {
       self->flushCurrentText();
       self->emphasisStack.close();
     }
-    if (isBlockTag(name)) {
+    if (parser_rules::isVerticalBlockTag(name)) {
       if (self->indentCount > 0 && self->indentLevels[self->indentCount - 1].depth - 1 == self->elementDepth) {
         self->flushCurrentText();
         self->indentCount--;
