@@ -78,6 +78,10 @@ class SdCardFontRegistry {
   // the two roots exists, otherwise the hidden root.
   static const char* defaultWriteRoot();
 
+  // True if power was lost while Storage.replaceFile() moved "<font>.part" over an installed font:
+  // the old font is only left as "<font>.bak". Storage.recoverWrittenFile() puts it back.
+  static bool isReplaceInterrupted(const std::string& fontPath);
+
   // Scan SD card, populate families_. Invalidates pointers and references
   // obtained from getFamilies()/findFamily(). Returns true if any families found.
 #if CROSSPOINT_VECTOR_FONTS

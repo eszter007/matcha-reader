@@ -91,6 +91,21 @@ bool pathFits(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo& file
   char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
   return family.filePath(file, path, sizeof(path));
 }
+
+// True if `filename` is the backup of an interrupted font update and the old font is back in place.
+bool restoreInterruptedReplace(const char* dirPath, const char* filename) {
+  static constexpr char BACKUP_EXT[] = ".bak";
+  static constexpr size_t BACKUP_EXT_LEN = sizeof(BACKUP_EXT) - 1;
+  const size_t nameLen = strlen(filename);
+  if (nameLen <= BACKUP_EXT_LEN || strcmp(filename + nameLen - BACKUP_EXT_LEN, BACKUP_EXT) != 0) return false;
+
+  std::string fontPath = std::string(dirPath) + "/";
+  fontPath.append(filename, nameLen - BACKUP_EXT_LEN);
+  if (!SdCardFontRegistry::isReplaceInterrupted(fontPath)) return false;
+  const bool restored = Storage.recoverWrittenFile(fontPath.c_str());
+  LOG_INF("SDREG", "Interrupted font update: %s %s", fontPath.c_str(), restored ? "restored" : "not restored");
+  return restored;
+}
 }  // namespace
 
 bool SdCardFontFamilyInfo::filePath(const SdCardFontFileInfo& file, char* out, const size_t outSize) const {
@@ -109,6 +124,15 @@ bool SdCardFontFamilyInfo::filePath(const SdCardFontFileInfo& file, char* out, c
 }
 
 // --- SdCardFontRegistry ---
+
+bool SdCardFontRegistry::isReplaceInterrupted(const std::string& fontPath) {
+  // Without the .part file, the .bak file is the user's own copy.
+  if (!Storage.exists((fontPath + ".bak").c_str()) || !Storage.exists((fontPath + ".part").c_str())) return false;
+  // On exFAT a rename creates the new name as an empty file first.
+  if (!Storage.exists(fontPath.c_str())) return true;
+  HalFile font = Storage.open(fontPath.c_str());
+  return font && font.size() == 0;
+}
 
 bool SdCardFontRegistry::parseFilename(const char* filename, uint8_t& size, uint8_t& style) {
   // V4 naming: <name>_<size>.cpfont (e.g. Bookerly-SD_14.cpfont)
@@ -392,6 +416,14 @@ void SdCardFontRegistry::scanDirectory(const char* dirPath, SdCardFontFamilyInfo
 
     // Skip macOS resource fork files (._*) and other hidden files
     if (nameBuffer[0] == '.' || nameBuffer[0] == '_') continue;
+
+    if (restoreInterruptedReplace(dirPath, nameBuffer)) {
+      // The restore changed the folder: list it again.
+      cpfontFiles.clear();
+      vectorFiles.clear();
+      dir.rewindDirectory();
+      continue;
+    }
 
     uint8_t size, style;
     if (parseFilename(nameBuffer, size, style)) {

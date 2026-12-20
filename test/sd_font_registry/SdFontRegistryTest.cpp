@@ -132,6 +132,53 @@ TEST_F(SdFontRegistryTest, OverlongPathsAreSkippedAtDiscovery) {
   EXPECT_EQ(pathOf(*family, *nearest), "/.fonts/" + longName + "/Short_16.cpfont");
 }
 
+TEST_F(SdFontRegistryTest, PowerLossDuringReplaceRestoresTheOldFont) {
+  fake::add("/.fonts/Bitter/Bitter_12.cpfont");
+  fake::add("/.fonts/Bitter/Bitter_14.cpfont.bak", "old");
+  fake::add("/.fonts/Bitter/Bitter_14.cpfont.part", "new");
+  // exFAT: the new name exists, but is still empty.
+  fake::add("/.fonts/Bitter/Bitter_16.cpfont", "");
+  fake::add("/.fonts/Bitter/Bitter_16.cpfont.bak", "old");
+  fake::add("/.fonts/Bitter/Bitter_16.cpfont.part", "new");
+
+  ASSERT_TRUE(registry.discover());
+  const auto* family = registry.findFamily("Bitter");
+  ASSERT_NE(family, nullptr);
+  EXPECT_EQ(family->files.size(), 3u);
+  for (const char* font : {"/.fonts/Bitter/Bitter_14.cpfont", "/.fonts/Bitter/Bitter_16.cpfont"}) {
+    const auto restored = fake::files.find(font);
+    ASSERT_NE(restored, fake::files.end()) << font;
+    EXPECT_EQ(std::string(restored->second->bytes.begin(), restored->second->bytes.end()), "old") << font;
+  }
+}
+
+TEST_F(SdFontRegistryTest, OtherBackupsAreLeftAlone) {
+  // Replaced, but the power went before the backup was removed: the new font stays.
+  fake::add("/.fonts/Bitter/Bitter_14.cpfont", "new");
+  fake::add("/.fonts/Bitter/Bitter_14.cpfont.bak", "old");
+  // A copy the user made.
+  fake::add("/.fonts/Bitter/Bitter_16.cpfont.bak", "mine");
+
+  ASSERT_TRUE(registry.discover());
+  const auto* family = registry.findFamily("Bitter");
+  ASSERT_NE(family, nullptr);
+  EXPECT_EQ(family->files.size(), 1u);
+  EXPECT_EQ(fake::files["/.fonts/Bitter/Bitter_14.cpfont"]->bytes[0], 'n');
+  EXPECT_EQ(fake::files.count("/.fonts/Bitter/Bitter_16.cpfont.bak"), 1u);
+}
+
+TEST_F(SdFontRegistryTest, FailedRestoreDoesNotRepeatTheScan) {
+  fake::add("/.fonts/Bitter/Bitter_12.cpfont");
+  fake::add("/.fonts/Bitter/Bitter_14.cpfont.bak");
+  fake::add("/.fonts/Bitter/Bitter_14.cpfont.part");
+  fake::failRename = 0;
+
+  ASSERT_TRUE(registry.discover());
+  ASSERT_NE(registry.findFamily("Bitter"), nullptr);
+  EXPECT_EQ(registry.findFamily("Bitter")->files.size(), 1u);
+  EXPECT_EQ(fake::files.count("/.fonts/Bitter/Bitter_14.cpfont.bak"), 1u);
+}
+
 TEST_F(SdFontRegistryTest, FilePathReportsTruncation) {
   fake::add("/.fonts/Bitter/Bitter_14.cpfont");
   ASSERT_TRUE(registry.discover());

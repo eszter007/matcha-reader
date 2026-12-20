@@ -2403,6 +2403,7 @@ void CrossPointWebServer::startWsUpload(const uint8_t num, const String& msg) {
     wsLastCompleteAt = millis();
     LOG_DBG("WS", "Zero-byte upload complete: %s", filePath.c_str());
     clearBookContentCache(filePath.c_str());
+    sleepImageChanged(filePath.c_str());
     if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
     wsServer->sendTXT(num, "DONE");
     wsLastProgressSent = 0;
@@ -2433,6 +2434,7 @@ void CrossPointWebServer::finishWsUpload(const uint8_t num) {
   // Drop what was built from an older copy of the file; the reading position stays.
   const String filePath = wsUploadFilePath();
   clearBookContentCache(filePath.c_str());
+  sleepImageChanged(filePath.c_str());
   if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
 
   wsServer->sendTXT(num, "DONE");
