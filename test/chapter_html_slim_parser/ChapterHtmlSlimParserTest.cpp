@@ -2275,6 +2275,26 @@ TEST_F(ChapterMemoryTest, FramesAndPanels) {
       ".box { border: 1px solid black; }\n.panel { color: white; background-color: black; }\n");
 }
 
+// A long paragraph is laid out in parts, and the text after a frame starts with the style of a block laid out before.
+TEST_F(ChapterMemoryTest, CharacterSpacingIsAddedOnce) {
+  writeChapter("<html><body><div class=\"wide\"><p>" + repeat("several words of text ", 500) +
+               "</p><div class=\"box\">one</div>two<hr/>three</div></body></html>");
+  for (const int spacing : {-2, 1, 2}) {
+    pageObjects.clear();
+    makeParser(".wide { letter-spacing: 3px; }\n.box { border: 1px solid black; }\n");
+    parser->setTextSpacing(static_cast<int8_t>(spacing), 100);
+    ASSERT_TRUE(parser->parseAndBuildPages());
+    std::set<int> used;
+    for (const auto& page : pageObjects) {
+      for (const auto& element : page->elements) {
+        if (element->getTag() != TAG_PageLine) continue;
+        used.insert(static_cast<const PageLine&>(*element).getBlock()->getBlockStyle().letterSpacing);
+      }
+    }
+    EXPECT_EQ(used, std::set<int>{3 + spacing});
+  }
+}
+
 }  // namespace
 
 TEST(TextSpacingLayout, UsesShapingMemoOnlyForParagraphsWithIndicText) {

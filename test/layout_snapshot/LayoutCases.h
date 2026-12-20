@@ -81,4 +81,5 @@ const Case CASES[] = {
     {"direction_and_inheritance", "direction_and_inheritance", {.hyphenation = true}},
     // Passes TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS more than once in a paragraph.
     {"long_paragraph", "long_paragraph"},
+    {"long_paragraph_tracked", "long_paragraph", {.characterSpacing = 1}},
 };

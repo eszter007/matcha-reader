@@ -1076,12 +1076,12 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int ba
   // memo makes the second pass reuse the first.
   const GfxRenderer::ShapingMemoScope shapingMemo(hasComplexWord);
   // Stamped here rather than at construction: the parser replaces blockStyle as CSS resolves.
-  blockStyle.characterSpacing = characterSpacing;
   // Folded into letterSpacing, which is the byte measurement and drawing both hand the renderer
-  // (see BlockStyle::letterSpacing). The reader's Character Spacing setting had nowhere else to
-  // land: every measurement site passes letterSpacing, and TextBlock::render's `tracking` local
-  // read characterSpacing but was never used, so the setting moved nothing on the page.
-  blockStyle.letterSpacing = static_cast<int8_t>(std::clamp(blockStyle.letterSpacing + characterSpacing, -128, 127));
+  // (see BlockStyle::letterSpacing). characterSpacing is what it already holds: a long paragraph
+  // is laid out in parts, and a block can start with the style of one that was laid out.
+  const int bookSpacing = blockStyle.letterSpacing - blockStyle.characterSpacing;
+  blockStyle.letterSpacing = static_cast<int8_t>(std::clamp(bookSpacing + characterSpacing, -128, 127));
+  blockStyle.characterSpacing = characterSpacing;
   this->wordSpacingPercent = wordSpacingPercent;
 
   // Every measurement below is made with the BLOCK's font (CSS font-size), and the emitted
