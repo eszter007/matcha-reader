@@ -414,6 +414,7 @@ struct VerticalParsedText::LayoutCursor {
   int nextGlyphInkOffset(const size_t nextIdx, const uint32_t paragraphIndex) {
     if (nextIdx >= o.stream_.size() || o.stream_[nextIdx].paragraphIndex != paragraphIndex) return -1;
     const auto& next = o.stream_[nextIdx];
+    if (next.codepoint == BLANK_LINE) return -1;
     const uint32_t key = (next.codepoint & 0x00FFFFFFu) | (static_cast<uint32_t>(next.style & 3) << 24);
     auto& slot = inkOffsetCache[key % INK_CACHE_SLOTS];
     if (slot.key == key) return slot.offset;
@@ -1127,8 +1128,7 @@ struct VerticalParsedText::LayoutCursor {
     breakColumn();
     startColumnAt(columnStartRow(false));
   }
-  // Something is placed in the current column. A space has no glyph but moves the row on: a paragraph
-  // of one space is a blank column.
+  // Something is placed in the current column, or it is kept blank (see BLANK_LINE).
   bool columnUsed() const {
     return row != o.pendingStartRow_ || (!page.glyphs.empty() && page.glyphs.back().column >= column);
   }
@@ -1167,6 +1167,11 @@ struct VerticalParsedText::LayoutCursor {
           o.appendBoxRectToPage(page, o.boxStartCol_, lastCol, /*openLeft=*/false,
                                 /*openRight=*/o.boxContinuedFromPrevPage_);
           if (o.activeBlock_.aligns()) o.alignBlockColumns(page, o.boxStartCol_, lastCol);
+        } else if (o.boxContinuedFromPrevPage_ && !pages.empty() && !pages.back().boxes.empty()) {
+          // That page's frame was left open for more columns: close it.
+          uint8_t& edges = pages.back().boxes.back().edges;
+          edges &= static_cast<uint8_t>(~VerticalBoxRect::EXTEND_LEFT);
+          edges |= o.activeBlock_.borderEdges & VerticalBoxRect::DRAW_LEFT;
         }
         // A BORDERED block always takes the gap, whatever margin-after the CSS asks for: its
         // LEFT rule sits in the column gap that the next column's furigana occupies (furigana is
@@ -2184,9 +2189,12 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
 
     const size_t limit = cur.boundaryLimit();
     const uint32_t cp = pc.codepoint;
-    // A space takes no cell, but an indented paragraph that begins with one has used its column: one of
-    // nothing else is a blank column. The spaces after a newline in the source are not at offset 0.
-    if (paragraphJustStarted && cp == ' ' && pc.byteOffset == 0) pendingStartRow_ = 0;
+    if (cp == BLANK_LINE) {
+      // No row has this value, so the column counts as used.
+      if (!page.glyphs.empty() || column != 0) pendingStartRow_ = UINT16_MAX;
+      idx++;
+      continue;
+    }
     constexpr uint8_t CONT = EpdFontFamily::RUBY_CONTINUE;
     const bool rubyHead =
         (pc.style & CONT) == 0 && (pc.rubyLen > 0 || (idx + 1 < limit && (stream_[idx + 1].style & CONT) != 0));

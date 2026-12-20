@@ -795,7 +795,9 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 
 No change to the records. A CSS `text-indent` moves only the first line of a paragraph, not the lines after a
 `<br>`. It also works in the first paragraph of a chapter or after an image page, and in a block with a margin
-or a border. Cached chapters are laid out again.
+or a border. An empty line is a blank column: the second of two `<br/>` in a row, a `<br/>` alone between two
+paragraphs, or a paragraph of `&nbsp;`. At the top of a page it is left out (a `&#160;` or U+3000 is a
+character and stays). Text offsets are the same as before. Cached chapters are laid out again.
 
 ### Version 167
 

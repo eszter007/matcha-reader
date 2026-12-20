@@ -171,12 +171,6 @@ TEST_F(VerticalChapter, AnImagePageLeavesNoPageWithOnlyItsMarker) {
   EXPECT_EQ(section->pageCount, 2);
 }
 
-TEST_F(VerticalChapter, ALineBreakBeforeAnIndentedParagraphLeavesNoEmptyColumn) {
-  build("<h1>題</h1><div><p>一</p><br/><p>二</p></div>", "p{text-indent:1em}");
-  EXPECT_EQ(columns(), (Columns{"0:題", "1:一", "1:二"}));
-  EXPECT_EQ(section->getPage(0)->glyphs.back().column, 2);
-}
-
 TEST_F(VerticalChapter, EveryItemOfALongListKeepsItsNumber) {
   std::string body = "<ol>";
   for (int i = 1; i <= 120; i++) {
@@ -242,24 +236,177 @@ TEST_F(VerticalChapter, TextIndentInAStyledBlockOpensNoColumnOfItsOwn) {
   }
 }
 
-// An empty paragraph is how books make a blank line.
-TEST_F(VerticalChapter, AParagraphOfSpaceKeepsItsColumn) {
+// 一 is in column 0: the column of 二 tells the blank columns before it.
+TEST_F(VerticalChapter, EmptyLinesAreBlankColumns) {
+  struct Case {
+    const char* body;
+    int column;
+  };
+  const Case cases[] = {
+      // Line breaks in a row: the first ends the line, each further one leaves a blank column.
+      {"<p>一<br/>二</p>", 1},
+      {"<p>一<br/><br/>二</p>", 2},
+      {"<p>一<br/>\n  <br/>\n  二</p>", 2},
+      {"<p>一<br/><br/><br/>二</p>", 3},
+      {"<p>一<br/><br/></p><p>二</p>", 2},
+      // Newlines and spaces of the source are no lines.
+      {"<p>一<br/>\n二</p>", 1},
+      {"<p>一<br/>\n    二\n  </p>\n", 1},
+      {"<p>一<br/></p>\n<p>二</p>", 1},
+      {"<p>一\n  </p>\n  <p>二</p>", 1},
+      // A line break alone between two paragraphs, as in horizontal books.
+      {"<p>一</p><p><br/></p><p>二</p>", 2},
+      {"<p>一</p>\n<br/>\n<p>二</p>", 2},
+      {"<p>一</p><br/><br/><p>二</p>", 3},
+      // Every kind of space in a paragraph of its own.
+      {"<p>一</p><p>&nbsp;</p><p>二</p>", 2},
+      {"<p>一</p><p>\n  &nbsp;\n  </p><p>二</p>", 2},
+      {"<p>一</p><p><b>&nbsp;</b></p><p>二</p>", 2},
+      {"<p>一</p><p>&#160;</p><p>二</p>", 2},
+      {"<p>一</p><p>&#12288;</p><p>二</p>", 2},
+      {"<p>一<br/>&nbsp;<br/>二</p>", 2},
+      {"<p>一&nbsp;</p><p>&nbsp;二</p>", 1},
+  };
   int i = 0;
-  for (const char* space : {"&#160;", "&nbsp;", "&#12288;"}) {
-    SCOPED_TRACE(space);
-    cacheName = std::to_string(i++);
-    build(std::string("<h1>題</h1><p>一</p><p>") + space + "</p><p>二</p>", "p{text-indent:1em}");
-    EXPECT_EQ(section->getPage(0)->glyphs.back().column, 3);
+  for (const char* css : {"", "p{text-indent:1em}", "p{margin-top:2em}", "div{margin-top:3em}"}) {
+    for (const Case& c : cases) {
+      SCOPED_TRACE(std::string(css) + " " + c.body);
+      cacheName = std::to_string(i++);
+      build(std::string("<div>") + c.body + "</div>", css);
+      ASSERT_EQ(section->pageCount, 1);
+      EXPECT_EQ(section->getPage(0)->glyphs.front().column, 0);
+      EXPECT_EQ(section->getPage(0)->glyphs.back().column, c.column);
+    }
   }
 }
 
-TEST_F(VerticalChapter, ALineOfSpaceBetweenLineBreaksKeepsItsColumn) {
+// A span with a margin of its own is set like a block, but the line and the paragraph around it go on.
+TEST_F(VerticalChapter, AStyledSpanEndsNoLine) {
+  const std::string css = ".m{margin-top:1em}";
+  build("<p>文<span class=\"m\">字</span><br/></p><p>次</p>", css);
+  EXPECT_EQ(section->getPage(0)->glyphs.back().column, 2);
+  cacheName = "nbsp";
+  build("<p>&nbsp;<span class=\"m\">文</span></p>", css);
+  EXPECT_EQ(section->getPage(0)->glyphs.back().column, 0);
+  cacheName = "indent";
+  build("<p>一<br/><span class=\"m\">二</span>三</p>", css + " p{text-indent:2em}");
+  EXPECT_EQ(columns(), (Columns{"2:一", "1:二", "0:三"}));
+}
+
+TEST_F(VerticalChapter, ASpaceBeforeAnImageIsNoBlankColumn) {
+  build("<p>前</p><p>&nbsp;<img src=\"a.png\"/></p>");
+  EXPECT_EQ(section->getPage(0)->glyphs.back().column, 1);
+}
+
+TEST_F(VerticalChapter, NoBlankColumnOpensAPage) {
   int i = 0;
-  for (const char* css : {"div{margin-top:3em}", "div{text-indent:1em}"}) {
+  for (const char* blank : {"<br/>", "<br/><br/>", "<p>&nbsp;</p>", "<p><br/></p><p>&nbsp;</p>"}) {
+    SCOPED_TRACE(blank);
+    cacheName = std::to_string(i++);
+    build(std::string(blank) + "<p>一</p>");
+    EXPECT_EQ(section->getPage(0)->glyphs.front().column, 0);
+
+    // Text that fills the two columns of the first page; then an image page. Neither leaves an empty page.
+    cacheName = std::to_string(i++);
+    build("<p>" + std::string("あいうえおかきくけこあいうえおかきくけこ") + "</p>" + blank + "<p>二</p>", {}, 80);
+    EXPECT_EQ(columns(), (Columns{"0:あいうえおかきくけこ", "0:あいうえおかきくけこ", "|", "0:二"}));
+    EXPECT_EQ(section->getPage(1)->glyphs.front().column, 0);
+
+    cacheName = std::to_string(i++);
+    build(std::string(blank) + "<img src=\"a.png\"/>" + blank + "<img src=\"b.png\"/>" + blank, {}, 40);
+    EXPECT_EQ(section->pageCount, 2);
+  }
+}
+
+// Saved highlights, bookmarks and reading positions hold text offsets, so the offsets must stay as they were:
+// a <br> counts as one character until its run ends. A blank line and text-indent change nothing.
+TEST_F(VerticalChapter, TextOffsetsStayAsSaved) {
+  int i = 0;
+  for (const char* css : {"", "p{text-indent:1em}"}) {
     SCOPED_TRACE(css);
     cacheName = std::to_string(i++);
-    build("<div>一<br/>&nbsp;<br/>二</div>", css);
-    EXPECT_EQ(section->getPage(0)->glyphs.back().column, 2);
+    build("<p>一<br/>二<br/><br/>三四五六七八九十あいうえおかきくけこさしすせそ</p><p>後</p>", css, 80);
+    // Two columns on a page: 一 二 | 三… う… | す… 後
+    ASSERT_EQ(section->pageCount, 3);
+    EXPECT_EQ(section->getPage(0)->visibleTextOffset, 0u);
+    EXPECT_EQ(section->getPage(1)->visibleTextOffset, 5u);
+    EXPECT_EQ(section->getPage(2)->visibleTextOffset, 25u);
+
+    cacheName = std::to_string(i++);
+    build("<p>一<br/>二<br/>三<br/>四五</p>", css, VIEWPORT_W, 6);
+    ASSERT_EQ(section->pageCount, 2);
+    EXPECT_EQ(section->getPage(1)->glyphs.front().codepoint, U'四');
+    EXPECT_EQ(section->getPage(1)->visibleTextOffset, 6u);
+  }
+}
+
+// More text than one slice of a run holds (170 characters).
+TEST_F(VerticalChapter, TextOffsetsStayAsSavedInALongRun) {
+  std::string body = "<p>";
+  for (int i = 0; i < 100; i++) body += "字字字<br/>";
+  build(body + "</p>", "p{text-indent:1em}");
+  for (int i = 0; i < section->pageCount; i++) {
+    const VerticalPage* page = section->getPage(i);
+    EXPECT_EQ(page->visibleTextOffset, static_cast<uint32_t>(i * 44)) << i;  // 11 columns
+    for (size_t g = 0; g < page->glyphs.size(); g++) {
+      EXPECT_EQ(page->glyphs[g].row, g % 3 + (i == 0 && g < 3 ? 1 : 0)) << i << " " << g;
+    }
+  }
+}
+
+// A run is closed at 2048 bytes, which starts the count of its <br> again: blank lines are no part of the size.
+TEST_F(VerticalChapter, BlankLinesDoNotMoveTheEndOfARun) {
+  std::string body = "<p>";
+  for (int i = 0; i < 100; i++) body += "字字字字字字字字字字<br/><br/>";
+  build(body + "</p>", {}, 40);
+  // A column of ten characters on each page; develop closes the run after 65 of them.
+  ASSERT_EQ(section->pageCount, 100);
+  EXPECT_EQ(section->getPage(64)->visibleTextOffset, 64u * 12);
+  EXPECT_EQ(section->getPage(65)->visibleTextOffset, 652u);
+  EXPECT_EQ(section->getPage(66)->visibleTextOffset, 664u);
+}
+
+TEST_F(VerticalChapter, ABlankLineAtTheEndHidesNoPosition) {
+  std::string body = "<p>";
+  for (int i = 0; i < 40; i++) body += "字字字字字字字字字<br/>";
+  build(body + "&nbsp;</p><p>後</p>", "p{text-indent:1em}", VIEWPORT_W, 380);
+  // The page starts at line 38, where the saved position is.
+  bool found = false;
+  for (int i = 0; i < section->pageCount; i++) found |= section->getPage(i)->visibleTextOffset == 380u;
+  EXPECT_TRUE(found);
+}
+
+TEST_F(VerticalChapter, AStyledDefinitionIsAParagraph) {
+  build("<div><dl><dd>一<br/>二</dd><dd>三</dd><dd>&nbsp;</dd><dd>四</dd></dl></div>",
+        "div{text-indent:2em} dd{margin-top:1em}");
+  EXPECT_EQ(columns(), (Columns{"3:一", "1:二", "3:三", "3:四"}));
+  EXPECT_EQ(section->getPage(0)->glyphs.back().column, 4);
+}
+
+TEST_F(VerticalChapter, TextAfterABlankLineKeepsItsSavedPosition) {
+  std::string body = "<p><b>題<br/></b><br/>";
+  for (int i = 0; i < 300; i++) body += "字";
+  build(body + "</p><p>後</p>", {}, VIEWPORT_W, 100);
+  bool found = false;
+  for (int i = 0; i < section->pageCount; i++) found |= section->getPage(i)->visibleTextOffset == 100u;
+  EXPECT_TRUE(found);
+}
+
+// A margin on an inline element, a <br> or an image ends no paragraph.
+TEST_F(VerticalChapter, AStyledInlineElementEndsNoParagraph) {
+  build("<p>一<br class=\"m\"/>二</p>", ".m{margin-top:1em}");
+  ASSERT_EQ(section->getPage(0)->glyphs.size(), 2u);
+  EXPECT_EQ(section->getPage(0)->glyphs.back().column, 1);
+
+  cacheName = "image";
+  build("<p>前</p><p>&nbsp;<img class=\"m\" src=\"a.png\"/></p>", ".m{margin-top:1em}");
+  EXPECT_EQ(section->getPage(0)->glyphs.back().column, 1);
+
+  cacheName = "sup";
+  build("<p>一<br/>二<sup class=\"m\">三</sup>四</p>", "p{text-indent:2em} .m{margin-top:1em}");
+  const VerticalPage* page = section->getPage(0);
+  for (const auto& g : page->glyphs) {
+    if (g.codepoint == U'四') EXPECT_EQ(g.row, 0);
   }
 }
 
@@ -309,6 +456,13 @@ TEST_F(VerticalChapter, ABlockThatEndsAtTheFootOfAPageLeavesNoFrameOnTheNext) {
       for (int n = 0; n < length; n++) body += "字";
       build(body + "</p></div><p>後</p>", css, 60);
       const VerticalPage* last = section->getPage(section->pageCount - 1);
+      if (last->boxes.empty()) {
+        // The frame is closed on the page where the block ends.
+        const uint8_t edges = section->getPage(section->pageCount - 2)->boxes.back().edges;
+        EXPECT_FALSE(edges & VerticalBoxRect::EXTEND_LEFT);
+        EXPECT_TRUE(edges & VerticalBoxRect::DRAW_LEFT);
+        last = section->getPage(section->pageCount - 1);
+      }
       for (const auto& box : last->boxes) {
         EXPECT_TRUE(std::any_of(last->glyphs.begin(), last->glyphs.end(), [&](const VerticalGlyph& g) {
           return g.codepoint != 0x5F8C && g.x >= box.x && g.x < box.x + box.w;
