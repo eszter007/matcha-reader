@@ -523,17 +523,8 @@ int EpubReaderActivity::bookPercentFor(const ChapterPosition& position) const {
 }
 
 int EpubReaderActivity::bookPercentForPage(const int spineIndex, const int page, const int pageCount) const {
-  if (bookPagesTotal <= 0 || pageCount <= 0 || spineIndex < 0 ||
-      spineIndex >= static_cast<int>(spinePagesEffective.size())) {
-    return -1;
-  }
-  int before = 0;
-  for (int i = 0; i < spineIndex; i++) before += spinePagesEffective[i];
-  // Counted like chapterPageInfo(): the page on screen is included. A bookmark saved under another
-  // layout is scaled to the chapter's current page count.
-  const int pageNumber = std::clamp(page + 1, 1, pageCount);
-  const float inChapter = static_cast<float>(pageNumber) * spinePagesEffective[spineIndex] / pageCount;
-  return shownBookPercent(100.0f * (before + inChapter) / static_cast<float>(bookPagesTotal));
+  const float percent = bookTotals_.percentForPage(spineIndex, page, pageCount);
+  return percent < 0.0f ? -1 : shownBookPercent(percent);
 }
 
 int EpubReaderActivity::bookmarkPercent(const void* ctx, const BookmarkEntry& bookmark) {
@@ -1777,28 +1768,11 @@ void EpubReaderActivity::jumpToPercent(int percent) {
 
   // Page-based jump matching the displayed page-based progress: percent -> absolute page
   // index -> containing spine + fraction within it.
-  updateChapterPageSpan(lastViewportWidth, lastViewportHeight);
-  if (bookPagesTotal > 0 && !spinePagesEffective.empty()) {
-    const int targetPage = std::clamp((percent * bookPagesTotal + 50) / 100, 1, bookPagesTotal);
-    int acc = 0;
-    int targetSpine = static_cast<int>(spinePagesEffective.size()) - 1;
-    int pageInSpine = spinePagesEffective.back();
-    for (size_t i = 0; i < spinePagesEffective.size(); i++) {
-      if (targetPage <= acc + spinePagesEffective[i]) {
-        targetSpine = static_cast<int>(i);
-        pageInSpine = targetPage - acc;
-        break;
-      }
-      acc += spinePagesEffective[i];
-    }
-    // Fraction within the spine; the real page resolves after the section loads (estimated
-    // counts may differ slightly from the built section's).
-    const float fraction =
-        (spinePagesEffective[targetSpine] > 0)
-            ? static_cast<float>(pageInSpine - 1) / static_cast<float>(spinePagesEffective[targetSpine])
-            : 0.0f;
+  updateBookTotals(lastViewportWidth, lastViewportHeight);
+  if (bookTotals_.known()) {
+    const auto place = bookTotals_.placeAtPercent(percent);
     RenderLock lock(*this);
-    moveTo(targetSpine, PlaceToOpen::atFraction(fraction));
+    moveTo(place.spine, PlaceToOpen::atFraction(place.fraction));
     return;
   }
 
@@ -1868,16 +1842,16 @@ void EpubReaderActivity::openReaderMenu() {
   const int sectionPageCount = span.count;
   // The menu header shows the same ToC-chapter-wide numbering and page-based book
   // progress as the status bar.
-  updateChapterPageSpan(lastViewportWidth, lastViewportHeight);
+  updateBookTotals(lastViewportWidth, lastViewportHeight);
   float bookProgress = 0.0f;
-  if (bookPagesTotal > 0) {
-    bookProgress = 100.0f * static_cast<float>(bookPagesBefore + sectionPage) / static_cast<float>(bookPagesTotal);
+  if (bookTotals_.known()) {
+    bookProgress = bookTotals_.bookPercent(sectionPage);
   } else if (epub->getBookSize() > 0 && (section || verticalSection) && sectionPageCount > 0) {
     const float chapterProgress = static_cast<float>(sectionPage - 1) / static_cast<float>(sectionPageCount);
     bookProgress = epub->calculateProgress(currentSpineIndex, chapterProgress) * 100.0f;
   }
-  const int currentPage = chapterPagesBefore + sectionPage;
-  const int totalPages = std::max(chapterPagesTotal, currentPage);
+  const int currentPage = bookTotals_.chapterPage(sectionPage);
+  const int totalPages = bookTotals_.chapterPages(sectionPage);
   const int bookProgressPercent = shownBookPercent(bookProgress);
   // Word Lookup follows the text's language, not its layout direction: a Japanese book read
   // horizontally keeps it, and so does a book with no CJK language that has vertical text forced on.
@@ -2254,7 +2228,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::BOOKMARKS: {
-      updateChapterPageSpan(lastViewportWidth, lastViewportHeight);
+      updateBookTotals(lastViewportWidth, lastViewportHeight);
       startActivityForResult(std::make_unique<EpubReaderBookmarksActivity>(renderer, mappedInput, epub, epub->getPath(),
                                                                            /*scrubOnEnter=*/shownPageHasImages_,
                                                                            BookmarkPercentFn{this, &bookmarkPercent}),
@@ -4648,8 +4622,8 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
   if (!offset) offset = fallbackOffset;
   // Past the last spine item is the end-of-book screen, not a page.
   if (spineIndex >= 0 && spineIndex < epub->getSpineItemsCount()) {
-    places_.noteRecentPage(spineIndex, currentPage, pageCount, bookPageFor(spineIndex, currentPage + 1), percent,
-                           offset);
+    places_.noteRecentPage(spineIndex, currentPage, pageCount, bookTotals_.bookPageFor(spineIndex, currentPage + 1),
+                           percent, offset);
   }
   if (!EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, bookSettings_.verticalByte(),
                                      bookSettings_.furiganaByte(), percent, offset)) {
@@ -4885,245 +4859,23 @@ void EpubReaderActivity::showHorizontalTextPage(const PlacedPage& at, const bool
   logTimes(" (tiled)");
 }
 
-void EpubReaderActivity::updateChapterPageSpan(const uint16_t viewportWidth, const uint16_t viewportHeight) const {
-  // The probe loop below opens one section cache file per spine. While a chapter is still
-  // building, every one of those opens queues behind the build's own SD traffic on the shared
-  // storage mutex, so anything that calls this -- opening the reader menu, drawing the status
-  // bar -- stalls for as long as the build holds the card (reported on device: buttons feel
-  // unresponsive during indexing).
-  //
-  // Only the probes are expensive, so only they are skipped. Bailing out of the whole function
-  // used to leave the numbers at the per-section fallback for as long as the build ran, which
-  // after a mode switch is the entire rebuild: the status bar showed "203/203" where the other
-  // mode showed "228/258". The live chapter's own count costs nothing, and the byte-share
-  // estimate for the rest is arithmetic, so the chapter-wide numbers are available immediately.
-  const bool buildActive = verticalLoad_.loading() || (section && section->isBuilding());
+void EpubReaderActivity::updateBookTotals(const uint16_t viewportWidth, const uint16_t viewportHeight) const {
+  BookPageTotals::Key key;
+  key.spine = currentSpineIndex;
+  key.livePages = builtPageCount(0);
+  // The same number sectionPageSpan() shows. The watermark makes a half-built chapter look only as long
+  // as the pages laid out so far, which shrinks the X/Y span and the whole-book percentage with it.
+  key.liveTotal = chapterPageTotal(0);
+  key.vertical = useVerticalText();
+  key.building = verticalLoad_.loading() || (section && section->isBuilding());
+  key.wantChars = wantCharCounts();
+  // The change flag is taken only when everything else is up to date.
+  if (bookTotals_.upToDate(key) && !idleWork_.takeCharCountsChanged()) return;
 
-  // Memo key: the raw watermark, which advances as the build lays pages out.
-  const int livePages = builtPageCount(0);
-  // Model input: the chapter's estimated total, the same number sectionPageSpan() shows. The
-  // watermark makes a half-built chapter look only as long as the pages laid out so far, which
-  // shrinks the X/Y span and, through spinePagesReal, the whole-book percentage with it.
-  const int liveTotalPages = chapterPageTotal(0);
-  const bool vertical = useVerticalText();
-  const bool wantChars = wantCharCounts();
-  if (chapterSpanSpine == currentSpineIndex && chapterSpanLivePages == livePages &&
-      chapterSpanLiveTotal == liveTotalPages && chapterSpanVertical == vertical &&
-      chapterSpanBuildActive == buildActive && chapterSpanChars == wantChars && !idleWork_.takeCharCountsChanged()) {
-    return;
-  }
-  chapterSpanChars = wantChars;
-  charTotals = {};
-  const bool spanModeChanged = chapterSpanVertical != vertical;
-  chapterSpanSpine = currentSpineIndex;
-  chapterSpanLivePages = livePages;
-  chapterSpanLiveTotal = liveTotalPages;
-  chapterSpanVertical = vertical;
-  chapterSpanBuildActive = buildActive;
-  chapterPagesBefore = 0;
-  chapterPagesTotal = std::max(1, liveTotalPages);
-  chapterEndProgress = epub ? epub->calculateProgress(currentSpineIndex, 1.0f) : 1.0f;
-  bookPagesBefore = 0;
-  bookPagesTotal = 0;
-  spinePagesEffective.clear();
-
-  if (!epub) return;
-  const int spineCount = epub->getSpineItemsCount();
-  if (spineCount <= 0) return;
-  if (static_cast<int>(spinePagesReal.size()) != spineCount) spinePagesReal.assign(spineCount, 0);
-  // A mode switch invalidates every cached count AND every remembered probe failure -- the two
-  // modes use entirely different section files.
-  if (spanModeChanged) spinePagesReal.assign(spineCount, 0);
-  // One allocation of 4 bytes per spine, kept for the session like spinePagesReal. Files probed
-  // before the count was wanted are probed again for their characters.
-  if (wantChars && (spanModeChanged || static_cast<int>(spineCharsReal.size()) != spineCount)) {
-    spineCharsReal.assign(spineCount, 0);
-    spinePagesReal.assign(spineCount, 0);
-  }
-
-  // Collect real page counts: the live section plus a header-only cache peek for every spine not
-  // seen yet this session. Which spines HAVE a cache file comes from one directory listing: a
-  // failed open per missing file is a path lookup each, ~5 ms on SD, and a book of 1191 spines
-  // (a Bible, one file per chapter) spent 5.6 s of its first page turn on them.
-  const int fontId = effectiveReaderFontId();
-  // One bit per spine, built only when something is left to probe. A folder that is not there is
-  // an answer (no chapter is cached); one that exists but could not be listed is not, and must not
-  // be remembered as "no caches" -- those spines stay unprobed and the next refresh tries again.
-  std::vector<bool> hasCacheFile;
-  bool listingFailed = false;
-  const auto cacheFilePresent = [&](const int spine) {
-    if (hasCacheFile.empty()) {
-      hasCacheFile.assign(spineCount, false);
-      const std::string dirPath = epub->getCachePath() + (vertical ? "/vsections" : "/sections");
-      HalFile dir;
-      if (Storage.exists(dirPath.c_str())) {
-        dir = Storage.open(dirPath.c_str());
-        listingFailed = !dir || !dir.isDirectory();
-        if (listingFailed) LOG_ERR("ERS", "Could not list %s; page counts stay estimated", dirPath.c_str());
-      }
-      if (dir && !listingFailed) {
-        char name[24];
-        for (auto entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
-          entry.getName(name, sizeof(name));
-          // "<spine>.bin"; anything else (a build's temporary file) is not a finished cache.
-          char* end = nullptr;
-          const long index = strtol(name, &end, 10);
-          if (end != name && strcmp(end, ".bin") == 0 && index >= 0 && index < spineCount) hasCacheFile[index] = true;
-        }
-      }
-    }
-    return static_cast<bool>(hasCacheFile[spine]);
-  };
-  size_t knownBytes = 0;
-  uint32_t knownPages = 0;
-  for (int i = 0; i < spineCount; i++) {
-    if (i == currentSpineIndex && liveTotalPages > 0) {
-      spinePagesReal[i] = static_cast<uint16_t>(std::min(liveTotalPages, 0xFFFF));
-    } else if (spinePagesReal[i] == 0 && !buildActive) {
-      // A failed probe is remembered for the session (kSpineProbeFailed): without this, every
-      // menu open / status-bar refresh after a cache-version bump re-opened (and re-discarded)
-      // all N stale section files -- a visible seconds-long delay on a 39-spine book.
-      // Skipped entirely while a build holds the card; those spines fall to the byte estimate
-      // and are probed for real once the build finishes.
-      bool probed = false;
-      if (!cacheFilePresent(i)) {
-        // No file: nothing to open.
-      } else if (vertical) {
-        VerticalSection sibling(epub, i, renderer);
-        if (sibling.loadSectionFile(readerSpec(viewportWidth, viewportHeight))) {
-          spinePagesReal[i] = sibling.pageCount;
-          if (wantChars) spineCharsReal[i] = sibling.readableChars;
-          probed = true;
-        }
-      } else {
-        Section sibling(epub, i, renderer);
-        if (sibling.loadSectionFile(readerSpec(viewportWidth, viewportHeight))) {
-          spinePagesReal[i] = sibling.pageCount;
-          if (wantChars) spineCharsReal[i] = sibling.readableChars;
-          probed = true;
-        }
-      }
-      if (!probed && !listingFailed) spinePagesReal[i] = kSpineProbeFailed;
-    }
-    if (spinePagesReal[i] > 0 && spinePagesReal[i] != kSpineProbeFailed) {
-      knownPages += spinePagesReal[i];
-      const size_t prev = (i >= 1) ? epub->getCumulativeSpineItemSize(i - 1) : 0;
-      knownBytes += epub->getCumulativeSpineItemSize(i) - prev;
-    }
-  }
-
-  if (wantChars) {
-    const uint32_t liveChars = verticalSection ? verticalSection->readableChars : section ? section->readableChars : 0;
-    if (liveChars > 0) spineCharsReal[currentSpineIndex] = liveChars;
-  }
-  // Without the count of the file on screen there is no position to add the other files to.
-  if (wantChars && spineCharsReal[currentSpineIndex] > 0) {
-    int first = currentSpineIndex;
-    int last = currentSpineIndex;
-    if (const int tocIdx = epub->getTocIndexForSpineIndex(currentSpineIndex); tocIdx >= 0) {
-      while (first > 0 && epub->getTocIndexForSpineIndex(first - 1) == tocIdx) first--;
-      while (last + 1 < spineCount && epub->getTocIndexForSpineIndex(last + 1) == tocIdx) last++;
-    }
-    // Per range: characters of the files with a known count, bytes of the files without one.
-    struct Sum {
-      uint64_t chars = 0;
-      uint64_t unknownBytes = 0;
-    };
-    Sum chapterBefore, chapterAll, bookBefore, bookAll;
-    uint64_t knownChars = 0;
-    uint64_t knownCharBytes = 0;
-    size_t prevCumulative = 0;
-    for (int i = 0; i < spineCount; i++) {
-      const size_t cumulative = epub->getCumulativeSpineItemSize(i);
-      const uint64_t bytes = cumulative - prevCumulative;
-      prevCumulative = cumulative;
-      uint32_t chars = spineCharsReal[i];
-      bool known = chars > 0;
-      if (!known && idleWork_.charCount(i) != BookCharCounts::UNKNOWN) {
-        chars = idleWork_.charCount(i);
-        known = true;
-      }
-      const auto add = [&](Sum& sum) {
-        if (known) {
-          sum.chars += chars;
-        } else {
-          sum.unknownBytes += bytes;
-        }
-      };
-      if (known) {
-        knownChars += chars;
-        knownCharBytes += bytes;
-      }
-      add(bookAll);
-      if (i < currentSpineIndex) add(bookBefore);
-      if (i >= first && i <= last) add(chapterAll);
-      if (i >= first && i < currentSpineIndex) add(chapterBefore);
-    }
-    const auto resolve = [&](const Sum& sum) {
-      const uint64_t scaled =
-          knownCharBytes > 0 ? (sum.unknownBytes * knownChars + knownCharBytes / 2) / knownCharBytes : 0;
-      return static_cast<uint32_t>(std::min<uint64_t>(sum.chars + scaled, INT32_MAX));
-    };
-    charTotals.chapterBefore = resolve(chapterBefore);
-    charTotals.chapterTotal = resolve(chapterAll);
-    charTotals.bookBefore = resolve(bookBefore);
-    charTotals.bookTotal = resolve(bookAll);
-    charTotals.chapterEstimated = chapterAll.unknownBytes > 0;
-    charTotals.bookEstimated = bookAll.unknownBytes > 0;
-    charTotals.valid = true;
-  }
-
-  // Nothing real to build a model from. A mode switch drops every cached count AND the live
-  // section, and no cache probe for the new mode can succeed until its first chapter is built,
-  // so for that window every spine would fall back to the one-page placeholder below. That is
-  // what produced "~228/228 7600%": book progress is (pages before + page) / total, and total
-  // was 3 for a 3-spine book. Leave the model empty instead, so callers fall back to byte
-  // weighting and per-section numbering until real counts arrive.
-  if (knownPages == 0) {
-    LOG_DBG("ERS", "No real page counts yet (spine %d, %s), using byte-weighted progress", currentSpineIndex,
-            vertical ? "vertical" : "horizontal");
-    return;
-  }
-
-  // Effective counts: real where known, byte-share estimate (against the known chapters'
-  // pages-per-byte ratio) where not.
-  spinePagesEffective.assign(spineCount, 1);
-  for (int i = 0; i < spineCount; i++) {
-    if (spinePagesReal[i] > 0 && spinePagesReal[i] != kSpineProbeFailed) {
-      spinePagesEffective[i] = spinePagesReal[i];
-      continue;
-    }
-    if (knownBytes > 0 && knownPages > 0) {
-      const size_t prev = (i >= 1) ? epub->getCumulativeSpineItemSize(i - 1) : 0;
-      const size_t sz = epub->getCumulativeSpineItemSize(i) - prev;
-      const uint64_t est = (static_cast<uint64_t>(sz) * knownPages + knownBytes / 2) / knownBytes;
-      spinePagesEffective[i] = static_cast<uint16_t>(std::clamp<uint64_t>(est, 1, 0xFFFF));
-    }
-  }
-  for (int i = 0; i < spineCount; i++) {
-    if (i < currentSpineIndex) bookPagesBefore += spinePagesEffective[i];
-    bookPagesTotal += spinePagesEffective[i];
-  }
-
-  // ToC-chapter span for the page X/Y display (spines without their own ToC entry inherit
-  // the previous entry's tocIndex).
-  const int tocIdx = epub->getTocIndexForSpineIndex(currentSpineIndex);
-  if (tocIdx < 0) return;  // no ToC entry covers this spine -- keep per-file numbering
-  int start = currentSpineIndex;
-  while (start > 0 && epub->getTocIndexForSpineIndex(start - 1) == tocIdx) start--;
-  int end = currentSpineIndex;
-  while (end + 1 < spineCount && epub->getTocIndexForSpineIndex(end + 1) == tocIdx) end++;
-  chapterEndProgress = epub->calculateProgress(end, 1.0f);
-  if (start == end) return;
-
-  int before = 0;
-  int total = 0;
-  for (int i = start; i <= end; i++) {
-    if (i < currentSpineIndex) before += spinePagesEffective[i];
-    total += spinePagesEffective[i];
-  }
-  chapterPagesBefore = before;
-  chapterPagesTotal = std::max(1, total);
+  const uint32_t liveChars = verticalSection ? verticalSection->readableChars : section ? section->readableChars : 0;
+  const auto layout = [&] { return readerSpec(viewportWidth, viewportHeight); };
+  const CallRef<ReaderRenderSpec> spec(layout);
+  bookTotals_.update(key, {epub, renderer, idleWork_.counts(), liveChars, spec});
 }
 
 EpubReaderActivity::SectionPageSpan EpubReaderActivity::sectionPageSpan() const {
@@ -5159,23 +4911,14 @@ EpubReaderActivity::SectionPageSpan EpubReaderActivity::sectionPageSpan() const 
   return {std::clamp(rawPage + 1, 1, rawCount), rawCount};
 }
 
-int EpubReaderActivity::bookPageFor(const int spineIndex, const int sectionPage) const {
-  if (bookPagesTotal <= 0 || spinePagesEffective.empty()) return 0;
-  int before = 0;
-  for (int i = 0; i < spineIndex && i < static_cast<int>(spinePagesEffective.size()); i++) {
-    before += spinePagesEffective[i];
-  }
-  return before + std::max(1, sectionPage);
-}
-
 int EpubReaderActivity::pageBasedPercent(const int spineIndex, const int sectionPage) const {
-  const int read = bookPageFor(spineIndex, sectionPage);
+  const int read = bookTotals_.bookPageFor(spineIndex, sectionPage);
   if (read == 0) {
     // Model unavailable (e.g. no section loaded yet) -- fall back to byte weighting.
     if (!epub || epub->getBookSize() == 0) return 0;
     return shownBookPercent(epub->calculateProgress(spineIndex, 0.0f) * 100.0f);
   }
-  return shownBookPercent(100.0f * static_cast<float>(read) / static_cast<float>(bookPagesTotal));
+  return shownBookPercent(bookTotals_.percentOfBookPage(read));
 }
 
 bool EpubReaderActivity::prewarmVerticalPageGlyphs(const VerticalPage& vpage) {
@@ -5593,7 +5336,7 @@ void EpubReaderActivity::repaintEarlyPageIfNeeded() {
   // again (an overlay closed over it, or the build lent the framebuffer and handed it back white).
   if (!earlyPageNeedsRepaint_ || !renderer.hasFrameBuffer()) return;
   earlyPageNeedsRepaint_ = false;
-  updateChapterPageSpan(lastViewportWidth, lastViewportHeight);
+  updateBookTotals(lastViewportWidth, lastViewportHeight);
   const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
   if (!page) return;  // not now: the next page turn draws the bar anyway
   renderer.clearScreen();
@@ -5863,13 +5606,13 @@ EpubReaderActivity::ChapterPageInfo EpubReaderActivity::chapterPageInfo() const 
 
   // Display page numbering spans the ToC chapter, not just this spine file; book progress is
   // page-based (pages read / total pages) with byte weighting only as a bootstrap fallback.
-  updateChapterPageSpan(lastViewportWidth, lastViewportHeight);
-  const int currentPage = chapterPagesBefore + sectionPage;
-  const int pageCount = std::max(chapterPagesTotal, currentPage);
+  updateBookTotals(lastViewportWidth, lastViewportHeight);
+  const int currentPage = bookTotals_.chapterPage(sectionPage);
+  const int pageCount = bookTotals_.chapterPages(sectionPage);
 
   float bookProgress;
-  if (bookPagesTotal > 0) {
-    bookProgress = 100.0f * static_cast<float>(bookPagesBefore + sectionPage) / static_cast<float>(bookPagesTotal);
+  if (bookTotals_.known()) {
+    bookProgress = bookTotals_.bookPercent(sectionPage);
   } else {
     // sectionPage is 1-based, so the fraction is of the pages BEHIND you: page 1 of 10 is 0.0
     // through the chapter, not 0.1. Using it raw also read 100% through the chapter in the one
@@ -5941,7 +5684,7 @@ void EpubReaderActivity::renderStatusBar() const {
     if (left.visible()) timeLeftSeconds = readingPace.secondsForChars(static_cast<uint32_t>(left.total - left.read));
     if (timeLeftSeconds < 0) {
       if (here >= 0.0f) {
-        const float end = sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER ? chapterEndProgress : 1.0f;
+        const float end = sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER ? bookTotals_.chapterEnd() : 1.0f;
         timeLeftSeconds = readingPace.secondsForProgress(std::max(0.0f, end - here) * 10000.0f);
       } else if (sb.timeLeftMode == CrossPointSettings::TIME_LEFT_CHAPTER) {
         timeLeftSeconds = readingPace.secondsForPages(std::max(1, pageCount - currentPage + 1));
@@ -5967,7 +5710,8 @@ int32_t EpubReaderActivity::charsReadInFile(int& file) const {
 }
 
 CharCount EpubReaderActivity::statusBarCharCount(const uint8_t mode) const {
-  if (mode == CrossPointSettings::CHAR_COUNT_HIDE || !charTotals.valid || (!section && !verticalSection)) return {};
+  const auto& totals = bookTotals_.chars();
+  if (mode == CrossPointSettings::CHAR_COUNT_HIDE || !totals.valid || (!section && !verticalSection)) return {};
   // Both totals stay 0 until the chapter is laid out to its end.
   const uint32_t fileChars = verticalSection ? verticalSection->readableChars : section->readableChars;
   const uint32_t fileVisibleChars = verticalSection ? verticalSection->visibleChars : section->visibleChars;
@@ -5976,10 +5720,10 @@ CharCount EpubReaderActivity::statusBarCharCount(const uint8_t mode) const {
   const uint32_t inFile = CharCount::countedBefore(*pageOffset, fileChars, fileVisibleChars);
 
   const bool book = mode == CrossPointSettings::CHAR_COUNT_BOOK;
-  const uint32_t total = book ? charTotals.bookTotal : charTotals.chapterTotal;
-  const uint32_t read = std::min((book ? charTotals.bookBefore : charTotals.chapterBefore) + inFile, total);
+  const uint32_t total = book ? totals.bookTotal : totals.chapterTotal;
+  const uint32_t read = std::min((book ? totals.bookBefore : totals.chapterBefore) + inFile, total);
   return {static_cast<int32_t>(read), static_cast<int32_t>(total),
-          book ? charTotals.bookEstimated : charTotals.chapterEstimated};
+          book ? totals.bookEstimated : totals.chapterEstimated};
 }
 
 ReaderRenderSpec EpubReaderActivity::readerSpec(const uint16_t viewportWidth, const uint16_t viewportHeight) const {

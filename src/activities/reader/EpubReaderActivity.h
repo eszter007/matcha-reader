@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "BookPageTotals.h"
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
@@ -865,19 +866,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // the panel repaints from it until it closes. Empty otherwise.
   VerticalPage lookupPage_;
   bool lookupPageHeld_ = false;
-  static constexpr uint16_t kSpineProbeFailed = 0xFFFF;  // session marker: cache probe failed, don't retry
-  // Page numbering across the logical ToC chapter: spine files without their own ToC entry
-  // (inline illustration files etc.) inherit the previous entry's tocIndex, so the "page X/Y"
-  // counter runs to the next REAL chapter instead of resetting at every spine-file boundary.
-  // Sibling counts come from a cheap header-only cache peek; unbuilt siblings are estimated
-  // from byte size. Cached per (spine, live page count, mode); mutable so the const render
-  // path can refresh it.
-  void updateChapterPageSpan(uint16_t viewportWidth, uint16_t viewportHeight) const;
-  // Page-based book progress (pages read / total pages, like Apple Books) instead of the
-  // byte-weighted estimate: furigana markup inflates ruby-dense chapters' byte share, so the
-  // byte model lags several percent behind the rendered-page position on Japanese books.
-  // Real counts come from section-cache headers; unindexed chapters are estimated from their
-  // byte share of the already-indexed ones and refine as sections get built.
+  // Page numbers across the ToC chapter and the book. Mutable so the const render path can refresh them.
+  mutable BookPageTotals bookTotals_;
+  void updateBookTotals(uint16_t viewportWidth, uint16_t viewportHeight) const;
   // Page within the loaded section, 1-based, with that section's page count. Clamped, because a
   // section whose currentPage is briefly out of range must not reach the UI: a mode switch drops
   // both sections and render() repositions afterwards, and anything drawn in between was showing
@@ -898,41 +889,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // The status bar's span when a lookup dropped the vertical build; see lookupPage_.
   SectionPageSpan lookupSpan_{1, 1};
   int pageBasedPercent(int spineIndex, int sectionPage) const;  // sectionPage is 1-based
-  // 1-based page in the whole book, 0 while the page model is unavailable. sectionPage is 1-based.
-  int bookPageFor(int spineIndex, int sectionPage) const;
-  mutable int chapterSpanSpine = -1;
-  mutable int chapterSpanLivePages = -1;
-  // Also keyed on the estimate: inside a build slice the watermark stays put while pages are laid out.
-  mutable int chapterSpanLiveTotal = -1;
-  mutable bool chapterSpanVertical = false;
-  // Part of the memo key: a span computed while a build held the card skipped the per-spine
-  // probes, so it must be recomputed once the build releases it, even if nothing else changed.
-  mutable bool chapterSpanBuildActive = false;
-  mutable int chapterPagesBefore = 0;
-  mutable int chapterPagesTotal = 0;
-  // Counted characters per spine file from its cached layout, 0 = not known. Filled only
-  // while the status bar shows the character count.
-  mutable std::vector<uint32_t> spineCharsReal;
   void stepCharCount();
-  // Characters in the files ahead of the one on screen and in all files, for the ToC chapter and
-  // for the book. A file with no known count is scaled from its size, which marks it estimated.
-  struct CharTotals {
-    uint32_t chapterBefore = 0;
-    uint32_t chapterTotal = 0;
-    uint32_t bookBefore = 0;
-    uint32_t bookTotal = 0;
-    bool chapterEstimated = false;
-    bool bookEstimated = false;
-    bool valid = false;
-  };
-  mutable CharTotals charTotals;
-  mutable bool chapterSpanChars = false;  // part of the memo key: the count was wanted
   CharCount statusBarCharCount(uint8_t mode) const;
-  mutable float chapterEndProgress = 1.0f;            // book progress (0-1) where the ToC chapter on screen ends
-  mutable std::vector<uint16_t> spinePagesReal;       // 0 = not indexed yet
-  mutable std::vector<uint16_t> spinePagesEffective;  // real or byte-estimated, never 0
-  mutable int bookPagesBefore = 0;
-  mutable int bookPagesTotal = 0;
   mutable uint16_t lastViewportWidth = 0;
   mutable uint16_t lastViewportHeight = 0;
   // The font the book is actually laid out and rendered in. Normally the user's selection;
