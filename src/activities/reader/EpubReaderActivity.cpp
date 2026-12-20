@@ -45,7 +45,6 @@
 #include "../../BookFonts.h"
 #include "../../util/BookmarkFile.h"
 #include "BookmarkEntry.h"
-#include "ChapterBuildGate.h"
 #include "ChapterListActivity.h"
 #include "ClipSelectionActivity.h"
 #include "ClippingStore.h"
@@ -1197,6 +1196,29 @@ void EpubReaderActivity::stepSectionBuild() {
   }
 }
 
+// After a failed background build: closes the build that page turns left open, so stepRemote() can let the
+// radio start.
+void EpubReaderActivity::stepParkedBuild() {
+  RenderLock lock{RenderLock::Try{}};
+  if (!lock.held() || !section || overlay != Overlay::None || lastRenderCompleteMs == 0) return;
+  const ParkedBuild build{.open = section->isBuilding(),
+                          .gaveUp = currentSpineIndex == backgroundBuildFailedSpine,
+                          .radioWaits = radioReleasedForBuild.load() || bleturner::holdsHeap(),
+                          .turnWaiting = automaticPageTurnActive || pendingManualTurn != 0 || inputHeld() ||
+                                         mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased() ||
+                                         section->currentPage >= static_cast<int>(section->pageCount),
+                          .restingMs = static_cast<uint32_t>(millis() - lastRenderCompleteMs)};
+  if (!parkedBuildPolicy.shouldClose(build)) return;
+  LOG_DBG("ERS", "Closing the parked chapter build for the Bluetooth radio");
+  const int page = section->currentPage;
+  // Read back: a card that filled up can leave a file without its last pages.
+  const bool pageSaved =
+      suspendSectionBuild() && page < static_cast<int>(section->pageCount) && section->loadPage(page);
+  parkedBuildPolicy.closed(pageSaved);
+  // The next layout starts from the beginning: let it lay out pages ahead again, or every turn costs one.
+  lookAheadFailed_ = false;
+}
+
 bool EpubReaderActivity::runBackgroundWork() {
   stepRemote();
   if (stepOrientation()) return true;
@@ -1214,6 +1236,7 @@ bool EpubReaderActivity::runBackgroundWork() {
   // closeOverlayToPage()).
   if (textSettingsDirty && canSaveTextSettings()) saveTextSettingsIfDirty();
   stepSectionBuild();
+  stepParkedBuild();
   return false;
 }
 
@@ -3244,6 +3267,10 @@ bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
       }
     }
     buildPopupPending = false;
+    if (currentSpineIndex == backgroundBuildFailedSpine && parkedBuildPolicy.takeRetry()) {
+      LOG_DBG("ERS", "Trying the rest of the chapter in the background again");
+      backgroundBuildFailedSpine = -1;
+    }
   }
   // For an in-progress incremental build, make sure the page we're about to show has been laid out.
   if (section->isBuilding()) {
