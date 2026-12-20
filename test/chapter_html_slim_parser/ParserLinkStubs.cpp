@@ -23,8 +23,8 @@ std::vector<Hyphenator::BreakInfo> Hyphenator::breakOffsets(const std::string&, 
 std::vector<std::vector<std::string>> stubLineWords;
 std::vector<std::vector<int16_t>> stubLineXPos;
 
-ImageBlock::ImageBlock(const std::string& imagePath, const std::string& srcPath, int16_t width, int16_t height)
-    : imagePath(imagePath), srcPath(srcPath), width(width), height(height) {}
+ImageBlock::ImageBlock(std::string imagePath, std::string srcPath, int16_t width, int16_t height)
+    : imagePath(std::move(imagePath)), srcPath(std::move(srcPath)), width(width), height(height) {}
 
 bool ImageDecoderFactory::isFormatSupported(const std::string& path) {
   return Epub::enableGifProbeForTest && path.ends_with(".gif");

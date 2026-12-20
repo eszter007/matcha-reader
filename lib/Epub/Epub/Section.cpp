@@ -17,6 +17,7 @@
 #include "Epub/RubyGlossary.h"
 #include "Epub/css/CssParser.h"
 #include "Page.h"
+#include "PageReadHeap.h"
 
 namespace {
 // Stream an (X)HTML file and collect its distinct class-attribute tokens (case-insensitive,
@@ -1250,6 +1251,8 @@ bool Section::openCommittedFile(HalFile& f) const {
 }
 
 std::unique_ptr<Page> Section::loadPageAt(const int page, bool* const lowMemory) const {
+  constexpr size_t FILE_HANDLE_BYTES = 128;  // opening a file allocates its handle
+  if (!pageReadFits(FILE_HANDLE_BYTES, lowMemory)) return nullptr;
   HalFile f;
   if (!openCommittedFile(f)) {
     return nullptr;

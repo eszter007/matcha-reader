@@ -13,7 +13,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <utility>
 
+#include "Epub/PageReadHeap.h"
 #include "Epub/converters/DirectPixelWriter.h"
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/PngToFramebufferConverter.h"
@@ -29,8 +31,8 @@
 // - uint16_t height
 // - uint8_t pixels[...] - 2 bits per pixel, packed (4 pixels per byte), row-major order
 
-ImageBlock::ImageBlock(const std::string& imagePath, const std::string& srcPath, int16_t width, int16_t height)
-    : imagePath(imagePath), srcPath(srcPath), width(width), height(height) {}
+ImageBlock::ImageBlock(std::string imagePath, std::string srcPath, int16_t width, int16_t height)
+    : imagePath(std::move(imagePath)), srcPath(std::move(srcPath)), width(width), height(height) {}
 
 void* ImageBlock::extractCtx = nullptr;
 ImageBlock::ExtractFn ImageBlock::extractFn = nullptr;
@@ -680,12 +682,12 @@ std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile& file, bool* const l
   int16_t w, h;
   bool rot = false;
   int16_t reserve = 0;
-  if (!serialization::readString(file, path) || !serialization::readString(file, src) ||
+  if (!readPageString(file, path, lowMemory) || !readPageString(file, src, lowMemory) ||
       !serialization::readPods(file, w, h, rot, reserve)) {
     LOG_ERR("IMG", "Failed to read image record");
     return nullptr;
   }
-  auto block = std::unique_ptr<ImageBlock>(new (std::nothrow) ImageBlock(path, src, w, h));
+  auto block = std::unique_ptr<ImageBlock>(new (std::nothrow) ImageBlock(std::move(path), std::move(src), w, h));
   if (!block) {
     LOG_ERR("IMG", "OOM: ImageBlock");
     if (lowMemory) *lowMemory = true;

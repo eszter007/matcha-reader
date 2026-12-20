@@ -10,6 +10,7 @@
 #include <new>
 
 #include "FootnoteHrefIo.h"
+#include "PageReadHeap.h"
 #include "css/CssStyle.h"
 
 namespace {
@@ -344,9 +345,16 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
   // firmware builds with -fno-exceptions). Under-reserving is harmless -- the
   // push_back path below still grows normally.
   static constexpr uint16_t RESERVE_CAP = 256;
-  page->elements.reserve(std::min(count, RESERVE_CAP));
+  const size_t reserved = std::min(count, RESERVE_CAP);
+  constexpr size_t ELEMENT_BYTES = sizeof(std::unique_ptr<PageElement>);
+  if (reserved > 0 && !pageReadFits(reserved * ELEMENT_BYTES, lowMemory)) return nullptr;
+  page->elements.reserve(reserved);
 
   for (uint16_t i = 0; i < count; i++) {
+    if (i == page->elements.capacity()) {
+      if (!pageReadFits(2 * i * ELEMENT_BYTES, lowMemory)) return nullptr;
+      page->elements.reserve(2 * i);
+    }
     uint8_t tag;
     if (!serialization::readPod(file, tag)) return readFailed("element tag");
 
@@ -387,8 +395,10 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
     LOG_ERR("PGE", "Invalid footnote count %u", fnCount);
     return nullptr;
   }
+  if (fnCount > 0 && !pageReadFits(fnCount * sizeof(FootnoteEntry), lowMemory)) return nullptr;
   page->footnotes.resize(fnCount);
   for (uint16_t i = 0; i < fnCount; i++) {
+    if (!pageReadFits(FOOTNOTE_HREF_LEN, lowMemory)) return nullptr;
     auto& entry = page->footnotes[i];
     if (file.read(entry.number, sizeof(entry.number)) != sizeof(entry.number) || !readFootnoteHref(file, entry.href)) {
       LOG_ERR("PGE", "Failed to read footnote %u", i);
@@ -403,6 +413,7 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
     LOG_ERR("PGE", "Invalid link count %u", linkCount);
     return nullptr;
   }
+  if (linkCount > 0 && !pageReadFits(linkCount * sizeof(PageLink), lowMemory)) return nullptr;
   page->links.resize(linkCount);
   for (uint16_t i = 0; i < linkCount; i++) {
     auto& link = page->links[i];

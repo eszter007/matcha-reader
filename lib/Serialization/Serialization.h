@@ -115,13 +115,18 @@ inline bool readString(std::istream& is, std::string& s) {
   return is.gcount() == static_cast<std::streamsize>(len);
 }
 
-inline bool readString(HalFile& file, std::string& s) {
-  s.clear();
-  uint32_t len = 0;
+// The length in front of a string; false when it cannot be true.
+inline bool readStringLength(HalFile& file, uint32_t& len) {
   if (!readPod(file, len) || len > MAX_SERIALIZED_STRING) return false;
   // A length past the end of the file is corruption however plausible its size looks.
   const int remaining = file.available();
-  if (remaining >= 0 && len > static_cast<uint32_t>(remaining)) return false;
+  return remaining < 0 || len <= static_cast<uint32_t>(remaining);
+}
+
+inline bool readString(HalFile& file, std::string& s) {
+  s.clear();
+  uint32_t len = 0;
+  if (!readStringLength(file, len)) return false;
   s.resize(len);
   if (len == 0) return true;
   return file.read(&s[0], len) == static_cast<int>(len);

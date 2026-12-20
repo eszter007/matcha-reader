@@ -13,6 +13,7 @@
 
 #include "../../../../src/fontIds.h"
 #include "../CjkBreaks.h"
+#include "../PageReadHeap.h"
 
 size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const bool hasFonts,
                             const uint16_t textBytes, const bool hasDisplay, const uint16_t displayBytes) {
@@ -677,7 +678,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
     block->arena = makeUniqueNoThrow<uint8_t[]>(size);
     if (!block->arena) {
       LOG_ERR("TXB", "OOM: arena %u bytes", static_cast<uint32_t>(size));
-      if (lowMemory) *lowMemory = size <= MAX_LINE_ARENA;
+      if (lowMemory) *lowMemory = size <= MAX_PAGE_READ_ALLOC;
       return nullptr;
     }
     if (file.read(block->arena.get(), size) != size) {
@@ -729,16 +730,17 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
   // other reader is guarded by `i < rubyTexts.size()`, so allocate lazily and only once a
   // non-empty annotation actually shows up.
   //
-  // `scratch` is reused across words: readString() resizes it to the incoming length and
+  // `scratch` is reused across words: readPageString() resizes it to the incoming length and
   // overwrites every byte, so a moved-from value carries nothing into the next iteration.
   std::string scratch;
   for (uint16_t i = 0; i < wc; i++) {
-    if (!serialization::readString(file, scratch)) {
+    if (!readPageString(file, scratch, lowMemory)) {
       LOG_ERR("TXB", "Failed to read furigana of word %u", i);
       return nullptr;
     }
     if (scratch.empty()) continue;
     if (block->rubyTexts.empty()) {
+      if (!pageReadFits(wc * sizeof(std::string), lowMemory)) return nullptr;
       block->rubyTexts.resize(wc);
     }
     block->rubyTexts[i] = std::move(scratch);
