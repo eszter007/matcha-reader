@@ -2997,11 +2997,17 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
     pageCount = static_cast<uint16_t>(pageOffsets_.size());
     return BuildStep::InProgress;
   };
+  const auto readFailed = [&] {
+    b.html.readFailed();
+    // The scan of the chapter's <style> blocks may have met the same error.
+    if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
+  };
   const auto parseFailed = [&] {
     const XML_Error error = XML_GetErrorCode(b.parser);
     LOG_ERR("VSC", "XML parse error at line %lu: %s", XML_GetCurrentLineNumber(b.parser), XML_ErrorString(error));
-    // None: the seek after the prolog failed. Like low memory, that says nothing about the file.
-    if (error == XML_ERROR_NONE || error == XML_ERROR_NO_MEMORY) return;
+    if (error == XML_ERROR_NO_MEMORY) return;
+    // None: the seek after the prolog failed.
+    if (error == XML_ERROR_NONE) return readFailed();
     // The unpacked HTML may be damaged, and the scan of its <style> blocks with it.
     LOG_ERR("VSC", "Deleting unparseable HTML %s", b.html.path().c_str());
     b.html.discard();
@@ -3034,6 +3040,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
     const int got = b.htmlFile.read(buf, PARSE_BUFFER_SIZE);
     if (got < 0 || (got == 0 && b.htmlFile.available() > 0)) {
       LOG_ERR("VSC", "File read error");
+      readFailed();
       parseOk = false;
       break;
     }
@@ -3086,6 +3093,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
     abandonBuild();
     return false;
   }
+  if (b.parseDone) b.html.readToEnd();  // a cancelled build stops before the end
   b.html.promote();
 
   b.extractor.flushParagraph();

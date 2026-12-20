@@ -1091,7 +1091,7 @@ void EpubReaderActivity::stepGlyphPrewarm() {
 void EpubReaderActivity::stepPartialExtension() {
   RenderLock lock{RenderLock::Try{}};
   if (lock.held() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
-      !partialRebuildStartFailed && !bleturner::holdsHeap() && overlay == Overlay::None &&
+      !extensionGivenUp() && !bleturner::holdsHeap() && overlay == Overlay::None &&
       section->currentPage + partialRebuildStartMargin(section->pageCount) >= static_cast<int>(section->pageCount) &&
       !buildHeapBelowFloors()) {
     // Reuse the last render's viewport so the extension paginates identically to the partial.
@@ -1526,7 +1526,7 @@ void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
     RenderLock lock(*this);
     int held = 0;
     if (forward && section) {
-      const auto turns = splitQueuedForwardTurns(queued, section->isBuilding(), section->currentPage,
+      const auto turns = splitQueuedForwardTurns(queued, section->mayHaveMorePages(), section->currentPage,
                                                  static_cast<int>(section->pageCount));
       queued = turns.now;
       held = turns.held;
@@ -1583,6 +1583,10 @@ void EpubReaderActivity::handlePageTurn(const ReaderUtils::TouchPageTurn& touch,
 
   // No current section, attempt to rerender the book
   if (!section && !verticalSection) {
+    {
+      RenderLock lock{RenderLock::Try{}};  // not held: the chapter is loading now, and this is no new try
+      if (lock.held()) forgetLoadFailure();
+    }
     requestUpdate();
     return;
   }
@@ -1735,6 +1739,7 @@ void EpubReaderActivity::readerLoop() {
   const bool buildServingTurns = verticalLoad_.loading();
   const bool turnGuardActive =
       !buildServingTurns && (RenderLock::peek() || (millis() - lastPageTurnTime) < kMinManualTurnGapMs);
+  if (dropQueuedTurns_.exchange(false, std::memory_order_relaxed)) pendingManualTurn = 0;
   if (pendingManualTurn != 0 && !turnGuardActive) {
     playQueuedTurns(buildServingTurns);
     return;
@@ -1923,6 +1928,7 @@ void EpubReaderActivity::dropSectionsKeepingPosition() {
   // The render task can still be using the section in its (multi-second) warm tail. Nests when the
   // caller already holds the lock.
   RenderLock lock(*this);
+  forgetChapterFailures();
   // Already dropped: the position recorded then is still the one to restore.
   if (!section && !verticalSection) return;
   savePageOfUnfinishedLoad();
@@ -2033,8 +2039,8 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
     // A page saved under another layout can be past this chapter's end.
     verticalSection->currentPage = std::max(0, std::min(targetPage, verticalSection->pageCount - 1));
   } else if (section && section->currentPage != targetPage) {
-    // As above, but a still-building section lays out the rest on demand.
-    const int lastPage = section->isBuilding() ? targetPage : section->pageCount - 1;
+    // As above, but a section that is not complete lays out the rest on demand.
+    const int lastPage = section->mayHaveMorePages() ? targetPage : section->pageCount - 1;
     section->currentPage = std::max(0, std::min(targetPage, lastPage));
   }
   requestUpdate();
@@ -2617,11 +2623,11 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
 
   if (isForwardTurn) {
     // Advance within the section while there are (or may still be) more pages: either a built
-    // page ahead, or the section is still building (windowed), in which case more pages exist
-    // beyond the current watermark and layOutPageToShow() will lay them out. Only when
+    // page ahead, or the section is still building or a partial from an earlier build, in which case
+    // more pages exist beyond the current watermark and layOutPageToShow() will lay them out. Only when
     // the section is fully built AND we're on its last page do we move to the next spine -- using
     // the live pageCount alone would mistake the build watermark for the end of a giant spine.
-    if (curPage < pgCount - 1 || (section && !verticalSection && section->isBuilding())) {
+    if (curPage < pgCount - 1 || (section && !verticalSection && section->mayHaveMorePages())) {
       if (verticalSection)
         verticalSection->currentPage++;
       else if (section)
@@ -2889,6 +2895,7 @@ bool EpubReaderActivity::openHorizontalSection() {
   // Fresh section, fresh chance: a failed lazy extension start in a previous
   // section must not suppress watermark-triggered rebuilds for this one.
   partialRebuildStartFailed = false;
+  lookAheadFailed_ = false;
   stallRestartsLeft = MAX_STALL_RESTARTS;
   return true;
 }
@@ -3096,9 +3103,16 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
   // headroom to the build, as buildVerticalChapter() does.
   releaseReloadableMemory();
 
+  // Already in a partial: it can be shown when the build that extends the partial does not start.
+  const auto pageSaved = [&] {
+    if (!section->isPartial() || textTarget.has_value()) return false;
+    return anchorJump ? section->getPageForAnchor(placeToOpen.link()).has_value()
+                      : target < static_cast<int>(section->pageCount);
+  };
   if (!makeRoomForChapterBuild()) {
-    section.reset();
     buildPopupPending = false;
+    if (pageSaved()) return true;
+    section.reset();
     showBuildError(tr(STR_BT_BUILD_REFUSED));
     return false;
   }
@@ -3114,9 +3128,13 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
   }
   if (!started) {
     LOG_ERR("ERS", "Failed to start section build");
+    buildPopupPending = false;
+    if (pageSaved()) {
+      partialRebuildStartFailed = true;
+      return true;
+    }
     failedSectionSpineIndex = currentSpineIndex;
     section.reset();
-    buildPopupPending = false;
     showBuildError();
     return false;
   }
@@ -3136,9 +3154,12 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
     // The render lock is held for the whole build, so the main loop
     // cannot power the EEGO A4 panel down; left powered it fuzzes.
     if (BoardConfig::isEegoA4()) display.controllerIdle();
-    if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+    const bool knownPage = !anchorJump && !textTarget.has_value();
+    if (!section->buildSomeMore(knownPage ? buildStepTo(target) : BUILD_PAGES_PER_CHUNK)) {
       LOG_ERR("ERS", "Failed during incremental section build");
       failedSectionSpineIndex = currentSpineIndex;
+      // The page that failed may be one behind the page to open: the next try builds only up to that page.
+      openingFailedSpine = currentSpineIndex;
       section.reset();
       buildPopupPending = false;
       showBuildError();
@@ -3149,11 +3170,34 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
   return true;
 }
 
-bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
-  if ((section->isPartial() || section->isBuilding()) && section->currentPage >= static_cast<int>(section->pageCount) &&
-      !makeRoomForChapterBuild()) {
+int EpubReaderActivity::buildStepTo(const int page) const {
+  if (!extensionGivenUp() && currentSpineIndex != openingFailedSpine) return BUILD_PAGES_PER_CHUNK;
+  return std::clamp(page + 1 - static_cast<int>(section->pageCount), 1, BUILD_PAGES_PER_CHUNK);
+}
+
+void EpubReaderActivity::giveUpLayingOutPage(const int lastReadable, const char* message) {
+  buildPopupPending = false;
+  // A refusal by the Bluetooth radio, the only one with a message, says nothing about the chapter.
+  if (!message) backgroundBuildFailedSpine = currentSpineIndex;
+  // Further than one page is a jump: its target stays the place to open.
+  const bool turned = lastReadable >= 0 && section->currentPage == lastReadable + 1;
+  const int page = turned ? lastReadable : section->currentPage;
+  if (section->isPartial() && page < static_cast<int>(section->pageCount)) {
+    section->currentPage = page;
+  } else {
+    placeToOpen.setPage(page);
     section.reset();
-    showBuildError(tr(STR_BT_BUILD_REFUSED));
+  }
+  showBuildError(message ? message : tr(STR_PAGE_LOAD_ERROR));
+  // Last, so it covers the presses made while the error was drawn.
+  dropQueuedTurns_.store(true, std::memory_order_relaxed);
+}
+
+bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
+  const int lastReadable = static_cast<int>(section->pageCount) - 1;
+  if (section->mayHaveMorePages() && section->currentPage >= static_cast<int>(section->pageCount) &&
+      !makeRoomForChapterBuild()) {
+    giveUpLayingOutPage(lastReadable, tr(STR_BT_BUILD_REFUSED));
     return false;
   }
 
@@ -3166,17 +3210,15 @@ bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
   // so the indexing popup shows only once the wait passes BUILD_POPUP_DEADLINE_MS. When no
   // background build will follow, build a window ahead so the next turns don't wait again.
   if (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
-    const bool noBackgroundBuild = partialRebuildStartFailed || buildHeapBelowFloors() || bleturner::holdsHeap();
-    const int extendTo = section->currentPage + (noBackgroundBuild ? BUILD_WINDOW_AHEAD : 0);
+    const bool noBackgroundBuild = extensionGivenUp() || buildHeapBelowFloors() || bleturner::holdsHeap();
+    int extendTo = section->currentPage + (noBackgroundBuild && !lookAheadFailed_ ? BUILD_WINDOW_AHEAD : 0);
     const unsigned long extendStartMs = millis();
     bool popupArmed = false;
     while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
       // Start a build to extend a partial toward the requested page.
       if (!section->isBuilding() && !startSectionBuild(renderSpec, [this] { showBuildPopup(); })) {
         LOG_ERR("ERS", "Failed to start partial extension build");
-        buildPopupPending = false;
-        section.reset();
-        showBuildError();
+        giveUpLayingOutPage(lastReadable);
         return false;
       }
       // Armed after the start: the parser's size-based popup call inside startBuild stays silent.
@@ -3186,11 +3228,17 @@ bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
       }
       while (!section->isBuildComplete() && extendTo >= static_cast<int>(section->pageCount)) {
         if (buildPopupPending && millis() - extendStartMs >= BUILD_POPUP_DEADLINE_MS) showBuildPopup();
-        if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+        if (BoardConfig::isEegoA4()) display.controllerIdle();  // as in buildToLandingPage()
+        if (!section->buildSomeMore(buildStepTo(extendTo))) {
           LOG_ERR("ERS", "Failed during incremental section build");
-          buildPopupPending = false;
-          section.reset();
-          showBuildError();
+          if (extendTo > section->currentPage && section->isPartial()) {
+            // The page that failed may be one of those ahead: once more, up to the page asked for.
+            lookAheadFailed_ = true;
+            backgroundBuildFailedSpine = currentSpineIndex;
+            extendTo = section->currentPage;
+            break;
+          }
+          giveUpLayingOutPage(lastReadable);
           return false;
         }
       }
@@ -3213,10 +3261,10 @@ bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
       pagesUntilFullRefresh = 1;
     }
     while (!section->isBuildComplete() && section->currentPage >= static_cast<int>(section->pageCount)) {
-      if (!section->buildSomeMore(BUILD_PAGES_PER_CHUNK)) {
+      if (BoardConfig::isEegoA4()) display.controllerIdle();
+      if (!section->buildSomeMore(buildStepTo(section->currentPage))) {
         LOG_ERR("ERS", "Failed during incremental section build");
-        section.reset();
-        showBuildError();
+        giveUpLayingOutPage(lastReadable);
         return false;
       }
     }
@@ -3353,11 +3401,12 @@ bool EpubReaderActivity::buildVerticalChapter(const uint16_t viewportWidth, cons
   }
   const bool built = step == VerticalSection::BuildStep::Done;
   if (!built) {
+    keepPageOfFailedLoad();
     verticalLoad_.stop();
     LOG_ERR("ERS", "Failed to build vertical section");
     failedVerticalSpineIndex = currentSpineIndex;
     dropVerticalSection();
-    showPendingSyncSaveError();
+    showPageLoadError();
     return false;
   }
 
@@ -3811,7 +3860,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
                                             const int orientedMarginLeft, const int orientedMarginTop,
                                             const bool reflowingInPlace) {
   if (failedVerticalSpineIndex == currentSpineIndex) {
-    // This spine index already failed to build this session (typically a transient low-heap
+    // This spine index failed to build and no new try was asked for (typically a transient low-heap
     // allocation failure) -- show a real error instead of silently re-attempting the same
     // expensive (multi-second) build every render, which looks like an infinite "Indexing" hang.
     showPageLoadError();
@@ -3974,7 +4023,7 @@ void EpubReaderActivity::handleHorizontalPageReadFailure() {
   const bool giveUp = ++pageLoadRetryCount > MAX_PAGE_LOAD_RETRIES;
   // Abandon (not suspend) any active build BEFORE clearing: clearCache deletes the files,
   // and the destructor's suspend would otherwise commit tables into a deleted handle.
-  section->abandonBuild();
+  section->abandonBuild(/*keepPartial=*/false);
   section->clearCache();
   section.reset();
   if (giveUp) {
@@ -3993,7 +4042,7 @@ void EpubReaderActivity::handleHorizontalPageReadFailure() {
 void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec, const int orientedMarginTop,
                                               const int orientedMarginLeft) {
   if (failedSectionSpineIndex == currentSpineIndex) {
-    // This spine index already failed to build this session -- show a real error instead of
+    // This spine index failed to build and no new try was asked for -- show a real error instead of
     // silently re-attempting the same expensive build every render (see failedVerticalSpineIndex).
     showPageLoadError();
     return;
@@ -4213,6 +4262,7 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
     pageCount = section->pageCount;
   }
   if (pageCount < 1 || currentPage < pageCount - SILENT_INDEX_WINDOW_PAGES) return;
+  if (silentIndexFailures_ >= MAX_SILENT_INDEX_FAILURES) return;
 
   // A skip or cancel below set a backoff: retrying every tick releases the font caches each time
   // (cold glyphs on the next turn), and a reader paging through a chapter's closing pages would
@@ -4277,6 +4327,8 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
       break;
     case SilentBuildResult::Failed:
       LOG_ERR("ERS", "Failed silent indexing for chapter: %d", nextSpineIndex);
+      silentIndexFailures_++;
+      silentIndexBackoffUntilMs_ = millis() + SILENT_INDEX_BACKOFF_MS;
       break;
   }
 }
@@ -4309,6 +4361,7 @@ void EpubReaderActivity::moveTo(const int spineIndex, PlaceToOpen place) {
   chapterChanging.store(true, std::memory_order_release);
   section.reset();
   dropVerticalSection();
+  forgetChapterFailures();
 }
 
 // Speculative + bookkeeping work that runs while the finished page is on screen. Order and gating
@@ -4697,6 +4750,12 @@ void EpubReaderActivity::savePageOfUnfinishedLoad() {
   // The preview after a size change is the place already saved, and has no page number yet.
   if (showsAnchorPreview()) return;
   saveProgress(currentSpineIndex, page, verticalSection->estimatedTotalPages());
+}
+
+void EpubReaderActivity::keepPageOfFailedLoad() {
+  if (!verticalLoad_.pageDrawn()) return;
+  const int page = verticalLoad_.page();
+  placeToOpen.settleOn(page, /*keepText=*/showsAnchorPreview() || verticalLoad_.strayedTo(page));
 }
 
 bool EpubReaderActivity::showsAnchorPreview() const {
@@ -5243,6 +5302,7 @@ void EpubReaderActivity::tickVerticalBuild() {
   if (step == VerticalSection::BuildStep::Failed) {
     LOG_ERR("ERS", "Failed to build vertical section");
     failedVerticalSpineIndex = currentSpineIndex;
+    keepPageOfFailedLoad();
     dropVerticalSection();
     requestUpdate();
     return;

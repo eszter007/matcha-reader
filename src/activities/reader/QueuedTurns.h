@@ -17,12 +17,12 @@ struct QueuedForwardTurns {
   int held;
 };
 
-// A chapter still being laid out may end before the pages past pageCount exist. One turn may step
+// A chapter that is not laid out completely may end before the pages past pageCount exist. One turn may step
 // onto the first of them, as a single press does: the render then builds up to it, or settles on
 // the last page if the chapter ended there. The rest wait for that render.
-constexpr QueuedForwardTurns splitQueuedForwardTurns(const int queued, const bool building, const int currentPage,
+constexpr QueuedForwardTurns splitQueuedForwardTurns(const int queued, const bool morePages, const int currentPage,
                                                      const int pageCount) {
-  if (!building) return {queued, 0};
+  if (!morePages) return {queued, 0};
   const int onBuiltPages = std::max(0, pageCount - 1 - currentPage);
   const int now = std::min(queued, onBuiltPages + 1);
   return {now, queued - now};

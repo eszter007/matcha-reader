@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "test/ScopedTempDir.h"
+
 #if USE_SIMD_S3_PIE
 namespace Rgb24Model {
 extern size_t pixels, bgrPixels;
@@ -63,9 +65,8 @@ std::vector<uint8_t> image(int bits, int width, int height, bool topDown) {
 
 class BitmapBgrRowTest : public ::testing::Test {
  protected:
-  std::filesystem::path path =
-      std::filesystem::temp_directory_path() / (std::string("crosspoint-bgr-bmp-") + BMP_ROW_TEST_VARIANT + "-" +
-                                                ::testing::UnitTest::GetInstance()->current_test_info()->name());
+  const ScopedTempDir tempDir;
+  const std::filesystem::path path = tempDir.path() / "image.bmp";
   HalFile file;
 
   void save(const std::vector<uint8_t>& bytes) {
@@ -74,11 +75,6 @@ class BitmapBgrRowTest : public ::testing::Test {
     out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     out.close();
     ASSERT_TRUE(file.open(path.c_str(), "rb"));
-  }
-
-  void TearDown() override {
-    file.close();
-    std::filesystem::remove(path);
   }
 
   void check(int bits, int width, bool topDown, bool dithering, bool originalThresholds, int phase) {

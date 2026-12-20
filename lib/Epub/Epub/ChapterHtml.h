@@ -30,6 +30,11 @@ class ChapterHtml {
   const std::string& path() const { return filePath; }
   // Tries the rename again if it failed in open(). Call with the file closed.
   void promote();
+  // The parser read the whole file without an error.
+  void readToEnd();
+  // The card failed to read the file. One error can pass, but a second one before a build reads the
+  // chapter to the end discards the file. Call it once per build.
+  void readFailed();
   // The file does not parse, so it may be damaged: remove it with this object, and the next build
   // unpacks the chapter again.
   void discard() { removeWhenDone = true; }

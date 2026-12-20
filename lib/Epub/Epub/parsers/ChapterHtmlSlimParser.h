@@ -524,11 +524,12 @@ class ChapterHtmlSlimParser {
 
   // Resumable parse, for the incremental section builder. Drive as:
   //   if (!beginParse()) fail;
-  //   loop: switch (parseStep()) { More: keep going / yield; Done: finishParse(); Error, OutOfMemory: abortParse(); }
+  //   loop: switch (parseStep()) { More: keep going / yield; Done: finishParse(); otherwise: abortParse(); }
   // Pages are emitted via completePageFn as they complete during parseStep(), so
   // the caller can stop once enough pages are built and resume on a later tick.
-  // OutOfMemory says nothing about the file: the same HTML can parse on the next attempt.
-  enum class ParseStatus { More, Done, Error, OutOfMemory };
+  // Error: the HTML is damaged. OutOfMemory and ReadError (the card) say nothing about the HTML: it can parse
+  // on the next attempt.
+  enum class ParseStatus { More, Done, Error, OutOfMemory, ReadError };
   bool beginParse();
   ParseStatus parseStep();
   bool finishParse();  // flush the trailing page and tear down; returns true

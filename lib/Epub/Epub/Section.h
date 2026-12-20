@@ -136,7 +136,9 @@ class Section {
   // estimate (pages so far scaled by totalBytes/bytesConsumed, damped by an EMA) while a giant spine
   // is still building, so "page X of Y" / progress don't read off the small build watermark.
   uint16_t estimatedTotalPages() const;
-  void abandonBuild();
+  // keepPartial: the pages of an earlier build stay readable, for a build that stopped for a reason that
+  // may pass, such as low memory.
+  void abandonBuild(bool keepPartial);
   // Persist an in-progress build as a partial section file (version sentinel + LUTs +
   // watermark trailer) instead of discarding it, so the next open of this spine can show
   // its pages instantly and only rebuild in the background. Called by the destructor, so
@@ -147,6 +149,8 @@ class Section {
   bool suspendBuild();
   // True when a partial file was loaded: pageCount is a watermark, not the chapter total.
   bool isPartial() const { return partial_; }
+  // The chapter can go on past pageCount: it is being laid out, or only a partial file was loaded.
+  bool mayHaveMorePages() const { return isBuilding() || isPartial(); }
 
   // Unified page read: from the active build if it has reached the page, otherwise from
   // the on-disk file (finalized section, or a partial the rebuild hasn't caught up to).

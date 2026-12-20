@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "test/ScopedTempDir.h"
+
 #if defined(BMP_ROW_TEST_FULL) || CONFIG_IDF_TARGET_ESP32S3
 static_assert(CROSSPOINT_ACCELERATED_IMAGES == 1);
 #else
@@ -55,9 +57,8 @@ std::vector<uint8_t> image(int bits, int width, int height, bool topDown, const 
 
 class BitmapPackedRowTest : public ::testing::Test {
  protected:
-  std::filesystem::path path =
-      std::filesystem::temp_directory_path() / (std::string("crosspoint-packed-bmp-") + BMP_ROW_TEST_VARIANT + "-" +
-                                                ::testing::UnitTest::GetInstance()->current_test_info()->name());
+  const ScopedTempDir tempDir;
+  const std::filesystem::path path = tempDir.path() / "image.bmp";
   HalFile file;
 
   void save(const std::vector<uint8_t>& bytes) {
@@ -66,11 +67,6 @@ class BitmapPackedRowTest : public ::testing::Test {
     out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     out.close();
     ASSERT_TRUE(file.open(path.c_str(), "rb"));
-  }
-
-  void TearDown() override {
-    file.close();
-    std::filesystem::remove(path);
   }
 
   void check(int bits, int width, int height, bool topDown, const Palette& palette, bool dithering) {

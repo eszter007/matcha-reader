@@ -2270,6 +2270,22 @@ TEST_F(ChapterMemoryTest, OnlyDamagedHtmlIsAnError) {
   EXPECT_GT(outOfMemory, 0);
 }
 
+TEST_F(ChapterMemoryTest, FailedCardReadIsNotAnError) {
+  writeChapter("<!DOCTYPE html><html><body>" + repeat("<p>some words of text</p>", 200) + "</body></html>");
+  for (const int reads : {0, 1, 2}) {
+    makeParser("");
+    ASSERT_TRUE(parser->beginParse());
+    HalFileTest::readsUntilFailure = reads;
+    EXPECT_EQ(parseToEnd(), ChapterHtmlSlimParser::ParseStatus::ReadError) << reads << " reads";
+    HalFileTest::readsUntilFailure = -1;
+  }
+  makeParser("");
+  ASSERT_TRUE(parser->beginParse());
+  HalFileTest::seeksUntilFailure = 0;
+  EXPECT_EQ(parseToEnd(), ChapterHtmlSlimParser::ParseStatus::ReadError) << "the seek past the DOCTYPE";
+  HalFileTest::seeksUntilFailure = -1;
+}
+
 TEST_F(ChapterMemoryTest, XmlParserOutOfMemoryIsNotAnError) {
   writeChapter("<!DOCTYPE html><html><body>" + repeat("<p class=\"one\" id=\"two\">text</p>", 60) + "</body></html>");
   const XML_Memory_Handling_Suite memory = {xmlMalloc, xmlRealloc, std::free};

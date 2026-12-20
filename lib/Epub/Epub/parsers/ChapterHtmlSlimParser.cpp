@@ -3576,10 +3576,17 @@ bool ChapterHtmlSlimParser::beginParse() {
   return true;
 }
 
-// What stopped the XML parser: low memory, or the file.
+// What stopped the parse: low memory, a failed seek (the XML parser has no error then), or the file's text.
 static ChapterHtmlSlimParser::ParseStatus parseFailure(const XML_Parser parser) {
   using Status = ChapterHtmlSlimParser::ParseStatus;
-  return XML_GetErrorCode(parser) == XML_ERROR_NO_MEMORY ? Status::OutOfMemory : Status::Error;
+  switch (XML_GetErrorCode(parser)) {
+    case XML_ERROR_NO_MEMORY:
+      return Status::OutOfMemory;
+    case XML_ERROR_NONE:
+      return Status::ReadError;
+    default:
+      return Status::Error;
+  }
 }
 
 ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
@@ -3592,7 +3599,7 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
   const int got = parseFile_.read(buf, PARSE_BUFFER_SIZE);
   if (got < 0 || (got == 0 && parseFile_.available() > 0)) {
     LOG_ERR("EHP", "File read error");
-    return ParseStatus::Error;
+    return ParseStatus::ReadError;
   }
   const size_t len = static_cast<size_t>(got);
 
@@ -3702,12 +3709,10 @@ bool ChapterHtmlSlimParser::parseAndBuildPages() {
   }
   for (;;) {
     const ParseStatus status = parseStep();
-    if (status == ParseStatus::Error || status == ParseStatus::OutOfMemory) {
+    if (status == ParseStatus::Done) break;
+    if (status != ParseStatus::More) {
       abortParse();
       return false;
-    }
-    if (status == ParseStatus::Done) {
-      break;
     }
   }
   return finishParse();

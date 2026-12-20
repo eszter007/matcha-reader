@@ -819,7 +819,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
 
   if (!build_->parser->beginParse()) {
     LOG_ERR("SCT", "Failed to begin parse");
-    abandonBuild();
+    abandonBuild(/*keepPartial=*/true);
     return false;
   }
   build_->totalBytes = build_->parser->parseTotalBytes();
@@ -838,9 +838,15 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
   const uint32_t startMs = millis();
   for (;;) {
     const auto status = build_->parser->parseStep();
-    if (status == ChapterHtmlSlimParser::ParseStatus::OutOfMemory) {
-      LOG_ERR("SCT", "Out of memory during incremental build; keeping the chapter HTML");
-      abandonBuild();
+    if (status == ChapterHtmlSlimParser::ParseStatus::OutOfMemory ||
+        status == ChapterHtmlSlimParser::ParseStatus::ReadError) {
+      LOG_ERR("SCT", "Incremental build stopped by low memory or a card error");
+      if (status == ChapterHtmlSlimParser::ParseStatus::ReadError) {
+        build_->html.readFailed();
+        // The scan of the chapter's <style> blocks may have met the same error.
+        if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
+      }
+      abandonBuild(/*keepPartial=*/true);
       return false;
     }
     if (status == ChapterHtmlSlimParser::ParseStatus::Error) {
@@ -851,7 +857,7 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
       LOG_ERR("SCT", "Deleting unparseable HTML %s", build_->html.path().c_str());
       build_->html.discard();
       if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
-      abandonBuild();
+      abandonBuild(/*keepPartial=*/false);
       return false;
     }
     if (status == ChapterHtmlSlimParser::ParseStatus::Done) {
@@ -1090,7 +1096,7 @@ bool Section::finalizeBuild() {
   // section cache with holes in the text, so abandon the build instead.
   if (!build_->parser->finishParse()) {
     LOG_ERR("SCT", "Parse finalize failed; abandoning section build");
-    abandonBuild();
+    abandonBuild(/*keepPartial=*/true);
     return false;
   }
 
@@ -1098,6 +1104,7 @@ bool Section::finalizeBuild() {
   // after the parse so the transient merge buffer doesn't compete with layout's peak memory.
   RubyGlossary::merge(epub->getCachePath(), build_->parser->rubyHarvest);
 
+  build_->html.readToEnd();
   build_->html.promote();
 
   // See the matching "chapter spans" line in VerticalSection: these two numbers come from
@@ -1168,7 +1175,7 @@ bool Section::suspendBuild() {
   return pageCount > 0;
 }
 
-void Section::abandonBuild() {
+void Section::abandonBuild(const bool keepPartial) {
   if (!build_) return;
   if (build_->parser) build_->parser->abortParse();
   if (build_->cssParser) build_->cssParser->releasePools();
@@ -1179,14 +1186,16 @@ void Section::abandonBuild() {
   }
   // A parse error would recur against the same HTML, so drop any partial too -- resuming
   // from it would just re-enter the failing build every open.
-  if (Storage.exists(filePath.c_str())) {
+  if (!keepPartial && Storage.exists(filePath.c_str())) {
     Storage.remove(filePath.c_str());
   }
   build_.reset();
   buildComplete_ = false;
-  partial_ = false;
-  partialPageCount_ = 0;
-  pageCount = 0;
+  if (!keepPartial) {
+    partial_ = false;
+    partialPageCount_ = 0;
+  }
+  pageCount = partial_ ? partialPageCount_ : 0;
   builtPageCount_ = 0;
 }
 
