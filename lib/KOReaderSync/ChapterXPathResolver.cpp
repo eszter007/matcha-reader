@@ -326,9 +326,9 @@ class XPathParagraphResolver final : public Print {
     // Count both <p> and <li> as paragraph-like positions, matching how the section
     // layout tracks them (xpathParagraphIndex and xpathListItemIndex). This ensures
     // KOReader progress in list items maps to the correct XPath.
-    if (name == "p") {
+    if (equalsIgnoreCase(name, "p")) {
       paragraphCount++;
-    } else if (name == "li") {
+    } else if (equalsIgnoreCase(name, "li")) {
       paragraphCount++;
     }
     if (paragraphCount == targetParagraph) {

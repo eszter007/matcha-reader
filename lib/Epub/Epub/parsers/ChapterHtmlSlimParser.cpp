@@ -136,6 +136,27 @@ bool matches(const char* tag_name, const char* const* possible_tags, size_t coun
   return false;
 }
 
+// A tag name in lower case, so <P> is the same tag as <p> in every comparison. KOReader sync also ignores
+// case when it counts text and paragraphs. A name too long for the buffer matches no tag and is kept as
+// written.
+class LowerCaseTagName {
+  char buffer[CssElementPath::MAX_TAG_LEN + 1];
+  const char* name;
+
+ public:
+  explicit LowerCaseTagName(const XML_Char* source) : name(buffer) {
+    for (size_t i = 0; i < sizeof(buffer); ++i) {
+      const char c = source[i];
+      buffer[i] = c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+      if (c == '\0') return;
+    }
+    name = source;
+  }
+  LowerCaseTagName(const LowerCaseTagName&) = delete;
+  LowerCaseTagName& operator=(const LowerCaseTagName&) = delete;
+  const char* get() const { return name; }
+};
+
 bool isNonVisibleTextTag(const char* name) { return VisibleTextUtils::isNonVisibleElement(name); }
 
 const char* getAttribute(const XML_Char** atts, const char* attrName) {
@@ -1606,7 +1627,7 @@ CssStyle ChapterHtmlSlimParser::resolveTagStyle(const XML_Char* name, const TagA
   // it back -- <p> inherits the root font through the block/inline style stack. Dropping it here
   // costs nothing the book can express elsewhere: every nested font-size still applies, so
   // headings, captions and small print keep their intended relationship to the body text.
-  if (strcasecmp(name, "body") == 0 || strcasecmp(name, "html") == 0) {
+  if (strcmp(name, "body") == 0 || strcmp(name, "html") == 0) {
     cssStyle.defined.fontSize = 0;
   }
   return cssStyle;
@@ -1619,7 +1640,7 @@ void ChapterHtmlSlimParser::openInheritedScopes(const XML_Char* name, const CssS
   }
 
   // white-space is inherited: open a scope when this element sets it (or is a <pre>).
-  const bool isPre = strcasecmp(name, "pre") == 0;
+  const bool isPre = strcmp(name, "pre") == 0;
   if ((cssStyle.hasWhiteSpace() || isPre) && whitespaceScopeCount < MAX_WHITESPACE_SCOPES) {
     const bool preserve = cssStyle.hasWhiteSpace() ? cssStyle.preserveWhitespace() : true;
     whitespaceScopes[whitespaceScopeCount++] = {static_cast<uint16_t>(cssPath.depth()), preserve};
@@ -2896,12 +2917,11 @@ void ChapterHtmlSlimParser::startContentTag(const XML_Char* name, const TagAttri
   }
 }
 
-void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char* name, const XML_Char** atts) {
+void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char* xmlName, const XML_Char** atts) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
-  if (strcasecmp(name, "body") == 0) {
-    // Case-insensitive to match ParagraphStreamer's tag matching (ProgressMapper). A case
-    // mismatch here would leave visibleTextOffset at 0 for the whole section, so every page
-    // would record offset 0 while the sync resolver still counts a non-zero offset.
+  const LowerCaseTagName lowerCaseName(xmlName);
+  const char* name = lowerCaseName.get();
+  if (strcmp(name, "body") == 0) {
     self->insideBody = true;
   }
   if (self->insideBody && (self->nonVisibleTextDepth > 0 || isNonVisibleTextTag(name))) {
@@ -3213,8 +3233,10 @@ void XMLCALL ChapterHtmlSlimParser::defaultHandlerExpand(void* userData, const X
   // Not an entity we recognize - skip it
 }
 
-void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* name) {
+void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* xmlName) {
   auto* self = static_cast<ChapterHtmlSlimParser*>(userData);
+  const LowerCaseTagName lowerCaseName(xmlName);
+  const char* name = lowerCaseName.get();
   if (self->nonVisibleTextDepth > 0) {
     self->nonVisibleTextDepth--;
   }
@@ -3504,12 +3526,10 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
       self->listItemBulletOnly = false;
     }
   }
-  // startElement() matches these case-insensitively; closing them exactly meant a chapter written
-  // <BODY> never left the body, counting trailing text the resolver does not.
-  if (strcasecmp(name, "body") == 0) {
+  if (strcmp(name, "body") == 0) {
     self->insideBody = false;
   }
-  if (strcasecmp(name, "html") == 0) {
+  if (strcmp(name, "html") == 0) {
     self->htmlEnded_ = true;
   }
 }

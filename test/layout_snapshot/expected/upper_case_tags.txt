@@ -1,21 +1,54 @@
-page 0 paragraph=0 item=0 text=0
-  style reader justify
+page 0 paragraph=5 item=3 text=0
+  style reader left
   line 0,0
-    ¶14:A@1+1  56:heading@3+7  171:The@11+3  231:first@15+5  319:paragraph@21+9
-  line 0,39
-    0:has@31+3  74:bold,@35+5  177:italic@41+6  284:and@48+3  354:styled@52+6/b
-  line 0,78
-    0:text.After@59+10  147:the@70+3  193:break.@74+6  293:A@81+1  328:centered@83+8
-  line 0,117
-    0:one.@92+4  67:Another@97+7  179:heading@105+7  282:A@113+1  314:block@115+5  407:字@121+1
-  line 0,156
-    0:じ@122+1  41:with@124+4  102:ruby@129+4  169:OneTwo@134+6  279:Mixed@141+5  369:case@147+4
-  line 0,195
-    0:HeadCell@152+8  106:1@162+1  133:is@164+2  170:a@167+1  192:note.@169+5  261:Prefixed@176+8
-  image 180,234 80x60 img_0.png from text/80x60.png
+    ¶14:A@1+1/b  44:heading@3+7/b
   style reader justify?
-  line 0,294
-    ¶14:Unknown@186+7  140:tag@194+3  188:The@199+3  235:end.@203+4
+  line 0,39
+    ¶14:The@11+3  73:first@15+5  160:paragraph@21+9  298:has@31+3  360:bold@35+4/b  423:,@39+1
+  line 0,78
+    0:italic@41+6/i  80:and@48+3  126:styled@52+6/b  218:text.@59+5
+  line 0,117
+    ¶14:After@64+5  95:the@70+3  135:break.@74+6
+  style reader center
+  line 0,156
+    ¶118:A@81+1  147:centered@83+8  262:one.@92+4
+  style reader right
+  line 0,195
+    ¶205:Another@97+7/b  329:heading@105+7/b
+  style reader justify?
+  line 0,234
+    ¶14:A@113+1  43:block@115+5  133:字@121+1{じ}  170:with@124+4  227:ruby@129+4
+  line 0,286
+    ¶14:1.@134+2  50:One@134+3
+  line 0,325
+    ¶14:2.@137+2  39:Two@137+3
+  line 0,364
+    ¶14:•@141+1  37:Mixed@141+5  123:case@147+4
+  style reader left margin=0,0,0,4
+  line 4,403
+    ¶14:Head@152+4/b
+  style reader left margin=0,0,0,224
+  line 224,403
+    ¶14:Cell@156+4
+  rule 0,442 440x1
+  rule 165,464 110x2
+  style reader justify?
+  line 0,485
+    ¶14:1@162+1/u  41:is@164+2  78:a@167+1  100:note.@169+5
+  image 190,524 60x40 img_0.png from text/60x40.png
+  link 14,485 19x38 notes.xhtml#n1
+  note "1" notes.xhtml#n1
+page 1 paragraph=6 item=3 text=176
+  style reader justify?
+  line 0,0
+    ¶14:Prefixed@176+8
+  image 180,39 80x60 img_1.png from text/80x60.png
+  line 0,99
+    ¶14:Unknown@186+7  140:tag@194+3
+  line 0,138
+    ¶14:The@199+3  61:end.@203+4
 chapter
-  anchors on page 0: g g2
-  characters=208 readable=167 popups=0
+  anchors on page 1: g g2
+  note "1" notes.xhtml#n1 page=0
+  reading 字 じ
+  characters=208 readable=166 popups=0
