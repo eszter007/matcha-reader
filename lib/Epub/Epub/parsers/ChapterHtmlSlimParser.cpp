@@ -685,6 +685,7 @@ void ChapterHtmlSlimParser::flushPendingBlockLayout() {
   const auto style = currentTextBlock->getBlockStyle();
   currentTextBlock =
       makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, style, paragraphIndentSpaces);
+  if (!currentTextBlock) contentLost("text block");
   wordsExtractedInBlock = 0;
 }
 
@@ -714,7 +715,7 @@ void ChapterHtmlSlimParser::emitInvertedPanel(const BlockStyle& blockStyle, cons
                                           /*edges=*/0, static_cast<int16_t>(left), static_cast<int16_t>(top),
                                           blockStyle.isInverted() ? PageBox::FILL_BLACK : PageBox::FILL_LIGHT_GRAY);
   if (!panel) {
-    LOG_ERR("EHP", "OOM: inverted panel box");
+    contentLost("panel");
     return;
   }
   lastPanelBox = panel.get();  // the Page owns it from here
@@ -731,7 +732,7 @@ void ChapterHtmlSlimParser::breakPage() {
     completePageFn(std::move(currentPage), xpathParagraphIndex, xpathListItemIndex, currentPageVisibleOffset);
     completedPageCount++;
     currentPage.reset(new (std::nothrow) Page());
-    if (!currentPage) LOG_ERR("EHP", "OOM: page after break");
+    if (!currentPage) contentLost("page after break");
     currentPageVisibleOffsetSet = false;
     for (uint8_t i = 0; i < openBoxCount; ++i) openBoxes[i].firstElementIndex = 0;
   }
@@ -924,7 +925,7 @@ void ChapterHtmlSlimParser::openBox(const int elementDepth, const CssStyle& cssS
   if (parent.awaitingFirstLine) {
     if (!currentPage) {
       currentPage.reset(new (std::nothrow) Page());
-      if (!currentPage) LOG_ERR("EHP", "OOM: page for nested box");
+      if (!currentPage) contentLost("page for nested box");
     }
     int above = 0;
     if (currentTextBlock && currentTextBlock->isEmpty()) {
@@ -1036,7 +1037,7 @@ int16_t ChapterHtmlSlimParser::emitBoxRect(OpenBox& box, const bool openBottom) 
 
   auto rect = makeUniqueNoThrow<PageBox>(width, static_cast<int16_t>(yBottom - yTop), sides, x, yTop);
   if (!rect) {
-    LOG_ERR("EHP", "OOM: PageBox");
+    contentLost("frame");
     return -1;
   }
   currentPage->elements.push_back(std::move(rect));
@@ -1062,7 +1063,9 @@ void ChapterHtmlSlimParser::closeBoxBlock() {
   OpenBox& box = openBoxes[openBoxCount - 1];
   if (box.awaitingFirstLine) {
     if (!currentPage) currentPage.reset(new (std::nothrow) Page());
-    if (currentPage) {
+    if (!currentPage) {
+      contentLost("page for box");
+    } else {
       box.startY = currentPageNextY;
       currentPageNextY = static_cast<int16_t>(
           std::min<int>(viewportHeight, currentPageNextY + std::max<int16_t>(1, box.emptyAdvance)));
@@ -1242,7 +1245,7 @@ void ChapterHtmlSlimParser::emitHorizontalRule(const BlockStyle& blockStyle) {
   if (!currentPage) {
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
-      LOG_ERR("EHP", "Failed to create page for horizontal rule");
+      contentLost("page for horizontal rule");
       return;
     }
     currentPageNextY = 0;
@@ -1270,7 +1273,7 @@ void ChapterHtmlSlimParser::emitHorizontalRule(const BlockStyle& blockStyle) {
     completedPageCount++;
     currentPage.reset(new (std::nothrow) Page());
     if (!currentPage) {
-      LOG_ERR("EHP", "Failed to create page after horizontal-rule page break");
+      contentLost("page after horizontal rule");
       return;
     }
     currentPageNextY = 0;
@@ -1281,7 +1284,7 @@ void ChapterHtmlSlimParser::emitHorizontalRule(const BlockStyle& blockStyle) {
 
   auto pageRule = makeUniqueNoThrow<PageHorizontalRule>(width, ruleThickness, xPos, currentPageNextY);
   if (!pageRule) {
-    LOG_ERR("EHP", "Failed to create PageHorizontalRule");
+    contentLost("horizontal rule");
     return;
   }
   currentPage->elements.push_back(std::move(pageRule));
@@ -1357,7 +1360,7 @@ void ChapterHtmlSlimParser::addTableRowSeparator() {
   auto separator =
       makeUniqueNoThrow<PageHorizontalRule>(viewportWidth, TABLE_ROW_SEPARATOR_THICKNESS, 0, currentPageNextY + 1);
   if (!separator) {
-    LOG_ERR("EHP", "OOM: table row separator");
+    contentLost("table row separator");
     return;
   }
   if (currentPage->elements.capacity() == currentPage->elements.size()) {
@@ -1376,7 +1379,7 @@ void ChapterHtmlSlimParser::emitTableCellBoxes(const size_t columnCount, const u
     const auto width = static_cast<int16_t>(column + 1 == columnCount ? viewportWidth - x - 1 : cellWidth);
     auto box = makeUniqueNoThrow<PageBox>(width, static_cast<int16_t>(bottom - top), tableBorderSpec, x, top);
     if (!box) {
-      LOG_ERR("EHP", "OOM: table cell box");
+      contentLost("table cell box");
       return;
     }
     currentPage->elements.push_back(std::move(box));
@@ -1485,7 +1488,7 @@ void ChapterHtmlSlimParser::finishTableRow() {
       }
       currentPage = makeUniqueNoThrow<Page>();
       if (!currentPage) {
-        LOG_ERR("EHP", "OOM: page for table row");
+        contentLost("page for table row");
         clearLayoutLines();
         return;
       }
@@ -1775,7 +1778,7 @@ void ChapterHtmlSlimParser::startTableCell(const XML_Char* name, const XML_Char*
   currentTextBlock = makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, tableCellBlockStyle,
                                                    paragraphIndentSpaces);
   if (!currentTextBlock) {
-    LOG_ERR("EHP", "OOM: table cell");
+    contentLost("table cell");
     skipElement();
     return;
   }
@@ -3046,7 +3049,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     self->currentTextBlock = makeUniqueNoThrow<ParsedText>(self->hyphenationEnabled, self->focusReadingEnabled,
                                                            flowStyle, self->paragraphIndentSpaces);
     if (!self->currentTextBlock) {
-      LOG_ERR("EHP", "OOM: text block for character data");
+      self->contentLost("text block for character data");
       return;
     }
     self->wordsExtractedInBlock = 0;
@@ -3458,7 +3461,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     self->currentTextBlock = makeUniqueNoThrow<ParsedText>(self->hyphenationEnabled, self->focusReadingEnabled,
                                                            flowStyle, self->paragraphIndentSpaces);
     if (!self->currentTextBlock) {
-      LOG_ERR("EHP", "OOM: text block after table");
+      self->contentLost("text block after table");
     }
     self->wordsExtractedInBlock = 0;
   }
@@ -3598,13 +3601,6 @@ bool ChapterHtmlSlimParser::beginParse() {
 }
 
 ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
-  // Layout OOM latched during the previous buffer's callbacks: fail the build
-  // instead of emitting pages with silently missing text.
-  if (layoutOom || (currentTextBlock && currentTextBlock->hadDroppedWords())) {
-    LOG_ERR("EHP", "Text layout dropped content (OOM); failing section build");
-    return ParseStatus::Error;
-  }
-
   void* const buf = XML_GetBuffer(xmlParser_, PARSE_BUFFER_SIZE);
   if (!buf) {
     LOG_ERR("EHP", "Couldn't allocate memory for buffer");
@@ -3645,7 +3641,21 @@ ChapterHtmlSlimParser::ParseStatus ChapterHtmlSlimParser::parseStep() {
     return ParseStatus::Error;
   }
 
+  // In the step that lost it: the pages of a step that returns More may be saved.
+  if (hasLostContent()) {
+    LOG_ERR("EHP", "Text layout dropped content (OOM); failing section build");
+    return ParseStatus::Error;
+  }
   return done ? ParseStatus::Done : ParseStatus::More;
+}
+
+bool ChapterHtmlSlimParser::hasLostContent() const {
+  return layoutOom || (currentTextBlock && currentTextBlock->hadDroppedWords());
+}
+
+void ChapterHtmlSlimParser::contentLost(const char* what) {
+  LOG_ERR("EHP", "OOM: %s", what);
+  layoutOom = true;
 }
 
 void ChapterHtmlSlimParser::abortParse() {
@@ -3660,9 +3670,8 @@ void ChapterHtmlSlimParser::abortParse() {
 }
 
 bool ChapterHtmlSlimParser::finishParse() {
-  // Same check as parseStep(): drops in the final buffer would otherwise slip
-  // through because Done is returned before the next step's check runs.
-  if (layoutOom || (currentTextBlock && currentTextBlock->hadDroppedWords())) {
+  // parseStep() does not check when it ignores trailing data after </html>.
+  if (hasLostContent()) {
     LOG_ERR("EHP", "Text layout dropped content (OOM); failing section build");
     return false;
   }
@@ -3875,7 +3884,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   }
   auto pageLine = makeUniqueNoThrow<PageLine>(std::move(line), xOffset, currentPageNextY);
   if (!pageLine) {
-    LOG_ERR("EHP", "OOM: PageLine");
+    contentLost("line");
     return;
   }
   currentPage->elements.push_back(std::move(pageLine));
@@ -3900,13 +3909,6 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine) {
   if (!currentTextBlock) {
     LOG_ERR("EHP", "!! No text block to make pages for !!");
     return;
-  }
-
-  // Latch before layout: startNewTextBlock() replaces the block right after
-  // this returns, which would otherwise lose its dropped-words flag before
-  // parseStep()/finishParse() get to check it.
-  if (currentTextBlock->hadDroppedWords()) {
-    layoutOom = true;
   }
 
   // A pending `page-break-before/after: always` lands here, ahead of the block's own top spacing
@@ -3981,6 +3983,9 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine) {
       includeLastLine, lineCompression, characterSpacing, wordSpacingPercent);
   layoutParagraph = nullptr;
   layoutParagraphHasDropCap = false;
+  // Words missing before the layout, or lines missing from it. Kept here because the caller may
+  // replace the block before parseStep() or finishParse() look at it.
+  if (currentTextBlock->hadDroppedWords()) layoutOom = true;
 
   // Before the panel stitching below: the buffered lines are only placed now, and it is their
   // placement that sets lastPanelBox.

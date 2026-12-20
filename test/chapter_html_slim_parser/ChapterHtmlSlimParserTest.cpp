@@ -2126,24 +2126,97 @@ TEST_F(ChapterPictureMemoryTest, PictureOnItsOwnPage) {
   EXPECT_GT(allocation, 5);
 }
 
-TEST_F(ChapterPictureMemoryTest, NoMemoryForAPageOfTextDoesNotRestart) {
-  bool failed = true;
-  for (int allocation = 1; failed; ++allocation) {
-    makeParser("", 100);
+// Lays a chapter out in steps, as the section build does, with one allocation failing.
+class ChapterMemoryTest : public ChapterPagingTest {
+ protected:
+  struct Build {
+    bool saved = false;
+    bool failed = false;
+    std::vector<std::string> pages;
+    std::vector<size_t> pagesAfterStep;  // a build suspended after a step saves these pages
+  };
+
+  Build build(const std::string& css, const int allocation) {
+    Build result;
+    pages.clear();
+    pageObjects.clear();
+    makeParser(css, 100);
+    EXPECT_TRUE(parser->beginParse());
     failingAllocation = allocation;
+    auto status = ChapterHtmlSlimParser::ParseStatus::More;
     EXPECT_NO_THROW({
-      for (int paragraph = 0; paragraph < 12; ++paragraph) {
-        open("p");
-        text("text");
-        close("p");
+      while (status == ChapterHtmlSlimParser::ParseStatus::More) {
+        status = parser->parseStep();
+        if (status == ChapterHtmlSlimParser::ParseStatus::More) result.pagesAfterStep.push_back(pageObjects.size());
       }
-      parser->finishParse();
+      result.saved = status == ChapterHtmlSlimParser::ParseStatus::Done && parser->finishParse();
     }) << "allocation "
        << allocation;
-    failed = failingAllocation == 0;
+    result.failed = failingAllocation == 0;
     failingAllocation = 0;
-    pageObjects.clear();
+    for (size_t i = 0; i < pages.size(); ++i) {
+      std::string page;
+      for (const auto& word : pages[i]) page += word + " ";
+      for (const auto& element : pageObjects[i]->elements) page += std::to_string(element->getTag()) + " ";
+      result.pages.push_back(std::move(page));
+    }
+    return result;
   }
+
+  // A build that fails is fine, one that saves pages with something missing is not.
+  void expectNoGaps(const std::string& body, const std::string& css = "") {
+    filepath = caseDir() + "/chapter.xhtml";
+    const std::string html = "<html><body>" + body + "</body></html>";
+    {
+      HalFile file;
+      ASSERT_TRUE(file.open(filepath.c_str(), "wb"));
+      ASSERT_EQ(file.write(html.data(), html.size()), html.size());
+    }
+    const Build whole = build(css, 0);
+    ASSERT_TRUE(whole.saved);
+    ASSERT_GT(whole.pages.size(), 1u);
+    ASSERT_FALSE(whole.pagesAfterStep.empty());
+    bool failed = true;
+    for (int allocation = 1; failed; ++allocation) {
+      const Build low = build(css, allocation);
+      failed = low.failed;
+      if (low.saved) {
+        EXPECT_EQ(low.pages, whole.pages) << "allocation " << allocation;
+      }
+      const size_t kept = low.pagesAfterStep.empty() ? 0 : low.pagesAfterStep.back();
+      ASSERT_LE(kept, whole.pages.size());
+      for (size_t page = 0; page < kept; ++page) {
+        EXPECT_EQ(low.pages[page], whole.pages[page]) << "allocation " << allocation << ", page " << page;
+      }
+    }
+  }
+
+  static std::string repeat(const std::string& part, const int count) {
+    std::string all;
+    for (int i = 0; i < count; ++i) all += part;
+    return all;
+  }
+
+  void TearDown() override { failingAllocation = 0; }
+};
+
+TEST_F(ChapterMemoryTest, Paragraphs) { expectNoGaps(repeat("<p>some words of text</p>", 60)); }
+
+TEST_F(ChapterMemoryTest, LongParagraph) { expectNoGaps("<p>" + repeat("several words of text ", 200) + "</p>"); }
+
+TEST_F(ChapterMemoryTest, HorizontalRules) { expectNoGaps(repeat("<p>text</p><hr/>", 80)); }
+
+TEST_F(ChapterMemoryTest, TableRows) {
+  expectNoGaps(
+      repeat("<table border=\"1\"><tr><td>one</td><td>two</td></tr><tr><td>three</td><td>four</td></tr></table>"
+             "caption",
+             12));
+}
+
+TEST_F(ChapterMemoryTest, FramesAndPanels) {
+  expectNoGaps(
+      repeat("<div class=\"box\"><div class=\"box\"><p>text</p></div></div><h2 class=\"panel\">title</h2>", 14),
+      ".box { border: 1px solid black; }\n.panel { color: white; background-color: black; }\n");
 }
 
 }  // namespace
