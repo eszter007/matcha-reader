@@ -1028,8 +1028,11 @@ std::vector<size_t> ParsedText::computeDropCapLineBreaks(const GfxRenderer& rend
       int gap = 0;
       if (j > start) {
         if (continuesVec[j]) {
-          gap = renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)), wordStyles[j - 1]);
-        } else if (!noSpaceBeforeVec[j]) {
+          gap = renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)), wordStyles[j - 1],
+                                    blockStyle.characterSpacing);
+        } else if (noSpaceBeforeVec[j]) {
+          gap = blockStyle.characterSpacing;
+        } else {
           gap = scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)),
                                                     wordStyles[j - 1], blockStyle.letterSpacing),
                            wordSpacingPercent);
@@ -1967,7 +1970,8 @@ ParsedText::LineWidth ParsedText::measureLine(const LineLayout& line) const {
     }
     if (line.continuesVec[boundaryIdx]) {
       totalNaturalGaps += line.renderer.getKerning(line.fontId, lastCodepoint(line.words[wordIdx - 1]),
-                                                   firstCodepoint(line.words[wordIdx]), line.styles[wordIdx - 1]);
+                                                   firstCodepoint(line.words[wordIdx]), line.styles[wordIdx - 1],
+                                                   blockStyle.characterSpacing);
     } else if (line.noSpaceBeforeVec[boundaryIdx]) {
       // Same tracking the placeWords functions add at a CJK boundary, so the line's measured
       // width and its drawn x positions agree.

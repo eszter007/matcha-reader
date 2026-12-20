@@ -1236,6 +1236,38 @@ TEST(TextSpacingLayout, TrackingSeparatesCjkTokensAndScalesWordSpaces) {
   EXPECT_EQ(renderer.getSpaceWidth(0, EpdFontFamily::REGULAR), 4);
 }
 
+// "ab" made of two tokens, as in a<b>b</b>: the spacing between them is part of the line's width.
+TEST(TextSpacingLayout, TrackedLinesEndAtTheRightEdge) {
+  GfxRenderer renderer;
+  constexpr int width = 100;
+  for (const CssTextAlign alignment : {CssTextAlign::Right, CssTextAlign::Justify}) {
+    for (const int8_t tracking : {-2, 0, 3}) {
+      BlockStyle style;
+      style.alignment = alignment;
+      ParsedText text(false, false, style, 0);
+      for (int i = 0; i < 12; ++i) {
+        text.addWord("a", EpdFontFamily::REGULAR);
+        text.addWord("b", EpdFontFamily::BOLD, false, true);
+      }
+      std::vector<int> ends;
+      text.layoutAndExtractLines(
+          renderer, 0, width,
+          [&](std::unique_ptr<TextBlock> line, auto) {
+            const uint16_t last = line->wordCount() - 1;
+            ends.push_back(line->wordXpos(last) +
+                           renderer.getTextAdvanceX(0, line->wordText(last), line->wordStyle(last)));
+          },
+          true, 1.0f, tracking, 100);
+      ASSERT_GT(ends.size(), 1u);
+      if (alignment == CssTextAlign::Justify) ends.pop_back();  // the last line is not stretched
+      for (const int end : ends) {
+        EXPECT_LE(end, width) << "tracking " << int{tracking};
+        EXPECT_GE(end, alignment == CssTextAlign::Right ? width : width - 4) << "tracking " << int{tracking};
+      }
+    }
+  }
+}
+
 TEST(TextSpacingLayout, WordSpacingChangesWrapThreshold) {
   GfxRenderer renderer;
   for (uint8_t percent : {50, 100, 125, 200}) {
