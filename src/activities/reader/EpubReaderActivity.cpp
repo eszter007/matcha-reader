@@ -2661,10 +2661,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
     // the section is fully built AND we're on its last page do we move to the next spine -- using
     // the live pageCount alone would mistake the build watermark for the end of a giant spine.
     if (curPage < pgCount - 1 || (section && !verticalSection && section->mayHaveMorePages())) {
-      if (verticalSection)
-        verticalSection->currentPage++;
-      else if (section)
-        section->currentPage++;
+      if (chapter()) chapter()->currentPage++;
     } else {
       // We don't want to delete the section mid-render, so grab the semaphore
       {
@@ -2674,10 +2671,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
     }
   } else {
     if (curPage > 0) {
-      if (verticalSection)
-        verticalSection->currentPage--;
-      else if (section)
-        section->currentPage--;
+      if (chapter()) chapter()->currentPage--;
     } else if (currentSpineIndex > 0) {
       // We don't want to delete the section mid-render, so grab the semaphore
       {
@@ -2854,11 +2848,7 @@ bool EpubReaderActivity::skipPages(const int amount) {
   rememberJumpOrigin();
   lastPageTurnTime = millis();
   if (!forward && insideChapter) {
-    if (verticalSection) {
-      verticalSection->currentPage = 0;
-    } else {
-      section->currentPage = 0;
-    }
+    chapter()->currentPage = 0;
   } else {
     // We don't want to delete the section mid-render, so grab the semaphore
     RenderLock lock(*this);
@@ -6523,11 +6513,7 @@ int EpubReaderActivity::currentTocIndex() const {
   }
   if (anchors.empty()) return first;
   std::vector<int> pages;
-  if (verticalSection) {
-    verticalSection->findAnchorPages(anchors, pages);
-  } else {
-    section->findAnchorPages(anchors, pages);
-  }
+  chapter()->findAnchorPages(anchors, pages);
   int best = first;
   for (size_t i = 0; i < pages.size(); i++) {
     if (pages[i] < 0) continue;
