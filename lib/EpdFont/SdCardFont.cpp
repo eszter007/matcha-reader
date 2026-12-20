@@ -8,6 +8,7 @@
 #include <esp_heap_caps.h>
 
 #include <algorithm>
+#include <bitset>
 #include <climits>
 #include <cstring>
 #include <memory>
@@ -470,40 +471,24 @@ static uint8_t miniLookupKernClass(const EpdKernClassEntry* entries, uint16_t co
   return (it != end && it->codepoint == target) ? it->classId : 0;
 }
 
-// Dense numbering (1-based) of the kern classes one page uses, both ways.
+// The kern class ids one page uses. The mini tables renumber them 1..count() in ascending order.
 struct SdCardFont::PageKernClasses {
-  uint8_t leftRenumber[256] = {};
-  uint8_t rightRenumber[256] = {};
-  uint8_t newToOldLeft[256] = {};
-  uint8_t newToOldRight[256] = {};
-  uint16_t numLeft = 0, numRight = 0;  // up to 255: a uint8_t loop counter would never end
+  using Ids = std::bitset<256>;  // class ids are uint8_t; 0 means unkerned and is never set
+  Ids left;
+  Ids right;
+
+  static uint8_t renumber(const Ids& ids, const uint8_t id) {
+    return static_cast<uint8_t>((ids << (ids.size() - 1 - id)).count());  // used ids up to and including `id`
+  }
 };
 
-void SdCardFont::numberPageKernClasses(const PerStyle& s, const uint32_t* codepoints, const uint32_t cpCount,
-                                       PageKernClasses& classes) {
-  // Mark used left/right classes via a 256-wide bitmap (class IDs are uint8_t).
-  bool usedLeft[256] = {};
-  bool usedRight[256] = {};
+void SdCardFont::collectPageKernClasses(const PerStyle& s, const uint32_t* codepoints, const uint32_t cpCount,
+                                        PageKernClasses& classes) {
   for (uint32_t i = 0; i < cpCount; i++) {
-    uint8_t lc = miniLookupKernClass(s.kernLeftClasses, s.header.kernLeftEntryCount, codepoints[i]);
-    if (lc) usedLeft[lc] = true;
-    uint8_t rc = miniLookupKernClass(s.kernRightClasses, s.header.kernRightEntryCount, codepoints[i]);
-    if (rc) usedRight[rc] = true;
-  }
-
-  // Build renumber maps (oldClassId -> newClassId, 1-based) and
-  // reverse maps (newClassId -> oldClassId) for the SD read step.
-  for (int i = 1; i < 256; i++) {
-    if (usedLeft[i]) {
-      classes.numLeft++;
-      classes.leftRenumber[i] = static_cast<uint8_t>(classes.numLeft);
-      classes.newToOldLeft[classes.numLeft] = static_cast<uint8_t>(i);
-    }
-    if (usedRight[i]) {
-      classes.numRight++;
-      classes.rightRenumber[i] = static_cast<uint8_t>(classes.numRight);
-      classes.newToOldRight[classes.numRight] = static_cast<uint8_t>(i);
-    }
+    const uint8_t lc = miniLookupKernClass(s.kernLeftClasses, s.header.kernLeftEntryCount, codepoints[i]);
+    if (lc) classes.left[lc] = true;
+    const uint8_t rc = miniLookupKernClass(s.kernRightClasses, s.header.kernRightEntryCount, codepoints[i]);
+    if (rc) classes.right[rc] = true;
   }
 }
 
@@ -518,13 +503,13 @@ void SdCardFont::fillMiniKernClasses(PerStyle& s, const uint32_t* codepoints, co
     uint8_t lc = miniLookupKernClass(s.kernLeftClasses, s.header.kernLeftEntryCount, cp);
     if (lc) {
       s.miniKernLeftClasses[lIdx].codepoint = static_cast<uint16_t>(cp);
-      s.miniKernLeftClasses[lIdx].classId = classes.leftRenumber[lc];
+      s.miniKernLeftClasses[lIdx].classId = PageKernClasses::renumber(classes.left, lc);
       lIdx++;
     }
     uint8_t rc = miniLookupKernClass(s.kernRightClasses, s.header.kernRightEntryCount, cp);
     if (rc) {
       s.miniKernRightClasses[rIdx].codepoint = static_cast<uint16_t>(cp);
-      s.miniKernRightClasses[rIdx].classId = classes.rightRenumber[rc];
+      s.miniKernRightClasses[rIdx].classId = PageKernClasses::renumber(classes.right, rc);
       rIdx++;
     }
   }
@@ -533,8 +518,13 @@ void SdCardFont::fillMiniKernClasses(PerStyle& s, const uint32_t* codepoints, co
 }
 
 bool SdCardFont::readMiniKernMatrix(HalFile& file, PerStyle& s, const PageKernClasses& classes) {
-  const uint16_t numLeft = classes.numLeft;
-  const uint16_t numRight = classes.numRight;
+  // Appends a full matrix row's used columns to the mini matrix.
+  int8_t* out = s.miniKernMatrix;
+  const auto appendUsedColumns = [&](const int8_t* row) {
+    for (uint16_t id = 1; id <= s.header.kernRightClassCount; id++) {
+      if (classes.right[id]) *out++ = row[id - 1];
+    }
+  };
 
   // Fast path: pull the whole matrix in ONE seek+read and slice rows from RAM.
   // The per-row loop below costs one HalFile round-trip (mutex + seek + ~200B
@@ -552,12 +542,8 @@ bool SdCardFont::readMiniKernMatrix(HalFile& file, PerStyle& s, const PageKernCl
   }
   if (fullBuf && file.seekSet(s.kernMatrixFileOffset) &&
       file.read(reinterpret_cast<uint8_t*>(fullBuf.get()), fullMatrixBytes) == static_cast<int>(fullMatrixBytes)) {
-    for (uint16_t newL = 1; newL <= numLeft; newL++) {
-      const int8_t* row = fullBuf.get() + (classes.newToOldLeft[newL] - 1u) * s.header.kernRightClassCount;
-      int8_t* miniRow = s.miniKernMatrix + (newL - 1u) * numRight;
-      for (uint16_t newR = 1; newR <= numRight; newR++) {
-        miniRow[newR - 1] = row[classes.newToOldRight[newR] - 1u];
-      }
+    for (uint16_t id = 1; id <= s.header.kernLeftClassCount; id++) {
+      if (classes.left[id]) appendUsedColumns(fullBuf.get() + (id - 1u) * s.header.kernRightClassCount);
     }
   } else {
     fullBuf.reset();  // failed alloc/read: fall back to per-row round-trips
@@ -568,26 +554,23 @@ bool SdCardFont::readMiniKernMatrix(HalFile& file, PerStyle& s, const PageKernCl
       return false;
     }
 
-    for (uint16_t newL = 1; newL <= numLeft; newL++) {
-      const uint8_t oldL = classes.newToOldLeft[newL];
-      const uint32_t rowFileOff = s.kernMatrixFileOffset + (oldL - 1u) * s.header.kernRightClassCount;
+    for (uint16_t id = 1; id <= s.header.kernLeftClassCount; id++) {
+      if (!classes.left[id]) continue;
+      const uint32_t rowFileOff = s.kernMatrixFileOffset + (id - 1u) * s.header.kernRightClassCount;
       if (!file.seekSet(rowFileOff)) {
-        LOG_ERR("SDCF", "Failed to seek to kern row %u", oldL);
+        LOG_ERR("SDCF", "Failed to seek to kern row %u", id);
         file.close();  // clean reopen after an SD hiccup (same policy as the miss path)
         freeStyleMiniKern(s);
         return false;
       }
       if (file.read(reinterpret_cast<uint8_t*>(rowBuf.get()), s.header.kernRightClassCount) !=
           static_cast<int>(s.header.kernRightClassCount)) {
-        LOG_ERR("SDCF", "Failed to read kern row %u", oldL);
+        LOG_ERR("SDCF", "Failed to read kern row %u", id);
         file.close();
         freeStyleMiniKern(s);
         return false;
       }
-      int8_t* miniRow = s.miniKernMatrix + (newL - 1u) * numRight;
-      for (uint16_t newR = 1; newR <= numRight; newR++) {
-        miniRow[newR - 1] = rowBuf[classes.newToOldRight[newR] - 1u];
-      }
+      appendUsedColumns(rowBuf.get());
     }
   }
   return true;
@@ -623,10 +606,12 @@ bool SdCardFont::buildMiniKernMatrix(PerStyle& s, const uint32_t* codepoints, ui
     return true;  // font has no kern classes — nothing to build
   }
 
+  // On the stack of the loop or render task: 8 KB each on X3 and X4.
+  static_assert(sizeof(PageKernClasses) <= 64);
   PageKernClasses classes;
-  numberPageKernClasses(s, codepoints, cpCount, classes);
-  const uint16_t numLeft = classes.numLeft;
-  const uint16_t numRight = classes.numRight;
+  collectPageKernClasses(s, codepoints, cpCount, classes);
+  const auto numLeft = static_cast<uint16_t>(classes.left.count());
+  const auto numRight = static_cast<uint16_t>(classes.right.count());
   if (numLeft == 0 || numRight == 0) {
     resetMiniKernCounts();
     return true;  // no kern pairs applicable on this page
