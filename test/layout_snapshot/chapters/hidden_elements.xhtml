@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head>
+<title>hidden_elements</title>
+<style>
+rt, .gone { display: none }
+</style>
+</head>
+<body>
+<p><ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>の<b><i>後<u>ろ</u></i></b>も<a href="#x"><b><i>残る</i></b></a>。<ruby>終<rt>お</rt></ruby>わり</p>
+<p>A <b><ruby>base<rt>reading</rt></ruby> in bold</b> and <i><b><u>text in deeper tags</u></b></i> stay.</p>
+<p>Words around<span hidden="hidden"><ruby>hidden<rt>ruby</rt></ruby></span> a hidden ruby, and <span class="gone"><b>hidden</b> text</span> that is gone.</p>
+<ol><li>One<ul class="gone"><li>hidden</li></ul></li><li>Two<ol hidden="hidden"><li>hidden<ul><li>hidden</li></ul></li></ol></li><li>Three</li></ol>
+<ul><li>A bullet<ol class="gone"><li>hidden</li></ol></li><li>and another</li></ul>
+<p>The end.</p>
+</body>
+</html>

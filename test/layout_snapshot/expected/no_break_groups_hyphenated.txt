@@ -1,0 +1,202 @@
+page 0 paragraph=2 item=0 text=0
+  style reader justify?
+  line 0,0
+    ¶14:Then@1+4  92:Mr.@6+3  136:␣@9+1  160:Smith@10+5  240:and@16+3
+  line 0,39
+    0:Mrs.@20+4  62:␣@24+1  69:Smith@25+5  135:went@31+4  196:to@36+2  231:see@39+3
+  line 0,78
+    0:Dr.@43+3  42:␣@46+1  95:Jones@47+5  240:and@53+3
+  line 0,117
+    0:Prof.@57+5  77:␣@62+1  122:Brown@63+5  257:at@69+2
+  line 0,156
+    0:10@72+2  36:␣@74+1  43:Downing@75+7  161:␣@82+1  168:Street.@83+7
+  line 0,195
+    ¶14:A@91+1
+  line 0,234
+    0:␣@92+1
+  line 0,273
+    0:group@93+5
+  line 0,312
+    0:␣@98+1
+  line 0,351
+    0:of@99+2
+  line 0,390
+    0:␣@101+1
+  line 0,429
+    0:words@102+5
+  line 0,468
+    0:␣@107+1
+  line 0,507
+    0:that@108+4
+  line 0,546
+    0:␣@112+1
+page 1 paragraph=2 item=0 text=113
+  style reader justify?
+  line 0,0
+    0:is@113+2
+  line 0,39
+    0:␣@115+1
+  line 0,78
+    0:far@116+3
+  line 0,117
+    0:␣@119+1
+  line 0,156
+    0:wider@120+5
+  line 0,195
+    0:␣@125+1
+  line 0,234
+    0:than@126+4
+  line 0,273
+    0:␣@130+1
+  line 0,312
+    0:one@131+3
+  line 0,351
+    0:␣@134+1
+  line 0,390
+    0:line@135+4
+  line 0,429
+    0:␣@139+1
+  line 0,468
+    0:of@140+2
+  line 0,507
+    0:␣@142+1
+  line 0,546
+    0:the@143+3
+page 2 paragraph=3 item=0 text=146
+  style reader justify?
+  line 0,0
+    0:␣@146+1
+  line 0,39
+    0:page@147+4
+  line 0,78
+    0:␣@151+1
+  line 0,117
+    0:and@152+3
+  line 0,156
+    0:␣@155+1
+  line 0,195
+    0:has@156+3
+  line 0,234
+    0:␣@159+1
+  line 0,273
+    0:no@160+2
+  line 0,312
+    0:other@163+5  67:␣@168+1  74:place@169+5  139:␣@174+1  146:to@175+2  174:␣@177+1  181:break.@178+6
+  line 0,351
+    ¶14:Some@185+4
+  line 0,390
+    0:text@190+4
+  line 0,429
+    0:␣@194+1
+  line 0,468
+    0:␣@195+1
+  line 0,507
+    0:with@196+4
+  line 0,546
+    0:␣@200+1
+page 3 paragraph=4 item=0 text=201
+  style reader justify?
+  line 0,0
+    0:␣@201+1
+  line 0,39
+    0:two@202+3
+  line 0,78
+    0:␣@205+1
+  line 0,117
+    0:␣@206+1
+  line 0,156
+    0:spaces@207+6
+  line 0,195
+    0:␣@213+1
+  line 0,234
+    0:␣@214+1
+  line 0,273
+    0:in@215+2
+  line 0,312
+    0:␣@217+1
+  line 0,351
+    0:␣@218+1
+  line 0,390
+    0:a@219+1
+  line 0,429
+    0:␣@220+1
+  line 0,468
+    0:␣@221+1
+  line 0,507
+    0:row@222+3
+  line 0,546
+    0:all@227+3  32:␣@230+1  39:␣@231+1  44:along@232+5  121:␣@237+1  128:␣@238+1  135:the@239+3  168:␣@242+1  175:␣@243+1  181:line.@244+5
+page 4 paragraph=5 item=0 text=250
+  style reader justify?
+  line 0,0
+    ¶14:No@250+2
+  line 0,39
+    0:␣@252+1
+  line 0,78
+    0:break@253+5
+  line 0,117
+    0:␣@258+1
+  line 0,156
+    0:before@259+6
+  line 0,195
+    0:␣@265+1
+  line 0,234
+    0:xxxxxxxxxxxx-@266+12/hyphen
+  line 0,273
+    0:xxxxxxxxxxxx-@278+12/hyphen
+  line 0,312
+    0:xxxxxxxxxxxx-@290+12/hyphen
+  line 0,351
+    0:xxxxxxxxxxxx-@302+12/hyphen
+  line 0,390
+    0:xxxxxxx@314+7  147:␣@321+1  154:or@322+2  188:␣@324+1  193:after.@325+6
+  line 0,429
+    ¶14:␣@332+1
+  line 0,468
+    0:␣@333+1
+  line 0,507
+    0:Leading@334+7
+  line 0,546
+    0:␣@341+1
+page 5 paragraph=6 item=0 text=342
+  style reader justify?
+  line 0,0
+    0:spaces@342+6
+  line 0,39
+    0:␣@348+1
+  line 0,78
+    0:of@349+2
+  line 0,117
+    0:␣@351+1
+  line 0,156
+    0:a@352+1
+  line 0,195
+    0:␣@353+1
+  line 0,234
+    0:group@354+5
+  line 0,273
+    0:␣@359+1
+  line 0,312
+    0:that@360+4
+  line 0,351
+    0:is@365+2  32:␣@367+1  40:wider@368+5  108:␣@373+1  115:than@374+4  164:␣@378+1  169:a@379+1  184:␣@380+1  190:line.@381+5
+  line 0,390
+    ¶14:Glued@387+5
+  line 0,429
+    0:bold@392+4/b
+  line 0,468
+    0:italic@396+6/i
+  line 0,507
+    0:bold@402+4/b
+  line 0,546
+    0:italic@406+6/i
+page 6 paragraph=6 item=0 text=412
+  style reader justify?
+  line 0,0
+    0:bold@412+4/b
+  line 0,39
+    0:italic@416+6/i  72:bold@422+4/b  135:italic@426+6/i  207:bold@432+4/b
+  line 0,78
+    0:without@437+7  96:a@445+1  118:space.@447+6
+chapter
+  characters=454 readable=369 popups=0

@@ -1,0 +1,27 @@
+page 0 paragraph=4 item=5 text=0
+  style reader justify?
+  line 0,0
+    ¶14:漢@1+1  43:字@2+1  72:の@3+1  101:も@4+1  130:残@5+1/biu  159:る@6+1/biu  188:。@7+1  217:終@8+1  246:わ@9+1  275:り@10+1
+  line 0,39
+    ¶14:A@12+1  43:in@15+2/b  83:bold@18+4/b  153:and@23+3  199:stay.@28+5
+  line 0,78
+    ¶14:Words@34+5  89:around@40+6  177:a@47+1  199:hidden@49+6  273:ruby,@56+5  351:and@62+3  397:that@67+4
+  line 0,117
+    0:is@72+2  40:gone.@75+5
+  line 0,156
+    ¶14:1.@81+2  50:One@81+3
+  line 0,195
+    ¶14:•@84+1  37:Two@84+3
+  line 0,234
+    ¶14:•@87+1  37:Three@87+5
+  line 0,273
+    ¶14:•@93+1  35:A@93+1  64:bullet@95+6
+  line 0,312
+    ¶14:•@101+1  35:and@101+3  79:another@105+7
+  line 0,351
+    ¶14:The@113+3  61:end.@117+4
+  link 130,0 58x38 #x
+  note "残る" #x
+chapter
+  note "残る" #x page=0
+  characters=122 readable=97 popups=0
