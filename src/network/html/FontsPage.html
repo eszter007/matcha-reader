@@ -202,7 +202,9 @@
             return;
           }
         } catch (err) {
-          showWebToast('Upload error on ' + file.name + ': ' + err.message, true);
+          // fetch() throws a TypeError when no answer arrives.
+          const reason = err instanceof TypeError ? 'Connection to the reader lost' : err.message;
+          showWebToast('Upload error on ' + file.name + ': ' + reason, true);
           await loadFonts();
           return;
         }

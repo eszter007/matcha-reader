@@ -73,6 +73,7 @@ TEST_F(FontUploadTest, FullCardKeepsTheOldFont) {
   ASSERT_TRUE(upload.begin(FONT, false));
   fake::failWrite = 1;
   EXPECT_FALSE(send(cpfont(10000), 1436));
+  EXPECT_STREQ(upload.error(), FontUpload::CARD_ERROR);
   EXPECT_FALSE(upload.finish());
   expectOldFontOnly();
 
@@ -81,6 +82,7 @@ TEST_F(FontUploadTest, FullCardKeepsTheOldFont) {
   ASSERT_TRUE(send(cpfont(5000), 1436));
   fake::failWrite = 0;
   EXPECT_FALSE(upload.finish());
+  EXPECT_STREQ(upload.error(), FontUpload::CARD_ERROR);
   expectOldFontOnly();
 }
 
@@ -89,6 +91,7 @@ TEST_F(FontUploadTest, FailedCloseKeepsTheOldFont) {
   ASSERT_TRUE(send(cpfont(5000), 1436));
   fake::failClosePath = PART;
   EXPECT_FALSE(upload.finish());
+  EXPECT_STREQ(upload.error(), FontUpload::CARD_ERROR);
   expectOldFontOnly();
 }
 
@@ -139,6 +142,7 @@ TEST_F(FontUploadTest, ChecksTheTypeWithAnyChunkSize) {
   for (const size_t chunk : {1, 3, 7, 8, 1436}) {
     ASSERT_TRUE(upload.begin(FONT, false));
     EXPECT_FALSE(send("not a font file", chunk)) << chunk;
+    EXPECT_STREQ(upload.error(), "Invalid font file");
     EXPECT_FALSE(upload.finish());
     expectOldFontOnly();
   }
@@ -153,6 +157,7 @@ TEST_F(FontUploadTest, RefusesAFileTooShortForTheTypeCheck) {
     ASSERT_TRUE(upload.begin(FONT, false));
     ASSERT_TRUE(send(data, 1436));
     EXPECT_FALSE(upload.finish()) << data;
+    EXPECT_STREQ(upload.error(), "Invalid font file");
     expectOldFontOnly();
   }
 }

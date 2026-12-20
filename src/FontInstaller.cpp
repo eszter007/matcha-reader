@@ -1,12 +1,13 @@
 #include "FontInstaller.h"
 
+#include <CrossPointSettings.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <esp_rom_crc.h>
 
 #include <cctype>
 #include <cstring>
-
-#include "CrossPointSettings.h"
+#include <string>
 
 FontInstaller::FontInstaller(const SdCardFontRegistry& registry) : registry_(registry) {}
 
@@ -107,6 +108,70 @@ bool FontInstaller::validateCpfontFile(const char* path) {
   }
 
   return true;
+}
+
+// Standard CRC32 matching zlib/Python zlib.crc32().
+static bool computeFileCrc32(const char* path, uint32_t& outCrc) {
+  HalFile f;
+  if (!Storage.openFileForRead("FONT", path, f)) {
+    return false;
+  }
+  constexpr size_t BUF_SIZE = 128;
+  uint8_t buf[BUF_SIZE];
+  uint32_t crc = 0;
+  while (f.available()) {
+    const int n = f.read(buf, BUF_SIZE);
+    if (n <= 0) break;
+    crc = esp_rom_crc32_le(crc, buf, static_cast<uint32_t>(n));
+  }
+  outCrc = crc;
+  return true;
+}
+
+bool FontInstaller::isFileCurrent(const char* path, const size_t size, const uint32_t crc32) {
+  {
+    HalFile f;
+    if (!Storage.openFileForRead("FONT", path, f) || f.fileSize() != size) return false;
+  }
+  uint32_t actual = 0;
+  return computeFileCrc32(path, actual) && actual == crc32;
+}
+
+FontInstaller::Error FontInstaller::installStagedFile(const char* destPath, const uint32_t crc32) {
+  const std::string stagedPath = std::string(destPath) + ".part";
+  Error error = Error::OK;
+  uint32_t actual = 0;
+  if (!computeFileCrc32(stagedPath.c_str(), actual)) {
+    LOG_ERR("FONT", "Failed to open file for CRC check: %s", stagedPath.c_str());
+    error = Error::SD_WRITE_ERROR;
+  } else if (actual != crc32) {
+    LOG_ERR("FONT", "CRC32 mismatch for %s: got %08x expected %08x", stagedPath.c_str(), actual, crc32);
+    error = Error::CHECKSUM_MISMATCH;
+  } else if (!validateCpfontFile(stagedPath.c_str())) {
+    error = Error::INVALID_FILE;
+  } else {
+    return SdCardFontRegistry::replaceFont(destPath) ? Error::OK : Error::SD_WRITE_ERROR;
+  }
+  removeStagedFile(destPath);
+  return error;
+}
+
+void FontInstaller::removeStagedFile(const char* destPath) {
+  // After an interrupted replace, the font scan needs this file to restore the old font.
+  if (SdCardFontRegistry::isReplaceInterrupted(destPath)) return;
+  Storage.remove((std::string(destPath) + ".part").c_str());
+}
+
+void FontInstaller::removeEmptyFamilyDir(const char* familyName) {
+  const char* root = SdCardFontRegistry::findFamilyRoot(familyName);
+  if (!root || !isValidFamilyName(familyName)) return;
+  char dirPath[160];
+  snprintf(dirPath, sizeof(dirPath), "%s/%s", root, familyName);
+  {
+    HalFile dir = Storage.open(dirPath);
+    if (!dir || !dir.isDirectory() || dir.openNextFile()) return;
+  }
+  Storage.rmdir(dirPath);
 }
 
 void FontInstaller::buildFontPath(const char* family, const char* filename, char* outBuf, size_t outBufSize) {

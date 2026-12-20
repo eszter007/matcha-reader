@@ -20,11 +20,16 @@ OTF files through File Transfer.
 ### Option 1: Download from device (recommended)
 
 1. Connect your CrossPoint reader to Wi-Fi
-2. Go to **Settings > Reader > Manage Fonts**
+2. Go to **Settings > Reader > Text Settings**, pick a profile, open **Font** and
+   select **Manage Fonts** at the end of the list
 3. Browse available font families and tap to download
-4. Downloaded fonts appear immediately in **Settings > Reader > Font Family**
+4. Downloaded fonts appear immediately in the **Font** list of every profile
    (see [Coverage variants](#coverage-variants) for the families that share a
    row with the font they widen)
+5. If a download stops or is cancelled, the sizes that are complete stay on the
+   card. If at least one is complete, the family shows **Update** in the list:
+   select it to download the missing sizes. To delete it instead, use the
+   **Fonts** tab of the web interface (option 2)
 
 ### Option 2: Upload via web browser
 
@@ -98,7 +103,7 @@ falls back to the base.
 If CrossPoint enables external RAM on your device, copy a `.ttf`, `.otf`, or
 `.ttc` file directly into `/fonts/` or `/.fonts/`. The filename without its
 extension becomes the family name. For example, `/fonts/Bookerly.ttf` appears as
-`Bookerly` in **Settings > Reader > Font Family**.
+`Bookerly` in the **Font** list under **Settings > Reader > Text Settings**.
 
 For a family with separate styles, put its files in one subfolder. The folder
 name becomes the family name. For example:
@@ -176,7 +181,8 @@ CrossPoint's built-in fallback-detection codepoints — see `kFallbackProbes` in
 script (`indic::SCRIPTS`). A script outside those gets no UI fallback even with
 the correct `.cpfont` sizes present.
 
-For `.cpfont` families, **Settings > Reader > Font Size** lists every size the family ships,
+For `.cpfont` families, **Size** in a text profile (**Settings > Reader > Text Settings**)
+lists every size the family ships,
 so a family built at 8,10,12,14,16,18 offers all six as reading sizes — the UI
 sizes are not hidden from the list. Reading at 8 pt is your call; if you would
 rather not see the small sizes there, convert two families (one with the UI
@@ -194,7 +200,8 @@ When converting your own CJK font, the reading sizes are enough:
 
 With **UI Font** set to **Default**:
 
-- Select a non-Latin-capable SD font under **Settings > Reader > Font Family**
+- Select a non-Latin-capable SD font as **Font** of a profile in
+  **Settings > Reader > Text Settings**
   (see [Installing Fonts](#installing-fonts) and the interval presets for
   `.cpfont` under [Converting Custom Fonts](#converting-custom-fonts)). That
   single selection drives both book content *and* size-matched fallback in
@@ -234,8 +241,8 @@ device:
 | Sinhala | Sinhala | `sinhala` | `NotoSansSinhala`, `NotoSerifSinhala` |
 
 - **Fonts.** The families above are on the font download page and already
-  carry shaping data and Latin letters. Select one under
-  **Settings > Reader > Font Family**.
+  carry shaping data and Latin letters. Select one as **Font** of a profile in
+  **Settings > Reader > Text Settings**.
 - **Language.** Text is shaped in the book's language (its `dc:language`), so
   fonts that draw a script differently per language get it right: Marathi and
   Nepali use their own Devanagari letterforms and digits.

@@ -158,7 +158,9 @@ class FontDownloadActivity final : public UiListActivity {
   void downloadFamily(ManifestFamily& family);
   void downloadAll();
   void updateAll();
-  static bool computeFileCrc32(const char* path, uint32_t& outCrc);
+  bool hasMissingOrChangedFile(const ManifestFamily& family) const;
+  // Keeps every finished font file and reads the family's state again from the card.
+  void endFailedDownload(ManifestFamily& family);
   bool showDownloadAllRow() const;
   bool showUpdateAllRow() const;
   int specialRowCount() const;

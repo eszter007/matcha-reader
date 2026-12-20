@@ -105,11 +105,12 @@ void CrossPointWebServer::handleFontList() const {
 // Checks the family and file name, then opens the file. The upload stays inactive on refusal.
 void CrossPointWebServer::startFontUpload(const HTTPUpload& part) {
   fontUpload.abort();
-  fontUploadOk = false;
+  fontUploadError = NO_FONT_FILE;
   String family = server->arg("family");
 
   if (!FontInstaller::isValidFamilyName(family.c_str())) {
     LOG_ERR("WEB", "Invalid font family name: %s", family.c_str());
+    fontUploadError = "Invalid family name";
     return;
   }
 
@@ -125,6 +126,7 @@ void CrossPointWebServer::startFontUpload(const HTTPUpload& part) {
   const bool isVector = psramCapable && FontInstaller::isValidVectorFontFilename(filename.c_str());
   if (!isVector && !FontInstaller::isValidCpfontFilename(filename.c_str())) {
     LOG_ERR("WEB", "Invalid font filename: %s", filename.c_str());
+    fontUploadError = "Invalid file name or type";
     return;
   }
 
@@ -132,12 +134,17 @@ void CrossPointWebServer::startFontUpload(const HTTPUpload& part) {
   FontInstaller installer(sdFontSystem.registry());
   if (!installer.ensureFamilyDir(family.c_str())) {
     LOG_ERR("WEB", "Failed to create font family dir");
+    fontUploadError = FontUpload::CARD_ERROR;
     return;
   }
 
   char path[128];
   FontInstaller::buildFontPath(family.c_str(), filename.c_str(), path, sizeof(path));
-  if (fontUpload.begin(path, isVector)) LOG_DBG("WEB", "Font upload started: %s -> %s", filename.c_str(), path);
+  if (!fontUpload.begin(path, isVector)) {
+    fontUploadError = fontUpload.error();
+    return;
+  }
+  LOG_DBG("WEB", "Font upload started: %s -> %s", filename.c_str(), path);
 }
 
 void CrossPointWebServer::handleFontUploadData() {
@@ -148,7 +155,9 @@ void CrossPointWebServer::handleFontUploadData() {
       startFontUpload(part);
       break;
     case UPLOAD_FILE_WRITE:
-      if (!dropUploadIfCancelled()) fontUpload.write(part.buf, part.currentSize);
+      if (!dropUploadIfCancelled() && fontUpload.active() && !fontUpload.write(part.buf, part.currentSize)) {
+        fontUploadError = fontUpload.error();
+      }
       break;
     case UPLOAD_FILE_END:
       // A cancel on the last chunk drops its data and the client, so the file is not complete.
@@ -156,14 +165,15 @@ void CrossPointWebServer::handleFontUploadData() {
         fontUpload.abort();
         break;
       }
-      fontUploadOk = fontUpload.finish();
+      // Inactive after a refusal, which has set its own error.
+      if (fontUpload.active()) fontUploadError = fontUpload.finish() ? nullptr : fontUpload.error();
       // Not in handleFontUpload(): it does not run if the client leaves before the answer.
-      if (fontUploadOk) sdFontSystem.markRegistryDirty();
-      LOG_DBG("WEB", "Font upload end: ok=%d", fontUploadOk);
+      if (!fontUploadError) sdFontSystem.markRegistryDirty();
+      LOG_DBG("WEB", "Font upload end: %s", fontUploadError ? fontUploadError : "ok");
       break;
     case UPLOAD_FILE_ABORTED:
       fontUpload.abort();
-      fontUploadOk = false;
+      fontUploadError = NO_FONT_FILE;
       LOG_DBG("WEB", "Font upload aborted");
       break;
   }
@@ -171,12 +181,14 @@ void CrossPointWebServer::handleFontUploadData() {
 }
 
 void CrossPointWebServer::handleFontUpload() {
-  if (fontUploadOk) {
+  if (!fontUploadError) {
     server->send(200, "application/json", "{\"ok\":true}");
   } else {
-    server->send(400, "application/json", "{\"error\":\"Invalid font file\"}");
+    char reply[96];
+    snprintf(reply, sizeof(reply), "{\"error\":\"%s\"}", fontUploadError);
+    server->send(400, "application/json", reply);
   }
-  fontUploadOk = false;  // A later POST without a file part must not repeat this result
+  fontUploadError = NO_FONT_FILE;  // A later POST without a file part must not repeat this result
 }
 
 void CrossPointWebServer::handleFontDelete() {

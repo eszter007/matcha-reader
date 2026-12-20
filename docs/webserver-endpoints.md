@@ -349,6 +349,12 @@ file. An installed file with the same name in that family is replaced only after
 the whole new file is on the card; a failed upload leaves it as it was. The card
 needs free space for both copies while the upload runs.
 
+A failed upload answers `400` with the reason, for example:
+
+```json
+{"error":"Could not write to the SD card. It may be full."}
+```
+
 Successful response:
 
 ```json

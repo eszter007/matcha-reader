@@ -134,6 +134,15 @@ bool SdCardFontRegistry::isReplaceInterrupted(const std::string& fontPath) {
   return font && font.size() == 0;
 }
 
+bool SdCardFontRegistry::replaceFont(const std::string& fontPath) {
+  const std::string part = fontPath + ".part";
+  if (Storage.replaceFile(part.c_str(), fontPath.c_str())) return true;
+  LOG_ERR("SDREG", "Font replace failed: %s", fontPath.c_str());
+  // The installed font can be stuck as .bak: the font scan restores it if the .part file is there too.
+  if (!Storage.exists((fontPath + ".bak").c_str())) Storage.remove(part.c_str());
+  return false;
+}
+
 bool SdCardFontRegistry::parseFilename(const char* filename, uint8_t& size, uint8_t& style) {
   // V4 naming: <name>_<size>.cpfont (e.g. Bookerly-SD_14.cpfont)
   // Use an ends-with check rather than strstr() so that in-progress downloads

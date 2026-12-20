@@ -82,6 +82,10 @@ class SdCardFontRegistry {
   // the old font is only left as "<font>.bak". Storage.recoverWrittenFile() puts it back.
   static bool isReplaceInterrupted(const std::string& fontPath);
 
+  // Moves the finished "<font>.part" over the font. On failure the old font stays, or the next font
+  // scan restores it.
+  static bool replaceFont(const std::string& fontPath);
+
   // Scan SD card, populate families_. Invalidates pointers and references
   // obtained from getFamilies()/findFamily(). Returns true if any families found.
 #if CROSSPOINT_VECTOR_FONTS
