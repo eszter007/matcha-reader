@@ -137,6 +137,8 @@ TEST(LooseFontDeleteTest, RemovesOnlyThatFileAndForgetsItInTheSettings) {
   EXPECT_TRUE(Storage.exists("/fonts"));
   EXPECT_STREQ(SETTINGS.sdFontFamilyName, "");
   EXPECT_EQ(FontInstaller::deletionCount(), deletionsBefore + 1);
+  EXPECT_EQ(FontInstaller::familyOnCard("Other"), FontInstaller::OnCard::Present);
+  EXPECT_EQ(FontInstaller::familyOnCard("Bookerly"), FontInstaller::OnCard::Missing);
   // Only a loose family goes this way.
   EXPECT_EQ(installer.deleteLooseFont("Missing"), FontInstaller::Error::INVALID_FAMILY_NAME);
 }

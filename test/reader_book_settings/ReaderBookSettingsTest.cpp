@@ -42,6 +42,7 @@ class ReaderBookSettingsTest : public testing::Test {
     SETTINGS = CrossPointSettings{};
     fake_fonts::onCard = {"Lora", "Inter"};
     fake_fonts::deletions = 0;
+    fake_fonts::cardReads = true;
   }
 
   // The reader's open sequence. `afterFontLoad` stands for a font load that changes a setting.
@@ -225,9 +226,23 @@ TEST_F(ReaderBookSettingsTest, AFontDeletedWhileTheBookIsOpenDoesNotComeBack) {
   }
 }
 
+TEST_F(ReaderBookSettingsTest, AFontIsKeptWhenTheCardDoesNotReadAfterADeletion) {
+  setFont("Inter");
+  const Epub epub = latinBook();
+  ReaderBookSettings book;
+  open(book, epub);
+  deleteFamily("Lora");  // another font, deleted while the book is open
+  fake_fonts::onCard.clear();
+  fake_fonts::cardReads = false;  // an SD error while the book closes
+  book.restoreGlobals(epub);
+  EXPECT_STREQ(SETTINGS.sdFontFamilyName, "Inter");
+  EXPECT_STREQ(SETTINGS.textProfile(Id::Latin).sdFontFamilyName, "Inter");
+}
+
 TEST_F(ReaderBookSettingsTest, AMissingFontIsKeptWhenNothingWasDeleted) {
   setFont("Lora");
   fake_fonts::onCard.clear();  // the card did not answer
+  fake_fonts::cardReads = false;
   const Epub epub = japaneseBook();
   ReaderBookSettings book;
   open(book, epub);

@@ -100,12 +100,13 @@ class FontInstaller {
   /// roots) and clear the settings that name it, like deleteFamily().
   Error deleteLooseFont(const char* familyName) const;
 #endif
-  /// How many families deleteFamily() removed since start. A font name copied before this count
-  /// changed may name one of them: isFamilyOnCard() tells.
+  /// How many families deleteFamily() and deleteLooseFont() removed since start. A font name copied
+  /// before this count changed may name one of them: familyOnCard() tells.
   static uint32_t deletionCount();
-  static bool isFamilyOnCard(const char* familyName) {
-    return SdCardFontRegistry::findFamilyRoot(familyName) != nullptr;
-  }
+  enum class OnCard { Present, Missing, Unknown };
+  /// Whether the family's folder, or its single font file, is on the card. Unknown when the card
+  /// does not read: an SD error makes every font look missing.
+  static OnCard familyOnCard(const char* familyName);
 
   /// Check whether a family name already exists in the registry, ignoring case like FAT.
   bool isFamilyInstalled(const char* familyName) const;

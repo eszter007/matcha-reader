@@ -347,6 +347,21 @@ void FontInstaller::forgetInSettings(const char* familyName) {
 
 uint32_t FontInstaller::deletionCount() { return deletedFamilies; }
 
+FontInstaller::OnCard FontInstaller::familyOnCard(const char* familyName) {
+  if (SdCardFontRegistry::findFamilyRoot(familyName)) return OnCard::Present;
+#if CROSSPOINT_VECTOR_FONTS
+  char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+  if (findLooseFontFile(familyName, path, sizeof(path))) return OnCard::Present;
+#endif
+  // Missing only if the card read a font folder, or the root when there is none.
+  for (const char* root : {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE}) {
+    HalFile dir = Storage.open(root);
+    if (dir && dir.isDirectory()) return OnCard::Missing;
+  }
+  HalFile top = Storage.open("/");
+  return top && top.openNextFile() ? OnCard::Missing : OnCard::Unknown;
+}
+
 bool FontInstaller::isFamilyInstalled(const char* familyName) const {
   // FAT ignores case: a "literata-ttf" folder is where Literata-TTF installs.
   const auto& families = registry_.getFamilies();
