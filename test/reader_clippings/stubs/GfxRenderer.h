@@ -16,7 +16,9 @@ class GfxRenderer : public ParserFixtureRenderer {
   // A face drawn larger than its glyphs were made. As in the real renderer, only plain text is
   // measured with it: a display form is measured as it is stored.
   int faceScale = 1;
+  void (*onMeasure)() = nullptr;  // runs before each measured word, like another task would
   int getTextAdvanceX(int font, const char* text, EpdFontFamily::Style style, int8_t tracking = 0) const {
+    if (onMeasure) onMeasure();
     return faceScale * ParserFixtureRenderer::getTextAdvanceX(font, text, style, tracking);
   }
   int getTextAdvanceX(int font, const LaidOutText& text, EpdFontFamily::Style style, int8_t tracking = 0) const {

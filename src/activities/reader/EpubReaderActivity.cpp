@@ -82,8 +82,6 @@
 #include "activities/settings/ReaderSettingsActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "activities/util/ConfirmationActivity.h"
-#include "clippings/ClippingText.h"
-#include "clippings/ClippingWordFont.h"
 #include "components/CoverCache.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -4804,7 +4802,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     prewarm->endScanAndPrewarm();
   }
   // Measures words, so it needs the glyphs loaded above.
-  if (!grayscaleRefineOnly) recordTapLines(*page, fontId, orientedMarginTop, orientedMarginLeft);
+  if (!grayscaleRefineOnly) tapText_.record(renderer, *page, fontId, orientedMarginTop, orientedMarginLeft);
   times.prewarm = millis();
 
   // Black & White images: the page turns as plain B/W, images dither in the
@@ -5473,67 +5471,16 @@ bool EpubReaderActivity::drawVerticalPageIntoBuffer() {
   return true;
 }
 
-void EpubReaderActivity::recordTapLines(const Page& page, const int fontId, const int marginTop, const int marginLeft) {
-  portENTER_CRITICAL(&tapLinesMux_);
-  tapLinesValid_ = false;
-  portEXIT_CRITICAL(&tapLinesMux_);
-
-  uint8_t count = 0;
-  for (const auto& element : page.elements) {
-    if (element->getTag() != TAG_PageLine) continue;
-    const auto& line = static_cast<const PageLine&>(*element);
-    const auto& block = line.getBlock();
-    if (!block || !block->valid()) continue;
-    int first = -1;
-    int last = -1;
-    for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      if (!clippingText::hasVisibleText(block->wordText(i))) continue;
-      if (first < 0) first = i;
-      last = i;
-    }
-    if (first < 0) continue;
-    if (count == MAX_TAP_LINES) return;  // stays invalid: textAtPoint scans the page itself
-    const auto wordRect = [&](const uint16_t i) {
-      const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-      const char* text = block->wordText(i);
-      const int width = clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), block->laidOutWord(i), style);
-      return clippingWordRect(renderer, fontId, line, i, marginTop, marginLeft, std::max(width, 0));
-    };
-    const Rect a = wordRect(static_cast<uint16_t>(first));
-    const Rect b = first == last ? a : wordRect(static_cast<uint16_t>(last));
-    tapLines_[count++] = {static_cast<int16_t>(a.x), static_cast<int16_t>(a.y), static_cast<int16_t>(b.x + b.width),
-                          static_cast<int16_t>(a.y + a.height)};
-  }
-  const auto slop = static_cast<int16_t>(renderer.getLineHeight(fontId) / 2);
-  portENTER_CRITICAL(&tapLinesMux_);
-  tapLineCount_ = count;
-  tapSlop_ = slop;
-  tapLinesValid_ = true;
-  portEXIT_CRITICAL(&tapLinesMux_);
-}
-
 bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, bool* const unknown) {
   if (unknown) *unknown = false;
   if (!verticalSection) {
     // The lines recorded when the page was drawn, so a tap during its refresh still counts. A
     // fingertip is not a stylus: up to half a line around a line of text is still on it, and the
     // word-select screen then picks the nearest word.
-    bool valid = false;
-    bool hit = false;
-    portENTER_CRITICAL(&tapLinesMux_);
-    if (tapLinesValid_) {
-      valid = true;
-      for (uint8_t i = 0; i < tapLineCount_ && !hit; ++i) {
-        const TapLine& line = tapLines_[i];
-        const int slop = tapSlop_ * reach;
-        hit = x >= line.left - slop && x < line.right + slop && y >= line.top - slop && y < line.bottom + slop;
-      }
-    }
-    portEXIT_CRITICAL(&tapLinesMux_);
-    if (valid) return hit;
+    if (const auto hit = tapText_.hit(x, y, reach)) return *hit;
   }
-  int top, right, bottom, left;
-  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  int top, left;
+  clippingMargins(top, left);
   const int fontId = effectiveReaderFontId();
   // A bounded wait: a page still drawing (the touch already stopped background work) ends within it,
   // so the tap is not misread as empty space; a chapter build can hold the lock for seconds and must
@@ -5544,53 +5491,15 @@ bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, 
     return false;
   }
   if (verticalSection) {
-    struct Hit {
-      int x;
-      int y;
-      int reach;
-      bool found;
-    } hit{x, y, reach, false};
     const VerticalPage* vpage = verticalSection->getPage();
     // A chapter still being laid out cannot serve its page here; the lookup panel can (it drops
     // the build and keeps the page), and finds no word if the tap was not on one.
     if (!vpage) return verticalLoad_.loading();
-    forEachVerticalClipCell(renderer, *vpage, fontId, left + SETTINGS.screenMargin, top + SETTINGS.screenMargin, &hit,
-                            [](void* ctx, const VerticalClipCell& cell) {
-                              auto& h = *static_cast<Hit*>(ctx);
-                              // Half a cell per step of reach beyond the cell itself.
-                              const int slop = (h.reach - 1) * cell.width / 2;
-                              h.found = h.x >= cell.x - slop && h.x < cell.x + cell.width + slop &&
-                                        h.y >= cell.y - slop && h.y < cell.y + cell.height + slop;
-                              return !h.found;
-                            });
-    return hit.found;
+    return textAt(renderer, *vpage, fontId, top, left, x, y, reach);
   }
   if (!section) return false;
   const auto page = section->loadPage(section->currentPage);
-  if (!page) return false;
-  // A fingertip is not a stylus: the gap between two words or two lines still counts as the
-  // nearer word, up to half a line out. The word-select screen then picks that nearest word.
-  const int slop = renderer.getLineHeight(fontId) / 2 * reach;
-  for (const auto& element : page->elements) {
-    if (element->getTag() != TAG_PageLine) continue;
-    const auto& line = static_cast<const PageLine&>(*element);
-    const auto& block = line.getBlock();
-    if (!block || !block->valid()) continue;
-    for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      const char* text = block->wordText(i);
-      if (!clippingText::hasVisibleText(text)) continue;
-      const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-      const int width = clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), block->laidOutWord(i), style);
-      if (width <= 0) continue;
-      const Rect rect =
-          clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin, left + SETTINGS.screenMargin, width);
-      if (x >= rect.x - slop && x < rect.x + rect.width + slop && y >= rect.y - slop &&
-          y < rect.y + rect.height + slop) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return page && textAt(renderer, *page, fontId, top, left, x, y, reach);
 }
 
 void EpubReaderActivity::clippingMargins(int& top, int& left) const {

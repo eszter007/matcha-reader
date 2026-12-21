@@ -21,6 +21,7 @@
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
+#include "PageTapText.h"
 #include "PlaceToOpen.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
@@ -833,19 +834,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // reach: how far around text still counts, in half lines (1 = the usual half line).
   // unknown: set when the page could not be checked in time (it is still drawing); returns false then.
   bool textAtPoint(int x, int y, int reach = 1, bool* unknown = nullptr);
-  // The horizontal page's text lines as the render task drew them, so textAtPoint() can answer on
-  // the loop task without the render lock, which the render task holds for the whole e-ink refresh.
-  // 64 lines x 8 bytes live in the activity; a page with more falls back to the locked scan.
-  struct TapLine {
-    int16_t left, top, right, bottom;
-  };
-  static constexpr uint8_t MAX_TAP_LINES = 64;
-  TapLine tapLines_[MAX_TAP_LINES] = {};
-  uint8_t tapLineCount_ = 0;
-  bool tapLinesValid_ = false;  // under tapLinesMux_; entries are only written while it is false
-  int16_t tapSlop_ = 0;
-  portMUX_TYPE tapLinesMux_ = portMUX_INITIALIZER_UNLOCKED;
-  void recordTapLines(const Page& page, int fontId, int marginTop, int marginLeft);
+  PageTapText tapText_;
   // Vertical pages: the same selection over character cells (ClipSelectionActivity, vertical form).
   void startVerticalClipSelection(int initialX, int initialY, int dragX, int dragY);
   void drawVerticalClippingHighlights(const VerticalPage& vpage, int orientedMarginTop, int orientedMarginLeft) const;
