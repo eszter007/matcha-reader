@@ -80,9 +80,12 @@ class EpdFontFamily {
   /// Returns true if the resolved style's font can render `cp` directly
   /// (interval coverage only — see EpdFont::hasCodepoint).
   bool hasCodepoint(uint32_t cp, Style style = REGULAR) const;
+  // Whether a glyph that getGlyph() read from `data` for a bold `style` comes from a face that is not bold
+  // (a family with no bold face, such as the built-in Japanese subset). The renderer then thickens it.
+  bool needsSyntheticBold(const EpdFontData* data, Style style) const;
   // Whether this family's own face covers cp, without the fallback family.
   bool ownFaceHasCodepoint(const uint32_t cp, const Style style = REGULAR) const {
-    return getFont(style)->hasCodepoint(cp);
+    return ownFace(style)->hasCodepoint(cp);
   }
   int8_t getKerning(uint32_t leftCp, uint32_t rightCp, Style style = REGULAR) const;
   uint32_t applyLigatures(uint32_t cp, const char*& text, Style style = REGULAR) const;
@@ -142,4 +145,6 @@ class EpdFontFamily {
   const EpdFont* glyphFont(uint32_t cp, Style style) const;
 
   const EpdFont* getFont(Style style) const;
+  // The face for style among this family's own, even when useFallbackOnly().
+  const EpdFont* ownFace(Style style) const;
 };

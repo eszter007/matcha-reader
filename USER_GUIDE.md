@@ -1607,6 +1607,9 @@ kanji or kana numbers, such as 一〇, 十, 壱拾, い, ろ, は or イ, ロ, �
 cell, and a marker longer than the column goes on at the head of the next one. In horizontal text they have 、 after
 them. With **Embedded Style** off, numbered lists have numbers and all other lists have bullets.
 
+**Bold.** Bold kanji and kana from a font with no bold style (the built-in Japanese characters, or a `.cpfont` with
+one style) are drawn thicker, by one pixel at normal size, and in solid black. Their spacing does not change.
+
 **Tables.** Each row of a table starts a new column. Its cells follow each other down the column with a gap of two
 characters, and header cells are bold. A row too long for one column goes on in the next column, one character
 lower. Cells that span several columns or rows are shown once, in their place in the row. A table inside a table is

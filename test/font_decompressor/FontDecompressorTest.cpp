@@ -190,6 +190,29 @@ TEST(EpdFontFamilyTest, JoyoVariantDrawsAsTheFormTheFontCarries) {
   EXPECT_NE(familyGlyph(family, 0x20B9E), glyphOf(joyo, 0x53F1));
 }
 
+// Bold text from a face without bold (the built-in Japanese subset, an SD font with one style) is thickened
+// when drawn; a real bold face and regular text are drawn as they are.
+TEST(EpdFontFamilyTest, BoldFromAFaceWithoutBoldIsSynthetic) {
+  EpdFont uiRegular(&ubuntu_12_regular);
+  EpdFont uiBold(&ubuntu_12_bold);
+  EpdFont joyo(&notosansjp_joyo_12_regular);
+  const EpdFontFamily joyoFamily(12, &joyo);
+  EpdFontFamily ui(12, &uiRegular, &uiBold);
+  ui.setGlyphFallback(&joyoFamily);
+  const auto sourceOf = [&ui](const uint32_t cp, const EpdFontFamily::Style style) {
+    EpdGlyph scratch;
+    GlyphBitmapSource source;
+    EXPECT_NE(ui.getGlyph(cp, scratch, style, &source), nullptr);
+    return source.font;
+  };
+  EXPECT_FALSE(ui.needsSyntheticBold(sourceOf('a', EpdFontFamily::BOLD), EpdFontFamily::BOLD));
+  EXPECT_TRUE(ui.needsSyntheticBold(sourceOf(0x4E00, EpdFontFamily::BOLD), EpdFontFamily::BOLD));
+  EXPECT_TRUE(ui.needsSyntheticBold(sourceOf(0x4E00, EpdFontFamily::BOLD_ITALIC), EpdFontFamily::BOLD_ITALIC));
+  EXPECT_FALSE(ui.needsSyntheticBold(sourceOf(0x4E00, EpdFontFamily::REGULAR), EpdFontFamily::REGULAR));
+  // A family with one face draws its own bold text thickened too.
+  EXPECT_TRUE(joyoFamily.needsSyntheticBold(&notosansjp_joyo_12_regular, EpdFontFamily::BOLD));
+}
+
 // List markers ask whether the reader font itself has a letter: a fallback family does not count.
 TEST(EpdFontFamilyTest, OwnFaceCoverageLeavesTheFallbackOut) {
   EpdFont reader(&notoserif_14_regular);
