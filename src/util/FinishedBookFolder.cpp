@@ -46,26 +46,29 @@ std::string freePathFor(const std::string& srcPath) {
 
 void move(const std::string& srcPath, const std::string& dstPath, const std::string& oldCachePath) {
   LOG_INF("ERS", "Moving finished epub: %s -> %s", srcPath.c_str(), dstPath.c_str());
-  if (!ClippingStore::moveBook(srcPath, dstPath)) {
-    LOG_ERR("ERS", "Failed to move finished book and clippings to '/Read' folder");
-    return;
-  }
 
   // Sidecars travel with the book: a protected book separated from its key no
-  // longer opens, and sync reads the plugin metadata next to the book. A failed
-  // move puts the book and its sidecars back.
+  // longer opens, and sync reads the plugin metadata next to the book. The book
+  // goes last, with its clippings, so a failed move only has sidecars to put back.
   static constexpr const char* SIDECARS[] = {".key", ".rights", ".meta.json"};
-  for (size_t i = 0; i < std::size(SIDECARS); i++) {
+  bool sidecarMoved[std::size(SIDECARS)] = {};
+  bool ok = true;
+  for (size_t i = 0; i < std::size(SIDECARS) && ok; i++) {
     const std::string from = srcPath + SIDECARS[i];
     if (!Storage.exists(from.c_str())) continue;
     const std::string to = dstPath + SIDECARS[i];
-    if (Storage.rename(from.c_str(), to.c_str())) continue;
-    LOG_ERR("ERS", "Failed to move sidecar %s -> %s", from.c_str(), to.c_str());
-    for (size_t j = 0; j < i; j++) {
-      Storage.rename((dstPath + SIDECARS[j]).c_str(), (srcPath + SIDECARS[j]).c_str());
-    }
-    if (!Storage.rename(dstPath.c_str(), srcPath.c_str())) {
-      LOG_ERR("ERS", "Failed to restore epub after sidecar move failure: %s -> %s", dstPath.c_str(), srcPath.c_str());
+    ok = sidecarMoved[i] = Storage.rename(from.c_str(), to.c_str());
+    if (!ok) LOG_ERR("ERS", "Failed to move sidecar %s -> %s", from.c_str(), to.c_str());
+  }
+  if (ok && !ClippingStore::moveBook(srcPath, dstPath)) {
+    LOG_ERR("ERS", "Failed to move finished book and clippings to '/Read' folder");
+    ok = false;
+  }
+  if (!ok) {
+    for (size_t i = 0; i < std::size(SIDECARS); i++) {
+      if (sidecarMoved[i] && !Storage.rename((dstPath + SIDECARS[i]).c_str(), (srcPath + SIDECARS[i]).c_str())) {
+        LOG_ERR("ERS", "Failed to put back sidecar %s%s", srcPath.c_str(), SIDECARS[i]);
+      }
     }
     return;
   }
