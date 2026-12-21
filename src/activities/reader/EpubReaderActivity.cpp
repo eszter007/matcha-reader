@@ -69,6 +69,7 @@
 #include "SdCardFont.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "SyncedPlace.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/DictionaryDownloadActivity.h"
 #include "activities/settings/HyphenationPackDownloadActivity.h"
@@ -92,25 +93,8 @@
 #include "util/PluginEvents.h"
 #include "util/RemoteProgress.h"
 #include "util/ScreenshotUtil.h"
-#include "util/SyncedPosition.h"
 
 namespace {
-using ProgressFile::readSavedSpot;
-using ProgressFile::SavedSpot;
-
-// Whether `remote` lies past the saved spot. Chapter, then the text offset, then the share of the chapter's
-// pages; percentages of the whole book are not compared, since one is weighted by bytes and the other by
-// pages. When the chapter matches and neither can be compared, it is not taken as ahead: Smart never moves
-// back on a guess.
-bool aheadOf(const CrossPointPosition& remote, const SavedSpot& saved) {
-  if (remote.spineIndex != saved.spine) return remote.spineIndex > saved.spine;
-  if (remote.hasVisibleTextOffset && saved.hasOffset) return remote.visibleTextOffset > saved.offset;
-  if (remote.totalPages > 1 && saved.pageCount > 0) {
-    return static_cast<uint32_t>(remote.pageNumber) * saved.pageCount >
-           static_cast<uint32_t>(saved.page) * static_cast<uint32_t>(remote.totalPages);
-  }
-  return false;
-}
 
 // The toolbar's page snapshot is a convenience (closing the toolbar redraws without re-rendering);
 // it is skipped rather than taken when it would leave the next render short.
@@ -2152,36 +2136,6 @@ unsigned long EpubReaderActivity::confirmLongPressThreshold() const {
   }
 }
 
-bool EpubReaderActivity::mapSyncedPosition(CrossPointPosition& out, int& percent) {
-  syncedPosition::Position position;
-  const size_t bookSize = epub ? epub->getBookSize() : 0;
-  if (bookSize == 0 || !syncedPosition::load(epub->getPath(), position)) return false;
-  {
-    // The mapper may lay out a section to count its pages, as the progress sync does.
-    RenderLock lock(*this);
-    GfxRenderer::FrameBufferLoan loan(renderer);
-    out = ProgressMapper::toCrossPoint(epub, {position.progress, position.percentage}, renderer, -1, 0);
-  }
-  if (out.totalPages <= 1 && out.hasVisibleTextOffset) {
-    // A chapter never laid out here: its pages are unknown, so the server's share is the closest.
-    percent = static_cast<int>(position.percentage * 100.0f);
-  } else {
-    const size_t before = out.spineIndex > 0 ? epub->getCumulativeSpineItemSize(out.spineIndex - 1) : 0;
-    const size_t spineSize = epub->getCumulativeSpineItemSize(out.spineIndex) - before;
-    const float inSpine =
-        out.totalPages > 0 ? static_cast<float>(out.pageNumber) / static_cast<float>(out.totalPages) : 0.0f;
-    percent = static_cast<int>((static_cast<float>(before) + inSpine * static_cast<float>(spineSize)) * 100.0f /
-                               static_cast<float>(bookSize));
-  }
-  // Read past it here since it was fetched: going there would be going back.
-  const SavedSpot saved = readSavedSpot(epub->getCachePath());
-  if (saved.valid && !aheadOf(out, saved)) {
-    syncedPosition::dismiss(epub->getPath());
-    return false;
-  }
-  return true;
-}
-
 // A lookup found no dictionary it can use for the book's language. Japanese, Mandarin and Cantonese have a
 // download; any language can use a StarDict dictionary copied to its folder on the card.
 void EpubReaderActivity::offerDictionaryDownload(const bool unusableInstalled) {
@@ -2261,29 +2215,12 @@ bool EpubReaderActivity::offerHyphenationPack() {
   return true;
 }
 
-bool EpubReaderActivity::writeSyncedPosition() {
-  CrossPointPosition mapped;
-  int percent = -1;
-  if (!mapSyncedPosition(mapped, percent)) return false;
-  // Keep the book's own vertical-text and furigana choices, stored beside the position (fork layout only:
-  // in a stock record those bytes are the text offset).
-  const SavedSpot saved = readSavedSpot(epub->getCachePath());
-  const int8_t vertical = saved.vertical;
-  const int8_t furigana = saved.furigana;
-  std::optional<uint32_t> offset;
-  if (mapped.hasVisibleTextOffset) offset = mapped.visibleTextOffset;
-  if (!EpubReaderUtils::saveProgress(*epub, mapped.spineIndex, mapped.pageNumber, 0, vertical, furigana, 0xFF,
-                                     offset)) {
-    return false;
-  }
-  syncedPosition::dismiss(epub->getPath());
-  return true;
-}
+bool EpubReaderActivity::writeSyncedPosition() { return syncedplace::write(epub, renderer); }
 
 int EpubReaderActivity::syncedPositionPercent() {
   CrossPointPosition mapped;
   int percent = -1;
-  return mapSyncedPosition(mapped, percent) ? percent : -1;
+  return syncedplace::map(epub, renderer, mapped, percent) ? percent : -1;
 }
 
 bool EpubReaderActivity::startShortcutSync() {

@@ -531,9 +531,6 @@ class EpubReaderActivity final : public ReaderActivity {
   bool offerHyphenationPack() override;
   // unusableInstalled: the card has a dictionary, but vertical text cannot use it.
   void offerDictionaryDownload(bool unusableInstalled = false);
-  // The book position an Insights-synced position maps to, and its percent here; false when the book has
-  // none, or has been read past it here (then it is dismissed).
-  bool mapSyncedPosition(CrossPointPosition& out, int& percent);
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
   // Live section position, or the values cached before a child screen
   // released the section.
