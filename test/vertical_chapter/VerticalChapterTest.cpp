@@ -151,6 +151,20 @@ TEST_F(VerticalChapter, TheBookChoosesTheMarker) {
   EXPECT_EQ(columns(), (Columns{"0:無", "1:内", "[0:○]1:丸", "[0:■]1:角", "[0:1]2:数"}));
 }
 
+TEST_F(VerticalChapter, JapaneseNumbersGoDownTheColumn) {
+  build(
+      "<ol class=\"j\" start=\"10\"><li>十</li><li><ol class=\"k\"><li>中</li></ol></li></ol>"
+      "<ol style=\"list-style-type:hiragana\"><li>あ</li></ol>",
+      ".j{list-style-type:japanese-informal} .k{list-style-type:katakana-iroha}");
+  EXPECT_EQ(columns(), (Columns{"[0:十]2:十", "[0:十][1:一][3:イ]5:中", "[0:あ]2:あ"}));
+  // Kana have no zero: item 0 is the digit.
+  cacheName = "zero";
+  build("<ol style=\"list-style-type:hiragana\" start=\"0\"><li>あ</li></ol>");
+  EXPECT_EQ(columns(), (Columns{"[0:0]2:あ"}));
+  const VerticalPage& page = *section->getPage(0);
+  EXPECT_EQ(page.glyphTextStr(page.glyphs.front()), "0");
+}
+
 // What the page glyph snapshot keeps of a page: "style:text" for each style in the order met.
 std::string drawnCharacters(const VerticalPage& page, const bool furigana) {
   std::string out;

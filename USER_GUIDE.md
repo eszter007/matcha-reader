@@ -1595,7 +1595,9 @@ character takes more room down its column, and a column is as wide as the larges
 **Lists.** A list item has its number or bullet above its text, in its first column. All columns of the item start
 lower than the text around the list, and a list inside a list starts lower still. Numbers stand upright without a full
 stop. They count from 1 or from the number (0 or more) the book gives the list or an item. The book chooses between
-numbers, bullets and no marker. With **Embedded Style** off, numbered lists have numbers and all other lists have bullets.
+numbers, bullets and no marker. It can also choose kanji or kana numbers, such as 一〇, 十, 壱拾, い, ろ, は or イ,
+ロ, ハ: these go down the column, one character to a cell. In horizontal text they have 、 after them. With
+**Embedded Style** off, numbered lists have numbers and all other lists have bullets.
 
 **Tables.** Each row of a table starts a new column. Its cells follow each other down the column with a gap of two
 characters, and header cells are bold. A row too long for one column goes on in the next column, one character

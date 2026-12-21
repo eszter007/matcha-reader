@@ -743,11 +743,26 @@ CssListStyleType CssParser::interpretListStyleType(std::string_view val) {
       result = CssListStyleType::Circle;
     } else if (iequalsAscii(token, "disc")) {
       result = CssListStyleType::Disc;
+    } else if (iequalsAscii(token, "cjk-decimal")) {
+      result = CssListStyleType::CjkDecimal;
+    } else if (iequalsAscii(token, "cjk-ideographic")) {
+      result = CssListStyleType::CjkIdeographic;
+    } else if (iequalsAscii(token, "japanese-informal")) {
+      result = CssListStyleType::JapaneseInformal;
+    } else if (iequalsAscii(token, "japanese-formal")) {
+      result = CssListStyleType::JapaneseFormal;
+    } else if (iequalsAscii(token, "hiragana")) {
+      result = CssListStyleType::Hiragana;
+    } else if (iequalsAscii(token, "katakana")) {
+      result = CssListStyleType::Katakana;
+    } else if (iequalsAscii(token, "hiragana-iroha")) {
+      result = CssListStyleType::HiraganaIroha;
+    } else if (iequalsAscii(token, "katakana-iroha")) {
+      result = CssListStyleType::KatakanaIroha;
     } else {
       // Numbered and alphabetic/roman ordered types all render as decimal numbers.
       static constexpr const char* kOrdered[] = {"decimal",     "decimal-leading-zero", "lower-alpha", "upper-alpha",
-                                                 "lower-latin", "upper-latin",          "lower-roman", "upper-roman",
-                                                 "cjk-decimal", "japanese-informal"};
+                                                 "lower-latin", "upper-latin",          "lower-roman", "upper-roman"};
       for (const char* k : kOrdered) {
         if (iequalsAscii(token, k)) {
           result = CssListStyleType::Decimal;

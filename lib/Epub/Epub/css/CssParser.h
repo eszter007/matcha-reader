@@ -86,7 +86,8 @@ class CssParser {
   //      as a third value instead of falling back to normal. Framing is unchanged.
   // v28: a margin's `auto` is stored as CssUnit::Auto instead of 0px (vertical block alignment).
   //      Framing is unchanged.
-  static constexpr uint8_t CSS_CACHE_VERSION = 29;
+  // v30: list-style-type keeps the CJK counter styles (CssListStyleType::CjkDecimal on). Framing is unchanged.
+  static constexpr uint8_t CSS_CACHE_VERSION = 30;
 
   // The stylesheets one chapter links, as indices into the book's stylesheet list. A record from a
   // stylesheet the chapter does not link is skipped on load: an image-page stylesheet's

@@ -1327,6 +1327,8 @@ struct VerticalParsedText::LayoutCursor {
     setListRows(pc.listRows);
     int textRow = columnStartRow(true);
     int markerRow = std::max(0, textRow - listMarkerRows(marker));
+    // A marker longer than the list rows allow pushes the text down.
+    textRow = std::max(textRow, markerRow + listMarkerRows(marker));
     if (!page.glyphs.empty() && page.glyphs.back().column == column && page.glyphs.back().row >= markerRow) {
       markerRow = page.glyphs.back().row + 1;
       textRow = std::max(textRow, markerRow + listMarkerRows(marker));
@@ -1347,17 +1349,23 @@ struct VerticalParsedText::LayoutCursor {
     setRow(static_cast<uint16_t>(markerRow));
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
-    VerticalGlyph g;
-    g.column = column;
-    g.row = row;
-    g.x = static_cast<uint16_t>(base.columnLeftX(column));
-    g.y = static_cast<uint16_t>(rowY);
-    g.paragraphIndex = pc.paragraphIndex;
-    g.byteOffset = pc.byteOffset;
-    g.textOffsetLow = pc.visibleTextOffset;
-    g.renderKind = VerticalGlyph::ListMarker;
-    lastCellTop = rowY;
-    pushGlyph(page, g, text);
+    // Digits and a bullet take one cell, a CJK marker a cell for each character.
+    const size_t length = strlen(text);
+    for (size_t at = 0, step = 0; at < length; at += step) {
+      step = marker.isCjk() ? utf8CharLength(static_cast<unsigned char>(text[at])) : length - at;
+      if (at > 0) setRow(static_cast<uint16_t>(row + 1));
+      VerticalGlyph g;
+      g.column = column;
+      g.row = row;
+      g.x = static_cast<uint16_t>(base.columnLeftX(column));
+      g.y = static_cast<uint16_t>(rowY);
+      g.paragraphIndex = pc.paragraphIndex;
+      g.byteOffset = pc.byteOffset;
+      g.textOffsetLow = pc.visibleTextOffset;
+      g.renderKind = VerticalGlyph::ListMarker;
+      lastCellTop = rowY;
+      pushGlyph(page, g, std::string(text + at, step));
+    }
     setRow(static_cast<uint16_t>(textRow));
     idx++;
     return true;

@@ -165,6 +165,7 @@ namespace {
 // v171: no format change. Text after a link in a table cell keeps its leading space.
 // v172: no format change. A bordered block whose text ends at the foot of a page closes its frame there.
 // ID= and HREF= in capitals are read. A source line end is a column break only where white-space keeps it.
+// A Japanese or Chinese list marker is a ListMarker glyph for each character.
 constexpr uint8_t VSECTION_FILE_VERSION = 172;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after

@@ -297,6 +297,23 @@ TEST_F(CssParserTest, VerticalStylesCarryTheListType) {
   }
 }
 
+TEST(CssParserListStyle, JapaneseAndChineseCounterStyles) {
+  const auto typeOf = [](const char* css) { return CssParser::parseInlineStyle(css).listStyleType; };
+  EXPECT_EQ(typeOf("list-style-type: cjk-decimal"), CssListStyleType::CjkDecimal);
+  EXPECT_EQ(typeOf("list-style-type: cjk-ideographic"), CssListStyleType::CjkIdeographic);
+  EXPECT_EQ(typeOf("list-style-type: japanese-informal"), CssListStyleType::JapaneseInformal);
+  EXPECT_EQ(typeOf("list-style-type: japanese-formal"), CssListStyleType::JapaneseFormal);
+  EXPECT_EQ(typeOf("list-style: Hiragana inside"), CssListStyleType::Hiragana);
+  EXPECT_EQ(typeOf("list-style-type: katakana"), CssListStyleType::Katakana);
+  EXPECT_EQ(typeOf("list-style-type: hiragana-iroha"), CssListStyleType::HiraganaIroha);
+  EXPECT_EQ(typeOf("list-style-type: katakana-iroha"), CssListStyleType::KatakanaIroha);
+  EXPECT_EQ(typeOf("list-style-type: upper-roman"), CssListStyleType::Decimal);
+  // The vertical rule table keeps the type in 4 bits.
+  CssParser::VerticalBlockStyle vs =
+      CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle("list-style-type: katakana-iroha"));
+  EXPECT_EQ(vs.listType(), CssListStyleType::KatakanaIroha);
+}
+
 // A reopened book (a new parser) reads the collected table back instead of scanning the rules.
 TEST_F(CssParserTest, VerticalStylesSurviveAReopenPerFilter) {
   std::vector<CssParser::VerticalBlockRule> all, textOnly;

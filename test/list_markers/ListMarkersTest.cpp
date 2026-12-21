@@ -97,3 +97,67 @@ TEST(ListMarkers, TheLargestNumberFits) {
   ListMarker{CssListStyleType::Decimal, 65535}.format(text);
   EXPECT_STREQ(text, "65535");
 }
+
+namespace {
+std::string marker(const CssListStyleType type, const uint16_t number) {
+  char text[ListMarker::TEXT_SIZE] = "?";
+  ListMarker{type, number}.format(text);
+  return text;
+}
+}  // namespace
+
+TEST(ListMarkers, JapaneseAndChineseNumbers) {
+  using T = CssListStyleType;
+  EXPECT_EQ(marker(T::CjkDecimal, 0), "〇");
+  EXPECT_EQ(marker(T::CjkDecimal, 105), "一〇五");
+  EXPECT_EQ(marker(T::CjkDecimal, 65535), "六五五三五");
+
+  EXPECT_EQ(marker(T::JapaneseInformal, 0), "〇");
+  EXPECT_EQ(marker(T::JapaneseInformal, 3), "三");
+  EXPECT_EQ(marker(T::JapaneseInformal, 10), "十");
+  EXPECT_EQ(marker(T::JapaneseInformal, 21), "二十一");
+  EXPECT_EQ(marker(T::JapaneseInformal, 105), "百五");
+  EXPECT_EQ(marker(T::JapaneseInformal, 1110), "千百十");
+  EXPECT_EQ(marker(T::JapaneseInformal, 9999), "九千九百九十九");
+  EXPECT_EQ(marker(T::JapaneseInformal, 10000), "一〇〇〇〇");
+
+  EXPECT_EQ(marker(T::JapaneseFormal, 0), "零");
+  EXPECT_EQ(marker(T::JapaneseFormal, 10), "壱拾");
+  EXPECT_EQ(marker(T::JapaneseFormal, 105), "壱百伍");
+  EXPECT_EQ(marker(T::JapaneseFormal, 2030), "弐阡参拾");
+
+  EXPECT_EQ(marker(T::CjkIdeographic, 0), "零");
+  EXPECT_EQ(marker(T::CjkIdeographic, 10), "十");
+  EXPECT_EQ(marker(T::CjkIdeographic, 12), "十二");
+  EXPECT_EQ(marker(T::CjkIdeographic, 110), "一百一十");
+  EXPECT_EQ(marker(T::CjkIdeographic, 105), "一百零五");
+  EXPECT_EQ(marker(T::CjkIdeographic, 1005), "一千零五");
+  EXPECT_EQ(marker(T::CjkIdeographic, 1050), "一千零五十");
+  EXPECT_EQ(marker(T::CjkIdeographic, 2000), "二千");
+}
+
+TEST(ListMarkers, KanaCountWithoutAZero) {
+  using T = CssListStyleType;
+  EXPECT_EQ(marker(T::Hiragana, 1), "あ");
+  EXPECT_EQ(marker(T::Hiragana, 48), "ん");
+  EXPECT_EQ(marker(T::Hiragana, 49), "ああ");
+  EXPECT_EQ(marker(T::Katakana, 3), "ウ");
+  EXPECT_EQ(marker(T::HiraganaIroha, 3), "は");
+  EXPECT_EQ(marker(T::HiraganaIroha, 47), "す");
+  EXPECT_EQ(marker(T::HiraganaIroha, 48), "いい");
+  EXPECT_EQ(marker(T::KatakanaIroha, 1), "イ");
+  EXPECT_EQ(marker(T::Hiragana, 0), "0");
+  EXPECT_EQ(ListMarker({T::KatakanaIroha, 65535}).characterCount(), 3);
+  EXPECT_EQ(ListMarker({T::JapaneseInformal, 9999}).characterCount(), 7);
+}
+
+TEST(ListMarkers, JapaneseListsAreCounted) {
+  ListMarkers lists;
+  lists.open(1, true, CssListStyleType::Hiragana, "2");
+  EXPECT_EQ(next(lists), "い");
+  EXPECT_EQ(next(lists, CssListStyleType::CjkDecimal), "三");
+  EXPECT_EQ(next(lists, CssListStyleType::Disc), "•");
+  EXPECT_EQ(next(lists), "え");
+  lists.close(1);
+  EXPECT_EQ(next(lists, CssListStyleType::KatakanaIroha), "•");
+}

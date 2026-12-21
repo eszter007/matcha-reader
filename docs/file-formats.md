@@ -107,7 +107,8 @@ scan the whole rules cache again. It is deleted whenever `css_rules.cache` is wr
 
 Layout unchanged. In the block alignment byte, the alignment takes bits 0 and 1 and `white-space` bits 2 and 3:
 0 when the rule does not set it, 1 for `normal`, `nowrap` and `pre-line`, 2 for `pre`, `pre-wrap` and
-`break-spaces`.
+`break-spaces`. `list-style-type` + 1 can also be one of the Japanese and Chinese types, up to 13
+(`CssListStyleType::KatakanaIroha`).
 
 ### Version 3
 
@@ -155,7 +156,9 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 Binary layout unchanged. Attribute names in capitals (`CLASS=`, `STYLE=`, `ID=`, `HREF=`, `SRC=`, `START=`,
 `VALUE=`) are read like lower case. Text hidden by such a class or style is no longer counted in text offsets,
-as in vertical books. Cached pages are rebuilt.
+as in vertical books. A list with a Japanese or Chinese `list-style-type` (`cjk-decimal`, `cjk-ideographic`,
+`japanese-informal`, `japanese-formal`, `hiragana`, `katakana`, `hiragana-iroha`, `katakana-iroha`) shows
+its own numbers with 、 after them, such as 十一、 or い、. Cached pages are rebuilt.
 
 ### Version 130 (fork numbering)
 
@@ -813,7 +816,9 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 No change to the records. A bordered block whose text ends in the last column of a page has its closing line on
 that page. `ID=` and `HREF=` in capitals are read like `id=` and `href=`. A line end in the source starts a new
 column only inside `<pre>` or `white-space: pre`, `pre-wrap` or `break-spaces`. Elsewhere it is a space after a
-Latin letter and nothing after other text, as in a table cell. Text offsets are the same as before.
+Latin letter and nothing after other text, as in a table cell. A Japanese or Chinese list marker
+(`list-style-type: cjk-decimal`, `japanese-informal`, `hiragana` and others) is one `ListMarker` glyph for each
+character, one row each down the column, with an empty row before the text. Text offsets are the same as before.
 Cached chapters are laid out again.
 
 ### Version 171

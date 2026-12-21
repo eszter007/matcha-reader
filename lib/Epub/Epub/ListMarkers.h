@@ -7,23 +7,107 @@
 
 #include "css/CssStyle.h"
 
+// The Japanese and Chinese counter styles of CSS Counter Styles Level 3. Every character they use is three
+// bytes of UTF-8.
+namespace cjk_counter {
+
+inline constexpr char DECIMAL_DIGITS[] = "〇一二三四五六七八九";
+inline constexpr char CHINESE_DIGITS[] = "零一二三四五六七八九";
+inline constexpr char FORMAL_DIGITS[] = "零壱弐参四伍六七八九";
+inline constexpr char MARKERS[] = "十百千";
+inline constexpr char FORMAL_MARKERS[] = "拾百阡";
+inline constexpr char HIRAGANA[] =
+    "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん";
+inline constexpr char KATAKANA[] =
+    "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヰヱヲン";
+inline constexpr char HIRAGANA_IROHA[] =
+    "いろはにほへとちりぬるをわかよたれそつねならむうゐのおくやまけふこえてあさきゆめみしゑひもせす";
+inline constexpr char KATAKANA_IROHA[] =
+    "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス";
+inline constexpr size_t CHAR_BYTES = 3;
+
+// Appends character `index` of `chars` at `out`; returns the end.
+inline char* put(char* out, const char* chars, const unsigned index) {
+  for (size_t i = 0; i < CHAR_BYTES; i++) *out++ = chars[index * CHAR_BYTES + i];
+  return out;
+}
+
+// "一〇五": one digit for each decimal digit.
+inline char* digits(char* out, unsigned number) {
+  char reversed[5];
+  int count = 0;
+  do {
+    reversed[count++] = static_cast<char>(number % 10);
+    number /= 10;
+  } while (number > 0 && count < 5);
+  while (count > 0) out = put(out, DECIMAL_DIGITS, static_cast<unsigned>(reversed[--count]));
+  return out;
+}
+
+// "千二百五" style, for 0 to 9999. `oneBeforeMarker` writes the digit one before 十, 百 and 千 (壱拾, 一百), but
+// cjk-ideographic leaves it off from 10 to 19. `zeros`: one 零 stands for skipped places between digits.
+inline char* ideographic(char* out, const unsigned number, const char* digitChars, const char* markerChars,
+                         const bool oneBeforeMarker, const bool zeros) {
+  if (number == 0) return put(out, digitChars, 0);
+  static constexpr unsigned PLACES[] = {1000, 100, 10, 1};
+  bool started = false;
+  bool skipped = false;
+  for (int place = 0; place < 4; place++) {
+    const unsigned digit = number / PLACES[place] % 10;
+    if (digit == 0) {
+      skipped = started;
+      continue;
+    }
+    if (skipped && zeros) out = put(out, digitChars, 0);
+    skipped = false;
+    const bool marker = place < 3;
+    const bool tensOnly = place == 2 && !started && zeros;  // 十二 rather than 一十二
+    if (digit != 1 || !marker || (oneBeforeMarker && !tensOnly)) out = put(out, digitChars, digit);
+    if (marker) out = put(out, markerChars, static_cast<unsigned>(2 - place));
+    started = true;
+  }
+  return out;
+}
+
+// あ, い ... ん, then ああ, あい: a counter with no zero over `chars`. `number` is 1 or more.
+inline char* alphabetic(char* out, unsigned number, const char* chars, const unsigned count) {
+  char reversed[4];
+  int length = 0;
+  while (number > 0 && length < 4) {
+    number--;
+    reversed[length++] = static_cast<char>(number % count);
+    number /= count;
+  }
+  while (length > 0) out = put(out, chars, static_cast<unsigned char>(reversed[--length]));
+  return out;
+}
+
+}  // namespace cjk_counter
+
 // What a list item's marker says. Where it goes on the page is up to each reader.
 struct ListMarker {
-  // Enough for the longest marker, "65535", and a full stop after it.
-  static constexpr size_t TEXT_SIZE = 8;
+  // Enough for the longest marker, "九千九百九十九" (7 characters of 3 bytes), and a suffix of 3 bytes after it.
+  static constexpr size_t TEXT_SIZE = 28;
 
   CssListStyleType type = CssListStyleType::NoMarker;
-  uint16_t number = 0;  // Decimal only
+  uint16_t number = 0;  // counted types only
 
   [[nodiscard]] bool visible() const { return type != CssListStyleType::NoMarker; }
+  // Digits in one cell, "12".
   [[nodiscard]] bool isNumber() const { return type == CssListStyleType::Decimal; }
+  // Japanese or Chinese characters, "十二": one cell for each in a vertical column.
+  [[nodiscard]] bool isCjk() const { return type >= CssListStyleType::CjkDecimal; }
+  // Whether the item takes a number in the list's count.
+  [[nodiscard]] bool isCounted() const { return isNumber() || isCjk(); }
 
-  // "12" or a bullet; empty without a marker.
+  // "12", "十二" or a bullet; empty without a marker.
   void format(char (&out)[TEXT_SIZE]) const {
+    out[0] = '\0';
     const char* bullet = "";
+    char* end = out;
     switch (type) {
       case CssListStyleType::NoMarker:
-        break;
+        return;
       case CssListStyleType::Decimal:
         snprintf(out, sizeof(out), "%u", static_cast<unsigned>(number));
         return;
@@ -36,8 +120,59 @@ struct ListMarker {
       case CssListStyleType::Square:
         bullet = "\xe2\x96\xa0";  // ■
         break;
+      case CssListStyleType::CjkDecimal:
+        end = cjk_counter::digits(out, number);
+        break;
+      case CssListStyleType::CjkIdeographic:
+      case CssListStyleType::JapaneseInformal:
+      case CssListStyleType::JapaneseFormal: {
+        // Past 9999 these styles fall back to cjk-decimal.
+        if (number > 9999) {
+          end = cjk_counter::digits(out, number);
+          break;
+        }
+        const bool formal = type == CssListStyleType::JapaneseFormal;
+        const bool chinese = type == CssListStyleType::CjkIdeographic;
+        end = cjk_counter::ideographic(out, number,
+                                       formal    ? cjk_counter::FORMAL_DIGITS
+                                       : chinese ? cjk_counter::CHINESE_DIGITS
+                                                 : cjk_counter::DECIMAL_DIGITS,
+                                       formal ? cjk_counter::FORMAL_MARKERS : cjk_counter::MARKERS, formal || chinese,
+                                       chinese);
+        break;
+      }
+      case CssListStyleType::Hiragana:
+      case CssListStyleType::Katakana:
+      case CssListStyleType::HiraganaIroha:
+      case CssListStyleType::KatakanaIroha: {
+        // A kana counter has no zero: 0 falls back to decimal.
+        if (number == 0) {
+          snprintf(out, sizeof(out), "0");
+          return;
+        }
+        const bool iroha = type == CssListStyleType::HiraganaIroha || type == CssListStyleType::KatakanaIroha;
+        const char* chars = type == CssListStyleType::Hiragana        ? cjk_counter::HIRAGANA
+                            : type == CssListStyleType::Katakana      ? cjk_counter::KATAKANA
+                            : type == CssListStyleType::HiraganaIroha ? cjk_counter::HIRAGANA_IROHA
+                                                                      : cjk_counter::KATAKANA_IROHA;
+        end = cjk_counter::alphabetic(out, number, chars, iroha ? 47 : 48);
+        break;
+      }
+    }
+    if (end != out) {
+      *end = '\0';
+      return;
     }
     snprintf(out, sizeof(out), "%s", bullet);
+  }
+
+  // Characters of format(): what a vertical column gives the marker, one cell each.
+  [[nodiscard]] uint8_t characterCount() const {
+    char text[TEXT_SIZE];
+    format(text);
+    uint8_t count = 0;
+    for (const char* c = text; *c != '\0'; c++) count += (static_cast<uint8_t>(*c) & 0xC0) != 0x80;
+    return count;
   }
 };
 
@@ -70,11 +205,11 @@ class ListMarkers {
   [[nodiscard]] ListMarker nextItem(const std::optional<CssListStyleType> ownType, const char* value = nullptr) {
     if (count_ == 0) {
       const CssListStyleType type = ownType.value_or(CssListStyleType::Disc);
-      return {type == CssListStyleType::Decimal ? CssListStyleType::Disc : type, 0};
+      return {ListMarker{type, 0}.isCounted() ? CssListStyleType::Disc : type, 0};
     }
     List& list = lists_[count_ - 1];
     const CssListStyleType type = ownType.value_or(list.type);
-    if (type != CssListStyleType::Decimal) return {type, 0};
+    if (!ListMarker{type, 0}.isCounted()) return {type, 0};
     list.items = parseNumber(value).value_or(list.items + 1);
     return {type, static_cast<uint16_t>(std::clamp<int32_t>(list.items, 0, UINT16_MAX))};
   }

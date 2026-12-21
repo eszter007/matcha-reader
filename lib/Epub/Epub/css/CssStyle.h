@@ -103,8 +103,23 @@ enum class CssTextEmphasis : uint8_t {
 // font-variant(-caps): only small-caps is rendering-relevant on e-ink
 enum class CssFontVariant : uint8_t { Normal = 0, SmallCaps = 1 };
 
-// list-style-type: alphabetic/roman ordered types are approximated as Decimal
-enum class CssListStyleType : uint8_t { Disc = 0, Circle = 1, Square = 2, Decimal = 3, NoMarker = 4 };
+// list-style-type: alphabetic/roman ordered types are approximated as Decimal. The values from CjkDecimal on
+// are the Japanese and Chinese counter styles; the vertical rule table keeps a type in 4 bits.
+enum class CssListStyleType : uint8_t {
+  Disc = 0,
+  Circle = 1,
+  Square = 2,
+  Decimal = 3,
+  NoMarker = 4,
+  CjkDecimal = 5,        // 一〇
+  CjkIdeographic = 6,    // 十, 一百零五
+  JapaneseInformal = 7,  // 十, 百五
+  JapaneseFormal = 8,    // 壱拾, 壱百伍
+  Hiragana = 9,          // あ い う
+  Katakana = 10,         // ア イ ウ
+  HiraganaIroha = 11,    // い ろ は
+  KatakanaIroha = 12,    // イ ロ ハ
+};
 
 // Ink polarity for a block, distilled from `color` + `background-color` at PARSE time.
 //
