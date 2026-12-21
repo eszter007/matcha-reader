@@ -1,6 +1,7 @@
 #include "BookmarkSync.h"
 
 #include <ArduinoJson.h>
+#include <HalMemory.h>
 #include <KOReaderCredentialStore.h>
 #include <Logging.h>
 
@@ -22,6 +23,11 @@ constexpr size_t MAX_XPATH_LENGTH = 512;  // server limit
 constexpr size_t MAX_BOOKMARKS = 128;
 // Leaves room for every bookmark to receive a full-length name from the server later.
 constexpr size_t MAX_LIST_BYTES = 24 * 1024;
+
+// Left free after a remote bookmark is added: the connection's buffers are still on the heap.
+constexpr size_t GROW_HEAP_HEADROOM = 4096;
+// A heap block's overhead, counted for each string a bookmark allocates.
+constexpr size_t STRING_BLOCK_OVERHEAD = 16;
 
 // Approximate size of one bookmark in the bookmark file.
 size_t storedBytes(const BookmarkEntry& bookmark) {
@@ -95,6 +101,24 @@ bool pushNew(SyncRequest& sync, const std::string& url, JsonDocument& doc, std::
   return true;
 }
 
+bool blockFits(const size_t bytes) { return HalMemory::largestBlockFor(bytes) >= bytes + GROW_HEAP_HEADROOM; }
+
+// Room for one more bookmark: its strings, and a slot in both lists. The lists grow by PAGE_SIZE items at a
+// time; a full vector would double, holding the old block and one twice its size. Vectors and strings use
+// plain new, which aborts when it fails. False when the heap is short.
+bool roomForOneMore(std::vector<BookmarkEntry>& bookmarks, std::vector<uint64_t>& ids, const size_t stringBytes) {
+  const size_t count = std::min(MAX_BOOKMARKS, bookmarks.size() + PAGE_SIZE);
+  if (bookmarks.size() == bookmarks.capacity()) {
+    if (!blockFits(count * sizeof(BookmarkEntry))) return false;
+    bookmarks.reserve(count);
+  }
+  if (ids.size() == ids.capacity()) {
+    if (!blockFits(count * sizeof(uint64_t))) return false;
+    ids.reserve(count);
+  }
+  return blockFits(stringBytes);  // after the lists grew: they may have taken the block
+}
+
 // Applies one server item. ids mirrors bookmarks so a deletion, which carries no XPath, can be matched.
 void applyRemote(JsonObjectConst item, std::vector<BookmarkEntry>& bookmarks, std::vector<uint64_t>& ids,
                  bool& changed) {
@@ -147,10 +171,18 @@ void applyRemote(JsonObjectConst item, std::vector<BookmarkEntry>& bookmarks, st
     LOG_ERR("BKS", "Bookmark limit reached; remote bookmark skipped");
     return;
   }
+  const char* summary = item["summary"] | "";
+  const size_t stringBytes =
+      strlen(xpath) + strlen(summary) + (name ? strlen(name) : 0) + 3 * (1 + STRING_BLOCK_OVERHEAD);
+  // Skipped, not lost: every sync scans the server's list from the start.
+  if (!roomForOneMore(bookmarks, ids, stringBytes)) {
+    LOG_ERR("BKS", "Not enough heap; remote bookmark skipped");
+    return;
+  }
   BookmarkEntry entry;
   entry.xpath = xpath;
   entry.percentage = std::clamp(item["percentage"].as<float>(), 0.0f, 1.0f);
-  entry.summary = BookmarkUtil::sanitizeBookmarkSummary(item["summary"] | "");
+  entry.summary = BookmarkUtil::sanitizeBookmarkSummary(summary);
   entry.computedSpineIndex = item["si"] | static_cast<uint16_t>(0);
   entry.computedChapterPageCount = item["pc"] | static_cast<uint16_t>(0);
   entry.computedChapterProgress = item["pp"] | static_cast<uint16_t>(0);
