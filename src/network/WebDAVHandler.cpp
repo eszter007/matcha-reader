@@ -5,6 +5,7 @@
 #include <HiddenItems.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
+#include <SdCardFontRegistry.h>
 
 #include "ClippingStore.h"
 #include "ProtectedPaths.h"
@@ -52,6 +53,8 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
   (void)uri;
   if (raw.status == RAW_START) {
     _putPath = getRequestPath(server);
+    _putIsFont = SdCardFontRegistry::isInFontRoot(_putPath.c_str());
+    _putExisted = false;
     if (isProtectedPath(_putPath)) {
       _putOk = false;
       return;
@@ -68,6 +71,11 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
     }
 
     if (_putFile) _putFile.close();
+    // Restore the old font before its .part file is overwritten: this upload can fail too.
+    if (_putIsFont && !SdCardFontRegistry::prepareReplace(_putPath.c_str())) {
+      _putOk = false;
+      return;
+    }
     _putExisted = Storage.exists(_putPath.c_str());
 
     if (_putExisted) {
@@ -81,7 +89,7 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
     }
 
     // Write to a temp file to avoid destroying the original on failed upload
-    String tempPath = _putPath + ".davtmp";
+    String tempPath = putTempPath(_putPath);
     Storage.remove(tempPath.c_str());
     _putOk = Storage.openFileForWrite("DAV", tempPath, _putFile);
     LOG_DBG("DAV", "PUT START: %s", _putPath.c_str());
@@ -99,15 +107,14 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
     // close() writes the final size: a failed close must not replace the original.
     if (_putFile && !_putFile.close()) _putOk = false;
     if (_putOk) {
-      String tempPath = _putPath + ".davtmp";
-      _putOk = Storage.replaceFile(tempPath.c_str(), _putPath.c_str());
+      _putOk = _putIsFont ? SdCardFontRegistry::replaceFont(_putPath.c_str())
+                          : Storage.replaceFile(putTempPath(_putPath).c_str(), _putPath.c_str());
     }
     LOG_DBG("DAV", "PUT END: %u bytes, ok=%d", raw.totalSize, _putOk);
 
   } else if (raw.status == RAW_ABORTED) {
     if (_putFile) _putFile.close();
-    String tempPath = _putPath + ".davtmp";
-    Storage.remove(tempPath.c_str());
+    removePutTemp(_putPath);
     _putOk = false;
   }
 }
@@ -398,9 +405,8 @@ void WebDAVHandler::handlePut(WebServer& s) {
   }
 
   if (!_putOk) {
-    String tempPath = path + ".davtmp";
     // A failed replace may already have removed the original; the temp is then the only copy.
-    if (!_putExisted || Storage.exists(path.c_str())) Storage.remove(tempPath.c_str());
+    if (!_putExisted || Storage.exists(path.c_str())) removePutTemp(path);
     s.send(500, "text/plain", "Write failed - incomplete upload or disk full");
     return;
   }
@@ -410,6 +416,12 @@ void WebDAVHandler::handlePut(WebServer& s) {
   if (library::isLibraryBookFile(path.c_str())) library::markLibraryIndexDirty();
   s.send(_putExisted ? 204 : 201);
   LOG_DBG("DAV", "PUT complete: %s", path.c_str());
+}
+
+void WebDAVHandler::removePutTemp(const String& path) const {
+  // After an interrupted font replace, the font scan needs the .part file to restore the old font.
+  if (_putIsFont && SdCardFontRegistry::isReplaceInterrupted(path.c_str())) return;
+  Storage.remove(putTempPath(path).c_str());
 }
 
 // ── DELETE ───────────────────────────────────────────────────────────────────

@@ -27,6 +27,7 @@
 #include "src/activities/settings/TextSettingsPreview.h"
 #include "src/clippings/ClippingText.h"
 #include "src/util/ParagraphIndentMigration.h"
+#include "test/ScopedTempDir.h"
 
 // ChapterHtmlSlimParser.h and its own includes' STL dependencies, explicit here so the
 // macro below never rewrites an as-yet-unincluded header's own `template <class T>` into
@@ -91,10 +92,14 @@ void captureLine(const TextBlock& block) {
   stubLineXPos.push_back(std::move(xpos));
 }
 
-// A hardcoded "/tmp" isn't portable (Windows runners, sandboxes without a writable /tmp) --
-// mirrors the css_parser test's use of std::filesystem::temp_directory_path().
+// This process's own folder: ctest runs each test as a process, and other test runs share the temp folder.
+const std::filesystem::path& testDir() {
+  static const ScopedTempDir dir;
+  return dir.path();
+}
+
 std::string cssCacheDir() {
-  const auto dir = std::filesystem::temp_directory_path() / "chapter-html-slim-parser-test";
+  const auto dir = testDir() / "chapter-html-slim-parser-test";
   std::filesystem::create_directories(dir);
   return dir.string();
 }
@@ -133,7 +138,7 @@ class ChapterHtmlSlimParserTest : public ::testing::TestWithParam<const char*> {
   std::string parseToParagraphText(const std::string& body) {
     const std::string html = "<html><body>" + body + "</body></html>";
     const std::string testId = std::to_string(std::hash<std::string>{}(html));
-    const auto tempDir = std::filesystem::temp_directory_path();
+    const auto tempDir = testDir();
     filepath = (tempDir / ("crosspoint-clipping-paragraphs-" + testId + ".xhtml")).string();
     {
       HalFile file;
@@ -230,7 +235,7 @@ TEST_F(ChapterHtmlSlimParserTest, StreamsGifDimensionsWithoutExtractingPayload) 
   parser.epub = std::make_shared<Epub>();
   parser.epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0};
   parser.imageRendering = 0;
-  const auto imagePath = std::filesystem::temp_directory_path() / "crosspoint-gif-probe-0.gif";
+  const auto imagePath = testDir() / "crosspoint-gif-probe-0.gif";
   std::filesystem::remove(imagePath);
   parser.imageBasePath = imagePath.string().substr(0, imagePath.string().size() - 5);
   Epub::enableGifProbeForTest = true;
@@ -311,7 +316,7 @@ TEST_F(ChapterHtmlSlimParserTest, UnequalTableCellsAndRubySurvivePageBreaks) {
 }
 
 TEST_F(ChapterHtmlSlimParserTest, PageImageDeserializeRejectsMissingImageBlock) {
-  const auto path = std::filesystem::temp_directory_path() / "crosspoint-missing-image-cache.bin";
+  const auto path = testDir() / "crosspoint-missing-image-cache.bin";
   {
     HalFile output;
     ASSERT_TRUE(output.open(path.c_str(), "wb"));
@@ -511,8 +516,8 @@ class DropCapTest : public ::testing::Test {
   // Its own directory per test: ctest runs these as CONCURRENT PROCESSES (`ctest -j` in
   // ci.yml), so a shared stylesheet path lets one case read the CSS another just wrote.
   std::string caseDir() const {
-    const auto dir = std::filesystem::temp_directory_path() /
-                     ("matcha-dropcap-" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+    const auto dir =
+        testDir() / ("matcha-dropcap-" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
     std::filesystem::create_directories(dir);
     return dir.string();
   }
@@ -1364,7 +1369,7 @@ TEST(TextSpacingLayout, CachedPageRestoresSpacing) {
   ParsedText text(false, false, style);
   text.addWord("一二三", EpdFontFamily::REGULAR);
   text.addWord("四五", EpdFontFamily::REGULAR);
-  const auto path = (std::filesystem::temp_directory_path() / "crosspoint-text-spacing.bin").string();
+  const auto path = (testDir() / "crosspoint-text-spacing.bin").string();
   unsigned lines = 0;
   text.layoutAndExtractLines(
       renderer, 0, 200,
@@ -1662,8 +1667,8 @@ class ChapterPagingTest : public ::testing::Test {
   std::vector<std::unique_ptr<Page>> pageObjects;
 
   std::string caseDir() const {
-    const auto dir = std::filesystem::temp_directory_path() /
-                     ("matcha-paging-" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+    const auto dir =
+        testDir() / ("matcha-paging-" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
     std::filesystem::create_directories(dir);
     return dir.string();
   }
@@ -2386,7 +2391,7 @@ std::string writeFullPage(const char* name) {
   page.elements.push_back(std::make_unique<PageBox>(30, 40, uint8_t{0x1F}, 5, 6));
   page.addFootnote("1", "notes.xhtml#a-footnote-with-a-long-name");
   EXPECT_TRUE(page.addLink("chapter2.xhtml", 1, 2, 3, 4));
-  const auto path = (std::filesystem::temp_directory_path() / name).string();
+  const auto path = (testDir() / name).string();
   HalFile out;
   EXPECT_TRUE(out.open(path.c_str(), "wb"));
   EXPECT_TRUE(page.serialize(out));
@@ -2446,7 +2451,7 @@ TEST(PageRecord, NoMemoryForAFieldIsLowMemory) {
 TEST(PageRecord, ReadsMoreElementsThanItReservesAtFirst) {
   Page page;
   for (int i = 0; i < 600; ++i) page.elements.push_back(std::make_unique<PageHorizontalRule>(30, 2, 3, i));
-  const auto path = (std::filesystem::temp_directory_path() / "crosspoint-page-many.bin").string();
+  const auto path = (testDir() / "crosspoint-page-many.bin").string();
   {
     HalFile out;
     ASSERT_TRUE(out.open(path.c_str(), "wb"));

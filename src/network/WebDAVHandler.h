@@ -17,6 +17,7 @@ class WebDAVHandler : public RequestHandler {
   String _putPath;
   bool _putOk = false;
   bool _putExisted = false;
+  bool _putIsFont = false;
 
   // WebDAV method handlers
   void handleOptions(WebServer& s);
@@ -30,6 +31,11 @@ class WebDAVHandler : public RequestHandler {
   void handleCopy(WebServer& s);
   void handleLock(WebServer& s);
   void handleUnlock(WebServer& s);
+
+  // The upload goes to this file first. A font uses "<font>.part", as a web upload does, so the font
+  // scan can finish an interrupted replace.
+  String putTempPath(const String& path) const { return path + (_putIsFont ? ".part" : ".davtmp"); }
+  void removePutTemp(const String& path) const;
 
   // Utilities
   String getRequestPath(WebServer& s) const;

@@ -28,10 +28,7 @@ bool FontUpload::begin(const char* path, const bool vector) {
   bufferPos = 0;
   failure = CARD_ERROR;
   // Restore the old font before its .part file is overwritten: this upload can fail too.
-  if (SdCardFontRegistry::isReplaceInterrupted(fontPath) && !Storage.recoverWrittenFile(path)) {
-    LOG_ERR("WEB", "Could not restore font: %s", path);
-    return false;
-  }
+  if (!SdCardFontRegistry::prepareReplace(fontPath)) return false;
 
   buffer = makeUniqueNoThrow<uint8_t[]>(BUFFER_SIZE);
   if (!buffer) {

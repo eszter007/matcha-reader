@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "test/ScopedTempDir.h"
+
 namespace {
 using Bytes = std::vector<uint8_t>;
 constexpr int WIDTH = 129;
@@ -86,15 +88,9 @@ uint32_t le32(const Bytes& bytes, size_t offset) {
 
 class PngToBmpTest : public ::testing::Test {
  protected:
-  std::filesystem::path path = std::filesystem::temp_directory_path() /
-                               ("crosspoint-png-to-bmp-" + std::to_string(CROSSPOINT_ACCELERATED_IMAGES) + "-" +
-                                ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".png");
+  const ScopedTempDir tempDir;
+  const std::filesystem::path path = tempDir.path() / "image.png";
   HalFile file;
-
-  void TearDown() override {
-    file.close();
-    std::filesystem::remove(path);
-  }
 
   void openPng(const Bytes& png) {
     file.close();
