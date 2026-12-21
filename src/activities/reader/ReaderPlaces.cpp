@@ -6,10 +6,12 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <StaticMutex.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <mutex>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -17,6 +19,9 @@
 #include "activities/RenderLock.h"
 
 namespace {
+// The render task notes recent pages; the main loop reads them for the menu. One reader is open at a time.
+StaticMutex recentPagesMutex;
+
 // Version 1: a text offset in a vertical book counted <br> and gaiji replacements and left out entities.
 constexpr uint8_t JUMP_OLD_COUNTING_VERSION = 1;
 constexpr uint8_t JUMP_FILE_VERSION = 2;
@@ -179,12 +184,12 @@ void ReaderPlaces::noteRecentPage(const int spineIndex, const int page, const in
     place.hour = static_cast<uint8_t>(local.tm_hour);
     place.minute = static_cast<uint8_t>(local.tm_min);
   }
-  std::lock_guard<std::mutex> lock(recentPagesMutex);
+  std::lock_guard<StaticMutex> lock(recentPagesMutex);
   recentPages.note(place, millis());
 }
 
 bool ReaderPlaces::hasRecentPages() const {
-  std::lock_guard<std::mutex> lock(recentPagesMutex);
+  std::lock_guard<StaticMutex> lock(recentPagesMutex);
   return recentPages.count() > 1;
 }
 
@@ -203,7 +208,7 @@ std::vector<std::string> ReaderPlaces::recentPageLabels(const Epub* epub) const 
   // takes (EpubReaderActivity::saveProgress -> noteRecentPage) while it holds the render lock.
   std::vector<RecentPages::Place> places;  // off the stack: a few dozen bytes, only while a menu opens
   {
-    std::lock_guard<std::mutex> lock(recentPagesMutex);
+    std::lock_guard<StaticMutex> lock(recentPagesMutex);
     places.reserve(RecentPages::MAX_PLACES);
     // Place 0 is the page on screen.
     for (int i = 1; i < recentPages.count(); i++) places.push_back(recentPages.at(i));
@@ -266,7 +271,7 @@ std::vector<std::string> ReaderPlaces::recentPageLabels(const Epub* epub) const 
 }
 
 bool ReaderPlaces::recentPageTarget(const int index, ProgressChangeResult& target) const {
-  std::lock_guard<std::mutex> lock(recentPagesMutex);
+  std::lock_guard<StaticMutex> lock(recentPagesMutex);
   // Labels skip place 0, the page on screen.
   const int placeIndex = index + 1;
   if (index < 0 || placeIndex >= recentPages.count()) return false;
@@ -283,7 +288,7 @@ void ReaderPlaces::saveRecentPages(const std::string& cachePath) const {
   uint8_t data[RecentPages::MAX_SERIALIZED_SIZE];
   size_t size = 0;
   {
-    std::lock_guard<std::mutex> lock(recentPagesMutex);
+    std::lock_guard<StaticMutex> lock(recentPagesMutex);
     size = recentPages.serialize(data, sizeof(data));
   }
   if (size == 0) return;
@@ -299,7 +304,7 @@ void ReaderPlaces::loadRecentPages(const std::string& cachePath, const int spine
   uint8_t data[RecentPages::MAX_SERIALIZED_SIZE];
   if (!Storage.openFileForRead("ERS", path, f)) return;
   const int size = f.read(data, sizeof(data));
-  std::lock_guard<std::mutex> lock(recentPagesMutex);
+  std::lock_guard<StaticMutex> lock(recentPagesMutex);
   if (size <= 0 || !recentPages.deserialize(data, static_cast<size_t>(size), spineCount, verticalBook)) {
     LOG_ERR("ERS", "Ignoring unreadable recent.bin (%d bytes)", size);
   }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <StaticMutex.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -29,7 +31,7 @@ class VerticalChapterLoad {
   bool pageDrawn() const { return drawn.load(std::memory_order_relaxed); }
 
   void begin(const int targetPage) {
-    const std::lock_guard<std::mutex> guard(turnMutex);
+    const std::lock_guard<StaticMutex> guard(turnMutex());
     clearPages();
     currentPage.store(targetPage, std::memory_order_relaxed);
     state.store(State::Loading, std::memory_order_relaxed);
@@ -44,7 +46,7 @@ class VerticalChapterLoad {
   // The layout ended between frames. Returns the page to land on: a forward turn not served yet wins
   // over the page on screen. pendingRequest is the section's own unserved page, NO_PAGE for none.
   int finishBetweenFrames(const int pendingRequest) {
-    const std::lock_guard<std::mutex> guard(turnMutex);
+    const std::lock_guard<StaticMutex> guard(turnMutex());
     const int requested = turnTarget != NO_PAGE ? turnTarget : pendingRequest;
     turnTarget = NO_PAGE;
     state.store(State::Finished, std::memory_order_relaxed);
@@ -68,9 +70,9 @@ class VerticalChapterLoad {
 
   // The section is gone, and everything noted here was about it.
   void drop() {
-    // Nothing to forget, as in every horizontal book: leave the mutex alone, its first lock allocates.
+    // Nothing to forget, as in every horizontal book.
     if (state.load(std::memory_order_relaxed) == State::Idle && page() == NO_PAGE) return;
-    const std::lock_guard<std::mutex> guard(turnMutex);
+    const std::lock_guard<StaticMutex> guard(turnMutex());
     clearPages();
     if (state.load(std::memory_order_relaxed) != State::Idle) state.store(State::Dropped, std::memory_order_relaxed);
   }
@@ -84,7 +86,7 @@ class VerticalChapterLoad {
   // renumbering cannot fall between the two. False when there is no page to count from.
   template <typename Request>
   bool turnForward(Request&& request) {
-    const std::lock_guard<std::mutex> guard(turnMutex);
+    const std::lock_guard<StaticMutex> guard(turnMutex());
     const int shown = page();
     if (shown < 0) return false;
     turnTarget = shown + 1;
@@ -96,7 +98,7 @@ class VerticalChapterLoad {
   // The layout reached this page and shows it; call before drawing, which takes a second or more, so
   // a press meanwhile asks for the page after it.
   void reachPage(const int index) {
-    const std::lock_guard<std::mutex> guard(turnMutex);
+    const std::lock_guard<StaticMutex> guard(turnMutex());
     if (!pageDrawn() && turnTarget == NO_PAGE && index != page()) strayPage = index;
     currentPage.store(index, std::memory_order_relaxed);
     if (index >= turnTarget) turnTarget = NO_PAGE;
@@ -105,7 +107,7 @@ class VerticalChapterLoad {
   // The first page shown was not the one asked for, which did not fit in memory, and the reader has not
   // turned since.
   bool strayedTo(const int index) {
-    const std::lock_guard<std::mutex> guard(turnMutex);
+    const std::lock_guard<StaticMutex> guard(turnMutex());
     return index >= 0 && index == strayPage;
   }
 
@@ -115,7 +117,7 @@ class VerticalChapterLoad {
   // moves the caller's own pages under the same lock, with shift(page) as the rule.
   template <typename Renumber>
   void shiftPages(const int delta, Renumber&& renumber) {
-    const std::lock_guard<std::mutex> guard(turnMutex);
+    const std::lock_guard<StaticMutex> guard(turnMutex());
     const auto shift = [delta](const int index) { return index >= 0 ? std::max(0, index + delta) : index; };
     renumber(shift);
     turnTarget = shift(turnTarget);
@@ -125,7 +127,7 @@ class VerticalChapterLoad {
   // Forgets the page the layout drew. True when it is the one the finished chapter landed on, so the
   // screen is already right.
   bool takeDrawnPage(const int landedPage) {
-    const std::lock_guard<std::mutex> guard(turnMutex);
+    const std::lock_guard<StaticMutex> guard(turnMutex());
     const bool same = pageDrawn() && page() == landedPage;
     drawn.store(false, std::memory_order_relaxed);
     currentPage.store(NO_PAGE, std::memory_order_relaxed);
@@ -150,5 +152,9 @@ class VerticalChapterLoad {
   int turnTarget = NO_PAGE;         // the page the last unserved forward turn asked for; under turnMutex
   int strayPage = NO_PAGE;          // see strayedTo(); under turnMutex
   // Orders a turn (loop task) against the layout's page (render or loop task). Held for a few stores.
-  std::mutex turnMutex;
+  // Shared: one reader, so one load, at a time.
+  static StaticMutex& turnMutex() {
+    static StaticMutex mutex;
+    return mutex;
+  }
 };

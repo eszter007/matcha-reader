@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -75,6 +74,5 @@ class ReaderPlaces {
   Link links[MAX_LINKS];
   int linkDepth = 0;
   std::optional<JumpOrigin> jumpOrigin;
-  RecentPages recentPages;
-  mutable std::mutex recentPagesMutex;
+  RecentPages recentPages;  // guarded by recentPagesMutex in ReaderPlaces.cpp
 };

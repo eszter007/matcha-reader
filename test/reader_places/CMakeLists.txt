@@ -32,6 +32,7 @@ target_include_directories(ReaderPlacesTest BEFORE PRIVATE
   ${REPO_ROOT}/src
   ${REPO_ROOT}/src/activities/reader
   ${REPO_ROOT}/lib/I18n
+  ${REPO_ROOT}/lib/Memory
 )
 
 target_link_libraries(ReaderPlacesTest PRIVATE
