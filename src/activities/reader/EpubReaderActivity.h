@@ -35,6 +35,7 @@
 #include "ReaderPanelControls.h"
 #include "ReaderPlaces.h"
 #include "ReaderToolbarUi.h"
+#include "RenderYield.h"
 #include "SavedVerticalTextCheck.h"
 #include "VerticalChapterLoad.h"
 #include "components/OptionPopup.h"
@@ -209,24 +210,17 @@ class EpubReaderActivity final : public ReaderActivity {
   // page has footnotes.
   bool refreshSectionFootnotesIfBuilt();
 
+  RenderYield yield_{mappedInput};
+
   // --- Background image-cache warm (render-task tail) ---
   // After a page is fully displayed, the render task warms the NEXT page's image .pxc pixel
   // cache in place (ImageBlock::warmCache, cacheOnly decode) so landing on a full-page
   // illustration is a cache read instead of a multi-second decode. No extra task: the warm
-  // runs at the tail of render(), still holding the RenderLock, and gets out of the way via
-  // cooperative cancellation with two signals polled per decode block:
-  //   1. imageWarmInputStamp_ -- bumped by the loop task on ANY button press (and in
-  //      pageTurn() for tilt/auto turns) BEFORE any handler can push/pop an activity or take
-  //      the RenderLock, so those blocking acquires only ever wait one decode block.
-  //   2. the render task's own pending task-notification value -- a queued render (page turn
-  //      already requested, requestUpdateAndWait from another task) cancels the warm even
-  //      when no new button press is involved.
-  std::atomic<uint32_t> imageWarmInputStamp_{0};
+  // runs at the tail of render(), still holding the RenderLock, and gives way to input between
+  // decode blocks (yield_).
   // Set from when the render tail prepares pictures of pages not on screen until the next render: an automatic
   // turn may stop it.
   std::atomic<bool> imageWarmAhead_{false};
-  uint32_t imageWarmStampSnapshot_ = 0;  // render task only: stamp value at warm start
-  uint32_t renderInputStamp_ = 0;        // render task only: stamp value when render() began
   // The chapter whose image caches the idle warm visits page by page, so later render tails only check
   // the pages around the reader. Render task only.
   struct ImageWarmScope {
@@ -296,19 +290,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // Cache-only decode of a PNG whose decoder does not fit the heap, inside a framebuffer loan.
   ImageBlock::WarmResult warmImageWithFramebufferLoan(const ImageBlock& block);
   bool imageWarmHeapOk() const;
-  static bool imageWarmShouldCancel(const void* ctx);
-  // True when the next turn has already been requested: a button is physically down, or a render
-  // is queued on this task. Call from the render task only.
-  //
-  // Gate SPECULATIVE tail work on this -- work whose only value is to make the NEXT render
-  // faster. It runs on the render task, so it delays the render it is preparing for; when the
-  // reader is paging rapidly the page it prepared is skipped past anyway.
-  //
-  // Do NOT gate work whose absence has a cost of its own. Two that must stay unconditional, both
-  // learned the hard way: silentIndexNextChapterIfNeeded() (skipping defers a chapter build into
-  // the reader's path, seconds with an Indexing popup) and saveProgress() (the record is restored
-  // from by the progress-sync path, so a stale one snaps the reader backwards mid-skim).
-  bool nextTurnAlreadyRequested() const;
   // Shared tail of both render paths: next-chapter index, neighbour-page glyph warm, progress
   // save. `vertical` selects the section type; the margins are used by the horizontal warm only.
   // Safe to call inside an async refresh window -- nothing here touches the framebuffer.
@@ -800,7 +781,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // To the next chapter, or back to the start of this one and then to the one before. Only the sign
   // of amount counts.
   bool skipPages(int amount) override;
-  void interruptBackgroundWork() override { imageWarmInputStamp_.fetch_add(1, std::memory_order_relaxed); }
+  void interruptBackgroundWork() override { yield_.inputArrived(); }
   void loadCachedBookmarks();
   // Toggles the bookmark on the shown page. False when there is no page to mark, so no message to show;
   // true also when the bookmarks could not be read, for the failure message.

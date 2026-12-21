@@ -819,7 +819,7 @@ void EpubReaderActivity::openClippings() {
 }
 
 void EpubReaderActivity::cancelImageWork() {
-  imageWarmInputStamp_.fetch_add(1, std::memory_order_relaxed);
+  yield_.inputArrived();
   const bool refineWasPending =
       pendingImageRefine_.exchange(NO_IMAGE_REFINE, std::memory_order_relaxed) != NO_IMAGE_REFINE;
   requestedImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
@@ -2500,7 +2500,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
 
   // Tilt- and auto-page-turn calls reach here without a button press, so the loop()-side stamp
   // bump didn't fire -- cancel a running image warm before blocking on the RenderLock it holds.
-  imageWarmInputStamp_.fetch_add(1, std::memory_order_relaxed);
+  yield_.inputArrived();
   pendingImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
   requestedImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
   // The render task draws, replaces and drops the chapter.
@@ -3425,11 +3425,11 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   verticalLoad_.renderStarted();
   // Here rather than in renderContents(), so vertical pages get the reading waveform too.
   const ReaderUtils::ReaderRefreshScope readerRefresh;
-  // Presses from here on are what the speculative tail gives way to (nextTurnAlreadyRequested,
+  // Presses from here on are what the speculative tail gives way to (RenderYield::turnRequested(),
   // the image warm). Sampled at the START: a menu press made while this page was still
   // refreshing came before the tail began, and the tail then warmed the next page for seconds
   // while the menu waited (device log: 6.4s from press to menu).
-  renderInputStamp_ = imageWarmInputStamp_.load(std::memory_order_relaxed);
+  yield_.renderStarted();
   imageWarmAhead_.store(false, std::memory_order_relaxed);
   // Overlay work the loop task could not do while this task held the lock.
   if (paintOwedOverlay()) return;
@@ -3837,7 +3837,7 @@ void EpubReaderActivity::presentVerticalPage(const ShownVerticalPage& shown, con
   // elsewhere (the X4 Pro's UC8279) AA pages take the blocking displayGrayscaleBase() below.
   const bool overlapRefresh =
       !shown.picturesShown && renderer.supportsAsyncRefresh() && (!textAa || grayscale.asyncBase);
-  const uint32_t grayInputStamp = imageWarmInputStamp_.load(std::memory_order_relaxed);
+  const uint32_t grayInputStamp = yield_.stamp();
   if (!shown.picturesShown) {  // image pages already displayed (double-fast + grayscale planes)
     renderStatusBar();
     // A cleanup refresh is never overlapped: its preconditioning must run before the planes.
@@ -3851,7 +3851,7 @@ void EpubReaderActivity::presentVerticalPage(const ShownVerticalPage& shown, con
   // next-page work, so they land as soon after the text as on a horizontal page. The pass checks
   // for input between its steps, so a turn pressed meanwhile is not held behind it.
   if (textAa && !overlapRefresh) {
-    imageWarmStampSnapshot_ = grayInputStamp;
+    yield_.watchFrom(grayInputStamp);
     renderVerticalGrayPlanes(/*withText=*/true, /*withImages=*/false);
   }
   // A vertical page counts as rendered too: the book becomes Continue Reading / Recent once
@@ -3864,7 +3864,7 @@ void EpubReaderActivity::presentVerticalPage(const ShownVerticalPage& shown, con
   if (overlapRefresh || shown.refreshRunning) renderer.waitRefreshComplete();
 
   if (textAa && overlapRefresh) {
-    imageWarmStampSnapshot_ = grayInputStamp;  // a key pressed since the render abandons the grays
+    yield_.watchFrom(grayInputStamp);  // a key pressed since the render abandons the grays
     renderVerticalGrayPlanes(/*withText=*/true, /*withImages=*/false);
   }
 
@@ -4056,7 +4056,7 @@ EpubReaderActivity::SilentBuildResult EpubReaderActivity::buildChapterSilently(c
                                                                                const uint16_t viewportHeight) {
   if (useVerticalText()) {
     VerticalSection next(epub, spineIndex, renderer);
-    next.setBuildCancelHook(this, &EpubReaderActivity::imageWarmShouldCancel);
+    next.setBuildCancelHook(&yield_, &RenderYield::shouldStop);
     if (next.createSectionFile(readerSpec(viewportWidth, viewportHeight))) {
       return SilentBuildResult::Built;
     }
@@ -4075,7 +4075,7 @@ EpubReaderActivity::SilentBuildResult EpubReaderActivity::buildChapterSilently(c
   next.loadSectionFile(spec);
   if (!next.startBuild(spec)) return SilentBuildResult::Failed;
   while (!next.isBuildComplete()) {
-    if (imageWarmShouldCancel(this)) return SilentBuildResult::Cancelled;
+    if (yield_.shouldStop()) return SilentBuildResult::Cancelled;
     if (!next.buildSomeMore(0, SLICE_MS)) return SilentBuildResult::Failed;
   }
   return SilentBuildResult::Built;
@@ -4161,7 +4161,7 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
   // The build owns the render task for as long as it runs -- up to 18 s on a 282-page vertical
   // chapter, measured. Like every other tail task it yields the task back on a button press; the
   // foreground build that then runs early-renders, so the reader sees the page in seconds.
-  imageWarmStampSnapshot_ = imageWarmInputStamp_.load(std::memory_order_relaxed);
+  yield_.watchFromNow();
   switch (buildChapterSilently(nextSpineIndex, viewportWidth, viewportHeight)) {
     case SilentBuildResult::Built:
       break;
@@ -4211,11 +4211,11 @@ void EpubReaderActivity::moveTo(const int spineIndex, PlaceToOpen place) {
 }
 
 // Speculative + bookkeeping work that runs while the finished page is on screen. Order and gating
-// here are load-bearing; see nextTurnAlreadyRequested() in the header for the rule.
+// here are load-bearing; see RenderYield::turnRequested() for the rule.
 void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const uint16_t viewportHeight,
                                            const bool vertical, const int marginLeft, const int marginTop,
                                            const bool keptEarlyPage) {
-  const bool skimming = nextTurnAlreadyRequested();
+  const bool skimming = yield_.turnRequested();
 
   // FIRST, and not gated on `skimming`. Builds the next chapter's section cache while the last pages of this
   // one are on screen; without it a chapter transition pays a multi-second foreground build with
@@ -4233,11 +4233,11 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   if (!chapterBuilding && !overlayDrawn()) silentIndexNextChapterIfNeeded(viewportWidth, viewportHeight);
   // That build lent the framebuffer. Put the page back for what is drawn over it next: the toolbar, or a
   // transparent sleep screen. Only with no refresh running, and before the warm, whose glyphs it would drop.
-  if (keptEarlyPage && renderer.frameBufferContentsStale() && !nextTurnAlreadyRequested()) drawVerticalPageIntoBuffer();
+  if (keptEarlyPage && renderer.frameBufferContentsStale() && !yield_.turnRequested()) drawVerticalPageIntoBuffer();
 
   // The build above can run for seconds. Input may have arrived after the first sample, so check
   // again before starting another speculative SD/font operation in front of that request.
-  const bool skipPrewarm = skimming || chapterBuilding || nextTurnAlreadyRequested();
+  const bool skipPrewarm = skimming || chapterBuilding || yield_.turnRequested();
 
   // Warm the neighbouring page's glyphs so the next turn renders from RAM instead of paying the
   // scan plus SD bulk load at button time. Direction-adaptive: the next page after a forward
@@ -4297,29 +4297,6 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   }
 }
 
-bool EpubReaderActivity::nextTurnAlreadyRequested() const {
-  // Reading this task's own notification VALUE without side effects: ulTaskNotifyValueClear with
-  // zero bits to clear is a pure read (xTaskNotifyAndQuery is NOT -- even with eNoAction it
-  // stamps the notification state). Same signal imageWarmShouldCancel() uses, minus its input
-  // stamp, which is only meaningful once warmNextPageImageCache() has taken its snapshot.
-  return mappedInput.anyButtonDownRaw() || ulTaskNotifyValueClear(nullptr, 0) > 0 ||
-         imageWarmInputStamp_.load(std::memory_order_relaxed) != renderInputStamp_;
-}
-
-bool EpubReaderActivity::imageWarmShouldCancel(const void* ctx) {
-  const auto* self = static_cast<const EpubReaderActivity*>(ctx);
-  if (self->mappedInput.anyButtonDownRaw()) return true;
-  if (self->imageWarmInputStamp_.load(std::memory_order_relaxed) != self->imageWarmStampSnapshot_) {
-    return true;
-  }
-  // A queued render (page turn already requested before the warm started, subactivity render,
-  // requestUpdateAndWait from another task) is a pending task notification on the render task.
-  // The warm runs ON the render task, so read our own notification VALUE without side effects:
-  // ulTaskNotifyValueClear with zero bits to clear is a pure read. (xTaskNotifyAndQuery is NOT
-  // -- even with eNoAction it is still a notify and stamps the notification state.)
-  return ulTaskNotifyValueClear(nullptr, 0) > 0;
-}
-
 bool EpubReaderActivity::imageWarmHeapOk() const {
   const uint32_t largest = ESP.getMaxAllocHeap();
   return largest >= IMAGE_WARM_MIN_ALLOC || (largest >= IMAGE_WARM_LOAN_MIN_ALLOC && renderer.hasFrameBuffer());
@@ -4344,7 +4321,7 @@ ImageBlock::WarmResult EpubReaderActivity::warmImageWithFramebufferLoan(const Im
   ImageBlock::WarmResult result;
   {
     GfxRenderer::FrameBufferLoan loan(renderer);
-    result = block.warmCache(renderer, &imageWarmShouldCancel, this, /*decoderInLentFramebuffer=*/true);
+    result = block.warmCache(renderer, &RenderYield::shouldStop, &yield_, /*decoderInLentFramebuffer=*/true);
   }
 
   frame = renderer.getFrameBuffer();
@@ -4378,7 +4355,7 @@ bool EpubReaderActivity::warmImage(const ImageBlock& block, ImageWarmPass& pass)
     return true;
   }
   const auto res =
-      needsLoan ? warmImageWithFramebufferLoan(block) : block.warmCache(renderer, &imageWarmShouldCancel, this);
+      needsLoan ? warmImageWithFramebufferLoan(block) : block.warmCache(renderer, &RenderYield::shouldStop, &yield_);
   if (res == ImageBlock::WarmResult::Failed) {
     imageWarmFailedPath_ = block.getImagePath();
   } else if (res == ImageBlock::WarmResult::Warmed) {
@@ -4452,7 +4429,7 @@ bool EpubReaderActivity::warmRestOfChapter(const int pageCount, ImageWarmPass& p
   }
   if (!imageRefinePending()) {
     for (; imageWarmNextPage_ < pageCount; imageWarmNextPage_++) {
-      if (!imageWarmHeapOk() || imageWarmShouldCancel(this) || imageRefinePending()) return false;
+      if (!imageWarmHeapOk() || yield_.shouldStop() || imageRefinePending()) return false;
       pass.skippedForHeap = false;
       if (!warmChapterPage(imageWarmNextPage_, pass)) return false;
       if (pass.skippedForHeap) break;  // not prepared: a later pass tries this page again
@@ -4474,7 +4451,7 @@ void EpubReaderActivity::warmAdjacentChapter(const int spine, const bool forward
     }
     for (int p = forward ? 0 : adjacent.pageCount - 1; p >= 0 && p < adjacent.pageCount && visited < budget;
          p += forward ? 1 : -1, visited++) {
-      if (!imageWarmHeapOk() || imageWarmShouldCancel(this)) break;
+      if (!imageWarmHeapOk() || yield_.shouldStop()) break;
       const VerticalPage* vp = adjacent.getPage(p);
       if (!vp || !warmPageImages(*vp, pass)) break;
     }
@@ -4484,7 +4461,7 @@ void EpubReaderActivity::warmAdjacentChapter(const int spine, const bool forward
   if (!adjacent.loadSectionFile(readerSpec(pass.viewportWidth, pass.viewportHeight)) || adjacent.pageCount == 0) return;
   for (int p = forward ? 0 : adjacent.pageCount - 1; p >= 0 && p < adjacent.pageCount && visited < budget;
        p += forward ? 1 : -1, visited++) {
-    if (!imageWarmHeapOk() || imageWarmShouldCancel(this)) break;
+    if (!imageWarmHeapOk() || yield_.shouldStop()) break;
     auto hp = adjacent.loadPageAt(p);
     if (!hp || !warmPageImages(*hp, pass)) break;
   }
@@ -4492,8 +4469,8 @@ void EpubReaderActivity::warmAdjacentChapter(const int spine, const bool forward
 
 void EpubReaderActivity::warmNextPageImageCache(const uint16_t viewportWidth, const uint16_t viewportHeight) {
   // From the render's start, not the warm's: a press during the page's refresh cancels it too.
-  imageWarmStampSnapshot_ = renderInputStamp_;
-  if (imageWarmShouldCancel(this)) {
+  yield_.watchFromRenderStart();
+  if (yield_.shouldStop()) {
     return;  // another render is already queued -- stay out of its way
   }
   if (!imageWarmHeapOk()) {
@@ -4535,12 +4512,12 @@ void EpubReaderActivity::warmNextPageImageCache(const uint16_t viewportWidth, co
   int warmedAhead = 0;
   for (int page = currentPage + direction; page >= 0 && page < pageCount && warmedAhead < IMAGE_WARM_LOOKAHEAD_PAGES;
        page += direction, warmedAhead++) {
-    if (!imageWarmHeapOk() || imageWarmShouldCancel(this)) return;
+    if (!imageWarmHeapOk() || yield_.shouldStop()) return;
     if (!warmChapterPage(page, pass)) return;
   }
   const int behind = currentPage - direction;
   if (behind >= 0 && behind < pageCount) {
-    if (!imageWarmHeapOk() || imageWarmShouldCancel(this)) return;
+    if (!imageWarmHeapOk() || yield_.shouldStop()) return;
     if (!warmChapterPage(behind, pass)) return;
   }
   if (!warmRestOfChapter(pageCount, pass)) return;
@@ -4604,8 +4581,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
                                         const bool grayscaleRefineOnly) {
   PageRenderTimes times;
   times.start = millis();
-  // Reuse the image-warm input generation, which is bumped on every input/page turn.
-  const uint32_t inputStamp = imageWarmInputStamp_.load(std::memory_order_relaxed);
+  const uint32_t inputStamp = yield_.stamp();
   const int fontId = effectiveReaderFontId();
   const PlacedPage at{*page, fontId, orientedMarginTop, orientedMarginLeft};
   // The failure memo is scoped to ONE page render (the BW double-refresh plus every grayscale
@@ -4766,7 +4742,7 @@ void EpubReaderActivity::showHorizontalTextPage(const PlacedPage& at, const bool
   }
 
   const auto drawPlane = [&] { drawHorizontalGrayPlane(at, /*absolute=*/false, /*withText=*/true); };
-  const auto cancel = [&] { return imageWarmInputStamp_.load(std::memory_order_relaxed) != inputStamp; };
+  const auto cancel = [&] { return yield_.inputSince(inputStamp); };
   const ReaderGrayPass::Draw draw(drawPlane);
   const ReaderGrayPass::Cancel cancelled(cancel);
   ReaderGrayPass::Spec spec;
@@ -4913,7 +4889,7 @@ bool EpubReaderActivity::imageWantsGrayPass(const std::string& imagePath) {
 
 void EpubReaderActivity::presentImagePage(const ImagePageSpec& spec, const CallRef<void>& drawPage,
                                           const CallRef<void>& drawPlanes, const CallRef<bool>& wantsGray) {
-  const auto cancel = [this] { return imageWarmShouldCancel(this); };
+  const auto cancel = [this] { return yield_.shouldStop(); };
   // Every render draws the B/W page: the idle refine needs it in the framebuffer as the baseline
   // the planes' re-sync reads from (renderPage() cleared it), without driving the panel again.
   drawPage();
@@ -4921,7 +4897,7 @@ void EpubReaderActivity::presentImagePage(const ImagePageSpec& spec, const CallR
   if (spec.refineOnly) {
     // The B/W image is already a valid picture on the glass and the refine re-reads the pixel cache
     // several times: abandon it the instant the reader turns the page.
-    imageWarmStampSnapshot_ = imageWarmInputStamp_.load(std::memory_order_relaxed);
+    yield_.watchFromNow();
     if (grayTones && !cancel())
       grayPass_.run(spec.gray, drawPlanes, ReaderGrayPass::Cancel(cancel), pagesUntilFullRefresh);
     ImageBlock::releaseRenderCache();
@@ -4946,7 +4922,7 @@ void EpubReaderActivity::presentImagePage(const ImagePageSpec& spec, const CallR
       ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
       return;
     }
-    imageWarmStampSnapshot_ = imageWarmInputStamp_.load(std::memory_order_relaxed);
+    yield_.watchFromNow();
     grayPass_.run(spec.gray, drawPlanes, ReaderGrayPass::Cancel(cancel), pagesUntilFullRefresh);
     pagesUntilFullRefresh = 1;
     return;
@@ -4988,7 +4964,7 @@ void EpubReaderActivity::renderVerticalGrayPlanes(const bool withText, const boo
     const auto drawPlane = [&] {
       renderVerticalPageBody(*vpage, /*glyphsAlreadyWarm=*/true, /*imagesOnly=*/!withText);
     };
-    const auto cancel = [this] { return imageWarmShouldCancel(this); };
+    const auto cancel = [this] { return yield_.shouldStop(); };
     grayPass_.run(spec, ReaderGrayPass::Draw(drawPlane), ReaderGrayPass::Cancel(cancel), pagesUntilFullRefresh);
   }
   if (withImages) {
