@@ -12,12 +12,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
+LINKS = (ROOT / "src/activities/reader/ReaderPageLinks.cpp").read_text()
 
 
-def method(start):
+def method(start, source=SOURCE):
     """The definition that begins with `start`, up to its closing brace at column 0."""
-    at = SOURCE.index(start)
-    return SOURCE[at : SOURCE.index("\n}\n", at) + 3]
+    at = source.index(start)
+    return source[at : source.index("\n}\n", at) + 3]
 
 
 def menu_case(action):
@@ -56,6 +57,7 @@ methods = "".join(
         "void EpubReaderActivity::updateBookmarkFlag()",
     )
 ) + menu_case("GO_TO_PERCENT")
+methods += method("bool ReaderPageLinks::hrefAt(", LINKS) + method("int ReaderPageLinks::buildPanelList(", LINKS)
 
 harness = r"""
 #include <algorithm>
@@ -108,7 +110,9 @@ int linkLocks = 0;  // holders of the page links mutex
 struct StaticMutex {
   void lock() { ++linkLocks; }
   void unlock() { --linkLocks; }
-} pageLinksMutex;
+} linksMutex;
+using LinksLock = std::lock_guard<StaticMutex>;
+constexpr size_t HEADROOM = 0;
 unsigned long millis() { return 1000; }
 namespace bleturner {
 void acknowledgeLinkNote() {}
@@ -167,12 +171,10 @@ struct ChapterPosition {
 struct PageLink {
   char href[FOOTNOTE_HREF_LEN] = "notes.xhtml#a";
 };
-namespace EpubReaderUtils {
 const PageLink* linkAtPoint(const std::vector<PageLink>& links, int, int, int, int) {
   assert(linkLocks > 0);
   return links.empty() ? nullptr : &links[0];
 }
-}  // namespace EpubReaderUtils
 namespace ReaderUtils {
 bool isInTouchMenuZone(int, int, int) { return false; }
 }  // namespace ReaderUtils
@@ -180,12 +182,12 @@ bool isInTouchMenuZone(int, int, int) { return false; }
 struct Chapter {
   uint32_t readableChars = 120;
   int currentPage = 2;
-  int footnoteReads = 0;
+  mutable int footnoteReads = 0;
   bool isBuilding() const {
     needLock();
     return false;
   }
-  bool loadSectionFootnotes(SectionNotes& out) {
+  bool loadSectionFootnotes(SectionNotes& out) const {
     needLock();
     ++footnoteReads;
     out.assign(2, {uint16_t{3}, FootnoteEntry{}});
@@ -204,6 +206,27 @@ struct Chapter {
     needLock();
     return 1;
   }
+};
+using PagedChapter = Chapter;
+struct ReaderPageLinks {
+  std::vector<PageLink> links;
+  int linkMarginLeft = 0;
+  int linkMarginTop = 0;
+  SectionNotes chapterNotes;
+  std::vector<FootnoteEntry> pageNotes;
+  std::vector<FootnoteEntry> panelNotes;
+  void loadChapterNotes(const PagedChapter& chapter) { chapter.loadSectionFootnotes(chapterNotes); }
+  size_t chapterNoteCount() const {
+    needLock();
+    return chapterNotes.size();
+  }
+  bool hasNotes() const {
+    needLock();
+    return !chapterNotes.empty();
+  }
+  const std::vector<FootnoteEntry>& panelList() const { return panelNotes; }
+  bool hrefAt(int x, int y, char (&out)[FOOTNOTE_HREF_LEN]) const;
+  int buildPanelList(int shownPage);
 };
 struct VerticalPage {};
 struct PageTextExtractor {
@@ -512,8 +535,6 @@ struct EpubReaderActivity : Activity {
   bool shownPageHasImages_ = false;
   uint16_t lastViewportWidth = 480;
   uint16_t lastViewportHeight = 800;
-  int currentPageLinkMarginLeft = 0;
-  int currentPageLinkMarginTop = 0;
   std::shared_ptr<Epub> epub = std::make_shared<Epub>();
   std::unique_ptr<Chapter> section = std::make_unique<Chapter>();
   struct VerticalSection {
@@ -524,10 +545,6 @@ struct EpubReaderActivity : Activity {
     }
     void requestBuildNotice() {}
     void requestPageDuringBuild(int) {}
-    bool loadSectionFootnotes(SectionNotes&) {
-      needLock();
-      return false;
-    }
     void findAnchorPages(const std::vector<std::string>&, std::vector<int>&) const { needLock(); }
     int pageCount = 4;
     int pendingPageRequest() const { return -1; }
@@ -551,10 +568,7 @@ struct EpubReaderActivity : Activity {
   BookSettings bookSettings_;
   Places places_;
   Bookmarks bookmarks_;
-  std::vector<PageLink> currentPageLinks;
-  SectionNotes sectionFootnotes;
-  std::vector<FootnoteEntry> currentPageFootnotes;
-  std::vector<FootnoteEntry> footnotePanelEntries;
+  ReaderPageLinks pageLinks_;
   int panelStart = -1;
   int percentStart = -1;
   unsigned long lastRenderCompleteMs = 0;
@@ -715,13 +729,13 @@ int main() {
   }
   {
     EpubReaderActivity a;
-    a.currentPageLinks.resize(1);
+    a.pageLinks_.links.resize(1);
     bool unanswered = false;
     assert(a.handlePageTap(false, true, unanswered));
     assert(a.movedTo == 2 && a.places_.pushed.page == 2 && !unanswered && locks == 0 && linkLocks == 0);
     renderBusy = true;  // a drawing page does not hold up a link tap
     EpubReaderActivity busy;
-    busy.currentPageLinks.resize(1);
+    busy.pageLinks_.links.resize(1);
     assert(busy.handlePageTap(false, true, unanswered));
     assert(busy.movedTo == 2 && locks == 0);
     renderBusy = false;
@@ -748,12 +762,12 @@ int main() {
   {
     EpubReaderActivity a;
     assert(a.refreshSectionFootnotesIfBuilt());
-    assert(a.sectionFootnotes.size() == 2 && a.section->footnoteReads == 1 && locks == 0);
+    assert(a.pageLinks_.chapterNotes.size() == 2 && a.section->footnoteReads == 1 && locks == 0);
   }
   {
     EpubReaderActivity a;
     a.openFootnotesPanel();
-    assert(a.footnotePanelEntries.size() == 2 && a.panelStart == 0 && locks == 0);
+    assert(a.pageLinks_.panelNotes.size() == 2 && a.panelStart == 0 && locks == 0);
   }
   {
     EpubReaderActivity a;

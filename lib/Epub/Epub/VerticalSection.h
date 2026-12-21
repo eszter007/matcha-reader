@@ -250,7 +250,7 @@ class VerticalSection final : public PagedChapter {
   void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const override;
   // The chapter's links with the page each starts on, as Section::loadSectionFootnotes(). False, and an
   // empty list, while the chapter is still being laid out or when the list could not be read now.
-  bool loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const;
+  bool loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const override;
   const VerticalPage* getPage() const;
   const VerticalPage* getPage(int pageIndex) const;
   // True when the most recent getPage() returned nullptr only because the page's glyph vector

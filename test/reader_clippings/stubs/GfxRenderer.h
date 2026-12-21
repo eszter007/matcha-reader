@@ -25,5 +25,12 @@ class GfxRenderer : public ParserFixtureRenderer {
     return ParserFixtureRenderer::getTextAdvanceX(font, text, style, tracking);
   }
   void fillRectDither(int x, int y, int width, int height, Color) const { fills.push_back({x, y, width, height}); }
+  struct Line {
+    int x1, y1, x2, y2;
+    bool operator==(const Line&) const = default;
+  };
+  mutable std::vector<Line> lines;
+  void drawLine(int x1, int y1, int x2, int y2, bool) const { lines.push_back({x1, y1, x2, y2}); }
+  using ParserFixtureRenderer::drawLine;
   void drawPixel(int, int, bool = true) const { ++pixels; }
 };
