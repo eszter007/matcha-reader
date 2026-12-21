@@ -159,7 +159,12 @@ TEST_F(VerticalChapter, LettersAndRomanNumeralsAreOneCell) {
       "start=\"4\"><li>四</li></ol>"
       "<ol style=\"list-style-type:lower-greek\"><li>α</li></ol>",
       ".a{list-style-type:lower-alpha}");
-  EXPECT_EQ(columns(), (Columns{"[0:a]2:一", "[0:b]2:二", "[0:IV]2:四", "[0:1]2:α"}));
+  EXPECT_EQ(columns(), (Columns{"[0:a]2:一", "[0:b]2:二", "[0:IV]2:四", "[0:α]2:α"}));
+  // A font without Greek letters counts in numbers.
+  renderer.greekFont = false;
+  cacheName = "nogreek";
+  build("<ol style=\"list-style-type:lower-greek\"><li>α</li><li>β</li></ol>");
+  EXPECT_EQ(columns(), (Columns{"[0:1]2:α", "[0:2]2:β"}));
 }
 
 TEST_F(VerticalChapter, JapaneseNumbersGoDownTheColumn) {

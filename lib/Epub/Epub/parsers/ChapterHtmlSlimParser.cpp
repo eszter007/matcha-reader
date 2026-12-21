@@ -2535,7 +2535,8 @@ static std::optional<CssListStyleType> ownListType(const CssStyle& cssStyle) {
 
 void ChapterHtmlSlimParser::addListMarker(const CssStyle& cssStyle, const char* value) {
   if (!currentTextBlock) return;
-  const ListMarker marker = listMarkers.nextItem(ownListType(cssStyle), value);
+  const ListMarker marker = listMarkers.nextItem(ownListType(cssStyle), value)
+                                .forFont(renderer, currentTextBlock->getBlockStyle().resolveFontId(fontId));
   if (marker.visible()) {
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);

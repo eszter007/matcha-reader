@@ -170,7 +170,10 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 ### Version 133 (fork numbering)
 
 Binary layout unchanged. Under `white-space: pre` or `pre-wrap` a line end in a table is a space, as under
-`pre-line`: it started a new line, which split the cell's text out of its row. Cached pages are rebuilt.
+`pre-line`: it started a new line, which split the cell's text out of its row. A `lower-greek` list shows Greek
+letters (β.) when the face of the block's font has every letter of the marker, and numbers when it does not: the
+page is laid out with what its font, which keys the cache, can draw. CSS cache version 32 keeps the type. Cached
+pages are rebuilt.
 
 ### Version 132 (fork numbering)
 
@@ -844,8 +847,9 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 ### Version 174
 
 No change to the records. `font-weight: normal` clears bold set by CSS: from a later or more specific rule, a
-`style` attribute or an inner element, as in horizontal text. `<b>` and `<strong>` stay bold. Text offsets are the
-same as before. Cached chapters are laid out again.
+`style` attribute or an inner element, as in horizontal text. `<b>` and `<strong>` stay bold. A `lower-greek` list
+shows Greek letters when the reader font's own face has them, else numbers. Text offsets are the same as before.
+Cached chapters are laid out again.
 
 ### Version 173
 

@@ -103,6 +103,6 @@ page 3 paragraph=3 item=43 text=401
   line 0,0
     ¶14:IV.@401+3  73:Four@401+4
   line 0,39
-    ¶14:1.@406+2  51:Greek@406+5
+    ¶14:α.@406+2  42:Greek@406+5
 chapter
   characters=412 readable=345 popups=0

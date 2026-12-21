@@ -169,6 +169,17 @@ TEST(ListMarkers, LettersAndRomanNumerals) {
   EXPECT_EQ(marker(T::LowerAlpha, 27), "aa");
   EXPECT_EQ(marker(T::LowerAlpha, 65535), "crxo");
   EXPECT_EQ(marker(T::UpperAlpha, 28), "AB");
+  EXPECT_EQ(marker(T::LowerGreek, 1), "α");
+  EXPECT_EQ(marker(T::LowerGreek, 24), "ω");
+  EXPECT_EQ(marker(T::LowerGreek, 25), "αα");
+  // A font with only some Greek letters counts in numbers from the first it lacks.
+  struct Font {
+    bool ownFaceHasCodepoint(int, uint32_t cp) const { return cp != 0x03B3; }  // no γ
+  };
+  EXPECT_EQ(ListMarker({T::LowerGreek, 2}).forFont(Font{}, 0).type, T::LowerGreek);
+  EXPECT_EQ(ListMarker({T::LowerGreek, 3}).forFont(Font{}, 0).type, T::Decimal);
+  EXPECT_EQ(ListMarker({T::LowerGreek, 27}).forFont(Font{}, 0).type, T::Decimal);  // αγ
+  EXPECT_EQ(ListMarker({T::LowerAlpha, 3}).forFont(Font{}, 0).type, T::LowerAlpha);
   EXPECT_EQ(marker(T::LowerRoman, 4), "iv");
   EXPECT_EQ(marker(T::LowerRoman, 1994), "mcmxciv");
   EXPECT_EQ(marker(T::UpperRoman, 3888), "MMMDCCCLXXXVIII");
@@ -177,7 +188,7 @@ TEST(ListMarkers, LettersAndRomanNumerals) {
   EXPECT_EQ(marker(T::UpperRoman, 4000), "4000");
   EXPECT_EQ(marker(T::UpperRoman, 0), "0");
   EXPECT_EQ(marker(T::LowerAlpha, 0), "0");
-  for (const T type : {T::LowerAlpha, T::UpperAlpha, T::LowerRoman, T::UpperRoman}) {
+  for (const T type : {T::LowerAlpha, T::UpperAlpha, T::LowerRoman, T::UpperRoman, T::LowerGreek}) {
     EXPECT_TRUE(ListMarker({type, 1}).isCounted());
     EXPECT_TRUE(ListMarker({type, 1}).isLetterOrNumber());
     EXPECT_FALSE(ListMarker({type, 1}).isCjk());

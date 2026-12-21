@@ -24,6 +24,7 @@ class GfxRenderer {
     return true;
   }
   int getFontAscenderSize(int) const { return 16; }
+  bool ownFaceHasCodepoint(int, uint32_t, EpdFontFamily::Style = EpdFontFamily::REGULAR) const { return true; }
   int getLineHeight(int) const { return EM; }
   int getLineHeight(int, float c) const { return static_cast<int>(EM * c); }
   bool verticalPunctInkBox(int, uint32_t, EpdFontFamily::Style, int cellTopY, int cellSize, int, int* inkTop,

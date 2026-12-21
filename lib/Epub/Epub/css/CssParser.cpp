@@ -767,9 +767,9 @@ CssListStyleType CssParser::interpretListStyleType(std::string_view val) {
       result = CssListStyleType::LowerRoman;
     } else if (iequalsAscii(token, "upper-roman")) {
       result = CssListStyleType::UpperRoman;
-    } else if (iequalsAscii(token, "decimal") || iequalsAscii(token, "decimal-leading-zero") ||
-               iequalsAscii(token, "lower-greek")) {
-      // The built-in fonts have no Greek letters: lower-greek counts in numbers.
+    } else if (iequalsAscii(token, "lower-greek")) {
+      result = CssListStyleType::LowerGreek;
+    } else if (iequalsAscii(token, "decimal") || iequalsAscii(token, "decimal-leading-zero")) {
       result = CssListStyleType::Decimal;
     }
   });

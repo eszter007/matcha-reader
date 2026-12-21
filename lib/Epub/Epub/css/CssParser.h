@@ -89,7 +89,8 @@ class CssParser {
   // v30: list-style-type keeps the CJK counter styles (CssListStyleType::CjkDecimal on). Framing is unchanged.
   // v31: list-style-type keeps the letter and roman styles (CssListStyleType::LowerAlpha on), and white-space:
   //      pre-line sets bit 4 of textFlags. Framing is unchanged.
-  static constexpr uint8_t CSS_CACHE_VERSION = 31;
+  // v32: list-style-type keeps lower-greek (CssListStyleType::LowerGreek). Framing is unchanged.
+  static constexpr uint8_t CSS_CACHE_VERSION = 32;
 
   // The stylesheets one chapter links, as indices into the book's stylesheet list. A record from a
   // stylesheet the chapter does not link is skipped on load: an image-page stylesheet's
@@ -364,7 +365,7 @@ class CssParser {
   };
   static_assert(sizeof(VerticalBlockRule) == 32, "the vertical build holds 256 of these");
   static_assert(static_cast<int>(CssFontWeight::Bold) + 1 < (1 << 2), "weightPlus1 is too narrow");
-  static_assert(static_cast<int>(CssListStyleType::UpperRoman) + 1 < (1 << 5), "listTypePlus1 is too narrow");
+  static_assert(static_cast<int>(CssListStyleType::LowerGreek) + 1 < (1 << 5), "listTypePlus1 is too narrow");
 
   // What the vertical engine takes from a style: its block indents, hanging indent, text-indent,
   // centring and borders, in em, its list marker type and whether it is bold. The rules in the cache and a style=""

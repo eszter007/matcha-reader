@@ -3458,6 +3458,12 @@ bool GfxRenderer::rawGlyphMetrics(const int fontId, const uint32_t cp, const Epd
   return true;
 }
 
+bool GfxRenderer::ownFaceHasCodepoint(const int fontId, const uint32_t cp, const EpdFontFamily::Style style) const {
+  const auto fontIt = fontMap.find(fontId);
+  if (fontIt == fontMap.end()) return false;
+  return fontIt->second.ownFaceHasCodepoint(cp, style);
+}
+
 int GfxRenderer::rawFontAscender(const int fontId) const {
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {

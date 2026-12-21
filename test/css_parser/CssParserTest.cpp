@@ -321,12 +321,11 @@ TEST(CssParserListStyle, LettersAndRomanNumerals) {
   EXPECT_EQ(typeOf("list-style-type: upper-latin"), CssListStyleType::UpperAlpha);
   EXPECT_EQ(typeOf("list-style: lower-roman inside"), CssListStyleType::LowerRoman);
   EXPECT_EQ(typeOf("list-style-type: upper-roman"), CssListStyleType::UpperRoman);
-  // The built-in fonts have no Greek letters.
-  EXPECT_EQ(typeOf("list-style-type: lower-greek"), CssListStyleType::Decimal);
+  EXPECT_EQ(typeOf("list-style-type: lower-greek"), CssListStyleType::LowerGreek);
   // The last type fits the vertical rule table.
   CssParser::VerticalBlockStyle vs =
-      CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle("list-style-type: upper-roman"));
-  EXPECT_EQ(vs.listType(), CssListStyleType::UpperRoman);
+      CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle("list-style-type: lower-greek"));
+  EXPECT_EQ(vs.listType(), CssListStyleType::LowerGreek);
 }
 
 // A reopened book (a new parser) reads the collected table back instead of scanning the rules.

@@ -1970,6 +1970,29 @@ TEST_F(ChapterWhitespaceTest, PreInATableCellStaysInTheRow) {
   }
 }
 
+// Greek list markers when the reader font has Greek letters, numbers when it does not.
+TEST_F(ChapterWhitespaceTest, GreekMarkersFollowTheFont) {
+  for (const bool greek : {true, false}) {
+    pageObjects.clear();
+    pages.clear();
+    renderer.greekFont = greek;
+    makeParser("ol { list-style-type: lower-greek; }\n");
+    open("ol");
+    open("li");
+    text("one");
+    close("li");
+    open("li");
+    text("two");
+    close("li");
+    close("ol");
+    finish();
+    const auto lines = allLines();
+    ASSERT_EQ(lines.size(), 2u) << greek;
+    EXPECT_EQ(lines[0][0], greek ? "α." : "1.");
+    EXPECT_EQ(lines[1][0], greek ? "β." : "2.");
+  }
+}
+
 TEST_F(ChapterWhitespaceTest, NormalOverridesInheritedPre) {
   makeParser(".plain { white-space: normal; }\n");
   open("pre");

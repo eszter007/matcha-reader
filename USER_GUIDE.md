@@ -1597,10 +1597,11 @@ lower than the text around the list, and a list inside a list starts lower still
 stop. They count from 1 or from the number (0 or more) the book gives the list or an item. The book chooses between
 numbers, bullets and no marker. It can also choose letters (a, b or A, B) or roman numerals (i, ii or I, II):
 these take one cell, as a number does, and in horizontal text they have a full stop after them ("a.", "IV.").
-Greek letters are shown as numbers. The book can also choose kanji or kana numbers, such as 一〇, 十, 壱拾, い,
-ろ, は or イ, ロ, ハ: these go down the column, one character to a cell, and a marker longer than the column goes
-on at the head of the next one. In horizontal text they have 、 after them. With
-**Embedded Style** off, numbered lists have numbers and all other lists have bullets.
+Greek letters (α, β) are shown when the reader font has them, and numbers when it does not: the built-in fonts
+have no Greek, so they show numbers. A Greek letter from a fallback font does not count. The book can also choose
+kanji or kana numbers, such as 一〇, 十, 壱拾, い, ろ, は or イ, ロ, ハ: these go down the column, one character to a
+cell, and a marker longer than the column goes on at the head of the next one. In horizontal text they have 、 after
+them. With **Embedded Style** off, numbered lists have numbers and all other lists have bullets.
 
 **Tables.** Each row of a table starts a new column. Its cells follow each other down the column with a gap of two
 characters, and header cells are bold. A row too long for one column goes on in the next column, one character

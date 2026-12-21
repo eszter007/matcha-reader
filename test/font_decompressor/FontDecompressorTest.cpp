@@ -190,6 +190,19 @@ TEST(EpdFontFamilyTest, JoyoVariantDrawsAsTheFormTheFontCarries) {
   EXPECT_NE(familyGlyph(family, 0x20B9E), glyphOf(joyo, 0x53F1));
 }
 
+// List markers ask whether the reader font itself has a letter: a fallback family does not count.
+TEST(EpdFontFamilyTest, OwnFaceCoverageLeavesTheFallbackOut) {
+  EpdFont reader(&notoserif_14_regular);
+  EpdFont symbols(&symbols_14_regular);
+  const EpdFontFamily symbolFamily(14, &symbols);
+  EpdFontFamily readerFamily(14, &reader);
+  readerFamily.setGlyphFallback(&symbolFamily);
+  ASSERT_TRUE(symbols.hasCodepoint(0x2605));
+  EXPECT_TRUE(readerFamily.hasCodepoint(0x2605));
+  EXPECT_FALSE(readerFamily.ownFaceHasCodepoint(0x2605));
+  EXPECT_TRUE(readerFamily.ownFaceHasCodepoint('a'));
+}
+
 TEST(EpdFontFamilyTest, SymbolFallbackDrawsIpaAndStarsNoOtherFontHas) {
   EpdFont reader(&notoserif_14_regular);
   EpdFont joyo(&notosansjp_joyo_12_regular);
