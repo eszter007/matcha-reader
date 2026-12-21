@@ -811,6 +811,12 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 173
+
+No change to the records. A space after an inline element is kept: `<b>word</b> next` showed "wordnext". A class
+attribute is split into class names at any white space, not only at spaces. Text offsets are the same as before.
+Cached chapters are laid out again.
+
 ### Version 172
 
 No change to the records. A bordered block whose text ends in the last column of a page has its closing line on

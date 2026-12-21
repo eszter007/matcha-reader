@@ -959,3 +959,32 @@ TEST_F(VerticalChapter, EveryKnownEntityIsShown) {
   for (const VerticalGlyph& g : section->getPage(0)->glyphs) shown += static_cast<char32_t>(g.codepoint);
   EXPECT_EQ(shown, U"一♥×二");
 }
+
+// The end of an inline element is no paragraph start: the space after it stays, as in horizontal text.
+TEST_F(VerticalChapter, TheSpaceAfterAnInlineElementStays) {
+  const std::string css = ".big{font-size:1em} .serif{font-family:serif}";
+  int i = 0;
+  for (const char* body :
+       {"<p><b>word</b> next</p>", "<p><i>word</i> next</p>", "<p><span class=\"em-sesame\">word</span> next</p>",
+        "<p><span class=\"big\">word</span> next</p>", "<p>word <b>next</b></p>", "<p><b>word </b>next</p>"}) {
+    SCOPED_TRACE(body);
+    cacheName = std::to_string(i++);
+    build(body, css, 2000);
+    std::string text;
+    for (const std::string& column : columns()) text += column;
+    EXPECT_EQ(text, "0:word next");
+  }
+  // After Japanese text a source line end joins nothing.
+  cacheName = "jp";
+  build("<p><b>文</b>\n章</p>", "", 2000);
+  EXPECT_EQ(columns(), (Columns{"0:文章"}));
+  // White space after an inline element at the end of a paragraph adds nothing.
+  for (const char* end : {"文", "word"}) {
+    cacheName = std::string("plain") + end;
+    build(std::string("<p>") + end + "</p><p>次</p>", "", 2000);
+    const Columns plain = columns();
+    cacheName = std::string("bold") + end;
+    build(std::string("<p><b>") + end + "</b>\n  </p>\n<p>次</p>", "", 2000);
+    EXPECT_EQ(columns(), plain) << end;
+  }
+}

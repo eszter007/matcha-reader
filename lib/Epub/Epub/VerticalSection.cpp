@@ -165,7 +165,9 @@ namespace {
 // v172: no format change. A bordered block whose text ends at the foot of a page closes its frame there.
 // ID= and HREF= in capitals are read. A source line end is a column break only where white-space keeps it.
 // A Japanese or Chinese list marker is a ListMarker glyph for each character.
-constexpr uint8_t VSECTION_FILE_VERSION = 172;
+// v173: no format change. A space after an inline element (<b>word</b> next) is kept, and class names split at
+// any white space.
+constexpr uint8_t VSECTION_FILE_VERSION = 173;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -494,7 +496,7 @@ struct TextExtractor {
   uint8_t linkId = 0;
   int linkDepth = -1;
   uint8_t rubyLinkId = 0;
-  // currentText was cut for a link only: the text goes on, so its leading space stays.
+  // currentText was cut for an inline element or a link only: the text goes on, so its leading space stays.
   bool textContinues = false;
   std::string rubyBase;
   std::string rubyAnnotation;
@@ -598,7 +600,7 @@ struct TextExtractor {
   float currentFontScale() const { return fontScaleCount > 0 ? fontScales[fontScaleCount - 1] : 1.0f; }
   void closeFontScaleAt(int depth) {
     if (fontScaleCount > 0 && fontScaleOpenedAt[fontScaleCount - 1] - 1 == depth) {
-      flushCurrentText();
+      flushCurrentTextInline();
       fontScaleCount--;
     }
   }
@@ -613,7 +615,7 @@ struct TextExtractor {
   }
   void closeFontSlotAt(int depth) {
     if (fontSlotCount > 0 && fontSlotOpenedAt[fontSlotCount - 1] - 1 == depth) {
-      flushCurrentText();
+      flushCurrentTextInline();
       fontSlotCount--;
     }
   }
@@ -804,16 +806,18 @@ struct TextExtractor {
     currentRuns.erase(currentRuns.begin() + static_cast<std::ptrdiff_t>(first + 1), currentRuns.end());
   }
 
-  // Closes the run where a link starts or ends. The text goes on, as if the link were not there.
-  void flushCurrentTextAtLink() {
+  // Closes the run where an inline element or a link starts or ends. The text goes on, as if the element were
+  // not there: only a block drops the white space before its text.
+  void flushCurrentTextInline(const bool atLink = false) {
     const bool continues = !currentText.empty() || splitBytes > 0 || textContinues;
     const char end = currentText.empty() ? runEnd : currentText.back();
     flushCurrentText();
     // Each link leaves runs behind without currentText ever growing (see SOFT_FLUSH_RUNS).
-    if (currentRuns.size() >= SOFT_FLUSH_RUNS) emitRuns(false);
+    if (atLink && currentRuns.size() >= SOFT_FLUSH_RUNS) emitRuns(false);
     textContinues = continues;
     if (continues) runEnd = end;
   }
+  void flushCurrentTextAtLink() { flushCurrentTextInline(true); }
 
   void flushCurrentText() {
     textContinues = false;
@@ -1147,7 +1151,7 @@ struct TextExtractor {
       if (!self->inRt && !self->inRp && self->fontScaleCount < MAX_STYLE_STACK &&
           self->resolveFontScale(name, atts, scale, ofParent)) {
         // Before the change, so the run built so far keeps the OLD size.
-        self->flushCurrentText();
+        self->flushCurrentTextInline();
         self->fontScales[self->fontScaleCount] = ofParent ? self->currentFontScale() * scale : scale;
         self->fontScaleOpenedAt[self->fontScaleCount] = self->elementDepth;
         self->fontScaleCount++;
@@ -1163,7 +1167,7 @@ struct TextExtractor {
       if (!self->inRt && !self->inRp && self->fontSlotCount < MAX_STYLE_STACK) {
         const uint8_t slot = self->resolveFontSlot(name, atts);
         if (slot != 0) {
-          self->flushCurrentText();
+          self->flushCurrentTextInline();
           self->fontSlots[self->fontSlotCount] = slot;
           self->fontSlotOpenedAt[self->fontSlotCount] = self->elementDepth;
           self->fontSlotCount++;
@@ -1182,7 +1186,7 @@ struct TextExtractor {
       if (self->boldStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
-        self->flushCurrentText();
+        self->flushCurrentTextInline();
         self->boldStack.open(self->elementDepth);
       }
     }
@@ -1190,7 +1194,7 @@ struct TextExtractor {
       if (self->italicStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
-        self->flushCurrentText();
+        self->flushCurrentTextInline();
         self->italicStack.open(self->elementDepth);
       }
     }
@@ -1201,7 +1205,7 @@ struct TextExtractor {
       if (self->emphasisStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
-        self->flushCurrentText();
+        self->flushCurrentTextInline();
         self->emphasisStack.open(self->elementDepth);
       }
     }
@@ -1374,15 +1378,15 @@ struct TextExtractor {
       self->linkDepth = -1;
     }
     if (self->boldStack.closesHere(self->elementDepth)) {
-      self->flushCurrentText();
+      self->flushCurrentTextInline();
       self->boldStack.close();
     }
     if (self->italicStack.closesHere(self->elementDepth)) {
-      self->flushCurrentText();
+      self->flushCurrentTextInline();
       self->italicStack.close();
     }
     if (self->emphasisStack.closesHere(self->elementDepth)) {
-      self->flushCurrentText();
+      self->flushCurrentTextInline();
       self->emphasisStack.close();
     }
     if (parser_rules::isVerticalBlockTag(name)) {
