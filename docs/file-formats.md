@@ -103,6 +103,12 @@ Lives beside `css_rules.cache` in the book's cache directory. It holds the verti
 table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
 scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
 
+### Version 4
+
+Layout unchanged. In the block alignment byte, the alignment takes bits 0 and 1 and `white-space` bits 2 and 3:
+0 when the rule does not set it, 1 for `normal`, `nowrap` and `pre-line`, 2 for `pre`, `pre-wrap` and
+`break-spaces`.
+
 ### Version 3
 
 Layout unchanged. The block alignment byte of a rule keeps the alignment in its low half. Its high half is
@@ -805,7 +811,9 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 ### Version 172
 
 No change to the records. A bordered block whose text ends in the last column of a page has its closing line on
-that page. `ID=` and `HREF=` in capitals are read like `id=` and `href=`. Text offsets are the same as before.
+that page. `ID=` and `HREF=` in capitals are read like `id=` and `href=`. A line end in the source starts a new
+column only inside `<pre>` or `white-space: pre`, `pre-wrap` or `break-spaces`. Elsewhere it is a space after a
+Latin letter and nothing after other text, as in a table cell. Text offsets are the same as before.
 Cached chapters are laid out again.
 
 ### Version 171

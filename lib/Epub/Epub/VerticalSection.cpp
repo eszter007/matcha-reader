@@ -164,7 +164,7 @@ namespace {
 // included (also inside <rt>), a gaiji replacement not.
 // v171: no format change. Text after a link in a table cell keeps its leading space.
 // v172: no format change. A bordered block whose text ends at the foot of a page closes its frame there.
-// ID= and HREF= in capitals are read.
+// ID= and HREF= in capitals are read. A source line end is a column break only where white-space keeps it.
 constexpr uint8_t VSECTION_FILE_VERSION = 172;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
@@ -402,10 +402,11 @@ struct TextExtractor {
   }
   // The text in currentText is a gaiji's replacement (see RubyRun::textCounted).
   bool gaijiText = false;
-  // The last character of the run that currentText goes on from, after a link or a gaiji (see joinCellLines()).
+  // The last character of the run that currentText goes on from, after a link or a gaiji (see joinSourceLines()).
   char runEnd = '\t';
-  // The source's line ends are no columns in a cell: one after a Latin word is a space.
-  void joinCellLines(const size_t from) {
+  // In a table cell and where white-space is not kept, a source line end is no column: after a Latin word it is a
+  // space.
+  void joinSourceLines(const size_t from) {
     for (size_t i = from; i < currentText.size(); i++) {
       const char before = i > 0 ? currentText[i - 1] : runEnd;
       const bool afterSpace = strchr(" \t\x10\v\f", before) != nullptr;
@@ -621,6 +622,27 @@ struct TextExtractor {
       flushCurrentText();
       fontSlotCount--;
     }
+  }
+  // CSS white-space, nested like font-family: whether each scope keeps the source's spaces and line ends.
+  bool keepsWhiteSpace[MAX_STYLE_STACK] = {};
+  int whiteSpaceOpenedAt[MAX_STYLE_STACK] = {};
+  int whiteSpaceCount = 0;
+  bool preservesWhiteSpace() const { return whiteSpaceCount > 0 && keepsWhiteSpace[whiteSpaceCount - 1]; }
+  void closeWhiteSpaceAt(int depth) {
+    if (whiteSpaceCount > 0 && whiteSpaceOpenedAt[whiteSpaceCount - 1] - 1 == depth) whiteSpaceCount--;
+  }
+  // This element's own white-space (CssParser::VERTICAL_WHITE_SPACE_*), as resolveFontSlot() finds its slot.
+  // A <pre> keeps them unless a rule says otherwise. 0 when it inherits.
+  uint8_t resolveWhiteSpace(const char* name, const char** atts) const {
+    uint8_t whiteSpace = strcasecmp(name, "pre") == 0 ? CssParser::VERTICAL_WHITE_SPACE_PRESERVE : 0;
+    if (blockStyles) {
+      forEachRule(name, atts, [&whiteSpace](const CssParser::VerticalBlockStyle& style) {
+        if (style.whiteSpace != 0) whiteSpace = style.whiteSpace;
+      });
+    }
+    CssParser::VerticalBlockStyle own;
+    if (inlineBlockStyle(atts, own) && own.whiteSpace != 0) whiteSpace = own.whiteSpace;
+    return whiteSpace;
   }
   // This element's own font-family slot, as resolveFontScale() finds its size; 0 when none sets it.
   uint8_t resolveFontSlot(const char* name, const char** atts) const {
@@ -1177,6 +1199,14 @@ struct TextExtractor {
         self->fontScaleOpenedAt[self->fontScaleCount] = self->elementDepth;
         self->fontScaleCount++;
       }
+      if (!self->inRt && !self->inRp && self->whiteSpaceCount < MAX_STYLE_STACK) {
+        const uint8_t whiteSpace = self->resolveWhiteSpace(name, atts);
+        if (whiteSpace != 0) {
+          self->keepsWhiteSpace[self->whiteSpaceCount] = whiteSpace == CssParser::VERTICAL_WHITE_SPACE_PRESERVE;
+          self->whiteSpaceOpenedAt[self->whiteSpaceCount] = self->elementDepth;
+          self->whiteSpaceCount++;
+        }
+      }
       if (!self->inRt && !self->inRp && self->fontSlotCount < MAX_STYLE_STACK) {
         const uint8_t slot = self->resolveFontSlot(name, atts);
         if (slot != 0) {
@@ -1389,10 +1419,12 @@ struct TextExtractor {
       if (self->currentRuns.size() >= SOFT_FLUSH_RUNS) self->emitRuns(false);
       self->closeFontScaleAt(self->elementDepth);
       self->closeFontSlotAt(self->elementDepth);
+      self->closeWhiteSpaceAt(self->elementDepth);
       return;
     }
     self->closeFontScaleAt(self->elementDepth);
     self->closeFontSlotAt(self->elementDepth);
+    self->closeWhiteSpaceAt(self->elementDepth);
     if (self->linkDepth >= 0 && self->linkDepth - 1 == self->elementDepth) {
       self->flushCurrentTextAtLink();
       if (self->linkId != 0) self->sink->onLinkEnd();
@@ -1506,7 +1538,9 @@ struct TextExtractor {
         self->emitRuns(false);
         self->appendChecked(self->currentText, s, static_cast<size_t>(len));
       }
-      if (self->table.isOpen()) self->joinCellLines(std::min(textBefore, self->currentText.size()));
+      if (self->table.isOpen() || !self->preservesWhiteSpace()) {
+        self->joinSourceLines(std::min(textBefore, self->currentText.size()));
+      }
       // Streaming cadence: hand the buffered text onward as a seamless continuation well
       // before it grows large (see SOFT_FLUSH_BYTES).
       if (self->currentTextBytes() >= SOFT_FLUSH_BYTES) self->emitRuns(false);

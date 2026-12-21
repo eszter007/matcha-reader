@@ -641,6 +641,17 @@ TEST_F(VerticalChapter, PreformattedTextStartsItsOwnColumns) {
   EXPECT_EQ(columns(), (Columns{"0:前", "0:一", "0:二", "0:後"}));
 }
 
+TEST_F(VerticalChapter, SourceLineEndsAreColumnsOnlyWhereWhiteSpaceIsKept) {
+  build("<p>一行目\n二行目</p><p>one\n  two</p>", "", 2000);
+  EXPECT_EQ(columns(), (Columns{"0:一行目二行目", "0:one two"}));
+  cacheName = "kept";
+  build(
+      "<pre>一\n二</pre><p class=\"k\">三\n四</p><div class=\"k\"><p class=\"n\">五\n六</p></div>"
+      "<p class=\"l\">七\n八</p>",
+      ".k{white-space:pre-wrap}.n{white-space:normal}.l{white-space:pre-line}", 2000);
+  EXPECT_EQ(columns(), (Columns{"0:一", "0:二", "0:三", "0:四", "0:五六", "0:七八"}));
+}
+
 TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {
   build(
       "<P>前</P><P ID=\"z\" CLASS=\"s\">後<A HREF=\"x.xhtml\">先</A></P><P STYLE=\"margin-top:2em\">下</P>"

@@ -297,6 +297,9 @@ class CssParser {
   // VerticalBlockStyle::blockAlign values.
   static constexpr uint8_t VERTICAL_BLOCK_CENTER = 1;
   static constexpr uint8_t VERTICAL_BLOCK_END = 2;
+  // VerticalBlockStyle::whiteSpace values.
+  static constexpr uint8_t VERTICAL_WHITE_SPACE_COLLAPSE = 1;
+  static constexpr uint8_t VERTICAL_WHITE_SPACE_PRESERVE = 2;
   /**
    * Distilled per-block layout parameters the VERTICAL engine consumes, in em units (the
    * layout converts em -> cells). Populated from unscoped rules plus the EBPAJ "v|" scope.
@@ -314,7 +317,8 @@ class CssParser {
     // font-family as a bookfonts slot (0 = not set). Resolved when the rules are collected, which
     // happens while the book's fonts are loaded.
     uint8_t fontSlot : 5 = 0;
-    uint8_t blockAlign : 4 = 0;     // VERTICAL_BLOCK_*: auto head/foot margins place the whole block
+    uint8_t blockAlign : 2 = 0;     // VERTICAL_BLOCK_*: auto head/foot margins place the whole block
+    uint8_t whiteSpace : 2 = 0;     // VERTICAL_WHITE_SPACE_*; 0 = not set
     uint8_t listTypePlus1 : 4 = 0;  // list-style-type as CssListStyleType + 1; 0 = not set
     uint8_t borderEdges = 0;        // CssStyle::BORDER_* edge mask; vertical rendering stays solid
     // font-size as a multiple of that size, in 32nds; 0 = not set. A byte keeps the rule at 32 bytes.
@@ -325,7 +329,8 @@ class CssParser {
     }
     [[nodiscard]] bool any() const {
       return startEm > 0 || beforeEm > 0 || afterEm > 0 || hangEm > 0 || alignCenter || alignEnd || blockAlign != 0 ||
-             borderEdges != 0 || indentEm >= 0 || fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0;
+             borderEdges != 0 || indentEm >= 0 || fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 ||
+             whiteSpace != 0;
     }
     // This style with everything but font-family unset.
     [[nodiscard]] VerticalBlockStyle fontSlotOnly() const {
@@ -499,7 +504,7 @@ class CssParser {
   };
   // css_vstyles.cache: complete collectVerticalStyles() results, so a chapter build after the
   // book is reopened does not scan the whole rules cache again.
-  static constexpr uint8_t VSTYLES_CACHE_VERSION = 3;
+  static constexpr uint8_t VSTYLES_CACHE_VERSION = 4;
   static constexpr uint8_t VSTYLES_MAX_ENTRIES = 4;
   // Reads the entry for `key` into `out` (reserved for key.maxOut). False on a miss.
   bool loadVerticalStyles(const VerticalStylesKey& key, size_t rulesSize, std::vector<VerticalBlockRule>& out) const;
