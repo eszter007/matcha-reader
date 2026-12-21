@@ -1,12 +1,15 @@
 #pragma once
 
+#include <Utf8.h>
 #include <strings.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <string_view>
 
+#include "VisibleTextUtils.h"
 #include "css/CssSelector.h"
 #include "htmlEntities.h"
 
@@ -92,6 +95,23 @@ inline std::string_view entityText(const char* s, const size_t len) {
   if (len < 3 || s[0] != '&' || s[len - 1] != ';') return {};
   const char* known = lookupHtmlEntity(s, len);
   return known ? std::string_view(known) : std::string_view(s, len);
+}
+
+// Character data as both readers count it for text offsets: one for each codepoint. `readable` leaves out
+// what the reader's character count leaves out (VisibleTextUtils::isReadableCodepoint). UTF-8, as expat gives it.
+struct TextCount {
+  uint32_t codepoints = 0;
+  uint32_t readable = 0;
+};
+inline TextCount countText(const char* s, const size_t len) {
+  TextCount count;
+  const auto* p = reinterpret_cast<const unsigned char*>(s);
+  const auto* end = p + len;
+  while (p < end) {
+    count.codepoints++;
+    if (VisibleTextUtils::isReadableCodepoint(utf8NextCodepoint(&p))) count.readable++;
+  }
+  return count;
 }
 
 }  // namespace parser_rules

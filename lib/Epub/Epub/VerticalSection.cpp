@@ -1419,20 +1419,9 @@ struct TextExtractor {
     // the horizontal parser counts them.
     const uint32_t offsetOfThisRun = self->visibleTextOffset;
     if (self->insideBody && self->skipDepth < 0 && !self->inRp) {
-      const auto* p = reinterpret_cast<const unsigned char*>(s);
-      const auto* end = p + len;
-      while (p < end) {
-        // Advance one UTF-8 sequence: a lead byte plus its continuation bytes.
-        const auto* seq = p;
-        p++;
-        while (p < end && (*p & 0xC0) == 0x80) p++;
-        self->visibleTextOffset++;
-        // The only whitespace the count leaves out: ASCII, U+00A0 and U+3000.
-        const bool whitespace = *seq == ' ' || *seq == '\t' || *seq == '\n' || *seq == '\r' ||
-                                (p - seq == 2 && seq[0] == 0xC2 && seq[1] == 0xA0) ||
-                                (p - seq == 3 && seq[0] == 0xE3 && seq[1] == 0x80 && seq[2] == 0x80);
-        if (!self->inRt && !whitespace) self->readableTextChars++;
-      }
+      const parser_rules::TextCount count = parser_rules::countText(s, static_cast<size_t>(len));
+      self->visibleTextOffset += count.codepoints;
+      if (!self->inRt) self->readableTextChars += count.readable;
     }
     if (self->skipDepth >= 0) return;
     if (self->inRp) return;
@@ -1503,8 +1492,7 @@ struct TextExtractor {
     const std::string_view source = parser_rules::entityText(s, static_cast<size_t>(len));
     if (source.empty()) return;
     auto* self = static_cast<TextExtractor*>(userData);
-    const uint32_t sourceChars = static_cast<uint32_t>(std::count_if(
-        source.begin(), source.end(), [](const char c) { return (static_cast<uint8_t>(c) & 0xC0) != 0x80; }));
+    const parser_rules::TextCount count = parser_rules::countText(source.data(), source.size());
     // A no-break space sets as an ordinary space in a column.
     const std::string_view resolved = source == "\xc2\xa0" ? std::string_view(" ") : source;
     if (self->skipDepth >= 0 || self->inRp) return;
@@ -1525,8 +1513,8 @@ struct TextExtractor {
       }
     }
     if (self->insideBody) {
-      self->visibleTextOffset += sourceChars;
-      if (!self->inRt && resolved != " ") self->readableTextChars += sourceChars;
+      self->visibleTextOffset += count.codepoints;
+      if (!self->inRt) self->readableTextChars += count.readable;
     }
   }
 };

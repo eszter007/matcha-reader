@@ -89,3 +89,14 @@ TEST(ParserRules, AnEntityIsItsValueOrItself) {
   EXPECT_EQ(text("<!-- note -->"), "");
   EXPECT_EQ(text("&;"), "");
 }
+
+TEST(ParserRules, TextCountsCodepointsAndLeavesWhiteSpaceOutOfTheReadableCount) {
+  const auto count = [](const char* s) { return countText(s, strlen(s)); };
+  EXPECT_EQ(count("ab c").codepoints, 4U);
+  EXPECT_EQ(count("ab c").readable, 3U);
+  // 漢 \xa0 \u3000 \n 𠀋: 5 codepoints, 2 of them readable.
+  const TextCount mixed = count("\xe6\xbc\xa2\xc2\xa0\xe3\x80\x80\n\xf0\xa0\x80\x8b");
+  EXPECT_EQ(mixed.codepoints, 5U);
+  EXPECT_EQ(mixed.readable, 2U);
+  EXPECT_EQ(count("").codepoints, 0U);
+}

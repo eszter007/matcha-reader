@@ -2937,13 +2937,9 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       self->insideBody && self->nonVisibleTextDepth == 0 && !self->syntheticCharacterData && !insideSkippedSubtree;
   const uint32_t callbackVisibleOffset = self->visibleTextOffset;
   if (countVisibleOffsets) {
-    const unsigned char* ptr = reinterpret_cast<const unsigned char*>(s);
-    const unsigned char* end = ptr + len;
-    while (ptr < end) {
-      const uint32_t cp = utf8NextCodepoint(&ptr);
-      self->visibleTextOffset++;
-      if (!self->collectingRubyText && VisibleTextUtils::isReadableCodepoint(cp)) self->readableTextChars++;
-    }
+    const parser_rules::TextCount count = parser_rules::countText(s, static_cast<size_t>(len));
+    self->visibleTextOffset += count.codepoints;
+    if (!self->collectingRubyText) self->readableTextChars += count.readable;
   }
 
   // Nested content needs an enclosing bounded cell collector.
