@@ -7,6 +7,7 @@
 #include <iterator>
 #include <new>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "Epub/BookMetadataCache.h"
@@ -262,4 +263,31 @@ TEST(BookMetadataCacheToc, TitleIsStoredWithoutSoftHyphens) {
   ASSERT_TRUE(cache.buildBookBin("book.epub", {}));
   ASSERT_TRUE(cache.load());
   EXPECT_EQ(cache.getTocEntry(0).title, "Cap\xC3\xADtulo 1 caf\xC3\xA9");
+}
+
+// The render task and the main loop read entries at the same time, through one shared file.
+TEST(BookMetadataCacheEntries, TwoTasksReadSpineAndTocTogether) {
+  const ScopedTempDir tempDir;
+  const auto cacheDir = tempDir.path().string();
+  constexpr int spineCount = 64;
+  buildBook(cacheDir, spineCount);
+  BookMetadataCache cache(cacheDir);
+  ASSERT_TRUE(cache.load());
+  int wrongTitles = 0;
+  int wrongHrefs = 0;
+  std::thread tocReader([&] {
+    for (int round = 0; round < 200; round++) {
+      for (int i = 0; i < spineCount; i++) {
+        if (cache.getTocEntry(i).title != "Chapter " + std::to_string(i)) wrongTitles++;
+      }
+    }
+  });
+  for (int round = 0; round < 200; round++) {
+    for (int i = 0; i < spineCount; i++) {
+      if (cache.getSpineEntry(i).href != chapterHref(i)) wrongHrefs++;
+    }
+  }
+  tocReader.join();
+  EXPECT_EQ(wrongTitles, 0);
+  EXPECT_EQ(wrongHrefs, 0);
 }

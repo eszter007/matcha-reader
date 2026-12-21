@@ -224,6 +224,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Flattened entries handed to the footnote panel (must outlive the activity, which keeps a
   // reference); rebuilt on each open.
   std::vector<FootnoteEntry> footnotePanelEntries;
+  // Written on the render task under the render lock and the .cpp's page links mutex; read under either.
   std::vector<PageLink> currentPageLinks;
   int currentPageLinkMarginLeft = 0;
   int currentPageLinkMarginTop = 0;
