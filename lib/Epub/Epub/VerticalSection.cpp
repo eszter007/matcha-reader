@@ -165,8 +165,8 @@ namespace {
 // v172: no format change. A bordered block whose text ends at the foot of a page closes its frame there.
 // ID= and HREF= in capitals are read. A source line end is a column break only where white-space keeps it.
 // A Japanese or Chinese list marker is a ListMarker glyph for each character.
-// v173: no format change. A space after an inline element (<b>word</b> next) is kept, and class names split at
-// any white space.
+// v173: no format change. A space after an inline element (<b>word</b> next) is kept, class names split at
+// any white space, and font-weight from the book's CSS is bold.
 constexpr uint8_t VSECTION_FILE_VERSION = 173;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
@@ -684,6 +684,16 @@ struct TextExtractor {
 
   bool hasEmphasis() const { return emphasisStack.active(); }
 
+  // Whether this element's own rules or its style="" set it bold, as <b> does.
+  bool resolveBold(const char* name, const char** atts) const {
+    bool bold = false;
+    if (blockStyles) {
+      forEachRule(name, atts, [&bold](const CssParser::VerticalBlockStyle& style) { bold = bold || style.bold; });
+    }
+    CssParser::VerticalBlockStyle own;
+    return (inlineBlockStyle(atts, own) && own.bold) || bold;
+  }
+
   // Diagnostic: bisects a ~11KB drop seen accumulating within a single furigana-dense paragraph's
   // SAX processing, too large to be explained by RubyRun/string vector growth alone. Call at the
   // top of each SAX callback -- logs only on a drop since the last checkpoint, so a normal chapter
@@ -1182,7 +1192,8 @@ struct TextExtractor {
         self->linkDepth = self->elementDepth;
       }
     }
-    if (parser_rules::isTagIn(name, parser_rules::BOLD_TAGS) || parser_rules::hasClass(atts, "bold")) {
+    if (parser_rules::isTagIn(name, parser_rules::BOLD_TAGS) || parser_rules::hasClass(atts, "bold") ||
+        self->resolveBold(name, atts)) {
       if (self->boldStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.

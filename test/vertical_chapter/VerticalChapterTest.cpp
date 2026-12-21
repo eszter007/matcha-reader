@@ -988,3 +988,26 @@ TEST_F(VerticalChapter, TheSpaceAfterAnInlineElementStays) {
     EXPECT_EQ(columns(), plain) << end;
   }
 }
+
+// font-weight from a class or a style="" is bold as <b> is, as in horizontal text.
+TEST_F(VerticalChapter, FontWeightFromTheBookIsBold) {
+  const auto boldOf = [this](const char32_t cp) {
+    for (const VerticalGlyph& g : section->getPage(0)->glyphs) {
+      if (g.codepoint == static_cast<uint32_t>(cp)) return (g.style & 1) != 0;
+    }
+    ADD_FAILURE() << "no glyph";
+    return false;
+  };
+  build("<p>一<span class=\"w\">二</span>三<span style=\"font-weight:700\">四</span>五<b>六</b></p>",
+        ".w{font-weight:bold}");
+  EXPECT_FALSE(boldOf(U'一'));
+  EXPECT_TRUE(boldOf(U'二'));
+  EXPECT_FALSE(boldOf(U'三'));
+  EXPECT_TRUE(boldOf(U'四'));
+  EXPECT_FALSE(boldOf(U'五'));
+  EXPECT_TRUE(boldOf(U'六'));
+  cacheName = "block";
+  build("<p class=\"w\">一</p><p>二</p>", "p.w{font-weight:700}");
+  EXPECT_TRUE(boldOf(U'一'));
+  EXPECT_FALSE(boldOf(U'二'));
+}

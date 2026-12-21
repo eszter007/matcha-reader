@@ -321,7 +321,8 @@ class CssParser {
     uint8_t blockAlign : 2 = 0;     // VERTICAL_BLOCK_*: auto head/foot margins place the whole block
     uint8_t whiteSpace : 2 = 0;     // VERTICAL_WHITE_SPACE_*; 0 = not set
     uint8_t listTypePlus1 : 4 = 0;  // list-style-type as CssListStyleType + 1; 0 = not set
-    uint8_t borderEdges = 0;        // CssStyle::BORDER_* edge mask; vertical rendering stays solid
+    uint8_t borderEdges : 4 = 0;    // CssStyle::BORDER_* edge mask; vertical rendering stays solid
+    bool bold : 1 = false;          // font-weight: bold, as CssParser::interpretFontWeight() reads it
     // font-size as a multiple of that size, in 32nds; 0 = not set. A byte keeps the rule at 32 bytes.
     uint8_t fontScale32 = 0;
     [[nodiscard]] float fontScale() const { return fontScale32 / 32.0f; }
@@ -331,7 +332,7 @@ class CssParser {
     [[nodiscard]] bool any() const {
       return startEm > 0 || beforeEm > 0 || afterEm > 0 || hangEm > 0 || alignCenter || alignEnd || blockAlign != 0 ||
              borderEdges != 0 || indentEm >= 0 || fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 ||
-             whiteSpace != 0;
+             whiteSpace != 0 || bold;
     }
     // This style with everything but font-family unset.
     [[nodiscard]] VerticalBlockStyle fontSlotOnly() const {
@@ -352,8 +353,8 @@ class CssParser {
   static_assert(sizeof(VerticalBlockRule) == 32, "the vertical build holds 256 of these");
 
   // What the vertical engine takes from a style: its block indents, hanging indent, text-indent,
-  // centring and borders, in em, and its list marker type. The rules in the cache and a style="" attribute map the same
-  // way.
+  // centring and borders, in em, its list marker type and whether it is bold. The rules in the cache and a style=""
+  // attribute map the same way.
   [[nodiscard]] static VerticalBlockStyle verticalBlockStyleOf(const CssStyle& css);
 
   // A chapter's own <style> blocks: the stylesheets inside its HTML, which the book's CSS cache does
@@ -505,7 +506,7 @@ class CssParser {
   };
   // css_vstyles.cache: complete collectVerticalStyles() results, so a chapter build after the
   // book is reopened does not scan the whole rules cache again.
-  static constexpr uint8_t VSTYLES_CACHE_VERSION = 4;
+  static constexpr uint8_t VSTYLES_CACHE_VERSION = 5;
   static constexpr uint8_t VSTYLES_MAX_ENTRIES = 4;
   // Reads the entry for `key` into `out` (reserved for key.maxOut). False on a miss.
   bool loadVerticalStyles(const VerticalStylesKey& key, size_t rulesSize, std::vector<VerticalBlockRule>& out) const;

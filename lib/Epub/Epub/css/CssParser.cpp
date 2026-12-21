@@ -2007,6 +2007,7 @@ CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& cs
   if (css.hasWhiteSpace()) {
     vs.whiteSpace = css.preserveWhitespace() ? VERTICAL_WHITE_SPACE_PRESERVE : VERTICAL_WHITE_SPACE_COLLAPSE;
   }
+  vs.bold = css.hasFontWeight() && css.fontWeight == CssFontWeight::Bold;
   return vs;
 }
 
@@ -2065,6 +2066,7 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
     if (vs.fontSlot != 0) existing.fontSlot = vs.fontSlot;
     if (vs.listTypePlus1 != 0) existing.listTypePlus1 = vs.listTypePlus1;
     if (vs.whiteSpace != 0) existing.whiteSpace = vs.whiteSpace;
+    if (vs.bold) existing.bold = true;
     if (vs.fontScale32 != 0) {
       existing.fontScale32 = vs.fontScale32;
       existing.fontScaleOfParent = vs.fontScaleOfParent;
@@ -2315,6 +2317,8 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     const auto lengthOf = [](const RawLen& l) { return CssLength{l.v, static_cast<CssUnit>(l.u)}; };
     css.textAlign = static_cast<CssTextAlign>(enums[0]);
     css.defined.textAlign = (definedBits & (1u << 0)) != 0;
+    css.fontWeight = static_cast<CssFontWeight>(enums[2]);
+    css.defined.fontWeight = (definedBits & (1u << 2)) != 0;
     css.textIndent = lengthOf(lens[0]);
     css.defined.textIndent = (definedBits & (1u << 4)) != 0;
     css.marginTop = lengthOf(lens[1]);

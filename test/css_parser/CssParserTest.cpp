@@ -155,7 +155,7 @@ void writeTwoStylesheetCache(CssParser& writer, const std::function<bool(const s
   const uint8_t aliases[] = {0, 1, 0};
   ASSERT_TRUE(writer.beginCacheAppend(&sources, aliases));
   writer.setSource(0);
-  ASSERT_TRUE(load("p { font-weight: bold; }\n"));
+  ASSERT_TRUE(load("p { font-style: italic; }\n"));
   ASSERT_TRUE(writer.appendRulesToCache());
   writer.clear();
   writer.setSource(1);
@@ -174,7 +174,7 @@ TEST_F(CssParserTest, ChapterAppliesOnlyTheStylesheetsItLinks) {
   ASSERT_TRUE(reader.validateCache());
   const auto filter = reader.stylesheetFilterFor({"OPS/css/text.css"});
   ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
-  EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontWeight);
+  EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontStyle);
   EXPECT_FALSE(reader.resolveStyle("body", "").defined.textAlign) << "an unlinked stylesheet leaked into the chapter";
 
   std::vector<CssParser::VerticalBlockRule> vertical;
@@ -190,7 +190,7 @@ TEST_F(CssParserTest, LinkingAnIdenticalCopyAppliesTheOriginalsRules) {
   CssParser reader(cachePath());
   const auto filter = reader.stylesheetFilterFor({"OPS/css/copy.css"});
   ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
-  EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontWeight);
+  EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontStyle);
   EXPECT_FALSE(reader.resolveStyle("body", "").defined.textAlign);
 }
 
@@ -432,7 +432,7 @@ TEST_F(CssParserTest, ChapterWithNoKnownLinkKeepsEveryStylesheet) {
        {std::vector<std::string>{}, std::vector<std::string>{"OPS/css/missing.css"}}) {
     const auto filter = reader.stylesheetFilterFor(links);
     ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
-    EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontWeight);
+    EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontStyle);
     EXPECT_TRUE(reader.resolveStyle("body", "").defined.textAlign);
   }
 }
@@ -799,7 +799,7 @@ TEST_F(CssParserTest, ChapterWithoutStylesIsNotScannedTwice) {
 TEST_F(CssParserTest, ChapterStylesWithNothingVerticalAreNotScannedTwice) {
   CssParser parser(cachePath());
   const std::string path = cachePath() + "/bold.html";
-  writeFile(path, "<html><head><style>p { font-weight: bold; }</style></head><body></body></html>");
+  writeFile(path, "<html><head><style>p { font-style: italic; }</style></head><body></body></html>");
   std::vector<CssParser::VerticalBlockRule> out;
   out.reserve(256);
   EXPECT_EQ(parser.appendChapterVerticalStyles(path, out), 0u);

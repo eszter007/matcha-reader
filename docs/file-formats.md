@@ -103,6 +103,11 @@ Lives beside `css_rules.cache` in the book's cache directory. It holds the verti
 table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
 scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
 
+### Version 5
+
+Layout unchanged. The border edge byte keeps the edges in bits 0 to 3; bit 4 is set when the rule makes text bold
+(`font-weight: bold`, `bolder` or 700 and up).
+
 ### Version 4
 
 Layout unchanged. In the block alignment byte, the alignment takes bits 0 and 1 and `white-space` bits 2 and 3:
@@ -814,7 +819,8 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 ### Version 173
 
 No change to the records. A space after an inline element is kept: `<b>word</b> next` showed "wordnext". A class
-attribute is split into class names at any white space, not only at spaces. Text offsets are the same as before.
+attribute is split into class names at any white space, not only at spaces. Text is bold where a class or a
+`style` attribute sets `font-weight: bold`. Text offsets are the same as before.
 Cached chapters are laid out again.
 
 ### Version 172
