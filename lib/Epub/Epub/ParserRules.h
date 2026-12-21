@@ -32,13 +32,20 @@ inline constexpr const char* BLOCK_TAGS[] = {"p",     "li",      "div",     "br"
 // br: the vertical reader adds a line break inside the paragraph.
 inline constexpr const char* HORIZONTAL_ONLY_BLOCK_TAGS[] = {"br"};
 
-// Upper and lower case count as the same here. The horizontal reader makes the name lower case first.
+// Inline tags that set bold or italic text, and the tags of an image.
+inline constexpr const char* BOLD_TAGS[] = {"b", "strong"};
+inline constexpr const char* ITALIC_TAGS[] = {"i", "em"};
+inline constexpr const char* IMAGE_TAGS[] = {"img", "image"};
+
+// Whether `name` is one of `tags`. Upper and lower case count as the same here. The horizontal reader makes
+// the name lower case first.
+template <size_t N>
+bool isTagIn(const char* name, const char* const (&tags)[N]) {
+  return std::any_of(std::begin(tags), std::end(tags), [name](const char* tag) { return strcasecmp(name, tag) == 0; });
+}
+
 inline bool isVerticalBlockTag(const char* name) {
-  const auto isIn = [name](const auto& tags) {
-    return std::any_of(std::begin(tags), std::end(tags),
-                       [name](const char* tag) { return strcasecmp(name, tag) == 0; });
-  };
-  return isIn(HEADER_TAGS) || (isIn(BLOCK_TAGS) && !isIn(HORIZONTAL_ONLY_BLOCK_TAGS));
+  return isTagIn(name, HEADER_TAGS) || (isTagIn(name, BLOCK_TAGS) && !isTagIn(name, HORIZONTAL_ONLY_BLOCK_TAGS));
 }
 
 // An attribute's value, or null. `atts` are expat's names and values in turn, ending with a null.

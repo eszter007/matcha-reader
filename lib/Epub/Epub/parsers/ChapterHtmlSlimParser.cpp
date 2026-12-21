@@ -88,14 +88,8 @@ const char* emphasisMarkUtf8(const CssTextEmphasis e) {
   }
 }
 
-constexpr const char* BOLD_TAGS[] = {"b", "strong"};
-constexpr const char* ITALIC_TAGS[] = {"i", "em"};
 constexpr const char* UNDERLINE_TAGS[] = {"u", "ins"};
 constexpr const char* LINETHROUGH_TAGS[] = {"del", "s", "strike"};
-constexpr const char* IMAGE_TAGS[] = {"img", "image"};
-// style/script are skipped as well: EPUBs in the wild put <style> in the body,
-// and without this its CSS text is emitted as paragraph text.
-constexpr const char* SKIP_TAGS[] = {"head", "style", "script", "rp"};
 
 bool isWhitespace(const char c) { return c == ' ' || c == '\r' || c == '\n' || c == '\t'; }
 
@@ -1799,7 +1793,7 @@ bool ChapterHtmlSlimParser::startTableTag(const XML_Char* name, const XML_Char**
     return true;
   }
 
-  if (table.isOpen() && table.inCell() && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
+  if (table.isOpen() && table.inCell() && parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS)) {
     // Preserve alt text without allocating an image framebuffer in the row.
     const char* alt = parser_rules::attribute(atts, "alt");
     if (alt && alt[0] != '\0') {
@@ -2820,9 +2814,9 @@ void ChapterHtmlSlimParser::startInlineTag(const XML_Char* name, const CssStyle&
   } else if (matches(name, LINETHROUGH_TAGS, std::size(LINETHROUGH_TAGS))) {
     flushWordBeforeInline();
     pushDecorationStyleEntry(CssTextDecoration::LineThrough, cssStyle);
-  } else if (matches(name, BOLD_TAGS, std::size(BOLD_TAGS))) {
+  } else if (parser_rules::isTagIn(name, parser_rules::BOLD_TAGS)) {
     startBold(cssStyle);
-  } else if (matches(name, ITALIC_TAGS, std::size(ITALIC_TAGS))) {
+  } else if (parser_rules::isTagIn(name, parser_rules::ITALIC_TAGS)) {
     startItalic(cssStyle);
   } else if (strcmp(name, "sup") == 0 || strcmp(name, "sub") == 0) {
     startSupSub(name, cssStyle);
@@ -2911,7 +2905,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
 
   if (self->startTableTag(name, atts, cssStyle)) return;
 
-  if (atts != nullptr && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
+  if (atts != nullptr && parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS)) {
     self->startImage(atts, tag, cssStyle);
     return;
   }
@@ -3307,7 +3301,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
   if (self->partWordBufferIndex > 0) {
     // Flush if style will change OR if we're closing a block/structural element
     const bool isInlineTag = !headerOrBlockTag && !tableStructuralTag &&
-                             !matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS)) && self->depth != 1;
+                             !parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS) && self->depth != 1;
     // A ruby base wrapped in a styleless inline element (Calibre writes
     // <ruby><span class="xhtml_rb">心臓</span><rt>ハート</rt></ruby> for <rb>) would otherwise
     // never be flushed: `span` is in none of the tag lists below, and with no CSS rule behind
@@ -3317,11 +3311,11 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     // the base at its own closing tag, which is where it ends visually too.
     const bool closingRubyBase = self->inRuby && !self->collectingRubyText;
     const bool shouldFlush = closingRubyBase || styleWillChange || headerOrBlockTag ||
-                             matches(name, BOLD_TAGS, std::size(BOLD_TAGS)) ||
-                             matches(name, ITALIC_TAGS, std::size(ITALIC_TAGS)) ||
+                             parser_rules::isTagIn(name, parser_rules::BOLD_TAGS) ||
+                             parser_rules::isTagIn(name, parser_rules::ITALIC_TAGS) ||
                              matches(name, UNDERLINE_TAGS, std::size(UNDERLINE_TAGS)) ||
                              matches(name, LINETHROUGH_TAGS, std::size(LINETHROUGH_TAGS)) || tableStructuralTag ||
-                             matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS)) || self->depth == 1;
+                             parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS) || self->depth == 1;
 
     if (shouldFlush) {
       self->flushPartWordBuffer();

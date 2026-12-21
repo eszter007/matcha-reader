@@ -696,8 +696,6 @@ struct TextExtractor {
     lastCheckpointMaxAlloc = now;
   }
 
-  static bool isBoldTag(const char* name) { return strcasecmp(name, "b") == 0 || strcasecmp(name, "strong") == 0; }
-  static bool isItalicTag(const char* name) { return strcasecmp(name, "i") == 0 || strcasecmp(name, "em") == 0; }
   uint8_t currentStyle() const {
     uint8_t s = 0;
     if (boldStack.active() || headerCell) s |= 1;  // EpdFontFamily::BOLD
@@ -1191,7 +1189,7 @@ struct TextExtractor {
         self->linkDepth = self->elementDepth;
       }
     }
-    if (isBoldTag(name) || parser_rules::hasClass(atts, "bold")) {
+    if (parser_rules::isTagIn(name, parser_rules::BOLD_TAGS) || parser_rules::hasClass(atts, "bold")) {
       if (self->boldStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
@@ -1199,7 +1197,7 @@ struct TextExtractor {
         self->boldStack.open(self->elementDepth);
       }
     }
-    if (isItalicTag(name) || parser_rules::hasClass(atts, "italic")) {
+    if (parser_rules::isTagIn(name, parser_rules::ITALIC_TAGS) || parser_rules::hasClass(atts, "italic")) {
       if (self->italicStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
@@ -1218,7 +1216,7 @@ struct TextExtractor {
         self->emphasisStack.open(self->elementDepth);
       }
     }
-    if (strcasecmp(name, "img") == 0 || strcasecmp(name, "image") == 0) {
+    if (parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS)) {
       const char* src = parser_rules::imageSource(atts);
       const char* alt = parser_rules::attribute(atts, "alt");
       if (parser_rules::hasClass(atts, "gaiji")) {
