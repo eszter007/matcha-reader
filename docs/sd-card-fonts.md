@@ -40,8 +40,9 @@ On devices with external RAM, each row says which format the family is:
 `cpfont, 8-18 pt` (pre-rendered sizes) or `TTF, any size`. A family that is
 not installed also shows its download size. The list also shows the families
 on the card that the catalog does not list, such as a TTF you copied by hand.
-A family in its own folder can be deleted there. A single font file directly in
-`/fonts/` or `/.fonts/` cannot: delete the file from the card.
+Hold **Confirm** on one of them to delete it. For a single font file directly
+in `/fonts/` or `/.fonts/`, only the font files with that name there are
+deleted.
 
 ### TrueType families from Google Fonts
 
@@ -186,8 +187,9 @@ where the CJK companion font takes that place.
 
 Direct fonts use the standard reader sizes: 12, 14, 16, and 18 pt. On devices
 with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
-uploads as well as `.cpfont` files. To remove a loose font file, delete that
-file from the SD card. The Fonts page can delete families stored in subfolders.
+uploads as well as `.cpfont` files. To remove a loose font file, delete it in
+**Manage Fonts** or from the SD card. The Fonts page can delete families stored
+in subfolders.
 
 ## Menu Fonts
 

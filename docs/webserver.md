@@ -136,8 +136,8 @@ fonts directly.
 Copy them into `/fonts/` or `/.fonts/` on the SD card. The Fonts page and
 `/api/fonts/upload` accept `.ttf` and `.otf` files but not `.ttc`. See the
 [SD card font guide](./sd-card-fonts.md) for the direct font folder layout.
-To remove a loose direct font, delete its file from the SD card. The Fonts page
-can delete a family stored in a subfolder.
+To remove a loose direct font, delete it in **Manage Fonts** on the device or
+from the SD card. The Fonts page can delete a family stored in a subfolder.
 
 ### Plugins
 

@@ -95,6 +95,11 @@ class FontInstaller {
   /// Clears the reader and UI font settings that name the family, ignoring case, also when its
   /// folder is already gone.
   static Error deleteFamily(const char* familyName);
+#if CROSSPOINT_VECTOR_FONTS
+  /// Delete the single font files of a loose family (e.g. /fonts/Bookerly.ttf, in both fonts
+  /// roots) and clear the settings that name it, like deleteFamily().
+  Error deleteLooseFont(const char* familyName) const;
+#endif
   /// How many families deleteFamily() removed since start. A font name copied before this count
   /// changed may name one of them: isFamilyOnCard() tells.
   static uint32_t deletionCount();
@@ -107,6 +112,9 @@ class FontInstaller {
 
  private:
   const SdCardFontRegistry& registry_;
+
+  // Clears the reader and UI font settings that name the family, ignoring case.
+  static void forgetInSettings(const char* familyName);
 
   static constexpr const char* CPFONT_MAGIC = "CPFONT\0";
   static constexpr size_t CPFONT_MAGIC_LEN = 8;

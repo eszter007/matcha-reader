@@ -1,9 +1,11 @@
+#include <CrossPointSettings.h>
 #include <FontInstaller.h>
 #include <HalStorage.h>
 #include <gtest/gtest.h>
 #include <mbedtls/sha256.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 
 namespace {
@@ -113,6 +115,30 @@ TEST(DownloadDigestTest, ChunksAndARestartGiveTheDigestOfTheFinalBytes) {
   digest.finish(out);
   EXPECT_EQ(std::string(reinterpret_cast<char*>(out), 32),
             std::string(reinterpret_cast<char*>(digestOf(font).bytes), 32));
+}
+
+TEST(LooseFontDeleteTest, RemovesOnlyThatFileAndForgetsItInTheSettings) {
+  fake::reset();
+  const char inspectable[12] = {'\x01', '\x90', '\0'};  // weight 400, as the FtFont stub reads it
+  fake::add("/fonts/Bookerly.ttf", std::string(inspectable, sizeof(inspectable)));
+  fake::add("/fonts/Other.ttf", std::string(inspectable, sizeof(inspectable)));
+  fake::add("/.fonts/Bookerly.otf", std::string(inspectable, sizeof(inspectable)));  // the same row
+  std::snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "%s", "bookerly");
+  SdCardFontRegistry registry;
+  ASSERT_TRUE(registry.discover());
+  ASSERT_NE(registry.findFamily("Bookerly"), nullptr);
+  const FontInstaller installer{registry};
+  const uint32_t deletionsBefore = FontInstaller::deletionCount();
+
+  EXPECT_EQ(installer.deleteLooseFont("Bookerly"), FontInstaller::Error::OK);
+  EXPECT_FALSE(Storage.exists("/fonts/Bookerly.ttf"));
+  EXPECT_FALSE(Storage.exists("/.fonts/Bookerly.otf"));
+  EXPECT_TRUE(Storage.exists("/fonts/Other.ttf"));
+  EXPECT_TRUE(Storage.exists("/fonts"));
+  EXPECT_STREQ(SETTINGS.sdFontFamilyName, "");
+  EXPECT_EQ(FontInstaller::deletionCount(), deletionsBefore + 1);
+  // Only a loose family goes this way.
+  EXPECT_EQ(installer.deleteLooseFont("Missing"), FontInstaller::Error::INVALID_FAMILY_NAME);
 }
 
 TEST_F(VectorFontInstallerTest, FailedMoveKeepsTheOldFont) {

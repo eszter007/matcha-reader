@@ -12,6 +12,19 @@
 
 namespace {
 uint32_t deletedFamilies = 0;
+
+#if CROSSPOINT_VECTOR_FONTS
+// A single font file named after the family directly in a fonts root, e.g. /fonts/Bookerly.ttf.
+bool findLooseFontFile(const char* familyName, char* out, const size_t outSize) {
+  for (const char* root : {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE}) {
+    for (const char* extension : {".ttf", ".otf", ".ttc"}) {
+      const int len = snprintf(out, outSize, "%s/%s%s", root, familyName, extension);
+      if (len > 0 && static_cast<size_t>(len) < outSize && Storage.exists(out)) return true;
+    }
+  }
+  return false;
+}
+#endif
 }  // namespace
 
 FontInstaller::FontInstaller(const SdCardFontRegistry& registry) : registry_(registry) {}
@@ -281,7 +294,30 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
   }
   // Already gone: the settings may still name it.
   if (!sawAny) LOG_DBG("FONT", "Family not found in any fonts root: %s", familyName);
+  forgetInSettings(familyName);
+  deletedFamilies++;
+  return Error::OK;
+}
 
+#if CROSSPOINT_VECTOR_FONTS
+FontInstaller::Error FontInstaller::deleteLooseFont(const char* familyName) const {
+  const SdCardFontFamilyInfo* family = registry_.findFamily(familyName);
+  if (!family || !family->loose) return Error::INVALID_FAMILY_NAME;
+  // The registry lists one row per name: /.fonts/Foo.ttf and /fonts/Foo.otf both go.
+  char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+  while (findLooseFontFile(familyName, path, sizeof(path))) {
+    if (!Storage.remove(path)) {
+      LOG_ERR("FONT", "Failed to remove font file: %s", path);
+      return Error::SD_WRITE_ERROR;
+    }
+  }
+  forgetInSettings(familyName);
+  deletedFamilies++;
+  return Error::OK;
+}
+#endif
+
+void FontInstaller::forgetInSettings(const char* familyName) {
   // FAT ignores case, so a setting that spells the name in another case named the removed folder too.
   // The live fields hold the profile in use; the others wait in their stored copies.
   bool clearedSetting = false;
@@ -306,8 +342,6 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
     SETTINGS.saveToFile();
     LOG_DBG("FONT", "Cleared font settings naming deleted family: %s", familyName);
   }
-  deletedFamilies++;
-  return Error::OK;
 }
 
 uint32_t FontInstaller::deletionCount() { return deletedFamilies; }

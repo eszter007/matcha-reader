@@ -1060,8 +1060,8 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
 
 #if CROSSPOINT_VECTOR_FONTS
 bool FontDownloadActivity::isDeletable(const ManifestFamily& family) const {
-  // deleteFamily() removes folders with a plain name only.
-  if (family.cardOnly && (family.loose || !FontInstaller::isValidFamilyName(str(family.name)))) return false;
+  // deleteFamily() removes folders with a plain name only; a loose file goes by its own path.
+  if (family.cardOnly && !family.loose && !FontInstaller::isValidFamilyName(str(family.name))) return false;
   return family.installed;
 }
 
@@ -1234,8 +1234,14 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
 
   const char* familyName = str(family.name);
   suspendFontsForMutation(familyName);
+#if CROSSPOINT_VECTOR_FONTS
+  const bool loose = family.loose;
+  auto deleted = loose ? fontInstaller_.deleteLooseFont(familyName) : fontInstaller_.deleteFamily(familyName);
+#else
+  constexpr bool loose = false;
   auto deleted = fontInstaller_.deleteFamily(familyName);
-  if (deleted != FontInstaller::Error::OK) {
+#endif
+  if (deleted != FontInstaller::Error::OK && !loose) {
     rereadFamilyFromCard(family);  // some files may be gone
     // No font left, so the folder went too: delete again to forget the family in the settings.
     if (!family.installed) deleted = fontInstaller_.deleteFamily(familyName);
