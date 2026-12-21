@@ -7,6 +7,8 @@ add_executable(FontManifestReaderTest
 target_include_directories(FontManifestReaderTest PRIVATE
   ${REPO_ROOT}/src/activities/settings
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/Memory
   ${arduinojson_SOURCE_DIR}/src
   ${REPO_ROOT}/lib/Serialization

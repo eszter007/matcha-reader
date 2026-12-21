@@ -983,7 +983,7 @@ TEST(SdCardFontTest, BitmapBatchesReduceReadsAndKeepTheSamePixels) {
   makeFont();
   size_t batchedReads = 0;
   for (bool failPsram : {false, true}) {
-    sdFontFailPsram = failPsram;
+    fake::failPsram = failPsram;
     SdCardFont font;
     ASSERT_TRUE(font.load("fixture"));
     sdFontTestReads = 0;
@@ -1006,6 +1006,6 @@ TEST(SdCardFontTest, BitmapBatchesReduceReadsAndKeepTheSamePixels) {
     ASSERT_EQ(0, font.prewarm(page(FIRST + 310, 100).c_str(), 1, false, false, false));
     expectPageBitmaps(font, FIRST + 310, 100);
   }
-  sdFontFailPsram = false;
+  fake::failPsram = false;
 }
 #endif

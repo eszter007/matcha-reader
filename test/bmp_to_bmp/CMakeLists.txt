@@ -13,11 +13,13 @@ foreach(variant IN ITEMS Default C3Enabled S3Model)
     ${REPO_ROOT}/lib/ImageOps/src/Rgb24.cpp)
   target_include_directories(${target} PRIVATE
     ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+    ${REPO_ROOT}/test/common/hal_storage
+    ${REPO_ROOT}/test/common/logging
     ${REPO_ROOT}/lib/GfxRenderer
     ${REPO_ROOT}/lib/ImageOps/include)
   if(variant STREQUAL "Default")
     target_sources(${target} PRIVATE BmpToBmpTest.cpp ${REPO_ROOT}/lib/BmpToBmpConverter/BmpToBmpConverter.cpp)
-    target_include_directories(${target} BEFORE PRIVATE ${REPO_ROOT}/test/gif_support/stubs)
+    target_include_directories(${target} BEFORE PRIVATE ${REPO_ROOT}/test/gif_support/stubs ${REPO_ROOT}/test/common/esp_heap_caps)
     target_include_directories(${target} PRIVATE
       ${REPO_ROOT}/lib/BmpToBmpConverter
       ${REPO_ROOT}/lib/GifSupport

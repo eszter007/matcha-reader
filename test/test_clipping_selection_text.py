@@ -370,7 +370,7 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run([
         "c++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
         "-I", str(ROOT / "src"), "-I", str(ROOT / "lib/Memory"),
-        "-I", str(ROOT / "test/minibidi_arabic/stubs"),
+        "-I", str(ROOT / "test/common/logging"),
         "-I", str(ROOT / "lib/MiniBidi"), "-I", str(ROOT / "lib/Utf8"),
         "-I", str(ROOT / "lib/Epub"),
         str(cpp), str(bidi_object), str(ROOT / "lib/MiniBidi/BidiUtils.cpp"),

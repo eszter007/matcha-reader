@@ -21,8 +21,10 @@ add_executable(ChapterHtmlSlimParserTest
 )
 
 target_include_directories(ChapterHtmlSlimParserTest PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/page_stubs
+  ${REPO_ROOT}/test/common/hal_memory
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/src
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Epub

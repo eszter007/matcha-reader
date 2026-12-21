@@ -23,7 +23,10 @@ add_executable(VerticalChapterTest
 target_include_directories(VerticalChapterTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/test/vertical_page_break/stubs
+  ${REPO_ROOT}/test/common/hal_memory
   ${REPO_ROOT}/src
   ${REPO_ROOT}/lib/Epub
   ${REPO_ROOT}/lib/Epub/Epub

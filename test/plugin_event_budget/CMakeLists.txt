@@ -13,6 +13,7 @@ add_executable(PluginEventBudgetTest
 )
 target_include_directories(PluginEventBudgetTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/src
 )
 target_link_libraries(PluginEventBudgetTest PRIVATE crosspoint_test_common plugin_event_budget_arduinojson GTest::gtest_main)

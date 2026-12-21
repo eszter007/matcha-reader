@@ -11,7 +11,10 @@ add_executable(FontDecompressorTest
 )
 target_include_directories(FontDecompressorTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/test/sd_card_font/stubs
+  ${REPO_ROOT}/test/common/esp_heap_caps
+  ${REPO_ROOT}/test/common/hal_memory
   ${REPO_ROOT}/lib/EpdFont
   ${REPO_ROOT}/lib/InflateReader
   ${REPO_ROOT}/lib/uzlib/src

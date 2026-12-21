@@ -24,8 +24,10 @@ add_executable(ReaderPlacesTest
 
 target_include_directories(ReaderPlacesTest BEFORE PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/settings
   ${REPO_ROOT}/test/reader_clippings/stubs
   ${REPO_ROOT}/test/library_builder/stubs
+  ${REPO_ROOT}/test/common/logging
   ${I18N_GEN_DIR}
   ${REPO_ROOT}/src
   ${REPO_ROOT}/src/activities/reader

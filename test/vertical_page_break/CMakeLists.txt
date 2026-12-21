@@ -7,6 +7,8 @@ add_executable(VerticalPageBreakTest
 
 target_include_directories(VerticalPageBreakTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/hal_memory
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Epub
   ${REPO_ROOT}/lib/Epub/Epub

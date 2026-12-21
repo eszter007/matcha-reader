@@ -5,6 +5,7 @@ add_executable(BmpStreamWriterTest
 
 target_include_directories(BmpStreamWriterTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/GfxRenderer
   ${REPO_ROOT}/lib/Memory
 )

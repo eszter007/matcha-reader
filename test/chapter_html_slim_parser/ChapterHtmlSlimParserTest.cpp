@@ -2431,11 +2431,11 @@ TEST(PageRecord, NoMemoryForAFieldIsLowMemory) {
   for (;; ++checks) {
     HalFile in;
     ASSERT_TRUE(in.open(path.c_str(), "rb"));
-    HalMemoryTest::checksUntilLow = checks;
+    fake::heapChecksUntilLow = checks;
     bool lowMemory = false;
     const auto page = Page::deserialize(in, &lowMemory);
-    const bool refused = HalMemoryTest::checksUntilLow < 0;
-    HalMemoryTest::checksUntilLow = -1;
+    const bool refused = fake::heapChecksUntilLow < 0;
+    fake::heapChecksUntilLow = -1;
     if (!refused) {
       EXPECT_NE(page, nullptr);
       break;

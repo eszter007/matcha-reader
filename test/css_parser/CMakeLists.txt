@@ -7,6 +7,8 @@ add_executable(CssParserTest
 
 target_include_directories(CssParserTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/Epub/Epub/css
   ${REPO_ROOT}/lib/Epub/Epub
   ${REPO_ROOT}/lib/EpdFont
@@ -32,8 +34,10 @@ add_executable(CssParserPsramTest
 target_compile_definitions(CssParserPsramTest PRIVATE BOARD_HAS_PSRAM=1)
 
 target_include_directories(CssParserPsramTest PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/psram_stubs
+  ${REPO_ROOT}/test/common/hal_memory
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/Epub/Epub/css
   ${REPO_ROOT}/lib/Epub/Epub
   ${REPO_ROOT}/lib/EpdFont

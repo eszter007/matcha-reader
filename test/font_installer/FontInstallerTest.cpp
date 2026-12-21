@@ -105,41 +105,41 @@ TEST_F(FontInstallerTest, OnlyAnEmptyFamilyDirIsRemoved) {
 }
 
 TEST_F(FontInstallerTest, DeletingAFamilyClearsTheSettingsThatNameIt) {
-  snprintf(testSettings.sdFontFamilyName, sizeof(testSettings.sdFontFamilyName), "bitter");
-  snprintf(testSettings.uiFontFamilyName, sizeof(testSettings.uiFontFamilyName), "Bitter");
-  auto& japanese = testSettings.scriptProfiles[0];
+  snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "bitter");
+  snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "Bitter");
+  auto& japanese = SETTINGS.scriptTextProfiles[0];
   snprintf(japanese.sdFontFamilyName, sizeof(japanese.sdFontFamilyName), "BITTER");
-  testSettings.saveCount = 0;
+  SETTINGS.saves = 0;
 
   EXPECT_EQ(FontInstaller::deleteFamily("Bitter"), FontInstaller::Error::OK);
   EXPECT_FALSE(Storage.exists(FONT));
-  EXPECT_STREQ(testSettings.sdFontFamilyName, "");
-  EXPECT_STREQ(testSettings.uiFontFamilyName, "");
+  EXPECT_STREQ(SETTINGS.sdFontFamilyName, "");
+  EXPECT_STREQ(SETTINGS.uiFontFamilyName, "");
   EXPECT_STREQ(japanese.sdFontFamilyName, "");
-  EXPECT_EQ(testSettings.saveCount, 1);
+  EXPECT_EQ(SETTINGS.saves, 1);
 }
 
 TEST_F(FontInstallerTest, DeletingAFamilyKeepsOtherFontSettings) {
-  snprintf(testSettings.sdFontFamilyName, sizeof(testSettings.sdFontFamilyName), "Lora");
-  snprintf(testSettings.uiFontFamilyName, sizeof(testSettings.uiFontFamilyName), "Bitter Pro");
-  auto& japanese = testSettings.scriptProfiles[0];
+  snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "Lora");
+  snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "Bitter Pro");
+  auto& japanese = SETTINGS.scriptTextProfiles[0];
   snprintf(japanese.sdFontFamilyName, sizeof(japanese.sdFontFamilyName), "Lora");
-  testSettings.saveCount = 0;
+  SETTINGS.saves = 0;
 
   EXPECT_EQ(FontInstaller::deleteFamily("Bitter"), FontInstaller::Error::OK);
-  EXPECT_STREQ(testSettings.sdFontFamilyName, "Lora");
-  EXPECT_STREQ(testSettings.uiFontFamilyName, "Bitter Pro");
+  EXPECT_STREQ(SETTINGS.sdFontFamilyName, "Lora");
+  EXPECT_STREQ(SETTINGS.uiFontFamilyName, "Bitter Pro");
   EXPECT_STREQ(japanese.sdFontFamilyName, "Lora");
-  EXPECT_EQ(testSettings.saveCount, 0);
+  EXPECT_EQ(SETTINGS.saves, 0);
 }
 
 TEST_F(FontInstallerTest, AFamilyThatIsAlreadyGoneIsForgottenInTheSettings) {
-  snprintf(testSettings.uiFontFamilyName, sizeof(testSettings.uiFontFamilyName), "Lora");
-  testSettings.saveCount = 0;
+  snprintf(SETTINGS.uiFontFamilyName, sizeof(SETTINGS.uiFontFamilyName), "Lora");
+  SETTINGS.saves = 0;
 
   EXPECT_EQ(FontInstaller::deleteFamily("Lora"), FontInstaller::Error::OK);
-  EXPECT_STREQ(testSettings.uiFontFamilyName, "");
-  EXPECT_EQ(testSettings.saveCount, 1);
+  EXPECT_STREQ(SETTINGS.uiFontFamilyName, "");
+  EXPECT_EQ(SETTINGS.saves, 1);
   EXPECT_TRUE(Storage.exists(FONT));
 }
 

@@ -20,6 +20,8 @@ add_dependencies(HyphenationEvaluationTest HyphenationEvalPacks)
 
 target_include_directories(HyphenationEvaluationTest PRIVATE
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/Epub
   ${REPO_ROOT}/lib/EpdFont
   ${REPO_ROOT}/lib/Utf8

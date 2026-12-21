@@ -7,6 +7,7 @@ foreach(variant Internal Psram)
   )
   target_include_directories(${target} BEFORE PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    ${REPO_ROOT}/test/common/logging
     ${REPO_ROOT}/src/activities/reader
     ${REPO_ROOT}/lib/hal
   )
