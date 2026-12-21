@@ -24,7 +24,16 @@ graph TD
 
 ## Runtime lifecycle
 
-Primary entry point is `src/main.cpp`.
+Primary entry point is `src/main.cpp`: it defines the global objects, `setup()` and `loop()`. Their larger parts have
+their own files in `src/`:
+
+- `FontSetup.cpp`: the built-in font objects and their registration
+- `FirstScreen.cpp`: which screen opens after a boot, a wake or a silent restart
+- `SilentRestart.cpp`: restarts that free the heap and return to a given screen
+- `DeepSleep.cpp`: everything between the sleep request and deep sleep
+- `DeviceShortcuts.cpp`: button combinations and shortcuts that work on any screen
+- `PageTurnerHost.cpp`: the firmware side of the Bluetooth page turner
+- `SerialCommands.cpp`: `CMD:` lines from the serial port, for tests and debugging
 
 ```mermaid
 flowchart TD
