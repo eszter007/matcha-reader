@@ -1,5 +1,7 @@
 #pragma once
 
+#include <strings.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -43,7 +45,7 @@ inline bool hasGeneratedClass(const char* const* atts) {
   if (atts == nullptr) return false;
   const size_t len = strlen(GENERATED_CLASS);
   for (int i = 0; atts[i]; i += 2) {
-    if (strcmp(atts[i], "class") != 0) continue;
+    if (strcasecmp(atts[i], "class") != 0) continue;
     for (const char* p = atts[i + 1]; (p = strstr(p, GENERATED_CLASS)) != nullptr; p += len) {
       const bool startOk = p == atts[i + 1] || p[-1] == ' ' || p[-1] == '\t';
       const char end = p[len];

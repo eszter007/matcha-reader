@@ -319,7 +319,12 @@ class VerticalParsedText {
   };
   // Cells a marker takes along the column: a number keeps an empty one after it, or it would read as one
   // with a digit that starts the text.
-  static uint8_t listMarkerRows(const ListMarker& marker) { return !marker.visible() ? 0 : marker.isNumber() ? 2 : 1; }
+  // A CJK marker has a cell for each character and the empty one after them.
+  static uint8_t listMarkerRows(const ListMarker& marker) {
+    if (!marker.visible()) return 0;
+    if (marker.isCjk()) return static_cast<uint8_t>(marker.characterCount() + 1);
+    return marker.isNumber() ? 2 : 1;
+  }
 
   // continuesPreviousParagraph: pass true when this call carries the NEXT CHUNK of a paragraph
   // whose earlier chunks were already added (VerticalSection chunks large paragraphs to bound
@@ -433,6 +438,7 @@ class VerticalParsedText {
     if (!blockOpen_ || blockParamsQueue_.empty()) return;
     blockParamsQueue_.back() = params;
   }
+  bool blockOpen() const { return blockOpen_; }
   void markBlockEnd() {
     // A block that holds no text (a figure with only a page image) ends where it starts. The
     // layout loop reads ends before starts at one index, so it would open the block and never
@@ -478,9 +484,9 @@ class VerticalParsedText {
   static bool isImageMarker(uint32_t cp) { return cp >= IMAGE_MARKER_BASE && cp < IMAGE_MARKER_BASE + 0x10000; }
   void addInlineImage(std::string info, uint16_t columns, int widthPx);
 
-  // List markers: stream entries past the last Unicode codepoint, so no text rule applies to them.
-  static constexpr uint32_t LIST_NUMBER_BASE = 0x110000;                    // + the number
-  static constexpr uint32_t LIST_BULLET_BASE = LIST_NUMBER_BASE + 0x10000;  // + the CssListStyleType
+  // List markers: stream entries past the last Unicode codepoint, so no text rule applies to them. The
+  // CssListStyleType is in bits 16 and up, the number below them.
+  static constexpr uint32_t LIST_MARKER_BASE = 0x110000;
   // Control characters that XML does not allow in a book, so the extractor can put them in a run's
   // text. None of them counts in text offsets: horizontal books do not count a <br> either.
   static constexpr char LINE_BREAK = '\v';   // <br>
@@ -502,13 +508,12 @@ class VerticalParsedText {
     return static_cast<uint32_t>(std::count_if(s.begin(), s.end(), isCounted));
   }
   static uint32_t countedChars(const RubyRun& run) { return run.textCounted ? countedChars(run.baseText) : 0; }
-  static bool isListMarker(const uint32_t cp) { return cp >= LIST_NUMBER_BASE; }
+  static bool isListMarker(const uint32_t cp) { return cp >= LIST_MARKER_BASE; }
   static uint32_t codepointOf(const ListMarker& marker) {
-    return marker.isNumber() ? LIST_NUMBER_BASE + marker.number : LIST_BULLET_BASE + static_cast<uint32_t>(marker.type);
+    return LIST_MARKER_BASE + (static_cast<uint32_t>(marker.type) << 16) + marker.number;
   }
   static ListMarker listMarkerOf(const uint32_t cp) {
-    if (cp >= LIST_BULLET_BASE) return {static_cast<CssListStyleType>(cp - LIST_BULLET_BASE), 0};
-    return {CssListStyleType::Decimal, static_cast<uint16_t>(cp - LIST_NUMBER_BASE)};
+    return {static_cast<CssListStyleType>((cp - LIST_MARKER_BASE) >> 16), static_cast<uint16_t>(cp - LIST_MARKER_BASE)};
   }
   // Horizontal distance between two column origins, for sizing an inline image in columns.
   int columnAdvancePx() const;

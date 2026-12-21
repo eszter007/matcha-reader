@@ -759,13 +759,15 @@ struct VerticalParsedText::LayoutCursor {
       // column and continue from column 0 on the next page.
       if (o.inBox_) {
         const uint16_t lastColumn = static_cast<uint16_t>(column > 0 ? column - 1 : 0);
+        // A block whose text ends at the foot of the page is closed here: the next page holds none of it.
+        const bool blockDone = blockEndsWithLastGlyph();
         o.appendBoxRectToPage(page, o.boxStartCol_, lastColumn,
-                              /*openLeft=*/true, /*openRight=*/o.boxContinuedFromPrevPage_);
+                              /*openLeft=*/!blockDone, /*openRight=*/o.boxContinuedFromPrevPage_);
         if (o.activeBlock_.aligns()) {
           o.alignBlockColumns(page, o.boxStartCol_, lastColumn);
         }
         o.boxStartCol_ = 0;
-        o.boxContinuedFromPrevPage_ = true;
+        o.boxContinuedFromPrevPage_ = !blockDone;
       }
       spreadPageToFoot(page, column);
       o.oidashiColumns_ = 0;
@@ -1159,6 +1161,28 @@ struct VerticalParsedText::LayoutCursor {
                : o.stream_.size();
   }
 
+  // The open block's end marker comes right after the last glyph placed.
+  bool blockEndsWithLastGlyph() const {
+    if (nextBoxEndIdx >= o.boxEndsBeforeIndex_.size() || page.glyphs.empty()) return false;
+    const size_t end = o.boxEndsBeforeIndex_[nextBoxEndIdx];
+    if (end == 0 || end > o.stream_.size()) return false;
+    const VerticalGlyph& g = page.glyphs.back();
+    // A glyph keeps the position of its first character; a run glyph holds the text of all of them.
+    size_t characters = 1;
+    if (g.codepoint == 0) {
+      characters = 0;
+      for (const char c : page.glyphTextStr(g)) characters += (static_cast<uint8_t>(c) & 0xC0) != 0x80;
+      if (characters == 0 || characters > end) return false;
+    } else if (g.codepoint != o.stream_[end - 1].codepoint) {
+      return false;
+    }
+    const PendingChar& first = o.stream_[end - characters];
+    VerticalGlyph at;
+    at.paragraphIndex = first.paragraphIndex;
+    at.byteOffset = first.byteOffset;
+    return g.paragraphIndex == at.paragraphIndex && g.byteOffset == at.byteOffset;
+  }
+
   // Box END before the paragraph break: the box's content ended with the previous glyph, so its
   // rect closes at the last column in use -- the break below then advances to a fresh one.
   void closeBlocksAt(const size_t idx) {
@@ -1303,6 +1327,8 @@ struct VerticalParsedText::LayoutCursor {
     setListRows(pc.listRows);
     int textRow = columnStartRow(true);
     int markerRow = std::max(0, textRow - listMarkerRows(marker));
+    // A marker longer than the list rows allow pushes the text down.
+    textRow = std::max(textRow, markerRow + listMarkerRows(marker));
     if (!page.glyphs.empty() && page.glyphs.back().column == column && page.glyphs.back().row >= markerRow) {
       markerRow = page.glyphs.back().row + 1;
       textRow = std::max(textRow, markerRow + listMarkerRows(marker));
@@ -1323,17 +1349,23 @@ struct VerticalParsedText::LayoutCursor {
     setRow(static_cast<uint16_t>(markerRow));
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
-    VerticalGlyph g;
-    g.column = column;
-    g.row = row;
-    g.x = static_cast<uint16_t>(base.columnLeftX(column));
-    g.y = static_cast<uint16_t>(rowY);
-    g.paragraphIndex = pc.paragraphIndex;
-    g.byteOffset = pc.byteOffset;
-    g.textOffsetLow = pc.visibleTextOffset;
-    g.renderKind = VerticalGlyph::ListMarker;
-    lastCellTop = rowY;
-    pushGlyph(page, g, text);
+    // Digits and a bullet take one cell, a CJK marker a cell for each character.
+    const size_t length = strlen(text);
+    for (size_t at = 0, step = 0; at < length; at += step) {
+      step = marker.isCjk() ? utf8CharLength(static_cast<unsigned char>(text[at])) : length - at;
+      if (at > 0) setRow(static_cast<uint16_t>(row + 1));
+      VerticalGlyph g;
+      g.column = column;
+      g.row = row;
+      g.x = static_cast<uint16_t>(base.columnLeftX(column));
+      g.y = static_cast<uint16_t>(rowY);
+      g.paragraphIndex = pc.paragraphIndex;
+      g.byteOffset = pc.byteOffset;
+      g.textOffsetLow = pc.visibleTextOffset;
+      g.renderKind = VerticalGlyph::ListMarker;
+      lastCellTop = rowY;
+      pushGlyph(page, g, std::string(text + at, step));
+    }
     setRow(static_cast<uint16_t>(textRow));
     idx++;
     return true;

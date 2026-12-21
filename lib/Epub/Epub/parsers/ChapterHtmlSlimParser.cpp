@@ -162,7 +162,7 @@ bool isNonVisibleTextTag(const char* name) { return VisibleTextUtils::isNonVisib
 const char* getAttribute(const XML_Char** atts, const char* attrName) {
   if (!atts) return nullptr;
   for (int i = 0; atts[i]; i += 2) {
-    if (strcmp(atts[i], attrName) == 0) return atts[i + 1];
+    if (strcasecmp(atts[i], attrName) == 0) return atts[i + 1];
   }
   return nullptr;
 }
@@ -183,8 +183,8 @@ bool isHeaderOrBlock(const char* name) {
 static bool isPrintPageBreak(const XML_Char** atts) {
   if (atts == nullptr) return false;
   for (int i = 0; atts[i]; i += 2) {
-    if (strcmp(atts[i], "role") == 0 && strcmp(atts[i + 1], "doc-pagebreak") == 0 ||
-        strcmp(atts[i], "epub:type") == 0 && strcmp(atts[i + 1], "pagebreak") == 0) {
+    if (strcasecmp(atts[i], "role") == 0 && strcmp(atts[i + 1], "doc-pagebreak") == 0 ||
+        strcasecmp(atts[i], "epub:type") == 0 && strcmp(atts[i + 1], "pagebreak") == 0) {
       return true;
     }
   }
@@ -1553,17 +1553,17 @@ ChapterHtmlSlimParser::TagAttributes ChapterHtmlSlimParser::readTagAttributes(co
   TagAttributes tag;
   if (atts == nullptr) return tag;
   for (int i = 0; atts[i]; i += 2) {
-    if (strcmp(atts[i], "class") == 0) {
+    if (strcasecmp(atts[i], "class") == 0) {
       tag.classAttr = atts[i + 1];
-    } else if (strcmp(atts[i], "style") == 0) {
+    } else if (strcasecmp(atts[i], "style") == 0) {
       tag.styleAttr = atts[i + 1];
-    } else if (strcmp(atts[i], "id") == 0) {
+    } else if (strcasecmp(atts[i], "id") == 0) {
       deferAnchor(name, atts[i + 1]);
-    } else if (strcmp(atts[i], "dir") == 0) {
+    } else if (strcasecmp(atts[i], "dir") == 0) {
       tag.dirAttr = atts[i + 1];
-    } else if (strcmp(atts[i], "start") == 0) {
+    } else if (strcasecmp(atts[i], "start") == 0) {
       tag.listStart = atts[i + 1];
-    } else if (strcmp(atts[i], "value") == 0) {
+    } else if (strcasecmp(atts[i], "value") == 0) {
       tag.listValue = atts[i + 1];
     } else if (strcasecmp(atts[i], "hidden") == 0) {  // attribute names are case-insensitive
       tag.hidden = true;
@@ -2324,11 +2324,11 @@ void ChapterHtmlSlimParser::startImage(const XML_Char** atts, const TagAttribute
   std::string src;
   std::string alt;
   for (int i = 0; atts[i]; i += 2) {
-    if (strcmp(atts[i], "src") == 0) {
+    if (strcasecmp(atts[i], "src") == 0) {
       src = atts[i + 1];
-    } else if (src.empty() && (strcmp(atts[i], "href") == 0 || strcmp(atts[i], "xlink:href") == 0)) {
+    } else if (src.empty() && (strcasecmp(atts[i], "href") == 0 || strcasecmp(atts[i], "xlink:href") == 0)) {
       src = atts[i + 1];
-    } else if (strcmp(atts[i], "alt") == 0) {
+    } else if (strcasecmp(atts[i], "alt") == 0) {
       alt = atts[i + 1];
     }
   }
@@ -2587,6 +2587,7 @@ void ChapterHtmlSlimParser::addListMarker(const CssStyle& cssStyle, const char* 
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
     if (marker.isNumber()) strcat(text, ".");
+    if (marker.isCjk()) strcat(text, "\xe3\x80\x81");  // 、
     // Markers are not part of the book's text: anchor them at the current visible offset.
     currentTextBlock->addWord(text, EpdFontFamily::REGULAR, false, false, 0, visibleTextOffset);
   }

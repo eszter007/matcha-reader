@@ -35,6 +35,7 @@
 // would be fragile.
 #define class struct
 #define private public
+#include "Epub/HtmlClassScan.h"
 #include "Epub/parsers/ChapterHtmlSlimParser.h"
 #undef private
 #undef class
@@ -2464,4 +2465,19 @@ TEST(PageRecord, ReadsMoreElementsThanItReservesAtFirst) {
   ASSERT_EQ(restored->elements.size(), 600u);
   EXPECT_EQ(restored->elements.back()->yPos, 599);
   std::filesystem::remove(path);
+}
+
+// The CSS rules a chapter loads are filtered to the classes its HTML names, in either case.
+TEST(HtmlClassScan, FindsClassAttributesInCapitals) {
+  const ScopedTempDir dir;
+  const std::string path = (dir.path() / "c.xhtml").string();
+  {
+    HalFile out;
+    ASSERT_TRUE(out.open(path.c_str(), "wb"));
+    const std::string html = "<P CLASS=\"Bold wide\">a</P><p class=\"x\">b</p><p Class=\"bold\">c</p>";
+    out.write(reinterpret_cast<const uint8_t*>(html.data()), html.size());
+  }
+  std::vector<std::string> classes;
+  collectHtmlClasses(path, classes, 64);
+  EXPECT_EQ(classes, (std::vector<std::string>{"Bold", "wide", "x"}));
 }

@@ -163,7 +163,10 @@ namespace {
 // the glyph's text offset above them. Text offsets count as horizontal books count them: no <br>, entities
 // included (also inside <rt>), a gaiji replacement not.
 // v171: no format change. Text after a link in a table cell keeps its leading space.
-constexpr uint8_t VSECTION_FILE_VERSION = 171;
+// v172: no format change. A bordered block whose text ends at the foot of a page closes its frame there.
+// ID= and HREF= in capitals are read. A source line end is a column break only where white-space keeps it.
+// A Japanese or Chinese list marker is a ListMarker glyph for each character.
+constexpr uint8_t VSECTION_FILE_VERSION = 172;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -400,10 +403,11 @@ struct TextExtractor {
   }
   // The text in currentText is a gaiji's replacement (see RubyRun::textCounted).
   bool gaijiText = false;
-  // The last character of the run that currentText goes on from, after a link or a gaiji (see joinCellLines()).
+  // The last character of the run that currentText goes on from, after a link or a gaiji (see joinSourceLines()).
   char runEnd = '\t';
-  // The source's line ends are no columns in a cell: one after a Latin word is a space.
-  void joinCellLines(const size_t from) {
+  // In a table cell and where white-space is not kept, a source line end is no column: after a Latin word it is a
+  // space.
+  void joinSourceLines(const size_t from) {
     for (size_t i = from; i < currentText.size(); i++) {
       const char before = i > 0 ? currentText[i - 1] : runEnd;
       const bool afterSpace = strchr(" \t\x10\v\f", before) != nullptr;
@@ -619,6 +623,27 @@ struct TextExtractor {
       flushCurrentText();
       fontSlotCount--;
     }
+  }
+  // CSS white-space, nested like font-family: whether each scope keeps the source's spaces and line ends.
+  bool keepsWhiteSpace[MAX_STYLE_STACK] = {};
+  int whiteSpaceOpenedAt[MAX_STYLE_STACK] = {};
+  int whiteSpaceCount = 0;
+  bool preservesWhiteSpace() const { return whiteSpaceCount > 0 && keepsWhiteSpace[whiteSpaceCount - 1]; }
+  void closeWhiteSpaceAt(int depth) {
+    if (whiteSpaceCount > 0 && whiteSpaceOpenedAt[whiteSpaceCount - 1] - 1 == depth) whiteSpaceCount--;
+  }
+  // This element's own white-space (CssParser::VERTICAL_WHITE_SPACE_*), as resolveFontSlot() finds its slot.
+  // A <pre> keeps them unless a rule says otherwise. 0 when it inherits.
+  uint8_t resolveWhiteSpace(const char* name, const char** atts) const {
+    uint8_t whiteSpace = strcasecmp(name, "pre") == 0 ? CssParser::VERTICAL_WHITE_SPACE_PRESERVE : 0;
+    if (blockStyles) {
+      forEachRule(name, atts, [&whiteSpace](const CssParser::VerticalBlockStyle& style) {
+        if (style.whiteSpace != 0) whiteSpace = style.whiteSpace;
+      });
+    }
+    CssParser::VerticalBlockStyle own;
+    if (inlineBlockStyle(atts, own) && own.whiteSpace != 0) whiteSpace = own.whiteSpace;
+    return whiteSpace;
   }
   // This element's own font-family slot, as resolveFontScale() finds its size; 0 when none sets it.
   uint8_t resolveFontSlot(const char* name, const char** atts) const {
@@ -1080,7 +1105,7 @@ struct TextExtractor {
       const bool hasToc = self->tocAnchors && !self->tocAnchors->empty();
       if (general || hasToc) {
         for (int i = 0; atts[i]; i += 2) {
-          if (strcmp(atts[i], "id") != 0 || atts[i + 1][0] == '\0') continue;
+          if (strcasecmp(atts[i], "id") != 0 || atts[i + 1][0] == '\0') continue;
           if (general ||
               std::find(self->tocAnchors->begin(), self->tocAnchors->end(), atts[i + 1]) != self->tocAnchors->end()) {
             self->anchors->emplace_back(atts[i + 1], self->visibleTextOffset);
@@ -1175,6 +1200,14 @@ struct TextExtractor {
         self->fontScaleOpenedAt[self->fontScaleCount] = self->elementDepth;
         self->fontScaleCount++;
       }
+      if (!self->inRt && !self->inRp && self->whiteSpaceCount < MAX_STYLE_STACK) {
+        const uint8_t whiteSpace = self->resolveWhiteSpace(name, atts);
+        if (whiteSpace != 0) {
+          self->keepsWhiteSpace[self->whiteSpaceCount] = whiteSpace == CssParser::VERTICAL_WHITE_SPACE_PRESERVE;
+          self->whiteSpaceOpenedAt[self->whiteSpaceCount] = self->elementDepth;
+          self->whiteSpaceCount++;
+        }
+      }
       if (!self->inRt && !self->inRp && self->fontSlotCount < MAX_STYLE_STACK) {
         const uint8_t slot = self->resolveFontSlot(name, atts);
         if (slot != 0) {
@@ -1188,7 +1221,7 @@ struct TextExtractor {
     if (self->linkDepth < 0 && strcasecmp(name, "a") == 0 && self->sink) {
       const char* href = nullptr;
       for (int i = 0; atts[i] && !href; i += 2) {
-        if (strcmp(atts[i], "href") == 0) href = atts[i + 1];
+        if (strcasecmp(atts[i], "href") == 0) href = atts[i + 1];
       }
       if (epub_link::isInternal(href)) {
         self->flushCurrentTextAtLink();
@@ -1387,10 +1420,12 @@ struct TextExtractor {
       if (self->currentRuns.size() >= SOFT_FLUSH_RUNS) self->emitRuns(false);
       self->closeFontScaleAt(self->elementDepth);
       self->closeFontSlotAt(self->elementDepth);
+      self->closeWhiteSpaceAt(self->elementDepth);
       return;
     }
     self->closeFontScaleAt(self->elementDepth);
     self->closeFontSlotAt(self->elementDepth);
+    self->closeWhiteSpaceAt(self->elementDepth);
     if (self->linkDepth >= 0 && self->linkDepth - 1 == self->elementDepth) {
       self->flushCurrentTextAtLink();
       if (self->linkId != 0) self->sink->onLinkEnd();
@@ -1504,7 +1539,9 @@ struct TextExtractor {
         self->emitRuns(false);
         self->appendChecked(self->currentText, s, static_cast<size_t>(len));
       }
-      if (self->table.isOpen()) self->joinCellLines(std::min(textBefore, self->currentText.size()));
+      if (self->table.isOpen() || !self->preservesWhiteSpace()) {
+        self->joinSourceLines(std::min(textBefore, self->currentText.size()));
+      }
       // Streaming cadence: hand the buffered text onward as a seamless continuation well
       // before it grows large (see SOFT_FLUSH_BYTES).
       if (self->currentTextBytes() >= SOFT_FLUSH_BYTES) self->emitRuns(false);
@@ -1740,6 +1777,27 @@ ReadResult readLinks(HalFile& file, std::vector<VerticalPageLink>& links) {
   return ReadResult::Ok;
 }
 
+// Bytes one glyph takes in a page record.
+struct PodSizeArchive {
+  uint32_t bytes = 0;
+  template <typename T>
+  void operator()(const T&) {
+    bytes += sizeof(T);
+  }
+};
+uint32_t glyphRecordBytes() {
+  PodSizeArchive size;
+  VerticalGlyph g;
+  visitGlyphFields(size, g);
+  return size.bytes;
+}
+
+// A length that runs past the end of the file is a damaged record, whatever the heap holds.
+bool pastEndOfFile(const HalFile& file, const uint32_t bytes) {
+  const int remaining = file.available();
+  return remaining >= 0 && bytes > static_cast<uint32_t>(remaining);
+}
+
 ReadResult readPage(HalFile& file, VerticalPage& page) {
   serialization::readPod(file, page.visibleTextOffset);
   if (const ReadResult links = readLinks(file, page.links); links != ReadResult::Ok) return links;
@@ -1797,6 +1855,10 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   // more: the render draws from a REFERENCE and the page is freed/reused right after; a 4K
   // margin permanently starved mid-build page turns against a stable 13.3K hole.
   if (page.glyphs.capacity() < glyphCount && ESP.getMaxAllocHeap() < glyphBytes + 2 * 1024) {
+    if (pastEndOfFile(file, glyphCount * glyphRecordBytes())) {
+      LOG_ERR("VSC", "Corrupt page record: %u glyphs past the end of the file", glyphCount);
+      return ReadResult::Corrupt;
+    }
     LOG_ERR("VSC", "Page record needs %u bytes, maxAlloc=%u; refusing read", glyphBytes, ESP.getMaxAllocHeap());
     return ReadResult::HeapRefused;
   }
@@ -1821,6 +1883,10 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   // back as HeapRefused (retry later), never a crash and never a cache invalidation.
   const uint32_t textVecBytes = static_cast<uint32_t>(textCount) * sizeof(std::string);
   if (page.texts.capacity() < textCount && ESP.getMaxAllocHeap() < textVecBytes + 2 * 1024) {
+    if (pastEndOfFile(file, textCount * static_cast<uint32_t>(sizeof(uint16_t)))) {
+      LOG_ERR("VSC", "Corrupt page record: %u pool texts past the end of the file", textCount);
+      return ReadResult::Corrupt;
+    }
     LOG_ERR("VSC", "Text pool needs %u bytes, maxAlloc=%u; refusing read", textVecBytes, ESP.getMaxAllocHeap());
     return ReadResult::HeapRefused;
   }
@@ -1831,6 +1897,10 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
     std::string t;
     if (len > 0) {
       if (ESP.getMaxAllocHeap() < static_cast<uint32_t>(len) + 2 * 1024) {
+        if (pastEndOfFile(file, len)) {
+          LOG_ERR("VSC", "Corrupt page record: pool text %u past the end of the file", ti);
+          return ReadResult::Corrupt;
+        }
         LOG_ERR("VSC", "Pool text %u needs %u bytes, maxAlloc=%u; refusing read", ti, len, ESP.getMaxAllocHeap());
         return ReadResult::HeapRefused;
       }
@@ -2091,6 +2161,7 @@ struct LayoutPageSink final : ParagraphSink {
 
   void onParagraph(std::vector<RubyRun>& runs, const bool continuesPrevious) override {
     if (failed) return;
+    if (flushOwed) flushText();
     if (anchorOffset != UINT32_MAX && !anchorReached && !runs.empty()) {
       // A blank line that ends the paragraph can be a run of its own, without any text.
       const bool blankLast = runs.size() > 1 && runs.back().baseText.size() == 1 &&
@@ -2179,6 +2250,10 @@ struct LayoutPageSink final : ParagraphSink {
       return n;
     };
     auto pushRun = [&](RubyRun&& run) {
+      if (flushOwed) {
+        flushText();
+        if (failed) return;
+      }
       // Only baseText contributes actual stream_ entries -- rubyText is folded into each base
       // character's PendingChar.rubyText field. Counting is EXACT (UTF-8 lead bytes): the old
       // bytes/3 estimate undercounted ASCII runs 3x, letting a chunk overshoot the batch cap
@@ -2191,7 +2266,8 @@ struct LayoutPageSink final : ParagraphSink {
         firstChunkOfParagraph = false;
         chunk.clear();
         chunkEstimatedChars = 0;
-        if (layout.pendingCount() >= BATCH_CHARS) flushText();
+        // Laid out before the next run, or at the end of the paragraph.
+        if (layout.pendingCount() >= BATCH_CHARS) flushOwed = true;
       }
     };
     // Chunking can only split BETWEEN runs, but sparse-furigana prose delivers multi-KB
@@ -2241,14 +2317,21 @@ struct LayoutPageSink final : ParagraphSink {
       layout.addAnnotatedParagraph(chunk, !firstChunkOfParagraph);
     }
     runs.clear();  // free this paragraph's text now -- layout owns its own copy in the stream
-    if (layout.pendingCount() >= BATCH_CHARS ||
+    if (flushOwed || layout.pendingCount() >= BATCH_CHARS ||
         (pendingLinks.size() >= FLUSH_PENDING_LINKS && layout.pendingCount() > 0)) {
-      flushText();
+      // In a styled block the layout waits for what comes next: when the block ends here, a page that its
+      // last column fills closes the block's frame.
+      if (layout.blockOpen()) {
+        flushOwed = true;
+      } else {
+        flushText();
+      }
     }
   }
 
   void onImage(const std::string& src, const uint32_t visibleTextOffset) override {
     if (failed) return;
+    if (flushOwed) flushText();
     if (anchorOffset != UINT32_MAX && !anchorReached && visibleTextOffset >= anchorOffset) {
       reachAnchor();  // the reading position is this image page
       if (failed) return;
@@ -2305,7 +2388,10 @@ struct LayoutPageSink final : ParagraphSink {
   }
   static bool cancelDuringExtraction(void* self) { return static_cast<LayoutPageSink*>(self)->checkCancelled(); }
 
+  // A flush that onParagraph() put off until the next text or image.
+  bool flushOwed = false;
   void flushText(bool isFinalFlush = false) {
+    flushOwed = false;
     if (checkCancelled()) return;
     if (!isFinalFlush && layout.pendingCount() == 0) return;
     // Streaming pages out via callback as they're finalized keeps at most ~2 pages' worth of

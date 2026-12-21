@@ -1,5 +1,7 @@
 #include "PageTextExtractor.h"
 
+#include <Utf8.h>
+
 #include "Page.h"
 #include "VerticalParsedText.h"
 
@@ -72,6 +74,38 @@ std::string PageTextExtractor::fromVerticalPage(const VerticalPage& page, const 
   }
 
   return text;
+}
+
+void PageTextExtractor::forEachVerticalPageCharacter(const VerticalPage& page, const bool furigana,
+                                                     void (*visit)(void* ctx, uint8_t style, uint32_t codepoint),
+                                                     void* ctx) {
+  const auto visitText = [&](const uint8_t style, const std::string& text) {
+    for (const auto* p = reinterpret_cast<const unsigned char*>(text.c_str()); *p != '\0';) {
+      const uint32_t cp = utf8NextCodepoint(&p);
+      if (cp != 0) visit(ctx, style, cp);
+    }
+  };
+  for (const auto& g : page.glyphs) {
+    const auto style = static_cast<uint8_t>(g.style & 0x03);
+    const std::string& text = page.glyphTextStr(g);
+    if (VerticalParsedText::isImageMarker(g.codepoint)) continue;
+    if (g.renderKind == VerticalGlyph::ListMarker) {
+      const auto* p = reinterpret_cast<const unsigned char*>(text.c_str());
+      const uint32_t first = utf8NextCodepoint(&p);
+      if (first != 0x2022 && first != 0x25CB && first != 0x25A0) visitText(EpdFontFamily::REGULAR, text);
+      continue;
+    }
+    if (g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun) {
+      visitText(style, text);
+      continue;
+    }
+    if (g.codepoint != 0) visit(ctx, style, g.codepoint);
+    // Ruby draws the body font at half size; which face it uses depends on the style.
+    if (furigana && !text.empty()) {
+      visitText(style, text);
+      visitText(EpdFontFamily::REGULAR, text);
+    }
+  }
 }
 
 std::string PageTextExtractor::fromHorizontalPage(const Page& page) {

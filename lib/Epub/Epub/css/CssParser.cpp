@@ -743,11 +743,26 @@ CssListStyleType CssParser::interpretListStyleType(std::string_view val) {
       result = CssListStyleType::Circle;
     } else if (iequalsAscii(token, "disc")) {
       result = CssListStyleType::Disc;
+    } else if (iequalsAscii(token, "cjk-decimal")) {
+      result = CssListStyleType::CjkDecimal;
+    } else if (iequalsAscii(token, "cjk-ideographic")) {
+      result = CssListStyleType::CjkIdeographic;
+    } else if (iequalsAscii(token, "japanese-informal")) {
+      result = CssListStyleType::JapaneseInformal;
+    } else if (iequalsAscii(token, "japanese-formal")) {
+      result = CssListStyleType::JapaneseFormal;
+    } else if (iequalsAscii(token, "hiragana")) {
+      result = CssListStyleType::Hiragana;
+    } else if (iequalsAscii(token, "katakana")) {
+      result = CssListStyleType::Katakana;
+    } else if (iequalsAscii(token, "hiragana-iroha")) {
+      result = CssListStyleType::HiraganaIroha;
+    } else if (iequalsAscii(token, "katakana-iroha")) {
+      result = CssListStyleType::KatakanaIroha;
     } else {
       // Numbered and alphabetic/roman ordered types all render as decimal numbers.
       static constexpr const char* kOrdered[] = {"decimal",     "decimal-leading-zero", "lower-alpha", "upper-alpha",
-                                                 "lower-latin", "upper-latin",          "lower-roman", "upper-roman",
-                                                 "cjk-decimal", "japanese-informal"};
+                                                 "lower-latin", "upper-latin",          "lower-roman", "upper-roman"};
       for (const char* k : kOrdered) {
         if (iequalsAscii(token, k)) {
           result = CssListStyleType::Decimal;
@@ -1989,6 +2004,9 @@ CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& cs
   }
   if (css.defined.fontFamily) vs.fontSlot = bookfonts::slotForFamily(css.fontFamilyKey);
   if (css.hasListStyleType()) vs.listTypePlus1 = static_cast<uint8_t>(static_cast<uint8_t>(css.listStyleType) + 1);
+  if (css.hasWhiteSpace()) {
+    vs.whiteSpace = css.preserveWhitespace() ? VERTICAL_WHITE_SPACE_PRESERVE : VERTICAL_WHITE_SPACE_COLLAPSE;
+  }
   return vs;
 }
 
@@ -2046,6 +2064,7 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
     if (vs.indentEm >= 0) existing.indentEm = vs.indentEm;
     if (vs.fontSlot != 0) existing.fontSlot = vs.fontSlot;
     if (vs.listTypePlus1 != 0) existing.listTypePlus1 = vs.listTypePlus1;
+    if (vs.whiteSpace != 0) existing.whiteSpace = vs.whiteSpace;
     if (vs.fontScale32 != 0) {
       existing.fontScale32 = vs.fontScale32;
       existing.fontScaleOfParent = vs.fontScaleOfParent;
@@ -2272,7 +2291,7 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     // pageBreaks (v15) is likewise read for alignment only: the vertical engine paginates
     // columns through its own layout path, so honouring breaks there is new work, not a
     // regression this has to avoid.
-    // textFlags (v18) the same: text-transform is applied to the horizontal parser's word buffer
+    // Of textFlags (v18) only white-space: text-transform is applied to the horizontal parser's word buffer
     // long before this cache is streamed, and hyphenation never runs on Japanese text at all.
     // (letter-spacing is lens[13], skipped like the two lengths above: a column advances by a
     // cell grid, so a per-glyph tracking delta has no meaning there.)
@@ -2316,6 +2335,8 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     css.defined.fontSize = (definedBits & (1u << 22)) != 0;
     css.fontFamilyKey = static_cast<uint16_t>(familyVal[0] | familyVal[1] << 8);
     css.defined.fontFamily = (definedBits & (1u << 30)) != 0;
+    css.setPreserveWhitespace((textFlagsVal & CSS_PRESERVE_WHITESPACE_BIT) != 0);
+    css.defined.whiteSpace = (definedBits & (1u << 29)) != 0;
     addVerticalRule(out, selector, css);
   }
   if (out.size() >= maxOut) {

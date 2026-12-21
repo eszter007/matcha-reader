@@ -82,14 +82,15 @@ SizedCell sizedCell(const SizedCell& body, const uint8_t scale8) {
   return c;
 }
 
-// A list item's marker, centred in its cell. Bullets are drawn as shapes: many fonts lack some of them.
+// A list item's marker or one character of it, centred in its cell. Bullets are drawn as shapes: many fonts
+// lack some of them.
 void drawListMarker(GfxRenderer& renderer, const int fontId, const char* text, const int cellLeft, const int cellTop,
                     const SizedCell& sized, const bool black) {
   const auto* p = reinterpret_cast<const unsigned char*>(text);
   const uint32_t first = utf8NextCodepoint(&p);
-  if (first < '0' || first > '9') {
-    const bool ring = first == 0x25CB;
-    const bool square = first == 0x25A0;
+  const bool ring = first == 0x25CB;
+  const bool square = first == 0x25A0;
+  if (first == 0x2022 || ring || square) {
     const int side = std::max(3, sized.cellPx * (ring ? 4 : 3) / 10);
     const int hole = ring ? side - 2 * std::max(1, side / 8) : 0;
     const int left = cellLeft + (sized.cellPx - side) / 2;

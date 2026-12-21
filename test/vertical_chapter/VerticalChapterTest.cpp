@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -149,6 +150,42 @@ TEST_F(VerticalChapter, TheBookChoosesTheMarker) {
       "<ol class=\"c\"><li>丸</li><li class=\"s\">角</li><li style=\"list-style-type:decimal\">数</li></ol>",
       ".none{list-style-type:none} ol.c{list-style-type:circle} .s{list-style-type:square}");
   EXPECT_EQ(columns(), (Columns{"0:無", "1:内", "[0:○]1:丸", "[0:■]1:角", "[0:1]2:数"}));
+}
+
+TEST_F(VerticalChapter, JapaneseNumbersGoDownTheColumn) {
+  build(
+      "<ol class=\"j\" start=\"10\"><li>十</li><li><ol class=\"k\"><li>中</li></ol></li></ol>"
+      "<ol style=\"list-style-type:hiragana\"><li>あ</li></ol>",
+      ".j{list-style-type:japanese-informal} .k{list-style-type:katakana-iroha}");
+  EXPECT_EQ(columns(), (Columns{"[0:十]2:十", "[0:十][1:一][3:イ]5:中", "[0:あ]2:あ"}));
+  // Kana have no zero: item 0 is the digit.
+  cacheName = "zero";
+  build("<ol style=\"list-style-type:hiragana\" start=\"0\"><li>あ</li></ol>");
+  EXPECT_EQ(columns(), (Columns{"[0:0]2:あ"}));
+  const VerticalPage& page = *section->getPage(0);
+  EXPECT_EQ(page.glyphTextStr(page.glyphs.front()), "0");
+}
+
+// What the page glyph snapshot keeps of a page: "style:text" for each style in the order met.
+std::string drawnCharacters(const VerticalPage& page, const bool furigana) {
+  std::string out;
+  PageTextExtractor::forEachVerticalPageCharacter(
+      page, furigana,
+      [](void* ctx, const uint8_t style, const uint32_t codepoint) {
+        auto& text = *static_cast<std::string*>(ctx);
+        text += std::to_string(style) + ":";
+        utf8AppendCodepoint(codepoint, text);
+        text += " ";
+      },
+      &out);
+  return out;
+}
+
+TEST_F(VerticalChapter, AGlyphSnapshotHasTheListNumbersWithAndWithoutFurigana) {
+  build("<ol><li><ruby>本<rt>ほん</rt></ruby></li><li><b>二</b></li></ol><ul><li>梨</li></ul>");
+  const VerticalPage& page = *section->getPage(0);
+  EXPECT_EQ(drawnCharacters(page, false), "0:1 0:本 0:2 1:二 0:梨 ");
+  EXPECT_EQ(drawnCharacters(page, true), "0:1 0:本 0:ほ 0:ん 0:ほ 0:ん 0:2 1:二 0:梨 ");
 }
 
 TEST_F(VerticalChapter, AMarkerStaysWithTheFirstTextOfItsItem) {
@@ -554,6 +591,38 @@ TEST_F(VerticalChapter, ABlockThatEndsAtTheFootOfAPageLeavesNoFrameOnTheNext) {
   }
 }
 
+// The layout gets a chapter in batches of about 160 characters, so the longer blocks also end at a batch's end.
+TEST_F(VerticalChapter, ABlockThatFillsItsLastPageClosesItsFrameThere) {
+  int i = 0;
+  const std::vector<std::pair<const char*, std::vector<const char*>>> cases = {
+      {".s{border:1px solid}", {"", "10", "abc", "!?", " Sokrates", "abc def ghi jkl"}},
+      {".s{border:1px solid;margin-top:1em}", {""}}};
+  for (const auto& [css, ends] : cases) {
+    for (const char* end : ends) {
+      for (const char* after : {"", "<p>後</p>"}) {
+        for (int length = 60; length < 260; length++) {
+          SCOPED_TRACE(std::string(css) + end + after + std::to_string(length));
+          cacheName = std::to_string(i++);
+          std::string body = "<p>前</p><div class=\"s\"><p>";
+          for (int n = 0; n < length; n++) body += "字";
+          build(body + end + "</p></div>" + after, css);
+          int last = -1;
+          for (int p = 0; p < section->pageCount; p++) {
+            const auto& boxes = section->getPage(p)->boxes;
+            if (boxes.empty()) continue;
+            if (last >= 0) EXPECT_TRUE(section->getPage(last)->boxes.back().edges & VerticalBoxRect::EXTEND_LEFT);
+            last = p;
+          }
+          ASSERT_GE(last, 0);
+          const auto& boxes = section->getPage(last)->boxes;
+          EXPECT_TRUE(boxes.back().edges & VerticalBoxRect::DRAW_LEFT);
+          EXPECT_FALSE(boxes.back().edges & VerticalBoxRect::EXTEND_LEFT);
+        }
+      }
+    }
+  }
+}
+
 TEST_F(VerticalChapter, TextAfterAnImageInAParagraphIsNotIndented) {
   build("<p>一<img src=\"a.png\"/>二</p><p>三</p>", "p{text-indent:1em}", 40);
   EXPECT_EQ(columns(), (Columns{"1:一", "|", "|", "0:二", "|", "1:三"}));
@@ -585,6 +654,67 @@ TEST_F(VerticalChapter, TextBeforeANestedBlockEndsItsColumn) {
 TEST_F(VerticalChapter, PreformattedTextStartsItsOwnColumns) {
   build("前<pre>一\n二</pre>後");
   EXPECT_EQ(columns(), (Columns{"0:前", "0:一", "0:二", "0:後"}));
+}
+
+TEST_F(VerticalChapter, SourceLineEndsAreColumnsOnlyWhereWhiteSpaceIsKept) {
+  build("<p>一行目\n二行目</p><p>one\n  two</p>", "", 2000);
+  EXPECT_EQ(columns(), (Columns{"0:一行目二行目", "0:one two"}));
+  cacheName = "kept";
+  build(
+      "<pre>一\n二</pre><p class=\"k\">三\n四</p><div class=\"k\"><p class=\"n\">五\n六</p></div>"
+      "<p class=\"l\">七\n八</p>",
+      ".k{white-space:pre-wrap}.n{white-space:normal}.l{white-space:pre-line}", 2000);
+  EXPECT_EQ(columns(), (Columns{"0:一", "0:二", "0:三", "0:四", "0:五六", "0:七八"}));
+}
+
+// A count that runs past the end of the cache is damage, so the reader rebuilds the chapter instead of
+// waiting for more memory.
+TEST_F(VerticalChapter, ADamagedPageIsNotLowMemory) {
+  std::string text;
+  for (int i = 0; i < 150; i++) text += "あ";
+  build("<p>" + text + "</p>");
+  ASSERT_EQ(section->pageCount, 2);
+  const VerticalPage& first = *section->getPage(0);
+  const auto glyphs = static_cast<uint32_t>(first.glyphs.size());
+  uint8_t pattern[8];
+  memcpy(pattern, &glyphs, 4);
+  memcpy(pattern + 4, &first.columnCount, 2);
+  memcpy(pattern + 6, &first.rowsPerColumn, 2);
+  const std::string path = epub->getCachePath() + "/vsections/0.bin";
+  std::string bytes;
+  {
+    HalFile in;
+    ASSERT_TRUE(in.open(path.c_str(), "rb"));
+    bytes.resize(in.size());
+    ASSERT_EQ(in.read(reinterpret_cast<uint8_t*>(bytes.data()), bytes.size()), static_cast<int>(bytes.size()));
+  }
+  const size_t at = bytes.find(std::string(reinterpret_cast<const char*>(pattern), sizeof(pattern)));
+  ASSERT_NE(at, std::string::npos);
+  const auto rewrite = [&](const uint32_t count) {
+    memcpy(bytes.data() + at, &count, 4);
+    HalFile out;
+    ASSERT_TRUE(out.open(path.c_str(), "wb"));
+    out.write(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+  };
+
+  struct LowHeap {
+    LowHeap() { ESP.maxAllocHeap = 1024; }
+    ~LowHeap() { ESP.maxAllocHeap = UINT32_MAX; }
+  } lowHeap;
+  ASSERT_NE(section->getPage(1), nullptr);
+  rewrite(4096);
+  EXPECT_EQ(section->getPage(0), nullptr);
+  EXPECT_FALSE(section->lastReadHeapRefused());
+}
+
+TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {
+  build(
+      "<P>前</P><P ID=\"z\" CLASS=\"s\">後<A HREF=\"x.xhtml\">先</A></P><P STYLE=\"margin-top:2em\">下</P>"
+      "<OL START=\"5\"><LI>五</LI><LI VALUE=\"9\">九</LI></OL>",
+      ".s{margin-top:1em}", 200);
+  EXPECT_EQ(columns(), (Columns{"0:前", "1:後先", "2:下", "[0:5]2:五", "[0:9]2:九"}));
+  EXPECT_EQ(section->getPage(0)->links.size(), 1u);
+  EXPECT_EQ(section->getPageForAnchor("z"), std::optional<int>(0));
 }
 
 // Each character with the text offset that selection and highlights give it, on all pages.

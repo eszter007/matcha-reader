@@ -71,7 +71,7 @@ page 2 paragraph=2 item=29 text=301
     ¶198:2.@309+2  223:9@309+1
   line 0,522
     ¶188:3.@310+2  216:10@310+2
-page 3 paragraph=3 item=36 text=312
+page 3 paragraph=2 item=39 text=312
   style reader center?
   line 0,0
     ¶132:4.@312+2  165:nine@312+4  230:again@317+5
@@ -90,6 +90,14 @@ page 3 paragraph=3 item=36 text=312
   line 0,406
     ¶121:21.@357+3  166:Twenty-@357+7  267:one@364+3
   line 0,464
-    ¶120:After@368+5  201:the@374+3  240:lists.@378+6
+    ¶173:十、@368+2  238:十@368+1
+  line 0,522
+    ¶144:十@369+1  173:一、@370+2  238:十@369+1  267:一@370+1
+page 4 paragraph=3 item=39 text=372
+  style reader center?
+  line 0,0
+    ¶173:い、@372+2  238:い@372+1
+  line 0,58
+    ¶120:After@374+5  201:the@380+3  240:lists.@384+6
 chapter
-  characters=385 readable=323 popups=0
+  characters=391 readable=327 popups=0
