@@ -54,6 +54,7 @@
 #include "EpubReaderWordLookupActivity.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
+#include "LookupTail.h"
 #include "MappedInputManager.h"
 #include "ProgressMapper.h"
 #include "QrDisplayActivity.h"
@@ -117,9 +118,6 @@ constexpr size_t OVERLAY_SNAPSHOT_HEADROOM = 16 * 1024;
 }  // namespace
 
 namespace {
-// How far into the next page the word-lookup panel is handed text, so a sentence cut by the page
-// turn can be finished when the word is saved for sentence mining (about one long sentence).
-constexpr int kMiningTailChars = 120;
 // The X4 Pro and X4 Classic carry the X4's panel but sit outside isXteinkDevice()
 // (that helper also gates power management). Overlay refresh choices are per-panel:
 // this family runs the grayscale anti-aliasing pass, so chrome painted over a
@@ -619,21 +617,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
   // is saved for sentence mining. Words spaced as prose: this path only serves non-Japanese books.
   std::string nextPageText;
   if (nextPage) {
-    nextPageText.reserve(kMiningTailChars + 32);
-    for (const auto& el : nextPage->elements) {
-      if (nextPageText.size() >= static_cast<size_t>(kMiningTailChars)) break;
-      if (el->getTag() != TAG_PageLine) continue;
-      const auto& line = static_cast<const PageLine&>(*el);
-      if (!line.getBlock()) continue;
-      const TextBlock& block = *line.getBlock();
-      for (uint16_t wi = 0; wi < block.wordCount() && nextPageText.size() < static_cast<size_t>(kMiningTailChars);
-           wi++) {
-        const std::string_view w{block.wordText(wi), block.wordTextLen(wi)};
-        if (w.empty()) continue;
-        if (!nextPageText.empty()) nextPageText += ' ';
-        nextPageText.append(w.data(), w.size());
-      }
-    }
+    nextPageText = lookuptail::spacedWords(*nextPage);
     nextPage.reset();
   }
 
@@ -5193,74 +5177,19 @@ bool EpubReaderActivity::fillLookupScan(void* ctx, const int page, WordSelection
 }
 
 void EpubReaderActivity::horizontalLookupTail(const int pageIndex, std::string& lookupTail, std::string& miningTail) {
-  // Start of the next page, so a word split across the boundary can still be looked up (#201).
-  lookupTail.reserve(WordSelectionScan::kLookupContextChars * 4);  // see verticalLookupTail()
-  miningTail.reserve(kMiningTailChars * 3);
+  lookuptail::reserve(lookupTail, &miningTail);
   std::unique_ptr<Page> nextPage;
   {
     RenderLock lock(*this);
     if (section) nextPage = section->loadPageAt(pageIndex + 1);
   }
-  if (nextPage) {
-    // Flattened the way initFromPage() flattens the current page -- a separating space only
-    // between two ASCII words, CJK runs concatenated -- so a split Japanese word still meets
-    // its continuation. PageTextExtractor spaces EVERY word, which would break that; walking
-    // the first few words directly also avoids building the whole next page's text.
-    auto isAsciiWord = [](unsigned char c) {
-      return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
-    };
-    int taken = 0;
-    for (const auto& el : nextPage->elements) {
-      if (taken >= kMiningTailChars) break;
-      if (el->getTag() != TAG_PageLine) continue;
-      const auto& line = static_cast<const PageLine&>(*el);
-      if (!line.getBlock()) continue;
-      const TextBlock& block = *line.getBlock();
-      for (uint16_t wi = 0; wi < block.wordCount() && taken < kMiningTailChars; wi++) {
-        // Braces, not parens: Arduino.h defines a function-like `word(...)` macro.
-        const std::string_view w{block.wordText(wi), block.wordTextLen(wi)};
-        if (w.empty()) continue;
-        if (!miningTail.empty() && isAsciiWord(static_cast<unsigned char>(miningTail.back())) &&
-            isAsciiWord(static_cast<unsigned char>(w[0]))) {
-          if (taken < WordSelectionScan::kLookupContextChars) lookupTail += ' ';
-          miningTail += ' ';
-          taken++;
-        }
-        for (size_t b = 0; b < w.size() && taken < kMiningTailChars;) {
-          const size_t len = utf8CharLength(static_cast<unsigned char>(w[b]));
-          if (b + len > w.size()) break;
-          if (taken < WordSelectionScan::kLookupContextChars) lookupTail.append(w.data() + b, len);
-          miningTail.append(w.data() + b, len);
-          b += len;
-          taken++;
-        }
-      }
-    }
-  }
+  if (nextPage) lookuptail::append(*nextPage, lookupTail, miningTail);
 }
 
 uint32_t EpubReaderActivity::verticalLookupTail(std::string& lookupTail, std::string* miningTail) {
-  // Worst case 4 UTF-8 bytes per context character: one reserve instead of repeated growth.
-  lookupTail.reserve(WordSelectionScan::kLookupContextChars * 4);
-  if (miningTail) miningTail->reserve(kMiningTailChars * 3);
-  uint32_t paragraph = 0;
+  lookuptail::reserve(lookupTail, miningTail);
   const VerticalPage* nextPage = verticalSection->getPage(verticalSection->currentPage + 1);
-  if (!nextPage) return paragraph;
-  int taken = 0;
-  for (const auto& g : nextPage->glyphs) {
-    if (g.renderKind == VerticalGlyph::RotatedRun) continue;
-    // Both run kinds keep their text in the page's pool and leave codepoint == 0; encoding that
-    // would put a NUL byte into the tail and be read back as a real character.
-    if (g.codepoint == 0) continue;
-    if (taken == 0) paragraph = g.paragraphIndex;
-    // One paragraph only: a word cannot span a paragraph break, and the scan would discard the rest.
-    if (g.paragraphIndex != paragraph) break;
-    if (taken < WordSelectionScan::kLookupContextChars) WordSelectionScan::encodeUtf8(g.codepoint, lookupTail);
-    if (!miningTail && taken + 1 >= WordSelectionScan::kLookupContextChars) break;
-    if (miningTail) WordSelectionScan::encodeUtf8(g.codepoint, *miningTail);
-    if (++taken >= kMiningTailChars) break;
-  }
-  return paragraph;
+  return nextPage ? lookuptail::append(*nextPage, lookupTail, miningTail) : 0;
 }
 
 void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int lookupAtX, const int lookupAtY,

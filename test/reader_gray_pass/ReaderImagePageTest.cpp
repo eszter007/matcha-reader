@@ -49,7 +49,8 @@ class ReaderImagePageTest : public testing::Test {
   bool inputDuringPlanes = false;
 };
 
-const std::string PLANES = "wait L band0+200 upL0+200 band200+200 upL200+200 M band0+200 upM0+200 band200+200 upM200+200";
+const std::string PLANES =
+    "wait L band0+200 upL0+200 band200+200 upL200+200 M band0+200 upM0+200 band200+200 upM200+200";
 
 TEST_F(ReaderImagePageTest, ThePageComesInBlackAndWhiteAndItsGraysWhenItRests) {
   EXPECT_EQ(show({}), "page fast");
