@@ -31,6 +31,7 @@
 #include "ReaderGlyphWarm.h"
 #include "ReaderGrayPass.h"
 #include "ReaderIdleWork.h"
+#include "ReaderImagePage.h"
 #include "ReaderImageWarm.h"
 #include "ReaderMenuCursor.h"
 #include "ReaderPageLinks.h"
@@ -216,17 +217,6 @@ class EpubReaderActivity final : public ReaderActivity {
 
   // After a page is fully displayed, the pictures of the pages around it are prepared for their turn.
   ReaderImageWarm imageWarm_{renderer};
-  static constexpr uint32_t NO_IMAGE_REFINE = UINT32_MAX;
-  std::atomic<uint32_t> pendingImageRefine_{NO_IMAGE_REFINE};
-  std::atomic<uint32_t> requestedImageRefine_{NO_IMAGE_REFINE};
-  // The page last redrawn in full because its B/W pass could not decode an image (stepImageRefine()).
-  std::atomic<uint32_t> imageRetryKey_{NO_IMAGE_REFINE};
-  std::atomic<bool> imageRetryRequested_{false};  // the next image-page render is that redraw
-  // A grayscale refine is waiting for the render task: the chapter-wide image warm yields to it.
-  bool imageRefinePending() const {
-    return pendingImageRefine_.load(std::memory_order_relaxed) != NO_IMAGE_REFINE ||
-           requestedImageRefine_.load(std::memory_order_relaxed) != NO_IMAGE_REFINE;
-  }
   void warmNextPageImageCache(uint16_t viewportWidth, uint16_t viewportHeight);
   // Everything after a page reached the panel, vertical or horizontal: sync-error notice, panel
   // hand-off, screenshot, popups, image warm, and the toolbar redrawn over the new page.
@@ -309,38 +299,13 @@ class EpubReaderActivity final : public ReaderActivity {
   void renderVerticalGrayPlanes(bool withText, bool withImages);
 
   ReaderGrayPass grayPass_{renderer};
-  // A page with images, horizontal or vertical: B/W at once, grays once the reader rests on the
-  // page (stepImageRefine()'s idle refine), or -- with an absolute waveform -- right behind its base.
-  struct ImagePageSpec {
-    int page = 0;
-    bool refineOnly = false;  // this render IS the idle refine: the B/W page is already on the glass
-    bool absolute = false;    // UC8279 absolute quality waveform: base and planes in one go
-    // Start the B/W refresh and return; the caller waits for it (waitRefreshComplete) after the work
-    // it overlaps. Only valid where an async refresh can be the later gray pass's base (asyncBase).
-    bool asyncBw = false;
-    ReaderGrayPass::Spec gray;
-  };
-  // drawPage puts the B/W page (status bar included) into the framebuffer; drawPlanes draws one
-  // gray plane. Both run on the refine too: the B/W page is the baseline the re-sync reads from.
-  // wantsGray says whether anything on the page has gray tones (see imageWantsGrayPass). It is asked
-  // after drawPage: a first view extracts its images while drawing, and only then can they be probed.
-  void presentImagePage(const ImagePageSpec& spec, const CallRef<void>& drawPage, const CallRef<void>& drawPlanes,
-                        const CallRef<bool>& wantsGray);
-  uint32_t imageRefineKey(int page) const {
-    return (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(page);
-  }
-  // Whether this render is the idle refine stepImageRefine() requested for `page` (consumes the request).
-  bool takeRequestedImageRefine(int page) {
-    return requestedImageRefine_.exchange(NO_IMAGE_REFINE, std::memory_order_relaxed) == imageRefineKey(page);
-  }
-  // A 1-bit BMP has no gray tones for the planes to lift, and the BMP decoder writes no pixel
-  // cache, so a gray pass would re-decode it from SD for no visible change.
+  ReaderImagePage imagePage_{renderer, yield_, grayPass_};
+  uint32_t imageRefineKey(int page) const { return ReaderImagePage::keyFor(currentSpineIndex, page); }
   // Async B/W for a vertical page with images: the panel must accept an async refresh as the base of
   // the gray pass that follows, unless none follows.
   bool canShowImagePageAsync() const {
     return renderer.supportsAsyncRefresh() && renderer.grayscaleCapabilities().asyncBase;
   }
-  static bool imageWantsGrayPass(const std::string& imagePath);
   // Font caches and the pages whose glyphs are in them.
   ReaderGlyphWarm glyphWarm_{renderer};
   NextChapterBuild nextChapterBuild_{renderer};

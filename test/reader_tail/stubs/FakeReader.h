@@ -42,6 +42,8 @@ struct FakeReader {
   bool deferred = false;  // the page on screen shows a placeholder
   bool stashWorks = true;
   int loans = 0;
+  bool decodeFailed = false;  // the last page drawn missed a picture
+  int cacheReleases = 0;
   std::function<void()> onWarm;  // runs during each decode, like another task would
 };
 

@@ -806,13 +806,11 @@ void EpubReaderActivity::openClippings() {
 
 void EpubReaderActivity::cancelImageWork() {
   yield_.inputArrived();
-  const bool refineWasPending =
-      pendingImageRefine_.exchange(NO_IMAGE_REFINE, std::memory_order_relaxed) != NO_IMAGE_REFINE;
-  requestedImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
+  const bool refineWasQueued = imagePage_.cancel();
   // The image's pixel cache (up to 96 KB) was kept for that refine alone. Free it now, or it
   // stays resident under whatever the press opens next -- the reader menu found 7 KB free.
   // Try, never wait: a render still holding the lock frees it on its own way out.
-  if (refineWasPending) {
+  if (refineWasQueued) {
     RenderLock lock{RenderLock::Try{}};
     if (lock.held()) ImageBlock::releaseRenderCache();
   }
@@ -872,10 +870,10 @@ bool EpubReaderActivity::stepOrientation() {
 bool EpubReaderActivity::stepImageRefine() {
   constexpr unsigned long IMAGE_REFINE_IDLE_MS = 150;
   if (autoTurn.due()) return false;  // the page is about to go
-  uint32_t pendingRefine = pendingImageRefine_.load(std::memory_order_relaxed);
+  const uint32_t queued = imagePage_.queued();
   // Held back while a vertical chapter still builds between frames: the refine decodes the image
   // again in the heap the layout needs. It runs once the chapter is done.
-  if (pendingRefine == NO_IMAGE_REFINE || lastRenderCompleteMs == 0 || verticalLoad_.loading() ||
+  if (queued == ReaderImagePage::NONE || lastRenderCompleteMs == 0 || verticalLoad_.loading() ||
       millis() - lastRenderCompleteMs < IMAGE_REFINE_IDLE_MS) {
     return false;
   }
@@ -884,23 +882,11 @@ bool EpubReaderActivity::stepImageRefine() {
     // Never waits: the render task replaces the chapter, and a page it is drawing is not idle.
     RenderLock lock{RenderLock::Try{}};
     if (!lock.held() || !chapter()) return false;
-    currentKey = (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(shownPage(0));
+    currentKey = imageRefineKey(shownPage(0));
   }
-  if (pendingRefine == currentKey &&
-      pendingImageRefine_.compare_exchange_strong(pendingRefine, NO_IMAGE_REFINE, std::memory_order_relaxed)) {
-    // A refine only adds gray tones to the picture already on the glass. When the B/W pass could
-    // not decode an image for lack of heap, there is none: draw the whole page again, once.
-    if (ImageBlock::renderHadDecodeFailure() && imageRetryKey_.load(std::memory_order_relaxed) != currentKey) {
-      imageRetryKey_.store(currentKey, std::memory_order_relaxed);
-      imageRetryRequested_.store(true, std::memory_order_relaxed);
-      requestUpdate();
-      return true;
-    }
-    requestedImageRefine_.store(currentKey, std::memory_order_relaxed);
-    requestUpdate();
-    return true;
-  }
-  return false;
+  if (queued != currentKey || !imagePage_.requestQueued(currentKey)) return false;
+  requestUpdate();
+  return true;
 }
 
 // Warms pages ahead of the reader between frames. The scan pass draws nothing (FCM scan mode
@@ -2487,8 +2473,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   // Tilt- and auto-page-turn calls reach here without a button press, so the loop()-side stamp
   // bump didn't fire -- cancel a running image warm before blocking on the RenderLock it holds.
   yield_.inputArrived();
-  pendingImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
-  requestedImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
+  imagePage_.cancel();
   // The render task draws, replaces and drops the chapter.
   RenderLock lock(*this);
   // A page turn is authoritative: do not let a resume/reflow position captured
@@ -3520,8 +3505,7 @@ void EpubReaderActivity::giveUpOnPage(const bool lowHeap) {
   LOG_ERR("ERS", "Page %d: retry limit reached (%s)", chapter()->currentPage, lowHeap ? "low heap" : "unreadable");
   forgetPageReadFailures();
   // A gray pass still due for this page would be drawn over the message.
-  pendingImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
-  requestedImageRefine_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
+  imagePage_.cancel();
   if (lowHeap) {
     // No status bar: its page counts and titles allocate without a check.
     glyphWarm_.releaseAll();
@@ -3630,9 +3614,9 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalImagePage(
     }
   };
 
-  ImagePageSpec spec;
-  spec.page = verticalSection->currentPage;
-  spec.refineOnly = takeRequestedImageRefine(spec.page);
+  ReaderImagePage::Spec spec;
+  spec.key = imageRefineKey(verticalSection->currentPage);
+  spec.refineOnly = imagePage_.takeRequest(spec.key);
   // An image page also starts the warm of the page after it (post-render tail).
   if (!spec.refineOnly) glyphWarm_.drawingVertical(verticalSection->currentPage);
   spec.asyncBw = canShowImagePageAsync();
@@ -3645,17 +3629,18 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalImagePage(
     drawImagePage();
     renderStatusBar();
   };
-  const auto wantsGray = [&] { return imageWantsGrayPass(vpage.imagePath); };
-  presentImagePage(spec, CallRef<void>(drawPage), CallRef<void>(drawImagePage), CallRef<bool>(wantsGray));
+  const auto wantsGray = [&] { return ReaderImagePage::hasGrayTones(vpage.imagePath); };
+  imagePage_.present(spec, CallRef<void>(drawPage), CallRef<void>(drawImagePage), CallRef<bool>(wantsGray),
+                     {pagesUntilFullRefresh, forcedRefreshPending});
   return {.picturesShown = true, .refreshRunning = refreshRunning};
 }
 
 EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalTextPage(const VerticalPage& vpage) {
   const bool hasImages = VerticalTextBlock(vpage).hasImages();
   ShownVerticalPage shown;
-  ImagePageSpec spec;
-  spec.page = verticalSection->currentPage;
-  spec.refineOnly = hasImages && takeRequestedImageRefine(spec.page);
+  ReaderImagePage::Spec spec;
+  spec.key = imageRefineKey(verticalSection->currentPage);
+  spec.refineOnly = hasImages && imagePage_.takeRequest(spec.key);
   if (!spec.refineOnly) glyphWarm_.drawingVertical(verticalSection->currentPage);
   const bool vGlyphsWarm = spec.refineOnly || glyphWarm_.verticalWarm(verticalSection->currentPage);
   if (hasImages) {
@@ -3673,7 +3658,8 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalTextPage(c
       renderVerticalPageBody(vpage, /*glyphsAlreadyWarm=*/true, /*imagesOnly=*/!SETTINGS.textAntiAliasing);
     };
     const auto wantsGray = [] { return true; };
-    presentImagePage(spec, CallRef<void>(drawPage), CallRef<void>(drawPlanes), CallRef<bool>(wantsGray));
+    imagePage_.present(spec, CallRef<void>(drawPage), CallRef<void>(drawPlanes), CallRef<bool>(wantsGray),
+                       {pagesUntilFullRefresh, forcedRefreshPending});
     ImageBlock::releaseRenderCache();
     shown.refineOnly = spec.refineOnly;
     if (shown.refineOnly) return shown;
@@ -3784,7 +3770,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
     // The image pixel cache outlives the page only for a gray refine already queued for it,
     // which reuses and then frees it. Otherwise it would sit resident for good: an image page
     // with no gray tones queues no refine, and a text page never touches the slot at all.
-    if (pendingImageRefine_.load(std::memory_order_relaxed) != imageRefineKey(verticalSection->currentPage)) {
+    if (imagePage_.queued() != imageRefineKey(verticalSection->currentPage)) {
       ImageBlock::releaseRenderCache();
     }
     LOG_DBG("ERS", "Rendered vertical page in %dms", millis() - start);
@@ -3935,10 +3921,7 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
     pageLinks_.take(*p, orientedMarginTop, orientedMarginLeft);
 
     const auto start = millis();
-    const uint32_t currentKey =
-        (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(section->currentPage);
-    const bool grayscaleRefineOnly =
-        requestedImageRefine_.exchange(NO_IMAGE_REFINE, std::memory_order_relaxed) == currentKey;
+    const bool grayscaleRefineOnly = imagePage_.takeRequest(imageRefineKey(section->currentPage));
     renderContents(std::move(p), orientedMarginTop, orientedMarginLeft,
                    /*glyphsAlreadyWarm=*/glyphWarm_.horizontalWarm(section->currentPage), grayscaleRefineOnly);
     LOG_DBG("ERS", "Rendered page in %dms", millis() - start);
@@ -4172,7 +4155,7 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
 
 void EpubReaderActivity::warmNextPageImageCache(const uint16_t viewportWidth, const uint16_t viewportHeight) {
   const auto spec = [&] { return readerSpec(viewportWidth, viewportHeight); };
-  const auto refinePending = [this] { return imageRefinePending(); };
+  const auto refinePending = [this] { return imagePage_.pending(); };
   const auto redraw = [this] { requestUpdate(); };
   const CallRef<ReaderRenderSpec> specRef(spec);
   const CallRef<bool> refineRef(refinePending);
@@ -4331,8 +4314,8 @@ void EpubReaderActivity::showHorizontalImagePage(const PlacedPage& at, const boo
                         renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
   const auto grayscale = renderer.grayscaleCapabilities(absolute ? HalDisplay::GrayscaleMode::Absolute
                                                                  : HalDisplay::GrayscaleMode::Overlay);
-  ImagePageSpec spec;
-  spec.page = section->currentPage;
+  ReaderImagePage::Spec spec;
+  spec.key = imageRefineKey(section->currentPage);
   spec.refineOnly = refineOnly;
   spec.absolute = absolute;
   spec.gray.strips = grayscale.stripUploads;
@@ -4350,10 +4333,11 @@ void EpubReaderActivity::showHorizontalImagePage(const PlacedPage& at, const boo
     // Text AA has gray tones of its own; otherwise only images that are not 1-bit BMPs do.
     return textGrays || std::any_of(at.page.elements.begin(), at.page.elements.end(), [](const auto& el) {
              return el->getTag() == TAG_PageImage &&
-                    imageWantsGrayPass(static_cast<const PageImage&>(*el).getImageBlock().getImagePath());
+                    ReaderImagePage::hasGrayTones(static_cast<const PageImage&>(*el).getImageBlock().getImagePath());
            });
   };
-  presentImagePage(spec, CallRef<void>(drawPage), CallRef<void>(drawPlane), CallRef<bool>(wantsGray));
+  imagePage_.present(spec, CallRef<void>(drawPage), CallRef<void>(drawPlane), CallRef<bool>(wantsGray),
+                     {pagesUntilFullRefresh, forcedRefreshPending});
 }
 
 bool EpubReaderActivity::drawHorizontalTextPage(const PlacedPage& at) {
@@ -4547,72 +4531,6 @@ void EpubReaderActivity::collectVerticalPageLinks(const VerticalPage& vpage) {
   int marginTop, marginLeft;
   clippingMargins(marginTop, marginLeft);
   pageLinks_.collect(vpage, effectiveReaderFontId(), marginTop, marginLeft, mappedInput.hasTouch());
-}
-
-bool EpubReaderActivity::imageWantsGrayPass(const std::string& imagePath) {
-  return !(FsHelpers::hasBmpExtension(imagePath) && BmpToFramebufferConverter::isMonochromeStatic(imagePath));
-}
-
-void EpubReaderActivity::presentImagePage(const ImagePageSpec& spec, const CallRef<void>& drawPage,
-                                          const CallRef<void>& drawPlanes, const CallRef<bool>& wantsGray) {
-  const auto cancel = [this] { return yield_.shouldStop(); };
-  // Every render draws the B/W page: the idle refine needs it in the framebuffer as the baseline
-  // the planes' re-sync reads from (renderPage() cleared it), without driving the panel again.
-  drawPage();
-  const bool grayTones = wantsGray();
-  if (spec.refineOnly) {
-    // The B/W image is already a valid picture on the glass and the refine re-reads the pixel cache
-    // several times: abandon it the instant the reader turns the page.
-    yield_.watchFromNow();
-    if (grayTones && !cancel())
-      grayPass_.run(spec.gray, drawPlanes, ReaderGrayPass::Cancel(cancel), pagesUntilFullRefresh);
-    ImageBlock::releaseRenderCache();
-    if (grayTones) pagesUntilFullRefresh = 1;
-    return;
-  }
-
-  // A FAST pass is differential: it only drives pixels that differ from the controller's previous
-  // frame, so it cannot replace what is on the glass when that frame is not the previous page.
-  // Three cases need the clean HALF base: the reader's first paint (pagesUntilFullRefresh == 0;
-  // deep-sleep wake discards controller RAM, leaving the sleep screen on the panel -- #237), a
-  // manual refresh, and gray planes from a preceding image page still sitting in that RAM (the
-  // new image would be diffed against a gray plane and the old picture stay visible under it).
-  const bool cleanBase = forcedRefreshPending || pagesUntilFullRefresh == 0 || renderer.panelHasGrayPlanes();
-  forcedRefreshPending = false;
-  const auto baseMode = cleanBase ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
-
-  if (spec.absolute) {
-    // UC8279: the absolute quality waveform takes its planes straight after the base.
-    if (!renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute, baseMode)) {
-      LOG_ERR("ERS", "Could not start absolute image page; displaying B/W");
-      ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
-      return;
-    }
-    yield_.watchFromNow();
-    grayPass_.run(spec.gray, drawPlanes, ReaderGrayPass::Cancel(cancel), pagesUntilFullRefresh);
-    pagesUntilFullRefresh = 1;
-    return;
-  }
-
-  // The final image in one pass (no blank-white intermediate: it read as a flash on full-page
-  // images); the grays follow once the reader rests on the page, so flipping through illustrations
-  // costs one refresh each.
-  if (spec.asyncBw) {
-    renderer.displayBufferAsync(baseMode);
-  } else {
-    renderer.displayBuffer(baseMode);
-  }
-  // Only the retry's own render keeps the page from being retried again.
-  if (!imageRetryRequested_.exchange(false, std::memory_order_relaxed)) {
-    imageRetryKey_.store(NO_IMAGE_REFINE, std::memory_order_relaxed);
-  }
-  // A failed decode queues the idle step too, even without grays: stepImageRefine() redraws the page then.
-  if ((grayTones && renderer.grayscaleCapabilities().supported()) || ImageBlock::renderHadDecodeFailure()) {
-    pendingImageRefine_.store(imageRefineKey(spec.page), std::memory_order_relaxed);
-  }
-  // Gray charge in the image region needs the HALF ghost-cleanup on the next page (#2190). An image
-  // with no gray tones leaves none: normal cadence.
-  if (grayTones) pagesUntilFullRefresh = 1;
 }
 
 void EpubReaderActivity::renderVerticalGrayPlanes(const bool withText, const bool withImages) {

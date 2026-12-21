@@ -118,9 +118,17 @@ namespace bleturner {
 void acknowledgeLinkNote() {}
 }  // namespace bleturner
 constexpr size_t FOOTNOTE_HREF_LEN = 64;
-constexpr uint32_t NO_IMAGE_REFINE = UINT32_MAX;
-struct ImageBlock {
-  static bool renderHadDecodeFailure() { return false; }
+struct ReaderImagePage {
+  static constexpr uint32_t NONE = UINT32_MAX;
+  uint32_t queuedKey = NONE;
+  uint32_t requestedKey = NONE;
+  uint32_t queued() const { return queuedKey; }
+  bool requestQueued(uint32_t key) {
+    queuedKey = NONE;
+    requestedKey = key;
+    return true;
+  }
+  void cancel() { queuedKey = requestedKey = NONE; }
 };
 
 template <typename T, typename... A>
@@ -585,10 +593,8 @@ struct EpubReaderActivity : Activity {
       ++inputs;
     }
   } yield_;
-  std::atomic<uint32_t> pendingImageRefine_{NO_IMAGE_REFINE};
-  std::atomic<uint32_t> requestedImageRefine_{NO_IMAGE_REFINE};
-  std::atomic<uint32_t> imageRetryKey_{NO_IMAGE_REFINE};
-  std::atomic<bool> imageRetryRequested_{false};
+  ReaderImagePage imagePage_;
+  uint32_t imageRefineKey(int page) const { return (static_cast<uint32_t>(currentSpineIndex) << 16) | page; }
   bool pageBufferStale = false;
   bool textSettingsDirty = false;
   SavedText savedVerticalText_;
@@ -782,11 +788,11 @@ int main() {
   {
     EpubReaderActivity a;
     a.lastRenderCompleteMs = 500;
-    a.pendingImageRefine_ = (1u << 16) | 2u;
+    a.imagePage_.queuedKey = (1u << 16) | 2u;
     renderBusy = true;  // a page being drawn is not idle
     assert(!a.stepImageRefine() && locks == 0);
     renderBusy = false;
-    assert(a.stepImageRefine() && a.requestedImageRefine_ == ((1u << 16) | 2u) && locks == 0);
+    assert(a.stepImageRefine() && a.imagePage_.requestedKey == ((1u << 16) | 2u) && locks == 0);
   }
   {
     EpubReaderActivity a;
