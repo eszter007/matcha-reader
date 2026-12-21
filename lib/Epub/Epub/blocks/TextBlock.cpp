@@ -677,6 +677,13 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
     const size_t size = arenaSize(wc, block->focusPresent, block->fontsPresent, textBytes, hasDisplay, displayBytes);
     block->arena = makeUniqueNoThrow<uint8_t[]>(size);
     if (!block->arena) {
+      // A size past the end of the file is a damaged record, whatever the heap holds.
+      const int remaining = file.available();
+      if (remaining >= 0 && size > static_cast<size_t>(remaining)) {
+        LOG_ERR("TXB", "Deserialization failed: arena of %u bytes past the end of the file",
+                static_cast<uint32_t>(size));
+        return nullptr;
+      }
       LOG_ERR("TXB", "OOM: arena %u bytes", static_cast<uint32_t>(size));
       if (lowMemory) *lowMemory = size <= MAX_PAGE_READ_ALLOC;
       return nullptr;

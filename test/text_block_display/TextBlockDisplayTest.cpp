@@ -143,6 +143,27 @@ TEST(TextBlockDisplay, TellsLowMemoryFromADamagedRecord) {
   std::remove(path.c_str());
 }
 
+TEST(TextBlockDisplay, ALineCutShortIsNotLowMemory) {
+  const TextBlock block({"abc", "def"}, {0, 20}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, BlockStyle(),
+                        {});
+  const std::string path = tempPath("cut-short.bin");
+  {
+    HalFile out;
+    ASSERT_TRUE(out.open(path.c_str(), "wb"));
+    ASSERT_TRUE(block.serialize(out));
+  }
+  // The file ends inside the line's text, and the heap cannot hold it either.
+  std::filesystem::resize_file(path, 12);
+  HalFile in;
+  ASSERT_TRUE(in.open(path.c_str(), "rb"));
+  bool lowMemory = false;
+  refuseArrays = true;
+  EXPECT_EQ(TextBlock::deserialize(in, &lowMemory), nullptr);
+  refuseArrays = false;
+  EXPECT_FALSE(lowMemory);
+  std::remove(path.c_str());
+}
+
 TEST(TextBlockDisplay, AnyFailedReadFailsTheLine) {
   const TextBlock block({"abc", "def"}, {0, 20}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, BlockStyle(),
                         {"", "ruby"});
