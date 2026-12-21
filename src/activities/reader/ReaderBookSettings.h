@@ -126,6 +126,8 @@ class ReaderBookSettings {
   bool profileVerticalText() const;
 
   Prefs globalPrefs;
+  // FontInstaller::deletionCount() on open: the font names held here may name a family deleted since.
+  uint32_t fontDeletionsOnOpen = 0;
   bool prefsPinned = false;
   bool fontPinned = false;  // the book's prefs say whether it uses Book Font
   CrossPointSettings::TextProfileId profileId = CrossPointSettings::TextProfileId::Latin;
