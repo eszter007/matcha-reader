@@ -5,6 +5,12 @@
 #include <cstddef>
 #include <cstdint>
 
+#if CROSSPOINT_VECTOR_FONTS
+#include <mbedtls/sha256.h>
+
+#include "network/HttpDownloader.h"
+#endif
+
 /// Shared utility for font installation (device download + browser upload).
 /// Handles directory creation, file validation, deletion, and registry refresh.
 class FontInstaller {
@@ -49,9 +55,29 @@ class FontInstaller {
   static Error installStagedFile(const char* destPath, uint32_t crc32);
 
 #if CROSSPOINT_VECTOR_FONTS
+  /// SHA-256 of a download, fed with the bytes while they arrive so the file is not read again.
+  class DownloadDigest {
+   public:
+    DownloadDigest();
+    ~DownloadDigest();
+    DownloadDigest(const DownloadDigest&) = delete;
+    DownloadDigest& operator=(const DownloadDigest&) = delete;
+    /// The download started again from byte 0.
+    void restart();
+    void update(const uint8_t* data, size_t len);
+    void finish(uint8_t (&out)[32]);
+    /// Feeds this digest from HttpDownloader::downloadToFile().
+    HttpDownloader::BodyObserver observer();
+
+   private:
+    mbedtls_sha256_context context_{};
+  };
+
   /// Check a downloaded file at "<destPath>.part" against its size and SHA-256 and move it to
-  /// destPath. A font file must also start with a TrueType, OpenType or TTC header.
-  static Error installStagedHashedFile(const char* destPath, uint32_t size, const uint8_t (&sha256)[32], bool fontFile);
+  /// destPath. `actual` is the SHA-256 of the downloaded bytes (DownloadDigest). A font file must
+  /// also start with a TrueType, OpenType or TTC header.
+  static Error installStagedHashedFile(const char* destPath, uint32_t size, const uint8_t (&expected)[32],
+                                       const uint8_t (&actual)[32], bool fontFile);
 #endif
 
   /// Remove a "<destPath>.part" left by a download that lost power.

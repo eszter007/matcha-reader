@@ -36,6 +36,14 @@ class HttpDownloader {
 
   using Header = std::pair<std::string, std::string>;
 
+  // Sees the body bytes of downloadToFile() once they are on the card, e.g. to hash them while
+  // they arrive. onRestart: the server sent the body again from byte 0.
+  struct BodyObserver {
+    void* context = nullptr;
+    void (*onData)(void* context, const uint8_t* data, size_t len) = nullptr;
+    void (*onRestart)(void* context) = nullptr;
+  };
+
   /**
    * HTTP status of the last request, or 0 when it never got a response (DNS,
    * connect, TLS, timeout). fetchUrl() returns only success or failure; this
@@ -113,7 +121,8 @@ class HttpDownloader {
   static DownloadError downloadToFile(const std::string& url, const std::string& destPath,
                                       ProgressCallback progress = nullptr, const bool* cancelFlag = nullptr,
                                       const std::string& username = "", const std::string& password = "",
-                                      const std::vector<Header>& headers = {}, bool downgradeRedirectsToHttp = false);
+                                      const std::vector<Header>& headers = {}, bool downgradeRedirectsToHttp = false,
+                                      const BodyObserver* observer = nullptr);
 
   /**
    * POST a body (e.g. an LCP license to the fulfillment service) and stream

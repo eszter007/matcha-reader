@@ -923,6 +923,28 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
       downloadUrl_.assign(baseUrl_).append(fileName);
     }
 
+    const HttpDownloader::BodyObserver* observer = nullptr;
+#if CROSSPOINT_VECTOR_FONTS
+    // A TTF file is hashed while it arrives: reading 25 MB back from the card would hold the
+    // screen at 100% for seconds.
+    std::unique_ptr<FontInstaller::DownloadDigest> digest;
+    HttpDownloader::BodyObserver hashObserver;
+    if (ttfFile) {
+      digest = makeUniqueNoThrow<FontInstaller::DownloadDigest>();
+      if (!digest) {
+        LOG_ERR("FONT", "OOM: download digest");
+        rereadFamilyFromCard(family);
+        RenderLock lock(*this);
+        currentFileIndex_ = firstFileIndex;
+        state_ = ERROR;
+        errorMessage_ = tr(STR_MEMORY_ERROR);
+        return;
+      }
+      hashObserver = digest->observer();
+      observer = &hashObserver;
+    }
+#endif
+
     int lastRenderedPercent = -1;
     unsigned long lastProgressUpdateMs = 0;
     auto result = HttpDownloader::downloadToFile(
@@ -959,7 +981,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         // CRC32 to match. HAVE_MAX_FRAGMENT's 2KB TLS records already remove
         // most of the second TLS session's heap cost, so the C3 doesn't need
         // the HTTP downgrade to stay out of MEMORY_E territory here.
-        &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false);
+        &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false, observer);
 
     if (result == HttpDownloader::ABORTED) {
       rereadFamilyFromCard(family);
@@ -984,7 +1006,9 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
       FontInstaller::Error installed;
 #if CROSSPOINT_VECTOR_FONTS
       if (ttfFile) {
-        installed = fontInstaller_.installStagedHashedFile(destPath, ttfFile->size, ttfFile->sha256,
+        uint8_t actual[32] = {};
+        digest->finish(actual);
+        installed = fontInstaller_.installStagedHashedFile(destPath, ttfFile->size, ttfFile->sha256, actual,
                                                            FontInstaller::isValidVectorFontFilename(ttfFile->saveAs));
       } else
 #endif

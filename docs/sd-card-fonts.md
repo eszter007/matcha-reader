@@ -59,7 +59,8 @@ do not show them.
   reader. Klee One has no Bold: its SemiBold file is used.
 - Each family folder also gets the font's `OFL.txt` license.
 - The files come from one fixed commit of google/fonts. The device checks the
-  size and SHA-256 of every file before it replaces anything on the card.
+  SHA-256 of every file while it downloads, and the file size on the card,
+  before it replaces anything on the card.
 - Before a download starts, the device checks that the card has room for it.
 - **Download All** and **Update All** fetch only `.cpfont` families. Download a
   TTF family from its own row.
