@@ -12,6 +12,7 @@ struct PersistableStoreBase {
     return true;
   }
   enum class ReadResult : uint8_t { Ok, Missing, Unreadable, Damaged };
+  static constexpr size_t READ_FILE_MAX_BYTES = 50000;
   static inline bool cardFails = false;  // a file that is there reads as Unreadable
   static ReadResult readDoc(const char* path, JsonDocument& doc) {
     const auto found = fake::files.find(path);

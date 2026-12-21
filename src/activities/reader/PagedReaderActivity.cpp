@@ -52,7 +52,8 @@ void PagedReaderActivity::toggleBookmark() {
   if (!hasBook()) return;
   const uint32_t count = pageCount();
   if (count == 0) return;
-  if (!bookmarks.readyToChange(positionKey())) {
+  // These readers show no mark on the page: the toggle follows the file.
+  if (!bookmarks.readyToChange(positionKey(), nullptr)) {
     bookmarks.showMessage();
     return;
   }

@@ -2307,7 +2307,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::TOGGLE_BOOKMARK: {
-      addBookmark();
+      // Only a failure has a message here.
+      if (addBookmark() && bookmarks_.changeFailed()) bookmarks_.showMessage();
       break;
     }
     case EpubReaderMenuActivity::MenuAction::JUMP_BACK: {
@@ -7197,8 +7198,7 @@ bool EpubReaderActivity::handleToolbarTouch(const ReaderToolbarUi::Routed& route
       openTool(routed.value);
       return true;
     case ReaderToolbarUi::Event::Bookmark:
-      addBookmark();
-      redrawOverlay();
+      toggleBookmarkInToolbar();
       return true;
     case ReaderToolbarUi::Event::PrevChapter:
       scrubToSpine(currentSpineIndex - 1);
@@ -7236,8 +7236,7 @@ void EpubReaderActivity::handleToolbarButtons() {
     } else if (cursor_.control() == ReaderMenuCursor::kNextChapter) {
       scrubToSpine(currentSpineIndex + 1);
     } else if (cursor_.control() == ReaderMenuCursor::kBookmark) {
-      addBookmark();
-      redrawOverlay();
+      toggleBookmarkInToolbar();
     } else {
       openTool(cursor_.controlTool());
     }
@@ -7833,7 +7832,6 @@ bool EpubReaderActivity::addBookmark() {
   if (!chapter() || !epub) {
     return false;
   }
-  if (!bookmarks_.readyToChange(epub->getPath())) return true;
   const int curPage = shownPage(-1);
   LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, curPage);
   int currentPage;
@@ -7847,11 +7845,16 @@ bool EpubReaderActivity::addBookmark() {
     discardOverlayPage();
   }
 
-  SavedProgressPosition progress = ProgressMapper::toSavedProgress(epub, getCurrentPosition());
   const BookmarkedPage at{currentSpineIndex, currentPage, pageCount,
                           getPageProgressRange(epub, currentSpineIndex, currentPage, pageCount)};
+  const BookmarkMatch match{&at, &bookmarkMatchesProgress};
+  if (!bookmarks_.readyToChange(epub->getPath(), &match)) {
+    requestUpdate();
+    return true;
+  }
+  SavedProgressPosition progress = ProgressMapper::toSavedProgress(epub, getCurrentPosition());
 
-  if (!bookmarks_.removeMatching({&at, &bookmarkMatchesProgress})) {
+  if (!bookmarks_.removeMatching(match)) {
     std::string pageText;
     std::optional<uint32_t> offset;
     if (verticalSection) {
@@ -7879,7 +7882,7 @@ bool EpubReaderActivity::addBookmark() {
     bookmarks_.add(entry);
   }
 
-  if (!bookmarks_.save(epub->getPath(), {&at, &bookmarkMatchesProgress})) {
+  if (!bookmarks_.save(epub->getPath(), match)) {
     LOG_ERR("ERS", "Failed to save bookmarks");
   }
   requestUpdate();
@@ -7890,6 +7893,17 @@ void EpubReaderActivity::toggleBookmarkWithMessage() {
   if (bookmarks_.messageVisible()) return;
   if (addBookmark()) bookmarks_.showMessage();
   requestUpdate();
+}
+
+void EpubReaderActivity::toggleBookmarkInToolbar() {
+  // The icon shows a change. A failure shows the message, which the full render draws and the
+  // overlay redraw does not.
+  if (addBookmark() && bookmarks_.changeFailed()) {
+    bookmarks_.showMessage();
+    requestUpdate();
+    return;
+  }
+  redrawOverlay();
 }
 
 void EpubReaderActivity::updateBookmarkFlag() {

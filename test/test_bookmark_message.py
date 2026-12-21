@@ -1,7 +1,8 @@
 """Run with python3 test/test_bookmark_message.py.
 
 The EPUB reader shows the bookmark message only after addBookmark() did something: with no page to mark,
-the message of an earlier toggle must not come back.
+the message of an earlier toggle must not come back. Every toggle asks addBookmark() whether it did, so a
+failed save can say so.
 """
 
 from pathlib import Path
@@ -11,7 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
 
 calls = source.count("bookmarks_.showMessage()")
-guarded = len(re.findall(r"if\s*\(\s*addBookmark\(\)\s*\)\s*\{?\s*bookmarks_\.showMessage\(\)", source))
+guarded = len(re.findall(r"if\s*\(\s*addBookmark\(\)(?:\s*&&\s*bookmarks_\.changeFailed\(\))?\s*\)\s*\{?\s*bookmarks_\.showMessage\(\)", source))
 assert calls > 0, "no bookmark message found"
 assert guarded == calls, f"{calls - guarded} bookmark messages shown without asking addBookmark()"
+toggles = len(re.findall(r"(?<!::)\baddBookmark\(\)(?!\s*\{)", source))
+asked = len(re.findall(r"if\s*\(\s*addBookmark\(\)", source))
+assert toggles > 0, "no bookmark toggle found"
+assert asked == toggles, f"{toggles - asked} bookmark toggles ignore what addBookmark() returned"
 print("bookmark message tests passed")

@@ -27,9 +27,11 @@ class ReaderBookmarks {
   void clear();
   // Replaces the list with the saved one. The page flag is left to updatePageFlag().
   void load(const std::string& bookKey);
-  // A change must start from what the file holds. Loads again unless the list came from the file; false,
-  // with the failure message, while the file cannot be read.
-  bool readyToChange(const std::string& bookKey);
+  // A change must start from what the file holds: loads again unless the list came from the file.
+  // False when the change must not be made: the file cannot be read (changeFailed()), or the file marks
+  // shownPage, the page whose mark the reader shows, differently from the list held before (the flag and
+  // the message then follow the file). Without shownPage, false always means the file cannot be read.
+  bool readyToChange(const std::string& bookKey, const BookmarkMatch* shownPage);
   void updatePageFlag(const BookmarkMatch& match);
   void clearPageFlag() { pageFlag = false; }
 
@@ -43,6 +45,8 @@ class ReaderBookmarks {
   bool save(const std::string& bookKey, const BookmarkMatch& match);
 
   void showMessage();
+  // The last change was not saved, or the file could not be read to make it.
+  bool changeFailed() const { return saveFailed; }
   // True once, when the message has been up for durationMs: the page needs a redraw without it.
   bool expireMessage(unsigned long durationMs);
   bool messageVisible() const { return messageShown; }

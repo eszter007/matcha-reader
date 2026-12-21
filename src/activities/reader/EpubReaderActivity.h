@@ -878,6 +878,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool addBookmark();
   // Adds or removes the page's bookmark and shows the message; ignored while a message is up.
   void toggleBookmarkWithMessage();
+  void toggleBookmarkInToolbar();
   void updateBookmarkFlag();
 
   // Footnote navigation

@@ -9,8 +9,6 @@
 #include <limits>
 
 namespace {
-constexpr size_t READ_LIMIT_BYTES = 50000;  // SDCardManager::readFile() limit
-
 // The file's size, or SIZE_MAX when it cannot be opened.
 size_t sizeOf(const char* path) {
   HalFile file;
@@ -65,7 +63,7 @@ PersistableStoreBase::ReadResult PersistableStoreBase::readDoc(const char* path,
     // readFile() returns nothing for an empty file, one over its size limit, low heap and a card error.
     const size_t size = sizeOf(filePath);
     LOG_ERR("PERSIST", "Failed to read %s (empty)", path);
-    return size == 0 || (size != SIZE_MAX && size > READ_LIMIT_BYTES) ? ReadResult::Damaged : ReadResult::Unreadable;
+    return size == 0 || (size != SIZE_MAX && size > READ_FILE_MAX_BYTES) ? ReadResult::Damaged : ReadResult::Unreadable;
   }
   auto error = deserializeJson(doc, json);
   if (error) {

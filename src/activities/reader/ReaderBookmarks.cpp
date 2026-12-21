@@ -21,11 +21,22 @@ void ReaderBookmarks::load(const std::string& bookKey) {
   saveFailed = false;
 }
 
-bool ReaderBookmarks::readyToChange(const std::string& bookKey) {
+bool ReaderBookmarks::readyToChange(const std::string& bookKey, const BookmarkMatch* shownPage) {
+  saveFailed = false;
   // A card error can also look like no file at all: only a list read from the file is trusted.
-  if (!fromFile) load(bookKey);
-  saveFailed = unreadable;
-  return !unreadable;
+  if (fromFile) return true;
+  if (shownPage) updatePageFlag(*shownPage);  // the mark the page shows, from the list held now
+  const bool shown = pageFlag;
+  load(bookKey);
+  if (unreadable) {
+    saveFailed = true;
+    return false;
+  }
+  if (!shownPage) return true;
+  updatePageFlag(*shownPage);
+  if (pageFlag == shown) return true;
+  lastRemoved = !pageFlag;
+  return false;
 }
 
 void ReaderBookmarks::updatePageFlag(const BookmarkMatch& match) {
