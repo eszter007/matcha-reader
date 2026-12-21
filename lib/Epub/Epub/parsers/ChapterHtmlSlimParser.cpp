@@ -32,7 +32,6 @@
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/ImageDimsProbe.h"
 #include "Epub/converters/ImageToFramebufferDecoder.h"
-#include "Epub/htmlEntities.h"
 #include "XhtmlDoctype.h"
 
 // Minimum file size (in bytes) to show indexing popup - smaller chapters don't benefit from it
@@ -52,7 +51,7 @@ constexpr size_t TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS = 320;
 
 using parser_rules::BLOCK_TAGS;
 using parser_rules::HEADER_TAGS;
-using parser_rules::MAX_ANCHORS_PER_CHAPTER;
+using parser_rules::isHtmlSpace;
 
 // Reuse serializable PageLine/PageHorizontalRule elements for a small grid.
 constexpr int16_t TABLE_CELL_HORIZONTAL_PADDING = 4;
@@ -88,33 +87,25 @@ const char* emphasisMarkUtf8(const CssTextEmphasis e) {
   }
 }
 
-constexpr const char* BOLD_TAGS[] = {"b", "strong"};
-constexpr const char* ITALIC_TAGS[] = {"i", "em"};
 constexpr const char* UNDERLINE_TAGS[] = {"u", "ins"};
 constexpr const char* LINETHROUGH_TAGS[] = {"del", "s", "strike"};
-constexpr const char* IMAGE_TAGS[] = {"img", "image"};
-// style/script are skipped as well: EPUBs in the wild put <style> in the body,
-// and without this its CSS text is emitted as paragraph text.
-constexpr const char* SKIP_TAGS[] = {"head", "style", "script", "rp"};
-
-bool isWhitespace(const char c) { return c == ' ' || c == '\r' || c == '\n' || c == '\t'; }
 
 std::string trimAndNormalize(const std::string& str) {
   if (str.empty()) return "";
   size_t start = 0;
-  while (start < str.size() && isWhitespace(str[start])) {
+  while (start < str.size() && isHtmlSpace(str[start])) {
     start++;
   }
   if (start == str.size()) return "";
   size_t end = str.size() - 1;
-  while (end > start && isWhitespace(str[end])) {
+  while (end > start && isHtmlSpace(str[end])) {
     end--;
   }
   std::string result;
   result.reserve(end - start + 1);
   bool inSpace = false;
   for (size_t i = start; i <= end; i++) {
-    if (isWhitespace(str[i])) {
+    if (isHtmlSpace(str[i])) {
       if (!inSpace) {
         result.push_back(' ');
         inSpace = true;
@@ -159,36 +150,8 @@ class LowerCaseTagName {
 
 bool isNonVisibleTextTag(const char* name) { return VisibleTextUtils::isNonVisibleElement(name); }
 
-const char* getAttribute(const XML_Char** atts, const char* attrName) {
-  if (!atts) return nullptr;
-  for (int i = 0; atts[i]; i += 2) {
-    if (strcasecmp(atts[i], attrName) == 0) return atts[i + 1];
-  }
-  return nullptr;
-}
-
-// Returns true if the HTML element is a purely inline, non-navigable wrapper.
-// IDs on these elements are never meaningful navigation targets in epub content.
-// Reading-system converters (Kobo KePub, Calibre, etc.) frequently inject thousands
-// of such IDs for progress tracking or internal bookkeeping, and recording each one
-// as a navigation anchor exhausts the heap on memory-constrained devices.
-// Block-level, sectioning, and structural elements are always considered navigable.
-bool isNonNavigableInlineElement(const char* name) { return strcmp(name, "span") == 0; }
-
 bool isHeaderOrBlock(const char* name) {
   return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS));
-}
-
-// role="doc-pagebreak" or epub:type="pagebreak": the page number of the printed book.
-static bool isPrintPageBreak(const XML_Char** atts) {
-  if (atts == nullptr) return false;
-  for (int i = 0; atts[i]; i += 2) {
-    if (strcasecmp(atts[i], "role") == 0 && strcmp(atts[i + 1], "doc-pagebreak") == 0 ||
-        strcasecmp(atts[i], "epub:type") == 0 && strcmp(atts[i + 1], "pagebreak") == 0) {
-      return true;
-    }
-  }
-  return false;
 }
 
 void ChapterHtmlSlimParser::applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css) const {
@@ -749,7 +712,8 @@ void ChapterHtmlSlimParser::preservedLineBreak() {
   }
   BlockStyle lineStyle = blockStyleStack.empty() ? BlockStyle() : blockStyleStack.back();
   lineStyle = lineStyle.withoutTop().withoutBottom();
-  lineStyle.alignment = CssTextAlign::Left;
+  // pre-line text keeps its alignment (a centred poem stays centred); preformatted text is set as written.
+  if (preserveWhitespaceActive()) lineStyle.alignment = CssTextAlign::Left;
   lineStyle.textIndent = 0;
   lineStyle.textIndentDefined = true;
   startNewTextBlock(lineStyle);
@@ -1529,13 +1493,9 @@ void ChapterHtmlSlimParser::skipElement() {
 void ChapterHtmlSlimParser::deferAnchor(const XML_Char* name, const XML_Char* idValue) {
   // Defer both anchor recording and TOC page breaks until startNewTextBlock,
   // after the previous block is flushed to pages via makePages().
-  //
-  // Skip IDs on non-navigable inline elements (e.g. <span>): these are never
-  // link targets in epub content, but reading-system converters can inject tens
-  // of thousands of them per chapter, exhausting the heap. TOC anchors are
-  // always recorded regardless of element type, since they drive page breaks.
+  // TOC anchors are always recorded, since they drive page breaks.
   const bool isTocAnchor = std::find(tocAnchors.begin(), tocAnchors.end(), idValue) != tocAnchors.end();
-  if (isTocAnchor || (!isNonNavigableInlineElement(name) && anchorData.size() < MAX_ANCHORS_PER_CHAPTER)) {
+  if (isTocAnchor || parser_rules::keepsAnchor(name, anchorData.size())) {
     // Flush a displaced anchor before overwriting. Consecutive non-block elements
     // (e.g. <aside id="fn1">text</aside><aside id="fn2">) with no intervening block
     // never trigger startNewTextBlock, so fn1 gets silently overwritten. That leaves
@@ -1630,8 +1590,8 @@ void ChapterHtmlSlimParser::openInheritedScopes(const XML_Char* name, const CssS
   // white-space is inherited: open a scope when this element sets it (or is a <pre>).
   const bool isPre = strcmp(name, "pre") == 0;
   if ((cssStyle.hasWhiteSpace() || isPre) && whitespaceScopeCount < MAX_WHITESPACE_SCOPES) {
-    const bool preserve = cssStyle.hasWhiteSpace() ? cssStyle.preserveWhitespace() : true;
-    whitespaceScopes[whitespaceScopeCount++] = {static_cast<uint16_t>(cssPath.depth()), preserve};
+    const CssWhiteSpace mode = cssStyle.hasWhiteSpace() ? cssStyle.whiteSpace() : CssWhiteSpace::Pre;
+    whitespaceScopes[whitespaceScopeCount++] = {static_cast<uint16_t>(cssPath.depth()), mode};
     preSpaceRun = 0;
     preJustOpened = isPre;
   }
@@ -1687,7 +1647,7 @@ void ChapterHtmlSlimParser::startTable(const XML_Char** atts, const CssStyle& cs
   tableRowRtl = cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl;
   tableCellTextBytes = 0;
   tableBorderSpec = 0;
-  if (const char* borderAttr = getAttribute(atts, "border")) {
+  if (const char* borderAttr = parser_rules::attribute(atts, "border")) {
     const int width = atoi(borderAttr);
     if (width > 0) {
       tableBorderSpec = CssStyle::makeBorderSpec(CssStyle::BORDER_ALL, CssBorderLineStyle::Solid,
@@ -1807,9 +1767,9 @@ bool ChapterHtmlSlimParser::startTableTag(const XML_Char* name, const XML_Char**
     return true;
   }
 
-  if (table.isOpen() && table.inCell() && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
+  if (table.isOpen() && table.inCell() && parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS)) {
     // Preserve alt text without allocating an image framebuffer in the row.
-    const char* alt = getAttribute(atts, "alt");
+    const char* alt = parser_rules::attribute(atts, "alt");
     if (alt && alt[0] != '\0') {
       syntheticCharacterData = true;
       characterData(this, alt, strlen(alt));
@@ -2321,17 +2281,10 @@ bool ChapterHtmlSlimParser::placeImage(const std::string& src, const CssStyle& c
 }
 
 void ChapterHtmlSlimParser::startImage(const XML_Char** atts, const TagAttributes& tag, const CssStyle& cssStyle) {
-  std::string src;
-  std::string alt;
-  for (int i = 0; atts[i]; i += 2) {
-    if (strcasecmp(atts[i], "src") == 0) {
-      src = atts[i + 1];
-    } else if (src.empty() && (strcasecmp(atts[i], "href") == 0 || strcasecmp(atts[i], "xlink:href") == 0)) {
-      src = atts[i + 1];
-    } else if (strcasecmp(atts[i], "alt") == 0) {
-      alt = atts[i + 1];
-    }
-  }
+  const char* source = parser_rules::imageSource(atts);
+  std::string src = source ? source : "";
+  const char* altAttr = parser_rules::attribute(atts, "alt");
+  std::string alt = altAttr ? altAttr : "";
 
   const size_t fragmentPos = src.find('#');
   if (fragmentPos != std::string::npos) {
@@ -2408,7 +2361,7 @@ bool ChapterHtmlSlimParser::startRubyTag(const XML_Char* name, const XML_Char** 
     // continues the same visual word, exactly like <b>/<i> handling in endElement().
     flushWordBeforeInline();
     inRuby = true;
-    rubyDropped = generatedRubyHidden && ruby::hasGeneratedClass(atts);
+    rubyDropped = generatedRubyHidden && parser_rules::hasClass(atts, ruby::GENERATED_CLASS);
     rubyStartWordIndex = currentTextBlock ? static_cast<int>(currentTextBlock->size()) : 0;
     rubyHiddenBaseEnd = -1;
     resetRubyCompound();
@@ -2431,7 +2384,7 @@ bool ChapterHtmlSlimParser::startRubyTag(const XML_Char* name, const XML_Char** 
 }
 
 bool ChapterHtmlSlimParser::startInternalLink(const XML_Char** atts, const CssStyle& cssStyle) {
-  const char* href = getAttribute(atts, "href");
+  const char* href = parser_rules::attribute(atts, "href");
 
   bool isInternalLink = epub_link::isInternal(href);
 
@@ -2586,7 +2539,7 @@ void ChapterHtmlSlimParser::addListMarker(const CssStyle& cssStyle, const char* 
   if (marker.visible()) {
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
-    if (marker.isNumber()) strcat(text, ".");
+    if (marker.isLetterOrNumber()) strcat(text, ".");
     if (marker.isCjk()) strcat(text, "\xe3\x80\x81");  // 、
     // Markers are not part of the book's text: anchor them at the current visible offset.
     currentTextBlock->addWord(text, EpdFontFamily::REGULAR, false, false, 0, visibleTextOffset);
@@ -2835,9 +2788,9 @@ void ChapterHtmlSlimParser::startInlineTag(const XML_Char* name, const CssStyle&
   } else if (matches(name, LINETHROUGH_TAGS, std::size(LINETHROUGH_TAGS))) {
     flushWordBeforeInline();
     pushDecorationStyleEntry(CssTextDecoration::LineThrough, cssStyle);
-  } else if (matches(name, BOLD_TAGS, std::size(BOLD_TAGS))) {
+  } else if (parser_rules::isTagIn(name, parser_rules::BOLD_TAGS)) {
     startBold(cssStyle);
-  } else if (matches(name, ITALIC_TAGS, std::size(ITALIC_TAGS))) {
+  } else if (parser_rules::isTagIn(name, parser_rules::ITALIC_TAGS)) {
     startItalic(cssStyle);
   } else if (strcmp(name, "sup") == 0 || strcmp(name, "sub") == 0) {
     startSupSub(name, cssStyle);
@@ -2926,14 +2879,14 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
 
   if (self->startTableTag(name, atts, cssStyle)) return;
 
-  if (atts != nullptr && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
+  if (atts != nullptr && parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS)) {
     self->startImage(atts, tag, cssStyle);
     return;
   }
 
   if (self->startRubyTag(name, atts)) return;
 
-  if (VisibleTextUtils::isNonVisibleElement(name) || isPrintPageBreak(atts)) {
+  if (VisibleTextUtils::isNonVisibleElement(name) || VisibleTextUtils::isPageBreak(atts)) {
     self->skipElement();
     return;
   }
@@ -2959,13 +2912,9 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       self->insideBody && self->nonVisibleTextDepth == 0 && !self->syntheticCharacterData && !insideSkippedSubtree;
   const uint32_t callbackVisibleOffset = self->visibleTextOffset;
   if (countVisibleOffsets) {
-    const unsigned char* ptr = reinterpret_cast<const unsigned char*>(s);
-    const unsigned char* end = ptr + len;
-    while (ptr < end) {
-      const uint32_t cp = utf8NextCodepoint(&ptr);
-      self->visibleTextOffset++;
-      if (!self->collectingRubyText && VisibleTextUtils::isReadableCodepoint(cp)) self->readableTextChars++;
-    }
+    const parser_rules::TextCount count = parser_rules::countText(s, static_cast<size_t>(len));
+    self->visibleTextOffset += count.codepoints;
+    if (!self->collectingRubyText) self->readableTextChars += count.readable;
   }
 
   // Nested content needs an enclosing bounded cell collector.
@@ -2987,7 +2936,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
   if (self->table.depth() == 1 && !self->table.inCell()) {
     bool onlyWhitespace = true;
     for (int i = 0; i < len; ++i) {
-      if (!isWhitespace(s[i])) {
+      if (!isHtmlSpace(s[i])) {
         onlyWhitespace = false;
         break;
       }
@@ -3023,7 +2972,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       nextCodepointOffset++;
     }
 
-    if (isWhitespace(s[i]) && self->preserveWhitespaceActive()) {
+    if (isHtmlSpace(s[i]) && self->preserveWhitespaceActive()) {
       if (self->partWordBufferIndex > 0) {
         self->flushPartWordBuffer();
       }
@@ -3044,7 +2993,15 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     if (self->preSpaceRun > 0) self->emitPreservedSpaces(codepointOffset);
     self->preJustOpened = false;
 
-    if (isWhitespace(s[i])) {
+    // In a table a pre-line line end is a space, as in the vertical reader: a line break would end the cell.
+    if (s[i] == '\n' && self->whiteSpaceActive() == CssWhiteSpace::PreLine && !self->table.isOpen()) {
+      if (self->partWordBufferIndex > 0) self->flushPartWordBuffer();
+      self->nextWordContinues = false;
+      self->preservedLineBreak();
+      continue;
+    }
+
+    if (isHtmlSpace(s[i])) {
       // Currently looking at whitespace, if there's anything in the partWordBuffer, flush it
       if (self->partWordBufferIndex > 0) {
         self->flushPartWordBuffer();
@@ -3176,19 +3133,9 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
 }
 
 void XMLCALL ChapterHtmlSlimParser::defaultHandlerExpand(void* userData, const XML_Char* s, const int len) {
-  // Check if this looks like an entity reference (&...;)
-  if (len >= 3 && s[0] == '&' && s[len - 1] == ';') {
-    const char* utf8Value = lookupHtmlEntity(s, static_cast<size_t>(len));
-    if (utf8Value != nullptr) {
-      // Known entity: expand to its UTF-8 value
-      characterData(userData, utf8Value, strlen(utf8Value));
-      return;
-    }
-    // Unknown entity: preserve original &...; sequence
-    characterData(userData, s, len);
-    return;
-  }
-  // Not an entity we recognize - skip it
+  // Anything else expat passes here (comments, the doctype) is not text.
+  const std::string_view text = parser_rules::entityText(s, static_cast<size_t>(len));
+  if (!text.empty()) characterData(userData, text.data(), static_cast<int>(text.size()));
 }
 
 void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* xmlName) {
@@ -3322,7 +3269,7 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
   if (self->partWordBufferIndex > 0) {
     // Flush if style will change OR if we're closing a block/structural element
     const bool isInlineTag = !headerOrBlockTag && !tableStructuralTag &&
-                             !matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS)) && self->depth != 1;
+                             !parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS) && self->depth != 1;
     // A ruby base wrapped in a styleless inline element (Calibre writes
     // <ruby><span class="xhtml_rb">心臓</span><rt>ハート</rt></ruby> for <rb>) would otherwise
     // never be flushed: `span` is in none of the tag lists below, and with no CSS rule behind
@@ -3332,11 +3279,11 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* x
     // the base at its own closing tag, which is where it ends visually too.
     const bool closingRubyBase = self->inRuby && !self->collectingRubyText;
     const bool shouldFlush = closingRubyBase || styleWillChange || headerOrBlockTag ||
-                             matches(name, BOLD_TAGS, std::size(BOLD_TAGS)) ||
-                             matches(name, ITALIC_TAGS, std::size(ITALIC_TAGS)) ||
+                             parser_rules::isTagIn(name, parser_rules::BOLD_TAGS) ||
+                             parser_rules::isTagIn(name, parser_rules::ITALIC_TAGS) ||
                              matches(name, UNDERLINE_TAGS, std::size(UNDERLINE_TAGS)) ||
                              matches(name, LINETHROUGH_TAGS, std::size(LINETHROUGH_TAGS)) || tableStructuralTag ||
-                             matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS)) || self->depth == 1;
+                             parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS) || self->depth == 1;
 
     if (shouldFlush) {
       self->flushPartWordBuffer();

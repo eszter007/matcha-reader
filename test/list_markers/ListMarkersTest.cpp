@@ -161,3 +161,33 @@ TEST(ListMarkers, JapaneseListsAreCounted) {
   lists.close(1);
   EXPECT_EQ(next(lists, CssListStyleType::KatakanaIroha), "•");
 }
+
+TEST(ListMarkers, LettersAndRomanNumerals) {
+  using T = CssListStyleType;
+  EXPECT_EQ(marker(T::LowerAlpha, 1), "a");
+  EXPECT_EQ(marker(T::LowerAlpha, 26), "z");
+  EXPECT_EQ(marker(T::LowerAlpha, 27), "aa");
+  EXPECT_EQ(marker(T::LowerAlpha, 65535), "crxo");
+  EXPECT_EQ(marker(T::UpperAlpha, 28), "AB");
+  EXPECT_EQ(marker(T::LowerRoman, 4), "iv");
+  EXPECT_EQ(marker(T::LowerRoman, 1994), "mcmxciv");
+  EXPECT_EQ(marker(T::UpperRoman, 3888), "MMMDCCCLXXXVIII");
+  EXPECT_EQ(marker(T::UpperRoman, 3999), "MMMCMXCIX");
+  // Past the range of a style, the number is decimal.
+  EXPECT_EQ(marker(T::UpperRoman, 4000), "4000");
+  EXPECT_EQ(marker(T::UpperRoman, 0), "0");
+  EXPECT_EQ(marker(T::LowerAlpha, 0), "0");
+  for (const T type : {T::LowerAlpha, T::UpperAlpha, T::LowerRoman, T::UpperRoman}) {
+    EXPECT_TRUE(ListMarker({type, 1}).isCounted());
+    EXPECT_TRUE(ListMarker({type, 1}).isLetterOrNumber());
+    EXPECT_FALSE(ListMarker({type, 1}).isCjk());
+  }
+}
+
+TEST(ListMarkers, LetterListsAreCounted) {
+  ListMarkers lists;
+  lists.open(1, true, CssListStyleType::UpperRoman, "3");
+  EXPECT_EQ(next(lists), "III");
+  EXPECT_EQ(next(lists, CssListStyleType::LowerAlpha), "d");
+  EXPECT_EQ(next(lists), "V");
+}

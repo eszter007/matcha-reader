@@ -66,7 +66,7 @@ page 1 paragraph=2 item=28 text=197
     ¶14:1.@308+2  50:8@308+1
   line 0,546
     ¶14:2.@309+2  39:9@309+1
-page 2 paragraph=3 item=39 text=310
+page 2 paragraph=3 item=42 text=310
   style reader justify?
   line 0,0
     ¶14:3.@310+2  42:10@310+2
@@ -94,5 +94,15 @@ page 2 paragraph=3 item=39 text=310
     ¶14:い、@372+2  79:い@372+1
   line 0,468
     ¶14:After@374+5  95:the@380+3  134:lists.@384+6
+  line 0,507
+    ¶14:a.@391+2  43:Alpha@391+5
+  line 0,546
+    ¶14:b.@396+2  47:Beta@396+4
+page 3 paragraph=3 item=43 text=401
+  style reader justify?
+  line 0,0
+    ¶14:IV.@401+3  73:Four@401+4
+  line 0,39
+    ¶14:1.@406+2  51:Greek@406+5
 chapter
-  characters=391 readable=327 popups=0
+  characters=412 readable=345 popups=0

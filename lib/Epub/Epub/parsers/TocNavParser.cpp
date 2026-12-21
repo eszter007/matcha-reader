@@ -5,6 +5,7 @@
 #include <XmlParserUtils.h>
 
 #include "Epub/BookMetadataCache.h"
+#include "Epub/ParserRules.h"
 
 bool TocNavParser::setup() {
   parser = XML_ParserCreate(nullptr);
@@ -70,8 +71,9 @@ void XMLCALL TocNavParser::startElement(void* userData, const XML_Char* name, co
 
   // Look for <nav epub:type="toc"> anywhere in body (or nested elements)
   if (self->state >= IN_BODY && strcmp(name, "nav") == 0) {
-    for (int i = 0; atts[i]; i += 2) {
-      if ((strcmp(atts[i], "epub:type") == 0 || strcmp(atts[i], "type") == 0) && strcmp(atts[i + 1], "toc") == 0) {
+    for (const char* attr : {"epub:type", "type"}) {
+      const char* value = parser_rules::attribute(atts, attr);
+      if (value && strcmp(value, "toc") == 0) {
         self->state = IN_NAV_TOC;
         LOG_DBG("NAV", "Found nav toc element");
         return;
@@ -100,13 +102,7 @@ void XMLCALL TocNavParser::startElement(void* userData, const XML_Char* name, co
 
   if (self->state == IN_LI && strcmp(name, "a") == 0) {
     self->state = IN_ANCHOR;
-    // Get href attribute
-    for (int i = 0; atts[i]; i += 2) {
-      if (strcmp(atts[i], "href") == 0) {
-        self->currentHref = atts[i + 1];
-        break;
-      }
-    }
+    if (const char* href = parser_rules::attribute(atts, "href")) self->currentHref = href;
     return;
   }
 }

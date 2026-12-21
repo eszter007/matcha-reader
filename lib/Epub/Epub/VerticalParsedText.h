@@ -317,13 +317,13 @@ class VerticalParsedText {
     // the text after it.
     bool textCounted = true;
   };
-  // Cells a marker takes along the column: a number keeps an empty one after it, or it would read as one
-  // with a digit that starts the text.
+  // Cells a marker takes along the column: a number or letter keeps an empty one after it, or it would read
+  // as one with a letter or digit that starts the text.
   // A CJK marker has a cell for each character and the empty one after them.
   static uint8_t listMarkerRows(const ListMarker& marker) {
     if (!marker.visible()) return 0;
     if (marker.isCjk()) return static_cast<uint8_t>(marker.characterCount() + 1);
-    return marker.isNumber() ? 2 : 1;
+    return marker.isLetterOrNumber() ? 2 : 1;
   }
 
   // continuesPreviousParagraph: pass true when this call carries the NEXT CHUNK of a paragraph

@@ -93,11 +93,19 @@ page 3 paragraph=2 item=39 text=312
     ¶173:十、@368+2  238:十@368+1
   line 0,522
     ¶144:十@369+1  173:一、@370+2  238:十@369+1  267:一@370+1
-page 4 paragraph=3 item=39 text=372
+page 4 paragraph=3 item=43 text=372
   style reader center?
   line 0,0
     ¶173:い、@372+2  238:い@372+1
   line 0,58
     ¶120:After@374+5  201:the@380+3  240:lists.@384+6
+  line 0,116
+    ¶174:a.@391+2  203:Alpha@391+5
+  line 0,174
+    ¶172:b.@396+2  205:Beta@396+4
+  line 0,232
+    ¶155:IV.@401+3  214:Four@401+4
+  line 0,290
+    ¶163:1.@406+2  200:Greek@406+5
 chapter
-  characters=391 readable=327 popups=0
+  characters=412 readable=345 popups=0

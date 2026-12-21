@@ -152,6 +152,16 @@ TEST_F(VerticalChapter, TheBookChoosesTheMarker) {
   EXPECT_EQ(columns(), (Columns{"0:無", "1:内", "[0:○]1:丸", "[0:■]1:角", "[0:1]2:数"}));
 }
 
+// Letters and roman numerals are in one cell, as digits are.
+TEST_F(VerticalChapter, LettersAndRomanNumeralsAreOneCell) {
+  build(
+      "<ol class=\"a\"><li>一</li><li>二</li></ol><ol style=\"list-style-type:upper-roman\" "
+      "start=\"4\"><li>四</li></ol>"
+      "<ol style=\"list-style-type:lower-greek\"><li>α</li></ol>",
+      ".a{list-style-type:lower-alpha}");
+  EXPECT_EQ(columns(), (Columns{"[0:a]2:一", "[0:b]2:二", "[0:IV]2:四", "[0:1]2:α"}));
+}
+
 TEST_F(VerticalChapter, JapaneseNumbersGoDownTheColumn) {
   build(
       "<ol class=\"j\" start=\"10\"><li>十</li><li><ol class=\"k\"><li>中</li></ol></li></ol>"
@@ -596,7 +606,7 @@ TEST_F(VerticalChapter, ABlockThatFillsItsLastPageClosesItsFrameThere) {
   int i = 0;
   const std::vector<std::pair<const char*, std::vector<const char*>>> cases = {
       {".s{border:1px solid}", {"", "10", "abc", "!?", " Sokrates", "abc def ghi jkl"}},
-      {".s{border:1px solid;margin-top:1em}", {""}}};
+      {".s{border:1px solid;margin-top:1em}", {"", "10", "abc", " Sokrates"}}};
   for (const auto& [css, ends] : cases) {
     for (const char* end : ends) {
       for (const char* after : {"", "<p>後</p>"}) {
@@ -617,6 +627,14 @@ TEST_F(VerticalChapter, ABlockThatFillsItsLastPageClosesItsFrameThere) {
           const auto& boxes = section->getPage(last)->boxes;
           EXPECT_TRUE(boxes.back().edges & VerticalBoxRect::DRAW_LEFT);
           EXPECT_FALSE(boxes.back().edges & VerticalBoxRect::EXTEND_LEFT);
+          // The block's last text is on the page its frame closes on.
+          int textEnd = -1;
+          for (int p = 0; p < section->pageCount; p++) {
+            for (const VerticalGlyph& g : section->getPage(p)->glyphs) {
+              if (g.codepoint != U'前' && g.codepoint != U'後') textEnd = p;
+            }
+          }
+          EXPECT_EQ(textEnd, last);
         }
       }
     }
@@ -664,7 +682,11 @@ TEST_F(VerticalChapter, SourceLineEndsAreColumnsOnlyWhereWhiteSpaceIsKept) {
       "<pre>一\n二</pre><p class=\"k\">三\n四</p><div class=\"k\"><p class=\"n\">五\n六</p></div>"
       "<p class=\"l\">七\n八</p>",
       ".k{white-space:pre-wrap}.n{white-space:normal}.l{white-space:pre-line}", 2000);
-  EXPECT_EQ(columns(), (Columns{"0:一", "0:二", "0:三", "0:四", "0:五六", "0:七八"}));
+  EXPECT_EQ(columns(), (Columns{"0:一", "0:二", "0:三", "0:四", "0:五六", "0:七", "0:八"}));
+  // pre-line keeps the line ends and collapses the spaces, also those at a line end.
+  cacheName = "pre-line";
+  build("<p class=\"l\">one   two  \n   three\n四</p>", ".l{white-space:pre-line}", 2000);
+  EXPECT_EQ(columns(), (Columns{"0:one two", "0:three", "0:四"}));
 }
 
 // A count that runs past the end of the cache is damage, so the reader rebuilds the chapter instead of
@@ -958,4 +980,66 @@ TEST_F(VerticalChapter, EveryKnownEntityIsShown) {
   std::u32string shown;
   for (const VerticalGlyph& g : section->getPage(0)->glyphs) shown += static_cast<char32_t>(g.codepoint);
   EXPECT_EQ(shown, U"一♥×二");
+}
+
+// The end of an inline element is no paragraph start: the space after it stays, as in horizontal text.
+TEST_F(VerticalChapter, TheSpaceAfterAnInlineElementStays) {
+  const std::string css = ".big{font-size:1em} .serif{font-family:serif}";
+  int i = 0;
+  for (const char* body :
+       {"<p><b>word</b> next</p>", "<p><i>word</i> next</p>", "<p><span class=\"em-sesame\">word</span> next</p>",
+        "<p><span class=\"big\">word</span> next</p>", "<p>word <b>next</b></p>", "<p><b>word </b>next</p>"}) {
+    SCOPED_TRACE(body);
+    cacheName = std::to_string(i++);
+    build(body, css, 2000);
+    std::string text;
+    for (const std::string& column : columns()) text += column;
+    EXPECT_EQ(text, "0:word next");
+  }
+  // After Japanese text a source line end joins nothing.
+  cacheName = "jp";
+  build("<p><b>文</b>\n章</p>", "", 2000);
+  EXPECT_EQ(columns(), (Columns{"0:文章"}));
+  // White space after an inline element at the end of a paragraph adds nothing.
+  for (const char* end : {"文", "word"}) {
+    cacheName = std::string("plain") + end;
+    build(std::string("<p>") + end + "</p><p>次</p>", "", 2000);
+    const Columns plain = columns();
+    cacheName = std::string("bold") + end;
+    build(std::string("<p><b>") + end + "</b>\n  </p>\n<p>次</p>", "", 2000);
+    EXPECT_EQ(columns(), plain) << end;
+  }
+}
+
+// font-weight from a class or a style="" is bold as <b> is, as in horizontal text.
+TEST_F(VerticalChapter, FontWeightFromTheBookIsBold) {
+  const auto boldOf = [this](const char32_t cp) {
+    for (const VerticalGlyph& g : section->getPage(0)->glyphs) {
+      if (g.codepoint == static_cast<uint32_t>(cp)) return (g.style & 1) != 0;
+    }
+    ADD_FAILURE() << "no glyph";
+    return false;
+  };
+  build("<p>一<span class=\"w\">二</span>三<span style=\"font-weight:700\">四</span>五<b>六</b></p>",
+        ".w{font-weight:bold}");
+  EXPECT_FALSE(boldOf(U'一'));
+  EXPECT_TRUE(boldOf(U'二'));
+  EXPECT_FALSE(boldOf(U'三'));
+  EXPECT_TRUE(boldOf(U'四'));
+  EXPECT_FALSE(boldOf(U'五'));
+  EXPECT_TRUE(boldOf(U'六'));
+  cacheName = "block";
+  build("<p class=\"w\">一</p><p>二</p>", "p.w{font-weight:700}");
+  EXPECT_TRUE(boldOf(U'一'));
+  EXPECT_FALSE(boldOf(U'二'));
+}
+
+// A marker longer than a column goes on at the head of the next one, and the text after it.
+TEST_F(VerticalChapter, AMarkerLongerThanTheColumnWraps) {
+  viewportHeight = 100;  // 5 cells
+  build("<ol style=\"list-style-type:japanese-informal\" start=\"9999\"><li>本文です</li></ol><p>後</p>");
+  EXPECT_EQ(columns(), (Columns{"[0:九][1:千][2:九][3:百][4:九]", "[0:十][1:九]3:本文", "2:です", "0:後"}));
+  for (int i = 0; i < section->pageCount; i++) {
+    for (const VerticalGlyph& g : section->getPage(i)->glyphs) EXPECT_LT(g.row, 5);
+  }
 }

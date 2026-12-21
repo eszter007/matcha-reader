@@ -103,6 +103,14 @@ Lives beside `css_rules.cache` in the book's cache directory. It holds the verti
 table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
 scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
 
+### Version 5
+
+Layout unchanged. The block alignment byte keeps the alignment in bits 0 and 1 and `white-space` in bits 2 and 3,
+and now holds the border edges in bits 4 to 7. The byte after it, which held the border edges, now holds
+`list-style-type` + 1 in bits 0 to 4, up to 17 (`CssListStyleType::UpperRoman`), and bit 5 is set when the rule
+makes text bold (`font-weight: bold`, `bolder` or 700 and up). `white-space` is `CssWhiteSpace` + 1: 1 for
+`normal`, 2 for `pre`, 3 for `pre-line`.
+
 ### Version 4
 
 Layout unchanged. In the block alignment byte, the alignment takes bits 0 and 1 and `white-space` bits 2 and 3:
@@ -151,6 +159,16 @@ A section whose font is not loaded, or whose content key, size or bit depth diff
 version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
+
+### Version 132 (fork numbering)
+
+Binary layout unchanged. A chapter whose class attributes are in single quotes (`class='note'`) gets the CSS rules
+of those classes; they were filtered out. A list with `list-style-type` `lower-alpha`, `upper-alpha`,
+`lower-latin`, `upper-latin`, `lower-roman` or `upper-roman` shows its own markers (b., IV.), not numbers.
+`lower-greek` counts in numbers, as the built-in fonts have no Greek letters. A `pre-line` line end in a table
+cell is a space. Under `white-space: pre-line` a line end in the source starts a new line, and runs of spaces
+collapse. CSS cache version 31 keeps these types, and `pre-line` in bit 4 of the text flags byte. Cached pages
+are rebuilt.
 
 ### Version 131 (fork numbering)
 
@@ -810,6 +828,19 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 173
+
+No change to the records. A space after an inline element is kept: `<b>word</b> next` showed "wordnext". A class
+attribute is split into class names at any white space, not only at spaces. Text is bold where a class or a
+`style` attribute sets `font-weight: bold`. A list marker in letters or roman numerals (`lower-alpha`,
+`upper-roman` and the others) takes one cell, as a number does. An SVG `<image>` with a plain `href` is shown, and
+`src` is used before `xlink:href`. A Japanese or Chinese marker
+longer than the column (such as 九千九百九十九 in a large font) goes on at the head of the next column, and the
+item's text after it; it ran past the foot of the page. A bordered block that ends in a Latin word or a number
+keeps its frame round it: with `margin-top` the word could go to the next page without one. Under
+`white-space: pre-line` a line end in the source starts a new column, and runs of spaces collapse. Text offsets
+are the same as before. Cached chapters are laid out again.
 
 ### Version 172
 

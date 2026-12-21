@@ -7,11 +7,13 @@
 
 #include <cstring>
 
+#include "ParserRules.h"
+
 void collectHtmlClasses(const std::string& path, std::vector<std::string>& out, const size_t maxOut) {
   out.clear();
   HalFile f;
   if (!HalStorage::getInstance().openFileForRead("SCT", path, f)) return;
-  constexpr char NEEDLE[] = "class=\"";
+  constexpr char NEEDLE[] = "class=";
   constexpr size_t NLEN = sizeof(NEEDLE) - 1;
   constexpr size_t READ_CHUNK = 512;
   // Heap, not stack: 512 bytes is twice the project's stack-local ceiling, and this
@@ -24,7 +26,8 @@ void collectHtmlClasses(const std::string& path, std::vector<std::string>& out, 
     return;  // out stays empty: the caller then loads the CSS cache unfiltered, as before
   }
   size_t matched = 0;
-  bool inValue = false;
+  bool afterName = false;  // class= was read: a quote opens the value
+  char quote = 0;          // the quote that ends the value being read, 0 outside one
   std::string token;
   auto commit = [&]() {
     if (token.empty()) return;
@@ -44,23 +47,30 @@ void collectHtmlClasses(const std::string& path, std::vector<std::string>& out, 
   while ((n = f.read(buf.get(), READ_CHUNK)) > 0 && out.size() < maxOut) {
     for (int i = 0; i < n; i++) {
       const char c = static_cast<char>(buf[i]);
-      if (inValue) {
-        if (c == '"') {
+      if (quote != 0) {
+        if (c == quote) {
           commit();
-          inValue = false;
-        } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+          quote = 0;
+        } else if (parser_rules::isHtmlSpace(c)) {
           commit();
         } else if (token.size() < 48) {
           token.push_back(c);
         }
         continue;
       }
-      // Attribute names ignore case: CLASS=" is the same attribute.
+      if (afterName) {
+        afterName = false;
+        if (c == '"' || c == '\'') {
+          quote = c;
+          continue;
+        }
+      }
+      // Attribute names ignore case: CLASS= is the same attribute.
       const char lower = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
       if (lower == NEEDLE[matched]) {
         matched++;
         if (matched == NLEN) {
-          inValue = true;
+          afterName = true;
           matched = 0;
         }
       } else {

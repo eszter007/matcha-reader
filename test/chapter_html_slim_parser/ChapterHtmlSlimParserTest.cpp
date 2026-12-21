@@ -1893,6 +1893,52 @@ TEST_F(ChapterWhitespaceTest, PreWrapKeepsSpaceRunsAcrossCallbacks) {
   EXPECT_EQ(lines[1], (std::vector<std::string>{"c"}));
 }
 
+// pre-line keeps the line ends and collapses the spaces, also those at a line end.
+TEST_F(ChapterWhitespaceTest, PreLineKeepsLinesAndCollapsesSpaces) {
+  makeParser(".verse { white-space: pre-line; }\n");
+  open("p", "verse");
+  text("one   two  \n   three");
+  text("\nfour");
+  close("p");
+  para("x   y");
+  finish();
+  const auto lines = allLines();
+  ASSERT_EQ(lines.size(), 4u);
+  EXPECT_EQ(lines[0], (std::vector<std::string>{"one", "two"}));
+  EXPECT_EQ(lines[1], (std::vector<std::string>{"three"}));
+  EXPECT_EQ(lines[2], (std::vector<std::string>{"four"}));
+  EXPECT_EQ(lines[3], (std::vector<std::string>{"x", "y"}));
+}
+
+// In a table cell a pre-line line end is a space: the cell's text stays in the row.
+TEST_F(ChapterWhitespaceTest, PreLineInATableCellStaysInTheRow) {
+  makeParser("td { white-space: pre-line; }\n");
+  open("table");
+  open("tr");
+  open("td");
+  text("\n  left\n  more\n");
+  close("td");
+  open("td");
+  text("right");
+  close("td");
+  close("tr");
+  close("table");
+  finish();
+  // The first line of each cell, with its y.
+  std::vector<std::pair<std::string, int>> firsts;
+  for (const auto& page : pageObjects) {
+    for (const auto& element : page->elements) {
+      if (element->getTag() != TAG_PageLine) continue;
+      const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+      firsts.emplace_back(block.wordText(0), element->yPos);
+    }
+  }
+  ASSERT_EQ(firsts.size(), 2u);
+  EXPECT_EQ(firsts[0].first, "left");
+  EXPECT_EQ(firsts[1].first, "right");
+  EXPECT_EQ(firsts[0].second, firsts[1].second);
+}
+
 TEST_F(ChapterWhitespaceTest, NormalOverridesInheritedPre) {
   makeParser(".plain { white-space: normal; }\n");
   open("pre");

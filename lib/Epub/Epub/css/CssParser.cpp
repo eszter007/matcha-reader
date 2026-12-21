@@ -759,16 +759,18 @@ CssListStyleType CssParser::interpretListStyleType(std::string_view val) {
       result = CssListStyleType::HiraganaIroha;
     } else if (iequalsAscii(token, "katakana-iroha")) {
       result = CssListStyleType::KatakanaIroha;
-    } else {
-      // Numbered and alphabetic/roman ordered types all render as decimal numbers.
-      static constexpr const char* kOrdered[] = {"decimal",     "decimal-leading-zero", "lower-alpha", "upper-alpha",
-                                                 "lower-latin", "upper-latin",          "lower-roman", "upper-roman"};
-      for (const char* k : kOrdered) {
-        if (iequalsAscii(token, k)) {
-          result = CssListStyleType::Decimal;
-          break;
-        }
-      }
+    } else if (iequalsAscii(token, "lower-alpha") || iequalsAscii(token, "lower-latin")) {
+      result = CssListStyleType::LowerAlpha;
+    } else if (iequalsAscii(token, "upper-alpha") || iequalsAscii(token, "upper-latin")) {
+      result = CssListStyleType::UpperAlpha;
+    } else if (iequalsAscii(token, "lower-roman")) {
+      result = CssListStyleType::LowerRoman;
+    } else if (iequalsAscii(token, "upper-roman")) {
+      result = CssListStyleType::UpperRoman;
+    } else if (iequalsAscii(token, "decimal") || iequalsAscii(token, "decimal-leading-zero") ||
+               iequalsAscii(token, "lower-greek")) {
+      // The built-in fonts have no Greek letters: lower-greek counts in numbers.
+      result = CssListStyleType::Decimal;
     }
   });
   return result;
@@ -1004,14 +1006,16 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
       style.defined.fontSize = 1;
     }
   } else if (iequalsAscii(name, "white-space")) {
-    // Only the values that keep spaces and line breaks matter; nowrap/pre-line read as normal.
+    // Only what happens to spaces and line breaks matters; nowrap reads as normal.
     const std::string_view wsValue = stripTrailingImportant(value);
     if (iequalsAscii(wsValue, "pre") || iequalsAscii(wsValue, "pre-wrap") || iequalsAscii(wsValue, "break-spaces")) {
-      style.setPreserveWhitespace(true);
+      style.setWhiteSpace(CssWhiteSpace::Pre);
       style.defined.whiteSpace = 1;
-    } else if (iequalsAscii(wsValue, "normal") || iequalsAscii(wsValue, "nowrap") ||
-               iequalsAscii(wsValue, "pre-line")) {
-      style.setPreserveWhitespace(false);
+    } else if (iequalsAscii(wsValue, "pre-line")) {
+      style.setWhiteSpace(CssWhiteSpace::PreLine);
+      style.defined.whiteSpace = 1;
+    } else if (iequalsAscii(wsValue, "normal") || iequalsAscii(wsValue, "nowrap")) {
+      style.setWhiteSpace(CssWhiteSpace::Normal);
       style.defined.whiteSpace = 1;
     }
   } else if (iequalsAscii(name, "hyphenate-limit-chars") || iequalsAscii(name, "hyphenate-limit-lines") ||
@@ -2004,9 +2008,8 @@ CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& cs
   }
   if (css.defined.fontFamily) vs.fontSlot = bookfonts::slotForFamily(css.fontFamilyKey);
   if (css.hasListStyleType()) vs.listTypePlus1 = static_cast<uint8_t>(static_cast<uint8_t>(css.listStyleType) + 1);
-  if (css.hasWhiteSpace()) {
-    vs.whiteSpace = css.preserveWhitespace() ? VERTICAL_WHITE_SPACE_PRESERVE : VERTICAL_WHITE_SPACE_COLLAPSE;
-  }
+  if (css.hasWhiteSpace()) vs.whiteSpacePlus1 = static_cast<uint8_t>(static_cast<uint8_t>(css.whiteSpace()) + 1);
+  vs.bold = css.hasFontWeight() && css.fontWeight == CssFontWeight::Bold;
   return vs;
 }
 
@@ -2064,7 +2067,8 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
     if (vs.indentEm >= 0) existing.indentEm = vs.indentEm;
     if (vs.fontSlot != 0) existing.fontSlot = vs.fontSlot;
     if (vs.listTypePlus1 != 0) existing.listTypePlus1 = vs.listTypePlus1;
-    if (vs.whiteSpace != 0) existing.whiteSpace = vs.whiteSpace;
+    if (vs.whiteSpacePlus1 != 0) existing.whiteSpacePlus1 = vs.whiteSpacePlus1;
+    if (vs.bold) existing.bold = true;
     if (vs.fontScale32 != 0) {
       existing.fontScale32 = vs.fontScale32;
       existing.fontScaleOfParent = vs.fontScaleOfParent;
@@ -2315,6 +2319,8 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     const auto lengthOf = [](const RawLen& l) { return CssLength{l.v, static_cast<CssUnit>(l.u)}; };
     css.textAlign = static_cast<CssTextAlign>(enums[0]);
     css.defined.textAlign = (definedBits & (1u << 0)) != 0;
+    css.fontWeight = static_cast<CssFontWeight>(enums[2]);
+    css.defined.fontWeight = (definedBits & (1u << 2)) != 0;
     css.textIndent = lengthOf(lens[0]);
     css.defined.textIndent = (definedBits & (1u << 4)) != 0;
     css.marginTop = lengthOf(lens[1]);
@@ -2335,7 +2341,7 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     css.defined.fontSize = (definedBits & (1u << 22)) != 0;
     css.fontFamilyKey = static_cast<uint16_t>(familyVal[0] | familyVal[1] << 8);
     css.defined.fontFamily = (definedBits & (1u << 30)) != 0;
-    css.setPreserveWhitespace((textFlagsVal & CSS_PRESERVE_WHITESPACE_BIT) != 0);
+    css.textFlags = static_cast<uint8_t>(textFlagsVal & CSS_WHITE_SPACE_MASK);
     css.defined.whiteSpace = (definedBits & (1u << 29)) != 0;
     addVerticalRule(out, selector, css);
   }
@@ -3095,8 +3101,8 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
       clear();
       return false;
     }
-    style.textFlags = static_cast<uint8_t>(
-        textFlagsVal & (CSS_TEXT_TRANSFORM_MASK | CSS_HYPHENS_NONE_BIT | CSS_PRESERVE_WHITESPACE_BIT));
+    style.textFlags =
+        static_cast<uint8_t>(textFlagsVal & (CSS_TEXT_TRANSFORM_MASK | CSS_HYPHENS_NONE_BIT | CSS_WHITE_SPACE_MASK));
 
     // Per-side border specs (v26+). A side keeps only its own edge bit, so a corrupt byte cannot
     // draw a line on another edge.

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <optional>
 
 #include "css/CssStyle.h"
@@ -69,20 +70,42 @@ inline char* ideographic(char* out, const unsigned number, const char* digitChar
   return out;
 }
 
-// あ, い ... ん, then ああ, あい: a counter with no zero over `chars`. `number` is 1 or more.
-inline char* alphabetic(char* out, unsigned number, const char* chars, const unsigned count) {
-  char reversed[4];
+// あ, い ... ん, then ああ, あい: a counter with no zero over the `count` characters of `chars`, each
+// `bytes` long (1 for a to z). `number` is 1 or more.
+inline char* alphabetic(char* out, unsigned number, const char* chars, const unsigned count,
+                        const size_t bytes = CHAR_BYTES) {
+  unsigned reversed[4];
   int length = 0;
   while (number > 0 && length < 4) {
     number--;
-    reversed[length++] = static_cast<char>(number % count);
+    reversed[length++] = number % count;
     number /= count;
   }
-  while (length > 0) out = put(out, chars, static_cast<unsigned char>(reversed[--length]));
+  while (length > 0) {
+    const char* c = chars + reversed[--length] * bytes;
+    for (size_t i = 0; i < bytes; i++) *out++ = c[i];
+  }
   return out;
 }
 
 }  // namespace cjk_counter
+
+// Roman numerals for list markers.
+namespace letter_counter {
+
+// "mcmxciv" for 1 to 3999.
+inline char* roman(char* out, unsigned number, const bool upper) {
+  static constexpr unsigned VALUES[] = {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1};
+  static constexpr const char* SYMBOLS[] = {"m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"};
+  for (size_t i = 0; i < std::size(VALUES); i++) {
+    for (; number >= VALUES[i]; number -= VALUES[i]) {
+      for (const char* c = SYMBOLS[i]; *c != '\0'; c++) *out++ = upper ? static_cast<char>(*c - 'a' + 'A') : *c;
+    }
+  }
+  return out;
+}
+
+}  // namespace letter_counter
 
 // What a list item's marker says. Where it goes on the page is up to each reader.
 struct ListMarker {
@@ -93,14 +116,19 @@ struct ListMarker {
   uint16_t number = 0;  // counted types only
 
   [[nodiscard]] bool visible() const { return type != CssListStyleType::NoMarker; }
-  // Digits in one cell, "12".
-  [[nodiscard]] bool isNumber() const { return type == CssListStyleType::Decimal; }
+  // Digits, letters or a roman numeral in one cell: "12", "b", "iv".
+  [[nodiscard]] bool isLetterOrNumber() const {
+    return type == CssListStyleType::Decimal ||
+           (type >= CssListStyleType::LowerAlpha && type <= CssListStyleType::UpperRoman);
+  }
   // Japanese or Chinese characters, "十二": one cell for each in a vertical column.
-  [[nodiscard]] bool isCjk() const { return type >= CssListStyleType::CjkDecimal; }
+  [[nodiscard]] bool isCjk() const {
+    return type >= CssListStyleType::CjkDecimal && type <= CssListStyleType::KatakanaIroha;
+  }
   // Whether the item takes a number in the list's count.
-  [[nodiscard]] bool isCounted() const { return isNumber() || isCjk(); }
+  [[nodiscard]] bool isCounted() const { return isLetterOrNumber() || isCjk(); }
 
-  // "12", "十二" or a bullet; empty without a marker.
+  // "12", "b", "十二" or a bullet; empty without a marker.
   void format(char (&out)[TEXT_SIZE]) const {
     out[0] = '\0';
     const char* bullet = "";
@@ -144,11 +172,20 @@ struct ListMarker {
       case CssListStyleType::Hiragana:
       case CssListStyleType::Katakana:
       case CssListStyleType::HiraganaIroha:
-      case CssListStyleType::KatakanaIroha: {
-        // A kana counter has no zero: 0 falls back to decimal.
+      case CssListStyleType::KatakanaIroha:
+      case CssListStyleType::LowerAlpha:
+      case CssListStyleType::UpperAlpha: {
+        // A kana or letter counter has no zero: 0 falls back to decimal.
         if (number == 0) {
           snprintf(out, sizeof(out), "0");
           return;
+        }
+        if (type == CssListStyleType::LowerAlpha || type == CssListStyleType::UpperAlpha) {
+          end = cjk_counter::alphabetic(
+              out, number,
+              type == CssListStyleType::LowerAlpha ? "abcdefghijklmnopqrstuvwxyz" : "ABCDEFGHIJKLMNOPQRSTUVWXYZ", 26,
+              1);
+          break;
         }
         const bool iroha = type == CssListStyleType::HiraganaIroha || type == CssListStyleType::KatakanaIroha;
         const char* chars = type == CssListStyleType::Hiragana        ? cjk_counter::HIRAGANA
@@ -158,6 +195,15 @@ struct ListMarker {
         end = cjk_counter::alphabetic(out, number, chars, iroha ? 47 : 48);
         break;
       }
+      case CssListStyleType::LowerRoman:
+      case CssListStyleType::UpperRoman:
+        // Roman numerals go from 1 to 3999; other numbers are decimal.
+        if (number == 0 || number > 3999) {
+          snprintf(out, sizeof(out), "%u", static_cast<unsigned>(number));
+          return;
+        }
+        end = letter_counter::roman(out, number, type == CssListStyleType::UpperRoman);
+        break;
     }
     if (end != out) {
       *end = '\0';

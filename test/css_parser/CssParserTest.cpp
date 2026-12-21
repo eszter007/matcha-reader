@@ -155,7 +155,7 @@ void writeTwoStylesheetCache(CssParser& writer, const std::function<bool(const s
   const uint8_t aliases[] = {0, 1, 0};
   ASSERT_TRUE(writer.beginCacheAppend(&sources, aliases));
   writer.setSource(0);
-  ASSERT_TRUE(load("p { font-weight: bold; }\n"));
+  ASSERT_TRUE(load("p { font-style: italic; }\n"));
   ASSERT_TRUE(writer.appendRulesToCache());
   writer.clear();
   writer.setSource(1);
@@ -174,7 +174,7 @@ TEST_F(CssParserTest, ChapterAppliesOnlyTheStylesheetsItLinks) {
   ASSERT_TRUE(reader.validateCache());
   const auto filter = reader.stylesheetFilterFor({"OPS/css/text.css"});
   ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
-  EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontWeight);
+  EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontStyle);
   EXPECT_FALSE(reader.resolveStyle("body", "").defined.textAlign) << "an unlinked stylesheet leaked into the chapter";
 
   std::vector<CssParser::VerticalBlockRule> vertical;
@@ -190,7 +190,7 @@ TEST_F(CssParserTest, LinkingAnIdenticalCopyAppliesTheOriginalsRules) {
   CssParser reader(cachePath());
   const auto filter = reader.stylesheetFilterFor({"OPS/css/copy.css"});
   ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
-  EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontWeight);
+  EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontStyle);
   EXPECT_FALSE(reader.resolveStyle("body", "").defined.textAlign);
 }
 
@@ -307,11 +307,26 @@ TEST(CssParserListStyle, JapaneseAndChineseCounterStyles) {
   EXPECT_EQ(typeOf("list-style-type: katakana"), CssListStyleType::Katakana);
   EXPECT_EQ(typeOf("list-style-type: hiragana-iroha"), CssListStyleType::HiraganaIroha);
   EXPECT_EQ(typeOf("list-style-type: katakana-iroha"), CssListStyleType::KatakanaIroha);
-  EXPECT_EQ(typeOf("list-style-type: upper-roman"), CssListStyleType::Decimal);
-  // The vertical rule table keeps the type in 4 bits.
+  EXPECT_EQ(typeOf("list-style-type: decimal-leading-zero"), CssListStyleType::Decimal);
   CssParser::VerticalBlockStyle vs =
       CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle("list-style-type: katakana-iroha"));
   EXPECT_EQ(vs.listType(), CssListStyleType::KatakanaIroha);
+}
+
+TEST(CssParserListStyle, LettersAndRomanNumerals) {
+  const auto typeOf = [](const char* css) { return CssParser::parseInlineStyle(css).listStyleType; };
+  EXPECT_EQ(typeOf("list-style-type: lower-alpha"), CssListStyleType::LowerAlpha);
+  EXPECT_EQ(typeOf("list-style-type: lower-latin"), CssListStyleType::LowerAlpha);
+  EXPECT_EQ(typeOf("list-style-type: UPPER-ALPHA"), CssListStyleType::UpperAlpha);
+  EXPECT_EQ(typeOf("list-style-type: upper-latin"), CssListStyleType::UpperAlpha);
+  EXPECT_EQ(typeOf("list-style: lower-roman inside"), CssListStyleType::LowerRoman);
+  EXPECT_EQ(typeOf("list-style-type: upper-roman"), CssListStyleType::UpperRoman);
+  // The built-in fonts have no Greek letters.
+  EXPECT_EQ(typeOf("list-style-type: lower-greek"), CssListStyleType::Decimal);
+  // The last type fits the vertical rule table.
+  CssParser::VerticalBlockStyle vs =
+      CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle("list-style-type: upper-roman"));
+  EXPECT_EQ(vs.listType(), CssListStyleType::UpperRoman);
 }
 
 // A reopened book (a new parser) reads the collected table back instead of scanning the rules.
@@ -432,7 +447,7 @@ TEST_F(CssParserTest, ChapterWithNoKnownLinkKeepsEveryStylesheet) {
        {std::vector<std::string>{}, std::vector<std::string>{"OPS/css/missing.css"}}) {
     const auto filter = reader.stylesheetFilterFor(links);
     ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
-    EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontWeight);
+    EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontStyle);
     EXPECT_TRUE(reader.resolveStyle("body", "").defined.textAlign);
   }
 }
@@ -664,18 +679,27 @@ TEST_F(CssParserTest, PreservedWhitespaceSurvivesCacheAndNormalOverridesIt) {
     CssParser writer(cachePath());
     ASSERT_TRUE(loadCss(writer,
                         ".code { white-space: pre-wrap; }\n.plain { white-space: normal; }\n"
-                        ".wrap { white-space: break-spaces; }\n.odd { white-space: inherit; }\n"));
+                        ".wrap { white-space: break-spaces; }\n.odd { white-space: inherit; }\n"
+                        ".verse { white-space: pre-line; }\n"));
     ASSERT_TRUE(writer.saveToCache());
   }
   CssParser reader(cachePath());
   ASSERT_TRUE(reader.loadFromCache());
   const CssStyle code = reader.resolveStyle("div", "code");
   EXPECT_TRUE(code.hasWhiteSpace());
-  EXPECT_TRUE(code.preserveWhitespace());
-  EXPECT_TRUE(reader.resolveStyle("div", "wrap").preserveWhitespace());
+  EXPECT_EQ(code.whiteSpace(), CssWhiteSpace::Pre);
+  EXPECT_EQ(reader.resolveStyle("div", "wrap").whiteSpace(), CssWhiteSpace::Pre);
+  EXPECT_EQ(reader.resolveStyle("div", "verse").whiteSpace(), CssWhiteSpace::PreLine);
   const CssStyle plain = reader.resolveStyle("div", "plain");
   EXPECT_TRUE(plain.hasWhiteSpace());
-  EXPECT_FALSE(plain.preserveWhitespace());
+  EXPECT_EQ(plain.whiteSpace(), CssWhiteSpace::Normal);
+  std::vector<CssParser::VerticalBlockRule> vertical;
+  reader.collectVerticalStyles(vertical);
+  const auto verse = std::find_if(vertical.begin(), vertical.end(), [](const CssParser::VerticalBlockRule& rule) {
+    return rule.classHash == CssParser::blockSelectorHash("verse", 5);
+  });
+  ASSERT_NE(verse, vertical.end());
+  EXPECT_EQ(verse->style.whiteSpace(), CssWhiteSpace::PreLine);
   // An unsupported value leaves the property unset, so an inherited value keeps applying.
   EXPECT_FALSE(reader.resolveStyle("div", "odd").hasWhiteSpace());
 }
@@ -799,7 +823,7 @@ TEST_F(CssParserTest, ChapterWithoutStylesIsNotScannedTwice) {
 TEST_F(CssParserTest, ChapterStylesWithNothingVerticalAreNotScannedTwice) {
   CssParser parser(cachePath());
   const std::string path = cachePath() + "/bold.html";
-  writeFile(path, "<html><head><style>p { font-weight: bold; }</style></head><body></body></html>");
+  writeFile(path, "<html><head><style>p { font-style: italic; }</style></head><body></body></html>");
   std::vector<CssParser::VerticalBlockRule> out;
   out.reserve(256);
   EXPECT_EQ(parser.appendChapterVerticalStyles(path, out), 0u);

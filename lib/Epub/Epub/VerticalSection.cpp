@@ -27,7 +27,6 @@
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/ImageDimsProbe.h"
-#include "Epub/htmlEntities.h"
 #include "Epub/parsers/XhtmlDoctype.h"
 #include "GfxRenderer.h"
 #include "PageCountEstimate.h"
@@ -166,7 +165,11 @@ namespace {
 // v172: no format change. A bordered block whose text ends at the foot of a page closes its frame there.
 // ID= and HREF= in capitals are read. A source line end is a column break only where white-space keeps it.
 // A Japanese or Chinese list marker is a ListMarker glyph for each character.
-constexpr uint8_t VSECTION_FILE_VERSION = 172;
+// v173: no format change. Keeps the space after an inline element (<b>word</b> next). Splits class names at
+// any white space. Reads font-weight from the book's CSS. Shows letter and roman list markers. Wraps a list
+// marker longer than the column. Keeps the frame round a Latin run at the end of a bordered block with
+// margin-top. Under white-space: pre-line a source line end is a column end. Reads a plain SVG image href.
+constexpr uint8_t VSECTION_FILE_VERSION = 173;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -406,12 +409,18 @@ struct TextExtractor {
   // The last character of the run that currentText goes on from, after a link or a gaiji (see joinSourceLines()).
   char runEnd = '\t';
   // In a table cell and where white-space is not kept, a source line end is no column: after a Latin word it is a
-  // space.
-  void joinSourceLines(const size_t from) {
+  // space. Under pre-line (keepLineEnds) a line end stays a column end and the spaces round it go.
+  void joinSourceLines(const size_t from, const bool keepLineEnds = false) {
     for (size_t i = from; i < currentText.size(); i++) {
       const char before = i > 0 ? currentText[i - 1] : runEnd;
-      const bool afterSpace = strchr(" \t\x10\v\f", before) != nullptr;
+      const bool afterSpace = strchr(keepLineEnds ? " \t\x10\v\f\n" : " \t\x10\v\f", before) != nullptr;
       char& c = currentText[i];
+      if (keepLineEnds && c == '\n') {
+        for (size_t j = i; j > 0 && (currentText[j - 1] == ' ' || currentText[j - 1] == '\t'); j--) {
+          currentText[j - 1] = '\t';
+        }
+        continue;
+      }
       if (c == '\n' || c == '\r' || (c == ' ' && afterSpace)) c = before > ' ' && before < 0x7f ? ' ' : '\t';
     }
   }
@@ -432,7 +441,7 @@ struct TextExtractor {
   }
   void openListItem(const char* name, const char** atts) {
     if (itemCount == ListMarkers::MAX_NESTING) return;
-    const ListMarker marker = listMarkers.nextItem(resolveListType(name, atts), attribute(atts, "value"));
+    const ListMarker marker = listMarkers.nextItem(resolveListType(name, atts), parser_rules::attribute(atts, "value"));
     // Items without a marker keep the text edge of the list, but a nested one still steps in.
     const int step = marker.visible() ? VerticalParsedText::listMarkerRows(marker) : (itemCount > 0 ? 1 : 0);
     const auto rows = static_cast<uint8_t>(currentListRows() + step);
@@ -461,12 +470,6 @@ struct TextExtractor {
       appendRun(std::move(run));
     }
     if (itemCount <= itemsOutsideTable) pushTableMarks(textOffset);
-  }
-  static const char* attribute(const char** atts, const char* name) {
-    for (int i = 0; atts && atts[i]; i += 2) {
-      if (strcasecmp(atts[i], name) == 0) return atts[i + 1];
-    }
-    return nullptr;
   }
   // This element's own list-style-type: its rules, then its style="" over them.
   std::optional<CssListStyleType> resolveListType(const char* name, const char** atts) const {
@@ -501,7 +504,7 @@ struct TextExtractor {
   uint8_t linkId = 0;
   int linkDepth = -1;
   uint8_t rubyLinkId = 0;
-  // currentText was cut for a link only: the text goes on, so its leading space stays.
+  // currentText was cut for an inline element or a link only: the text goes on, so its leading space stays.
   bool textContinues = false;
   std::string rubyBase;
   std::string rubyAnnotation;
@@ -605,7 +608,7 @@ struct TextExtractor {
   float currentFontScale() const { return fontScaleCount > 0 ? fontScales[fontScaleCount - 1] : 1.0f; }
   void closeFontScaleAt(int depth) {
     if (fontScaleCount > 0 && fontScaleOpenedAt[fontScaleCount - 1] - 1 == depth) {
-      flushCurrentText();
+      flushCurrentTextInline();
       fontScaleCount--;
     }
   }
@@ -620,29 +623,32 @@ struct TextExtractor {
   }
   void closeFontSlotAt(int depth) {
     if (fontSlotCount > 0 && fontSlotOpenedAt[fontSlotCount - 1] - 1 == depth) {
-      flushCurrentText();
+      flushCurrentTextInline();
       fontSlotCount--;
     }
   }
-  // CSS white-space, nested like font-family: whether each scope keeps the source's spaces and line ends.
-  bool keepsWhiteSpace[MAX_STYLE_STACK] = {};
+  // CSS white-space, nested like font-family.
+  CssWhiteSpace whiteSpaces[MAX_STYLE_STACK] = {};
   int whiteSpaceOpenedAt[MAX_STYLE_STACK] = {};
   int whiteSpaceCount = 0;
-  bool preservesWhiteSpace() const { return whiteSpaceCount > 0 && keepsWhiteSpace[whiteSpaceCount - 1]; }
+  CssWhiteSpace currentWhiteSpace() const {
+    return whiteSpaceCount > 0 ? whiteSpaces[whiteSpaceCount - 1] : CssWhiteSpace::Normal;
+  }
   void closeWhiteSpaceAt(int depth) {
     if (whiteSpaceCount > 0 && whiteSpaceOpenedAt[whiteSpaceCount - 1] - 1 == depth) whiteSpaceCount--;
   }
-  // This element's own white-space (CssParser::VERTICAL_WHITE_SPACE_*), as resolveFontSlot() finds its slot.
-  // A <pre> keeps them unless a rule says otherwise. 0 when it inherits.
-  uint8_t resolveWhiteSpace(const char* name, const char** atts) const {
-    uint8_t whiteSpace = strcasecmp(name, "pre") == 0 ? CssParser::VERTICAL_WHITE_SPACE_PRESERVE : 0;
+  // This element's own white-space, as resolveFontSlot() finds its slot. A <pre> keeps the spaces unless a
+  // rule says otherwise. Nothing when it inherits.
+  std::optional<CssWhiteSpace> resolveWhiteSpace(const char* name, const char** atts) const {
+    std::optional<CssWhiteSpace> whiteSpace;
+    if (strcasecmp(name, "pre") == 0) whiteSpace = CssWhiteSpace::Pre;
     if (blockStyles) {
       forEachRule(name, atts, [&whiteSpace](const CssParser::VerticalBlockStyle& style) {
-        if (style.whiteSpace != 0) whiteSpace = style.whiteSpace;
+        if (style.whiteSpace()) whiteSpace = style.whiteSpace();
       });
     }
     CssParser::VerticalBlockStyle own;
-    if (inlineBlockStyle(atts, own) && own.whiteSpace != 0) whiteSpace = own.whiteSpace;
+    if (inlineBlockStyle(atts, own) && own.whiteSpace()) whiteSpace = own.whiteSpace();
     return whiteSpace;
   }
   // This element's own font-family slot, as resolveFontScale() finds its size; 0 when none sets it.
@@ -689,6 +695,16 @@ struct TextExtractor {
 
   bool hasEmphasis() const { return emphasisStack.active(); }
 
+  // Whether this element's own rules or its style="" set it bold, as <b> does.
+  bool resolveBold(const char* name, const char** atts) const {
+    bool bold = false;
+    if (blockStyles) {
+      forEachRule(name, atts, [&bold](const CssParser::VerticalBlockStyle& style) { bold = bold || style.bold; });
+    }
+    CssParser::VerticalBlockStyle own;
+    return (inlineBlockStyle(atts, own) && own.bold) || bold;
+  }
+
   // Diagnostic: bisects a ~11KB drop seen accumulating within a single furigana-dense paragraph's
   // SAX processing, too large to be explained by RubyRun/string vector growth alone. Call at the
   // top of each SAX callback -- logs only on a drop since the last checkpoint, so a normal chapter
@@ -702,8 +718,6 @@ struct TextExtractor {
     lastCheckpointMaxAlloc = now;
   }
 
-  static bool isBoldTag(const char* name) { return strcasecmp(name, "b") == 0 || strcasecmp(name, "strong") == 0; }
-  static bool isItalicTag(const char* name) { return strcasecmp(name, "i") == 0 || strcasecmp(name, "em") == 0; }
   uint8_t currentStyle() const {
     uint8_t s = 0;
     if (boldStack.active() || headerCell) s |= 1;  // EpdFontFamily::BOLD
@@ -714,19 +728,6 @@ struct TextExtractor {
   static bool isSkipTag(const char* name) {
     return strcasecmp(name, "head") == 0 || strcasecmp(name, "style") == 0 || strcasecmp(name, "script") == 0 ||
            strcasecmp(name, "title") == 0;
-  }
-
-  // Shared with the horizontal parser and the KOSync resolver: hidden and pagebreak subtrees are
-  // not counted, or vertical offsets would be in different units from the anchors resolved against
-  // them -- and hidden text should not be laid out vertically either.
-  static bool isSkipSubtree(const char** atts) {
-    if (atts == nullptr) return false;
-    for (int i = 0; atts[i]; i += 2) {
-      const char* value = atts[i + 1] ? atts[i + 1] : "";
-      if (VisibleTextUtils::isSkippedSubtreeAttribute(atts[i], value)) return true;
-      if (!atts[i + 1]) break;
-    }
-    return false;
   }
 
   // std::move()-ing currentText/currentRuns into the sink hands off their heap buffer and leaves
@@ -813,16 +814,18 @@ struct TextExtractor {
     currentRuns.erase(currentRuns.begin() + static_cast<std::ptrdiff_t>(first + 1), currentRuns.end());
   }
 
-  // Closes the run where a link starts or ends. The text goes on, as if the link were not there.
-  void flushCurrentTextAtLink() {
+  // Closes the run where an inline element or a link starts or ends. The text goes on, as if the element were
+  // not there: only a block drops the white space before its text.
+  void flushCurrentTextInline(const bool atLink = false) {
     const bool continues = !currentText.empty() || splitBytes > 0 || textContinues;
     const char end = currentText.empty() ? runEnd : currentText.back();
     flushCurrentText();
     // Each link leaves runs behind without currentText ever growing (see SOFT_FLUSH_RUNS).
-    if (currentRuns.size() >= SOFT_FLUSH_RUNS) emitRuns(false);
+    if (atLink && currentRuns.size() >= SOFT_FLUSH_RUNS) emitRuns(false);
     textContinues = continues;
     if (continues) runEnd = end;
   }
+  void flushCurrentTextAtLink() { flushCurrentTextInline(true); }
 
   void flushCurrentText() {
     textContinues = false;
@@ -980,16 +983,9 @@ struct TextExtractor {
     constexpr int MAX_CLASSES = 16;
     uint32_t classHashes[MAX_CLASSES];
     int classCount = 0;
-    for (int i = 0; atts && atts[i]; i += 2) {
-      if (strcasecmp(atts[i], "class") != 0 || !atts[i + 1]) continue;
-      const char* val = atts[i + 1];
-      while (*val && classCount < MAX_CLASSES) {
-        while (*val == ' ') val++;
-        const char* start = val;
-        while (*val && *val != ' ') val++;
-        if (val > start) classHashes[classCount++] = CssParser::blockSelectorHash(start, val - start);
-      }
-    }
+    parser_rules::forEachClass(atts, [&](const std::string_view cls) {
+      if (classCount < MAX_CLASSES) classHashes[classCount++] = CssParser::blockSelectorHash(cls.data(), cls.size());
+    });
     for (const auto& rule : *blockStyles) {
       if (rule.tagHash != 0 && rule.tagHash != tagHash) continue;
       if (rule.classHash != 0 &&
@@ -1048,33 +1044,11 @@ struct TextExtractor {
   }
 
   static bool hasClassHash(const char** atts, const uint32_t hash) {
-    for (int i = 0; atts && atts[i]; i += 2) {
-      if (strcasecmp(atts[i], "class") != 0 || !atts[i + 1]) continue;
-      const char* val = atts[i + 1];
-      while (*val) {
-        while (*val == ' ') val++;
-        const char* start = val;
-        while (*val && *val != ' ') val++;
-        if (val > start && CssParser::blockSelectorHash(start, val - start) == hash) return true;
-      }
-    }
-    return false;
-  }
-
-  static bool hasClass(const char** atts, const char* cls) {
-    if (!atts) return false;
-    for (int i = 0; atts[i]; i += 2) {
-      if (strcasecmp(atts[i], "class") == 0 && atts[i + 1]) {
-        const char* val = atts[i + 1];
-        const size_t clsLen = strlen(cls);
-        while (*val) {
-          while (*val == ' ') val++;
-          if (strncasecmp(val, cls, clsLen) == 0 && (val[clsLen] == ' ' || val[clsLen] == '\0')) return true;
-          while (*val && *val != ' ') val++;
-        }
-      }
-    }
-    return false;
+    bool found = false;
+    parser_rules::forEachClass(atts, [&](const std::string_view cls) {
+      found = found || CssParser::blockSelectorHash(cls.data(), cls.size()) == hash;
+    });
+    return found;
   }
 
   static void XMLCALL startElement(void* userData, const char* name, const char** atts) {
@@ -1086,7 +1060,7 @@ struct TextExtractor {
       self->skipDepth++;
       return;
     }
-    if (isSkipTag(name) || isSkipSubtree(atts)) {
+    if (isSkipTag(name) || VisibleTextUtils::skipsSubtree(atts)) {
       // Before the insideBody flag: a hidden <body> stays outside it, or the skipDepth path in
       // endElement() would return before the body reset and count trailing text as visible.
       self->skipDepth = 1;
@@ -1097,23 +1071,13 @@ struct TextExtractor {
       const XML_Index at = XML_GetCurrentByteIndex(self->parser);
       if (at > 0) self->bodyStartByte = static_cast<uint32_t>(at);
     }
-    if (self->anchors) {
-      // Same policy as the horizontal parser (ChapterHtmlSlimParser): <span> ids are converter noise
-      // (one per Kobo text fragment, thousands per chapter), never link targets; the rest is capped.
-      const bool general =
-          strcasecmp(name, "span") != 0 && self->anchors->size() < parser_rules::MAX_ANCHORS_PER_CHAPTER;
-      const bool hasToc = self->tocAnchors && !self->tocAnchors->empty();
-      if (general || hasToc) {
-        for (int i = 0; atts[i]; i += 2) {
-          if (strcasecmp(atts[i], "id") != 0 || atts[i + 1][0] == '\0') continue;
-          if (general ||
-              std::find(self->tocAnchors->begin(), self->tocAnchors->end(), atts[i + 1]) != self->tocAnchors->end()) {
-            self->anchors->emplace_back(atts[i + 1], self->visibleTextOffset);
-            self->anchorsPending++;
-          }
-          break;
-        }
-      }
+    const char* id = self->anchors ? parser_rules::attribute(atts, "id") : nullptr;
+    if (id && id[0] != '\0' &&
+        (parser_rules::keepsAnchor(name, self->anchors->size()) ||
+         (self->tocAnchors &&
+          std::find(self->tocAnchors->begin(), self->tocAnchors->end(), id) != self->tocAnchors->end()))) {
+      self->anchors->emplace_back(id, self->visibleTextOffset);
+      self->anchorsPending++;
     }
     if (self->boxOpenedAtDepth >= 0 && !self->boxHasText) {
       VerticalBlockParams params;
@@ -1157,7 +1121,7 @@ struct TextExtractor {
       const bool ordered = strcasecmp(name, "ol") == 0;
       if (ordered || strcasecmp(name, "ul") == 0) {
         self->listMarkers.open(self->elementDepth, ordered, self->resolveListType(name, atts),
-                               attribute(atts, "start"));
+                               parser_rules::attribute(atts, "start"));
       } else if (strcasecmp(name, "li") == 0) {
         self->openListItem(name, atts);
       }
@@ -1171,7 +1135,7 @@ struct TextExtractor {
     if (strcasecmp(name, "ruby") == 0) {
       self->flushCurrentText();
       self->inRuby = true;
-      self->rubyDropped = self->generatedRubyHidden && ruby::hasGeneratedClass(atts);
+      self->rubyDropped = self->generatedRubyHidden && parser_rules::hasClass(atts, ruby::GENERATED_CLASS);
       self->rubyBase.clear();
       self->rubyBase.reserve(RUBY_RESERVE_HINT);
       self->rubyAnnotation.clear();
@@ -1195,15 +1159,15 @@ struct TextExtractor {
       if (!self->inRt && !self->inRp && self->fontScaleCount < MAX_STYLE_STACK &&
           self->resolveFontScale(name, atts, scale, ofParent)) {
         // Before the change, so the run built so far keeps the OLD size.
-        self->flushCurrentText();
+        self->flushCurrentTextInline();
         self->fontScales[self->fontScaleCount] = ofParent ? self->currentFontScale() * scale : scale;
         self->fontScaleOpenedAt[self->fontScaleCount] = self->elementDepth;
         self->fontScaleCount++;
       }
       if (!self->inRt && !self->inRp && self->whiteSpaceCount < MAX_STYLE_STACK) {
-        const uint8_t whiteSpace = self->resolveWhiteSpace(name, atts);
-        if (whiteSpace != 0) {
-          self->keepsWhiteSpace[self->whiteSpaceCount] = whiteSpace == CssParser::VERTICAL_WHITE_SPACE_PRESERVE;
+        const std::optional<CssWhiteSpace> whiteSpace = self->resolveWhiteSpace(name, atts);
+        if (whiteSpace) {
+          self->whiteSpaces[self->whiteSpaceCount] = *whiteSpace;
           self->whiteSpaceOpenedAt[self->whiteSpaceCount] = self->elementDepth;
           self->whiteSpaceCount++;
         }
@@ -1211,7 +1175,7 @@ struct TextExtractor {
       if (!self->inRt && !self->inRp && self->fontSlotCount < MAX_STYLE_STACK) {
         const uint8_t slot = self->resolveFontSlot(name, atts);
         if (slot != 0) {
-          self->flushCurrentText();
+          self->flushCurrentTextInline();
           self->fontSlots[self->fontSlotCount] = slot;
           self->fontSlotOpenedAt[self->fontSlotCount] = self->elementDepth;
           self->fontSlotCount++;
@@ -1219,55 +1183,45 @@ struct TextExtractor {
       }
     }
     if (self->linkDepth < 0 && strcasecmp(name, "a") == 0 && self->sink) {
-      const char* href = nullptr;
-      for (int i = 0; atts[i] && !href; i += 2) {
-        if (strcasecmp(atts[i], "href") == 0) href = atts[i + 1];
-      }
+      const char* href = parser_rules::attribute(atts, "href");
       if (epub_link::isInternal(href)) {
         self->flushCurrentTextAtLink();
         self->linkId = self->sink->onLinkStart(href, self->visibleTextOffset);
         self->linkDepth = self->elementDepth;
       }
     }
-    if (isBoldTag(name) || hasClass(atts, "bold")) {
+    if (parser_rules::isTagIn(name, parser_rules::BOLD_TAGS) || parser_rules::hasClass(atts, "bold") ||
+        self->resolveBold(name, atts)) {
       if (self->boldStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
-        self->flushCurrentText();
+        self->flushCurrentTextInline();
         self->boldStack.open(self->elementDepth);
       }
     }
-    if (isItalicTag(name) || hasClass(atts, "italic")) {
+    if (parser_rules::isTagIn(name, parser_rules::ITALIC_TAGS) || parser_rules::hasClass(atts, "italic")) {
       if (self->italicStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
-        self->flushCurrentText();
+        self->flushCurrentTextInline();
         self->italicStack.open(self->elementDepth);
       }
     }
-    if (hasClass(atts, "em-sesame") || hasClass(atts, "em-dot") || hasClass(atts, "em-circle") ||
-        hasClass(atts, "em-sesame-open") || hasClass(atts, "em-dot-open") || hasClass(atts, "em-circle-open") ||
-        hasClass(atts, "em-triangle") || hasClass(atts, "em-double-circle")) {
+    constexpr const char* EMPHASIS_CLASSES[] = {"em-sesame",   "em-dot",         "em-circle",   "em-sesame-open",
+                                                "em-dot-open", "em-circle-open", "em-triangle", "em-double-circle"};
+    if (std::any_of(std::begin(EMPHASIS_CLASSES), std::end(EMPHASIS_CLASSES),
+                    [atts](const char* cls) { return parser_rules::hasClass(atts, cls); })) {
       if (self->emphasisStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
-        self->flushCurrentText();
+        self->flushCurrentTextInline();
         self->emphasisStack.open(self->elementDepth);
       }
     }
-    if (strcasecmp(name, "img") == 0 || strcasecmp(name, "image") == 0) {
-      const char* src = nullptr;
-      const char* alt = nullptr;
-      if (atts) {
-        for (int i = 0; atts[i]; i += 2) {
-          if (strcasecmp(atts[i], "src") == 0 || strcasecmp(atts[i], "xlink:href") == 0) {
-            if (!src) src = atts[i + 1];
-          } else if (strcasecmp(atts[i], "alt") == 0) {
-            alt = atts[i + 1];
-          }
-        }
-      }
-      if (hasClass(atts, "gaiji")) {
+    if (parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS)) {
+      const char* src = parser_rules::imageSource(atts);
+      const char* alt = parser_rules::attribute(atts, "alt");
+      if (parser_rules::hasClass(atts, "gaiji")) {
         // Gaiji: a tiny inline image standing in for a rare glyph mid-sentence.
         // Routing it through onImage would split the paragraph and insert a
         // near-empty full image page per gaiji; keep the text flowing with
@@ -1433,15 +1387,15 @@ struct TextExtractor {
       self->linkDepth = -1;
     }
     if (self->boldStack.closesHere(self->elementDepth)) {
-      self->flushCurrentText();
+      self->flushCurrentTextInline();
       self->boldStack.close();
     }
     if (self->italicStack.closesHere(self->elementDepth)) {
-      self->flushCurrentText();
+      self->flushCurrentTextInline();
       self->italicStack.close();
     }
     if (self->emphasisStack.closesHere(self->elementDepth)) {
-      self->flushCurrentText();
+      self->flushCurrentTextInline();
       self->emphasisStack.close();
     }
     if (parser_rules::isVerticalBlockTag(name)) {
@@ -1468,20 +1422,9 @@ struct TextExtractor {
     // the horizontal parser counts them.
     const uint32_t offsetOfThisRun = self->visibleTextOffset;
     if (self->insideBody && self->skipDepth < 0 && !self->inRp) {
-      const auto* p = reinterpret_cast<const unsigned char*>(s);
-      const auto* end = p + len;
-      while (p < end) {
-        // Advance one UTF-8 sequence: a lead byte plus its continuation bytes.
-        const auto* seq = p;
-        p++;
-        while (p < end && (*p & 0xC0) == 0x80) p++;
-        self->visibleTextOffset++;
-        // The only whitespace the count leaves out: ASCII, U+00A0 and U+3000.
-        const bool whitespace = *seq == ' ' || *seq == '\t' || *seq == '\n' || *seq == '\r' ||
-                                (p - seq == 2 && seq[0] == 0xC2 && seq[1] == 0xA0) ||
-                                (p - seq == 3 && seq[0] == 0xE3 && seq[1] == 0x80 && seq[2] == 0x80);
-        if (!self->inRt && !whitespace) self->readableTextChars++;
-      }
+      const parser_rules::TextCount count = parser_rules::countText(s, static_cast<size_t>(len));
+      self->visibleTextOffset += count.codepoints;
+      if (!self->inRt) self->readableTextChars += count.readable;
     }
     if (self->skipDepth >= 0) return;
     if (self->inRp) return;
@@ -1514,10 +1457,7 @@ struct TextExtractor {
         self->currentTextOffset = offsetOfThisRun;
       } else if (self->currentText.empty()) {
         int firstInk = 0;
-        while (firstInk < len &&
-               (s[firstInk] == '\n' || s[firstInk] == '\r' || s[firstInk] == '\t' || s[firstInk] == ' ')) {
-          firstInk++;
-        }
+        while (firstInk < len && parser_rules::isHtmlSpace(s[firstInk])) firstInk++;
         // Spaces left out before a run that goes on from splitRun() count for its size.
         if (self->splitBytes > 0) self->splitBytes += static_cast<size_t>(firstInk);
         if (firstInk == len) {
@@ -1539,8 +1479,10 @@ struct TextExtractor {
         self->emitRuns(false);
         self->appendChecked(self->currentText, s, static_cast<size_t>(len));
       }
-      if (self->table.isOpen() || !self->preservesWhiteSpace()) {
-        self->joinSourceLines(std::min(textBefore, self->currentText.size()));
+      const CssWhiteSpace whiteSpace = self->currentWhiteSpace();
+      if (self->table.isOpen() || whiteSpace != CssWhiteSpace::Pre) {
+        self->joinSourceLines(std::min(textBefore, self->currentText.size()),
+                              !self->table.isOpen() && whiteSpace == CssWhiteSpace::PreLine);
       }
       // Streaming cadence: hand the buffered text onward as a seamless continuation well
       // before it grows large (see SOFT_FLUSH_BYTES).
@@ -1549,14 +1491,10 @@ struct TextExtractor {
   }
 
   static void XMLCALL defaultHandler(void* userData, const char* s, int len) {
-    if (len < 3 || s[0] != '&' || s[len - 1] != ';') return;
+    const std::string_view source = parser_rules::entityText(s, static_cast<size_t>(len));
+    if (source.empty()) return;
     auto* self = static_cast<TextExtractor*>(userData);
-    // The horizontal parser lays out what lookupHtmlEntity() gives, or the reference itself, and counts
-    // it in text offsets. Both layouts count the same text.
-    const char* known = lookupHtmlEntity(s, static_cast<size_t>(len));
-    const std::string_view source = known ? std::string_view(known) : std::string_view(s, static_cast<size_t>(len));
-    const uint32_t sourceChars = static_cast<uint32_t>(std::count_if(
-        source.begin(), source.end(), [](const char c) { return (static_cast<uint8_t>(c) & 0xC0) != 0x80; }));
+    const parser_rules::TextCount count = parser_rules::countText(source.data(), source.size());
     // A no-break space sets as an ordinary space in a column.
     const std::string_view resolved = source == "\xc2\xa0" ? std::string_view(" ") : source;
     if (self->skipDepth >= 0 || self->inRp) return;
@@ -1577,8 +1515,8 @@ struct TextExtractor {
       }
     }
     if (self->insideBody) {
-      self->visibleTextOffset += sourceChars;
-      if (!self->inRt && resolved != " ") self->readableTextChars += sourceChars;
+      self->visibleTextOffset += count.codepoints;
+      if (!self->inRt) self->readableTextChars += count.readable;
     }
   }
 };

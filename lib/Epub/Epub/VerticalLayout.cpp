@@ -1176,11 +1176,15 @@ struct VerticalParsedText::LayoutCursor {
     } else if (g.codepoint != o.stream_[end - 1].codepoint) {
       return false;
     }
-    const PendingChar& first = o.stream_[end - characters];
-    VerticalGlyph at;
-    at.paragraphIndex = first.paragraphIndex;
-    at.byteOffset = first.byteOffset;
-    return g.paragraphIndex == at.paragraphIndex && g.byteOffset == at.byteOffset;
+    // A run keeps the position of a space before it that it does not show.
+    for (size_t start = end - characters;; start--) {
+      const PendingChar& first = o.stream_[start];
+      VerticalGlyph at;
+      at.paragraphIndex = first.paragraphIndex;
+      at.byteOffset = first.byteOffset;
+      if (g.paragraphIndex == at.paragraphIndex && g.byteOffset == at.byteOffset) return true;
+      if (g.codepoint != 0 || start == 0 || o.stream_[start - 1].codepoint != ' ') return false;
+    }
   }
 
   // Box END before the paragraph break: the box's content ended with the previous glyph, so its
@@ -1349,11 +1353,17 @@ struct VerticalParsedText::LayoutCursor {
     setRow(static_cast<uint16_t>(markerRow));
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
-    // Digits and a bullet take one cell, a CJK marker a cell for each character.
+    // Digits, letters, a roman numeral or a bullet take one cell, a CJK marker a cell for each character. One longer
+    // than the column goes on at the head of the next, and the text after it.
     const size_t length = strlen(text);
+    bool wrapped = false;
     for (size_t at = 0, step = 0; at < length; at += step) {
       step = marker.isCjk() ? utf8CharLength(static_cast<unsigned char>(text[at])) : length - at;
       if (at > 0) setRow(static_cast<uint16_t>(row + 1));
+      if (at > 0 && rowsLeft() <= 0) {
+        breakColumn();
+        wrapped = true;
+      }
       VerticalGlyph g;
       g.column = column;
       g.row = row;
@@ -1366,6 +1376,7 @@ struct VerticalParsedText::LayoutCursor {
       lastCellTop = rowY;
       pushGlyph(page, g, std::string(text + at, step));
     }
+    if (wrapped) textRow = std::max<int>(row + 2, columnStartRow(true));
     setRow(static_cast<uint16_t>(textRow));
     idx++;
     return true;
@@ -1510,8 +1521,10 @@ struct VerticalParsedText::LayoutCursor {
     // the word is in the next one, and the gatherer only ever looks within one batch, so placing
     // it now renders "authority" as "au", a blank cell, then "thority". Hold its characters back
     // instead -- the next batch prepends them and gathers the whole word. isFinalFlush means
-    // nothing follows, so there the run really is complete. A line break after it completes it too.
-    if (!isFinalFlush && !o.pendingTrailingBreak_ && runEnd == o.stream_.size()) {
+    // nothing follows, so there the run really is complete. A line break or the end of a block after it
+    // completes it too: a block end carried to the next batch would land before the held characters.
+    const bool blockEndsHere = !o.boxEndsBeforeIndex_.empty() && o.boxEndsBeforeIndex_.back() == o.stream_.size();
+    if (!isFinalFlush && !o.pendingTrailingBreak_ && !blockEndsHere && runEnd == o.stream_.size()) {
       o.carriedRunTail_.assign(std::make_move_iterator(o.stream_.begin() + static_cast<long>(idx)),
                                std::make_move_iterator(o.stream_.end()));
       // rubyPool_ is cleared with the batch: keep the carried characters' ruby apart.
