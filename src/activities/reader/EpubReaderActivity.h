@@ -218,8 +218,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // The chapter-wide table only exists on disk once the build FINALIZES, so a visit that has to
   // build the section loads nothing at chapter open and nothing re-reads it afterwards -- the
   // whole chapter's notes silently vanish for that visit (menu entry included). Top the list up
-  // wherever it is consumed instead of trusting the one load.
-  void refreshSectionFootnotesIfBuilt();
+  // wherever it is consumed instead of trusting the one load. True when the chapter or the shown
+  // page has footnotes.
+  bool refreshSectionFootnotesIfBuilt();
   // Flattened entries handed to the footnote panel (must outlive the activity, which keeps a
   // reference); rebuilt on each open.
   std::vector<FootnoteEntry> footnotePanelEntries;

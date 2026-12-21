@@ -1922,14 +1922,14 @@ void EpubReaderActivity::openReaderMenu() {
   } else {
     hasPageText = !horizontalPageText().empty();
   }
-  refreshSectionFootnotesIfBuilt();
+  const bool hasFootnotes = refreshSectionFootnotesIfBuilt();
   char jumpBackTarget[8];
   places_.formatJumpBackTarget(jumpBackTarget, sizeof(jumpBackTarget));
   startActivityForResult(
       std::make_unique<EpubReaderMenuActivity>(
           renderer, mappedInput, epub->getTitle(), currentPage, totalPages, bookProgressPercent, SETTINGS.orientation,
-          !sectionFootnotes.empty() || !currentPageFootnotes.empty(), !bookmarks_.empty(), hasWordLookup,
-          useVerticalText(), useFurigana(), hasPageText, /*imageReaderMinimal=*/false, /*mangaMode=*/false,
+          hasFootnotes, !bookmarks_.empty(), hasWordLookup, useVerticalText(), useFurigana(), hasPageText,
+          /*imageReaderMinimal=*/false, /*mangaMode=*/false,
           /*hideGenericLookup=*/hideGenericLookup(), /*showPanelsOnlyToggle=*/false, /*panelsOnlyEnabled=*/false,
           /*scrubOnEnter=*/shownPageHasImages_, CLIPPINGS.hasClippings(),
           places_.hasJumpOrigin() ? jumpBackTarget : nullptr, places_.recentPageLabels(epub.get())),
@@ -6355,16 +6355,20 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
   }
 }
 
-void EpubReaderActivity::refreshSectionFootnotesIfBuilt() {
+bool EpubReaderActivity::refreshSectionFootnotesIfBuilt() {
+  // The render task loads, builds and drops the chapter, and fills both lists.
+  RenderLock lock;
   // Nothing to re-read while the build is still running (the table is written last). An empty list
   // on a finished section is also the normal "chapter has no notes" case -- the retry costs one
   // small read on menu/panel open.
-  if (!sectionFootnotes.empty()) return;
-  if (verticalSection && !verticalLoad_.loading()) {
-    verticalSection->loadSectionFootnotes(sectionFootnotes);
-  } else if (section && !section->isBuilding()) {
-    section->loadSectionFootnotes(sectionFootnotes);
+  if (sectionFootnotes.empty()) {
+    if (verticalSection && !verticalLoad_.loading()) {
+      verticalSection->loadSectionFootnotes(sectionFootnotes);
+    } else if (section && !section->isBuilding()) {
+      section->loadSectionFootnotes(sectionFootnotes);
+    }
   }
+  return !sectionFootnotes.empty() || !currentPageFootnotes.empty();
 }
 
 void EpubReaderActivity::openPanelAfterRender(const PanelAfterRender panel) {
@@ -6428,6 +6432,8 @@ void EpubReaderActivity::toggleFootnotes() {
 }
 
 void EpubReaderActivity::openFootnotesPanel() {
+  // The render task replaces the chapter and the page's footnotes.
+  RenderLock lock;
   refreshSectionFootnotesIfBuilt();
   // Prefer the chapter-wide list (section file v32+); fall back to the current page's own
   // footnotes for sections built by older firmware. The panel opens at the footnote nearest
@@ -6465,6 +6471,7 @@ void EpubReaderActivity::openFootnotesPanel() {
     footnotePanelEntries = currentPageFootnotes;
   }
   if (footnotePanelEntries.empty()) return;
+  lock.unlock();
 
   auto footnotes = std::make_unique<EpubReaderFootnotesActivity>(renderer, mappedInput, footnotePanelEntries,
                                                                  epub.get(), currentSpineIndex, startIndex);
@@ -6508,6 +6515,8 @@ bool EpubReaderActivity::usesToolbarMenu() const {
 // same file whose anchor lies on or before the current page (sections within one file).
 int EpubReaderActivity::currentTocIndex() const {
   if (!epub) return -1;
+  // The render task replaces and builds the chapter, and reads the TOC through the same open file.
+  RenderLock lock;
   const int first = epub->getTocIndexForSpineIndex(currentSpineIndex);
   if (first < 0 || !chapter()) return first;
   const int currentPage = shownPage(0);
@@ -6875,6 +6884,7 @@ void EpubReaderActivity::openOverlay(Overlay target) {
   }
   // While chrome is drawn the render task may be painting it: change it under the lock, held for the
   // setup only. A first open takes the lock only if it is free, and otherwise relies on overlayReady_.
+  // Contents and More still wait for it: they read the chapter.
   std::optional<RenderLock> setupLock;
   if (overlay != Overlay::None && !pageBare) {
     setupLock.emplace();
@@ -7554,13 +7564,13 @@ void EpubReaderActivity::applyReaderTextSettings(const bool persist) {
 // translation (Translate) and the page bookmark (the dock's bookmark toggle).
 void EpubReaderActivity::buildMoreActions() {
   using MA = EpubReaderMenuActivity::MenuAction;
-  refreshSectionFootnotesIfBuilt();
+  const bool hasFootnotes = refreshSectionFootnotesIfBuilt();
   // Mirrors the full menu's row set -- this fork's buildMenuItems takes the Japanese-reading
   // flags -- minus the two rows the toolbar's own Contents and Text panels already cover.
   const bool isCjkContent = bookSettings_.mayBeVertical();
   const bool hasWordLookup = isCjkContent && chapter() && DictIndex::isAvailable();
   moreItems = EpubReaderMenuActivity::buildMenuItems(
-      !sectionFootnotes.empty() || !currentPageFootnotes.empty(), !bookmarks_.empty(), hasWordLookup,
+      hasFootnotes, !bookmarks_.empty(), hasWordLookup,
       /*imageReaderMinimal=*/false, /*mangaMode=*/false, /*hideGenericLookup=*/hideGenericLookup(),
       /*showPanelsOnlyToggle=*/false, CLIPPINGS.hasClippings(), places_.hasJumpOrigin(), places_.hasRecentPages());
   moreItems.erase(std::remove_if(moreItems.begin(), moreItems.end(),
