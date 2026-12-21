@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "ReaderBookmarks.h"
+#include "activities/RenderLock.h"
 #include "util/BookmarkFile.h"
 
 // In-memory BookmarkFile: the saved lists by book, and how many saves and loads to refuse.
@@ -15,10 +16,21 @@ int failSaves = 0;
 int failLoads = 0;
 int saveCount = 0;
 bool unreadableFile = false;  // the book's file exists but cannot be read
+bool listLocked = false;      // the render lock is held
+int renderLocks = 0;
+int cardWorkLocked = 0;  // file reads and writes made while it was
 }  // namespace
+
+RenderLock::RenderLock() {
+  EXPECT_FALSE(listLocked);  // never nested
+  listLocked = true;
+  renderLocks++;
+}
+RenderLock::~RenderLock() { listLocked = false; }
 
 BookmarkFile::Loaded BookmarkFile::loadChecked(const std::string& bookPath, std::vector<BookmarkEntry>& bookmarks,
                                                SyncState*) {
+  if (listLocked) cardWorkLocked++;
   bookmarks.clear();
   if (failLoads > 0) {
     failLoads--;
@@ -36,6 +48,7 @@ bool BookmarkFile::load(const std::string& bookPath, std::vector<BookmarkEntry>&
 }
 
 bool BookmarkFile::save(const std::string& bookPath, const std::vector<BookmarkEntry>& bookmarks) {
+  if (listLocked) cardWorkLocked++;
   saveCount++;
   if (unreadableFile && savedLists.count(bookPath) > 0) return false;
   if (failSaves > 0) {
@@ -75,6 +88,9 @@ class ReaderBookmarksTest : public testing::Test {
     unreadableFile = false;
     adds = 0;
     fakeMillis = 1000;
+    listLocked = false;
+    renderLocks = 0;
+    cardWorkLocked = 0;
   }
 
   // The toggle as the readers do it.
@@ -281,6 +297,24 @@ TEST_F(ReaderBookmarksTest, WithoutAShownMarkTheToggleFollowsTheFile) {
   bookmarks.load(BOOK);
   EXPECT_TRUE(toggle({5}));
   EXPECT_TRUE(savedLists[BOOK].empty());
+}
+
+// The list is changed only with the render lock held, and the card is never read or written with it held.
+TEST_F(ReaderBookmarksTest, TheRenderLockCoversListChangesAndNoCardWork) {
+  savedLists[BOOK] = {saved(3)};
+  failLoads = 1;
+  bookmarks.load(BOOK);  // no file found: the next change reads again
+  const int afterLoad = renderLocks;
+  EXPECT_GE(afterLoad, 1);
+  shown = true;
+  EXPECT_TRUE(toggle({5}));  // reload, add, save
+  EXPECT_GT(renderLocks, afterLoad);
+  failSaves = 1;
+  EXPECT_FALSE(toggle({5}));  // remove, failed save, read back
+  EXPECT_TRUE(toggle({3}));   // remove and save
+  bookmarks.clear();
+  EXPECT_FALSE(listLocked);
+  EXPECT_EQ(cardWorkLocked, 0);
 }
 
 // No bookmark file yet is an empty list that can be saved.

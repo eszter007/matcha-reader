@@ -20,7 +20,8 @@ class ReaderBookmarks {
  public:
   bool empty() const { return list.empty(); }
   bool pageBookmarked() const { return pageFlag; }
-  // For code that corrects saved bookmarks in place and saves them itself (SavedVerticalTextCheck).
+  // For code that corrects saved bookmarks in place and saves them itself (SavedVerticalTextCheck),
+  // with the render lock held.
   std::vector<BookmarkEntry>& entries() { return list; }
 
   // Clears the list, the page flag and a failed save.
@@ -32,6 +33,8 @@ class ReaderBookmarks {
   // shownPage, the page whose mark the reader shows, differently from the list held before (the flag and
   // the message then follow the file). Without shownPage, false always means the file cannot be read.
   bool readyToChange(const std::string& bookKey, const BookmarkMatch* shownPage);
+  // Reads the list and sets the page flag: call it with the render lock held, or from the task that
+  // changes the list.
   void updatePageFlag(const BookmarkMatch& match);
   void clearPageFlag() { pageFlag = false; }
 
@@ -57,7 +60,11 @@ class ReaderBookmarks {
   }
 
  private:
+  bool marks(const BookmarkMatch& match) const;
+
+  // Changed with the render lock held, never across SD work: the EPUB render task reads it.
   std::vector<BookmarkEntry> list;
+
   bool pageFlag = false;
   bool lastRemoved = false;
   bool saveFailed = false;
