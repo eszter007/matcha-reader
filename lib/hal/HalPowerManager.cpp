@@ -170,7 +170,7 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton,
   // stay powered all through "off" and drain the battery. No-op on boards with
   // no switched rails (X4/X3). Trade-off: no touch-to-wake; wake is the power
   // button. Must run after display.deepSleep() so the panel controller gets its
-  // deep-sleep command while its rail is still up (enterDeepSleep() in main.cpp
+  // deep-sleep command while its rail is still up (enterDeepSleep() in DeepSleep.cpp
   // guarantees that ordering).
   freeink::PowerManager::powerDownRailsForSleep();
 
