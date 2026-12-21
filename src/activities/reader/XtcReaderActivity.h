@@ -61,6 +61,8 @@ class XtcReaderActivity final : public PagedReaderActivity {
   void readerLoop() override;
   void onReturnFromEndOfBook() override;
 
+  bool orientationLongPressTriggered = false;
+
  public:
   explicit XtcReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
                              bool allowFastInitialRefresh)
