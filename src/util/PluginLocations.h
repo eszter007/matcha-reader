@@ -94,7 +94,8 @@ std::vector<Entry> scanPlugins();
 // global Plugin System switch and installation quarantine so recovery can still
 // detect pre-existing or interrupted plugin directories.
 std::vector<Entry> scanPluginsOnDisk();
-bool anyPluginInstalledOnDisk();
+// `cutShort` is set when a listing ended early (low heap) before a plugin was found: the answer is not known.
+bool anyPluginInstalledOnDisk(bool& cutShort);
 std::string findPluginDirOnDisk(const char* name);
 bool isPluginQuarantined(const std::string& dir);
 

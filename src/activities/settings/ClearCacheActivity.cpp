@@ -1,5 +1,6 @@
 #include "ClearCacheActivity.h"
 
+#include <DirListing.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -119,6 +120,11 @@ void ClearCacheActivity::clearCache() {
     } else {
       file.close();
     }
+  }
+  if (listingCutShort(root)) {
+    // Caches the listing did not reach are still there: count them as one failure.
+    LOG_ERR("CLEAR_CACHE", "Listing of /.crosspoint cut short");
+    failedCount++;
   }
   root.close();
 

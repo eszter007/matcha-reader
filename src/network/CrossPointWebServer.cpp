@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <BoardConfig.h>
 #include <DeviceSecret.h>
+#include <DirListing.h>
 #include <FsHelpers.h>
 #include <HalGPIO.h>
 #include <HalStorage.h>
@@ -854,17 +855,17 @@ void CrossPointWebServer::handleStatus() const {
   server->send(200, "application/json", response);
 }
 
-void CrossPointWebServer::scanFiles(const char* path, const std::function<void(FileInfo)>& callback) const {
+bool CrossPointWebServer::scanFiles(const char* path, const std::function<void(FileInfo)>& callback) const {
   HalFile root = Storage.open(path);
   if (!root) {
     LOG_DBG("WEB", "Failed to open directory: %s", path);
-    return;
+    return !Storage.exists(path);  // a folder that is there but does not open is not empty
   }
 
   if (!root.isDirectory()) {
     LOG_DBG("WEB", "Not a directory: %s", path);
     root.close();
-    return;
+    return true;
   }
 
   LOG_DBG("WEB", "Scanning files in: %s", path);
@@ -909,7 +910,10 @@ void CrossPointWebServer::scanFiles(const char* path, const std::function<void(F
     resetTaskWatchdogIfSubscribed();  // Reset watchdog to prevent timeout on large directories
     file = root.openNextFile();
   }
+  const bool complete = !listingCutShort(root);
+  if (!complete) LOG_ERR("WEB", "Listing of %s cut short", path);
   root.close();
+  return complete;
 }
 
 bool CrossPointWebServer::isEpubFile(const String& filename) const { return FsHelpers::hasEpubExtension(filename); }
@@ -934,9 +938,10 @@ void CrossPointWebServer::handleFileListData() const {
   ChunkedReply reply(*server);
   reply.write("[");
   bool seenFirst = false;
+  bool entryLost = false;
   JsonDocument doc;
 
-  scanFiles(currentPath.c_str(), [&reply, &doc, &seenFirst](const FileInfo& info) {
+  const bool complete = scanFiles(currentPath.c_str(), [&reply, &doc, &seenFirst, &entryLost](const FileInfo& info) {
     doc.clear();
     doc["name"] = info.name;
     doc["size"] = info.size;
@@ -944,13 +949,15 @@ void CrossPointWebServer::handleFileListData() const {
     doc["isEpub"] = info.isEpub;
     if (doc.overflowed()) {
       LOG_ERR("WEB", "OOM: file entry JSON for %s", info.name.c_str());
+      entryLost = true;
       return;
     }
     if (seenFirst) reply.write(',');
     seenFirst = true;
     serializeJson(doc, reply);
   });
-  reply.write("]");
+  // An unclosed array fails to parse, so a client does not take the entries left out as deleted.
+  if (complete && !entryLost) reply.write("]");
   reply.end();
   LOG_DBG("WEB", "Served file listing page for path: %s", currentPath.c_str());
 }

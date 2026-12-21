@@ -1,5 +1,6 @@
 #include "WebDAVHandler.h"
 
+#include <DirListing.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <HiddenItems.h>
@@ -193,7 +194,8 @@ void WebDAVHandler::handlePropfind(WebServer& s) {
 
   HalFile root = Storage.open(path.c_str());
   if (!root) {
-    if (path == "/") {
+    // A listing of the root here would show the card as empty.
+    if (path == "/" && depth == 0) {
       // Root should always work — send minimal response
       s.setContentLength(CONTENT_LENGTH_UNKNOWN);
       s.send(207, "application/xml; charset=\"utf-8\"", "");
@@ -263,6 +265,14 @@ void WebDAVHandler::handlePropfind(WebServer& s) {
       yield();
       resetTaskWatchdogIfSubscribed();
       file = root.openNextFile();
+    }
+    if (listingCutShort(root)) {
+      // The 207 status is already sent. An unclosed reply fails to parse, so a syncing client does not
+      // take the entries left out as deleted.
+      LOG_ERR("DAV", "Listing of %s cut short", path.c_str());
+      root.close();
+      s.sendContent("");
+      return;
     }
   }
 
