@@ -317,6 +317,20 @@ TEST_F(ReaderBookmarksTest, TheRenderLockCoversListChangesAndNoCardWork) {
   EXPECT_EQ(cardWorkLocked, 0);
 }
 
+// A file that cannot be read for a moment keeps the list known before, for the menu and the page mark.
+TEST_F(ReaderBookmarksTest, AnUnreadableReloadKeepsTheLastList) {
+  savedLists[BOOK] = {saved(3), saved(4)};
+  bookmarks.load(BOOK);
+  unreadableFile = true;
+  bookmarks.load(BOOK);
+  EXPECT_EQ(bookmarks.entries().size(), 2u);
+  EXPECT_TRUE(flagFor({4}));
+
+  EXPECT_FALSE(toggle({4}));  // the toggle still waits for the file
+  EXPECT_EQ(bookmarks.entries().size(), 2u);
+  EXPECT_EQ(bookmarks.messageText(), StrId::STR_DICT_WRITE_FAILED);
+}
+
 // No bookmark file yet is an empty list that can be saved.
 TEST_F(ReaderBookmarksTest, NoFileIsAnEmptyList) {
   bookmarks.load(BOOK);

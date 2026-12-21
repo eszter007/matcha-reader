@@ -25,6 +25,7 @@ void ReaderBookmarks::load(const std::string& bookKey) {
   fromFile = loaded == BookmarkFile::Loaded::Ok;
   unreadable = loaded == BookmarkFile::Loaded::Unreadable;
   saveFailed = false;
+  if (unreadable) return;  // the last list known stays: the file may still hold it
   RenderLock lock;
   list = std::move(fresh);
 }

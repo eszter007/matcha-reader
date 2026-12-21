@@ -26,7 +26,8 @@ class ReaderBookmarks {
 
   // Clears the list, the page flag and a failed save.
   void clear();
-  // Replaces the list with the saved one. The page flag is left to updatePageFlag().
+  // Replaces the list with the saved one, unless the file cannot be read now: then the list known
+  // before stays. The page flag is left to updatePageFlag().
   void load(const std::string& bookKey);
   // A change must start from what the file holds: loads again unless the list came from the file.
   // False when the change must not be made: the file cannot be read (changeFailed()), or the file marks
