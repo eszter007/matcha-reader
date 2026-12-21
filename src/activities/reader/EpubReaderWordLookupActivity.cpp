@@ -1640,12 +1640,14 @@ void EpubReaderWordLookupActivity::performLookup() {
   }
   DictIndex::consumeHeapLimited();  // drop any stale flag from an earlier lookup
   performLookupImpl();
+  // In paged mode the definition text is in sectionText.
+  const auto hasText = [this] { return !resultDefinition.empty() || !sectionText.empty(); };
   // A definition found and then dropped for want of heap is not an answer: free the fonts and ask
   // once more. Only a second failure is reported, and then as low memory rather than no match.
-  if (japanese_lookup::HeapCare::entryDropped(hasResult, resultDefinition)) {
+  if (japanese_lookup::HeapCare::entryDropped(hasResult, hasText())) {
     japanese_lookup::HeapCare::releaseAfterDrop(renderer, "WLA");
     performLookupImpl();
-    lowMemoryResult = japanese_lookup::HeapCare::entryDropped(hasResult, resultDefinition);
+    lowMemoryResult = japanese_lookup::HeapCare::entryDropped(hasResult, hasText());
     lastLookupHeapLimited = true;
     if (lowMemoryResult) {
       LOG_ERR("WLA", "Definition still unloadable after reclaim (maxAlloc=%u)", ESP.getMaxAllocHeap());

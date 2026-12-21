@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstring>
 
+#include "FontInstaller.h"
 #include "FuriganaProgressByte.h"
 #include "util/TextProfiles.h"
 
@@ -28,6 +29,11 @@ constexpr char PREFS_FILE[] = "/readerprefs.bin";
 // tell Cantonese); the user's own choice is kept.
 constexpr uint8_t LANGUAGE_SNIFF_VERSION = 1;
 constexpr char LANGUAGE_FILE[] = "/language.bin";
+
+// FontInstaller::deleteFamily() clears the font settings, but not the copies held while a book is open.
+void forgetDeletedFont(char* familyName) {
+  if (familyName[0] != '\0' && !FontInstaller::isFamilyOnCard(familyName)) familyName[0] = '\0';
+}
 
 // Print sink for the language sniff: feeds the sample and stops the stream once it has enough.
 class SniffSink : public Print {
@@ -110,6 +116,7 @@ void ReaderBookSettings::savePrefs(const Epub& epub, const Prefs& prefs) {
 void ReaderBookSettings::pinPrefs(const Epub& epub) {
   rightToLeftPages = epub.pageProgressionRtl();
   globalPrefs = capturePrefs();
+  fontDeletionsOnOpen = FontInstaller::deletionCount();
   Prefs bookPrefs;
   prefsPinned = loadPrefs(epub, bookPrefs);
   fontPinned = prefsPinned && bookPrefs.publisherFonts != BOOK_FONT_UNSET;
@@ -177,6 +184,10 @@ void ReaderBookSettings::storeTextProfile() {
 }
 
 bool ReaderBookSettings::restoreGlobals(const Epub& epub) {
+  if (FontInstaller::deletionCount() != fontDeletionsOnOpen) {
+    forgetDeletedFont(globalPrefs.sdFontFamilyName);
+    forgetDeletedFont(latinProfile.sdFontFamilyName);
+  }
   const Prefs current = capturePrefs();
   Prefs existing;
   if (!loadPrefs(epub, existing) || !(existing == current)) {

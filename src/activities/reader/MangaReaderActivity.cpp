@@ -242,7 +242,6 @@ void MangaReaderActivity::loadCurrentPagePanels() {
       viewMode = ViewMode::PanelZoom;
     }
   }
-  updateBookmarkFlag();
 }
 
 std::string MangaReaderActivity::panelCropPath(const int panelIdx) const {

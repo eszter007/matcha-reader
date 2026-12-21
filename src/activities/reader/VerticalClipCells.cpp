@@ -33,14 +33,18 @@ bool VerticalCellOffsets::cellText(const size_t i, uint32_t& codepoints) const {
 bool VerticalCellOffsets::next(const size_t i, uint32_t& start, uint32_t& codepoints) {
   if (!cellText(i, codepoints)) return false;
   start = textOffsetNear(page_.glyphs[i].textOffsetLow, offset_);
-  // A gaiji's replacement takes no offset: its cells end where the next one starts.
+  // A gaiji's replacement takes no offset: its cells end where the next one starts. After the page's last
+  // cell, the next page's start ends the cell. A run is not cut there: its text can continue on the next page.
+  const VerticalGlyph& g = page_.glyphs[i];
+  const bool run = g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun;
+  uint32_t nextStart = run ? UINT32_MAX : page_.nextPageTextOffset;
   for (size_t j = i + 1; j < page_.glyphs.size(); j++) {
     uint32_t ignored = 0;
     if (!cellText(j, ignored)) continue;
-    const uint32_t nextStart = textOffsetNear(page_.glyphs[j].textOffsetLow, start);
-    codepoints = std::min(codepoints, nextStart - start);
+    nextStart = textOffsetNear(page_.glyphs[j].textOffsetLow, start);
     break;
   }
+  if (nextStart >= start) codepoints = std::min(codepoints, nextStart - start);
   offset_ = start + codepoints;
   return true;
 }

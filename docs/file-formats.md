@@ -796,6 +796,11 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 171
+
+No change to the records. In a table cell, a space after a link is kept. Text offsets are the same as before.
+Cached chapters are laid out again.
+
 ### Version 170
 
 A glyph record's `byteOffset` field (u32) now holds two values: the byte offset in the run's text in bits 0 to

@@ -162,7 +162,8 @@ namespace {
 // v170: a glyph record's byteOffset field holds the byte offset in its low 20 bits and the low 12 bits of
 // the glyph's text offset above them. Text offsets count as horizontal books count them: no <br>, entities
 // included (also inside <rt>), a gaiji replacement not.
-constexpr uint8_t VSECTION_FILE_VERSION = 170;
+// v171: no format change. Text after a link in a table cell keeps its leading space.
+constexpr uint8_t VSECTION_FILE_VERSION = 171;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -399,12 +400,12 @@ struct TextExtractor {
   }
   // The text in currentText is a gaiji's replacement (see RubyRun::textCounted).
   bool gaijiText = false;
-  // The last character of a gaiji's run, which the text after it goes on from (see joinCellLines()).
-  char gaijiEnd = '\t';
+  // The last character of the run that currentText goes on from, after a link or a gaiji (see joinCellLines()).
+  char runEnd = '\t';
   // The source's line ends are no columns in a cell: one after a Latin word is a space.
   void joinCellLines(const size_t from) {
     for (size_t i = from; i < currentText.size(); i++) {
-      const char before = i > 0 ? currentText[i - 1] : gaijiEnd;
+      const char before = i > 0 ? currentText[i - 1] : runEnd;
       const bool afterSpace = strchr(" \t\x10\v\f", before) != nullptr;
       char& c = currentText[i];
       if (c == '\n' || c == '\r' || (c == ' ' && afterSpace)) c = before > ' ' && before < 0x7f ? ' ' : '\t';
@@ -790,16 +791,18 @@ struct TextExtractor {
   // Closes the run where a link starts or ends. The text goes on, as if the link were not there.
   void flushCurrentTextAtLink() {
     const bool continues = !currentText.empty() || splitBytes > 0 || textContinues;
+    const char end = currentText.empty() ? runEnd : currentText.back();
     flushCurrentText();
     // Each link leaves runs behind without currentText ever growing (see SOFT_FLUSH_RUNS).
     if (currentRuns.size() >= SOFT_FLUSH_RUNS) emitRuns(false);
     textContinues = continues;
+    if (continues) runEnd = end;
   }
 
   void flushCurrentText() {
     textContinues = false;
     splitBytes = 0;
-    gaijiEnd = '\t';
+    runEnd = '\t';
     const bool counted = !gaijiText;
     gaijiText = false;
     if (currentText.empty()) return;
@@ -1246,7 +1249,6 @@ struct TextExtractor {
         self->currentText += replacement;
         self->noteText();
         self->flushCurrentTextAtLink();
-        if (!replacement.empty()) self->gaijiEnd = replacement.back();
       } else if (src && src[0] != '\0') {
         // Complete the paragraph built so far, then emit the image in document order. (For the
         // rare mid-paragraph image this places the partial text before the image, where the old
@@ -3746,6 +3748,15 @@ bool VerticalSection::buildBroken() const { return build_ && build_->sink.failed
 
 const VerticalPage* VerticalSection::getPage() const { return getPage(currentPage); }
 
+void VerticalSection::readNextPageStart(HalFile& file, const int pageIndex, VerticalPage& page) const {
+  page.nextPageTextOffset = UINT32_MAX;
+  const auto next = static_cast<size_t>(pageIndex) + 1;
+  uint32_t offset = 0;
+  if (next < pageOffsets_.size() && file.seek(pageOffsets_[next]) && serialization::readPod(file, offset)) {
+    page.nextPageTextOffset = offset;
+  }
+}
+
 const VerticalPage* VerticalSection::getPage(int pageIndex) const {
   lastReadHeapRefused_ = false;  // an earlier refusal must not explain this read's failure
   if (pageIndex < 0 || pageIndex >= static_cast<int>(pageOffsets_.size())) {
@@ -3771,6 +3782,7 @@ const VerticalPage* VerticalSection::getPage(int pageIndex) const {
       return nullptr;
     }
     result = readPage(out, loadedPage_);
+    readNextPageStart(out, pageIndex, loadedPage_);
     if (!out.seek(endPos)) {
       LOG_ERR("VSC", "Failed to seek back to build position after page read-back");
       build_->sink.failed = true;  // the write cursor is lost; the next slice fails the build cleanly
@@ -3786,6 +3798,7 @@ const VerticalPage* VerticalSection::getPage(int pageIndex) const {
       return nullptr;
     }
     result = readPage(file, loadedPage_);
+    readNextPageStart(file, pageIndex, loadedPage_);
     file.close();
   }
   // Tell the reader whether a nullptr means "transient low heap, keep the cache" or a genuine

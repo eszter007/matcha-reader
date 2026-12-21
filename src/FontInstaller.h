@@ -63,6 +63,12 @@ class FontInstaller {
   /// Clears the reader and UI font settings that name the family, ignoring case, also when its
   /// folder is already gone.
   static Error deleteFamily(const char* familyName);
+  /// How many families deleteFamily() removed since start. A font name copied before this count
+  /// changed may name one of them: isFamilyOnCard() tells.
+  static uint32_t deletionCount();
+  static bool isFamilyOnCard(const char* familyName) {
+    return SdCardFontRegistry::findFamilyRoot(familyName) != nullptr;
+  }
 
   /// Check whether a family name already exists in the registry.
   bool isFamilyInstalled(const char* familyName) const;

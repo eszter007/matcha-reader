@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "CrossPointSettings.h"
+#include "FontInstaller.h"
 #include "ReaderBookSettings.h"
 
 namespace {
@@ -16,6 +17,17 @@ constexpr char PREFS[] = "/cache/readerprefs.bin";
 constexpr char LANGUAGE[] = "/cache/language.bin";
 
 void setFont(const char* name) { strncpy(SETTINGS.sdFontFamilyName, name, sizeof(SETTINGS.sdFontFamilyName) - 1); }
+
+// What FontInstaller::deleteFamily() does to the card and the settings.
+void deleteFamily(const char* name) {
+  fake_fonts::onCard.erase(name);
+  fake_fonts::deletions++;
+  if (strcmp(SETTINGS.sdFontFamilyName, name) == 0) SETTINGS.sdFontFamilyName[0] = '\0';
+  if (strcmp(SETTINGS.latinHeld.sdFontFamilyName, name) == 0) SETTINGS.latinHeld.sdFontFamilyName[0] = '\0';
+  for (auto& profile : SETTINGS.scriptTextProfiles) {
+    if (strcmp(profile.sdFontFamilyName, name) == 0) profile.sdFontFamilyName[0] = '\0';
+  }
+}
 
 std::string repeated(const std::string& text, const int times) {
   std::string out;
@@ -28,6 +40,8 @@ class ReaderBookSettingsTest : public testing::Test {
   void SetUp() override {
     fake::reset();
     SETTINGS = CrossPointSettings{};
+    fake_fonts::onCard = {"Lora", "Inter"};
+    fake_fonts::deletions = 0;
   }
 
   // The reader's open sequence. `afterFontLoad` stands for a font load that changes a setting.
@@ -183,6 +197,42 @@ TEST_F(ReaderBookSettingsTest, UnreadablePrefsLeaveTheGlobals) {
     EXPECT_EQ(SETTINGS.liveTextProfile(), CrossPointSettings::TextProfile{});
     EXPECT_EQ(SETTINGS.screenMargin, 5);
   }
+}
+
+TEST_F(ReaderBookSettingsTest, AFontDeletedWhileTheBookIsOpenDoesNotComeBack) {
+  const Epub latin = latinBook();
+  const Epub japanese = japaneseBook();
+  for (const bool pinnedFont : {false, true}) {
+    for (const Epub* epub : {&latin, &japanese}) {
+      SCOPED_TRACE(std::string(epub->language) + (pinnedFont ? " pinned" : ""));
+      fake::reset();
+      SETTINGS = CrossPointSettings{};
+      setFont("Lora");
+      fake_fonts::onCard = {"Lora", "Inter"};
+      if (pinnedFont) {
+        ReaderBookSettings first;
+        open(first, *epub);
+        setFont("Inter");
+        first.restoreGlobals(*epub);
+      }
+      ReaderBookSettings book;
+      open(book, *epub);
+      deleteFamily("Lora");
+      book.restoreGlobals(*epub);
+      EXPECT_STREQ(SETTINGS.sdFontFamilyName, "");
+      EXPECT_STREQ(SETTINGS.textProfile(Id::Latin).sdFontFamilyName, "");
+    }
+  }
+}
+
+TEST_F(ReaderBookSettingsTest, AMissingFontIsKeptWhenNothingWasDeleted) {
+  setFont("Lora");
+  fake_fonts::onCard.clear();  // the card did not answer
+  const Epub epub = japaneseBook();
+  ReaderBookSettings book;
+  open(book, epub);
+  book.restoreGlobals(epub);
+  EXPECT_STREQ(SETTINGS.sdFontFamilyName, "Lora");
 }
 
 TEST_F(ReaderBookSettingsTest, VerticalChoiceThatMatchesTheSettingIsCleared) {

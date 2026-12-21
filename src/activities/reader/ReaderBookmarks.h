@@ -14,8 +14,8 @@ struct BookmarkMatch {
 };
 
 // The open book's bookmarks as a reader holds them, whether the shown page has one, and the
-// "Bookmark added/removed" message. Books are keyed by the path BookmarkFile takes.
-// A toggle is removeMatching(), then add() when it removed nothing, then save().
+// "Bookmark added/removed" message, or the message that the save failed. Books are keyed by the path BookmarkFile
+// takes. A toggle is removeMatching(), then add() when it removed nothing, then save().
 class ReaderBookmarks {
  public:
   bool empty() const { return list.empty(); }
@@ -23,7 +23,7 @@ class ReaderBookmarks {
   // For code that corrects saved bookmarks in place and saves them itself (SavedVerticalTextCheck).
   std::vector<BookmarkEntry>& entries() { return list; }
 
-  // Clears the list and the page flag.
+  // Clears the list, the page flag and a failed save.
   void clear();
   // Replaces the list with the saved one. The page flag is left to updatePageFlag().
   void load(const std::string& bookKey);
@@ -34,19 +34,26 @@ class ReaderBookmarks {
   bool removeMatching(const BookmarkMatch& match);
   // Puts a bookmark for the shown page first in the list.
   void add(const BookmarkEntry& entry);
-  bool save(const std::string& bookKey) const;
+  // When the save fails, the list and the page flag go back to what the file holds, so the reader menu
+  // offers the bookmarks the list screen reads. When the file cannot be read, the list stays as it is,
+  // without the bookmark the failed toggle added.
+  bool save(const std::string& bookKey, const BookmarkMatch& match);
 
   void showMessage();
   // True once, when the message has been up for durationMs: the page needs a redraw without it.
   bool expireMessage(unsigned long durationMs);
   bool messageVisible() const { return messageShown; }
-  // Says whether the last change added or removed a bookmark.
-  StrId messageText() const { return lastRemoved ? StrId::STR_BOOKMARK_REMOVED : StrId::STR_BOOKMARK_ADDED; }
+  // Says whether the last change added or removed a bookmark, or could not be saved.
+  StrId messageText() const {
+    if (saveFailed) return StrId::STR_DICT_WRITE_FAILED;
+    return lastRemoved ? StrId::STR_BOOKMARK_REMOVED : StrId::STR_BOOKMARK_ADDED;
+  }
 
  private:
   std::vector<BookmarkEntry> list;
   bool pageFlag = false;
   bool lastRemoved = false;
+  bool saveFailed = false;
   bool messageShown = false;
   unsigned long messageTime = 0UL;
 };

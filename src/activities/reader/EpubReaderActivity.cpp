@@ -7881,7 +7881,7 @@ void EpubReaderActivity::addBookmark() {
     bookmarks_.add(entry);
   }
 
-  if (!bookmarks_.save(epub->getPath())) {
+  if (!bookmarks_.save(epub->getPath(), {&at, &bookmarkMatchesProgress})) {
     LOG_ERR("ERS", "Failed to save bookmarks");
   }
   requestUpdate();

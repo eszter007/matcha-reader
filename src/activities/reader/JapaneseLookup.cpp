@@ -78,8 +78,8 @@ void HeapCare::releaseBeforeRead(GfxRenderer& renderer) {
   }
 }
 
-bool HeapCare::entryDropped(const bool hasResult, const std::string& definition) {
-  return DictIndex::consumeHeapLimited() && (!hasResult || definition.empty());
+bool HeapCare::entryDropped(const bool hasResult, const bool hasText) {
+  return DictIndex::consumeHeapLimited() && (!hasResult || !hasText);
 }
 
 void HeapCare::releaseAfterDrop(GfxRenderer& renderer, const char* tag) {

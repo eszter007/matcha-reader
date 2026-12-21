@@ -35,8 +35,9 @@ class HeapCare {
   static void releaseBeforeRead(GfxRenderer& renderer);
 
   // After a lookup: true when the dictionary dropped a found entry for want of heap. The caller
-  // then releases all font memory (releaseAfterDrop) and looks up once more.
-  static bool entryDropped(bool hasResult, const std::string& definition);
+  // then releases all font memory (releaseAfterDrop) and looks up once more. `hasText`: the
+  // result has definition text, which a merge skipped for heap still leaves.
+  static bool entryDropped(bool hasResult, bool hasText);
   static void releaseAfterDrop(GfxRenderer& renderer, const char* tag);
 
  private:

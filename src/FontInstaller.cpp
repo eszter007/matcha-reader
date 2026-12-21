@@ -10,6 +10,10 @@
 #include <cstring>
 #include <string>
 
+namespace {
+uint32_t deletedFamilies = 0;
+}  // namespace
+
 FontInstaller::FontInstaller(const SdCardFontRegistry& registry) : registry_(registry) {}
 
 bool FontInstaller::isValidFamilyName(const char* name) {
@@ -228,9 +232,11 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
     SETTINGS.saveToFile();
     LOG_DBG("FONT", "Cleared font settings naming deleted family: %s", familyName);
   }
-
+  deletedFamilies++;
   return Error::OK;
 }
+
+uint32_t FontInstaller::deletionCount() { return deletedFamilies; }
 
 bool FontInstaller::isFamilyInstalled(const char* familyName) const {
   return registry_.findFamily(familyName) != nullptr;

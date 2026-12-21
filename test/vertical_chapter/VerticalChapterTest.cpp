@@ -478,6 +478,14 @@ TEST_F(VerticalChapter, BlocksInACell) {
   EXPECT_EQ(columns(), (Columns{"[0:•]1:一二", "[0:•]1:三"}));
 }
 
+TEST_F(VerticalChapter, ALinkInACellKeepsTheSpacesAroundIt) {
+  build("<p>a <a href=\"x.xhtml\">b</a> c</p>", "", 2000);
+  const Columns paragraph = columns();
+  cacheName = "cell";
+  build("<table><tr><td>a <a href=\"x.xhtml\">b</a> c</td></tr></table>", "", 2000);
+  EXPECT_EQ(columns(), paragraph);
+}
+
 // The layout gets a chapter in batches of about 160 characters: the lengths move the end of one past the text.
 TEST_F(VerticalChapter, SpacesAtTheEndOfABatchOpenNoColumn) {
   for (int length = 1; length < 9; length++) {
@@ -713,6 +721,30 @@ TEST_F(VerticalChapter, AGaijiTakesNoTextPosition) {
   verticalTextSearch::Range range;
   ASSERT_EQ(verticalTextSearch::find(*section, "一二", 0, range), verticalTextSearch::Found::Yes);
   EXPECT_EQ(range.end, 2u);
+}
+
+// A gaiji that ends a page holds no text either: it does not take the next page's first character.
+TEST_F(VerticalChapter, AGaijiAtTheEndOfAPageTakesNoTextPosition) {
+  std::string full = "<p>";
+  for (int i = 0; i < 400; i++) full += "一";
+  build(full + "</p>");
+  const size_t perPage = section->getPage(0)->glyphs.size();
+  ASSERT_GT(perPage, 1u);
+  std::string body = "<p>";
+  for (size_t i = 1; i < perPage; i++) body += "一";
+  cacheName = "gaiji";
+  build(body + "<img class=\"gaiji\" src=\"g.png\" alt=\"甲\"/>二三</p>");
+  const auto end = static_cast<uint32_t>(perPage - 1);
+  ASSERT_EQ(section->getVisibleTextOffsetForPage(1), end);
+  const VerticalPage* page = section->getPage(0);
+  ASSERT_NE(page, nullptr);
+  ASSERT_EQ(page->glyphs.back().codepoint, U'甲');
+  VerticalCellOffsets offsets(*page);
+  uint32_t start = 0;
+  uint32_t codepoints = 0;
+  for (size_t i = 0; i < page->glyphs.size(); i++) offsets.next(i, start, codepoints);
+  EXPECT_EQ(start, end);
+  EXPECT_EQ(codepoints, 0u);
 }
 
 // The same text as far on the other side is just as likely, even past the places compared first.

@@ -211,6 +211,8 @@ struct VerticalPage {
   // so the two are directly comparable. This is what makes a vertical/horizontal switch land on
   // the page holding the same sentence rather than on a proportional guess.
   uint32_t visibleTextOffset = 0;
+  // Where the next page's text starts, read with the page and not saved in it. UINT32_MAX when not known.
+  uint32_t nextPageTextOffset = UINT32_MAX;
   std::vector<VerticalGlyph> glyphs;
   std::vector<VerticalBoxRect> boxes;
   std::vector<VerticalPageLink> links;
