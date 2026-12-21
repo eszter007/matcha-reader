@@ -39,6 +39,7 @@
 
 #include "../../BookFonts.h"
 #include "BookmarkEntry.h"
+#include "ChapterBuildGate.h"
 #include "ChapterListActivity.h"
 #include "ClipSelectionActivity.h"
 #include "ClippingStore.h"
@@ -507,26 +508,10 @@ bool EpubReaderActivity::buildHeapBelowFloors() {
 }
 
 bool EpubReaderActivity::buildTickHeapGate() {
-  if (buildHeapPauseGeneration_ != buildGeneration_) {
-    buildHeapPauseGeneration_ = buildGeneration_;
-    buildHeapPausedSinceMs_ = 0;
-    buildHeapPauseReleased_ = false;
-  }
   // Below the floors: the tick is deferrable, so wait -- page-turn transients free up between
-  // turns. Once per pause, trade the reloadable caches first. Track the paused state so
-  // skipLoopDelay() stops pinning the CPU at full speed while no build work happens.
-  if (buildHeapBelowFloors() && !buildHeapPauseReleased_) {
-    glyphWarm_.releaseRenderMemory();
-    buildHeapPauseReleased_ = true;
-  }
-  buildHeapPaused = buildHeapBelowFloors();
-  if (!buildHeapPaused) {
-    buildHeapPausedSinceMs_ = 0;
-    buildHeapPauseReleased_ = false;
-  } else if (buildHeapPausedSinceMs_ == 0) {
-    buildHeapPausedSinceMs_ = millis();
-  }
-  return !buildHeapPaused;
+  // turns. Once per pause, trade the reloadable caches first.
+  if (buildPolicy_.takeRelease(buildHeapBelowFloors())) glyphWarm_.releaseRenderMemory();
+  return buildPolicy_.mayRun(buildHeapBelowFloors(), millis());
 }
 
 bool EpubReaderActivity::startSectionBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {
@@ -536,7 +521,7 @@ bool EpubReaderActivity::startSectionBuild(const ReaderRenderSpec& spec, const s
 
 bool EpubReaderActivity::suspendSectionBuild() {
   const bool pagesLeft = section->suspendBuild();
-  buildGeneration_++;
+  buildPolicy_.suspended();
   if (pagesLeft) return true;
   LOG_ERR("ERS", "Suspended build kept no pages; laying the chapter out again");
   placeToOpen.setPage(section->currentPage);
@@ -890,7 +875,7 @@ void EpubReaderActivity::stepGlyphPrewarm() {
 void EpubReaderActivity::stepPartialExtension() {
   RenderLock lock{RenderLock::Try{}};
   if (lock.held() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
-      !extensionGivenUp() && !bleturner::holdsHeap() && overlay == Overlay::None &&
+      !buildPolicy_.givenUp(currentSpineIndex) && !bleturner::holdsHeap() && overlay == Overlay::None &&
       section->currentPage + partialRebuildStartMargin(section->pageCount) >= static_cast<int>(section->pageCount) &&
       !buildHeapBelowFloors()) {
     // Reuse the last render's viewport so the extension paginates identically to the partial.
@@ -905,7 +890,7 @@ void EpubReaderActivity::stepPartialExtension() {
     if (!started) {
       // Not fatal: the partial keeps serving its pages; crossing the watermark falls back to
       // the blocking extension in layOutPageToShow(). Don't retry every tick.
-      partialRebuildStartFailed = true;
+      buildPolicy_.extensionStartFailed();
       LOG_ERR("ERS", "Failed to start deferred partial extension build");
     } else {
       LOG_DBG("ERS", "Reader near partial watermark (%d/%d), resuming extension build", section->currentPage,
@@ -976,7 +961,7 @@ void EpubReaderActivity::stepSectionBuild() {
       }
       if (!built) {
         LOG_ERR("ERS", "Background section build failed");
-        backgroundBuildFailedSpine = currentSpineIndex;
+        buildPolicy_.backgroundFailed(currentSpineIndex);
         placeToOpen.setPage(section->currentPage);
         section.reset();
         requestUpdate();
@@ -985,22 +970,15 @@ void EpubReaderActivity::stepSectionBuild() {
         // real page count, so re-render at the remapped page. No-op for an unchanged resume.
         requestUpdate();
       }
-    } else if (millis() - buildHeapPausedSinceMs_ >= BACKGROUND_BUILD_STALL_MS) {
+    } else if (buildPolicy_.stalled(millis())) {
       LOG_INF("ERS", "Background build stalled on heap (free=%u maxAlloc=%u); suspending it", ESP.getFreeHeap(),
               ESP.getMaxAllocHeap());
+      // The partial serves its pages and crossing its watermark extends it in layOutPageToShow().
       suspendSectionBuild();
-      // Not a failure: the partial serves its pages and crossing its watermark extends it in
-      // layOutPageToShow(). The lazy background restart waits until the heap recovers, a bounded number
-      // of times, so a build that keeps stalling stops retrying.
-      if (stallRestartsLeft > 0) {
-        stallRestartsLeft--;
-      } else {
-        partialRebuildStartFailed = true;
-      }
+      buildPolicy_.suspendedForStall();
       // Redraw with the heap back: a picture the page deferred is decoded by the warm that
       // follows a render, and nothing else would render until the next key press.
       requestUpdate();
-      buildHeapPaused = false;
     }
   }
 }
@@ -1011,21 +989,19 @@ void EpubReaderActivity::stepParkedBuild() {
   RenderLock lock{RenderLock::Try{}};
   if (!lock.held() || !section || overlay != Overlay::None || lastRenderCompleteMs == 0) return;
   const ParkedBuild build{.open = section->isBuilding(),
-                          .gaveUp = currentSpineIndex == backgroundBuildFailedSpine,
+                          .gaveUp = buildPolicy_.backgroundFailedIn(currentSpineIndex),
                           .radioWaits = radioReleasedForBuild.load() || bleturner::holdsHeap(),
                           .turnWaiting = autoTurn.isActive() || pendingManualTurn != 0 || inputHeld() ||
                                          mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased() ||
                                          section->currentPage >= static_cast<int>(section->pageCount),
                           .restingMs = static_cast<uint32_t>(millis() - lastRenderCompleteMs)};
-  if (!parkedBuildPolicy.shouldClose(build)) return;
+  if (!buildPolicy_.shouldClose(build)) return;
   LOG_DBG("ERS", "Closing the parked chapter build for the Bluetooth radio");
   const int page = section->currentPage;
   // Read back: a card that filled up can leave a file without its last pages.
   const bool pageSaved =
       suspendSectionBuild() && page < static_cast<int>(section->pageCount) && section->loadPage(page);
-  parkedBuildPolicy.closed(pageSaved);
-  // The next layout starts from the beginning: let it lay out pages ahead again, or every turn costs one.
-  lookAheadFailed_ = false;
+  buildPolicy_.closed(pageSaved);
 }
 
 bool EpubReaderActivity::runBackgroundWork() {
@@ -2614,7 +2590,8 @@ void EpubReaderActivity::onReturnFromEndOfBook() {
 // total never stops being an estimate. Not while the radio holds the heap, and not in a spine
 // whose background build failed.
 bool EpubReaderActivity::backgroundBuildWanted() const {
-  return section && section->isBuilding() && !bleturner::holdsHeap() && currentSpineIndex != backgroundBuildFailedSpine;
+  return section && section->isBuilding() && !bleturner::holdsHeap() &&
+         !buildPolicy_.backgroundFailedIn(currentSpineIndex);
 }
 
 void EpubReaderActivity::onLeaving() { readerLeaving.store(true, std::memory_order_relaxed); }
@@ -2652,7 +2629,7 @@ bool EpubReaderActivity::openHorizontalSection() {
   // makeUniqueNoThrow, not bare new: with -fno-exceptions a failed new aborts the firmware
   // instead of returning null, and this allocation can land on a badly fragmented heap.
   section = makeUniqueNoThrow<Section>(epub, currentSpineIndex, renderer);
-  buildGeneration_++;
+  buildPolicy_.opened();
   if (!section) {
     LOG_ERR("ERS", "OOM allocating Section");
     // Mark this spine failed so render() stops retrying the same allocation every frame --
@@ -2662,11 +2639,6 @@ bool EpubReaderActivity::openHorizontalSection() {
     return false;
   }
 
-  // Fresh section, fresh chance: a failed lazy extension start in a previous
-  // section must not suppress watermark-triggered rebuilds for this one.
-  partialRebuildStartFailed = false;
-  lookAheadFailed_ = false;
-  stallRestartsLeft = MAX_STALL_RESTARTS;
   return true;
 }
 
@@ -2900,7 +2872,7 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
     LOG_ERR("ERS", "Failed to start section build");
     buildPopupPending = false;
     if (pageSaved()) {
-      partialRebuildStartFailed = true;
+      buildPolicy_.extensionStartFailed();
       return true;
     }
     failedSectionSpineIndex = currentSpineIndex;
@@ -2925,11 +2897,11 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
     // cannot power the EEGO A4 panel down; left powered it fuzzes.
     if (BoardConfig::isEegoA4()) display.controllerIdle();
     const bool knownPage = !anchorJump && !textTarget.has_value();
-    if (!section->buildSomeMore(knownPage ? buildStepTo(target) : BUILD_PAGES_PER_CHUNK)) {
+    if (!section->buildSomeMore(knownPage ? buildStepTo(target) : SectionBuildPolicy::PAGES_PER_CHUNK)) {
       LOG_ERR("ERS", "Failed during incremental section build");
       failedSectionSpineIndex = currentSpineIndex;
       // The page that failed may be one behind the page to open: the next try builds only up to that page.
-      openingFailedSpine = currentSpineIndex;
+      buildPolicy_.openingFailed(currentSpineIndex);
       section.reset();
       buildPopupPending = false;
       showBuildError();
@@ -2941,14 +2913,13 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
 }
 
 int EpubReaderActivity::buildStepTo(const int page) const {
-  if (!extensionGivenUp() && currentSpineIndex != openingFailedSpine) return BUILD_PAGES_PER_CHUNK;
-  return std::clamp(page + 1 - static_cast<int>(section->pageCount), 1, BUILD_PAGES_PER_CHUNK);
+  return buildPolicy_.pagesPerStep(currentSpineIndex, page, section->pageCount);
 }
 
 void EpubReaderActivity::giveUpLayingOutPage(const int lastReadable, const char* message) {
   buildPopupPending = false;
   // A refusal by the Bluetooth radio, the only one with a message, says nothing about the chapter.
-  if (!message) backgroundBuildFailedSpine = currentSpineIndex;
+  if (!message) buildPolicy_.backgroundFailed(currentSpineIndex);
   // Further than one page is a jump: its target stays the place to open.
   const bool turned = lastReadable >= 0 && section->currentPage == lastReadable + 1;
   const int page = turned ? lastReadable : section->currentPage;
@@ -2980,8 +2951,9 @@ bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
   // so the indexing popup shows only once the wait passes BUILD_POPUP_DEADLINE_MS. When no
   // background build will follow, build a window ahead so the next turns don't wait again.
   if (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
-    const bool noBackgroundBuild = extensionGivenUp() || buildHeapBelowFloors() || bleturner::holdsHeap();
-    int extendTo = section->currentPage + (noBackgroundBuild && !lookAheadFailed_ ? BUILD_WINDOW_AHEAD : 0);
+    const bool noBackgroundBuild =
+        buildPolicy_.givenUp(currentSpineIndex) || buildHeapBelowFloors() || bleturner::holdsHeap();
+    int extendTo = section->currentPage + (noBackgroundBuild && buildPolicy_.mayLookAhead() ? BUILD_WINDOW_AHEAD : 0);
     const unsigned long extendStartMs = millis();
     bool popupArmed = false;
     while (section->isPartial() && section->currentPage >= static_cast<int>(section->pageCount)) {
@@ -3003,8 +2975,7 @@ bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
           LOG_ERR("ERS", "Failed during incremental section build");
           if (extendTo > section->currentPage && section->isPartial()) {
             // The page that failed may be one of those ahead: once more, up to the page asked for.
-            lookAheadFailed_ = true;
-            backgroundBuildFailedSpine = currentSpineIndex;
+            buildPolicy_.lookAheadFailed(currentSpineIndex);
             extendTo = section->currentPage;
             break;
           }
@@ -3014,9 +2985,8 @@ bool EpubReaderActivity::layOutPageToShow(const ReaderRenderSpec& renderSpec) {
       }
     }
     buildPopupPending = false;
-    if (currentSpineIndex == backgroundBuildFailedSpine && parkedBuildPolicy.takeRetry()) {
+    if (buildPolicy_.takeRetry(currentSpineIndex)) {
       LOG_DBG("ERS", "Trying the rest of the chapter in the background again");
-      backgroundBuildFailedSpine = -1;
     }
   }
   // For an in-progress incremental build, make sure the page we're about to show has been laid out.

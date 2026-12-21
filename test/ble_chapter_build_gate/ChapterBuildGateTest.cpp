@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "activities/reader/ChapterBuildGate.h"
+#include "activities/reader/SectionBuildPolicy.h"
 
 namespace {
 bleturner::Status radio() { return bleturner::Status{}; }
@@ -140,4 +141,112 @@ TEST(ParkedBuildPolicy, AFailedSaveEndsTheClosing) {
   EXPECT_FALSE(policy.takeRetry());
   policy = {};  // another chapter or layout
   EXPECT_TRUE(policy.shouldClose(parked()));
+}
+
+namespace {
+constexpr int SPINE = 4;
+constexpr int CHUNK = SectionBuildPolicy::PAGES_PER_CHUNK;
+
+SectionBuildPolicy opened() {
+  SectionBuildPolicy policy;
+  policy.opened();
+  return policy;
+}
+}  // namespace
+
+TEST(SectionBuildPolicy, AFailedBackgroundBuildStopsOnlyItsChapter) {
+  SectionBuildPolicy policy = opened();
+  EXPECT_FALSE(policy.givenUp(SPINE));
+  policy.backgroundFailed(SPINE);
+  policy.opened();  // the reader left and came back
+  EXPECT_TRUE(policy.givenUp(SPINE));
+  EXPECT_FALSE(policy.givenUp(SPINE + 1));
+  EXPECT_TRUE(policy.mayLookAhead());
+  policy.forget();
+  EXPECT_FALSE(policy.givenUp(SPINE));
+}
+
+TEST(SectionBuildPolicy, AFailedExtensionStartCountsForThatSectionOnly) {
+  SectionBuildPolicy policy = opened();
+  policy.extensionStartFailed();
+  EXPECT_TRUE(policy.givenUp(SPINE));
+  EXPECT_FALSE(policy.backgroundFailedIn(SPINE));  // a build that is open goes on
+  policy.opened();
+  EXPECT_FALSE(policy.givenUp(SPINE));
+}
+
+TEST(SectionBuildPolicy, AfterAFailureNoPageMoreThanNeededIsLaidOut) {
+  SectionBuildPolicy policy = opened();
+  EXPECT_EQ(policy.pagesPerStep(SPINE, 10, 10), CHUNK);
+  policy.openingFailed(SPINE);
+  EXPECT_EQ(policy.pagesPerStep(SPINE, 10, 10), 1);
+  EXPECT_EQ(policy.pagesPerStep(SPINE, 12, 10), 3);
+  EXPECT_EQ(policy.pagesPerStep(SPINE, 90, 10), CHUNK);
+  EXPECT_EQ(policy.pagesPerStep(SPINE, 3, 10), 1);
+  EXPECT_FALSE(policy.givenUp(SPINE));  // the background build still runs
+  EXPECT_EQ(policy.pagesPerStep(SPINE + 1, 10, 10), CHUNK);
+  policy.forget();
+  policy.backgroundFailed(SPINE);
+  EXPECT_EQ(policy.pagesPerStep(SPINE, 10, 10), 1);
+}
+
+TEST(SectionBuildPolicy, AFailureAheadEndsLookingAheadUntilTheNextLayout) {
+  SectionBuildPolicy policy = opened();
+  policy.lookAheadFailed(SPINE);
+  EXPECT_FALSE(policy.mayLookAhead());
+  EXPECT_TRUE(policy.backgroundFailedIn(SPINE));
+  policy.closed(/*pageSaved=*/true);
+  EXPECT_TRUE(policy.mayLookAhead());
+  EXPECT_FALSE(policy.takeRetry(SPINE + 1));
+  EXPECT_TRUE(policy.takeRetry(SPINE));
+  EXPECT_FALSE(policy.backgroundFailedIn(SPINE));
+  EXPECT_FALSE(policy.takeRetry(SPINE));
+}
+
+TEST(SectionBuildPolicy, ALowHeapPausesTheBuildAndReleasesTheCachesOnce) {
+  SectionBuildPolicy policy = opened();
+  EXPECT_FALSE(policy.takeRelease(false));
+  EXPECT_TRUE(policy.mayRun(false, 1000));
+  EXPECT_FALSE(policy.paused());
+  EXPECT_TRUE(policy.takeRelease(true));
+  EXPECT_FALSE(policy.mayRun(true, 1000));
+  EXPECT_TRUE(policy.paused());
+  EXPECT_FALSE(policy.takeRelease(true));
+  EXPECT_FALSE(policy.mayRun(true, 3999));
+  EXPECT_FALSE(policy.stalled(3999));
+  EXPECT_TRUE(policy.stalled(4000));
+  EXPECT_TRUE(policy.mayRun(false, 4000));  // the pause is over
+  EXPECT_TRUE(policy.takeRelease(true));
+  EXPECT_FALSE(policy.mayRun(true, 5000));
+  EXPECT_FALSE(policy.stalled(7999));
+}
+
+TEST(SectionBuildPolicy, ANewBuildDoesNotInheritThePause) {
+  SectionBuildPolicy policy = opened();
+  const auto pause = [&] {
+    EXPECT_TRUE(policy.takeRelease(true));
+    policy.mayRun(true, 1000);
+  };
+  pause();
+  policy.suspended();
+  pause();
+  policy.opened();
+  EXPECT_TRUE(policy.takeRelease(true));
+  policy.mayRun(true, 9000);
+  EXPECT_FALSE(policy.stalled(9001));
+}
+
+TEST(SectionBuildPolicy, ABuildThatKeepsStallingIsGivenUp) {
+  SectionBuildPolicy policy = opened();
+  for (int stall = 0; stall < 3; stall++) {
+    EXPECT_FALSE(policy.givenUp(SPINE)) << stall;
+    policy.takeRelease(true);
+    policy.mayRun(true, 1000);
+    policy.suspended();
+    policy.suspendedForStall();
+    EXPECT_FALSE(policy.paused());
+  }
+  EXPECT_TRUE(policy.givenUp(SPINE));
+  policy.opened();
+  EXPECT_FALSE(policy.givenUp(SPINE));
 }

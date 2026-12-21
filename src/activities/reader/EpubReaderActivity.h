@@ -14,7 +14,6 @@
 #include "AutoPageTurn.h"
 #include "BookPageTotals.h"
 #include "BookmarkEntry.h"
-#include "ChapterBuildGate.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
@@ -40,6 +39,7 @@
 #include "ReaderToolbarUi.h"
 #include "RenderYield.h"
 #include "SavedVerticalTextCheck.h"
+#include "SectionBuildPolicy.h"
 #include "VerticalChapterLoad.h"
 #include "components/OptionPopup.h"
 #include "util/SentenceMining.h"
@@ -96,9 +96,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // After a layout change or a move to another place every kind of build may be tried again.
   void forgetChapterFailures() {
     forgetLoadFailure();
-    backgroundBuildFailedSpine = -1;
-    openingFailedSpine = -1;
-    parkedBuildPolicy = {};
+    buildPolicy_.forget();
     nextChapterBuild_.forgetFailures();
   }
   int currentSpineIndex = 0;
@@ -232,17 +230,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // would paginate differently than the partial being extended). 0 = no render yet.
   uint16_t buildViewportWidth = 0;
   uint16_t buildViewportHeight = 0;
-  // Set when the lazy extension start failed, so loop() doesn't retry (and log) every
-  // tick; the blocking extension in layOutPageToShow() remains the fallback past the watermark.
-  bool partialRebuildStartFailed = false;
-  // Laying out pages ahead failed in this section: from now on only the page asked for.
-  bool lookAheadFailed_ = false;
-  // No build starts by itself in this section: only a turn past the watermark lays out more.
-  bool extensionGivenUp() const { return partialRebuildStartFailed || currentSpineIndex == backgroundBuildFailedSpine; }
-  // Lazy restarts still allowed in this section after a heap stall suspended its build. Each
-  // waits until the heap is back above the build floors.
-  uint8_t stallRestartsLeft = 0;
-  static constexpr uint8_t MAX_STALL_RESTARTS = 2;
 
   // What saveProgress() last wrote: the position and the book's own vertical text and furigana choices.
   // Used to skip redundant writeAtomic calls on no-op re-renders (menu/bookmark/screenshot).
@@ -391,10 +378,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // fallbackOffset: the content offset to record when the page has no layout to read one from.
   bool saveProgress(int spineIndex, int currentPage, int pageCount,
                     std::optional<uint32_t> fallbackOffset = std::nullopt);
-  // Pages laid out per incremental-build pump: on the render path (catching up to the page
-  // being shown) and per loop() tick (background build of a large chapter). Kept small so a
+  // Pages laid out per loop() tick (background build of a large chapter). Kept small so a
   // background build chunk never noticeably delays input or a pending render.
-  static constexpr int BUILD_PAGES_PER_CHUNK = 8;
   static constexpr int BACKGROUND_BUILD_PAGES_PER_TICK = 2;
   // Wall-clock cap on one background build tick. The tick runs on the loop task, so this is
   // also the delay it can add to handling a button press. Pages are not uniform (median ~23ms,
@@ -418,41 +403,16 @@ class EpubReaderActivity final : public ReaderActivity {
   // Requires the render lock; heap admission is checked separately by the build tick.
   bool backgroundBuildWanted() const;
   // Gate for a background build tick: true when the heap can take parse allocations.
-  // Updates buildHeapPaused as a side effect.
   bool buildTickHeapGate();
   // True when the heap is below the floors a background build tick needs.
   static bool buildHeapBelowFloors();
   // Every build of `section` starts here: Section::startBuild() empties the font caches, so the
   // prewarmed-page claims go with them.
   bool startSectionBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr);
-  // Suspends `section`'s build and starts a new pause generation. When the commit failed and no
-  // pages are left, drops the section so render() lays the chapter out again rather than showing
-  // it empty. Returns whether `section` is still there.
+  // Suspends `section`'s build. When the commit failed and no pages are left, drops the section so
+  // render() lays the chapter out again rather than showing it empty. Returns whether `section` is still there.
   bool suspendSectionBuild();
-  // True while the background build is gated on the heap floors. Lets skipLoopDelay()
-  // return the loop to normal delay/power-saving during the pause: isBuilding() stays
-  // true the whole time, and without this the loop would spin at full CPU speed doing
-  // no build work — indefinitely, if the build context itself keeps the heap low.
-  bool buildHeapPaused = false;
-  // When the current pause began (0: not paused), and whether it has already released the caches.
-  uint32_t buildHeapPausedSinceMs_ = 0;
-  bool buildHeapPauseReleased_ = false;
-  // Which build the pause belongs to. Bumped for every Section created and every build suspended
-  // (both under the render lock) -- the only two ways a new build can begin -- so a build never
-  // inherits an earlier one's timer or release.
-  uint32_t buildGeneration_ = 0;
-  uint32_t buildHeapPauseGeneration_ = 0;
-  // A pause this long, caches already released, means the build's own context holds the heap below
-  // the floors and no tick will ever run: suspend it (the partial stays) instead of holding it.
-  static constexpr uint32_t BACKGROUND_BUILD_STALL_MS = 3000;
-  // A background build failed in this spine. The error would likely recur, so until
-  // forgetChapterFailures() the spine is built only as far as the reader goes; pages from earlier build steps stay
-  // readable.
-  int backgroundBuildFailedSpine = -1;
-  // Spine that failed while it opened. Its next builds lay out no page behind the one to show, but the background
-  // build still runs.
-  int openingFailedSpine = -1;
-  ParkedBuildPolicy parkedBuildPolicy;
+  SectionBuildPolicy buildPolicy_;
   // Bluetooth page turner: every chapter build stops the radio until the chapter is built and its
   // page is shown. False: the radio still holds or is taking the heap, and the build must not run.
   std::atomic<bool> radioReleasedForBuild{false};
@@ -1015,7 +975,7 @@ class EpubReaderActivity final : public ReaderActivity {
     // between passes, or the chapter takes several times as long to finish.
     // A lookup prescan runs in slices too; idle pacing would stretch a 2 s scan to minutes.
     return overlay != Overlay::None || verticalLoad_.loading() || idleWork_.lookupScanRunning() ||
-           (backgroundBuildWanted() && !buildHeapPaused &&
+           (backgroundBuildWanted() && !buildPolicy_.paused() &&
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }
   bool supportsRemoteShortcuts() const override { return true; }
