@@ -2976,13 +2976,15 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       if (self->partWordBufferIndex > 0) {
         self->flushPartWordBuffer();
       }
-      if (s[i] == '\n') {
+      if (s[i] == '\n' && self->preJustOpened) {
         self->preSpaceRun = 0;
-        if (self->preJustOpened) {
-          self->preJustOpened = false;
-        } else {
-          self->preservedLineBreak();
-        }
+        self->preJustOpened = false;
+      } else if (s[i] == '\n' && self->table.isOpen()) {
+        // In a table a line end is a space, as under pre-line: a line break would end the cell.
+        self->preSpaceRun = static_cast<uint8_t>(std::min(255, self->preSpaceRun + 1));
+      } else if (s[i] == '\n') {
+        self->preSpaceRun = 0;
+        self->preservedLineBreak();
       } else if (s[i] == '\t') {
         self->preSpaceRun = static_cast<uint8_t>(std::min(255, self->preSpaceRun + 4));
       } else if (s[i] == ' ') {

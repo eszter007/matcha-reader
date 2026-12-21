@@ -269,7 +269,8 @@ namespace {
 //       list-style-types show their own numbers. Binary layout unchanged.
 // v132: class names in single quotes (class='x') take their CSS rules. Letter and roman list styles show their
 //       own markers. white-space: pre-line breaks lines at source line ends. Binary layout unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 132;
+// v133: under white-space: pre or pre-wrap a line end in a table is a space. Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 133;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

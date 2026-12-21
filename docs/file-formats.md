@@ -166,6 +166,11 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 133 (fork numbering)
+
+Binary layout unchanged. Under `white-space: pre` or `pre-wrap` a line end in a table is a space, as under
+`pre-line`: it started a new line, which split the cell's text out of its row. Cached pages are rebuilt.
+
 ### Version 132 (fork numbering)
 
 Binary layout unchanged. A chapter whose class attributes are in single quotes (`class='note'`) gets the CSS rules
