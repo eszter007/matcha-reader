@@ -86,7 +86,6 @@ void XtcReaderActivity::readerLoop() {
     return;
   }
 
-
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
 
   clearEndOfBookOptionsIfNeeded();
@@ -121,12 +120,18 @@ void XtcReaderActivity::readerLoop() {
   const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
   const bool longPress = !fromTilt && heldMs >= ReaderUtils::SKIP_HOLD_MS;
   if (!longPress) orientationLongPressTriggered = false;
-  const bool skipHeld = !orientationLongPressTriggered && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && longPress;
-  const bool orientationHeld = !orientationLongPressTriggered && SETTINGS.longPressButtonBehavior == SETTINGS.ORIENTATION_CHANGE && longPress;
+  const bool skipHeld =
+      !orientationLongPressTriggered && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && longPress;
+  const bool orientationHeld =
+      !orientationLongPressTriggered && SETTINGS.longPressButtonBehavior == SETTINGS.ORIENTATION_CHANGE && longPress;
   if (orientationHeld) {
     orientationLongPressTriggered = true;
-    SETTINGS.orientation = flippedOrientation(SETTINGS.orientation);
-    ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+    {
+      RenderLock lock(*this);
+      SETTINGS.orientation = flippedOrientation(SETTINGS.orientation);
+      SETTINGS.saveToFile();
+      ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+    }
     requestUpdate();
     if (touch.prev || touch.next) haptic_feedback::touchAction(true);
     return;
