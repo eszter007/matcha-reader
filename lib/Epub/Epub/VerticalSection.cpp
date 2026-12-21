@@ -27,6 +27,7 @@
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/ImageDimsProbe.h"
+#include "Epub/htmlEntities.h"
 #include "Epub/parsers/XhtmlDoctype.h"
 #include "GfxRenderer.h"
 #include "PageCountEstimate.h"
@@ -158,7 +159,10 @@ namespace {
 // chapter and in a styled block. Empty lines (<br/><br/>, a paragraph of &nbsp;) are blank columns.
 // v169: no format change. A table row starts a column and its cells follow each other with a gap; th is bold.
 // Lists follow their start and value attributes.
-constexpr uint8_t VSECTION_FILE_VERSION = 169;
+// v170: a glyph record's byteOffset field holds the byte offset in its low 20 bits and the low 12 bits of
+// the glyph's text offset above them. Text offsets count as horizontal books count them: no <br>, entities
+// included (also inside <rt>), a gaiji replacement not.
+constexpr uint8_t VSECTION_FILE_VERSION = 170;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -237,6 +241,7 @@ struct TextExtractor {
   // flushes pages to SD), keeping extraction O(bounded-paragraph) instead of O(chapter). A forced
   // split starts a new column mid-paragraph; harmless compared to the alternative (OOM).
   static constexpr size_t MAX_PARAGRAPH_BYTES = 16 * 1024;
+  static_assert(MAX_PARAGRAPH_BYTES < (1u << 20), "VerticalGlyph::byteOffset holds a place in a run");
 
   // Styled-block detection: (selector -> vertical layout params) distilled from the CSS cache.
   // boxOpenedAtDepth is the elementDepth of the styled element while inside one, else -1.
@@ -265,15 +270,14 @@ struct TextExtractor {
   }
   void addBlankLine() {
     // The spaces keep their place in the text but are not laid out.
-    for (size_t i = currentText.size(); i > 0 && strchr(" \t\r\n", currentText[i - 1]); i--) {
+    for (size_t i = currentText.size(); i > 0 && strchr(" \t\x10\r\n", currentText[i - 1]); i--) {
       if (currentText[i - 1] == ' ') currentText[i - 1] = '\t';
     }
     beginTextRunIfEmpty();
     currentText.push_back(VerticalParsedText::BLANK_LINE);
     blankLineBytes++;
   }
-  // The size that ends a run. Where a run ends decides the text offsets after it (see LINE_BREAK), so the
-  // blank lines, which are no text of the book, must not move it.
+  // The size that ends a run (see SOFT_FLUSH_BYTES). Blank lines are no text of the book and do not count.
   size_t blankLineBytes = 0;
   size_t currentTextBytes() const { return currentText.size() - blankLineBytes + splitBytes; }
 
@@ -289,17 +293,11 @@ struct TextExtractor {
   uint8_t gapsPending = 0;       // an empty cell leaves its gap
   static constexpr uint8_t MAX_GAPS = 3;
 
-  // The size of the text split off by splitRun(), and how far its count was ahead of the source's (see
-  // LINE_BREAK). What follows goes on from there, so a split in a table moves no text offset.
+  // The size of the text split off by splitRun(). What follows goes on from there, so a split in a table
+  // moves no run end.
   size_t splitBytes = 0;
-  uint32_t splitAhead = 0;
   void splitRun(const bool paragraphEnds) {
-    size_t bytes = splitBytes;
-    uint32_t ahead = splitAhead;
-    if (!currentText.empty()) {
-      bytes = currentTextBytes();
-      ahead = currentTextOffset + VerticalParsedText::countedChars(currentText) - visibleTextOffset;
-    }
+    const size_t bytes = currentText.empty() ? splitBytes : currentTextBytes();
     if (paragraphEnds) {
       emitRuns(true);
     } else {
@@ -308,12 +306,11 @@ struct TextExtractor {
       if (currentRuns.size() >= SOFT_FLUSH_RUNS) emitRuns(false);
     }
     splitBytes = bytes;
-    splitAhead = ahead;
   }
   // A <br> that ends a cell adds no column.
   void dropTrailingBreaks() {
-    for (size_t i = currentText.size(); i > 0 && strchr(" \t\r\n\v\f", currentText[i - 1]); i--) {
-      if (currentText[i - 1] == VerticalParsedText::LINE_BREAK) currentText[i - 1] = '\t';
+    for (size_t i = currentText.size(); i > 0 && strchr(" \t\x10\r\n\v\f", currentText[i - 1]); i--) {
+      if (currentText[i - 1] == VerticalParsedText::LINE_BREAK) currentText[i - 1] = VerticalParsedText::NO_LINE;
       if (currentText[i - 1] == VerticalParsedText::BLANK_LINE) {
         currentText.erase(i - 1, 1);
         blankLineBytes--;
@@ -400,11 +397,15 @@ struct TextExtractor {
     for (; gapsPending > 0; gapsPending--) push(VerticalParsedText::CELL_GAP);
     rowStartPending = false;
   }
+  // The text in currentText is a gaiji's replacement (see RubyRun::textCounted).
+  bool gaijiText = false;
+  // The last character of a gaiji's run, which the text after it goes on from (see joinCellLines()).
+  char gaijiEnd = '\t';
   // The source's line ends are no columns in a cell: one after a Latin word is a space.
   void joinCellLines(const size_t from) {
     for (size_t i = from; i < currentText.size(); i++) {
-      const char before = i > 0 ? currentText[i - 1] : '\t';
-      const bool afterSpace = strchr(" \t\v\f", before) != nullptr;
+      const char before = i > 0 ? currentText[i - 1] : gaijiEnd;
+      const bool afterSpace = strchr(" \t\x10\v\f", before) != nullptr;
       char& c = currentText[i];
       if (c == '\n' || c == '\r' || (c == ' ' && afterSpace)) c = before > ' ' && before < 0x7f ? ' ' : '\t';
     }
@@ -529,11 +530,10 @@ struct TextExtractor {
   uint32_t currentTextOffset = 0;
   uint32_t rubyBaseOffset = 0;
 
-  // Stamp where a run begins. Synthetic text (entity expansion, <br/>, a gaiji replacement)
-  // occupies no counted source position -- the horizontal parser does not count it either --
-  // so a run it opens is attributed to the position the next real character will take.
+  // Stamp where a run begins: the position of the next character the source counts. A <br/> or a
+  // gaiji replacement adds none.
   void beginTextRunIfEmpty() {
-    if (currentText.empty()) currentTextOffset = visibleTextOffset + splitAhead;
+    if (currentText.empty()) currentTextOffset = visibleTextOffset;
   }
   void beginRubyBaseIfEmpty() {
     noteRubyBaseLink();
@@ -799,7 +799,9 @@ struct TextExtractor {
   void flushCurrentText() {
     textContinues = false;
     splitBytes = 0;
-    splitAhead = 0;
+    gaijiEnd = '\t';
+    const bool counted = !gaijiText;
+    gaijiText = false;
     if (currentText.empty()) return;
     blankLineBytes = 0;
     // COPY, don't move, while the heap allows it: moving handed currentText's grown buffer to a
@@ -808,12 +810,11 @@ struct TextExtractor {
     // the persistent fragments that shredded maxAlloc on long single-file books. The copy is a
     // transient that coalesces back; currentText's capacity then lives for the whole build. Under
     // pressure a move is the only safe option: it allocates nothing at all.
-    if (canAllocate(currentText.size() + 1)) {
-      pushRun(RubyRun{currentText, {}, currentStyle(), hasEmphasis(), currentTextOffset});
-      currentText.clear();
-      return;
-    }
-    pushRun(RubyRun{std::move(currentText), {}, currentStyle(), hasEmphasis(), currentTextOffset});
+    RubyRun run = canAllocate(currentText.size() + 1)
+                      ? RubyRun{currentText, {}, currentStyle(), hasEmphasis(), currentTextOffset}
+                      : RubyRun{std::move(currentText), {}, currentStyle(), hasEmphasis(), currentTextOffset};
+    run.textCounted = counted;
+    pushRun(std::move(run));
     currentText.clear();
   }
 
@@ -1234,13 +1235,18 @@ struct TextExtractor {
         // Gaiji: a tiny inline image standing in for a rare glyph mid-sentence.
         // Routing it through onImage would split the paragraph and insert a
         // near-empty full image page per gaiji; keep the text flowing with
-        // replacement text instead (alt / filename codepoint / geta mark).
+        // replacement text instead (alt / filename codepoint / geta mark). The replacement is not the
+        // book's text and takes no text offset, so it is a run of its own.
+        self->flushCurrentTextAtLink();
+        self->gaijiText = true;
         self->beginTextRunIfEmpty();
         self->anchorsPending = 0;
         const std::string replacement = gaijiReplacementText(src ? src : "", alt ? alt : "");
         self->addLinkText(replacement.data(), static_cast<int>(replacement.size()));
         self->currentText += replacement;
         self->noteText();
+        self->flushCurrentTextAtLink();
+        if (!replacement.empty()) self->gaijiEnd = replacement.back();
       } else if (src && src[0] != '\0') {
         // Complete the paragraph built so far, then emit the image in document order. (For the
         // rare mid-paragraph image this places the partial text before the image, where the old
@@ -1270,7 +1276,7 @@ struct TextExtractor {
         self->anchorsPending = 0;  // a blank line is laid out
         self->beginTextRunIfEmpty();
         if (self->table.inCell() && !self->cellHasText) {
-          self->currentText.push_back('\t');  // keeps its place in the text, but the cell has no line to end
+          self->currentText.push_back(VerticalParsedText::NO_LINE);  // the cell has no line to end
           return;
         }
         if (!self->lineHasText && (self->lineAfterBreak || self->lineHasNbsp)) self->addBlankLine();
@@ -1468,7 +1474,7 @@ struct TextExtractor {
       // intentional line breaks arrive as LINE_BREAK from <br/> in startElement, and
       // whitespace inside running text lands with currentText already non-empty.
       if (self->currentText.empty() && self->textContinues) {
-        self->currentTextOffset = offsetOfThisRun + self->splitAhead;
+        self->currentTextOffset = offsetOfThisRun;
       } else if (self->currentText.empty()) {
         int firstInk = 0;
         while (firstInk < len &&
@@ -1478,7 +1484,7 @@ struct TextExtractor {
         // Spaces left out before a run that goes on from splitRun() count for its size.
         if (self->splitBytes > 0) self->splitBytes += static_cast<size_t>(firstInk);
         if (firstInk == len) {
-          if (self->splitBytes >= SOFT_FLUSH_BYTES) self->splitBytes = self->splitAhead = 0;
+          if (self->splitBytes >= SOFT_FLUSH_BYTES) self->splitBytes = 0;
           return;
         }
         // Text that goes on from splitRun() does not begin here.
@@ -1487,7 +1493,7 @@ struct TextExtractor {
         len -= firstInk;
         // The dropped whitespace was counted above, so the surviving text starts that many
         // codepoints later. All of it is ASCII, so bytes and codepoints agree here.
-        self->currentTextOffset = offsetOfThisRun + static_cast<uint32_t>(firstInk) + self->splitAhead;
+        self->currentTextOffset = offsetOfThisRun + static_cast<uint32_t>(firstInk);
       }
       self->anchorsPending = 0;  // text that is laid out
       const size_t textBefore = self->currentText.size();
@@ -1504,49 +1510,36 @@ struct TextExtractor {
   }
 
   static void XMLCALL defaultHandler(void* userData, const char* s, int len) {
-    if (len >= 4 && s[0] == '&') {
-      auto* self = static_cast<TextExtractor*>(userData);
-      std::string entity(s, static_cast<size_t>(len));
-      std::string resolved;
-      if (entity == "&nbsp;") {
-        resolved = " ";
-      } else if (entity == "&mdash;") {
-        resolved = "\xe2\x80\x94";
-      } else if (entity == "&ndash;") {
-        resolved = "\xe2\x80\x93";
-      } else if (entity == "&hellip;") {
-        resolved = "\xe2\x80\xa6";
-      } else if (entity == "&amp;") {
-        resolved = "&";
-      } else if (entity == "&lt;") {
-        resolved = "<";
-      } else if (entity == "&gt;") {
-        resolved = ">";
-      } else if (entity == "&quot;") {
-        resolved = "\"";
-      } else if (entity == "&apos;") {
-        resolved = "'";
-      } else {
-        return;
+    if (len < 3 || s[0] != '&' || s[len - 1] != ';') return;
+    auto* self = static_cast<TextExtractor*>(userData);
+    // The horizontal parser lays out what lookupHtmlEntity() gives, or the reference itself, and counts
+    // it in text offsets. Both layouts count the same text.
+    const char* known = lookupHtmlEntity(s, static_cast<size_t>(len));
+    const std::string_view source = known ? std::string_view(known) : std::string_view(s, static_cast<size_t>(len));
+    const uint32_t sourceChars = static_cast<uint32_t>(std::count_if(
+        source.begin(), source.end(), [](const char c) { return (static_cast<uint8_t>(c) & 0xC0) != 0x80; }));
+    // A no-break space sets as an ordinary space in a column.
+    const std::string_view resolved = source == "\xc2\xa0" ? std::string_view(" ") : source;
+    if (self->skipDepth >= 0 || self->inRp) return;
+    if (!self->inRt) self->addLinkText(resolved.data(), static_cast<int>(resolved.size()));
+    self->anchorsPending = 0;
+    if (self->inRt) {
+      self->rubyAnnotation.append(resolved);
+    } else if (self->inRuby) {
+      self->beginRubyBaseIfEmpty();
+      self->rubyBase.append(resolved);
+    } else {
+      self->beginTextRunIfEmpty();
+      self->currentText.append(resolved);
+      if (resolved != " ") {
+        self->noteText();
+      } else if (self->insideBody) {
+        self->lineHasNbsp = true;
       }
-
-      if (self->inRp) return;
-      if (!self->inRt) self->addLinkText(resolved.data(), static_cast<int>(resolved.size()));
-      self->anchorsPending = 0;
-      if (self->inRt) {
-        self->rubyAnnotation.append(resolved);
-      } else if (self->inRuby) {
-        self->beginRubyBaseIfEmpty();
-        self->rubyBase.append(resolved);
-      } else {
-        self->beginTextRunIfEmpty();
-        self->currentText.append(resolved);
-        if (resolved != " ") {
-          self->noteText();
-        } else if (self->insideBody && self->skipDepth < 0) {
-          self->lineHasNbsp = true;
-        }
-      }
+    }
+    if (self->insideBody) {
+      self->visibleTextOffset += sourceChars;
+      if (!self->inRt && resolved != " ") self->readableTextChars += sourceChars;
     }
   }
 };
@@ -1603,13 +1596,14 @@ void visitGlyphFields(Ar& ar, G& g) {
   uint8_t scale8 = g.scale8;
   uint8_t fontSlot = g.fontSlot;
   uint8_t linkId = g.linkId;
+  uint32_t offsets = g.byteOffset | (static_cast<uint32_t>(g.textOffsetLow) << 20);
   ar(codepoint);
   ar(column);
   ar(row);
   ar(g.x);
   ar(g.y);
   ar(paragraphIndex);
-  ar(g.byteOffset);
+  ar(offsets);
   ar(renderKind);
   ar(style);
   ar(emphasis);
@@ -1630,6 +1624,8 @@ void visitGlyphFields(Ar& ar, G& g) {
     g.scale8 = scale8;
     g.fontSlot = fontSlot;
     g.linkId = linkId;
+    g.byteOffset = offsets & 0xFFFFF;
+    g.textOffsetLow = offsets >> 20;
   }
 }
 
@@ -2098,7 +2094,7 @@ struct LayoutPageSink final : ParagraphSink {
       const bool blankLast = runs.size() > 1 && runs.back().baseText.size() == 1 &&
                              runs.back().baseText[0] == VerticalParsedText::BLANK_LINE;
       const RubyRun& last = blankLast ? runs[runs.size() - 2] : runs.back();
-      if (last.visibleTextOffset + VerticalParsedText::countedChars(last.baseText) <= anchorOffset) {
+      if (last.visibleTextOffset + VerticalParsedText::countedChars(last) <= anchorOffset) {
         if (anchorPreviewOnly) {
           runs.clear();
           // No page comes of this text to drop its links. The last one may go on past the anchor.
@@ -2112,7 +2108,7 @@ struct LayoutPageSink final : ParagraphSink {
         size_t i = 0;
         while (i < runs.size()) {
           RubyRun& r = runs[i];
-          const uint32_t len = VerticalParsedText::countedChars(r.baseText);
+          const uint32_t len = VerticalParsedText::countedChars(r);
           if (r.visibleTextOffset >= anchorOffset) break;
           if (r.visibleTextOffset + len <= anchorOffset || !r.rubyText.empty()) {
             if (!r.rubyText.empty() && r.visibleTextOffset + len > anchorOffset) break;
@@ -2229,7 +2225,7 @@ struct LayoutPageSink final : ParagraphSink {
           RubyRun slice = run;  // its text is in base
           slice.baseText = base.substr(pos, end - pos);
           slice.visibleTextOffset = run.visibleTextOffset + cpConsumed;
-          cpConsumed += VerticalParsedText::countedChars(slice.baseText);
+          cpConsumed += VerticalParsedText::countedChars(slice);
           if (slice.baseText.find(VerticalParsedText::LINE_BREAK) != std::string::npos) run.indentQuarters = 0;
           pushRun(std::move(slice));
           pos = end;
@@ -3552,6 +3548,10 @@ bool VerticalSection::clearCache() const {
   }
   LOG_DBG("VSC", "Cache cleared");
   return true;
+}
+
+bool VerticalSection::textMayBeIncomplete() const {
+  return lastBuildDroppedForHeap_ || Storage.exists(degradedPath().c_str());
 }
 
 std::optional<uint32_t> VerticalSection::getVisibleTextOffsetForPage(const int page) const {

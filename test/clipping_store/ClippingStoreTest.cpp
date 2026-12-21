@@ -314,3 +314,46 @@ TEST(ClippingStore, MoveRefusesExistingDestinationHistoryAndDeleteCleansSidecars
   EXPECT_FALSE(Storage.exists((path + ".bak").c_str()));
   EXPECT_FALSE(Storage.exists((path + ".tmp").c_str()));
 }
+
+// A clipping saved by older firmware is unchecked until a vertical chapter checks it; a new one is checked.
+TEST(ClippingStore, OffsetsCheckedRoundTripsAndOlderFilesAreUnchecked) {
+  fake::reset();
+  ClippingStore store;
+  ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
+  ASSERT_EQ(add(store), Result::Added);
+  ASSERT_EQ(add(store, "two"), Result::Added);
+  EXPECT_TRUE(store.clippingAt(0)->offsetsChecked);
+  store.unload();
+
+  // The same file as version 4, which has no offsetsChecked byte before the chapter title.
+  auto& bytes = fake::files.at(storePath())->bytes;
+  const auto v5 = bytes;
+  ASSERT_EQ(bytes[0], 5);
+  bytes[0] = 4;
+  for (size_t i = bytes.size(); i-- > 1;) {
+    if (bytes[i] == 'C' &&
+        std::equal(bytes.begin() + static_cast<long>(i), bytes.begin() + static_cast<long>(i) + 7, "Chapter")) {
+      ASSERT_EQ(bytes[i - 1], 1);
+      bytes.erase(bytes.begin() + static_cast<long>(--i));
+    }
+  }
+  ASSERT_EQ(bytes.size(), v5.size() - 2);
+  ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
+  ASSERT_EQ(store.clippingCount(), 2u);
+  EXPECT_FALSE(store.clippingAt(0)->offsetsChecked);
+  EXPECT_FALSE(store.clippingAt(1)->offsetsChecked);
+  std::string text;
+  ASSERT_TRUE(store.readClippingText(1, text));
+  EXPECT_EQ(text, "two");
+
+  store.setOffsetsChecked(1, 5, 8);
+  ASSERT_TRUE(store.saveToFile());
+  store.unload();
+  ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
+  EXPECT_FALSE(store.clippingAt(0)->offsetsChecked);
+  EXPECT_TRUE(store.clippingAt(1)->offsetsChecked);
+  EXPECT_EQ(store.clippingAt(1)->startOffset, 5u);
+  EXPECT_EQ(store.clippingAt(1)->endOffset, 8u);
+  ASSERT_TRUE(store.readClippingText(1, text));
+  EXPECT_EQ(text, "two");
+}

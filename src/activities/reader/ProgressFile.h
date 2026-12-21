@@ -26,6 +26,14 @@ inline bool openForRead(const char* tag, const std::string& cachePath, HalFile& 
 // apart; a card that saw both firmwares carries both kinds.
 inline constexpr bool isStockLayout(const int size) { return size == 4 || size == 6 || size == 10; }
 
+// The fork writes a 14th byte, [13] = 1: its text offset counts text as horizontal books do. A 13-byte
+// file is older; in a book read vertically its offset counted each <br> and gaiji replacement and left out entities, so
+// the page number opens it instead.
+inline constexpr size_t CHECKED_OFFSET_SIZE = 14;
+inline constexpr bool hasOldVerticalOffset(const int size, const bool verticalBook) {
+  return size == 13 && verticalBook;
+}
+
 // The book's own vertical-text and furigana bytes ([6] and [7]) from progress.bin, or -1 each
 // when there are none (no file, or the stock layout, which has the text offset there).
 inline void readBookChoices(const std::string& cachePath, int8_t& vertical, int8_t& furigana) {

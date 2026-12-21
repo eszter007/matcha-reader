@@ -18,7 +18,9 @@
 namespace {
 constexpr uint8_t LEGACY_VERSION = 1;
 constexpr uint8_t LAYOUT_VERSION = 3;
-constexpr uint8_t VERSION = 4;
+constexpr uint8_t SYNC_VERSION = 4;
+// Adds offsetsChecked.
+constexpr uint8_t VERSION = 5;
 constexpr char CLIPPINGS_DIR[] = "/.crosspoint/clippings";
 constexpr size_t TEXT_COPY_BUFFER_SIZE = 128;
 constexpr size_t HEADER_STRING_MAX = CLIPPING_TEXT_MAX;
@@ -225,6 +227,17 @@ ClippingStore::AddResult ClippingStore::addClipping(const uint16_t spineIndex, c
   ++clippingSize;
   dirty = false;
   return AddResult::Added;
+}
+
+void ClippingStore::setOffsetsChecked(const size_t index, const uint32_t startOffset, const uint32_t endOffset) {
+  if (index >= clippingSize) return;
+  Clipping& clipping = clippingRef(index);
+  // A moved clipping goes to the sync server again, so other devices get the new offsets.
+  if (clipping.startOffset != startOffset || clipping.endOffset != endOffset) clipping.pendingUpload = true;
+  clipping.startOffset = startOffset;
+  clipping.endOffset = endOffset;
+  clipping.offsetsChecked = true;
+  dirty = true;
 }
 
 bool ClippingStore::removeClippingAt(const size_t index) {
@@ -472,12 +485,17 @@ bool ClippingStore::readFromFile() {
       LOG_ERR("CLIP", "Clipping file truncated at layout signature, record %u: %s", i, path.c_str());
       return false;
     }
-    if (version >= VERSION &&
+    if (version >= SYNC_VERSION &&
         (!serialization::tryReadPod(f, clipping.startOffset) || !serialization::tryReadPod(f, clipping.endOffset) ||
          !serialization::tryReadPod(f, clipping.syncRevision) ||
          !serialization::tryReadPod(f, clipping.pendingUpload) ||
          f.read(reinterpret_cast<uint8_t*>(clipping.id), sizeof(clipping.id)) != sizeof(clipping.id))) {
       LOG_ERR("CLIP", "Truncated clipping sync metadata");
+      return false;
+    }
+    clipping.offsetsChecked = false;
+    if (version >= VERSION && !serialization::tryReadPod(f, clipping.offsetsChecked)) {
+      LOG_ERR("CLIP", "Clipping file truncated at offset check, record %u: %s", i, path.c_str());
       return false;
     }
     clipping.id[sizeof(clipping.id) - 1] = '\0';
@@ -587,6 +605,7 @@ bool ClippingStore::writeToFile(const size_t recordCount, const std::string* rep
         !serialization::tryWritePod(f, clipping.syncRevision) ||
         !serialization::tryWritePod(f, clipping.pendingUpload) ||
         f.write(reinterpret_cast<const uint8_t*>(clipping.id), sizeof(clipping.id)) != sizeof(clipping.id) ||
+        !serialization::tryWritePod(f, clipping.offsetsChecked) ||
         f.write(reinterpret_cast<const uint8_t*>(clipping.chapterTitle), sizeof(clipping.chapterTitle)) !=
             sizeof(clipping.chapterTitle)) {
       LOG_ERR("CLIP", "Failed to write clipping record %u: %s", i, storeFilePath.c_str());

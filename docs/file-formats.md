@@ -796,6 +796,21 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 170
+
+A glyph record's `byteOffset` field (u32) now holds two values: the byte offset in the run's text in bits 0 to
+19, and the low 12 bits of the glyph's text offset in bits 20 to 31. A reader gets the whole offset back from the
+place where the glyph before it ends (or the page's `visibleTextOffset`): the glyph starts at most 256 codepoints
+before it and less than 3840 after it.
+
+Text offsets are now counted as horizontal books count them. A `<br>` is not counted. An entity counts as the
+characters it stands for, also inside `<rt>`. A gaiji's replacement text is not counted. An offset saved
+before this version can be off in either direction: higher by one for each `<br>` or gaiji replacement
+character before it in the same run, or lower by the characters of each entity before it in the chapter.
+Entities inside hidden elements are no longer laid out, and every entity the horizontal layout knows is shown. Cached chapters are laid out again. See
+[Saved text offsets in vertical books](#saved-text-offsets-in-vertical-books) for how older saved places are
+corrected.
+
 ### Version 169
 
 No change to the records. A table row starts a new column. Its cells follow each other down the column with a gap
@@ -1220,13 +1235,38 @@ data against `dataKey` before use. Boards without PSRAM copy the data into the `
 partition through `FlashBlobCache` (a pack larger than one 128 KB slot takes two adjacent slots)
 and read it memory-mapped; other boards read it into PSRAM.
 
+## Saved text offsets in vertical books
+
+Vertical section version 170 changed how text offsets are counted in vertical books. Saved places mark offsets
+counted this way, so older ones are corrected once:
+
+- Clippings file version 5: `offsetsChecked` (see the clipping store below). When a vertical chapter is laid out
+  with all its text, each unchecked clipping of it is looked for by its text within 2048 codepoints of its
+  offset. Spaces are not compared. It moves to the nearest place when only one place is nearest, and keeps its
+  end when its start is right. It is then checked either way. A clipping that moved is uploaded again.
+- Bookmarks JSON: `"oc": true` beside `"vo"` marks a checked offset. Bookmarks from older files and bookmarks
+  received by sync have no `"oc"`, so they are unchecked. An unchecked one is looked for by its `summary` in
+  the same way. One without a summary keeps its offset.
+- `progress.bin`: the fork layout gains byte 13 = 1 (14 bytes). In a book read vertically, a 13-byte file's
+  offset is ignored and the saved page number opens the book.
+- `jump.bin` and `recent.bin` version 2. In a book read vertically, version 1 offsets are ignored in the same
+  way.
+
+Records saved by older firmware in horizontal layout are found at their own offset and stay as they are. A
+record without text in a book that is now read vertically is treated as made in vertical layout.
+
 ## Clipping store (`/.crosspoint/clippings/epub_<path-hash>.bin`)
 
 Version 4 retains the version 3 header and page-local range fields. After each
 record's layout signature it stores `startOffset` and `endOffset` (uint32 chapter
 codepoint range, end exclusive; UINT32_MAX means unavailable), `syncRevision`
 (uint64), `pendingUpload` (one byte), and a 65-byte NUL-terminated sync ID. The
-chapter title, text length, and text follow. Versions 1–3 remain readable.
+chapter title, text length, and text follow.
+
+Version 5 adds one byte, `offsetsChecked`, after the sync ID. 1 means the offsets are counted as this firmware
+counts them. Records read from version 4 or older, and clippings received by sync, start unchecked (see
+[Saved text offsets in vertical books](#saved-text-offsets-in-vertical-books)). Versions 1 to 4 remain
+readable.
 
 Stable IDs are saved before upload. A sibling `.deleted` file stores fixed
 65-byte IDs awaiting server acknowledgement. Deletions are queued before the

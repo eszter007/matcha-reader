@@ -407,7 +407,7 @@ void VerticalParsedText::addAnnotatedParagraph(const std::vector<RubyRun>& runs,
     std::vector<size_t>& baseOffsets = scratchOffsets_;
     std::vector<uint32_t>& baseCps = scratchCps_;
     // Source codepoint index of each kept base character, relative to the run's first codepoint.
-    // Counted over EVERY decoded codepoint but the layout marks, including the newlines/tabs dropped below and
+    // Counted over EVERY decoded codepoint but <br> and the layout marks, including the newlines/tabs dropped below and
     // the second half of a composed kana diacritic -- the extractor's visible-text counter advances for those too, so
     // skipping them here would drift the two counts apart character by character. Parallel to baseCps/baseOffsets.
     std::vector<uint32_t>& baseCpIndex = scratchCpIndex_;
@@ -430,7 +430,7 @@ void VerticalParsedText::addAnnotatedParagraph(const std::vector<RubyRun>& runs,
         size_t consumed = 1;
         const uint32_t cp = decodeUtf8At(run.baseText, i, &consumed);
         const uint32_t thisCpIndex = cpIndex;
-        if (!isLayoutMark(cp)) cpIndex++;
+        if (run.textCounted && isCountedCodepoint(cp)) cpIndex++;
         // The reserves above are skipped when they don't fit, which leaves these vectors growing by
         // doubling through the THROWING operator new -- it aborts the device under -fno-exceptions
         // rather than returning null (observed: a furigana-dense chapter entered this function at
@@ -461,7 +461,7 @@ void VerticalParsedText::addAnnotatedParagraph(const std::vector<RubyRun>& runs,
         // A blank line before any text has no page to be on.
         const bool atPageStart = stream_.empty() && baseCps.empty() &&
                                  (!pendingPageValid_ || (pendingPage_.glyphs.empty() && pendingColumn_ == 0));
-        if (cp == '\t' || (cp == BLANK_LINE && atPageStart)) {
+        if (cp == '\t' || cp == NO_LINE || (cp == BLANK_LINE && atPageStart)) {
           i += consumed;
           continue;
         }

@@ -23,7 +23,8 @@ class ReaderPlaces {
   // links.bin, jump.bin and recent.bin in the book's cache folder. They are written when the book
   // closes or is released for a sync. The first two are removed on load: an unclean shutdown must
   // not bring back old places.
-  void load(const std::string& cachePath, int spineCount);
+  // verticalBook: the book is read in vertical layout (see RecentPages::deserialize()).
+  void load(const std::string& cachePath, int spineCount, bool verticalBook);
   void save(const std::string& cachePath) const;
 
   struct Link {
@@ -67,9 +68,9 @@ class ReaderPlaces {
   void saveLinks(const std::string& cachePath) const;
   void loadLinks(const std::string& cachePath, int spineCount);
   void saveJumpOrigin(const std::string& cachePath) const;
-  void loadJumpOrigin(const std::string& cachePath, int spineCount);
+  void loadJumpOrigin(const std::string& cachePath, int spineCount, bool verticalBook);
   void saveRecentPages(const std::string& cachePath) const;
-  void loadRecentPages(const std::string& cachePath, int spineCount);
+  void loadRecentPages(const std::string& cachePath, int spineCount, bool verticalBook);
 
   Link links[MAX_LINKS];
   int linkDepth = 0;

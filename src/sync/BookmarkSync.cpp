@@ -130,6 +130,7 @@ void applyRemote(JsonObjectConst item, std::vector<BookmarkEntry>& bookmarks, st
     if (hasOffset && !local.hasVisibleTextOffset) {
       local.visibleTextOffset = item["vo"];
       local.hasVisibleTextOffset = true;
+      local.offsetChecked = false;  // another device may count vertical text differently
       changed = true;
     }
     return;
@@ -158,6 +159,7 @@ void applyRemote(JsonObjectConst item, std::vector<BookmarkEntry>& bookmarks, st
   if (hasOffset) {
     entry.visibleTextOffset = item["vo"];
     entry.hasVisibleTextOffset = true;
+    entry.offsetChecked = false;
   }
   entry.synced = true;
   // The server lists oldest first and the reader keeps newest first.

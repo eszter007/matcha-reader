@@ -542,6 +542,8 @@ void ClipSelectionActivity::confirmSelection(const ClippingResult::Action action
     result.startOffset = std::min(result.startOffset, words[i].startOffset);
     result.endOffset = std::max(result.endOffset, words[i].endOffset);
   }
+  // Only a gaiji, which takes no text offset: the clipping is found by its page and words instead.
+  if (result.endOffset <= result.startOffset) result.startOffset = result.endOffset = UINT32_MAX;
   setResult(std::move(result));
   finish();
 }

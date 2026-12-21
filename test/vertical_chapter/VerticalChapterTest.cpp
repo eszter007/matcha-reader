@@ -12,10 +12,12 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "activities/reader/VerticalClipCells.h"
+#include "activities/reader/VerticalTextSearch.h"
 #include "test/ScopedTempDir.h"
 
 // The images of these chapters are smaller than the page.
@@ -324,9 +326,9 @@ TEST_F(VerticalChapter, NoBlankColumnOpensAPage) {
   }
 }
 
-// Saved highlights, bookmarks and reading positions hold text offsets, so the offsets must stay as they were:
-// a <br> counts as one character until its run ends. A blank line and text-indent change nothing.
-TEST_F(VerticalChapter, TextOffsetsStayAsSaved) {
+// Saved highlights, bookmarks and reading positions hold text offsets. A <br>, a blank line and text-indent
+// take no position, as in horizontal books.
+TEST_F(VerticalChapter, ALineBreakTakesNoTextPosition) {
   int i = 0;
   for (const char* css : {"", "p{text-indent:1em}"}) {
     SCOPED_TRACE(css);
@@ -335,50 +337,48 @@ TEST_F(VerticalChapter, TextOffsetsStayAsSaved) {
     // Two columns on a page: 一 二 | 三… う… | す… 後
     ASSERT_EQ(section->pageCount, 3);
     EXPECT_EQ(section->getPage(0)->visibleTextOffset, 0u);
-    EXPECT_EQ(section->getPage(1)->visibleTextOffset, 5u);
-    EXPECT_EQ(section->getPage(2)->visibleTextOffset, 25u);
+    EXPECT_EQ(section->getPage(1)->visibleTextOffset, 2u);
+    EXPECT_EQ(section->getPage(2)->visibleTextOffset, 22u);
 
     cacheName = std::to_string(i++);
-    build("<p>一<br/>二<br/>三<br/>四五</p>", css, VIEWPORT_W, 6);
+    build("<p>一<br/>二<br/>三<br/>四五</p>", css, VIEWPORT_W, 3);
     ASSERT_EQ(section->pageCount, 2);
     EXPECT_EQ(section->getPage(1)->glyphs.front().codepoint, U'四');
-    EXPECT_EQ(section->getPage(1)->visibleTextOffset, 6u);
+    EXPECT_EQ(section->getPage(1)->visibleTextOffset, 3u);
   }
 }
 
 // More text than one slice of a run holds (170 characters).
-TEST_F(VerticalChapter, TextOffsetsStayAsSavedInALongRun) {
+TEST_F(VerticalChapter, ALineBreakTakesNoTextPositionInALongRun) {
   std::string body = "<p>";
   for (int i = 0; i < 100; i++) body += "字字字<br/>";
   build(body + "</p>", "p{text-indent:1em}");
   for (int i = 0; i < section->pageCount; i++) {
     const VerticalPage* page = section->getPage(i);
-    EXPECT_EQ(page->visibleTextOffset, static_cast<uint32_t>(i * 44)) << i;  // 11 columns
+    EXPECT_EQ(page->visibleTextOffset, static_cast<uint32_t>(i * 33)) << i;  // 11 columns
     for (size_t g = 0; g < page->glyphs.size(); g++) {
       EXPECT_EQ(page->glyphs[g].row, g % 3 + (i == 0 && g < 3 ? 1 : 0)) << i << " " << g;
     }
   }
 }
 
-// A run is closed at 2048 bytes, which starts the count of its <br> again: blank lines are no part of the size.
-TEST_F(VerticalChapter, BlankLinesDoNotMoveTheEndOfARun) {
+// Past the 2048 bytes where a run is closed, too.
+TEST_F(VerticalChapter, BlankLinesTakeNoTextPosition) {
   std::string body = "<p>";
   for (int i = 0; i < 100; i++) body += "字字字字字字字字字字<br/><br/>";
   build(body + "</p>", {}, 40);
-  // A column of ten characters on each page; develop closes the run after 65 of them.
+  // A column of ten characters on each page.
   ASSERT_EQ(section->pageCount, 100);
-  EXPECT_EQ(section->getPage(64)->visibleTextOffset, 64u * 12);
-  EXPECT_EQ(section->getPage(65)->visibleTextOffset, 652u);
-  EXPECT_EQ(section->getPage(66)->visibleTextOffset, 664u);
+  for (int i = 0; i < section->pageCount; i++) EXPECT_EQ(section->getPage(i)->visibleTextOffset, i * 10u) << i;
 }
 
 TEST_F(VerticalChapter, ABlankLineAtTheEndHidesNoPosition) {
   std::string body = "<p>";
   for (int i = 0; i < 40; i++) body += "字字字字字字字字字<br/>";
-  build(body + "&nbsp;</p><p>後</p>", "p{text-indent:1em}", VIEWPORT_W, 380);
+  build(body + "&nbsp;</p><p>後</p>", "p{text-indent:1em}", VIEWPORT_W, 342);
   // The page starts at line 38, where the saved position is.
   bool found = false;
-  for (int i = 0; i < section->pageCount; i++) found |= section->getPage(i)->visibleTextOffset == 380u;
+  for (int i = 0; i < section->pageCount; i++) found |= section->getPage(i)->visibleTextOffset == 342u;
   EXPECT_TRUE(found);
 }
 
@@ -459,51 +459,6 @@ TEST_F(VerticalChapter, AnEmptyCellLeavesItsGap) {
   EXPECT_EQ(columns(), (Columns{"2:二", "0:一三", "0:四"}));
   EXPECT_EQ(section->getPage(0)->glyphs[2].row, 5);
   EXPECT_EQ(section->getPage(0)->glyphs[3].column, 2);
-}
-
-// Rows and cells start columns, but every character keeps the text offset it had before: saved positions
-// depend on it. Pages of one character show the offset of each. The tables come from generated chapters
-// whose offsets differed.
-TEST_F(VerticalChapter, TextOffsetsInATableStayAsSaved) {
-  const struct {
-    const char* body;
-    char32_t codepoint;
-    uint32_t offset;
-  } cases[] = {
-      // Text that goes on after a cell with a link
-      {"<table class=\"m\"><tr><td></td><th rowspan=\"2\"></th><td "
-       "class=\"m\"></td></tr><tr><td></td><th></th></tr><tr><td "
-       "class=\"m\"></td></tr></table><ruby><rt></rt></ruby><ul><li><table class=\"m\"><tr><td><img class=\"gaiji\" "
-       "src=\"u4e00.png\" alt=\"x\"/></td><td class=\"m\"><a href=\"#q\">伩</a><br/></td><td class=\"m\">伷</td><th "
-       "colspan=\"2\"></th><td></td></tr><tr><td "
-       "hidden=\"hidden\"></td><td><ul><li></li><li></li></ul></td><td></td></tr><tr><td></td></tr></table></li></ul>",
-       U'伷', 2},
-      // An empty bordered cell before a cell with text
-      {"<table class=\"m\"><tr><td colspan=\"2\"><ruby></ruby><span class=\"m\"></span><table><tr><td "
-       "class=\"m\"></td><th rowspan=\"2\"></th></tr><tr><td "
-       "rowspan=\"2\"></td></tr></table></td></tr></table><ul><li><table class=\"m\"><tr><td "
-       "colspan=\"2\"><b></b><table class=\"m\"><caption><a href=\"#q\"></a></caption><tr><td "
-       "class=\"m\"></td></tr></table></td></tr></table></li></ul><table class=\"m\"><tr><td><p></p></td><td "
-       "class=\"m\"><br/></td><th></th><td class=\"m\">促</td><th>俨<p><a "
-       "href=\"#q\"></a></p></th><td><ul><li></li></ul></td><td><table><tr><th><p></p></th><td "
-       "class=\"m\"><p></p><p></p></td><th class=\"m\"></th></tr></table></td><th "
-       "hidden=\"hidden\"><p></p><ul><li></li><li><span "
-       "class=\"m\"></span></li></ul></th><td></td></tr></table><div></div>",
-       U'俨', 2},
-  };
-  viewportHeight = 20;  // one character on a page
-  int i = 0;
-  for (const auto& c : cases) {
-    SCOPED_TRACE(c.body);
-    cacheName = std::to_string(i++);
-    build(c.body, ".m{border:1px solid}", 40);
-    std::optional<uint32_t> offset;
-    for (int p = 0; p < section->pageCount; p++) {
-      const VerticalPage* page = section->getPage(p);
-      if (page->glyphs.size() == 1 && page->glyphs[0].codepoint == c.codepoint) offset = page->visibleTextOffset;
-    }
-    EXPECT_EQ(offset, std::optional(c.offset));
-  }
 }
 
 TEST_F(VerticalChapter, BlocksInACell) {
@@ -618,6 +573,47 @@ TEST_F(VerticalChapter, PreformattedTextStartsItsOwnColumns) {
   EXPECT_EQ(columns(), (Columns{"0:前", "0:一", "0:二", "0:後"}));
 }
 
+// Each character with the text offset that selection and highlights give it, on all pages.
+std::vector<std::pair<char32_t, uint32_t>> cellOffsets(const GfxRenderer& renderer, const VerticalSection& section) {
+  std::vector<std::pair<char32_t, uint32_t>> out;
+  for (int i = 0; i < section.pageCount; i++) {
+    const VerticalPage* page = section.getPage(i);
+    struct Seen {
+      const VerticalPage* page;
+      std::vector<std::pair<char32_t, uint32_t>>* out;
+    } seen{page, &out};
+    forEachVerticalClipCell(
+        renderer, *page, 0, 0, 0, &seen,
+        [](void* ctx, const VerticalClipCell& cell) {
+          const Seen& s = *static_cast<Seen*>(ctx);
+          s.out->emplace_back(s.page->glyphs[cell.glyphIndex].codepoint, cell.startOffset);
+          return true;
+        },
+        0);
+  }
+  return out;
+}
+
+// A character's offset is its place in the chapter's text, counted as horizontal books count it: <br> adds
+// nothing, an entity and the text of <rt> count. So it is the same on every page size and in both layouts.
+TEST_F(VerticalChapter, TextOffsetsDoNotDependOnThePage) {
+  const std::string body =
+      "<p>一二<br/>三<ruby>漢<rt>かん</rt></ruby>四&mdash;五<br/><br/>六</p><p>七</p>"
+      "<table><tr><th>八<br/></th><td>\n &nbsp;</td></tr><tr><td><b>九<br/></b></td><td><br/>十</td></tr></table>";
+  // In the table, "\n &nbsp;" takes three places.
+  const std::vector<std::pair<char32_t, uint32_t>> expected = {{U'一', 0},  {U'二', 1},  {U'三', 2},  {U'漢', 3},
+                                                               {U'四', 6},  {U'—', 7},   {U'五', 8},  {U'六', 9},
+                                                               {U'七', 10}, {U'八', 11}, {U'九', 15}, {U'十', 16}};
+  // One page, a page for each character, and two characters on a page.
+  for (const auto [width, height] : {std::pair{VIEWPORT_W, VIEWPORT_H}, {40, 20}, {40, 40}}) {
+    SCOPED_TRACE(height);
+    viewportHeight = height;
+    cacheName = std::to_string(height);
+    build(body, {}, width);
+    EXPECT_EQ(cellOffsets(renderer, *section), expected);
+  }
+}
+
 TEST_F(VerticalChapter, MarkersTakeNoTextPosition) {
   // The visible text, with its positions: a marker must not move any of them.
   const std::u32string text = U"前牛乳あいうえおかきくけこ本";
@@ -663,4 +659,98 @@ TEST_F(VerticalChapter, APageThatStartsWithAMarkerIsFoundByItsText) {
     EXPECT_EQ(section->getPageForVisibleTextOffset(*offset - 1), i - 1);
     EXPECT_EQ(section->getPage(i)->glyphs.front().renderKind, VerticalGlyph::ListMarker);
   }
+}
+
+// Saved text is found where it is, or nearest to where an older counting put it.
+TEST_F(VerticalChapter, SavedTextIsFoundNearItsOffset) {
+  using verticalTextSearch::Found;
+  std::string body = "<p>";
+  for (int i = 0; i < 30; i++) body += "春夏秋冬<br/>";
+  body += "山川 ab cd 草木<br/>月日</p><p>春夏秋冬</p>";
+  // 120 characters before 山.
+  for (const auto [width, height] : {std::pair{VIEWPORT_W, VIEWPORT_H}, {40, 40}}) {
+    viewportHeight = height;
+    cacheName = "search" + std::to_string(height);
+    build(body, {}, width);
+    verticalTextSearch::Range range;
+    // At its offset; spaces are not compared.
+    ASSERT_EQ(verticalTextSearch::find(*section, "山川ab  cd草木", 120, range), Found::Yes) << height;
+    EXPECT_EQ(range.start, 120u);
+    EXPECT_EQ(range.end, 131u);
+    // An offset that also counted the 30 <br> before it.
+    ASSERT_EQ(verticalTextSearch::find(*section, "山川 ab cd 草木", 150, range), Found::Yes);
+    EXPECT_EQ(range.start, 120u);
+    // The nearest of several places.
+    ASSERT_EQ(verticalTextSearch::find(*section, "春夏秋冬", 112, range), Found::Yes);
+    EXPECT_EQ(range.start, 112u);
+    ASSERT_EQ(verticalTextSearch::find(*section, "春夏秋冬", 150, range), Found::Yes);
+    EXPECT_EQ(range.start, 133u);
+    EXPECT_EQ(range.end, 137u);
+    // Two places as near, or none: no clear place.
+    EXPECT_EQ(verticalTextSearch::find(*section, "春夏秋冬", 6, range), Found::No);
+    EXPECT_EQ(verticalTextSearch::find(*section, "山川ab草木", 120, range), Found::No);
+    EXPECT_EQ(verticalTextSearch::find(*section, "雪", 120, range), Found::No);
+    EXPECT_EQ(verticalTextSearch::find(*section, "  ", 120, range), Found::No);
+  }
+}
+
+// A gaiji's replacement is not the book's text: it takes no offset, and its cells hold none, so a highlight of
+// the text after it does not cover it.
+TEST_F(VerticalChapter, AGaijiTakesNoTextPosition) {
+  build("<p>一<img class=\"gaiji\" src=\"g.png\" alt=\"甲乙\"/>二三</p>");
+  const VerticalPage* page = section->getPage(0);
+  ASSERT_NE(page, nullptr);
+  VerticalCellOffsets offsets(*page);
+  std::vector<std::tuple<char32_t, uint32_t, uint32_t>> cells;
+  for (size_t i = 0; i < page->glyphs.size(); i++) {
+    uint32_t start = 0;
+    uint32_t codepoints = 0;
+    if (offsets.next(i, start, codepoints)) cells.emplace_back(page->glyphs[i].codepoint, start, codepoints);
+  }
+  const std::vector<std::tuple<char32_t, uint32_t, uint32_t>> expected{
+      {U'一', 0, 1}, {U'甲', 1, 0}, {U'乙', 1, 0}, {U'二', 1, 1}, {U'三', 2, 1}};
+  EXPECT_EQ(cells, expected);
+  verticalTextSearch::Range range;
+  ASSERT_EQ(verticalTextSearch::find(*section, "一二", 0, range), verticalTextSearch::Found::Yes);
+  EXPECT_EQ(range.end, 2u);
+}
+
+// The same text as far on the other side is just as likely, even past the places compared first.
+TEST_F(VerticalChapter, AFarTieIsNoClearPlace) {
+  const std::string start = "一二三四五六七八九十百千";  // the 12 codepoints compared first
+  const std::string wanted = start + "甲";
+  std::string body = "<p>" + wanted;
+  for (int i = 0; i < 5; i++) body += start + "乙";
+  build(body + wanted + "</p>");
+  verticalTextSearch::Range range;
+  // Places 0 and 78, as far from 39 as each other, past five nearer places that start the same.
+  EXPECT_EQ(verticalTextSearch::find(*section, wanted, 39, range), verticalTextSearch::Found::No);
+  ASSERT_EQ(verticalTextSearch::find(*section, wanted, 38, range), verticalTextSearch::Found::Yes);
+  EXPECT_EQ(range.start, 0u);
+}
+
+// Text farther than SEARCH_CODEPOINTS from its offset is not looked for.
+TEST_F(VerticalChapter, SavedTextIsLookedForNearItsOffsetOnly) {
+  std::string body = "<p>雪";
+  for (int i = 0; i < 2100; i++) body += "字";
+  build(body + "</p>");
+  verticalTextSearch::Range range;
+  EXPECT_EQ(verticalTextSearch::find(*section, "雪字", 2040, range), verticalTextSearch::Found::Yes);
+  EXPECT_EQ(verticalTextSearch::find(*section, "雪字", 2060, range), verticalTextSearch::Found::No);
+}
+
+// The horizontal layout leaves out what is hidden, its entities too.
+TEST_F(VerticalChapter, AnEntityInAHiddenElementIsNotShown) {
+  build("<p>一<span hidden=\"hidden\">&mdash;&amp;</span>二<span hidden=\"hidden\">&nbsp;</span>三</p>");
+  std::u32string shown;
+  for (const VerticalGlyph& g : section->getPage(0)->glyphs) shown += static_cast<char32_t>(g.codepoint);
+  EXPECT_EQ(shown, U"一二三");
+}
+
+// Any entity the horizontal layout knows is shown, not only the common few.
+TEST_F(VerticalChapter, EveryKnownEntityIsShown) {
+  build("<p>一&hearts;&times;二</p>");
+  std::u32string shown;
+  for (const VerticalGlyph& g : section->getPage(0)->glyphs) shown += static_cast<char32_t>(g.codepoint);
+  EXPECT_EQ(shown, U"一♥×二");
 }

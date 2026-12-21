@@ -72,6 +72,8 @@ bool decode(JsonObjectConst item, Clipping& clipping, std::string& text, bool& d
   clipping.layoutSignature = item["layout_signature"];
   clipping.syncRevision = item["revision"];
   clipping.pendingUpload = false;
+  // Another device may run firmware that counted vertical text differently.
+  clipping.offsetsChecked = false;
   if (!item["start_offset"].isNull() || !item["end_offset"].isNull()) {
     if (!item["start_offset"].is<uint32_t>() || !item["end_offset"].is<uint32_t>()) return false;
     clipping.startOffset = item["start_offset"];

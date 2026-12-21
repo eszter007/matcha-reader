@@ -32,6 +32,7 @@
 #include "ReaderPanelControls.h"
 #include "ReaderPlaces.h"
 #include "ReaderToolbarUi.h"
+#include "SavedVerticalTextCheck.h"
 #include "VerticalChapterLoad.h"
 #include "components/OptionPopup.h"
 #include "util/SentenceMining.h"
@@ -699,6 +700,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void moveTo(int spineIndex, PlaceToOpen place = {});
   // Followed links, Jump Back and Recent Pages.
   ReaderPlaces places_;
+  SavedVerticalTextCheck savedVerticalText_;
   // Makes the page on screen the place Jump Back returns to.
   void rememberJumpOrigin();
   void jumpBack();

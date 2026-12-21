@@ -3,7 +3,9 @@
 #include <cstdlib>
 
 namespace {
-constexpr uint8_t FILE_VERSION = 1;
+// Version 1: a text offset in a vertical book counted <br> and gaiji replacements and left out entities.
+constexpr uint8_t OLD_COUNTING_VERSION = 1;
+constexpr uint8_t FILE_VERSION = 2;
 
 void put16(uint8_t* p, const uint16_t v) {
   p[0] = v & 0xFF;
@@ -91,9 +93,11 @@ size_t RecentPages::serialize(uint8_t* out, const size_t size) const {
   return needed;
 }
 
-bool RecentPages::deserialize(const uint8_t* data, const size_t size, const int spineCount) {
+bool RecentPages::deserialize(const uint8_t* data, const size_t size, const int spineCount, const bool verticalBook) {
   count_ = 0;
-  if (size < 2 || data[0] != FILE_VERSION) return false;
+  if (size < 2 || (data[0] != FILE_VERSION && data[0] != OLD_COUNTING_VERSION)) return false;
+  // Such a place opens by its page number instead.
+  const bool dropOffsets = data[0] == OLD_COUNTING_VERSION && verticalBook;
   const int stored = data[1];
   if (stored < 1 || stored > MAX_PLACES || size != 2 + stored * PLACE_BYTES) return false;
   Place loaded[MAX_PLACES];
@@ -105,7 +109,7 @@ bool RecentPages::deserialize(const uint8_t* data, const size_t size, const int 
     p.totalPages = get16(r + 4);
     p.bookPage = get16(r + 6);
     p.percent = r[8] > 100 ? 100 : r[8];
-    p.hasOffset = r[9] != 0;
+    p.hasOffset = r[9] != 0 && !dropOffsets;
     p.offset = get32(r + 10);
     p.year = get16(r + 14);
     p.month = r[16];

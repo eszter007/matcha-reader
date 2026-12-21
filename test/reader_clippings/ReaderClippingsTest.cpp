@@ -94,6 +94,7 @@ VerticalPage verticalPage() {
     glyph.x = 200;
     glyph.y = static_cast<uint16_t>(i * 8);
     glyph.row = static_cast<uint8_t>(i);
+    glyph.textOffsetLow = 50u + i;
     page.glyphs.push_back(glyph);
   }
   return page;

@@ -54,6 +54,7 @@ bool BookmarkFile::load(const std::string& bookPath, std::vector<BookmarkEntry>&
     if (!obj["vo"].isNull()) {
       bookmark.visibleTextOffset = obj["vo"] | static_cast<uint32_t>(0);
       bookmark.hasVisibleTextOffset = true;
+      bookmark.offsetChecked = obj["oc"] | false;
     }
     bookmark.synced = obj["sy"] | false;
   }
@@ -115,6 +116,7 @@ bool write(const std::string& bookPath, const std::vector<BookmarkEntry>& bookma
     obj["pp"] = bookmark.computedChapterProgress;
     if (bookmark.hasVisibleTextOffset) {
       obj["vo"] = bookmark.visibleTextOffset;
+      if (bookmark.offsetChecked) obj["oc"] = true;
     }
     if (bookmark.synced) {
       obj["sy"] = true;

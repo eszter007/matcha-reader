@@ -219,6 +219,8 @@ class VerticalSection final : public PagedChapter {
   bool clearCache() const;
   // Sidecar marking the cache as a best-effort low-heap build; holds lastLoadMaxAlloc_ of that open.
   std::string degradedPath() const { return filePath + ".deg"; }
+  // The chapter may miss text: this build dropped some on a low heap, or a best-effort cache was loaded.
+  bool textMayBeIncomplete() const;
   static constexpr uint32_t DEGRADED_RETRY_MARGIN = 16 * 1024;
   uint32_t lastLoadMaxAlloc_ = 0;  // largest free block when the cache load that preceded a build ran
 

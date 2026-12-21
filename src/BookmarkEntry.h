@@ -21,6 +21,9 @@ struct BookmarkEntry {
   // font/margin/orientation. Absent (hasVisibleTextOffset == false) for pre-offset bookmarks.
   bool hasVisibleTextOffset = false;
   uint32_t visibleTextOffset = 0;
+  // The offset counts text as this firmware does. False for one from an older file or from a sync,
+  // until a vertical chapter has checked it (see SavedVerticalTextCheck).
+  bool offsetChecked = true;
 
   // The sync server already holds this bookmark, so only its removal needs uploading.
   bool synced = false;

@@ -443,6 +443,7 @@ void EpubReaderActivity::onReaderEnter() {
   if (KOREADER_STORE.getSyncBehavior() == KOReaderSyncBehavior::SMART) writeSyncedPosition();
 
   bool progressLoaded = false;
+  int progressSize = 0;
   HalFile f;
   if (ProgressFile::openForRead("ERS", epub->getCachePath(), f)) {
     // Fork layout: [0-5] spine/page/count, [6] vertical, [7] furigana, [8] percent,
@@ -450,8 +451,9 @@ void EpubReaderActivity::onReaderEnter() {
     // A file stock CrossPoint wrote has the offset at [6-9] instead (see ProgressFile): read
     // as the fork layout, its low offset byte became a vertical override, and a Japanese
     // book opened once under CrossPoint then stayed horizontal for good.
-    uint8_t data[13];
+    uint8_t data[ProgressFile::CHECKED_OFFSET_SIZE];
     const int dataSize = f.read(data, sizeof(data));
+    progressSize = dataSize;
     const bool stockLayout = ProgressFile::isStockLayout(dataSize);
     const auto readLe32 = [&data](const int at) {
       return static_cast<uint32_t>(data[at]) | (static_cast<uint32_t>(data[at + 1]) << 8) |
@@ -500,7 +502,10 @@ void EpubReaderActivity::onReaderEnter() {
   applyBookTextProfile();
   restorePageGlyphSnapshot();
 
-  places_.load(epub->getCachePath(), epub->getSpineItemsCount());
+  places_.load(epub->getCachePath(), epub->getSpineItemsCount(), useVerticalText());
+  if (ProgressFile::hasOldVerticalOffset(progressSize, useVerticalText())) {
+    placeToOpen = PlaceToOpen::saved(placeToOpen.page(), placeToOpen.total(), std::nullopt);
+  }
   loadCachedBookmarks();
   if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
     LOG_ERR("CLIP", "Failed to load clippings for %s", epub->getPath().c_str());
@@ -1132,6 +1137,7 @@ void EpubReaderActivity::stepPartialExtension() {
 // into the framebuffer the overlay paints over. A held button or finger goes first.
 // Not in a frame that brought a press or release either: readerLoop() handles the input first, and a menu
 // opening must not wait behind a slice or the render a finished build requests.
+// Once the chapter is laid out and its page has rested, each tick checks one saved highlight or bookmark.
 void EpubReaderActivity::stepVerticalBuild() {
   if (verticalLoad_.loading() && !inputHeld() && !mappedInput.wasAnyPressed() && !mappedInput.wasAnyReleased()) {
     RenderLock lock{RenderLock::Try{}};
@@ -1150,6 +1156,11 @@ void EpubReaderActivity::stepVerticalBuild() {
         pageBufferStale = true;
       }
     }
+  } else if (verticalSection && chapterLaidOut() && !savedVerticalText_.done(currentSpineIndex) &&
+             pageRest().lastedFor(SavedVerticalTextCheck::REST_MS, millis()) && !inputHeld() &&
+             !mappedInput.wasAnyPressed() && !mappedInput.wasAnyReleased()) {
+    RenderLock lock{RenderLock::Try{}};
+    if (lock.held()) savedVerticalText_.step(*verticalSection, currentSpineIndex, epub->getPath(), cachedBookmarks);
   }
 }
 
