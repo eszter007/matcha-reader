@@ -70,7 +70,7 @@ void PagedReaderActivity::toggleBookmark() {
     bookmarks.add(entry);
   }
 
-  if (!bookmarks.save(positionKey())) {
+  if (!bookmarks.save(positionKey(), {&at, &isPageBookmark})) {
     LOG_ERR("PRA", "Failed to save bookmarks for: %s", positionKey().c_str());
   }
   bookmarks.showMessage();

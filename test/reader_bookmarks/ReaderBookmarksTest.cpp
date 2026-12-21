@@ -8,15 +8,20 @@
 #include "ReaderBookmarks.h"
 #include "util/BookmarkFile.h"
 
-// In-memory BookmarkFile: the saved lists by book, and how many saves to refuse.
+// In-memory BookmarkFile: the saved lists by book, and how many saves and loads to refuse.
 namespace {
 std::map<std::string, std::vector<BookmarkEntry>> savedLists;
 int failSaves = 0;
+int failLoads = 0;
 int saveCount = 0;
 }  // namespace
 
 bool BookmarkFile::load(const std::string& bookPath, std::vector<BookmarkEntry>& bookmarks, SyncState*) {
   bookmarks.clear();
+  if (failLoads > 0) {
+    failLoads--;
+    return false;
+  }
   const auto it = savedLists.find(bookPath);
   if (it == savedLists.end()) return false;
   bookmarks = it->second;
@@ -57,6 +62,7 @@ class ReaderBookmarksTest : public testing::Test {
   void SetUp() override {
     savedLists.clear();
     failSaves = 0;
+    failLoads = 0;
     saveCount = 0;
     adds = 0;
     fakeMillis = 1000;
@@ -71,7 +77,7 @@ class ReaderBookmarksTest : public testing::Test {
       adds++;
       bookmarks.add(entry);
     }
-    return bookmarks.save(BOOK);
+    return bookmarks.save(BOOK, {&page, &matchesPage});
   }
   bool flagFor(Page page) {
     bookmarks.updatePageFlag({&page, &matchesPage});
@@ -130,20 +136,49 @@ TEST_F(ReaderBookmarksTest, ToggleRemovesEveryMatchOfThePage) {
   EXPECT_EQ(savedLists[BOOK][0].computedChapterProgress, 3);
 }
 
-TEST_F(ReaderBookmarksTest, FailedSaveKeepsTheChangeInMemory) {
+TEST_F(ReaderBookmarksTest, AFailedSaveLeavesWhatTheFileHolds) {
   Page page{2};
   failSaves = 1;
   EXPECT_FALSE(toggle(page));
   EXPECT_EQ(saveCount, 1);
   EXPECT_TRUE(savedLists.find(BOOK) == savedLists.end());
-  EXPECT_TRUE(bookmarks.pageBookmarked());
-  EXPECT_FALSE(bookmarks.empty());
-
-  // The next toggle removes the unsaved bookmark and writes the list again.
-  EXPECT_TRUE(toggle(page));
-  EXPECT_EQ(saveCount, 2);
+  EXPECT_FALSE(bookmarks.pageBookmarked());
   EXPECT_TRUE(bookmarks.empty());
-  EXPECT_TRUE(savedLists[BOOK].empty());
+  EXPECT_EQ(bookmarks.messageText(), StrId::STR_DICT_WRITE_FAILED);
+
+  // A failed removal keeps the saved bookmark, and the next toggle removes it.
+  savedLists[BOOK] = {saved(2), saved(4)};
+  bookmarks.load(BOOK);
+  EXPECT_NE(bookmarks.messageText(), StrId::STR_DICT_WRITE_FAILED);
+  failSaves = 1;
+  EXPECT_FALSE(toggle(page));
+  EXPECT_TRUE(bookmarks.pageBookmarked());
+  EXPECT_EQ(bookmarks.entries().size(), 2u);
+  EXPECT_TRUE(toggle(page));
+  EXPECT_EQ(bookmarks.messageText(), StrId::STR_BOOKMARK_REMOVED);
+  ASSERT_EQ(savedLists[BOOK].size(), 1u);
+  EXPECT_EQ(savedLists[BOOK][0].computedChapterProgress, 4);
+  EXPECT_FALSE(bookmarks.pageBookmarked());
+}
+
+// A file that cannot be read after a failed save is no empty list: the next save must not lose its bookmarks.
+TEST_F(ReaderBookmarksTest, AnUnreadableFileAfterAFailedSaveKeepsTheList) {
+  savedLists[BOOK] = {saved(3), saved(4)};
+  bookmarks.load(BOOK);
+  failSaves = 1;
+  failLoads = 1;
+  EXPECT_FALSE(toggle({5}));
+  EXPECT_FALSE(bookmarks.pageBookmarked());
+  EXPECT_EQ(bookmarks.entries().size(), 2u);
+
+  failSaves = 1;
+  failLoads = 1;
+  EXPECT_FALSE(toggle({4}));
+  EXPECT_FALSE(bookmarks.pageBookmarked());
+  EXPECT_TRUE(toggle({6}));
+  ASSERT_EQ(savedLists[BOOK].size(), 2u);
+  EXPECT_EQ(savedLists[BOOK][0].computedChapterProgress, 6);
+  EXPECT_EQ(savedLists[BOOK][1].computedChapterProgress, 3);
 }
 
 TEST_F(ReaderBookmarksTest, ClearDropsListAndFlag) {
