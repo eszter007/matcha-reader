@@ -191,9 +191,7 @@ add_test(NAME clipping_selection_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURR
 add_test(NAME selection_buttons COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_selection_buttons.py)
 add_test(NAME clipping_highlight_planes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_clipping_highlight_planes.py)
 # Compiles methods cut out of EpubReaderActivity.cpp. When they move, change the search texts.
-add_test(NAME reader_chapter_lock COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_reader_chapter_lock.py)
-# Compiles methods cut out of EpubReaderActivity.cpp. When they move, change the search texts.
-add_test(NAME reader_input_lock COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_reader_input_lock.py)
+add_test(NAME reader_main_loop_lock COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_reader_main_loop_lock.py)
 # Compiles methods cut out of EpubReaderWordLookupActivity.cpp. When they move, change the search texts.
 add_test(NAME word_lookup_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_word_lookup_text.py)
 add_test(NAME word_lookup_heap_drop COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_word_lookup_heap_drop.py)

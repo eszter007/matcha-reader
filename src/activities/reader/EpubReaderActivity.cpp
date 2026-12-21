@@ -1024,23 +1024,30 @@ bool EpubReaderActivity::stepImageRefine() {
   uint32_t pendingRefine = pendingImageRefine_.load(std::memory_order_relaxed);
   // Held back while a vertical chapter still builds between frames: the refine decodes the image
   // again in the heap the layout needs. It runs once the chapter is done.
-  if (pendingRefine != NO_IMAGE_REFINE && chapter() && lastRenderCompleteMs != 0 && !verticalLoad_.loading() &&
-      millis() - lastRenderCompleteMs >= IMAGE_REFINE_IDLE_MS && !RenderLock::peek()) {
-    const uint32_t currentKey = (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(shownPage(0));
-    if (pendingRefine == currentKey &&
-        pendingImageRefine_.compare_exchange_strong(pendingRefine, NO_IMAGE_REFINE, std::memory_order_relaxed)) {
-      // A refine only adds gray tones to the picture already on the glass. When the B/W pass could
-      // not decode an image for lack of heap, there is none: draw the whole page again, once.
-      if (ImageBlock::renderHadDecodeFailure() && imageRetryKey_.load(std::memory_order_relaxed) != currentKey) {
-        imageRetryKey_.store(currentKey, std::memory_order_relaxed);
-        imageRetryRequested_.store(true, std::memory_order_relaxed);
-        requestUpdate();
-        return true;
-      }
-      requestedImageRefine_.store(currentKey, std::memory_order_relaxed);
+  if (pendingRefine == NO_IMAGE_REFINE || lastRenderCompleteMs == 0 || verticalLoad_.loading() ||
+      millis() - lastRenderCompleteMs < IMAGE_REFINE_IDLE_MS) {
+    return false;
+  }
+  uint32_t currentKey = 0;
+  {
+    // Never waits: the render task replaces the chapter, and a page it is drawing is not idle.
+    RenderLock lock{RenderLock::Try{}};
+    if (!lock.held() || !chapter()) return false;
+    currentKey = (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(shownPage(0));
+  }
+  if (pendingRefine == currentKey &&
+      pendingImageRefine_.compare_exchange_strong(pendingRefine, NO_IMAGE_REFINE, std::memory_order_relaxed)) {
+    // A refine only adds gray tones to the picture already on the glass. When the B/W pass could
+    // not decode an image for lack of heap, there is none: draw the whole page again, once.
+    if (ImageBlock::renderHadDecodeFailure() && imageRetryKey_.load(std::memory_order_relaxed) != currentKey) {
+      imageRetryKey_.store(currentKey, std::memory_order_relaxed);
+      imageRetryRequested_.store(true, std::memory_order_relaxed);
       requestUpdate();
       return true;
     }
+    requestedImageRefine_.store(currentKey, std::memory_order_relaxed);
+    requestUpdate();
+    return true;
   }
   return false;
 }
@@ -1175,12 +1182,14 @@ void EpubReaderActivity::stepVerticalBuild() {
         pageBufferStale = true;
       }
     }
-  } else if (verticalSection && chapterLaidOut() && !savedVerticalText_.done(currentSpineIndex) &&
+  } else if (verticalSection && !savedVerticalText_.done(currentSpineIndex) &&
              pageRest().lastedFor(SavedVerticalTextCheck::REST_MS, millis()) && !inputHeld() &&
              !mappedInput.wasAnyPressed() && !mappedInput.wasAnyReleased()) {
+    // Never waits: the render task replaces the chapter.
     RenderLock lock{RenderLock::Try{}};
-    if (lock.held())
+    if (lock.held() && verticalSection && chapterLaidOut()) {
       savedVerticalText_.step(*verticalSection, currentSpineIndex, epub->getPath(), bookmarks_.entries());
+    }
   }
 }
 
@@ -1265,8 +1274,18 @@ bool EpubReaderActivity::runBackgroundWork() {
   if (stepOrientation()) return true;
   if (stepImageRefine()) return true;
   idleWork_.stepSpxBuild(pageRest(), epub.get(), bookSettings_.isCjk());
-  idleWork_.stepLookupScan(pageRest(), epub.get(), bookSettings_.isCjk(), currentSpineIndex, shownPage(-1),
-                           {this, &fillLookupScan});
+  int shown = -1;
+  bool shownKnown = false;
+  {
+    // Never waits: the render task replaces the chapter. A page it is drawing is not at rest.
+    RenderLock lock{RenderLock::Try{}};
+    shownKnown = lock.held();
+    if (shownKnown) shown = shownPage(-1);
+  }
+  if (shownKnown) {
+    idleWork_.stepLookupScan(pageRest(), epub.get(), bookSettings_.isCjk(), currentSpineIndex, shown,
+                             {this, &fillLookupScan});
+  }
   // Japanese, and Chinese with its converted dictionary, look up through the scan panel instead.
   if (epub && !hideGenericLookup()) idleWork_.stepDictionaryIndexing(pageRest(), bookSettings_.language());
   stepCharCount();
@@ -2076,10 +2095,16 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
 
   int targetSpineIndex = sync.spineIndex;
   int targetPage = sync.page;
-  const int activeTotalPages = chapterPageTotal(0);
-  const bool cachedPageMatchesActiveSection = chapter() && sync.totalPages > 0 &&
-                                              currentSpineIndex == sync.spineIndex && sync.page >= 0 &&
-                                              sync.page < sync.totalPages && activeTotalPages == sync.totalPages;
+  int activeTotalPages = 0;
+  bool cachedPageMatchesActiveSection = false;
+  {
+    // The render task replaces the chapter. Released before the mapping below, which reads the book.
+    RenderLock lock(*this);
+    activeTotalPages = chapterPageTotal(0);
+    cachedPageMatchesActiveSection = chapter() && sync.totalPages > 0 && currentSpineIndex == sync.spineIndex &&
+                                     sync.page >= 0 && sync.page < sync.totalPages &&
+                                     activeTotalPages == sync.totalPages;
+  }
 
   if (!cachedPageMatchesActiveSection && sync.hasSavedProgress) {
     const int totalPages = activeTotalPages > 0 ? activeTotalPages : placeToOpen.total();
@@ -2217,7 +2242,12 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       // Handled in-place by EpubReaderMenuActivity using the live frontlight HAL.
       break;
     case EpubReaderMenuActivity::MenuAction::GO_TO_PERCENT: {
-      const int initialPercent = bookPercentFor(chapterPosition());
+      ChapterPosition position;
+      {
+        RenderLock lock(*this);  // the render task replaces the chapter
+        position = chapterPosition();
+      }
+      const int initialPercent = bookPercentFor(position);
       startActivityForResult(std::make_unique<EpubReaderPercentSelectionActivity>(renderer, mappedInput, initialPercent,
                                                                                   /*scrubOnEnter=*/shownPageHasImages_),
                              [this](const ActivityResult& result) {
@@ -7768,14 +7798,13 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
     return;
   }
 
-  if (savePosition) {
-    // A child screen (menu, footnote list) may have released the section;
-    // placeToOpen then holds the page it was on.
-    places_.pushLink({currentSpineIndex, shownPage(placeToOpen.page())});
-  }
-
   {
     RenderLock lock(*this);
+    if (savePosition) {
+      // A child screen (menu, footnote list) may have released the section;
+      // placeToOpen then holds the page it was on.
+      places_.pushLink({currentSpineIndex, shownPage(placeToOpen.page())});
+    }
     moveTo(targetSpineIndex, PlaceToOpen::atLink(std::move(anchor)));
   }
   requestUpdate();
@@ -7854,17 +7883,16 @@ void EpubReaderActivity::loadCachedBookmarks() {
 }
 
 bool EpubReaderActivity::addBookmark() {
-  if (!chapter() || !epub) {
-    return false;
-  }
-  const int curPage = shownPage(-1);
-  LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, curPage);
+  // No wait on a chapter still loading: it has no page to mark.
+  if (!epub || (!section && !verticalSection)) return false;
   int currentPage;
   int pageCount;
   {
     RenderLock lock(*this);
+    if (!chapter()) return false;
     pageCount = chapterPageTotal(0);
     currentPage = shownPage(0);
+    LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, currentPage);
     // The toolbar's page snapshot (48 KB) is retaken by the re-render below; drop it now so
     // resolving the position can inflate the chapter (32 KB window).
     discardOverlayPage();
@@ -7932,12 +7960,16 @@ void EpubReaderActivity::toggleBookmarkInToolbar() {
 }
 
 void EpubReaderActivity::updateBookmarkFlag() {
+  // The render task replaces the chapter. On the main loop, released before the page range, which
+  // can read the book.
+  RenderLock lock;
   if (!chapter() || !epub || bookmarks_.empty()) {
     bookmarks_.clearPageFlag();
     return;
   }
   const int page = shownPage(0);
   const int pageCount = chapterPageTotal(0);
+  lock.unlock();
   const BookmarkedPage at{currentSpineIndex, page, pageCount,
                           getPageProgressRange(epub, currentSpineIndex, page, pageCount)};
   bookmarks_.updatePageFlag({&at, &bookmarkMatchesProgress});
