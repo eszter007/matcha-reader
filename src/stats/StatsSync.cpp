@@ -367,7 +367,9 @@ void pullProgress(freeink::SecureHttpClient& http, remoteProgress::Feed& feed) {
     if (!parser->more()) break;
   }
   if (feed.overflowed()) LOG_ERR("STATS", "Progress index full; some books left out");
-  if (feed.cursor() != start && !feed.save()) {
+  // The changed books are kept before the cursor moves past them: a walk of the card cut short, or a reset
+  // before it ends, leaves them for the next sync's walk.
+  if (feed.cursor() != start && (!feed.keepChanges() || !feed.save())) {
     LOG_ERR("STATS", "Progress index not saved");
     return;
   }
@@ -627,7 +629,7 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
   http->end();
   http.reset();
   // Still online: the exact positions of the books the feed shows further ahead, for an offline open.
-  if (feedReady) syncedPosition::fetchAhead(feed);
+  if (feedReady) feed.walkEnded(syncedPosition::fetchAhead(feed));
   // One SD write: a day or book sent twice is harmless, the server keeps the larger value or the newest snapshot.
   if (from > start) KOREADER_STORE.setStatsUploadedDay(days[from - 1].day);
   if (booksDone) KOREADER_STORE.setStatsBooksDay(booksDay);

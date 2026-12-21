@@ -1,7 +1,9 @@
 add_executable(BookWalkTest
   BookWalkTest.cpp
   ${REPO_ROOT}/src/util/BookWalk.cpp
+  ${REPO_ROOT}/src/util/RemoteProgress.cpp
   ${REPO_ROOT}/src/util/RenameWithState.cpp
+  ${REPO_ROOT}/src/util/SyncedPosition.cpp
   ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
 )

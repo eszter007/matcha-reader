@@ -29,17 +29,21 @@ constexpr size_t MAX_PROGRESS_BYTES = 400;
 constexpr int MAX_FETCHES_PER_SYNC = 30;
 constexpr uint32_t MAX_FETCH_MS = 30000;
 
-// [0] version, [1-4] percentage, [5] byShare, [6] handled, [7-10] account key, [11-12] length, progress.
+// [0] version, [1-4] percentage, [5] byShare, [6] flags, [7-10] account key, [11-12] length, progress.
 constexpr size_t HEAD_BYTES = 13;
-constexpr size_t HANDLED_AT = 6;
+constexpr size_t FLAGS_AT = 6;
+// Offered once: applied, declined or overtaken.
+constexpr uint8_t HANDLED = 1;
+// The server's record changed since: fetched again, not offered until then.
+constexpr uint8_t STALE = 2;
 
 std::string filePath(const std::string& path) {
   const std::string cache = bookCachePath(path);
   return cache.empty() ? std::string() : cache + "/synced.bin";
 }
 
-// The record for the current account, handled or not; false when there is none.
-bool read(const std::string& path, Position& out, bool& handled) {
+// The record for the current account, whatever its flags; false when there is none.
+bool read(const std::string& path, Position& out, uint8_t& flags) {
   const std::string file = filePath(path);
   if (file.empty() || !Storage.exists(file.c_str())) return false;
   HalFile f;
@@ -50,7 +54,7 @@ bool read(const std::string& path, Position& out, bool& handled) {
   uint16_t length;
   memcpy(&out.percentage, head + 1, sizeof(float));
   out.byShare = head[5] != 0;
-  handled = head[HANDLED_AT] != 0;
+  flags = head[FLAGS_AT];
   memcpy(&account, head + 7, sizeof(account));
   memcpy(&length, head + 11, sizeof(length));
   // Another account's position is not this one's: a switch of account leaves it unused. The sync
@@ -71,7 +75,7 @@ bool save(const std::string& path, const KOReaderProgress& progress, const bool 
   head[0] = FILE_VERSION;
   memcpy(head + 1, &progress.percentage, sizeof(float));
   head[5] = byShare ? 1 : 0;
-  head[HANDLED_AT] = 0;
+  head[FLAGS_AT] = 0;
   const uint32_t account = statsSync::accountKey();
   if (account == 0) return false;
   memcpy(head + 7, &account, sizeof(account));
@@ -105,32 +109,34 @@ bool fetch(const std::string& path, KOReaderProgress& out, bool& byShare) {
   return false;
 }
 
+// Sets and clears flags of the record in place. A record that cannot be changed is removed: with none, the
+// next sync fetches again.
+void setFlags(const std::string& path, const uint8_t set, const uint8_t clear) {
+  const std::string file = filePath(path);
+  if (file.empty() || !Storage.exists(file.c_str())) return;
+  bool changed = false;
+  {
+    HalFile f = Storage.open(file.c_str(), O_RDWR);
+    uint8_t head[HEAD_BYTES];
+    uint32_t keptAccount = 0;
+    if (f && f.read(head, sizeof(head)) == static_cast<int>(sizeof(head))) {
+      memcpy(&keptAccount, head + 7, sizeof(keptAccount));
+      if (keptAccount != statsSync::accountKey()) return;  // another account's record, left as it is
+      const auto next = static_cast<uint8_t>((head[FLAGS_AT] | set) & ~clear);
+      changed = next == head[FLAGS_AT] || (f.seek(FLAGS_AT) && f.write(&next, 1) == 1);
+    }
+  }
+  if (!changed) Storage.remove(file.c_str());
+}
+
 }  // namespace
 
 bool load(const std::string& path, Position& out) {
-  bool handled = false;
-  return read(path, out, handled) && !handled;
+  uint8_t flags = 0;
+  return read(path, out, flags) && (flags & (HANDLED | STALE)) == 0;
 }
 
-void dismiss(const std::string& path) {
-  const std::string file = filePath(path);
-  if (file.empty() || !Storage.exists(file.c_str())) return;
-  // Kept, flagged: the record is what tells the next sync this position was already fetched.
-  constexpr size_t RECORD_BYTES = HEAD_BYTES + MAX_PROGRESS_BYTES;
-  auto record = makeUniqueNoThrow<uint8_t[]>(RECORD_BYTES);  // heap: over the stack budget
-  int size = 0;
-  if (record) {
-    HalFile f;
-    if (Storage.openFileForRead("SYNCPOS", file, f)) size = f.read(record.get(), RECORD_BYTES);
-  }
-  bool kept = false;
-  if (size >= static_cast<int>(HEAD_BYTES)) {
-    record[HANDLED_AT] = 1;
-    HalFile f;
-    kept = Storage.openFileForWrite("SYNCPOS", file, f) && f.write(record.get(), size) == static_cast<size_t>(size);
-  }
-  if (!kept) Storage.remove(file.c_str());  // gone is handled too; fetched again only if the feed moves
-}
+void dismiss(const std::string& path) { setFlags(path, HANDLED, 0); }
 
 uint32_t pageOf(const Position& position, const uint32_t pageCount) {
   const std::string& text = position.progress;
@@ -150,48 +156,64 @@ uint32_t pageOf(const Position& position, const uint32_t pageCount) {
   return pageCount > 0 && page >= pageCount ? pageCount - 1 : page;
 }
 
-void fetchAhead(const remoteProgress::Feed& feed) {
+bool fetchAhead(const remoteProgress::Feed& feed) {
   const uint32_t start = millis();
   int fetched = 0;
   bool deferred = false;
-  // A changed book whose new position is not saved this sync loses its old record: the feed cursor has
-  // moved past the change, so a kept record would never be refreshed. Without one the next sync fetches.
-  const auto dropStale = [&feed](const std::string& path) {
-    const std::string file = filePath(path);
-    if (feed.changed(path) && !file.empty() && Storage.exists(file.c_str())) Storage.remove(file.c_str());
+  // A changed book whose new position is not saved this sync has its record marked stale: not offered, and
+  // fetched again by the next sync. The record keeps its flags, so a declined offer stays declined.
+  const auto markStale = [&feed](const std::string& path) {
+    if (feed.changed(path)) setFlags(path, STALE, 0);
   };
-  // Every book on the card, manga folders included (the library index leaves those out).
-  bookwalk::forEachBook("/", 0, [&](const std::string& path) {
+  const auto visit = [&](const std::string& path) {
     if (!hasBookCache(path)) return true;  // not a book
     if (fetched >= MAX_FETCHES_PER_SYNC || millis() - start > MAX_FETCH_MS) {
       // Past the budget: only the cheap clean-up above, the fetches come with the next sync.
       deferred = true;
-      dropStale(path);
+      markStale(path);
       return true;
     }
     const int remote = feed.percent(path);
-    if (remote <= 0 || remote >= 100) return true;  // unknown, or finished there: a badge, not a position
+    if (remote <= 0 || remote >= 100) {  // unknown, or finished there: a badge, not a position
+      markStale(path);
+      return true;
+    }
     const int local = std::max(0, loadOwnBookProgress(path));
-    if (remote <= local) return true;
+    if (remote <= local) {
+      markStale(path);
+      return true;
+    }
     // Fetched before, and the server's record has not changed since: nothing new to fetch.
     Position kept;
-    bool handled = false;
-    if (read(path, kept, handled) && !feed.changed(path)) return true;
+    uint8_t flags = 0;
+    const bool hasKept = read(path, kept, flags);
+    if (hasKept && (flags & STALE) == 0 && !feed.changed(path)) return true;
     KOReaderProgress progress;
     bool byShare = false;
     fetched++;
     if (!fetch(path, progress, byShare) || static_cast<int>(progress.percentage * 100.0f) <= local) {
-      dropStale(path);
+      markStale(path);
+      return true;
+    }
+    // The server sends the position kept before: an offer already declined stays declined.
+    if (hasKept && kept.progress == progress.progress && kept.percentage == progress.percentage &&
+        kept.byShare == byShare) {
+      setFlags(path, 0, STALE);
       return true;
     }
     if (!save(path, progress, byShare)) {
       LOG_ERR("SYNCPOS", "Could not keep the position of %s", path.c_str());
-      dropStale(path);
+      markStale(path);
     }
     return true;
-  });
+  };
+  // Every book on the card, manga folders included (the library index leaves those out).
+  bool cutShort = false;
+  bookwalk::forEachBook("/", 0, visit, &cutShort);
   if (deferred) LOG_INF("SYNCPOS", "More books ahead elsewhere; the next sync fetches them");
   LOG_INF("SYNCPOS", "Fetched %d positions from elsewhere", fetched);
+  if (cutShort) LOG_ERR("SYNCPOS", "Walk of the card cut short; its changed books wait for the next sync");
+  return !cutShort;
 }
 
 }  // namespace syncedPosition
