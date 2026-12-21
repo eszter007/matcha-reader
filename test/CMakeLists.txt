@@ -192,3 +192,4 @@ add_test(NAME selection_buttons COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SO
 add_test(NAME clipping_highlight_planes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_clipping_highlight_planes.py)
 # Compiles methods cut out of EpubReaderWordLookupActivity.cpp. When they move, change the search texts.
 add_test(NAME word_lookup_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_word_lookup_text.py)
+add_test(NAME word_lookup_heap_drop COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_word_lookup_heap_drop.py)
