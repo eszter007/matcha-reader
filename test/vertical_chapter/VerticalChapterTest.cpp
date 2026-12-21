@@ -478,6 +478,14 @@ TEST_F(VerticalChapter, BlocksInACell) {
   EXPECT_EQ(columns(), (Columns{"[0:•]1:一二", "[0:•]1:三"}));
 }
 
+TEST_F(VerticalChapter, ALinkInACellKeepsTheSpacesAroundIt) {
+  build("<p>a <a href=\"x.xhtml\">b</a> c</p>", "", 2000);
+  const Columns paragraph = columns();
+  cacheName = "cell";
+  build("<table><tr><td>a <a href=\"x.xhtml\">b</a> c</td></tr></table>", "", 2000);
+  EXPECT_EQ(columns(), paragraph);
+}
+
 // The layout gets a chapter in batches of about 160 characters: the lengths move the end of one past the text.
 TEST_F(VerticalChapter, SpacesAtTheEndOfABatchOpenNoColumn) {
   for (int length = 1; length < 9; length++) {
