@@ -1,9 +1,9 @@
-"""Run with python3 test/test_reader_input_lock.py (requires a host C++ compiler).
+"""Run with python3 test/test_reader_main_loop_lock.py (requires a host C++ compiler).
 
-Compiles reader methods that run on the main loop against stand-ins that fail when the chapter or
-the page totals are read without the render lock, or the page's links without their own mutex.
-The render task replaces, builds and draws the chapter and reads the totals while it holds that
-lock, and refills the links while it holds the links mutex.
+Compiles reader methods that run on the main loop against stand-ins that fail when the chapter,
+its footnote lists, the TOC or the page totals are read without the render lock, or the page's
+links without their own mutex. The render task replaces, builds and draws the chapter, fills the
+lists and reads the totals while it holds that lock, and refills the links under the links mutex.
 """
 
 from pathlib import Path
@@ -31,6 +31,9 @@ methods = "".join(
         "PageRest EpubReaderActivity::pageRest() const",
         "bool EpubReaderActivity::skipPages(",
         "bool EpubReaderActivity::pageTurn(",
+        "bool EpubReaderActivity::refreshSectionFootnotesIfBuilt()",
+        "void EpubReaderActivity::openFootnotesPanel()",
+        "int EpubReaderActivity::currentTocIndex() const",
     )
 )
 
@@ -42,7 +45,9 @@ harness = r"""
 #include <cstdio>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 #define LOG_ERR(...) ((void)0)
@@ -85,6 +90,15 @@ std::unique_ptr<T> makeUniqueNoThrow(A&&... a) {
   return std::make_unique<T>(std::forward<A>(a)...);
 }
 constexpr size_t RENDER_MIN_FREE_HEAP = 0;
+struct EspStub {
+  size_t getMaxAllocHeap() const { return 1 << 20; }
+  size_t getFreeHeap() const { return 1 << 20; }
+} ESP;
+struct FootnoteEntry {
+  char number[8] = "1";
+  std::string href = "notes.xhtml#a";
+};
+using SectionNotes = std::vector<std::pair<uint16_t, FootnoteEntry>>;
 bool inputHeld() { return false; }
 struct {
   int orientation = 0;
@@ -132,9 +146,20 @@ bool isInTouchMenuZone(int, int, int) { return false; }
 struct Chapter {
   uint32_t readableChars = 120;
   int currentPage = 2;
+  int footnoteReads = 0;
   bool isBuilding() const {
     needLock();
     return false;
+  }
+  bool loadSectionFootnotes(SectionNotes& out) {
+    needLock();
+    ++footnoteReads;
+    out.assign(2, {uint16_t{3}, FootnoteEntry{}});
+    return true;
+  }
+  void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const {
+    needLock();
+    pages.assign(anchors.size(), 2);
   }
   bool mayHaveMorePages() const {
     needLock();
@@ -145,8 +170,24 @@ struct VerticalPage {};
 struct PageTextExtractor {
   static std::string fromVerticalPage(const VerticalPage&) { return "x"; }
 };
+struct TocItem {
+  int spineIndex = 1;
+  std::string anchor;
+};
 struct Epub {
   std::string getTitle() const { return "Book"; }
+  int getTocIndexForSpineIndex(int) const {
+    needLock();
+    return 0;
+  }
+  int getTocItemsCount() const {
+    needLock();
+    return 3;
+  }
+  TocItem getTocItem(int i) const {
+    needLock();
+    return {1, i == 1 ? "part2" : ""};
+  }
   size_t getBookSize() const { return 1000; }
   int getSpineItemsCount() const { return 3; }
   float calculateProgress(int, float f) const { return f; }
@@ -246,9 +287,18 @@ struct MenuResult {
   int recentPageIndex = 0;
   int action = 0;
 };
+struct FootnoteResult {
+  std::string href;
+};
 struct ActivityResult {
   bool isCancelled = true;
-  std::variant<MenuResult> data;
+  std::variant<MenuResult, FootnoteResult> data;
+};
+struct EpubReaderFootnotesActivity {
+  int start;
+  EpubReaderFootnotesActivity(int, const auto&, const std::vector<FootnoteEntry>&, const Epub*, int, int start)
+      : start(start) {}
+  void setPageTurnReversed(bool) {}
 };
 struct EpubReaderMenuActivity {
   enum class MenuAction { NONE };
@@ -296,6 +346,11 @@ struct EpubReaderActivity : Activity {
     }
     void requestBuildNotice() {}
     void requestPageDuringBuild(int) {}
+    bool loadSectionFootnotes(SectionNotes&) {
+      needLock();
+      return false;
+    }
+    void findAnchorPages(const std::vector<std::string>&, std::vector<int>&) const { needLock(); }
   };
   std::unique_ptr<VerticalSection> verticalSection;
   std::unique_ptr<ReaderToolbarUi> toolbarUi;
@@ -308,6 +363,10 @@ struct EpubReaderActivity : Activity {
   Places places_;
   Bookmarks bookmarks_;
   std::vector<PageLink> currentPageLinks;
+  SectionNotes sectionFootnotes;
+  std::vector<FootnoteEntry> currentPageFootnotes;
+  std::vector<FootnoteEntry> footnotePanelEntries;
+  int panelStart = -1;
   unsigned long lastRenderCompleteMs = 0;
   unsigned long lastPageTurnTime = 0;
   PlaceToOpen placeToOpen;
@@ -354,10 +413,6 @@ struct EpubReaderActivity : Activity {
   int bookPercentFor(const ChapterPosition&) const { return 25; }
   bool isAtEndOfBook() const { return false; }
   int shownBookPercent(float percent) const { return static_cast<int>(percent); }
-  bool refreshSectionFootnotesIfBuilt() {
-    needLock();
-    return true;
-  }
   std::string horizontalPageText() {
     needLock();
     return "text";
@@ -387,6 +442,12 @@ struct EpubReaderActivity : Activity {
     assert(locks == 0);  // a pushed screen is not started under the lock
     menu = std::move(activity);
   }
+  template <typename F>
+  void startActivityForResult(std::unique_ptr<EpubReaderFootnotesActivity> activity, F&&) {
+    assert(locks == 0);
+    panelStart = activity->start;
+  }
+  bool useReversedPageTurn() const { return false; }
   void navigateToHref(const std::string& href, bool) {
     assert(locks == 0);  // it takes the lock itself, and may push a screen
     followedHref = href;
@@ -402,6 +463,9 @@ struct EpubReaderActivity : Activity {
   PageRest pageRest() const;
   bool skipPages(int amount);
   bool pageTurn(bool isForwardTurn);
+  bool refreshSectionFootnotesIfBuilt();
+  void openFootnotesPanel();
+  int currentTocIndex() const;
 };
 """ + methods + r"""
 int main() {
@@ -463,13 +527,27 @@ int main() {
     a.section->currentPage = 0;
     assert(a.pageTurn(false) && a.movedTo == 0 && locks == 0);
   }
+  {
+    EpubReaderActivity a;
+    assert(a.refreshSectionFootnotesIfBuilt());
+    assert(a.sectionFootnotes.size() == 2 && a.section->footnoteReads == 1 && locks == 0);
+  }
+  {
+    EpubReaderActivity a;
+    a.openFootnotesPanel();
+    assert(a.footnotePanelEntries.size() == 2 && a.panelStart == 0 && locks == 0);
+  }
+  {
+    EpubReaderActivity a;
+    assert(a.currentTocIndex() == 1 && locks == 0);
+  }
 }
 """
 
 with tempfile.TemporaryDirectory() as directory:
-    cpp = Path(directory) / "input_lock.cpp"
-    executable = Path(directory) / "input_lock"
+    cpp = Path(directory) / "main_loop_lock.cpp"
+    executable = Path(directory) / "main_loop_lock"
     cpp.write_text(harness)
     subprocess.run(["c++", "-std=c++20", "-Wall", str(cpp), "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
-print("Reader input lock checks passed")
+print("Reader main loop lock checks passed")
