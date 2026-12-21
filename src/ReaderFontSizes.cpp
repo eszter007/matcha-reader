@@ -13,6 +13,12 @@ std::vector<uint8_t> readerFontPointSizes(const SdCardFontRegistry* registry, co
 
   const SdCardFontFamilyInfo* own = nullptr;
   if (registry && sdFamilyName && sdFamilyName[0] != '\0') own = registry->findFamily(sdFamilyName);
+#if CROSSPOINT_VECTOR_FONTS
+  // The built-in row draws with the built-in vector serif where the firmware carries it.
+  if (registry && !own && (!sdFamilyName || sdFamilyName[0] == '\0')) {
+    own = registry->findBuiltinFamily(SdCardFontRegistry::BUILTIN_SERIF_FAMILY);
+  }
+#endif
   // A vector (.ttf/.otf) family renders at any size and records a placeholder size-0 entry
   // instead of a file per size, so it takes the whole-point ladder below.
   if (own && !own->vector && !own->files.empty()) {

@@ -220,6 +220,7 @@ void TextSettingsActivity::rebuildFamilyList() {
       // (NotoSerifExtended over Noto Serif): one typeface is one row, and the base row's
       // selection resolves to whichever of the two suits the book being opened.
       if (SdCardFontSystem::isCoverageVariant(families[i].name, registry_)) continue;
+      if (SdCardFontSystem::isBuiltinRowFamily(families[i])) continue;
       // settingIndex stays the REGISTRY index (what sdFontFamilyName resolves against);
       // the list position is separate now that the list is filtered.
       fonts_.push_back({families[i].name, false, static_cast<uint8_t>(CrossPointSettings::BUILTIN_FONT_COUNT + i),

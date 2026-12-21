@@ -6767,6 +6767,7 @@ void EpubReaderActivity::showFontPopup() {
   for (const auto& f : families) {
     if (SdCardFontSystem::isHiddenCjkExtension(f.name, &registry)) continue;
     if (SdCardFontSystem::isCoverageVariant(f.name, &registry)) continue;
+    if (SdCardFontSystem::isBuiltinRowFamily(f)) continue;
     fonts.push_back({SdCardFontSystem::pickerLabel(f.name, &registry), f.name});
   }
   std::sort(fonts.begin(), fonts.end(),

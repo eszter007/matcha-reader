@@ -166,6 +166,7 @@ add_subdirectory(ota_version)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)
+add_test(NAME BuiltinVectorFonts COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_builtin_vector_fonts.py)
 add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
   "CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
   ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image_ops/run_image_ops.py)

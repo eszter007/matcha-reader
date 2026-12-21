@@ -39,6 +39,11 @@ struct SdCardFontFamilyInfo {
   // (size-free). false = a directory of pre-rasterized .cpfont files.
   bool vector = false;
   bool loose = false;  // vector file directly under `root`, no family directory
+#if CROSSPOINT_VECTOR_FONTS
+  // Compiled into the firmware (SdCardFontRegistry::setBuiltinFamilies): no files on the card,
+  // `root` is null and the style roles in `files` name the built-in bytes.
+  bool builtin = false;
+#endif
 
   // Writes the file's SD path, e.g. "/.fonts/NotoSansCJK/NotoSansCJK_14.cpfont".
   // Returns false when `outSize` is too small; `out` is then truncated.
@@ -67,6 +72,9 @@ class SdCardFontRegistry {
   // when creating new installs; both are read from if present.
   static constexpr const char* FONTS_DIR_HIDDEN = "/.fonts";
   static constexpr const char* FONTS_DIR_VISIBLE = "/fonts";
+  // The family the built-in reader row ("Noto Serif") draws with. PSRAM boards list it as a
+  // built-in vector family; the ESP32-C3 boards draw it from bitmap fonts instead.
+  static constexpr const char* BUILTIN_SERIF_FAMILY = "NotoSerif";
 
   // Returns the existing root for `familyName` (the one that contains
   // /<root>/<familyName>/), or nullptr if the family is not installed in
@@ -110,6 +118,21 @@ class SdCardFontRegistry {
   // Changes on every scan, including empty or incomplete scans.
   uint32_t scanGeneration() const { return scanGeneration_; }
 
+  // Families compiled into the firmware, each with all four style roles. discover() lists every
+  // one the card has no family of the same name for (letters and digits, any case): a card
+  // family wins.
+  // `names` must outlive the registry.
+  void setBuiltinFamilies(const char* const* names, size_t count) {
+    builtinNames_ = names;
+    builtinCount_ = count;
+  }
+  // The listed family of that name when it is a built-in one, else null.
+  const SdCardFontFamilyInfo* findBuiltinFamily(std::string_view name) const;
+  // The listed family of that name when it is on the card, else null.
+  const SdCardFontFamilyInfo* findCardFamily(std::string_view name) const;
+  // Same family name when the letters and digits match, ignoring case ("Noto Sans" is "NotoSans").
+  static bool sameFamilyKey(std::string_view a, std::string_view b);
+
   // FtFont::ReadFn over a HalFile* ctx (absolute-offset reads; count 0 is a
   // seek probe). Shared by face inspection here and streamed TTF sources
   // (SdCardFontSystem).
@@ -125,6 +148,9 @@ class SdCardFontRegistry {
   static bool isCanonicalCpfontName(const char* filename, const std::string& family, uint8_t size);
 #if CROSSPOINT_VECTOR_FONTS
   uint32_t scanGeneration_ = 0;
+  const char* const* builtinNames_ = nullptr;
+  size_t builtinCount_ = 0;
+  void addBuiltinFamilies();
   // Match a loose vector font filename (.ttf/.otf/.ttc, case-insensitive) and
   // return the length of the base name (extension stripped) in `baseLen`.
   static bool parseVectorFontName(const char* filename, size_t& baseLen);

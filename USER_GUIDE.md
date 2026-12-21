@@ -511,7 +511,10 @@ to that book only.
 - **Text Settings**: Opens a list of five text profiles: **Japanese**, **Traditional Chinese**, **Simplified
   Chinese**, **Korean** and **Latin & Others**. Pick one to change its options. A preview at the top
   shows sample text in that profile's script with the current settings, and the options sit below it.
-  - **Font**: the reading font. **Noto Serif** is built in. Fonts you add to the SD card are listed with it, and
+  - **Font**: the reading font. **Noto Serif** is built in, and on the X4 Pro and other boards with PSRAM also
+    **Noto Sans**. On those boards the built-in fonts cover Latin script, Vietnamese included. For Greek or Cyrillic,
+    install `NotoSerifExtended` or `NotoSansExtended` from **Manage Fonts**. Fonts you add to the SD card are listed
+    with them, and
     **Manage Fonts** is at the bottom. The list scrolls when it does not fit on the screen.
     - **Book Font** (the default, X4 Pro and other boards with PSRAM) is at the top of the list. It draws a book in
       the fonts it ships, in horizontal and vertical text, at the sizes the book sets for headings and inline text.
@@ -527,7 +530,10 @@ to that book only.
       - It replaces the **Publisher Fonts** switch. The update selects **Book Font** once, also for books you have
         already opened. If you had picked a font from the SD card and that switch was off, your font stays selected.
         A book you had given its own SD card font keeps it.
-  - **Size**: the font size. Built-in fonts and plain TTF/OTF/TTC files offer 12, 14, 16 and 18 pt. A `.cpfont`
+  - **Size**: the font size. On the X3 and X4 the built-in font offers 12, 14, 16 and 18 pt. On boards with PSRAM the
+    built-in fonts and plain TTF/OTF/TTC files offer every size from 8 to 22 pt. With `NotoSerifExtended` or
+    `NotoSansExtended` installed, books that are not Chinese, Japanese or Korean use that font at the sizes it has
+    (8, 10, 12, 14, 16 and 18 pt), and the built-in font at the other sizes. A `.cpfont`
     family offers the sizes installed for it. When **Noto Sans** on your card consists only of Chinese or Japanese
     versions, a book offers the sizes of the version it uses, e.g. `NotoSansSC` for a simplified-Chinese book.
   - **LAYOUT**:
@@ -1123,7 +1129,7 @@ Installed fonts appear in the font list of every profile in **Settings → Reade
 
 **Noto Sans**
 
-Noto Sans is no longer built in. Install the `NotoSans` family on the card to use it. If you had Noto Sans selected before updating, the device uses `NotoSans` when it is installed and Noto Serif when it is not. A Noto Sans JP, SC, TC or HK font pairs with `NotoSans` the same way the Noto Serif versions pair with the built-in serif. Without `NotoSans` on the card, the first of them that is installed (JP, then SC, then TC/HK) appears as **Noto Sans** instead.
+On the X4 Pro and other boards with PSRAM, Noto Sans is built in at every size from 8 to 22 pt, and you do not need to install it. A `NotoSans` family on the card replaces it and offers only the sizes that family has (the `NotoSans` download in **Manage Fonts** has 12, 14, 16 and 18 pt). Delete it in **Manage Fonts** to use the built-in Noto Sans again. On the X3 and X4, Noto Sans is not built in: install the `NotoSans` family on the card to use it. On the X3 and X4, if you had Noto Sans selected before updating, the device uses `NotoSans` when it is installed and Noto Serif when it is not. A Noto Sans JP, SC, TC or HK font pairs with `NotoSans` the same way the Noto Serif versions pair with the built-in serif. On the X3 and X4, without `NotoSans` on the card, the first of them that is installed (JP, then SC, then TC/HK) appears as **Noto Sans** instead.
 
 **Extended fonts share one row**
 
@@ -1243,7 +1249,7 @@ See [docs/dictionary.md](docs/dictionary.md) for supported formats and where to 
 The built-in reading fonts cover:
 
 * **Latin script:** English, German, French, Spanish, Portuguese, Italian, Dutch, the Nordic languages, Polish, Czech, Hungarian, Romanian, Turkish, Vietnamese and many more.
-* **Cyrillic script:** Russian, Ukrainian, Belarusian, Bulgarian, Serbian, Macedonian and others.
+* **Cyrillic script** (X3 and X4 only): Russian, Ukrainian, Belarusian, Bulgarian, Serbian, Macedonian and others. On the X4 Pro and other boards with PSRAM, the built-in fonts cover Latin script only, and Cyrillic text is drawn in a smaller fallback font. For Cyrillic or Greek there, install `NotoSerifExtended` or `NotoSansExtended` from **Manage Fonts**.
 
 They also include a small Japanese set (kana and common kanji) so Japanese text can show up. Menus can also show Arabic and Hebrew.
 

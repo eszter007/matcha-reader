@@ -84,9 +84,16 @@ into the base row instead — one typeface, one entry.
 
 A family is treated as a variant when its name is another family's name plus
 `Extended` or `IPA`, **and** that base family exists: either the built-in
-`NotoSerif` or another family installed on the card. A variant
+`NotoSerif` (and, on boards with PSRAM, the built-in `NotoSans`) or another
+family installed on the card. A variant
 whose base is not installed keeps its own row, so hiding a row can never put
 its characters out of reach.
+
+On boards with PSRAM, a family on the card named `NotoSans` replaces the
+built-in Noto Sans and offers only the sizes that family has. Letter case,
+spaces and punctuation in the name do not matter, so `Noto Sans` and
+`noto-sans` count too. A `NotoSerif` family on the card gets its own row and
+limits the built-in Noto Serif to 12, 14, 16 and 18 pt.
 
 Which of the two is loaded depends on the book:
 
@@ -94,6 +101,9 @@ Which of the two is loaded depends on the book:
 | --- | --- | --- |
 | Latin, Greek, Cyrillic, phonetic | the variant | 1 (the variant) |
 | Japanese | the base, paired with the Japanese font | 1 (the Japanese font) |
+
+On boards with PSRAM, at a size the variant does not have, the built-in base
+font is used.
 
 Japanese books take the base because the Japanese companion font already
 carries their text; standing the variant in as well would mean two resident SD
@@ -128,7 +138,9 @@ The dictionary panel falls back to the selected direct font at the panel's size
 for characters its built-in font lacks (IPA, rarer Latin), except in a CJK book,
 where the CJK companion font takes that place.
 
-Direct fonts use the standard reader sizes: 12, 14, 16, and 18 pt. On devices
+On the X3 and X4, direct fonts use the standard reader sizes: 12, 14, 16 and
+18 pt. On boards with PSRAM, TTF, OTF and TTC fonts offer every size from 8 to
+22 pt. On devices
 with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
 uploads as well as `.cpfont` files. To remove a loose font file, delete that
 file from the SD card. The Fonts page can delete families stored in subfolders.
@@ -152,7 +164,7 @@ File Transfer switches to built-in fonts when the web server starts.
 
 ## Paired CJK fonts (Noto Sans / Noto Serif)
 
-Some folder names pair a font with an entry that is already in the list instead of adding one of their own: `NotoSansJP` / `NotoSerifJP`, `NotoSansSC` / `NotoSerifSC` and `NotoSansTC` / `NotoSerifTC` (or `…HK`) become the Japanese, simplified-Chinese and traditional-Chinese halves of **Noto Sans** / **Noto Serif**, picked by the book's language, and a `…Extended` name widens the font it is named after. The sans halves pair with a `NotoSans` family; without one, the first installed (JP, then SC, then TC/HK) is listed as **Noto Sans** itself. A paired font's sizes are offered on the entry it pairs with, so a book that font carries can be read at any size you install — put `NotoSansJP_20.cpfont` on the card and 20 pt appears under Noto Sans. A book it does not carry (an English one, for a Japanese font) renders at the nearest size the main font ships instead. When no `NotoSans` family is installed, **Noto Sans** is made of its CJK halves, and while a book is open the size list shows the sizes of the half that book uses: a Chinese book offers the `NotoSansSC` sizes, even if `NotoSansJP` has more.
+Some folder names pair a font with an entry that is already in the list instead of adding one of their own: `NotoSansJP` / `NotoSerifJP`, `NotoSansSC` / `NotoSerifSC` and `NotoSansTC` / `NotoSerifTC` (or `…HK`) become the Japanese, simplified-Chinese and traditional-Chinese halves of **Noto Sans** / **Noto Serif**, picked by the book's language, and a `…Extended` name widens the font it is named after. The sans halves pair with a `NotoSans` family (built in on boards with PSRAM); on the X3 and X4, without one, the first installed (JP, then SC, then TC/HK) is listed as **Noto Sans** itself. A paired font's sizes are offered on the entry it pairs with, so a book that font carries can be read at any size you install — put `NotoSansJP_20.cpfont` on the card and 20 pt appears under Noto Sans. A book it does not carry (an English one, for a Japanese font) renders at the nearest size the main font ships instead. On the X3 and X4, when no `NotoSans` family is installed, **Noto Sans** is made of its CJK halves, and while a book is open the size list shows the sizes of the half that book uses: a Chinese book offers the `NotoSansSC` sizes, even if `NotoSansJP` has more.
 
 ## CJK in the User Interface
 

@@ -408,6 +408,9 @@ NotoSans and NotoSansExtended
 Source: lib/EpdFont/builtinFonts/source/NotoSans
 ========================================================================
 
+Firmware for boards with PSRAM contains a Latin subset of these files
+(lib/EpdFont/builtinFonts/vector).
+
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
 
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
@@ -423,6 +426,9 @@ Full terms: see the shared OFL 1.1 section at the end of this file.
 NotoSerif
 Source: lib/EpdFont/builtinFonts/source/NotoSerif
 ========================================================================
+
+Firmware for boards with PSRAM contains a Latin subset of these files
+(lib/EpdFont/builtinFonts/vector).
 
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
 

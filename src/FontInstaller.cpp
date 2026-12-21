@@ -1,5 +1,6 @@
 #include "FontInstaller.h"
 
+#include <BuiltinVectorFonts.h>
 #include <CrossPointSettings.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -211,7 +212,15 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
   // FAT ignores case, so a setting that spells the name in another case named the removed folder too.
   // The live fields hold the profile in use; the others wait in their stored copies.
   bool clearedSetting = false;
-  if (strcasecmp(SETTINGS.sdFontFamilyName, familyName) == 0) {
+#if CROSSPOINT_VECTOR_FONTS
+  // A built-in family of that name with its own picker row takes over the reading font (it is no
+  // UI font). The built-in serif is the empty selection's row, so that selection is cleared.
+  const bool builtinTakesOver = builtin_vector_fonts::find(familyName) != nullptr &&
+                                strcmp(familyName, SdCardFontRegistry::BUILTIN_SERIF_FAMILY) != 0;
+#else
+  const bool builtinTakesOver = false;
+#endif
+  if (!builtinTakesOver && strcasecmp(SETTINGS.sdFontFamilyName, familyName) == 0) {
     SETTINGS.sdFontFamilyName[0] = '\0';
     clearedSetting = true;
   }
@@ -219,7 +228,7 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
   for (int i = 0; i < static_cast<int>(ProfileId::Count); i++) {
     const auto id = static_cast<ProfileId>(i);
     auto profile = SETTINGS.textProfile(id);
-    if (strcasecmp(profile.sdFontFamilyName, familyName) != 0) continue;
+    if (builtinTakesOver || strcasecmp(profile.sdFontFamilyName, familyName) != 0) continue;
     profile.sdFontFamilyName[0] = '\0';
     SETTINGS.setTextProfile(id, profile);
     clearedSetting = true;
@@ -239,5 +248,11 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
 uint32_t FontInstaller::deletionCount() { return deletedFamilies; }
 
 bool FontInstaller::isFamilyInstalled(const char* familyName) const {
+#if CROSSPOINT_VECTOR_FONTS
+  // A built-in family is not on the card: the catalog still offers its download.
+  const SdCardFontFamilyInfo* family = registry_.findFamily(familyName);
+  return family != nullptr && !family->builtin;
+#else
   return registry_.findFamily(familyName) != nullptr;
+#endif
 }

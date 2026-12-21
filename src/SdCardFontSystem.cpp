@@ -1,6 +1,7 @@
 #include "SdCardFontSystem.h"
 
 #include <Arduino.h>
+#include <BuiltinVectorFonts.h>
 #include <EpdFontFamily.h>
 #include <Fnv1a.h>
 #include <FontCacheManager.h>
@@ -55,7 +56,11 @@ constexpr const char* kCoverageVariantSuffixes[] = {"Extended", "IPA"};
 
 // Directory name of the built-in reader family, so a variant can name it as its base even
 // though it is compiled in rather than discovered on the card.
-constexpr const char* BUILTIN_FAMILY_DIR_NAME = "NotoSerif";
+constexpr const char* BUILTIN_FAMILY_DIR_NAME = SdCardFontRegistry::BUILTIN_SERIF_FAMILY;
+#if CROSSPOINT_VECTOR_FONTS
+static_assert(std::string_view(builtin_vector_fonts::FAMILY_NAMES[1]) == BUILTIN_FAMILY_DIR_NAME,
+              "the built-in row draws with the built-in vector serif");
+#endif
 
 // Normalized key of the Noto row a CJK extension cut pairs with: the built-in serif row, or the
 // SD NotoSans family. Empty for any other row.
@@ -201,6 +206,9 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   // The built-in jōyō-subset fallback installed by main.cpp -- the floor we return to when
   // no CJK-capable SD font is available.
   defaultGlobalFallback_ = EpdFontFamily::getGlobalFallback();
+#if CROSSPOINT_VECTOR_FONTS
+  registry_.setBuiltinFamilies(builtin_vector_fonts::FAMILY_NAMES, builtin_vector_fonts::FAMILY_COUNT);
+#endif
   refreshRegistry();
 
   // Register this system as the SD font ID resolver in settings.
@@ -254,7 +262,7 @@ void SdCardFontSystem::scanSavedFamilies(const bool automaticRetry) {
   readerFontUnavailable_ = saved.readerUnavailable;
   if (saved.uiUnavailable) {
     uiFontRecoveryPending_ = true;
-  } else if (saved.ui.empty() || !registry_.findFamily(saved.ui)) {
+  } else if (saved.ui.empty() || !registry_.findCardFamily(saved.ui)) {
     uiFontRecoveryPending_ = false;
   }
 }
@@ -284,7 +292,8 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer, [[maybe_unused]] cons
   if (!*savedUiFamily || (uiFontRecoveryPending_ && strcmp(savedUiFamily, activeUiFontName_) == 0)) {
     uiFontRecoveryPending_ = false;
   }
-  if (readerFontUnavailable_ && (!*wantedFamily || registry_.findFamily(wantedFamily))) {
+  // A card family the scan missed is not stood for by a built-in of the same name.
+  if (readerFontUnavailable_ && (!*wantedFamily || registry_.findCardFamily(wantedFamily))) {
     readerFontUnavailable_ = false;
   }
   const bool retryReader = retryUnavailable && !registryWasDirty && readerFontUnavailable_ && !readerFontRetrySpent_;
@@ -299,11 +308,11 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer, [[maybe_unused]] cons
 
 #if CROSSPOINT_VECTOR_FONTS
   if (retryUnavailable && uiFontRecoveryPending_) {
-    if (!registryWasDirty && !retryReader && !uiFontRetrySpent_ && !registry_.findFamily(savedUiFamily)) {
+    if (!registryWasDirty && !retryReader && !uiFontRetrySpent_ && !registry_.findCardFamily(savedUiFamily)) {
       // A UI-only retry must not force a working reader font to reload.
       scanSavedFamilies(/*automaticRetry=*/true);
     }
-    if (registry_.findFamily(savedUiFamily)) {
+    if (registry_.findCardFamily(savedUiFamily)) {
       // Attempt once after the reader loads, so it has first claim on memory.
       uiFontRecoveryPending_ = false;
       applyUiFont(renderer, savedUiFamily);
@@ -353,6 +362,20 @@ void SdCardFontSystem::migrateHiddenSelection() {
       SETTINGS.sdFontFamilyName[0] = '\0';
     }
   }
+
+#if CROSSPOINT_VECTOR_FONTS
+  // A built-in family gives way to a card family of the same name spelled another way ("NotoSans"
+  // and "Noto Sans"): a selection of the built-in follows it to the card family.
+  if (builtin_vector_fonts::find(SETTINGS.sdFontFamilyName) && !registry_.findFamily(SETTINGS.sdFontFamilyName)) {
+    for (const auto& fam : registry_.getFamilies()) {
+      if (fam.builtin || !SdCardFontRegistry::sameFamilyKey(fam.name, SETTINGS.sdFontFamilyName)) continue;
+      LOG_INF("SDFS", "Selection '%s' now names '%s'", SETTINGS.sdFontFamilyName, fam.name.c_str());
+      strncpy(SETTINGS.sdFontFamilyName, fam.name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
+      SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
+      break;
+    }
+  }
+#endif
 }
 
 bool SdCardFontSystem::keepLoadedFamily(GfxRenderer& renderer, const std::string& wantedFamily, const bool standingIn,
@@ -393,6 +416,9 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
   // selection -- the user never chose the variant, so it must not be able to unpick their font.
   const std::string wantedFamily = resolveSelectedFamily();
   const bool standingIn = wantedFamily != SETTINGS.sdFontFamilyName;
+#if CROSSPOINT_VECTOR_FONTS
+  ttfServesBuiltinRow_ = false;  // set again below only where ttf_ is the face for this selection
+#endif
 
   const std::string& currentFamily = manager_.currentFamilyName();
 
@@ -412,6 +438,15 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
   // just rediscovered (file may have been replaced on disk).
   bool familyMatches = (currentFamily == wantedFamily);
   if (familyMatches && keepLoadedFamily(renderer, wantedFamily, standingIn, registryWasDirty)) return;
+#if CROSSPOINT_VECTOR_FONTS
+  // Any vector family, built-in or on the card, is not in the .cpfont manager: without this, every
+  // call would drop the companion below only for ensureCjkFallback() to load it again.
+  if (!registryWasDirty && currentFamily.empty() && ttf_ && ttfFamily_ == wantedFamily &&
+      ttfPointSize_ == SETTINGS.fontPointSize && registry_.findFamily(wantedFamily)) {
+    ttfServesBuiltinRow_ = SETTINGS.sdFontFamilyName[0] == '\0';
+    return;
+  }
+#endif
 
   if (!currentFamily.empty()) {
     manager_.unloadAll(renderer);
@@ -437,7 +472,9 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
       // below rejects them ("Invalid magic bytes") and the failure branch would clear the
       // user's selection on every boot; loadTtfFamily keeps it on transient failures and
       // registers the UI fallbacks itself.
-      loadTtfFamily(*family, renderer, registryWasDirty);
+      // A built-in family is Latin only, which the UI fonts already cover.
+      loadTtfFamily(*family, renderer, registryWasDirty, /*setupFallbacks=*/!family->builtin);
+      ttfServesBuiltinRow_ = SETTINGS.sdFontFamilyName[0] == '\0';
       return;
     }
 #endif
@@ -460,6 +497,7 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
     // An opportunistic scan can lose a family whose open source files still work.
     if (readerFontUnavailable_ && !registryWasDirty && ttf_ && ttfFamily_ == wantedFamily &&
         ttfPointSize_ == SETTINGS.fontPointSize) {
+      ttfServesBuiltinRow_ = SETTINGS.sdFontFamilyName[0] == '\0';
       return;
     }
 #endif
@@ -591,6 +629,9 @@ const char* SdCardFontSystem::activeUiFontName() const {
 }
 
 bool SdCardFontSystem::supportsUiFont(const SdCardFontFamilyInfo& family) {
+#if CROSSPOINT_VECTOR_FONTS
+  if (family.builtin) return false;  // the built-in reader families are not offered as UI fonts
+#endif
   if (family.vector) return CROSSPOINT_VECTOR_FONTS;
   return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes),
                      [&](const UiFontSize& ui) { return family.hasSize(ui.pointSize); });
@@ -882,6 +923,11 @@ int SdCardFontSystem::resolveFontId(const char* familyName, uint8_t /*pointSize*
 #if CROSSPOINT_VECTOR_FONTS
   // A loaded vector (.ttf) family answers first — it isn't in the .cpfont manager.
   if (ttfFontId_ != 0 && familyName && ttfFamily_ == familyName) return ttfFontId_;
+  // The built-in row draws with the vector face loaded for it, unless a .cpfont stand-in is resident.
+  if (ttfFontId_ != 0 && familyName && familyName[0] == '\0' && ttfServesBuiltinRow_ &&
+      manager_.currentFamilyName().empty()) {
+    return ttfFontId_;
+  }
 #endif
   // The manager holds exactly one reader-size font, already selected for
   // SETTINGS.fontPointSize, so the size argument is implicit — always return
@@ -1039,6 +1085,10 @@ bool SdCardFontSystem::faceShipsSize(const std::string& familyName, const uint8_
            std::end(BUILTIN_NATIVE_POINT_SIZES);
   }
   const auto* family = registry_.findFamily(familyName);
+#if CROSSPOINT_VECTOR_FONTS
+  // Any vector face, built-in or on the card, renders every size.
+  if (family && family->vector) return true;
+#endif
   return family && family->hasSize(pt);
 }
 
@@ -1071,8 +1121,19 @@ std::vector<uint8_t> SdCardFontSystem::selectablePointSizes(const SdCardFontRegi
   return readerFontPointSizes(registry, SETTINGS.sdFontFamilyName, standIns, count);
 }
 
+#if CROSSPOINT_VECTOR_FONTS
+std::string SdCardFontSystem::builtinRowFamily(const char* family) const {
+  if (family[0] == '\0' && registry_.findBuiltinFamily(BUILTIN_FAMILY_DIR_NAME)) return BUILTIN_FAMILY_DIR_NAME;
+  return family;
+}
+#endif
+
 std::string SdCardFontSystem::resolveSelectedFamily() const {
+#if CROSSPOINT_VECTOR_FONTS
+  const std::string selected = builtinRowFamily(SETTINGS.sdFontFamilyName);
+#else
   const std::string selected = SETTINGS.sdFontFamilyName;
+#endif
   // A book that needs CJK keeps the base as-is. The companion ensureCjkFallback() is about
   // to load carries this book's text, so standing a coverage variant in here would only make it
   // the second resident SD font -- the pairing that does not reliably fit this heap. Leaving the
@@ -1103,14 +1164,24 @@ std::string SdCardFontSystem::resolveSelectedFamily() const {
   // Except a CJK extension at a size the built-in row draws itself (its 14pt face enlarged): the
   // extension's CJK tables cost ~56 KB of resident RAM on an X4 for a Latin book, which is what
   // left a reader with the Bluetooth radio up at under 5 KB. A coverage variant is Latin-sized.
+#if CROSSPOINT_VECTOR_FONTS
+  // The built-in vector serif draws every size.
+  const bool rowDrawsSize =
+      SETTINGS.sdFontFamilyName[0] == '\0' && registry_.findBuiltinFamily(BUILTIN_FAMILY_DIR_NAME);
+#else
   const bool rowDrawsSize =
       selected.empty() && std::find(std::begin(BUILTIN_READER_POINT_SIZES), std::end(BUILTIN_READER_POINT_SIZES),
                                     SETTINGS.fontPointSize) != std::end(BUILTIN_READER_POINT_SIZES);
+#endif
   for (uint8_t i = 0; i < count; i++) {
     if (!standIns[i] || !faceShipsSize(standIns[i]->name, SETTINGS.fontPointSize)) continue;
     if (rowDrawsSize && extensionScript(standIns[i]->name) != CjkScript::None) continue;
     return standIns[i]->name;
   }
+#if CROSSPOINT_VECTOR_FONTS
+  // A .cpfont coverage variant lacks this size, but a vector base draws every size.
+  if (resolved != selected && faceShipsSize(selected, SETTINGS.fontPointSize)) return selected;
+#endif
   return resolved;
 }
 
@@ -1154,6 +1225,9 @@ std::vector<const SdCardFontFamilyInfo*> SdCardFontSystem::companionCandidates(c
             });
   for (const auto& fam : registry_.getFamilies()) {
     if (fam.name == selected || isBuiltinCjkExtension(fam.name)) continue;
+#if CROSSPOINT_VECTOR_FONTS
+    if (fam.builtin) continue;  // Latin only: never carries CJK
+#endif
     candidates.push_back(&fam);
   }
   return candidates;
@@ -1501,6 +1575,7 @@ void SdCardFontSystem::releaseTtfSources(TtfSource*& sources, const TtfSource* o
   sourceSlotGenerations_[sources == sourceSlots_[1]] = 0;
   for (uint8_t st = 0; st < 4; ++st) {
     TtfSource& s = sources[st];
+    s.mapped = nullptr;
     s.bytes.clear();
     freeink::font::PsramVector<uint8_t>().swap(s.bytes);  // actually release
     if (s.file) s.file.close();
@@ -1762,7 +1837,9 @@ void SdCardFontSystem::addTtfSources(TtfEpdFont& font, TtfSource* sources) {
   for (uint8_t st = 0; st < 4; ++st) {
     TtfSource& s = sources[st];
     if (!s.present) continue;
-    if (s.streamed) {
+    if (s.mapped) {
+      font.addResidentSource(st, s.mapped, static_cast<uint32_t>(s.size));
+    } else if (s.streamed) {
       font.addStreamSource(st, &SdCardFontSystem::prefixRead, &s, s.size);
     } else {
       font.addResidentSource(st, s.bytes.data(), static_cast<uint32_t>(s.bytes.size()));
@@ -1777,6 +1854,18 @@ bool SdCardFontSystem::openTtfFamilySources(const SdCardFontFamilyInfo& family, 
   char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
   const uint32_t generation = registry_.scanGeneration();
   bool complete = true;
+  if (family.builtin) {
+    // Read in place from flash: nothing to open or copy.
+    const builtin_vector_fonts::StyleBytes* styles = builtin_vector_fonts::find(family.name);
+    for (uint8_t role = 0; styles && role < 4; ++role) {
+      sources[role].mapped = styles[role].data;
+      sources[role].size = styles[role].size;
+      sources[role].streamed = false;
+      sources[role].present = true;
+    }
+    sourceSlotGenerations_[sources == sourceSlots_[1]] = styles ? generation : 0;
+    return sources[0].present;
+  }
   for (const auto& file : family.files) {
     const uint8_t role = file.style < 4 ? file.style : 0;
     if (sources[role].present) continue;  // registry already deduped by role

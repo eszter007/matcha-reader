@@ -11,9 +11,11 @@
 // therefore come from whichever family is active: the built-in or vector set
 // below, or the .cpfont files a user installed for an SD family.
 
-// The sizes the built-in Noto Serif / Noto Sans rows offer (see the global font objects in
-// main.cpp). Only BUILTIN_NATIVE_POINT_SIZES are compiled-in cuts; the rest draw the 14pt face
-// enlarged, unless an SD stand-in family ships a real cut (SdCardFontSystem::faceShipsSize).
+// The sizes the built-in Noto Serif row offers on boards without PSRAM (see the global font
+// objects in main.cpp). Only BUILTIN_NATIVE_POINT_SIZES are compiled-in cuts; the rest draw the
+// 14pt face enlarged, unless an SD stand-in family ships a real cut
+// (SdCardFontSystem::faceShipsSize). PSRAM boards draw the row from a vector face instead and
+// offer VECTOR_READER_POINT_SIZES.
 inline constexpr uint8_t BUILTIN_READER_POINT_SIZES[] = {12, 14, 16, 18};
 inline constexpr uint8_t BUILTIN_NATIVE_POINT_SIZES[] = {12, 14};
 

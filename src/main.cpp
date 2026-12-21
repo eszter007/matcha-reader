@@ -20,6 +20,10 @@
 #include <SPI.h>
 #include <TrustedTime.h>
 #include <VectorFontSupport.h>
+#if CROSSPOINT_VECTOR_FONTS
+#include <BuiltinVectorFonts.h>
+#include <TtfEpdFont.h>
+#endif
 #include <WiFi.h>
 #include <XteinkDetect.h>
 #include <esp_timer.h>
@@ -109,6 +113,21 @@ static constexpr unsigned long kWifiDebugConnectTimeoutMs = 30000;
 static std::unique_ptr<CrossPointWebServer> debugWebServer;
 
 // Fonts
+#if CROSSPOINT_VECTOR_FONTS
+// PSRAM boards draw Noto Serif from the TTF in flash (BuiltinVectorFonts) instead of bitmap cuts.
+// The reader row loads its exact size through sdFontSystem; these fixed sizes back the
+// NOTOSERIF_*_FONT_ID ids that UI screens and the fallback paths name. Built at boot by
+// setupBuiltinSerif(); [0] is 14pt and owns the FreeType faces the other sizes borrow.
+struct BuiltinSerifSize {
+  int fontId;
+  uint8_t pointSize;
+};
+constexpr BuiltinSerifSize BUILTIN_SERIF_SIZES[] = {
+    {NOTOSERIF_14_FONT_ID, 14}, {NOTOSERIF_12_FONT_ID, 12}, {NOTOSERIF_16_FONT_ID, 16}, {NOTOSERIF_18_FONT_ID, 18}};
+// One block of all four (about 9 KB): above the 4 KB CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL limit,
+// so malloc places it in PSRAM rather than internal RAM.
+std::unique_ptr<TtfEpdFont[]> builtinSerif;
+#else
 EpdFont notoserif14RegularFont(&notoserif_14_regular);
 EpdFont notoserif14BoldFont(&notoserif_14_bold);
 EpdFont notoserif14ItalicFont(&notoserif_14_italic);
@@ -126,6 +145,7 @@ EpdFontFamily notoserif12FontFamily(12, &notoserif12RegularFont, &notoserif12Bol
 // up in setupDisplayAndFonts()), freeing ~470 KB of flash. An SD family carries real cuts.
 
 #endif  // OMIT_FONTS
+#endif  // CROSSPOINT_VECTOR_FONTS
 
 // Curated Joyo-kanji + kana + CJK punctuation subset (not the full CJK Unified
 // Ideographs block) -- see docs for why: the full block doesn't fit in flash
@@ -832,6 +852,35 @@ void enterDeepSleep(bool fromTimeout = false) {
   powerManager.startDeepSleep(gpio, wakeOnHeldButton, wakeNow);
 }
 
+#if CROSSPOINT_VECTOR_FONTS
+// Registers the built-in serif at its fixed sizes (see builtinSerif). Once per boot: the faces
+// read the flash bytes in place and their glyph caches live in PSRAM.
+static void setupBuiltinSerif() {
+  if (builtinSerif) return;
+  const builtin_vector_fonts::StyleBytes* styles = builtin_vector_fonts::find(SdCardFontRegistry::BUILTIN_SERIF_FAMILY);
+  builtinSerif = makeUniqueNoThrow<TtfEpdFont[]>(std::size(BUILTIN_SERIF_SIZES));
+  if (!builtinSerif || !styles) {
+    LOG_ERR("MAIN", "OOM: built-in serif");
+    return;
+  }
+  for (uint8_t style = 0; style < 4; style++) {
+    builtinSerif[0].addResidentSource(style, styles[style].data, styles[style].size);
+  }
+  for (size_t i = 0; i < std::size(BUILTIN_SERIF_SIZES); i++) {
+    TtfEpdFont& font = builtinSerif[i];
+    const uint8_t pointSize = BUILTIN_SERIF_SIZES[i].pointSize;
+    if (i == 0 ? !font.load(pointSize) : !font.loadVariantOf(builtinSerif[0], pointSize)) {
+      LOG_ERR("MAIN", "Built-in serif %upt failed to load", pointSize);
+      continue;
+    }
+    EpdFontFamily family = font.family();
+    family.setFallback(&cjk12FontFamily);
+    renderer.insertFont(BUILTIN_SERIF_SIZES[i].fontId, family);
+    renderer.registerTtfFont(BUILTIN_SERIF_SIZES[i].fontId, &font);
+  }
+}
+#endif
+
 void setupDisplayAndFonts(bool seamless = false) {
 #if !FREEINK_MCU_C3
   // C3 resolves its controller in HalGPIO::begin() before SPI claims the
@@ -862,6 +911,9 @@ void setupDisplayAndFonts(bool seamless = false) {
   }
   fontCacheManager.setFontDecompressor(&fontDecompressor);
   renderer.setFontCacheManager(&fontCacheManager);
+#if CROSSPOINT_VECTOR_FONTS
+  setupBuiltinSerif();
+#else
   notoserif14FontFamily.setFallback(&cjk12FontFamily);
   renderer.insertFont(NOTOSERIF_14_FONT_ID, notoserif14FontFamily);
 #ifndef OMIT_FONTS
@@ -875,6 +927,7 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.setFaceScale(NOTOSERIF_18_FONT_ID, 18 * 256 / 14, 256);
 
 #endif  // OMIT_FONTS
+#endif  // CROSSPOINT_VECTOR_FONTS
   ui10FontFamily.setFallback(&cjk8FontFamily);
   ui12FontFamily.setFallback(&cjk12FontFamily);
   smallFontFamily.setFallback(&cjk8FontFamily);

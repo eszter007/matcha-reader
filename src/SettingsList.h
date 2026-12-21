@@ -49,6 +49,7 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
       // Likewise for a wider-coverage cut of a family already listed: the base row stands for
       // both -- see SdCardFontSystem::isCoverageVariant.
       if (SdCardFontSystem::isCoverageVariant(f.name, registry)) continue;
+      if (SdCardFontSystem::isBuiltinRowFamily(f)) continue;
       enumStringValues.push_back(SdCardFontSystem::pickerLabel(f.name, registry));
       sdFamilyNames.push_back(f.name);
     }

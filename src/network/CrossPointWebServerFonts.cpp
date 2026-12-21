@@ -75,7 +75,13 @@ void CrossPointWebServer::handleFontList() const {
   reply.write(head);
 
   JsonDocument doc;
+#if CROSSPOINT_VECTOR_FONTS
+  bool first = true;
+#endif
   for (const auto& family : families) {
+#if CROSSPOINT_VECTOR_FONTS
+    if (family.builtin) continue;  // in the firmware, not on the card
+#endif
     doc.clear();
     doc["name"] = family.name;
 
@@ -92,7 +98,12 @@ void CrossPointWebServer::handleFontList() const {
       reply.end();
       return;
     }
+#if CROSSPOINT_VECTOR_FONTS
+    if (!first) reply.write(',');
+    first = false;
+#else
     if (&family != &families.front()) reply.write(',');
+#endif
     serializeJson(doc, reply);
     yield();
     resetTaskWatchdogIfSubscribed();  // writing a full chunk blocks on the network

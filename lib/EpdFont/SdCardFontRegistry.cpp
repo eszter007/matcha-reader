@@ -9,6 +9,7 @@
 #include <strings.h>  // strcasecmp
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 
@@ -674,11 +675,15 @@ bool SdCardFontRegistry::discover() {
 #endif
     families_.resize(MAX_SD_FAMILIES);
   }
+#if CROSSPOINT_VECTOR_FONTS
+  addBuiltinFamilies();
+#endif
   shrinkToFit(families_);  // the list is read-only until the next scan
 #if CROSSPOINT_VECTOR_FONTS
   if (saved) {
-    if (saved->readerUnavailable && findFamily(saved->reader)) saved->readerUnavailable = false;
-    if (saved->uiUnavailable && findFamily(saved->ui)) saved->uiUnavailable = false;
+    // A built-in of the same name does not stand for a card family the scan missed.
+    if (saved->readerUnavailable && findCardFamily(saved->reader)) saved->readerUnavailable = false;
+    if (saved->uiUnavailable && findCardFamily(saved->ui)) saved->uiUnavailable = false;
   }
 #endif
 
@@ -705,6 +710,56 @@ const char* SdCardFontRegistry::defaultWriteRoot() {
   if (visibleExists) return FONTS_DIR_VISIBLE;
   return FONTS_DIR_HIDDEN;
 }
+
+#if CROSSPOINT_VECTOR_FONTS
+// The rule SdCardFontSystem's normalizedFamilyKey() applies to every family comparison.
+bool SdCardFontRegistry::sameFamilyKey(const std::string_view a, const std::string_view b) {
+  const auto skip = [](const std::string_view s, size_t i) {
+    while (i < s.size() && !isalnum(static_cast<unsigned char>(s[i]))) i++;
+    return i;
+  };
+  size_t i = skip(a, 0);
+  size_t j = skip(b, 0);
+  while (i < a.size() && j < b.size()) {
+    if (tolower(static_cast<unsigned char>(a[i])) != tolower(static_cast<unsigned char>(b[j]))) return false;
+    i = skip(a, i + 1);
+    j = skip(b, j + 1);
+  }
+  return i == a.size() && j == b.size();
+}
+
+void SdCardFontRegistry::addBuiltinFamilies() {
+  const size_t scanned = families_.size();
+  for (size_t i = 0; i < builtinCount_; i++) {
+    const char* name = builtinNames_[i];
+    const auto onCard = std::find_if(families_.begin(), families_.begin() + scanned,
+                                     [name](const auto& family) { return sameFamilyKey(family.name, name); });
+    if (onCard != families_.begin() + scanned) continue;
+    SdCardFontFamilyInfo family;
+    family.name = name;
+    family.vector = true;
+    family.builtin = true;
+    family.files.resize(static_cast<size_t>(VectorRole::Count));
+    for (uint8_t role = 0; role < family.files.size(); role++) {
+      family.files[role].style = role;
+      family.files[role].weight = (VECTOR_ROLE_HINTS[role] & HINT_BOLD) ? 700 : 400;
+    }
+    families_.push_back(std::move(family));
+  }
+  std::sort(families_.begin(), families_.end(),
+            [](const SdCardFontFamilyInfo& a, const SdCardFontFamilyInfo& b) { return a.name < b.name; });
+}
+
+const SdCardFontFamilyInfo* SdCardFontRegistry::findBuiltinFamily(const std::string_view name) const {
+  const SdCardFontFamilyInfo* family = findFamily(name);
+  return family && family->builtin ? family : nullptr;
+}
+
+const SdCardFontFamilyInfo* SdCardFontRegistry::findCardFamily(const std::string_view name) const {
+  const SdCardFontFamilyInfo* family = findFamily(name);
+  return family && !family->builtin ? family : nullptr;
+}
+#endif
 
 const SdCardFontFamilyInfo* SdCardFontRegistry::findFamily(const std::string_view name) const {
   for (const auto& f : families_) {

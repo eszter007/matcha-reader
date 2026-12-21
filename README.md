@@ -158,6 +158,7 @@ A wallpaper over the page you were reading. The book shows through. See [Guide ย
 - Translate the selected text from the touch selection bar
 - Optimize EPUB on upload: splits single-file novels into chapters and fits images to the screen
 - Updating an EPUB, TXT or Markdown book keeps your place: upload or copy a new version under the same file name
+- Built-in fonts on boards with PSRAM (X4 Pro and others): **Noto Serif** and **Noto Sans** are built in as TrueType fonts in regular, bold, italic and bold italic, at every size from 8 to 22 pt. They cover Latin script, Vietnamese included. Unlike the old built-in font, they do not cover Cyrillic. For Greek or Cyrillic, install `NotoSerifExtended` or `NotoSansExtended` from **Manage Fonts**. The X3 and X4 keep the built-in Noto Serif at 12, 14, 16 and 18 pt, with Cyrillic
 - Publisher fonts on boards with PSRAM (X4 Pro and others): **Book Font**, the default in the font list, draws a book in the fonts it ships (TrueType and OpenType, CFF included) at the book's sizes, horizontal and vertical
 - Japanese and Chinese interface language support
 - Hyphenation in 36 languages: English is built in, the other 35 are a small download offered when a book needs one. See [Guide ยง3.6.6](USER_GUIDE.md#366-reader)

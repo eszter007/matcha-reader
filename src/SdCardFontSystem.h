@@ -196,6 +196,17 @@ class SdCardFontSystem {
   /// base is looked up; a null registry can only match the built-in bases.
   static bool isCoverageVariant(const std::string& familyName, const SdCardFontRegistry* registry);
 
+  /// True for the built-in vector serif: the built-in "Noto Serif" row stands for it, so the
+  /// pickers do not list it again.
+  static bool isBuiltinRowFamily(const SdCardFontFamilyInfo& family) {
+#if CROSSPOINT_VECTOR_FONTS
+    return family.builtin && family.name == SdCardFontRegistry::BUILTIN_SERIF_FAMILY;
+#else
+    (void)family;
+    return false;
+#endif
+  }
+
   /// Access the registry (e.g. for settings UI to enumerate available fonts).
   const SdCardFontRegistry& registry() const { return registry_; }
 
@@ -252,6 +263,11 @@ class SdCardFontSystem {
   /// "the built-in reader font, nothing to load". This is a runtime substitution only —
   /// SETTINGS.sdFontFamilyName keeps naming what the user actually picked.
   std::string resolveSelectedFamily() const;
+#if CROSSPOINT_VECTOR_FONTS
+  /// `family`, or the built-in vector serif when `family` is empty (the built-in row) and the
+  /// card has no family of that name.
+  std::string builtinRowFamily(const char* family) const;
+#endif
   // True when the named face ships `pt` exactly (empty name = a built-in family). Drives the
   // stand-in choice in resolveSelectedFamily(): a size only a stand-in has must render with it.
   bool faceShipsSize(const std::string& familyName, uint8_t pt) const;
@@ -417,7 +433,8 @@ class SdCardFontSystem {
     // Resident form: the whole file. Streamed form: a PSRAM prefix cache of the
     // file head (cmap/loca/hmtx) — empty when PSRAM couldn't fund it.
     freeink::font::PsramVector<uint8_t> bytes;
-    HalFile file;  // open handle (streamed form)
+    const uint8_t* mapped = nullptr;  // a built-in family's bytes in flash, read in place
+    HalFile file;                     // open handle (streamed form)
     bool streamed = false;
     unsigned long size = 0;
     bool present = false;
@@ -445,6 +462,8 @@ class SdCardFontSystem {
   std::string ttfFamily_;     // loaded vector family name ("" = none)
   int ttfFontId_ = 0;         // renderer font id for ttf_ (0 = none)
   uint8_t ttfPointSize_ = 0;  // size ttf_ was built at
+  // ttf_ was loaded for the built-in row (empty selection): the built-in serif or its stand-in.
+  bool ttfServesBuiltinRow_ = false;
   // UI-size TTF fallbacks (share ttfSources_); parallel to their renderer font ids.
   std::vector<std::unique_ptr<TtfEpdFont>> ttfUi_;
   std::vector<int> ttfUiIds_;
