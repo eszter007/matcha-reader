@@ -57,6 +57,9 @@ class PersistableStoreBase {
   // error). Damaged: it never will (empty, too large or not JSON).
   enum class ReadResult : uint8_t { Ok, Missing, Unreadable, Damaged };
   static ReadResult readDoc(const char* path, JsonDocument& doc);
+  // The largest file readDoc() can read: SDCardManager::readFile() returns nothing for a larger one.
+  // test/test_read_file_limit.py checks it against the SDK.
+  static constexpr size_t READ_FILE_MAX_BYTES = 50000;
 
  protected:
   /**

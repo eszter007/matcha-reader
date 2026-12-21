@@ -47,7 +47,7 @@ struct FakeCard {
     if (!exists(p)) name += ".bak";  // as SDCardManager::readFile()
     if (readFails || openFails || !files.count(name)) return String();
     const std::string& t = files.at(name);
-    if (t.size() > 50000) return String();
+    if (t.size() > 50000) return String();  // PersistableStoreBase::READ_FILE_MAX_BYTES
     return String(cutShort ? t.substr(0, t.size() / 2) : t);
   }
   bool openFileForRead(const char*, const char* p, HalFile& f) const {
@@ -73,6 +73,7 @@ DeserializationError deserializeJson(JsonDocument&, const String& json) {
 struct PersistableStoreBase {
   enum class ReadResult : uint8_t { Ok, Missing, Unreadable, Damaged };
   static ReadResult readDoc(const char* path, JsonDocument& doc);
+  static constexpr size_t READ_FILE_MAX_BYTES = 50000;
 };
 """ + helpers + read_doc + r"""
 using R = PersistableStoreBase::ReadResult;

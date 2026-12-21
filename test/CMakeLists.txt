@@ -195,3 +195,4 @@ add_test(NAME word_lookup_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOU
 add_test(NAME word_lookup_heap_drop COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_word_lookup_heap_drop.py)
 add_test(NAME persist_read_result COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_persist_read_result.py)
 add_test(NAME bookmark_message COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_bookmark_message.py)
+add_test(NAME read_file_limit COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_read_file_limit.py)

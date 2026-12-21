@@ -10,7 +10,7 @@
 #include "BookmarkUtil.h"
 
 namespace {
-constexpr size_t MAX_FILE_BYTES = 50000;  // SDCardManager::readFile limit
+constexpr size_t MAX_FILE_BYTES = PersistableStoreBase::READ_FILE_MAX_BYTES;  // larger files do not read back
 
 void readSyncState(const JsonDocument& doc, BookmarkFile::SyncState& state) {
   state.account = doc["acct"] | "";
