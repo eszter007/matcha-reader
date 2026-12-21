@@ -830,7 +830,9 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 No change to the records. A space after an inline element is kept: `<b>word</b> next` showed "wordnext". A class
 attribute is split into class names at any white space, not only at spaces. Text is bold where a class or a
 `style` attribute sets `font-weight: bold`. A list marker in letters or roman numerals (`lower-alpha`,
-`upper-roman` and the others) takes one cell, as a number does. Text offsets are the same as before.
+`upper-roman` and the others) takes one cell, as a number does. A Japanese or Chinese marker
+longer than the column (such as 九千九百九十九 in a large font) goes on at the head of the next column, and the
+item's text after it; it ran past the foot of the page. Text offsets are the same as before.
 Cached chapters are laid out again.
 
 ### Version 172

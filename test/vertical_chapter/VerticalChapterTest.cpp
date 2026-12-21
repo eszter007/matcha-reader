@@ -1021,3 +1021,13 @@ TEST_F(VerticalChapter, FontWeightFromTheBookIsBold) {
   EXPECT_TRUE(boldOf(U'一'));
   EXPECT_FALSE(boldOf(U'二'));
 }
+
+// A marker longer than a column goes on at the head of the next one, and the text after it.
+TEST_F(VerticalChapter, AMarkerLongerThanTheColumnWraps) {
+  viewportHeight = 100;  // 5 cells
+  build("<ol style=\"list-style-type:japanese-informal\" start=\"9999\"><li>本文です</li></ol><p>後</p>");
+  EXPECT_EQ(columns(), (Columns{"[0:九][1:千][2:九][3:百][4:九]", "[0:十][1:九]3:本文", "2:です", "0:後"}));
+  for (int i = 0; i < section->pageCount; i++) {
+    for (const VerticalGlyph& g : section->getPage(i)->glyphs) EXPECT_LT(g.row, 5);
+  }
+}

@@ -1349,11 +1349,17 @@ struct VerticalParsedText::LayoutCursor {
     setRow(static_cast<uint16_t>(markerRow));
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
-    // Digits and a bullet take one cell, a CJK marker a cell for each character.
+    // Digits, letters, a roman numeral or a bullet take one cell, a CJK marker a cell for each character. One longer
+    // than the column goes on at the head of the next, and the text after it.
     const size_t length = strlen(text);
+    bool wrapped = false;
     for (size_t at = 0, step = 0; at < length; at += step) {
       step = marker.isCjk() ? utf8CharLength(static_cast<unsigned char>(text[at])) : length - at;
       if (at > 0) setRow(static_cast<uint16_t>(row + 1));
+      if (at > 0 && rowsLeft() <= 0) {
+        breakColumn();
+        wrapped = true;
+      }
       VerticalGlyph g;
       g.column = column;
       g.row = row;
@@ -1366,6 +1372,7 @@ struct VerticalParsedText::LayoutCursor {
       lastCellTop = rowY;
       pushGlyph(page, g, std::string(text + at, step));
     }
+    if (wrapped) textRow = std::max<int>(row + 2, columnStartRow(true));
     setRow(static_cast<uint16_t>(textRow));
     idx++;
     return true;
