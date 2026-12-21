@@ -1,5 +1,6 @@
 #include "BookPageTotals.h"
 
+#include <DirListing.h>
 #include <Epub.h>
 #include <Epub/ReaderRenderSpec.h>
 #include <Epub/Section.h>
@@ -51,6 +52,10 @@ class CacheListing {
       char* end = nullptr;
       const long index = strtol(name, &end, 10);
       if (end != name && strcmp(end, ".bin") == 0 && index >= 0 && index < spineCount) present[index] = true;
+    }
+    if (listingCutShort(dir)) {
+      LOG_ERR("ERS", "Listing of %s cut short; page counts stay estimated", dirPath.c_str());
+      listingFailed = true;
     }
   }
 

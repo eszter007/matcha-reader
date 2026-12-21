@@ -1,5 +1,6 @@
 #include "DictionaryRegistry.h"
 
+#include <DirListing.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -33,8 +34,9 @@ bool isDictIndexFolder(const char* folderName) {
 }
 
 // Find the single .idx stem inside one dictionary folder. Returns false when
-// the folder holds no .idx or more than one distinct stem (ambiguous).
-bool findStem(const char* folderPath, std::string& stemOut) {
+// the folder holds no .idx or more than one distinct stem (ambiguous), or, with
+// cutShort set, when its listing ended early.
+bool findStem(const char* folderPath, std::string& stemOut, bool& cutShort) {
   auto dir = Storage.open(folderPath);
   if (!dir || !dir.isDirectory()) return false;
 
@@ -59,6 +61,11 @@ bool findStem(const char* folderPath, std::string& stemOut) {
     foundStem[sizeof(foundStem) - 1] = '\0';
   }
 
+  if (listingCutShort(dir)) {
+    LOG_ERR("DREG", "Listing of %s cut short", folderPath);
+    cutShort = true;
+    return false;
+  }
   if (foundStem[0] == '\0') return false;
 
   // Require dictionary data next to the index, so folders holding only an
@@ -75,9 +82,10 @@ bool findStem(const char* folderPath, std::string& stemOut) {
 
 }  // namespace
 
-void discover(std::vector<DictionaryEntry>& out) {
+bool discover(std::vector<DictionaryEntry>& out) {
   out.clear();
   out.reserve(8);
+  bool cutShort = false;
 
   for (const char* dictRoot : DICT_ROOTS) {
     auto rootDir = Storage.open(dictRoot);
@@ -95,7 +103,7 @@ void discover(std::vector<DictionaryEntry>& out) {
       std::string folderPath = std::string(dictRoot) + "/" + name;
       std::string stem;
       // Skipped as a dictionary in its own right, still descended into below for nested ones.
-      if (!isDictIndexFolder(name) && findStem(folderPath.c_str(), stem)) {
+      if (!isDictIndexFolder(name) && findStem(folderPath.c_str(), stem, cutShort)) {
         out.push_back({name, std::move(stem)});
         continue;
       }
@@ -106,15 +114,26 @@ void discover(std::vector<DictionaryEntry>& out) {
       for (auto nested = languageDir.openNextFile(); nested; nested = languageDir.openNextFile()) {
         nested.getName(child, sizeof(child));
         if (!nested.isDirectory() || child[0] == '.') continue;
-        if (findStem((folderPath + "/" + child).c_str(), stem)) out.push_back({std::string(name) + "/" + child, stem});
+        if (findStem((folderPath + "/" + child).c_str(), stem, cutShort)) {
+          out.push_back({std::string(name) + "/" + child, stem});
+        }
       }
+      cutShort = cutShort || listingCutShort(languageDir);
     }
+    cutShort = cutShort || listingCutShort(rootDir);
+  }
+  if (cutShort) {
+    // A partial list would show the chosen dictionary as gone, and saving the settings would clear it.
+    LOG_ERR("DREG", "Dictionary scan cut short; none listed");
+    out.clear();
+    return false;
   }
 
   // Case-insensitive sort by folder name (matches FileBrowserActivity ordering).
   std::sort(out.begin(), out.end(), [](const DictionaryEntry& a, const DictionaryEntry& b) {
     return StringUtils::asciiCaseCmp(a.name.c_str(), b.name.c_str()) < 0;
   });
+  return true;
 }
 
 bool resolveBasePath(const char* folderName, std::string& basePathOut) {
@@ -130,7 +149,8 @@ bool resolveBasePath(const char* folderName, std::string& basePathOut) {
   for (const char* dictRoot : DICT_ROOTS) {
     std::string folderPath = std::string(dictRoot) + "/" + folderName;
     std::string stem;
-    if (!findStem(folderPath.c_str(), stem)) continue;
+    bool cutShort = false;
+    if (!findStem(folderPath.c_str(), stem, cutShort)) continue;
     basePathOut = folderPath + "/" + stem;
     return true;
   }

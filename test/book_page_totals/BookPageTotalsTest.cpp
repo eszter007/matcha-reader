@@ -108,6 +108,18 @@ TEST_F(BookPageTotalsTest, AFolderThatCannotBeListedIsAskedAgain) {
   EXPECT_EQ(totals.bookPageFor(1, 1), 5);
 }
 
+// A listing that ends early (no heap for the next entry) does not mark the files it missed as without a cache.
+TEST_F(BookPageTotalsTest, AListingCutShortIsAskedAgain) {
+  fake.horizontal = {{0, {4, 0, true}}};
+  fake.listingCutAfter = 0;
+  update(at(1, 20));
+  EXPECT_TRUE(fake.probes.empty());
+  fake.listingCutAfter = -1;
+  update(at(1, 21));
+  EXPECT_EQ(fake.probes, (std::vector<int>{0}));
+  EXPECT_EQ(totals.bookPageFor(1, 1), 5);
+}
+
 TEST_F(BookPageTotalsTest, AMissingFolderIsAnAnswer) {
   fake.folderExists = false;
   update(at(1, 20));

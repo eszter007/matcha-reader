@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <BufferedFile.h>
 #include <DeviceTextFiles.h>
+#include <DirListing.h>
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
@@ -604,6 +605,10 @@ void walk(WalkState& st, HalFile& dir, const std::string& path, const int depth)
       folderEmitted = true;
     }
     if (!stageRecord(st, name, size, myFolderId, fullPath, modificationTime, mangaFolder)) break;
+  }
+  if (listingCutShort(dir)) {
+    LOG_ERR("LIBIDX", "listing of %s cut short", path.c_str());
+    st.failed = true;  // the shelf would miss the books after it
   }
 }
 

@@ -27,8 +27,9 @@ inline bool failRename = false;
 // What a failed rename leaves under the new name.
 enum class RenameLeaves { Nothing, EmptyFile, SharedData, OnlyNewName };
 inline RenameLeaves renameLeaves = RenameLeaves::Nothing;
-inline int failOpens = 0;   // this many openFileForWrite() calls fail
-inline int failCloses = 0;  // this many close() calls on a written file fail
+inline int failOpens = 0;         // this many openFileForWrite() calls fail
+inline int failCloses = 0;        // this many close() calls on a written file fail
+inline int listingCutAfter = -1;  // listings end early after this many entries, as when the heap runs out
 inline void reset() {
   nodes.clear();
   failReads = false;
@@ -40,6 +41,7 @@ inline void reset() {
   renameLeaves = RenameLeaves::Nothing;
   failOpens = 0;
   failCloses = 0;
+  listingCutAfter = -1;
 }
 inline void addDir(const std::string& path) {
   auto n = std::make_shared<Node>();
@@ -98,11 +100,17 @@ class HalFile {
     for (auto it = fake::nodes.upper_bound(lastChild.empty() ? prefix : lastChild); it != fake::nodes.end(); ++it) {
       if (it->first.rfind(prefix, 0) != 0) break;
       if (it->first.find('/', prefix.size()) != std::string::npos) continue;  // grandchild
+      if (fake::listingCutAfter >= 0 && listed >= fake::listingCutAfter) {
+        cut = true;
+        return HalFile();
+      }
+      listed++;
       lastChild = it->first;
       return HalFile(it->first, it->second);
     }
     return HalFile();
   }
+  bool listingFailed() const { return cut; }
 
  private:
   std::string path;
@@ -110,6 +118,8 @@ class HalFile {
   uint64_t at = 0;
   bool written = false;
   std::string lastChild;
+  int listed = 0;
+  bool cut = false;
 };
 
 class HalStorage {

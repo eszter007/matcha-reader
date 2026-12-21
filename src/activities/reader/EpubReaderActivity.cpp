@@ -2307,8 +2307,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::TOGGLE_BOOKMARK: {
-      // Only a failure has a message here.
-      if (addBookmark() && bookmarks_.changeFailed()) bookmarks_.showMessage();
+      // A short message confirms the change.
+      if (addBookmark()) bookmarks_.showMessage();
       break;
     }
     case EpubReaderMenuActivity::MenuAction::JUMP_BACK: {

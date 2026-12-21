@@ -1,5 +1,6 @@
 #include "ContentCache.h"
 
+#include <DirListing.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -94,6 +95,10 @@ bool clear(const std::string& cachePath) {
         LOG_ERR("EBP", "Failed to remove %s", path.c_str());
         ok = false;
       }
+    }
+    if (listingCutShort(dir)) {
+      LOG_ERR("EBP", "Listing of %s cut short", cachePath.c_str());
+      ok = false;  // entries after it were not removed
     }
     if (!removedAny) break;
   }

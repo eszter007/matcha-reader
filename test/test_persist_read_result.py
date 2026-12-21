@@ -34,14 +34,37 @@ struct String {
 };
 struct HalFile {
   size_t bytes = 0;
+  bool open = false;
+  bool directory = false;
   size_t size() const { return bytes; }
+  bool rootHasEntries = false;
+  explicit operator bool() const { return open; }
+  bool isDirectory() const { return directory; }
+  HalFile openNextFile() const {
+    HalFile f;
+    f.open = rootHasEntries;
+    return f;
+  }
 };
 struct FakeCard {
   std::map<std::string, std::string> files;
   bool readFails = false;  // readFile() comes back empty, as on low heap
   bool cutShort = false;   // readFile() returns part of the file, as after a card error
   bool openFails = false;  // the card does not answer
-  bool exists(const char* p) const { return files.count(p) > 0; }
+  bool exists(const char* p) const { return !openFails && files.count(p) > 0; }
+  HalFile open(const char* p) const {
+    HalFile f;
+    const std::string folder = std::string(p) + "/";
+    f.open = f.directory = !openFails && folder == "/d/";  // the folder of the store's files
+    if (folder == "//") {
+      f.open = f.directory = !openFails;  // the root opens without reading the card
+      f.rootHasEntries = !openFails;
+    }
+    for (const auto& file : files) {
+      if (!openFails && file.first.compare(0, folder.size(), folder) == 0) f.open = f.directory = true;
+    }
+    return f;
+  }
   String readFile(const char* p) const {
     std::string name = p;
     if (!exists(p)) name += ".bak";  // as SDCardManager::readFile()
@@ -77,26 +100,31 @@ struct PersistableStoreBase {
 };
 """ + helpers + read_doc + r"""
 using R = PersistableStoreBase::ReadResult;
-R read() {
+R read(const char* path = "/d/b.json") {
   JsonDocument doc;
-  return PersistableStoreBase::readDoc("/b.json", doc);
+  return PersistableStoreBase::readDoc(path, doc);
 }
 int main() {
   assert(read() == R::Missing);
-  Storage.files["/b.json.tmp"] = "{}";
+  assert(read("/d/new/b.json") == R::Missing);  // a folder not made yet, in one that reads
+  assert(read("/new/b.json") == R::Missing);    // a folder not made yet, in the root
+  Storage.openFails = true;
+  assert(read() == R::Unreadable);  // a card that does not answer shows no file either
+  Storage.openFails = false;
+  Storage.files["/d/b.json.tmp"] = "{}";
   assert(read() == R::Ok);  // the copy a stopped save left
-  Storage.files["/b.json.tmp"] = "{";
+  Storage.files["/d/b.json.tmp"] = "{";
   assert(read() == R::Damaged);
   Storage.files.clear();
-  Storage.files["/b.json.bak"] = "{}";
+  Storage.files["/d/b.json.bak"] = "{}";
   assert(read() == R::Ok);  // the old file a stopped save kept
-  Storage.files["/b.json.bak"] = "{";
+  Storage.files["/d/b.json.bak"] = "{";
   assert(read() == R::Damaged);
-  Storage.files["/b.json.bak"] = "";
+  Storage.files["/d/b.json.bak"] = "";
   assert(read() == R::Damaged);
   Storage.files.clear();
 
-  Storage.files["/b.json"] = "{\"a\":1}";
+  Storage.files["/d/b.json"] = "{\"a\":1}";
   assert(read() == R::Ok);
   Storage.readFails = true;
   assert(read() == R::Unreadable);
@@ -111,11 +139,11 @@ int main() {
   assert(read() == R::Unreadable);
   Storage.openFails = false;
 
-  Storage.files["/b.json"] = "{\"a\":";
+  Storage.files["/d/b.json"] = "{\"a\":";
   assert(read() == R::Damaged);
-  Storage.files["/b.json"] = "";
+  Storage.files["/d/b.json"] = "";
   assert(read() == R::Damaged);
-  Storage.files["/b.json"] = "{" + std::string(60000, ' ') + "}";
+  Storage.files["/d/b.json"] = "{" + std::string(60000, ' ') + "}";
   assert(read() == R::Damaged);
 }
 """

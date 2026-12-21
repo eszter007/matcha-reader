@@ -177,6 +177,7 @@ class HalFile::Impl {
   FsFile file;
   // Set for an entry of a .matcha container: the file is the container, read through a window.
   bool windowed = false;
+  bool listingFailed = false;  // see HalFile::listingFailed()
   uint32_t windowStart = 0;
   uint32_t windowLength = 0;
 };
@@ -397,14 +398,24 @@ size_t HalFile::write(const void* buf, size_t count) { HAL_FILE_WRAPPED_CALL(wri
 size_t HalFile::write(uint8_t b) { HAL_FILE_WRAPPED_CALL(write, b); }
 bool HalFile::rename(const char* newPath) { HAL_FILE_WRAPPED_CALL(rename, newPath); }
 bool HalFile::isDirectory() const { HAL_FILE_FORWARD_CALL(isDirectory, ); }  // already thread-safe, no need to wrap
-void HalFile::rewindDirectory() { HAL_FILE_WRAPPED_CALL(rewindDirectory, ); }
+void HalFile::rewindDirectory() {
+  HalStorage::StorageLock lock;
+  assert(impl != nullptr);
+  impl->listingFailed = false;
+  impl->file.rewindDirectory();
+}
 bool HalFile::close() { HAL_FILE_WRAPPED_CALL(close, ); }
 HalFile HalFile::openNextFile() {
   HalStorage::StorageLock lock;
   assert(impl != nullptr);
   std::unique_ptr<Impl> next(new (std::nothrow) Impl(impl->file.openNextFile()));
-  if (!next) LOG_ERR("HAL", "OOM: file handle in a directory listing");  // the FsFile closes with the expression
-  return next ? HalFile(std::move(next)) : HalFile();
+  if (!next) {
+    LOG_ERR("HAL", "OOM: file handle in a directory listing");  // the FsFile closes with the expression
+    impl->listingFailed = true;
+    return HalFile();
+  }
+  return HalFile(std::move(next));
 }
+bool HalFile::listingFailed() const { return impl != nullptr && impl->listingFailed; }
 bool HalFile::isOpen() const { return impl != nullptr && impl->file.isOpen(); }  // already thread-safe, no need to wrap
 HalFile::operator bool() const { return isOpen(); }

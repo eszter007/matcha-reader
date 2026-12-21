@@ -16,7 +16,14 @@ class HalFile {
   explicit operator bool() const { return open; }
   bool operator!() const { return !open; }
   bool isDirectory() const { return directory; }
-  HalFile openNextFile() { return next < entries.size() ? HalFile(entries[next++]) : HalFile(); }
+  HalFile openNextFile() {
+    if (fake.listingCutAfter >= 0 && next >= static_cast<size_t>(fake.listingCutAfter) && next < entries.size()) {
+      cut = true;
+      return HalFile();
+    }
+    return next < entries.size() ? HalFile(entries[next++]) : HalFile();
+  }
+  bool listingFailed() const { return cut; }
   void getName(char* out, const size_t size) const { snprintf(out, size, "%s", name.c_str()); }
 
  private:
@@ -25,6 +32,7 @@ class HalFile {
   std::string name;
   std::vector<std::string> entries;
   size_t next = 0;
+  bool cut = false;
 };
 
 struct HalStorage {

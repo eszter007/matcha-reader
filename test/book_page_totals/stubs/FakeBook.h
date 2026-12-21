@@ -20,6 +20,7 @@ struct FakeBook {
   std::vector<std::string> extraFiles;  // other names in the cache folder
   bool folderExists = true;
   bool folderOpens = true;
+  int listingCutAfter = -1;  // the listing ends early after this many names, as when the heap runs out
   int listings = 0;
   std::vector<int> probes;
 };
