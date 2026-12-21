@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <string_view>
+
+#include "css/CssSelector.h"
 
 // Rules for chapter HTML that the horizontal (ChapterHtmlSlimParser) and the vertical reader
 // (VerticalSection) share.
@@ -55,6 +58,23 @@ inline const char* imageSource(const char* const* atts) {
     if (!href && (strcasecmp(atts[i], "href") == 0 || strcasecmp(atts[i], "xlink:href") == 0)) href = atts[i + 1];
   }
   return href;
+}
+
+// Calls visit(name) for each class name of the element, split at white space as the CSS rules split them.
+template <typename Visit>
+void forEachClass(const char* const* atts, Visit&& visit) {
+  for (int i = 0; atts && atts[i]; i += 2) {
+    if (strcasecmp(atts[i], "class") == 0) CssSelector::forEachClassName(atts[i + 1], visit);
+  }
+}
+
+// Whether the element has class `name`. Case is ignored, as in the vertical reader's CSS rules.
+inline bool hasClass(const char* const* atts, const std::string_view name) {
+  bool found = false;
+  forEachClass(atts, [&](const std::string_view cls) {
+    found = found || (cls.size() == name.size() && strncasecmp(cls.data(), name.data(), name.size()) == 0);
+  });
+  return found;
 }
 
 }  // namespace parser_rules

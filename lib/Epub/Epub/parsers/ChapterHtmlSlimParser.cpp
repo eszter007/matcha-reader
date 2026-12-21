@@ -2393,7 +2393,7 @@ bool ChapterHtmlSlimParser::startRubyTag(const XML_Char* name, const XML_Char** 
     // continues the same visual word, exactly like <b>/<i> handling in endElement().
     flushWordBeforeInline();
     inRuby = true;
-    rubyDropped = generatedRubyHidden && ruby::hasGeneratedClass(atts);
+    rubyDropped = generatedRubyHidden && parser_rules::hasClass(atts, ruby::GENERATED_CLASS);
     rubyStartWordIndex = currentTextBlock ? static_cast<int>(currentTextBlock->size()) : 0;
     rubyHiddenBaseEnd = -1;
     resetRubyCompound();

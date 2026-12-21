@@ -974,16 +974,9 @@ struct TextExtractor {
     constexpr int MAX_CLASSES = 16;
     uint32_t classHashes[MAX_CLASSES];
     int classCount = 0;
-    for (int i = 0; atts && atts[i]; i += 2) {
-      if (strcasecmp(atts[i], "class") != 0 || !atts[i + 1]) continue;
-      const char* val = atts[i + 1];
-      while (*val && classCount < MAX_CLASSES) {
-        while (*val == ' ') val++;
-        const char* start = val;
-        while (*val && *val != ' ') val++;
-        if (val > start) classHashes[classCount++] = CssParser::blockSelectorHash(start, val - start);
-      }
-    }
+    parser_rules::forEachClass(atts, [&](const std::string_view cls) {
+      if (classCount < MAX_CLASSES) classHashes[classCount++] = CssParser::blockSelectorHash(cls.data(), cls.size());
+    });
     for (const auto& rule : *blockStyles) {
       if (rule.tagHash != 0 && rule.tagHash != tagHash) continue;
       if (rule.classHash != 0 &&
@@ -1042,33 +1035,11 @@ struct TextExtractor {
   }
 
   static bool hasClassHash(const char** atts, const uint32_t hash) {
-    for (int i = 0; atts && atts[i]; i += 2) {
-      if (strcasecmp(atts[i], "class") != 0 || !atts[i + 1]) continue;
-      const char* val = atts[i + 1];
-      while (*val) {
-        while (*val == ' ') val++;
-        const char* start = val;
-        while (*val && *val != ' ') val++;
-        if (val > start && CssParser::blockSelectorHash(start, val - start) == hash) return true;
-      }
-    }
-    return false;
-  }
-
-  static bool hasClass(const char** atts, const char* cls) {
-    if (!atts) return false;
-    for (int i = 0; atts[i]; i += 2) {
-      if (strcasecmp(atts[i], "class") == 0 && atts[i + 1]) {
-        const char* val = atts[i + 1];
-        const size_t clsLen = strlen(cls);
-        while (*val) {
-          while (*val == ' ') val++;
-          if (strncasecmp(val, cls, clsLen) == 0 && (val[clsLen] == ' ' || val[clsLen] == '\0')) return true;
-          while (*val && *val != ' ') val++;
-        }
-      }
-    }
-    return false;
+    bool found = false;
+    parser_rules::forEachClass(atts, [&](const std::string_view cls) {
+      found = found || CssParser::blockSelectorHash(cls.data(), cls.size()) == hash;
+    });
+    return found;
   }
 
   static void XMLCALL startElement(void* userData, const char* name, const char** atts) {
@@ -1165,7 +1136,7 @@ struct TextExtractor {
     if (strcasecmp(name, "ruby") == 0) {
       self->flushCurrentText();
       self->inRuby = true;
-      self->rubyDropped = self->generatedRubyHidden && ruby::hasGeneratedClass(atts);
+      self->rubyDropped = self->generatedRubyHidden && parser_rules::hasClass(atts, ruby::GENERATED_CLASS);
       self->rubyBase.clear();
       self->rubyBase.reserve(RUBY_RESERVE_HINT);
       self->rubyAnnotation.clear();
@@ -1220,7 +1191,7 @@ struct TextExtractor {
         self->linkDepth = self->elementDepth;
       }
     }
-    if (isBoldTag(name) || hasClass(atts, "bold")) {
+    if (isBoldTag(name) || parser_rules::hasClass(atts, "bold")) {
       if (self->boldStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
@@ -1228,7 +1199,7 @@ struct TextExtractor {
         self->boldStack.open(self->elementDepth);
       }
     }
-    if (isItalicTag(name) || hasClass(atts, "italic")) {
+    if (isItalicTag(name) || parser_rules::hasClass(atts, "italic")) {
       if (self->italicStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
@@ -1236,9 +1207,10 @@ struct TextExtractor {
         self->italicStack.open(self->elementDepth);
       }
     }
-    if (hasClass(atts, "em-sesame") || hasClass(atts, "em-dot") || hasClass(atts, "em-circle") ||
-        hasClass(atts, "em-sesame-open") || hasClass(atts, "em-dot-open") || hasClass(atts, "em-circle-open") ||
-        hasClass(atts, "em-triangle") || hasClass(atts, "em-double-circle")) {
+    constexpr const char* EMPHASIS_CLASSES[] = {"em-sesame",   "em-dot",         "em-circle",   "em-sesame-open",
+                                                "em-dot-open", "em-circle-open", "em-triangle", "em-double-circle"};
+    if (std::any_of(std::begin(EMPHASIS_CLASSES), std::end(EMPHASIS_CLASSES),
+                    [atts](const char* cls) { return parser_rules::hasClass(atts, cls); })) {
       if (self->emphasisStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
@@ -1249,7 +1221,7 @@ struct TextExtractor {
     if (strcasecmp(name, "img") == 0 || strcasecmp(name, "image") == 0) {
       const char* src = parser_rules::imageSource(atts);
       const char* alt = parser_rules::attribute(atts, "alt");
-      if (hasClass(atts, "gaiji")) {
+      if (parser_rules::hasClass(atts, "gaiji")) {
         // Gaiji: a tiny inline image standing in for a rare glyph mid-sentence.
         // Routing it through onImage would split the paragraph and insert a
         // near-empty full image page per gaiji; keep the text flowing with

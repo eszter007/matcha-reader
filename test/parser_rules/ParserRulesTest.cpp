@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <string>
+#include <vector>
 
 #include "lib/Epub/Epub/ParserRules.h"
 
@@ -64,4 +66,17 @@ TEST(ParserRules, AnImageShowsItsSourceBeforeAnyLink) {
   EXPECT_STREQ(imageSource(emptySrc), "c.png");
   const char* none[] = {"alt", "x", nullptr};
   EXPECT_EQ(imageSource(none), nullptr);
+}
+
+TEST(ParserRules, ClassNamesSplitAtAnyWhiteSpace) {
+  const char* atts[] = {"CLASS", "first\tBold\nmr-gen", nullptr};
+  EXPECT_TRUE(hasClass(atts, "first"));
+  EXPECT_TRUE(hasClass(atts, "bold"));
+  EXPECT_TRUE(hasClass(atts, "mr-gen"));
+  EXPECT_FALSE(hasClass(atts, "mr"));
+  EXPECT_FALSE(hasClass(atts, "first\tbold"));
+  std::vector<std::string> names;
+  forEachClass(atts, [&](const std::string_view name) { names.emplace_back(name); });
+  EXPECT_EQ(names, (std::vector<std::string>{"first", "Bold", "mr-gen"}));
+  EXPECT_FALSE(hasClass(nullptr, "first"));
 }
