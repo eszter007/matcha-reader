@@ -63,7 +63,7 @@ void XtcReaderActivity::onReaderExit() {
 
 void XtcReaderActivity::readerLoop() {
   // Auto-dismiss the bookmark toast.
-  if (expireBookmarkMessage()) requestUpdate();
+  if (bookmarks.expireMessage(ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS)) requestUpdate();
 
   if (!xtc) {
     return;
@@ -131,8 +131,8 @@ void XtcReaderActivity::render(RenderLock&&) {
     pendingScreenshot = false;
     ScreenshotUtil::takeScreenshot(renderer);
   }
-  if (showBookmarkMessage) {
-    GUI.drawPopup(renderer, bookmarkRemoved ? tr(STR_BOOKMARK_REMOVED) : tr(STR_BOOKMARK_ADDED));
+  if (bookmarks.messageVisible()) {
+    GUI.drawPopup(renderer, I18N.get(bookmarks.messageText()));
   }
 }
 
@@ -165,7 +165,7 @@ void XtcReaderActivity::launchMenu() {
   startActivityForResult(
       std::make_unique<EpubReaderMenuActivity>(renderer, mappedInput, xtc->getTitle(), curPage, totalPages,
                                                bookProgressPercent, SETTINGS.orientation, /*hasFootnotes=*/hasChapters,
-                                               /*hasBookmarks=*/!cachedBookmarks.empty(), /*hasWordLookup=*/false,
+                                               /*hasBookmarks=*/!bookmarks.empty(), /*hasWordLookup=*/false,
                                                /*verticalEnabled=*/false, /*furiganaEnabled=*/true,
                                                /*hasPageText=*/false, /*imageReaderMinimal=*/true),
       [this](const ActivityResult& result) {

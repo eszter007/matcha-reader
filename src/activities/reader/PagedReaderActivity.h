@@ -6,9 +6,9 @@
 #include <utility>
 #include <vector>
 
-#include "../../BookmarkEntry.h"
 #include "EpubReaderMenuActivity.h"
 #include "ReaderActivity.h"
+#include "ReaderBookmarks.h"
 
 struct PagedSyncBook;
 
@@ -20,11 +20,7 @@ class PagedReaderActivity : public ReaderActivity {
 
   uint32_t currentPage = 0;  // 0-based; pageCount() while the end-of-book screen shows
 
-  std::vector<BookmarkEntry> cachedBookmarks;
-  bool currentPageBookmarked = false;
-  bool showBookmarkMessage = false;
-  bool bookmarkRemoved = false;  // the last toggle removed a bookmark (popup text)
-  unsigned long bookmarkMessageTime = 0UL;
+  ReaderBookmarks bookmarks;
   bool pendingScreenshot = false;
   // Swallows the Confirm release that opened the book, so it doesn't open the reader menu.
   bool ignoreNextConfirmRelease = false;
@@ -46,8 +42,6 @@ class PagedReaderActivity : public ReaderActivity {
   void updateBookmarkFlag();
   // Bookmarks the page, or removes its bookmark, and shows the popup.
   void toggleBookmark();
-  // Hides the bookmark popup once it has been up long enough. True when it was hidden.
-  bool expireBookmarkMessage();
   // Handles the menu actions every paged reader shares. False for the others.
   bool handlePagedMenuAction(EpubReaderMenuActivity::MenuAction action);
   virtual void launchMenu() = 0;

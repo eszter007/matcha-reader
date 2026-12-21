@@ -24,6 +24,7 @@
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
 #include "ReaderBookSettings.h"
+#include "ReaderBookmarks.h"
 #include "ReaderClippings.h"
 #include "ReaderControlRows.h"
 #include "ReaderGrayPass.h"
@@ -142,12 +143,11 @@ class EpubReaderActivity final : public ReaderActivity {
     lowHeapReadSinceMs_ = 0;
   }
   bool automaticPageTurnActive = false;
-  bool showBookmarkMessage = false;
   bool ignoreNextConfirmRelease = false;
   bool showFontDamagedMessage = false;
   unsigned long fontDamagedMessageTime = 0UL;
   ReaderClippings clippings_{renderer};
-  bool currentPageBookmarked = false;
+  ReaderBookmarks bookmarks_;
   // Idle-time glyph prewarm: after a page settles, scan the pages after it (scan
   // mode draws nothing) and load their missing glyphs during idle, so the next
   // turn's in-render prewarm is a cache hit instead of ~100 ms of SD reads on the
@@ -158,12 +158,9 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmOffset = 0;
   bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
-  bool bookmarkRemoved = false;  // true when last toggle removed (controls popup text)
-  std::vector<BookmarkEntry> cachedBookmarks;
   // Tracks whether this book is currently removed from Recent Books by the
   // removeReadBooksFromRecents feature (set at End-of-Book, cleared if paged back in).
   bool recentsEntryRemoved = false;
-  unsigned long bookmarkMessageTime = 0UL;
   // Set when the reader is left at end-of-book and SETTINGS.moveFinishedToReadFolder is on.
   // Consumed in onExit() to relocate the finished book into /Read/.
   bool pendingReadFolderMove = false;
