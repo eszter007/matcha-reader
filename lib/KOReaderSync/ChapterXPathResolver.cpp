@@ -30,17 +30,6 @@ bool equalsIgnoreCase(const std::string& name, const std::string_view tag) {
   return VisibleTextUtils::equalsTag(name, tag);
 }
 
-// Attribute-driven skips share one rule with the layout parser and the vertical extractor.
-bool startsSkippedSubtree(const XML_Char** atts) {
-  if (atts == nullptr) return false;
-  for (int i = 0; atts[i]; i += 2) {
-    const char* value = atts[i + 1] ? atts[i + 1] : "";
-    if (VisibleTextUtils::isSkippedSubtreeAttribute(atts[i], value)) return true;
-    if (!atts[i + 1]) break;
-  }
-  return false;
-}
-
 struct NameCounter {
   std::string name;
   int count;
@@ -182,13 +171,13 @@ class ParagraphTextCounter final : public Print {
         insideBody = true;
         bodyDepth = depth;
         // <body hidden> is display:none to the layout parser, so none of its text is counted.
-        if (startsSkippedSubtree(atts)) nonVisibleDepth++;
+        if (VisibleTextUtils::skipsSubtree(atts)) nonVisibleDepth++;
       }
       depth++;
       return;
     }
 
-    if (nonVisibleDepth > 0 || VisibleTextUtils::isNonVisibleElement(name) || startsSkippedSubtree(atts)) {
+    if (nonVisibleDepth > 0 || VisibleTextUtils::isNonVisibleElement(name) || VisibleTextUtils::skipsSubtree(atts)) {
       nonVisibleDepth++;
     }
     depth++;
@@ -485,7 +474,7 @@ class XPathProgressResolver final : public Print {
         // collapses to the body element instead of the offset inside that text.
         textNodeIndexStack.push_back(0);
         // <body hidden> is display:none to the layout parser, so none of its text is counted.
-        if (startsSkippedSubtree(atts)) nonVisibleDepth++;
+        if (VisibleTextUtils::skipsSubtree(atts)) nonVisibleDepth++;
       }
       depth++;
       return;
@@ -497,7 +486,7 @@ class XPathProgressResolver final : public Print {
     parentStates.emplace_back();
     textNodeIndexStack.push_back(0);
 
-    if (nonVisibleDepth > 0 || VisibleTextUtils::isNonVisibleElement(name) || startsSkippedSubtree(atts)) {
+    if (nonVisibleDepth > 0 || VisibleTextUtils::isNonVisibleElement(name) || VisibleTextUtils::skipsSubtree(atts)) {
       nonVisibleDepth++;
     }
 

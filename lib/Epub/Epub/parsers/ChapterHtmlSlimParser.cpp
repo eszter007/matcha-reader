@@ -154,18 +154,6 @@ bool isHeaderOrBlock(const char* name) {
   return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS));
 }
 
-// role="doc-pagebreak" or epub:type="pagebreak": the page number of the printed book.
-static bool isPrintPageBreak(const XML_Char** atts) {
-  if (atts == nullptr) return false;
-  for (int i = 0; atts[i]; i += 2) {
-    if (strcasecmp(atts[i], "role") == 0 && strcmp(atts[i + 1], "doc-pagebreak") == 0 ||
-        strcasecmp(atts[i], "epub:type") == 0 && strcmp(atts[i + 1], "pagebreak") == 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
 void ChapterHtmlSlimParser::applyDirectionToEntry(StyleStackEntry& entry, const CssStyle& css) const {
   if (css.hasDirection()) {
     entry.hasDirection = true;
@@ -2898,7 +2886,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
 
   if (self->startRubyTag(name, atts)) return;
 
-  if (VisibleTextUtils::isNonVisibleElement(name) || isPrintPageBreak(atts)) {
+  if (VisibleTextUtils::isNonVisibleElement(name) || VisibleTextUtils::isPageBreak(atts)) {
     self->skipElement();
     return;
   }

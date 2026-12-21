@@ -113,3 +113,18 @@ TEST(ParserRules, HtmlSpace) {
   for (const char c : {' ', '\t', '\n', '\r'}) EXPECT_TRUE(isHtmlSpace(c)) << static_cast<int>(c);
   for (const char c : {'a', '\0', '\x0b', static_cast<char>(0xA0)}) EXPECT_FALSE(isHtmlSpace(c)) << static_cast<int>(c);
 }
+
+TEST(ParserRules, HiddenTextAndPrintedPageNumbersAreSkipped) {
+  const char* hidden[] = {"HIDDEN", "", nullptr};
+  const char* page[] = {"class", "pg", "epub:type", "pagebreak", nullptr};
+  const char* role[] = {"Role", "doc-pagebreak", nullptr};
+  const char* other[] = {"epub:type", "PageBreak", "role", "note", nullptr};
+  EXPECT_TRUE(VisibleTextUtils::skipsSubtree(hidden));
+  EXPECT_FALSE(VisibleTextUtils::isPageBreak(hidden));
+  for (const char** atts : {page, role}) {
+    EXPECT_TRUE(VisibleTextUtils::skipsSubtree(atts));
+    EXPECT_TRUE(VisibleTextUtils::isPageBreak(atts));
+  }
+  EXPECT_FALSE(VisibleTextUtils::skipsSubtree(other));
+  EXPECT_FALSE(VisibleTextUtils::isPageBreak(nullptr));
+}

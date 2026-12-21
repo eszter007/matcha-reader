@@ -730,19 +730,6 @@ struct TextExtractor {
            strcasecmp(name, "title") == 0;
   }
 
-  // Shared with the horizontal parser and the KOSync resolver: hidden and pagebreak subtrees are
-  // not counted, or vertical offsets would be in different units from the anchors resolved against
-  // them -- and hidden text should not be laid out vertically either.
-  static bool isSkipSubtree(const char** atts) {
-    if (atts == nullptr) return false;
-    for (int i = 0; atts[i]; i += 2) {
-      const char* value = atts[i + 1] ? atts[i + 1] : "";
-      if (VisibleTextUtils::isSkippedSubtreeAttribute(atts[i], value)) return true;
-      if (!atts[i + 1]) break;
-    }
-    return false;
-  }
-
   // std::move()-ing currentText/currentRuns into the sink hands off their heap buffer and leaves
   // the local variable at capacity 0 -- so without a reserve() right after, the NEXT run/paragraph
   // has to regrow from scratch via std::string/vector's own doubling, one malloc+free cycle at a
@@ -1073,7 +1060,7 @@ struct TextExtractor {
       self->skipDepth++;
       return;
     }
-    if (isSkipTag(name) || isSkipSubtree(atts)) {
+    if (isSkipTag(name) || VisibleTextUtils::skipsSubtree(atts)) {
       // Before the insideBody flag: a hidden <body> stays outside it, or the skipDepth path in
       // endElement() would return before the body reset and count trailing text as visible.
       self->skipDepth = 1;
