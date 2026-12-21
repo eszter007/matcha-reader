@@ -33,6 +33,14 @@ class VerticalChapter : public testing::Test {
  protected:
   void build(const std::string& body, const std::string& css = {}, const uint16_t width = VIEWPORT_W,
              const uint32_t anchor = UINT32_MAX) {
+    ReaderRenderSpec spec;
+    prepare(body, css, width, anchor, spec);
+    ASSERT_TRUE(section->createSectionFile(spec));
+  }
+
+  // The chapter and its section, ready to build.
+  void prepare(const std::string& body, const std::string& css, const uint16_t width, const uint32_t anchor,
+               ReaderRenderSpec& spec) {
     epub = std::make_shared<Epub>();
     epub->cachePath = (dir.path() / cacheName).string();
     std::filesystem::create_directories(epub->cachePath);
@@ -50,12 +58,10 @@ class VerticalChapter : public testing::Test {
       ASSERT_TRUE(styles->saveToCache());
     }
     epub->css = styles.get();
-    ReaderRenderSpec spec;
     spec.viewportWidth = width;
     spec.viewportHeight = viewportHeight;
     section = std::make_unique<VerticalSection>(epub, 0, renderer);
     if (anchor != UINT32_MAX) section->setAnchor(anchor, false, nullptr);
-    ASSERT_TRUE(section->createSectionFile(spec));
   }
 
   // Each column as "row:text", a marker in brackets with its own row: "[0:1]2:牛乳". Pages end with "|".
@@ -759,6 +765,43 @@ TEST_F(VerticalChapter, AFarTieIsNoClearPlace) {
   EXPECT_EQ(verticalTextSearch::find(*section, wanted, 39, range), verticalTextSearch::Found::No);
   ASSERT_EQ(verticalTextSearch::find(*section, wanted, 38, range), verticalTextSearch::Found::Yes);
   EXPECT_EQ(range.start, 0u);
+}
+
+// Ends a build slice after one parse buffer.
+static bool stopNextPoll = false;
+static bool everyOtherPoll() {
+  stopNextPoll = !stopNextPoll;
+  return stopNextPoll;
+}
+
+// A page read while it was the last one built learns where the next page starts once that is built.
+TEST_F(VerticalChapter, APageReadDuringTheBuildLearnsTheNextPageStart) {
+  std::string body;
+  for (int i = 0; i < 2000; i++) body += "<p>一二三四五六七八九十</p>";
+  ReaderRenderSpec spec;
+  prepare(body, {}, VIEWPORT_W, UINT32_MAX, spec);
+  ASSERT_TRUE(section->startBuild(spec));
+  stopNextPoll = false;
+  const auto slice = [this] { return section->buildSomeMore(1000, &everyOtherPoll); };
+  while (section->pageCount == 0) ASSERT_EQ(slice(), VerticalSection::BuildStep::InProgress);
+  const int last = section->pageCount - 1;
+  const VerticalPage* page = section->getPage(last);
+  ASSERT_NE(page, nullptr);
+  EXPECT_EQ(page->nextPageTextOffset, UINT32_MAX);
+
+  // Still building: read back through the build's own file.
+  while (section->pageCount <= last + 1) ASSERT_EQ(slice(), VerticalSection::BuildStep::InProgress);
+  const auto nextStart = section->getVisibleTextOffsetForPage(last + 1);
+  ASSERT_TRUE(nextStart.has_value());
+  page = section->getPage(last);
+  ASSERT_NE(page, nullptr);
+  EXPECT_EQ(page->nextPageTextOffset, *nextStart);
+
+  VerticalSection::BuildStep step;
+  while ((step = section->buildSomeMore(0)) == VerticalSection::BuildStep::InProgress) {
+  }
+  ASSERT_EQ(step, VerticalSection::BuildStep::Done);
+  EXPECT_EQ(section->getPage(last)->nextPageTextOffset, *nextStart);
 }
 
 // Text farther than SEARCH_CODEPOINTS from its offset is not looked for.
