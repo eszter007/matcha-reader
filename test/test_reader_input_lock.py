@@ -41,6 +41,7 @@ harness = r"""
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <variant>
 #include <vector>
@@ -68,10 +69,10 @@ struct RenderLock {
 };
 void needLock() { assert(locks > 0); }
 int linkLocks = 0;  // holders of the page links mutex
-struct PageLinksLock {
-  PageLinksLock() { ++linkLocks; }
-  ~PageLinksLock() { --linkLocks; }
-};
+struct StaticMutex {
+  void lock() { ++linkLocks; }
+  void unlock() { --linkLocks; }
+} pageLinksMutex;
 unsigned long millis() { return 1000; }
 namespace bleturner {
 void acknowledgeLinkNote() {}

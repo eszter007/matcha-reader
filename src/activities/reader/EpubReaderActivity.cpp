@@ -25,13 +25,13 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <StaticMutex.h>
 #include <TrustedTime.h>
 #include <Utf8.h>
 #include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 #include <algorithm>
@@ -40,6 +40,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <numeric>
 #include <optional>
 
@@ -126,18 +127,8 @@ bool aheadOf(const CrossPointPosition& remote, const SavedSpot& saved) {
 constexpr size_t OVERLAY_SNAPSHOT_HEADROOM = 16 * 1024;
 
 // Guards the page links and their margins: the render task refills them with each page, and a tap
-// reads them on the main loop without waiting for a render. One reader is open at a time. Static
-// storage, so opening a book allocates nothing.
-StaticSemaphore_t pageLinksMutexStorage;
-const SemaphoreHandle_t pageLinksMutex = xSemaphoreCreateMutexStatic(&pageLinksMutexStorage);
-
-class PageLinksLock {
- public:
-  PageLinksLock() { xSemaphoreTake(pageLinksMutex, portMAX_DELAY); }
-  ~PageLinksLock() { xSemaphoreGive(pageLinksMutex); }
-  PageLinksLock(const PageLinksLock&) = delete;
-  PageLinksLock& operator=(const PageLinksLock&) = delete;
-};
+// reads them on the main loop without waiting for a render. One reader is open at a time.
+StaticMutex pageLinksMutex;
 }  // namespace
 
 namespace {
@@ -1505,7 +1496,7 @@ bool EpubReaderActivity::handlePageTap(const bool atEndOfBook, const bool tapLoo
       mappedInput.wasScreenTapped(touchX, touchY)) {
     char href[FOOTNOTE_HREF_LEN] = {};
     {
-      const PageLinksLock guard;
+      const std::lock_guard<StaticMutex> guard(pageLinksMutex);
       const auto* link = EpubReaderUtils::linkAtPoint(currentPageLinks, touchX, touchY, currentPageLinkMarginLeft,
                                                       currentPageLinkMarginTop);
       if (link) snprintf(href, sizeof(href), "%s", link->href);
@@ -3657,7 +3648,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // Cleared before the epub guard: a page without links must not leave the previous
   // page's rectangles tappable. A vertical page may stay on screen: renderVerticalPage() clears those.
   if (!verticalSection) {
-    const PageLinksLock guard;
+    const std::lock_guard<StaticMutex> guard(pageLinksMutex);
     currentPageLinks.clear();
   }
   // The book did not open: the only thing to draw is the dialog saying why.
@@ -3969,7 +3960,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
     return;
   }
   {
-    const PageLinksLock guard;
+    const std::lock_guard<StaticMutex> guard(pageLinksMutex);
     currentPageLinks.clear();
   }
   currentPageFootnotes.clear();
@@ -4181,7 +4172,7 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
               currentPageFootnotes[0].number);
     }
     {
-      const PageLinksLock guard;
+      const std::lock_guard<StaticMutex> guard(pageLinksMutex);
       currentPageLinks = std::move(p->links);
       currentPageLinkMarginLeft = orientedMarginLeft;
       currentPageLinkMarginTop = orientedMarginTop;
@@ -5207,13 +5198,13 @@ void EpubReaderActivity::releaseFootnoteLists() {
   std::vector<FootnoteEntry>().swap(currentPageFootnotes);
   std::vector<std::pair<uint16_t, FootnoteEntry>>().swap(sectionFootnotes);
   std::vector<FootnoteEntry>().swap(footnotePanelEntries);
-  const PageLinksLock guard;
+  const std::lock_guard<StaticMutex> guard(pageLinksMutex);
   std::vector<PageLink>().swap(currentPageLinks);
 }
 
 void EpubReaderActivity::collectVerticalPageLinks(const VerticalPage& vpage) {
   {
-    const PageLinksLock guard;
+    const std::lock_guard<StaticMutex> guard(pageLinksMutex);
     currentPageLinks.clear();
   }
   currentPageFootnotes.clear();
@@ -5237,7 +5228,7 @@ void EpubReaderActivity::collectVerticalPageLinks(const VerticalPage& vpage) {
   [[maybe_unused]] int marginRight, marginBottom;
   renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
   {
-    const PageLinksLock guard;
+    const std::lock_guard<StaticMutex> guard(pageLinksMutex);
     currentPageLinkMarginTop = marginTop + SETTINGS.screenMargin;
     currentPageLinkMarginLeft = marginLeft + SETTINGS.screenMargin;
   }
@@ -5257,7 +5248,7 @@ void EpubReaderActivity::collectVerticalPageLinks(const VerticalPage& vpage) {
             static_cast<unsigned>(spans * sizeof(PageLink)), ESP.getMaxAllocHeap());
     return;
   }
-  const PageLinksLock guard;
+  const std::lock_guard<StaticMutex> guard(pageLinksMutex);
   currentPageLinks.reserve(spans);
   forEachVerticalLinkSpan(renderer, vpage, fontId, 0, 0, &currentPageLinks,
                           [](void* ctx, const VerticalLinkSpan& span) {

@@ -55,6 +55,16 @@ with `portYIELD_FROM_ISR()`; task-to-task state uses mutexes.
 A single-writer ISR flag follows the existing `volatile`/critical-section protocol,
 using `portENTER_CRITICAL_ISR()` on the ISR side.
 
+#### Mutexes in Objects That Come and Go
+
+Do not give an object created per book, per screen or per activity a
+`std::mutex` member. ESP-IDF creates the FreeRTOS mutex behind it on the first
+lock (about 100 B of heap), and the destructor does not free it, so every new
+object leaks one. Use a file-scope or function-local `StaticMutex`
+(`lib/Memory/StaticMutex.h`, static storage, no heap) with `std::lock_guard`.
+All instances then share one lock, so this fits objects that exist one at a time.
+A `std::mutex` in a singleton or a static is created once and is fine.
+
 #### RISC-V Alignment
 
 Use `memcpy` for wider reads from potentially unaligned byte buffers instead
