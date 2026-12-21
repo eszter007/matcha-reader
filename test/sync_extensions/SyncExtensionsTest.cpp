@@ -254,6 +254,15 @@ void listTooLargeForTheHeapIsUnreadable() {
   assert(!BookmarkFile::save(book, {}));
   fake::syncHeap = heap;
   assert(BookmarkFile::loadChecked(book, bookmarks, &state) == BookmarkFile::Loaded::Ok && state.deleted.size() == 600);
+
+  // Room for the list, not for the account.
+  fake::add(BookmarkUtil::getBookmarkPath(book),
+            "{\"acct\":\"" + std::string(5000, 'a') + "\",\"bookmarks\":[{\"xpath\":\"/a\"}]}");
+  fake::syncHeap = 6000 + (fake::syncBufferAllocated ? 16384 : 0);
+  assert(BookmarkFile::loadChecked(book, bookmarks, &state) == BookmarkFile::Loaded::Unreadable);
+  fake::syncHeap = heap;
+  assert(BookmarkFile::loadChecked(book, bookmarks, &state) == BookmarkFile::Loaded::Ok &&
+         state.account.size() == 5000);
 }
 
 // A damaged bookmark file holds no bookmarks: sync replaces it. One that may read later stops the sync.

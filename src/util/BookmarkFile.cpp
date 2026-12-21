@@ -18,11 +18,10 @@ constexpr size_t LIST_HEAP_HEADROOM = 4096;
 // A heap block's overhead, counted for each string the list allocates.
 constexpr size_t STRING_BLOCK_OVERHEAD = 16;
 
-// True when the heap has room for a vector of `count` items of `itemBytes`. Vectors use plain new, which
-// aborts when it fails (no exceptions).
-bool vectorFits(const size_t count, const size_t itemBytes) {
-  const size_t bytes = count * itemBytes;
-  return count == 0 || HalMemory::largestBlockFor(bytes) >= bytes + LIST_HEAP_HEADROOM;
+// True when the heap has room for one block of `bytes`. Vectors and strings use plain new, which aborts
+// when it fails (no exceptions).
+bool blockFits(const size_t bytes) {
+  return bytes == 0 || HalMemory::largestBlockFor(bytes) >= bytes + LIST_HEAP_HEADROOM;
 }
 
 // True when the heap has room for the bookmark list built from `arr`: its vector and its strings.
@@ -35,17 +34,18 @@ bool listFits(JsonArrayConst arr) {
       stringBytes += strlen(obj[key] | "") + 1 + STRING_BLOCK_OVERHEAD;
     }
   }
-  return vectorFits(arr.size(), sizeof(BookmarkEntry)) &&
-         HalMemory::freeBytesFor(listBytes) >= listBytes + stringBytes + LIST_HEAP_HEADROOM;
+  return blockFits(listBytes) && HalMemory::freeBytesFor(listBytes) >= listBytes + stringBytes + LIST_HEAP_HEADROOM;
 }
 
-// False when the heap has no room for the removed ids, plus `more` that the caller adds once the book
-// has an account.
+// False when the heap has no room for the account and the removed ids, plus `more` that the caller adds
+// once the book has an account.
 bool readSyncState(const JsonDocument& doc, BookmarkFile::SyncState& state, const size_t more = 0) {
-  state.account = doc["acct"] | "";
+  const char* account = doc["acct"] | "";
+  if (!blockFits(strlen(account) + 1)) return false;
+  state.account = account;
   const JsonArrayConst deleted = doc["del"].as<JsonArrayConst>();
-  const size_t count = deleted.size() + (state.account.empty() ? 0 : more);
-  if (!vectorFits(count, sizeof(uint64_t))) return false;
+  const size_t count = deleted.size() + (account[0] == '\0' ? 0 : more);
+  if (!blockFits(count * sizeof(uint64_t))) return false;
   state.deleted.reserve(count);
   for (JsonVariantConst item : deleted) {
     uint64_t id;
