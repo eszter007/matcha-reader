@@ -143,4 +143,12 @@ TEST_F(FontInstallerTest, AFamilyThatIsAlreadyGoneIsForgottenInTheSettings) {
   EXPECT_TRUE(Storage.exists(FONT));
 }
 
+TEST_F(FontInstallerTest, AFolderNameInAnotherCaseIsTheSameFamily) {
+  fake::reset();
+  fake::add("/.fonts/bitter/Bitter_14.cpfont", oldFont);
+  ASSERT_TRUE(registry.discover());
+  EXPECT_TRUE(installer.isFamilyInstalled("Bitter"));
+  EXPECT_TRUE(installer.isFamilyInstalled("bitter"));
+  EXPECT_FALSE(installer.isFamilyInstalled("Bitter Pro"));
+}
 }  // namespace

@@ -1083,9 +1083,9 @@ size_t FontDownloadActivity::countExtraFamilies(size_t& arenaBytes, size_t& file
 }
 
 bool FontDownloadActivity::findFamilyByName(const char* name) const {
-  // Exact, like SdCardFontRegistry::findFamily(), which decides the installed state.
+  // FAT ignores case: "literata-ttf" on the card is the Literata-TTF folder.
   return std::any_of(families_.begin(), families_.end(),
-                     [&](const ManifestFamily& family) { return std::strcmp(str(family.name), name) == 0; });
+                     [&](const ManifestFamily& family) { return strcasecmp(str(family.name), name) == 0; });
 }
 
 bool FontDownloadActivity::appendExtraFamilies(const char* const* groupTags, const size_t groupCount,

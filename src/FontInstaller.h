@@ -107,7 +107,7 @@ class FontInstaller {
     return SdCardFontRegistry::findFamilyRoot(familyName) != nullptr;
   }
 
-  /// Check whether a family name already exists in the registry.
+  /// Check whether a family name already exists in the registry, ignoring case like FAT.
   bool isFamilyInstalled(const char* familyName) const;
 
  private:

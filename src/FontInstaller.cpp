@@ -6,6 +6,7 @@
 #include <esp_rom_crc.h>
 #include <strings.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <string>
@@ -347,5 +348,9 @@ void FontInstaller::forgetInSettings(const char* familyName) {
 uint32_t FontInstaller::deletionCount() { return deletedFamilies; }
 
 bool FontInstaller::isFamilyInstalled(const char* familyName) const {
-  return registry_.findFamily(familyName) != nullptr;
+  // FAT ignores case: a "literata-ttf" folder is where Literata-TTF installs.
+  const auto& families = registry_.getFamilies();
+  return std::any_of(families.begin(), families.end(), [familyName](const SdCardFontFamilyInfo& family) {
+    return strcasecmp(family.name.c_str(), familyName) == 0;
+  });
 }
