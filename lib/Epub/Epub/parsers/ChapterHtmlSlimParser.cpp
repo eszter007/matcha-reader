@@ -51,7 +51,6 @@ constexpr size_t TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS = 320;
 
 using parser_rules::BLOCK_TAGS;
 using parser_rules::HEADER_TAGS;
-using parser_rules::MAX_ANCHORS_PER_CHAPTER;
 
 // Reuse serializable PageLine/PageHorizontalRule elements for a small grid.
 constexpr int16_t TABLE_CELL_HORIZONTAL_PADDING = 4;
@@ -151,14 +150,6 @@ class LowerCaseTagName {
 };
 
 bool isNonVisibleTextTag(const char* name) { return VisibleTextUtils::isNonVisibleElement(name); }
-
-// Returns true if the HTML element is a purely inline, non-navigable wrapper.
-// IDs on these elements are never meaningful navigation targets in epub content.
-// Reading-system converters (Kobo KePub, Calibre, etc.) frequently inject thousands
-// of such IDs for progress tracking or internal bookkeeping, and recording each one
-// as a navigation anchor exhausts the heap on memory-constrained devices.
-// Block-level, sectioning, and structural elements are always considered navigable.
-bool isNonNavigableInlineElement(const char* name) { return strcmp(name, "span") == 0; }
 
 bool isHeaderOrBlock(const char* name) {
   return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS));
@@ -1514,13 +1505,9 @@ void ChapterHtmlSlimParser::skipElement() {
 void ChapterHtmlSlimParser::deferAnchor(const XML_Char* name, const XML_Char* idValue) {
   // Defer both anchor recording and TOC page breaks until startNewTextBlock,
   // after the previous block is flushed to pages via makePages().
-  //
-  // Skip IDs on non-navigable inline elements (e.g. <span>): these are never
-  // link targets in epub content, but reading-system converters can inject tens
-  // of thousands of them per chapter, exhausting the heap. TOC anchors are
-  // always recorded regardless of element type, since they drive page breaks.
+  // TOC anchors are always recorded, since they drive page breaks.
   const bool isTocAnchor = std::find(tocAnchors.begin(), tocAnchors.end(), idValue) != tocAnchors.end();
-  if (isTocAnchor || (!isNonNavigableInlineElement(name) && anchorData.size() < MAX_ANCHORS_PER_CHAPTER)) {
+  if (isTocAnchor || parser_rules::keepsAnchor(name, anchorData.size())) {
     // Flush a displaced anchor before overwriting. Consecutive non-block elements
     // (e.g. <aside id="fn1">text</aside><aside id="fn2">) with no intervening block
     // never trigger startNewTextBlock, so fn1 gets silently overwritten. That leaves

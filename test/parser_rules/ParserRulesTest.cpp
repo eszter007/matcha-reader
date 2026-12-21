@@ -100,3 +100,11 @@ TEST(ParserRules, TextCountsCodepointsAndLeavesWhiteSpaceOutOfTheReadableCount) 
   EXPECT_EQ(mixed.readable, 2U);
   EXPECT_EQ(count("").codepoints, 0U);
 }
+
+TEST(ParserRules, SpanIdsAndIdsPastTheCapAreNotKept) {
+  EXPECT_TRUE(keepsAnchor("p", 0));
+  EXPECT_TRUE(keepsAnchor("aside", MAX_ANCHORS_PER_CHAPTER - 1));
+  EXPECT_FALSE(keepsAnchor("p", MAX_ANCHORS_PER_CHAPTER));
+  EXPECT_FALSE(keepsAnchor("span", 0));
+  EXPECT_FALSE(keepsAnchor("SPAN", 0));
+}

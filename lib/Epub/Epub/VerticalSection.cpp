@@ -1059,23 +1059,13 @@ struct TextExtractor {
       const XML_Index at = XML_GetCurrentByteIndex(self->parser);
       if (at > 0) self->bodyStartByte = static_cast<uint32_t>(at);
     }
-    if (self->anchors) {
-      // Same policy as the horizontal parser (ChapterHtmlSlimParser): <span> ids are converter noise
-      // (one per Kobo text fragment, thousands per chapter), never link targets; the rest is capped.
-      const bool general =
-          strcasecmp(name, "span") != 0 && self->anchors->size() < parser_rules::MAX_ANCHORS_PER_CHAPTER;
-      const bool hasToc = self->tocAnchors && !self->tocAnchors->empty();
-      if (general || hasToc) {
-        for (int i = 0; atts[i]; i += 2) {
-          if (strcasecmp(atts[i], "id") != 0 || atts[i + 1][0] == '\0') continue;
-          if (general ||
-              std::find(self->tocAnchors->begin(), self->tocAnchors->end(), atts[i + 1]) != self->tocAnchors->end()) {
-            self->anchors->emplace_back(atts[i + 1], self->visibleTextOffset);
-            self->anchorsPending++;
-          }
-          break;
-        }
-      }
+    const char* id = self->anchors ? parser_rules::attribute(atts, "id") : nullptr;
+    if (id && id[0] != '\0' &&
+        (parser_rules::keepsAnchor(name, self->anchors->size()) ||
+         (self->tocAnchors &&
+          std::find(self->tocAnchors->begin(), self->tocAnchors->end(), id) != self->tocAnchors->end()))) {
+      self->anchors->emplace_back(id, self->visibleTextOffset);
+      self->anchorsPending++;
     }
     if (self->boxOpenedAtDepth >= 0 && !self->boxHasText) {
       VerticalBlockParams params;

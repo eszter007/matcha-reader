@@ -24,6 +24,13 @@ namespace parser_rules {
 // on resource-constrained devices (~380KB heap). TOC anchors bypass this cap.
 inline constexpr size_t MAX_ANCHORS_PER_CHAPTER = 1024;
 
+// Whether the id of a `tag` element is kept as a link target, with `recorded` ids kept so far. Not on a
+// <span>: converters (Kobo KePub, Calibre) put one on every text fragment, thousands per chapter, and they are
+// never link targets. TOC targets are kept whatever this says.
+inline bool keepsAnchor(const char* tag, const size_t recorded) {
+  return strcasecmp(tag, "span") != 0 && recorded < MAX_ANCHORS_PER_CHAPTER;
+}
+
 inline constexpr const char* HEADER_TAGS[] = {"h1", "h2", "h3", "h4", "h5", "h6"};
 // Besides the headers, the tags that start a new paragraph. A tag added here counts in both readers and
 // changes their saved pages: raise SECTION_FILE_VERSION and VSECTION_FILE_VERSION with it.
