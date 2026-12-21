@@ -7,12 +7,28 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <string>
 
 namespace {
 // The file's size, or SIZE_MAX when it cannot be opened.
 size_t sizeOf(const char* path) {
   HalFile file;
   return Storage.openFileForRead("PERSIST", path, file) ? file.size() : SIZE_MAX;
+}
+
+// Whether the card read the folder that holds path, or the nearest folder above it that exists. A card
+// error makes every file look missing too. The root counts only when it lists an entry: opening it reads
+// nothing.
+bool folderAnswers(const char* path) {
+  std::string folder(path);
+  for (size_t slash = folder.find_last_of('/'); slash != std::string::npos && slash > 0;
+       slash = folder.find_last_of('/')) {
+    folder.resize(slash);
+    HalFile dir = Storage.open(folder.c_str());
+    if (dir && dir.isDirectory()) return true;
+  }
+  HalFile root = Storage.open("/");
+  return root && root.openNextFile();
 }
 }  // namespace
 
@@ -54,7 +70,11 @@ PersistableStoreBase::ReadResult PersistableStoreBase::readDoc(const char* path,
       readPath = filePath = other.c_str();
     } else {
       other = String(path) + ".bak";
-      if (!Storage.exists(other.c_str())) return ReadResult::Missing;  // Expected on first boot -- not an error.
+      if (!Storage.exists(other.c_str())) {
+        if (folderAnswers(path)) return ReadResult::Missing;  // Expected on first boot -- not an error.
+        LOG_ERR("PERSIST", "Cannot tell whether %s exists: its folder does not read", path);
+        return ReadResult::Unreadable;
+      }
       filePath = other.c_str();
     }
   }
