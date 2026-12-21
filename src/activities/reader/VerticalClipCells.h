@@ -35,7 +35,7 @@ class VerticalCellOffsets {
  public:
   explicit VerticalCellOffsets(const VerticalPage& page) : page_(page), offset_(page.visibleTextOffset) {}
   // The cell of glyph i, the glyphs taken in order. False for a glyph with no cell: an inline image or an
-  // empty run. A run's cell holds its codepoints, up to where the next cell starts.
+  // empty run. A run's cell holds its codepoints, up to where the next cell or page starts.
   bool next(size_t i, uint32_t& start, uint32_t& codepoints);
 
  private:

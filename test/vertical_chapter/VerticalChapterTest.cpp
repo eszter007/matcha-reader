@@ -723,6 +723,30 @@ TEST_F(VerticalChapter, AGaijiTakesNoTextPosition) {
   EXPECT_EQ(range.end, 2u);
 }
 
+// A gaiji that ends a page holds no text either: it does not take the next page's first character.
+TEST_F(VerticalChapter, AGaijiAtTheEndOfAPageTakesNoTextPosition) {
+  std::string full = "<p>";
+  for (int i = 0; i < 400; i++) full += "一";
+  build(full + "</p>");
+  const size_t perPage = section->getPage(0)->glyphs.size();
+  ASSERT_GT(perPage, 1u);
+  std::string body = "<p>";
+  for (size_t i = 1; i < perPage; i++) body += "一";
+  cacheName = "gaiji";
+  build(body + "<img class=\"gaiji\" src=\"g.png\" alt=\"甲\"/>二三</p>");
+  const auto end = static_cast<uint32_t>(perPage - 1);
+  ASSERT_EQ(section->getVisibleTextOffsetForPage(1), end);
+  const VerticalPage* page = section->getPage(0);
+  ASSERT_NE(page, nullptr);
+  ASSERT_EQ(page->glyphs.back().codepoint, U'甲');
+  VerticalCellOffsets offsets(*page);
+  uint32_t start = 0;
+  uint32_t codepoints = 0;
+  for (size_t i = 0; i < page->glyphs.size(); i++) offsets.next(i, start, codepoints);
+  EXPECT_EQ(start, end);
+  EXPECT_EQ(codepoints, 0u);
+}
+
 // The same text as far on the other side is just as likely, even past the places compared first.
 TEST_F(VerticalChapter, AFarTieIsNoClearPlace) {
   const std::string start = "一二三四五六七八九十百千";  // the 12 codepoints compared first

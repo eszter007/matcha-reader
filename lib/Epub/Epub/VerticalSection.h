@@ -53,6 +53,7 @@ class VerticalSection final : public PagedChapter {
   // result; the render task is covered by the lock it renders under.
   mutable VerticalPage loadedPage_;
   mutable int loadedPageIndex_ = -1;
+  void readNextPageStart(HalFile& file, int pageIndex, VerticalPage& page) const;
   // Set by getPage() when its last read failed because the glyph vector could not be reserved
   // on a low heap (the on-disk record is fine). Lets the reader retry later instead of clearing
   // a valid cache. See lastReadHeapRefused().

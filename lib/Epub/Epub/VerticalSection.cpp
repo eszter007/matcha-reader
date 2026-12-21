@@ -3748,6 +3748,15 @@ bool VerticalSection::buildBroken() const { return build_ && build_->sink.failed
 
 const VerticalPage* VerticalSection::getPage() const { return getPage(currentPage); }
 
+void VerticalSection::readNextPageStart(HalFile& file, const int pageIndex, VerticalPage& page) const {
+  page.nextPageTextOffset = UINT32_MAX;
+  const auto next = static_cast<size_t>(pageIndex) + 1;
+  uint32_t offset = 0;
+  if (next < pageOffsets_.size() && file.seek(pageOffsets_[next]) && serialization::readPod(file, offset)) {
+    page.nextPageTextOffset = offset;
+  }
+}
+
 const VerticalPage* VerticalSection::getPage(int pageIndex) const {
   lastReadHeapRefused_ = false;  // an earlier refusal must not explain this read's failure
   if (pageIndex < 0 || pageIndex >= static_cast<int>(pageOffsets_.size())) {
@@ -3773,6 +3782,7 @@ const VerticalPage* VerticalSection::getPage(int pageIndex) const {
       return nullptr;
     }
     result = readPage(out, loadedPage_);
+    readNextPageStart(out, pageIndex, loadedPage_);
     if (!out.seek(endPos)) {
       LOG_ERR("VSC", "Failed to seek back to build position after page read-back");
       build_->sink.failed = true;  // the write cursor is lost; the next slice fails the build cleanly
@@ -3788,6 +3798,7 @@ const VerticalPage* VerticalSection::getPage(int pageIndex) const {
       return nullptr;
     }
     result = readPage(file, loadedPage_);
+    readNextPageStart(file, pageIndex, loadedPage_);
     file.close();
   }
   // Tell the reader whether a nullptr means "transient low heap, keep the cache" or a genuine
