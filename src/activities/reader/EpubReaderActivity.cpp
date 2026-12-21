@@ -2307,7 +2307,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::TOGGLE_BOOKMARK: {
-      addBookmark();
+      // Only a failure has a message here.
+      if (addBookmark() && bookmarks_.changeFailed()) bookmarks_.showMessage();
       break;
     }
     case EpubReaderMenuActivity::MenuAction::JUMP_BACK: {
@@ -7197,8 +7198,7 @@ bool EpubReaderActivity::handleToolbarTouch(const ReaderToolbarUi::Routed& route
       openTool(routed.value);
       return true;
     case ReaderToolbarUi::Event::Bookmark:
-      addBookmark();
-      redrawOverlay();
+      toggleBookmarkInToolbar();
       return true;
     case ReaderToolbarUi::Event::PrevChapter:
       scrubToSpine(currentSpineIndex - 1);
@@ -7236,8 +7236,7 @@ void EpubReaderActivity::handleToolbarButtons() {
     } else if (cursor_.control() == ReaderMenuCursor::kNextChapter) {
       scrubToSpine(currentSpineIndex + 1);
     } else if (cursor_.control() == ReaderMenuCursor::kBookmark) {
-      addBookmark();
-      redrawOverlay();
+      toggleBookmarkInToolbar();
     } else {
       openTool(cursor_.controlTool());
     }
@@ -7890,6 +7889,17 @@ void EpubReaderActivity::toggleBookmarkWithMessage() {
   if (bookmarks_.messageVisible()) return;
   if (addBookmark()) bookmarks_.showMessage();
   requestUpdate();
+}
+
+void EpubReaderActivity::toggleBookmarkInToolbar() {
+  // The icon shows a change. A failure shows the message, which the full render draws and the
+  // overlay redraw does not.
+  if (addBookmark() && bookmarks_.changeFailed()) {
+    bookmarks_.showMessage();
+    requestUpdate();
+    return;
+  }
+  redrawOverlay();
 }
 
 void EpubReaderActivity::updateBookmarkFlag() {

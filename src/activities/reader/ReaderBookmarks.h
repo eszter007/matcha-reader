@@ -43,6 +43,8 @@ class ReaderBookmarks {
   bool save(const std::string& bookKey, const BookmarkMatch& match);
 
   void showMessage();
+  // The last change was not saved, or the file could not be read to make it.
+  bool changeFailed() const { return saveFailed; }
   // True once, when the message has been up for durationMs: the page needs a redraw without it.
   bool expireMessage(unsigned long durationMs);
   bool messageVisible() const { return messageShown; }
