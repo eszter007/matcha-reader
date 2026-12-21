@@ -37,6 +37,7 @@ inline std::map<std::string, unsigned> directoryEntriesByPath;
 inline std::map<std::string, unsigned> directoryOpensByPath;
 inline std::map<std::string, std::string> openPathAliases;
 inline std::string cutListingPath;  // this folder's listing ends after its first entry, as when the heap runs out
+inline std::string failOpenPath;    // this path is there but does not open, as when the heap runs out
 inline bool failureTriggered = false;
 inline std::map<std::string, std::vector<std::string>> extraDirectoryEntries;
 
@@ -71,6 +72,7 @@ inline void reset() {
   directoryOpensByPath.clear();
   openPathAliases.clear();
   cutListingPath.clear();
+  failOpenPath.clear();
   failureTriggered = false;
   extraDirectoryEntries.clear();
 }
@@ -227,6 +229,7 @@ class HalStorage {
   }
   HalFile open(const char* path) {
     HalFile file;
+    if (path == fake::failOpenPath) return file;
     const auto alias = fake::openPathAliases.find(path);
     const auto found = fake::files.find(alias == fake::openPathAliases.end() ? path : alias->second);
     if (found != fake::files.end()) {
