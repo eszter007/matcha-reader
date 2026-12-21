@@ -9,9 +9,7 @@
 #include <Epub/PageTextExtractor.h>
 #include <Epub/VerticalSection.h>
 #include <Epub/blocks/ImageBlock.h>
-#include <Epub/blocks/TextBlock.h>
 #include <Epub/blocks/VerticalTextBlock.h>
-#include <Epub/converters/BmpToFramebufferConverter.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -24,7 +22,6 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <TrustedTime.h>
-#include <Utf8.h>
 #include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <esp_system.h>
@@ -1670,15 +1667,7 @@ void EpubReaderActivity::openReaderMenu() {
   // horizontally keeps it, and so does a book with no CJK language that has vertical text forced on.
   const bool isCjkContent = bookSettings_.mayBeVertical();
   const bool hasWordLookup = isCjkContent && chapter() && DictIndex::isAvailable();
-  bool hasPageText = false;
-  if (verticalSection) {
-    // getPage() faults the page into the section's SINGLE shared page slot, which the render task
-    // re-faults too. The lock must span every use of the returned pointer.
-    const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
-    hasPageText = page && !PageTextExtractor::fromVerticalPage(*page).empty();
-  } else {
-    hasPageText = !horizontalPageText().empty();
-  }
+  const bool hasPageText = !currentPageText().empty();
   const bool hasFootnotes = refreshSectionFootnotesIfBuilt();
   lock.unlock();
   char jumpBackTarget[8];
@@ -1990,16 +1979,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::DISPLAY_QR: {
-      std::string pageText;
-      if (verticalSection) {
-        RenderLock lock(*this);  // shared page slot -- see openReaderMenu()
-        const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
-        if (page) {
-          pageText = PageTextExtractor::fromVerticalPage(*page);
-        }
-      } else {
-        pageText = horizontalPageText();
-      }
+      const std::string pageText = currentPageText();
       if (!pageText.empty()) {
         startActivityForResult(std::make_unique<QrDisplayActivity>(renderer, mappedInput, pageText),
                                [this](const ActivityResult& result) {});
@@ -3902,24 +3882,18 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
 
 void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportWidth, const uint16_t viewportHeight) {
   if (!epub) return;
-  const bool vertical = useVerticalText();
-  const PagedChapter* open = nullptr;
-  if (vertical) {
-    open = verticalSection.get();
-  } else if (section && !section->mayHaveMorePages()) {
-    // Never while this chapter is still building: the silent build would fight it for the heap
-    // and the RenderLock, and loop() has more of this chapter to lay out first.
-    // Nor with only its first pages saved: the end of those pages is not the end of the chapter.
-    open = section.get();
-  }
-  if (!open) return;
+  // Never while this chapter is still building: the silent build would fight it for the heap
+  // and the RenderLock, and loop() has more of this chapter to lay out first.
+  // Nor with only its first pages saved: the end of those pages is not the end of the chapter.
+  const PagedChapter* const open = chapter();
+  if (!open || open->mayHaveMorePages()) return;
   const auto spec = [&] { return readerSpec(viewportWidth, viewportHeight); };
   const CallRef<ReaderRenderSpec> specRef(spec);
   nextChapterBuild_.run({.epub = epub,
                          .spine = currentSpineIndex,
                          .page = open->currentPage,
                          .pageCount = open->pageCount,
-                         .vertical = vertical,
+                         .vertical = useVerticalText(),
                          .spec = specRef},
                         yield_, glyphWarm_);
 }
@@ -4036,8 +4010,8 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   //
   // Also saved after following a link: footnote links and contents-page links cannot be told apart,
   // and after a contents link this is the page being read. Back returns through the link stack.
-  const int page = vertical ? verticalSection->currentPage : section->currentPage;
-  const int pageCount = vertical ? verticalSection->estimatedTotalPages() : section->estimatedTotalPages();
+  const int page = chapter()->currentPage;
+  const int pageCount = chapter()->estimatedTotalPages();
   const SavedRecord now{currentSpineIndex, page, pageCount, bookSettings_.verticalByte(), bookSettings_.furiganaByte()};
   if (now != lastSaved_) {
     saveProgress(currentSpineIndex, page, pageCount);
@@ -5142,7 +5116,7 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
     // out of *page, and the pointer is only valid while nothing else re-faults the section's
     // single page slot -- which the render task's warm tail does, for seconds at a time. This
     // exact race is what corrupted the glyph vector before the reported heap_caps_free panic
-    // (see openReaderMenu()). startActivityForResult() only queues, so it must not be called
+    // (see currentPageText()). startActivityForResult() only queues, so it must not be called
     // with the lock held (ActivityManager takes it again to perform the push).
     // Same reclaim as the horizontal branch below, for the same reason: the scan aborts on a
     // failed allocation (pushGlyphSafe -> scanTruncated) and shows whatever it had, which
@@ -5316,7 +5290,9 @@ void EpubReaderActivity::openTranslationPanel() {
 
 std::string EpubReaderActivity::currentPageText() {
   if (verticalSection) {
-    RenderLock lock(*this);  // shared page slot -- see openReaderMenu()
+    // getPage() faults the page into the section's SINGLE shared page slot, which the render task
+    // re-faults too. The lock must span every use of the returned pointer.
+    RenderLock lock(*this);
     const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
     return page ? PageTextExtractor::fromVerticalPage(*page) : std::string();
   }
@@ -6894,10 +6870,7 @@ int EpubReaderActivity::chapterPageTotal(const int fallback) const {
   return chapter() ? chapter()->estimatedTotalPages() : fallback;
 }
 
-bool EpubReaderActivity::chapterLaidOut() const {
-  if (verticalSection) return !verticalSection->isBuilding();
-  return section && !section->isBuilding() && !section->isPartial();
-}
+bool EpubReaderActivity::chapterLaidOut() const { return chapter() && !chapter()->mayHaveMorePages(); }
 
 CrossPointPosition EpubReaderActivity::getCurrentPosition() const {
   RenderLock lock;  // the render task may drop the chapter

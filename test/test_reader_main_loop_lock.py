@@ -37,6 +37,7 @@ methods = "".join(
     method(start)
     for start in (
         "void EpubReaderActivity::openReaderMenu()",
+        "std::string EpubReaderActivity::currentPageText()",
         "void EpubReaderActivity::updateBookTotals(",
         "void EpubReaderActivity::stepCharCount()",
         "ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const",
@@ -691,6 +692,7 @@ struct EpubReaderActivity : Activity {
   void openDictionaryWordSelect(bool, int, int) {}
 
   void openReaderMenu();
+  std::string currentPageText();
   void updateBookTotals(uint16_t viewportWidth, uint16_t viewportHeight) const;
   void stepCharCount();
   ScreenshotInfo getScreenshotInfo() const;
@@ -723,6 +725,12 @@ int main() {
     EpubReaderActivity a;  // also called from the percent jump and the bookmark list
     a.updateBookTotals(480, 800);
     assert(a.bookTotals_.updates == 1 && locks == 0);
+  }
+  {
+    EpubReaderActivity a;
+    a.verticalSection = std::make_unique<EpubReaderActivity::VerticalSection>();
+    a.currentPageText();
+    assert(locks == 0);
   }
   {
     EpubReaderActivity a;

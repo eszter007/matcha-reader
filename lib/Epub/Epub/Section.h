@@ -144,8 +144,7 @@ class Section final : public PagedChapter {
   bool suspendBuild();
   // True when a partial file was loaded: pageCount is a watermark, not the chapter total.
   bool isPartial() const { return partial_; }
-  // The chapter can go on past pageCount: it is being laid out, or only a partial file was loaded.
-  bool mayHaveMorePages() const { return isBuilding() || isPartial(); }
+  bool mayHaveMorePages() const override { return isBuilding() || isPartial(); }
 
   // Unified page read: from the active build if it has reached the page, otherwise from
   // the on-disk file (finalized section, or a partial the rebuild hasn't caught up to).

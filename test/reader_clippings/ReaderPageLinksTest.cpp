@@ -27,6 +27,7 @@ FootnoteEntry note(const char* number, const char* href) {
 struct FakeChapter final : PagedChapter {
   std::vector<std::pair<uint16_t, FootnoteEntry>> notes;
   bool isBuilding() const override { return false; }
+  bool mayHaveMorePages() const override { return false; }
   uint16_t estimatedTotalPages() const override { return 0; }
   void findAnchorPages(const std::vector<std::string>&, std::vector<int>&) const override {}
   bool loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const override {

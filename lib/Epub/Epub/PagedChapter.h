@@ -22,6 +22,8 @@ class PagedChapter {
   uint32_t readableChars = 0;
 
   virtual bool isBuilding() const = 0;
+  // The chapter can go on past pageCount: it is being laid out, or only its first pages were saved.
+  virtual bool mayHaveMorePages() const = 0;
   // Exact once the chapter is laid out, an estimate from the HTML parsed so far while it is built.
   virtual uint16_t estimatedTotalPages() const = 0;
   // pages[i] is the page of anchors[i], or -1 if it is not laid out yet or not in the chapter.
