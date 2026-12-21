@@ -62,6 +62,7 @@ do not show them.
   SHA-256 of every file while it downloads, and the file size on the card,
   before it replaces anything on the card.
 - Before a download starts, the device checks that the card has room for it.
+  If not, it shows how much space the family needs and how much is free.
 - **Download All** and **Update All** fetch only `.cpfont` families. Download a
   TTF family from its own row.
 - Delete a TTF family the same way as a `.cpfont` family.

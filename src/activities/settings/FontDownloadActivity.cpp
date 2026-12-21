@@ -858,10 +858,16 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
   }
 
 #if CROSSPOINT_VECTOR_FONTS
-  if (family.ttfIndex >= 0 && !hasRoomFor(family)) {
+  uint64_t neededBytes = 0;
+  uint64_t freeBytes = 0;
+  if (family.ttfIndex >= 0 && !hasRoomFor(family, neededBytes, freeBytes)) {
+    // "Not enough space on the SD card" / "24.0 MB needed, 3.1 MB free"
+    char amounts[96];
+    snprintf(amounts, sizeof(amounts), tr(STR_SPACE_NEEDED_FREE), formatSize(static_cast<size_t>(neededBytes)).c_str(),
+             formatSize(static_cast<size_t>(freeBytes)).c_str());
     RenderLock lock(*this);
     state_ = ERROR;
-    errorMessage_ = tr(STR_DICT_NO_SPACE);
+    errorMessage_ = std::string(tr(STR_DICT_NO_SPACE)) + "\n" + amounts;
     return;
   }
 #endif
@@ -1159,8 +1165,8 @@ bool FontDownloadActivity::appendExtraFamilies(const char* const* groupTags, con
   return true;
 }
 
-bool FontDownloadActivity::hasRoomFor(const ManifestFamily& family) const {
-  uint64_t needed = TTF_FREE_SPACE_MARGIN;
+bool FontDownloadActivity::hasRoomFor(const ManifestFamily& family, uint64_t& needed, uint64_t& freeBytes) const {
+  needed = TTF_FREE_SPACE_MARGIN;
   for (uint32_t i = 0; i < family.fileCount; i++) {
     const ManifestFile& file = files_[family.fileStart + i];
     char path[128];
@@ -1170,10 +1176,9 @@ bool FontDownloadActivity::hasRoomFor(const ManifestFamily& family) const {
   }
   uint64_t used = 0;
   // Unknown free space does not block the download: the write fails cleanly if the card fills.
-  // The used figure can be up to 20 s old, with the same fallback.
   if (!Storage.sdUsedBytes(used)) return true;
   const uint64_t total = Storage.sdTotalBytes();
-  const uint64_t freeBytes = used < total ? total - used : 0;
+  freeBytes = used < total ? total - used : 0;
   if (freeBytes >= needed) return true;
   LOG_ERR("FONT", "Not enough space for %s: %llu free, %llu needed", str(family.name),
           static_cast<unsigned long long>(freeBytes), static_cast<unsigned long long>(needed));

@@ -40,6 +40,12 @@ inline std::string cutListingPath;  // this folder's listing ends after its firs
 inline std::string failOpenPath;    // this path is there but does not open, as when the heap runs out
 inline bool failureTriggered = false;
 inline std::map<std::string, std::vector<std::string>> extraDirectoryEntries;
+// What sdTotalBytes()/sdUsedBytes() answer; usedBytesKnown false is a failed FAT scan.
+inline uint64_t totalBytes = 0;
+inline uint64_t usedBytes = 0;
+inline bool usedBytesKnown = true;
+// Sum of noteWritten() calls.
+inline uint64_t notedWrites = 0;
 
 inline bool fail(int& count) {
   if (count < 0) return false;
@@ -75,6 +81,10 @@ inline void reset() {
   failOpenPath.clear();
   failureTriggered = false;
   extraDirectoryEntries.clear();
+  totalBytes = 0;
+  usedBytes = 0;
+  usedBytesKnown = true;
+  notedWrites = 0;
 }
 
 inline void resetIoCounters() {
@@ -222,6 +232,12 @@ class HalStorage {
   }
 
   bool exists(const char* path) const { return fake::files.count(path) != 0; }
+  uint64_t sdTotalBytes() const { return fake::totalBytes; }
+  bool sdUsedBytes(uint64_t& used) const {
+    used = fake::usedBytesKnown ? fake::usedBytes : 0;
+    return fake::usedBytesKnown;
+  }
+  void noteWritten(const uint64_t bytes) { fake::notedWrites += bytes; }
   bool mkdir(const char* path) {
     if (!exists(path)) fake::add(path, "");
     fake::files[path]->directory = true;

@@ -255,6 +255,7 @@ HttpDownloader::DownloadError HttpDownloader::postToFile(const std::string& url,
     Storage.remove(partPath.c_str());
     return FILE_ERROR;
   }
+  Storage.noteWritten(downloaded);
   LOG_DBG("HTTP", "Downloaded %zu bytes", downloaded);
   return OK;
 }
@@ -330,6 +331,7 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     Storage.remove(partPath.c_str());
     return FILE_ERROR;
   }
+  Storage.noteWritten(downloaded);
   LOG_DBG("HTTP", "Downloaded %zu bytes", downloaded);
   return OK;
 }
