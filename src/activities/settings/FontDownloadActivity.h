@@ -115,6 +115,8 @@ class FontDownloadActivity final : public UiListActivity {
   unsigned long completeAt_ = 0;  // millis() when COMPLETE was entered
   int downloadingFamilyIndex_ = 0;
   std::string errorMessage_;
+  // The error screen reports a failed delete: it has no Retry.
+  bool deleteFailed_ = false;
   bool cancelRequested_ = false;
   // Set when the cancel came from the home gesture (consumed by the download
   // callback's own input pump); exit to home after the abort unwinds.
@@ -162,8 +164,9 @@ class FontDownloadActivity final : public UiListActivity {
   void downloadAll();
   void updateAll();
   bool hasMissingOrChangedFile(const ManifestFamily& family) const;
-  // Keeps every finished font file and reads the family's state again from the card.
-  void endFailedDownload(ManifestFamily& family);
+  // After a failed download or delete: keeps every font file that is left, reads the family's
+  // state again from the card and removes its folder if no font is left.
+  void rereadFamilyFromCard(ManifestFamily& family);
   bool showDownloadAllRow() const;
   bool showUpdateAllRow() const;
   int specialRowCount() const;

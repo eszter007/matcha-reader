@@ -1,8 +1,10 @@
+#include <CrossPointSettings.h>
 #include <FontInstaller.h>
 #include <HalStorage.h>
 #include <esp_rom_crc.h>
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <string>
 
 namespace {
@@ -100,6 +102,45 @@ TEST_F(FontInstallerTest, OnlyAnEmptyFamilyDirIsRemoved) {
   installer.removeEmptyFamilyDir("Lora");
   EXPECT_FALSE(Storage.exists("/.fonts/Lora"));
   EXPECT_TRUE(Storage.exists("/.fonts"));
+}
+
+TEST_F(FontInstallerTest, DeletingAFamilyClearsTheSettingsThatNameIt) {
+  snprintf(testSettings.sdFontFamilyName, sizeof(testSettings.sdFontFamilyName), "bitter");
+  snprintf(testSettings.uiFontFamilyName, sizeof(testSettings.uiFontFamilyName), "Bitter");
+  auto& japanese = testSettings.scriptProfiles[0];
+  snprintf(japanese.sdFontFamilyName, sizeof(japanese.sdFontFamilyName), "BITTER");
+  testSettings.saveCount = 0;
+
+  EXPECT_EQ(FontInstaller::deleteFamily("Bitter"), FontInstaller::Error::OK);
+  EXPECT_FALSE(Storage.exists(FONT));
+  EXPECT_STREQ(testSettings.sdFontFamilyName, "");
+  EXPECT_STREQ(testSettings.uiFontFamilyName, "");
+  EXPECT_STREQ(japanese.sdFontFamilyName, "");
+  EXPECT_EQ(testSettings.saveCount, 1);
+}
+
+TEST_F(FontInstallerTest, DeletingAFamilyKeepsOtherFontSettings) {
+  snprintf(testSettings.sdFontFamilyName, sizeof(testSettings.sdFontFamilyName), "Lora");
+  snprintf(testSettings.uiFontFamilyName, sizeof(testSettings.uiFontFamilyName), "Bitter Pro");
+  auto& japanese = testSettings.scriptProfiles[0];
+  snprintf(japanese.sdFontFamilyName, sizeof(japanese.sdFontFamilyName), "Lora");
+  testSettings.saveCount = 0;
+
+  EXPECT_EQ(FontInstaller::deleteFamily("Bitter"), FontInstaller::Error::OK);
+  EXPECT_STREQ(testSettings.sdFontFamilyName, "Lora");
+  EXPECT_STREQ(testSettings.uiFontFamilyName, "Bitter Pro");
+  EXPECT_STREQ(japanese.sdFontFamilyName, "Lora");
+  EXPECT_EQ(testSettings.saveCount, 0);
+}
+
+TEST_F(FontInstallerTest, AFamilyThatIsAlreadyGoneIsForgottenInTheSettings) {
+  snprintf(testSettings.uiFontFamilyName, sizeof(testSettings.uiFontFamilyName), "Lora");
+  testSettings.saveCount = 0;
+
+  EXPECT_EQ(FontInstaller::deleteFamily("Lora"), FontInstaller::Error::OK);
+  EXPECT_STREQ(testSettings.uiFontFamilyName, "");
+  EXPECT_EQ(testSettings.saveCount, 1);
+  EXPECT_TRUE(Storage.exists(FONT));
 }
 
 }  // namespace

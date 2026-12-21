@@ -60,7 +60,8 @@ class FontInstaller {
   static void buildFontPath(const char* family, const char* filename, char* outBuf, size_t outBufSize);
 
   /// Delete a family directory and all .cpfont files in it.
-  /// If the deleted family is the active reader font, clears the setting.
+  /// Clears the reader and UI font settings that name the family, ignoring case, also when its
+  /// folder is already gone.
   static Error deleteFamily(const char* familyName);
 
   /// Check whether a family name already exists in the registry.

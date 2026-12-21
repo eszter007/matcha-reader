@@ -174,9 +174,15 @@ bool SettingRowEditor::launchSharedAction(const SettingAction action) {
     case SettingAction::SdFirmwareUpdate:
       activity.startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
       return true;
-    case SettingAction::DownloadFonts:
-      activity.startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput), rebuildOnReturn);
+    case SettingAction::DownloadFonts: {
+      auto fontDownload = makeUniqueNoThrow<FontDownloadActivity>(renderer, mappedInput);
+      if (!fontDownload) {
+        LOG_ERR("SETTINGS", "OOM: font download screen");
+        return true;
+      }
+      activity.startActivityForResult(std::move(fontDownload), rebuildOnReturn);
       return true;
+    }
     case SettingAction::Language:
       // Row labels are translated once when the rows are built and don't
       // re-run on Pop (see ActivityManager::loop()), so a language switch

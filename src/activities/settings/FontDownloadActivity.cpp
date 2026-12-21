@@ -156,9 +156,15 @@ void FontDownloadActivity::onEnter() {
   // the abort() in lock_init_generic and panics the device. The manifest gates
   // below all run after WiFi is already up, so they cannot catch this. Refuse
   // the screen instead, while refusing is still possible.
+  std::unique_ptr<WifiSelectionActivity> wifiSelection;
   if (ESP.getFreeHeap() < std::max<size_t>(FONT_SCREEN_MIN_FREE_HEAP, HttpDownloader::MIN_TLS_FREE_HEAP) ||
       ESP.getMaxAllocHeap() < std::max<size_t>(FONT_SCREEN_MIN_MAX_ALLOC, HttpDownloader::MIN_TLS_MAX_ALLOC)) {
     LOG_ERR("FONT", "Low heap before WiFi start (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  } else {
+    wifiSelection = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
+    if (!wifiSelection) LOG_ERR("FONT", "OOM: Wi-Fi selection");
+  }
+  if (!wifiSelection) {
     {
       RenderLock lock(*this);
       // Put back what the reclaim above took. Every other exit from this screen
@@ -177,7 +183,7 @@ void FontDownloadActivity::onEnter() {
   }
 
   WiFi.mode(WIFI_STA);
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+  startActivityForResult(std::move(wifiSelection),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 
@@ -327,7 +333,7 @@ bool FontDownloadActivity::parseManifestFile() {
   if (!Storage.openFileForRead("FONT", MANIFEST_TMP, manifestFile)) {
     LOG_ERR("FONT", "Failed to open temp manifest");
     Storage.remove(MANIFEST_TMP);
-    errorMessage_ = "Failed to read font list";
+    errorMessage_ = tr(STR_FONT_LIST_FETCH_FAILED);
     return false;
   }
 
@@ -364,7 +370,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
   int version = doc["version"] | 0;
   if (version != FONTS_MANIFEST_VERSION) {
     LOG_ERR("FONT", "Unsupported manifest version: %d", version);
-    errorMessage_ = "Unsupported manifest version";
+    errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
     return false;
   }
 
@@ -737,7 +743,7 @@ bool FontDownloadActivity::hasMissingOrChangedFile(const ManifestFamily& family)
   return false;
 }
 
-void FontDownloadActivity::endFailedDownload(ManifestFamily& family) {
+void FontDownloadActivity::rereadFamilyFromCard(ManifestFamily& family) {
   sdFontSystem.refreshRegistry();
   family.installed = fontInstaller_.isFamilyInstalled(str(family.name));
   family.hasUpdate = family.installed && hasMissingOrChangedFile(family);
@@ -794,7 +800,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
   if (!fontInstaller_.ensureFamilyDir(str(family.name))) {
     RenderLock lock(*this);
     state_ = ERROR;
-    errorMessage_ = "Failed to create font directory";
+    errorMessage_ = tr(STR_DICT_WRITE_FAILED);
     return;
   }
 
@@ -861,7 +867,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false);
 
     if (result == HttpDownloader::ABORTED) {
-      endFailedDownload(family);
+      rereadFamilyFromCard(family);
       if (goHomeRequested_) {
         onGoHome();
         return;
@@ -874,33 +880,32 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
       return;
     }
 
+    // A damaged or wrong file is a failed download to the user; the log names the reason.
     const char* failure = nullptr;
     if (result != HttpDownloader::OK) {
       LOG_ERR("FONT", "Download failed: %s (%d)", str(file.name), result);
-      failure = "Download failed: ";
+      failure = tr(STR_DOWNLOAD_FAILED);
     } else {
       switch (fontInstaller_.installStagedFile(destPath, file.crc32)) {
         case FontInstaller::Error::OK:
           break;
-        case FontInstaller::Error::CHECKSUM_MISMATCH:
-          failure = "Checksum mismatch: ";
-          break;
-        case FontInstaller::Error::INVALID_FILE:
-          failure = "Invalid font file: ";
-          break;
         case FontInstaller::Error::SD_WRITE_ERROR:
+          failure = tr(STR_DICT_WRITE_FAILED);
+          break;
+        case FontInstaller::Error::CHECKSUM_MISMATCH:
+        case FontInstaller::Error::INVALID_FILE:
         case FontInstaller::Error::INVALID_FAMILY_NAME:
         case FontInstaller::Error::MAX_FAMILIES_REACHED:
-          failure = "Download failed: ";
+          failure = tr(STR_DOWNLOAD_FAILED);
           break;
       }
     }
     if (failure) {
-      endFailedDownload(family);
+      rereadFamilyFromCard(family);
       RenderLock lock(*this);
       currentFileIndex_ = firstFileIndex;  // Retry counts the family's files again
       state_ = ERROR;
-      errorMessage_ = std::string(failure) + str(file.name);
+      errorMessage_ = std::string(failure) + "\n" + str(file.name);
       return;
     }
     LOG_DBG("FONT", "Downloaded %s (size=%u crc32=%08x)", str(file.name), file.size, file.crc32);
@@ -947,11 +952,19 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
   }
   auto& family = families_[familyIndex];
 
-  suspendFontsForMutation(str(family.name));
-  if (fontInstaller_.deleteFamily(str(family.name)) != FontInstaller::Error::OK) {
+  const char* familyName = str(family.name);
+  suspendFontsForMutation(familyName);
+  auto deleted = fontInstaller_.deleteFamily(familyName);
+  if (deleted != FontInstaller::Error::OK) {
+    rereadFamilyFromCard(family);  // some files may be gone
+    // No font left, so the folder went too: delete again to forget the family in the settings.
+    if (!family.installed) deleted = fontInstaller_.deleteFamily(familyName);
+  }
+  if (deleted != FontInstaller::Error::OK) {
     RenderLock lock(*this);
     state_ = ERROR;
-    errorMessage_ = "Failed to delete font";
+    deleteFailed_ = true;
+    errorMessage_ = tr(STR_DICT_WRITE_FAILED);
   } else {
     sdFontSystem.refreshRegistry();
     family.installed = false;
@@ -1233,10 +1246,11 @@ bool FontDownloadActivity::handleCustomInput() {
       {
         RenderLock lock(*this);
         state_ = FAMILY_LIST;
-        rowsDirty_ = true;  // the failed download changed installed/hasUpdate
+        deleteFailed_ = false;
+        rowsDirty_ = true;  // the failed download or delete changed installed/hasUpdate
       }
       requestUpdate();
-    } else {
+    } else if (!deleteFailed_) {
       int x = 0;
       int y = 0;
       if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
@@ -1353,12 +1367,19 @@ void FontDownloadActivity::render(RenderLock&& lock) {
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (state_ == ERROR) {
-    renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight, tr(STR_FONT_INSTALL_FAILED), true,
-                              EpdFontFamily::BOLD);
+    renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight,
+                              deleteFailed_ ? tr(STR_DELETE) : tr(STR_FONT_INSTALL_FAILED), true, EpdFontFamily::BOLD);
     if (!errorMessage_.empty()) {
-      renderer.drawCenteredText(UI_10_FONT_ID, centerY + metrics.verticalSpacing, errorMessage_.c_str());
+      // A download error names the file on a second line: a translated reason and a long file name
+      // do not fit on one.
+      const size_t split = errorMessage_.find('\n');
+      const int messageY = centerY + metrics.verticalSpacing;
+      renderer.drawCenteredText(UI_10_FONT_ID, messageY, errorMessage_.substr(0, split).c_str());
+      if (split != std::string::npos) {
+        renderer.drawCenteredText(UI_10_FONT_ID, messageY + lineHeight, errorMessage_.c_str() + split + 1);
+      }
     }
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_RETRY), "", "");
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), deleteFailed_ ? "" : tr(STR_RETRY), "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
 

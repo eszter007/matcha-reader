@@ -32,8 +32,9 @@ OTF files through File Transfer.
 6. To delete a family that is installed or partly installed, select it and hold
    **Confirm** for one second (on a touch device, long-press its row), then
    choose **Confirm** in the dialog. Selecting an installed family that has
-   nothing to update also asks to delete it. If it was the reading font, the
-   reader goes back to the built-in font
+   nothing to update also asks to delete it. Every text profile that used it
+   as reading font, and **UI Font** if it was selected there, go back to the
+   built-in font
 
 ### Option 2: Upload via web browser
 
@@ -144,7 +145,9 @@ appear in the picker.
 The selected font is used for menus, library titles, and other interface text.
 The reader uses the built-in font for any characters missing from the selected
 font. If neither font covers a character, the reader skips it. Choose
-**Default** to restore the built-in menu fonts. USB Drive uses built-in fonts.
+**Default** to restore the built-in menu fonts. Deleting the selected family,
+in **Manage Fonts** or on the Fonts page of File Transfer, sets **UI Font**
+back to **Default**. USB Drive uses built-in fonts.
 File Transfer switches to built-in fonts when the web server starts.
 
 ## Paired CJK fonts (Noto Sans / Noto Serif)
