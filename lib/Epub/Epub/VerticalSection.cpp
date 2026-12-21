@@ -167,7 +167,8 @@ namespace {
 // A Japanese or Chinese list marker is a ListMarker glyph for each character.
 // v173: no format change. A space after an inline element (<b>word</b> next) is kept, class names split at
 // any white space, font-weight from the book's CSS is bold, letter and roman list markers show, and a list
-// marker longer than the column goes on in the next one.
+// marker longer than the column goes on in the next one, and a bordered block with margin-top keeps its frame
+// round a Latin run at its end.
 constexpr uint8_t VSECTION_FILE_VERSION = 173;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after

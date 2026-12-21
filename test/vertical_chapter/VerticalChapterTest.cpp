@@ -606,7 +606,7 @@ TEST_F(VerticalChapter, ABlockThatFillsItsLastPageClosesItsFrameThere) {
   int i = 0;
   const std::vector<std::pair<const char*, std::vector<const char*>>> cases = {
       {".s{border:1px solid}", {"", "10", "abc", "!?", " Sokrates", "abc def ghi jkl"}},
-      {".s{border:1px solid;margin-top:1em}", {""}}};
+      {".s{border:1px solid;margin-top:1em}", {"", "10", "abc", " Sokrates"}}};
   for (const auto& [css, ends] : cases) {
     for (const char* end : ends) {
       for (const char* after : {"", "<p>後</p>"}) {
@@ -627,6 +627,14 @@ TEST_F(VerticalChapter, ABlockThatFillsItsLastPageClosesItsFrameThere) {
           const auto& boxes = section->getPage(last)->boxes;
           EXPECT_TRUE(boxes.back().edges & VerticalBoxRect::DRAW_LEFT);
           EXPECT_FALSE(boxes.back().edges & VerticalBoxRect::EXTEND_LEFT);
+          // The block's last text is on the page its frame closes on.
+          int textEnd = -1;
+          for (int p = 0; p < section->pageCount; p++) {
+            for (const VerticalGlyph& g : section->getPage(p)->glyphs) {
+              if (g.codepoint != U'前' && g.codepoint != U'後') textEnd = p;
+            }
+          }
+          EXPECT_EQ(textEnd, last);
         }
       }
     }
