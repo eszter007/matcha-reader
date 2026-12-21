@@ -1,5 +1,4 @@
 #include <Arduino.h>
-#include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <Epub.h>
 #include <FontCacheManager.h>
@@ -24,8 +23,6 @@
 #include <esp_wifi.h>
 #include <time.h>
 
-#include <atomic>
-#include <cstdarg>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -40,6 +37,7 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "OpdsTokenStore.h"
+#include "PageTurnerHost.h"
 #include "ReadingStatsStore.h"
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
@@ -144,106 +142,6 @@ void waitForPowerRelease() {
     gpio.update();
   }
 }
-
-// Bluetooth page turner (lib/BlePageTurner): what the module may ask of this firmware. The module
-// owns the radio; loop() tells it what is on screen, and the screen changes and sleep ask it to stop.
-namespace pageturner {
-std::atomic<bool> holdsCpu{false};
-
-// Sleep or Refresh from a remote, run later in loop(): deliver() is called inside
-// bleturner::tick(), and sleep stops the radio. Main loop only.
-bleturner::Action pendingAction = bleturner::Action::None;
-
-bool takePending(const bleturner::Action action) {
-  if (pendingAction != action) return false;
-  pendingAction = bleturner::Action::None;
-  return true;
-}
-
-bleturner::Heap heap() {
-  const auto h = HalMemory::getInternalHeap();
-  return {h.freeBytes, h.largestBlockBytes};
-}
-
-// Runs on the radio's start task. Only TRIES the render lock: the render task can hold it through a
-// chapter build that is waiting for this very radio.
-bool releaseCaches() {
-  RenderLock lock{RenderLock::Try{}};
-  if (!lock.held()) return false;
-  fontCacheManager.releaseAllFontMemory();
-  return true;
-}
-
-bool deliver(const bleturner::Action action) {
-  switch (action) {
-    case bleturner::Action::NextPage:
-      return activityManager.remoteTurn(true, false);
-    case bleturner::Action::PrevPage:
-      return activityManager.remoteTurn(false, false);
-    case bleturner::Action::NextChapter:
-      return activityManager.remoteTurn(true, true);
-    case bleturner::Action::PrevChapter:
-      return activityManager.remoteTurn(false, true);
-    case bleturner::Action::Confirm:
-      return activityManager.remoteClick(RemoteButton::Confirm);
-    case bleturner::Action::Back:
-      return activityManager.remoteClick(RemoteButton::Back);
-    case bleturner::Action::ReaderMenu:
-      return activityManager.remoteShortcut(RemoteShortcut::ReaderMenu);
-    case bleturner::Action::SaveQuote:
-      return activityManager.remoteShortcut(RemoteShortcut::SaveQuote);
-    case bleturner::Action::Bookmark:
-      return activityManager.remoteShortcut(RemoteShortcut::Bookmark);
-    case bleturner::Action::Footnotes:
-      return activityManager.remoteShortcut(RemoteShortcut::Footnotes);
-    case bleturner::Action::Dictionary:
-      return activityManager.remoteShortcut(RemoteShortcut::Dictionary);
-    case bleturner::Action::Sleep:
-    case bleturner::Action::Refresh:
-      if (pendingAction != bleturner::Action::Sleep) pendingAction = action;
-      return true;
-    case bleturner::Action::ToggleLight:
-      toggleFrontlight();
-      return true;
-    case bleturner::Action::NightMode:
-      SETTINGS.screenInverted = SETTINGS.screenInverted ? 0 : 1;
-      SETTINGS.saveToFile();
-      activityManager.requestUpdate();
-      return true;
-    case bleturner::Action::Sync:
-      return KOREADER_STORE.hasCredentials() && activityManager.remoteSync();
-    case bleturner::Action::None:
-      return false;
-  }
-  return false;
-}
-
-bool yieldForRadio() { return true; }        // the reader keeps no parser alive between pages
-bool fileTransferActive() { return false; }  // file transfer is a screen of its own: the radio is off there
-void restartIntoBook() { silentRestartToReader(); }
-
-// The radio needs a steady clock while it is up or changing state.
-void holdFullSpeed(const bool hold) {
-  holdsCpu.store(hold);
-  if (hold) powerManager.setPowerSaving(false);
-}
-
-void log(const bool error, const char* format, va_list args) {
-#ifdef ENABLE_SERIAL_LOG
-  if (!error && LOG_LEVEL < 1) return;
-  char line[160];
-  vsnprintf(line, sizeof(line), format, args);
-  logPrintf(error ? "ERR" : "INF", "BLE", "%s", line);
-#else
-  (void)error;
-  (void)format;
-  (void)args;
-#endif
-}
-
-const bleturner::Host host{heap,          releaseCaches, deliver, yieldForRadio, fileTransferActive, restartIntoBook,
-                           holdFullSpeed, log,           nullptr};
-}  // namespace pageturner
 
 void setupDisplayAndFonts(bool seamless = false) {
 #if !FREEINK_MCU_C3
@@ -378,7 +276,7 @@ static void loadSettingsAndStores() {
   // timestamps, loan-expiry checks).
   trustedtime::init(clockWasLost && !rtcSetClock);
   pendingsessions::flush();
-  bleturner::begin(pageturner::host, SETTINGS.ble);
+  pageturner::begin();
 }
 
 // Does not return when the wake is rejected: the device goes back to sleep.
@@ -556,22 +454,6 @@ static void pollInput() {
   // and the same physical buttons must go back to list navigation the moment the reader is gone.
   // The word-lookup panel sits on the reader's stack, so it counts as reader too.
   mappedInputManager.setSideActionsActive(activityManager.isReaderActivity());
-}
-
-// Returns true when the remote acted in this pass.
-static bool tickPageTurner() {
-  bleturner::Scene scene{};
-  // Home counts only for builds whose radio may start there (the S3 profile, RadioPolicy.h).
-  const bool homeShown = activityManager.isForegroundHomeShown();
-  const bool remoteContext = activityManager.isRemoteReaderContext();
-  scene.where = remoteContext ? bleturner::Where::Reader
-                : homeShown   ? bleturner::Where::Home
-                              : bleturner::Where::Elsewhere;
-  scene.visit = activityManager.visit();
-  scene.pageShown = homeShown || remoteContext;
-  scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
-  scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
-  return bleturner::tick(scene) | activityManager.applyQueuedRemoteInput();
 }
 
 // USB Drive handed the raw SD card to the host. Do not run screenshots,
@@ -956,7 +838,7 @@ static void waitForNextPass(const unsigned long lastActivityTime) {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
     yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
   } else {
-    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu.load()) {
+    if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS && !pageturner::holdsCpu()) {
       // If we've been inactive for a while, increase the delay to save power
       powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
       // Sleep in short slices and wake the poll as soon as a button contact closes
@@ -986,7 +868,7 @@ void loop() {
   pollInput();
   // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
   // before anything else.
-  const bool remoteActed = tickPageTurner();
+  const bool remoteActed = pageturner::tick();
 
   if (activityManager.requiresExclusiveStorageLoop()) {
     runExclusiveStorageLoop(remoteActed);
