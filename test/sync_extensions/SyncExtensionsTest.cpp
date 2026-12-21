@@ -303,6 +303,58 @@ void remoteBookmarkWaitsForHeap() {
   assert(bookmarks[0].summary == std::string(72, 'w'));
 }
 
+// A new name from the server waits for the next sync when the heap is short.
+void remoteNameWaitsForHeap() {
+  fake::reset();
+  uploads.clear();
+  const std::string account = SyncRequest::account() + "#" + document;
+  assert(BookmarkFile::saveSynced(book, {bookmark("/here", true)}, account));
+  static size_t heap = 0;
+  static bool lowHeap = false;
+  heap = fake::syncHeap;
+  fake::server = [](const std::string& method, const std::string&, const std::string& body) -> std::string {
+    if (method == "PUT") return "{\"accepted\":" + std::to_string(acceptedCount(body)) + "}";
+    if (lowHeap) fake::syncHeap = 4150 + (fake::syncBufferAllocated ? 16384 : 0);
+    return "{\"cursor\":1,\"more\":false,\"items\":[{\"id\":\"" + hexId("/here") +
+           "\",\"xpath\":\"/here\",\"percentage\":0.5,\"name\":\"" + std::string(100, 'n') + "\",\"deleted\":0}]}";
+  };
+  SyncRequest sync;
+  assert(sync.ready());
+  std::vector<BookmarkEntry> bookmarks;
+  lowHeap = true;
+  assert(bookmarkSync::run(sync, book, document));
+  fake::syncHeap = heap;
+  assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 1 && bookmarks[0].name.empty());
+
+  lowHeap = false;
+  assert(bookmarkSync::run(sync, book, document));
+  assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 1 && bookmarks[0].name == std::string(100, 'n'));
+}
+
+// The id list is only made when the heap holds it: the sync stops and comes again.
+void idListNeedsHeap() {
+  fake::reset();
+  uploads.clear();
+  assert(BookmarkFile::save(book, {bookmark("/here", false)}));
+  static size_t heap = 0;
+  static bool lowHeap = false;
+  heap = fake::syncHeap;
+  fake::server = [](const std::string& method, const std::string&, const std::string& body) -> std::string {
+    if (method == "PUT") {
+      if (lowHeap) fake::syncHeap = 4100 + (fake::syncBufferAllocated ? 16384 : 0);
+      return "{\"accepted\":" + std::to_string(acceptedCount(body)) + "}";
+    }
+    return "{\"cursor\":1,\"more\":false,\"items\":[]}";
+  };
+  SyncRequest sync;
+  assert(sync.ready());
+  lowHeap = true;
+  assert(!bookmarkSync::run(sync, book, document));
+  fake::syncHeap = heap;
+  lowHeap = false;
+  assert(bookmarkSync::run(sync, book, document));
+}
+
 // A damaged bookmark file holds no bookmarks: sync replaces it. One that may read later stops the sync.
 void damagedFileIsSynced() {
   fake::reset();
@@ -336,6 +388,8 @@ int main() {
   damagedFileIsSynced();
   listTooLargeForTheHeapIsUnreadable();
   remoteBookmarkWaitsForHeap();
+  remoteNameWaitsForHeap();
+  idListNeedsHeap();
   bookmarksMerge();
   engineGatesEveryUpload();
   summaryIsCutOnCharacterBoundary();

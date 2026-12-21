@@ -147,8 +147,13 @@ void applyRemote(JsonObjectConst item, std::vector<BookmarkEntry>& bookmarks, st
       changed = true;
     }
     if (name && local.name != name) {
-      local.name = name;
-      changed = true;
+      // On a short heap the name waits for the next sync, which reads the server's list again.
+      if (blockFits(strlen(name) + 1)) {
+        local.name = name;
+        changed = true;
+      } else {
+        LOG_ERR("BKS", "Not enough heap; bookmark name not updated");
+      }
     }
     if (hasOffset && !local.hasVisibleTextOffset) {
       local.visibleTextOffset = item["vo"];
@@ -232,6 +237,10 @@ bool bookmarkSync::run(SyncRequest& sync, const std::string& bookPath, const std
   changed = false;
 
   std::vector<uint64_t> ids;
+  if (!bookmarks.empty() && !blockFits(bookmarks.size() * sizeof(uint64_t))) {
+    LOG_ERR("BKS", "Not enough heap for the bookmark ids");
+    return false;
+  }
   ids.reserve(bookmarks.size());
   for (const BookmarkEntry& bookmark : bookmarks) ids.push_back(BookmarkUtil::syncId(bookmark.xpath));
 
