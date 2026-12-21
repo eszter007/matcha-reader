@@ -266,6 +266,81 @@ TEST(BookMetadataCacheToc, TitleIsStoredWithoutSoftHyphens) {
   EXPECT_EQ(cache.getTocEntry(0).title, "Cap\xC3\xADtulo 1 caf\xC3\xA9");
 }
 
+// A cached book with an empty table of contents has it read again: the parser that built the cache may have
+// missed it. A read that completes ends the question; a failed one leaves it open, for at most
+// BookMetadataCache::TOC_READ_TRIES failed tries; a cancelled one records nothing.
+namespace {
+bool needsReread(const std::string& dir) {
+  BookMetadataCache cache(dir);
+  return cache.load() && cache.tocNeedsReread();
+}
+void recordTocRead(const std::string& dir, const bool complete) {
+  BookMetadataCache cache(dir);
+  ASSERT_TRUE(cache.load());
+  cache.recordTocRead(complete);
+}
+}  // namespace
+
+TEST(BookMetadataCacheToc, CompletedReadWithoutTocEndsTheRereads) {
+  const ScopedTempDir tempDir;
+  const auto dir = tempDir.path().string();
+  buildBookWithToc(dir, 3, {});
+  EXPECT_TRUE(needsReread(dir));
+  recordTocRead(dir, true);
+  EXPECT_FALSE(needsReread(dir));
+  // Not loaded: nothing is known about the contents.
+  EXPECT_FALSE(BookMetadataCache(dir).tocNeedsReread());
+}
+
+TEST(BookMetadataCacheToc, FailedReadIsTriedAgainAndASuccessEndsIt) {
+  const ScopedTempDir tempDir;
+  const auto dir = tempDir.path().string();
+  buildBookWithToc(dir, 3, {});
+  recordTocRead(dir, false);
+  EXPECT_TRUE(needsReread(dir));
+  // The next try finds the contents: book.bin is built again with them.
+  buildBookWithToc(dir, 3, {0, 1});
+  EXPECT_FALSE(needsReread(dir));
+}
+
+TEST(BookMetadataCacheToc, FailedReadsStopAtTheLimit) {
+  const ScopedTempDir tempDir;
+  const auto dir = tempDir.path().string();
+  buildBookWithToc(dir, 3, {});
+  for (int i = 1; i < BookMetadataCache::TOC_READ_TRIES; i++) {
+    recordTocRead(dir, false);
+    EXPECT_TRUE(needsReread(dir)) << i;
+  }
+  recordTocRead(dir, false);
+  EXPECT_FALSE(needsReread(dir));
+  recordTocRead(dir, false);
+  EXPECT_FALSE(needsReread(dir));
+}
+
+TEST(BookMetadataCacheToc, MarkerContentsAreReadSafely) {
+  const ScopedTempDir tempDir;
+  const auto dir = tempDir.path().string();
+  buildBookWithToc(dir, 3, {});
+  const auto marker = tempDir.path() / "toc_read";
+  // Empty: no tries recorded.
+  std::ofstream(marker, std::ios::binary).close();
+  EXPECT_TRUE(needsReread(dir));
+  // Out of range: no more tries.
+  std::ofstream(marker, std::ios::binary) << static_cast<char>(200);
+  EXPECT_FALSE(needsReread(dir));
+  // A new book.bin counts again.
+  BookMetadataCache(dir).clearTocReads();
+  EXPECT_TRUE(needsReread(dir));
+}
+
+TEST(BookMetadataCacheToc, CancelledReadIsTriedAgain) {
+  const ScopedTempDir tempDir;
+  const auto dir = tempDir.path().string();
+  buildBookWithToc(dir, 3, {});
+  // A cancelled read records nothing (Epub::load()), so every later open tries again.
+  for (int i = 0; i < BookMetadataCache::TOC_READ_TRIES + 1; i++) EXPECT_TRUE(needsReread(dir)) << i;
+}
+
 // The render task and the main loop read entries at the same time, through one shared file.
 TEST(BookMetadataCacheEntries, TwoTasksReadSpineAndTocTogether) {
   const ScopedTempDir tempDir;

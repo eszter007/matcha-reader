@@ -1303,6 +1303,10 @@ Choose **Select Chapter** in the Reader Menu to see the table of contents.
 
 Press **Back** to return to the Reader Menu without changing chapter.
 
+If a book showed an empty table of contents before, the reader reads the book's table of contents again the next
+time you open it. This can take a few seconds. If the reading fails, for example for lack of memory, it is tried
+again at the next open, at most 3 times.
+
 ---
 
 ### 5.2 Bookmarks

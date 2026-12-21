@@ -15,6 +15,19 @@ The current firmware writes this version from `BookMetadataCache`.
 Version 12 stores TOC titles without soft hyphens (U+00AD). The layout is
 unchanged from version 11.
 
+`toc_read`, a one-byte file beside `book.bin`, records reads of a table of contents that left `book.bin` without
+one. The byte is the number of failed reads, or 3 once no more reads are made. When a book is opened, a
+`book.bin` with no table of contents is built again while `toc_read` is missing or holds less than 3: older
+firmware missed a nav document written in capitals (`<NAV EPUB:TYPE="toc">`). Only `book.bin` is built again;
+the CSS cache and cached pages stay.
+
+A build that finishes with an empty table of contents writes 3 when the read completed: the book has no nav or
+NCX, or one of them was parsed. When the nav and NCX both failed to parse (heap, card or parse error), the count
+goes up by one. A reread that fails before it writes `book.bin` also adds one; one that fails while writing it
+removes `book.bin`, and the book is built as a new one. A cancelled build changes nothing. Building a new
+`book.bin` (a new book, or a `book.bin` that could not be used) removes `toc_read` first. So a book that really
+has no table of contents is read once, and a failing one at most 3 times.
+
 Version 11 appends one byte to the metadata block: `pageProgressionRtl`, 1 when
 the OPF spine declares `page-progression-direction="rtl"`. The reader opens a
 Chinese book vertically when it is set; Japanese books are vertical regardless.

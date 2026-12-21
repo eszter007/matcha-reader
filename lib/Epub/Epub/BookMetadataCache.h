@@ -108,6 +108,7 @@ class BookMetadataCache {
   uint32_t writeTocEntry(HalFile& file, const TocEntry& entry) const;
   SpineEntry readSpineEntry(HalFile& file) const;
   TocEntry readTocEntry(HalFile& file) const;
+  uint8_t tocReadTries() const;
 
  public:
   BookMetadata coreMetadata;
@@ -142,4 +143,14 @@ class BookMetadataCache {
   int getSpineCount() const { return spineCount; }
   int getTocCount() const { return tocCount; }
   bool isLoaded() const { return loaded; }
+  // Failed reads of an empty table of contents after which no more are made.
+  static constexpr uint8_t TOC_READ_TRIES = 3;
+  // A loaded cache with an empty table of contents to read again: an older parser may have missed it (a nav
+  // document with attributes in capitals). False once a read completed or TOC_READ_TRIES reads failed.
+  bool tocNeedsReread() const;
+  // Records a read of the table of contents that left it empty: complete (the book has none) or failed (it may
+  // have one; heap, card or parse error). A cancelled read is not recorded.
+  void recordTocRead(bool complete) const;
+  // Forgets the recorded reads, before a new book.bin is built.
+  void clearTocReads() const;
 };
