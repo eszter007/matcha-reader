@@ -554,7 +554,7 @@ void MangaReaderActivity::readerLoop() {
 
   if (wordSelect_ && handleWordSelectInput()) return;
 
-  if (expireBookmarkMessage()) requestUpdate();
+  if (bookmarks.expireMessage(ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS)) requestUpdate();
 
   if (automaticPageTurnActive) {
     stepAutoPageTurn(touch.menu);
@@ -691,8 +691,8 @@ void MangaReaderActivity::render(RenderLock&&) {
     ScreenshotUtil::takeScreenshot(renderer);
   }
 
-  if (showBookmarkMessage) {
-    GUI.drawPopup(renderer, bookmarkRemoved ? tr(STR_BOOKMARK_REMOVED) : tr(STR_BOOKMARK_ADDED));
+  if (bookmarks.messageVisible()) {
+    GUI.drawPopup(renderer, I18N.get(bookmarks.messageText()));
   }
 }
 
@@ -1530,7 +1530,7 @@ void MangaReaderActivity::launchMenu() {
   startActivityForResult(
       std::make_unique<EpubReaderMenuActivity>(renderer, mappedInput, book->getTitle(), curPage, totalPages,
                                                bookProgressPercent, SETTINGS.orientation,
-                                               /*hasFootnotes=*/false, /*hasBookmarks=*/!cachedBookmarks.empty(),
+                                               /*hasFootnotes=*/false, /*hasBookmarks=*/!bookmarks.empty(),
                                                /*hasWordLookup=*/hasWordLookup, /*verticalEnabled=*/false,
                                                /*furiganaEnabled=*/true, /*hasPageText=*/hasPageText,
                                                /*imageReaderMinimal=*/false, /*mangaMode=*/true,

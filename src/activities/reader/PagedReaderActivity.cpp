@@ -17,14 +17,20 @@
 #include "ReaderUtils.h"
 #include "activities/ActivityManager.h"
 #include "util/BookProgress.h"
-#include "util/BookmarkFile.h"
 #include "util/SyncedPosition.h"
 
 // Page bookmarks reuse BookmarkEntry: spine index 0, chapter page count = book page count,
 // chapter progress = the bookmarked page.
 namespace {
-bool isPageBookmark(const BookmarkEntry& b, const uint32_t pageCount, const uint32_t page) {
-  return b.computedSpineIndex == 0 && b.computedChapterPageCount == pageCount && b.computedChapterProgress == page;
+struct BookPage {
+  uint32_t pageCount;
+  uint32_t page;
+};
+
+bool isPageBookmark(const void* ctx, const BookmarkEntry& b) {
+  const auto* at = static_cast<const BookPage*>(ctx);
+  return b.computedSpineIndex == 0 && b.computedChapterPageCount == at->pageCount &&
+         b.computedChapterProgress == at->page;
 }
 }  // namespace
 
@@ -35,15 +41,17 @@ std::string PagedReaderActivity::bookmarkSummary() const {
 }
 
 void PagedReaderActivity::loadCachedBookmarks() {
-  cachedBookmarks.clear();
-  if (hasBook()) BookmarkFile::load(positionKey(), cachedBookmarks);
+  if (hasBook()) {
+    bookmarks.load(positionKey());
+  } else {
+    bookmarks.clear();
+  }
   updateBookmarkFlag();
 }
 
 void PagedReaderActivity::updateBookmarkFlag() {
-  const uint32_t count = hasBook() ? pageCount() : 0;
-  currentPageBookmarked = std::any_of(cachedBookmarks.begin(), cachedBookmarks.end(),
-                                      [&](const BookmarkEntry& b) { return isPageBookmark(b, count, currentPage); });
+  const BookPage at{hasBook() ? pageCount() : 0, currentPage};
+  bookmarks.updatePageFlag({&at, &isPageBookmark});
 }
 
 void PagedReaderActivity::toggleBookmark() {
@@ -51,38 +59,21 @@ void PagedReaderActivity::toggleBookmark() {
   const uint32_t count = pageCount();
   if (count == 0) return;
 
-  const size_t countBefore = cachedBookmarks.size();
-  cachedBookmarks.erase(std::remove_if(cachedBookmarks.begin(), cachedBookmarks.end(),
-                                       [&](const BookmarkEntry& b) { return isPageBookmark(b, count, currentPage); }),
-                        cachedBookmarks.end());
-  if (cachedBookmarks.size() != countBefore) {
-    bookmarkRemoved = true;
-    currentPageBookmarked = false;
-  } else {
+  const BookPage at{count, currentPage};
+  if (!bookmarks.removeMatching({&at, &isPageBookmark})) {
     BookmarkEntry entry;
     entry.percentage = static_cast<float>(currentPage) / static_cast<float>(count);
     entry.summary = bookmarkSummary();
     entry.computedSpineIndex = 0;
     entry.computedChapterPageCount = static_cast<uint16_t>(std::min<uint32_t>(count, 0xFFFF));
     entry.computedChapterProgress = static_cast<uint16_t>(std::min<uint32_t>(currentPage, 0xFFFF));
-    cachedBookmarks.insert(cachedBookmarks.begin(), entry);
-    bookmarkRemoved = false;
-    currentPageBookmarked = true;
+    bookmarks.add(entry);
   }
 
-  if (!BookmarkFile::save(positionKey(), cachedBookmarks)) {
+  if (!bookmarks.save(positionKey())) {
     LOG_ERR("PRA", "Failed to save bookmarks for: %s", positionKey().c_str());
   }
-  showBookmarkMessage = true;
-  bookmarkMessageTime = millis();
-}
-
-bool PagedReaderActivity::expireBookmarkMessage() {
-  if (!showBookmarkMessage || millis() - bookmarkMessageTime < ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
-    return false;
-  }
-  showBookmarkMessage = false;
-  return true;
+  bookmarks.showMessage();
 }
 
 bool PagedReaderActivity::pageTurn(const bool forward) {

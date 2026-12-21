@@ -43,7 +43,6 @@
 #include <optional>
 
 #include "../../BookFonts.h"
-#include "../../util/BookmarkFile.h"
 #include "BookmarkEntry.h"
 #include "ChapterListActivity.h"
 #include "ClipSelectionActivity.h"
@@ -209,16 +208,25 @@ ProgressRange getPageProgressRange(const std::shared_ptr<Epub>& epub, const int 
   return {epub->calculateProgress(spineIndex, start), epub->calculateProgress(spineIndex, end)};
 }
 
-bool bookmarkMatchesProgress(const BookmarkEntry& bookmark, const int spineIndex, const int page, const int pageCount,
-                             const ProgressRange& pageRange) {
-  if (bookmark.computedSpineIndex == spineIndex && bookmark.computedChapterPageCount == pageCount &&
-      bookmark.computedChapterProgress == page) {
+// The shown page as bookmarks are matched against it.
+struct BookmarkedPage {
+  int spineIndex;
+  int page;
+  int pageCount;
+  ProgressRange pageRange;
+};
+
+// BookmarkMatch rule; ctx is a BookmarkedPage.
+bool bookmarkMatchesProgress(const void* ctx, const BookmarkEntry& bookmark) {
+  const auto* at = static_cast<const BookmarkedPage*>(ctx);
+  if (bookmark.computedSpineIndex == at->spineIndex && bookmark.computedChapterPageCount == at->pageCount &&
+      bookmark.computedChapterProgress == at->page) {
     return true;
   }
 
   const float bookmarkProgress = std::clamp(bookmark.percentage, 0.0f, 1.0f);
-  return bookmarkProgress + bookmarkProgressEpsilon >= pageRange.start &&
-         bookmarkProgress - bookmarkProgressEpsilon <= pageRange.end;
+  return bookmarkProgress + bookmarkProgressEpsilon >= at->pageRange.start &&
+         bookmarkProgress - bookmarkProgressEpsilon <= at->pageRange.end;
 }
 
 // Pick a non-colliding destination path inside /Read/ for a finished book.
@@ -886,8 +894,7 @@ void EpubReaderActivity::onClipSelectionResult(const ClippingSource& source, con
   }
   if (clipping.action == ClippingResult::Action::Bookmark) {
     addBookmark();
-    showBookmarkMessage = true;
-    bookmarkMessageTime = millis();
+    bookmarks_.showMessage();
     requestUpdate();
     return;
   }
@@ -1160,7 +1167,8 @@ void EpubReaderActivity::stepVerticalBuild() {
              pageRest().lastedFor(SavedVerticalTextCheck::REST_MS, millis()) && !inputHeld() &&
              !mappedInput.wasAnyPressed() && !mappedInput.wasAnyReleased()) {
     RenderLock lock{RenderLock::Try{}};
-    if (lock.held()) savedVerticalText_.step(*verticalSection, currentSpineIndex, epub->getPath(), cachedBookmarks);
+    if (lock.held())
+      savedVerticalText_.step(*verticalSection, currentSpineIndex, epub->getPath(), bookmarks_.entries());
   }
 }
 
@@ -1350,8 +1358,7 @@ bool EpubReaderActivity::handleConfirmLongPress() {
   switch (SETTINGS.longPressMenuFunction) {
     case CrossPointSettings::LP_MENU_BOOKMARK:
       addBookmark();
-      showBookmarkMessage = true;
-      bookmarkMessageTime = millis();
+      bookmarks_.showMessage();
       requestUpdate();
       break;
     case CrossPointSettings::LP_MENU_KOSYNC:
@@ -1682,10 +1689,7 @@ void EpubReaderActivity::readerLoop() {
   const auto touch = ReaderUtils::detectTouchPageTurn(
       renderer, mappedInput, ReaderUtils::isRtlBookLanguage(epub->getLanguage()), useReversedPageTurn());
 
-  if (showBookmarkMessage && (millis() - bookmarkMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
-    showBookmarkMessage = false;
-    requestUpdate();
-  }
+  if (bookmarks_.expireMessage(ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS)) requestUpdate();
 
   if (showFontDamagedMessage && (millis() - fontDamagedMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
     showFontDamagedMessage = false;
@@ -1924,7 +1928,7 @@ void EpubReaderActivity::openReaderMenu() {
   startActivityForResult(
       std::make_unique<EpubReaderMenuActivity>(
           renderer, mappedInput, epub->getTitle(), currentPage, totalPages, bookProgressPercent, SETTINGS.orientation,
-          !sectionFootnotes.empty() || !currentPageFootnotes.empty(), !cachedBookmarks.empty(), hasWordLookup,
+          !sectionFootnotes.empty() || !currentPageFootnotes.empty(), !bookmarks_.empty(), hasWordLookup,
           useVerticalText(), useFurigana(), hasPageText, /*imageReaderMinimal=*/false, /*mangaMode=*/false,
           /*hideGenericLookup=*/hideGenericLookup(), /*showPanelsOnlyToggle=*/false, /*panelsOnlyEnabled=*/false,
           /*scrubOnEnter=*/shownPageHasImages_, CLIPPINGS.hasClippings(),
@@ -4189,8 +4193,8 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
     ScreenshotUtil::takeScreenshot(renderer);
   }
 
-  if (showBookmarkMessage) {
-    GUI.drawPopup(renderer, bookmarkRemoved ? tr(STR_BOOKMARK_REMOVED) : tr(STR_BOOKMARK_ADDED));
+  if (bookmarks_.messageVisible()) {
+    GUI.drawPopup(renderer, I18N.get(bookmarks_.messageText()));
   }
 
   // Warm the NEXT page's image pixel cache while this page is on screen, so landing on a full-page
@@ -5872,7 +5876,7 @@ void EpubReaderActivity::renderStatusBar() const {
     }
   }
   GUI.drawStatusBar(renderer, shownBookPercent(bookProgress), currentPage, pageCount, title, 0, textYOffset, true,
-                    currentPageBookmarked, building, timeLeftSeconds, statusBarCharCount(sb.charCountMode));
+                    bookmarks_.pageBookmarked(), building, timeLeftSeconds, statusBarCharCount(sb.charCountMode));
 }
 
 int32_t EpubReaderActivity::charsReadInFile(int& file) const {
@@ -7069,7 +7073,7 @@ void EpubReaderActivity::renderOverlay() {
     pageInfo = std::to_string(currentPage) + "/" + std::to_string(pageCount) + " \xC2\xB7 " +
                std::to_string(shownBookPercent(bookPercent)) + "%";
     model.chapterTitle = chapterTitle.c_str();
-    model.bookmarked = currentPageBookmarked;
+    model.bookmarked = bookmarks_.pageBookmarked();
     model.pageInfo = pageInfo.c_str();
     model.progressPermille = std::clamp(static_cast<int>(bookProgress * 1000.0f + 0.5f), 0, 1000);
     toolbarUi->setModel(model);
@@ -7556,7 +7560,7 @@ void EpubReaderActivity::buildMoreActions() {
   const bool isCjkContent = bookSettings_.mayBeVertical();
   const bool hasWordLookup = isCjkContent && chapter() && DictIndex::isAvailable();
   moreItems = EpubReaderMenuActivity::buildMenuItems(
-      !sectionFootnotes.empty() || !currentPageFootnotes.empty(), !cachedBookmarks.empty(), hasWordLookup,
+      !sectionFootnotes.empty() || !currentPageFootnotes.empty(), !bookmarks_.empty(), hasWordLookup,
       /*imageReaderMinimal=*/false, /*mangaMode=*/false, /*hideGenericLookup=*/hideGenericLookup(),
       /*showPanelsOnlyToggle=*/false, CLIPPINGS.hasClippings(), places_.hasJumpOrigin(), places_.hasRecentPages());
   moreItems.erase(std::remove_if(moreItems.begin(), moreItems.end(),
@@ -7708,8 +7712,7 @@ void EpubReaderActivity::runOverlayLeafAction(const EpubReaderMenuActivity::Menu
     // No child activity here to trigger the re-render the list menu relies on:
     // show the same confirmation popup the long-press path does.
     addBookmark();
-    showBookmarkMessage = true;
-    bookmarkMessageTime = millis();
+    bookmarks_.showMessage();
     requestUpdate();
     return;
   }
@@ -7820,13 +7823,12 @@ void EpubReaderActivity::prepareForSleep() {
 }
 
 void EpubReaderActivity::loadCachedBookmarks() {
-  cachedBookmarks.clear();
   if (!epub) {
-    currentPageBookmarked = false;
+    bookmarks_.clear();
     return;
   }
 
-  BookmarkFile::load(epub->getPath(), cachedBookmarks);
+  bookmarks_.load(epub->getPath());
   updateBookmarkFlag();
 }
 
@@ -7848,19 +7850,10 @@ void EpubReaderActivity::addBookmark() {
   }
 
   SavedProgressPosition progress = ProgressMapper::toSavedProgress(epub, getCurrentPosition());
-  const ProgressRange pageRange = getPageProgressRange(epub, currentSpineIndex, currentPage, pageCount);
+  const BookmarkedPage at{currentSpineIndex, currentPage, pageCount,
+                          getPageProgressRange(epub, currentSpineIndex, currentPage, pageCount)};
 
-  const size_t bookmarkCountBeforeToggle = cachedBookmarks.size();
-  cachedBookmarks.erase(std::remove_if(cachedBookmarks.begin(), cachedBookmarks.end(),
-                                       [&](const BookmarkEntry& b) {
-                                         return bookmarkMatchesProgress(b, currentSpineIndex, currentPage, pageCount,
-                                                                        pageRange);
-                                       }),
-                        cachedBookmarks.end());
-  if (cachedBookmarks.size() != bookmarkCountBeforeToggle) {
-    bookmarkRemoved = true;
-    currentPageBookmarked = false;
-  } else {
+  if (!bookmarks_.removeMatching({&at, &bookmarkMatchesProgress})) {
     std::string pageText;
     std::optional<uint32_t> offset;
     if (verticalSection) {
@@ -7885,36 +7878,32 @@ void EpubReaderActivity::addBookmark() {
       entry.visibleTextOffset = *offset;
       entry.hasVisibleTextOffset = true;
     }
-    cachedBookmarks.insert(cachedBookmarks.begin(), entry);
-    bookmarkRemoved = false;
-    currentPageBookmarked = true;
+    bookmarks_.add(entry);
   }
 
-  if (!BookmarkFile::save(epub->getPath(), cachedBookmarks)) {
+  if (!bookmarks_.save(epub->getPath())) {
     LOG_ERR("ERS", "Failed to save bookmarks");
   }
   requestUpdate();
 }
 
 void EpubReaderActivity::toggleBookmarkWithMessage() {
-  if (showBookmarkMessage) return;
+  if (bookmarks_.messageVisible()) return;
   addBookmark();
-  showBookmarkMessage = true;
-  bookmarkMessageTime = millis();
+  bookmarks_.showMessage();
   requestUpdate();
 }
 
 void EpubReaderActivity::updateBookmarkFlag() {
-  if (!chapter() || !epub || cachedBookmarks.empty()) {
-    currentPageBookmarked = false;
+  if (!chapter() || !epub || bookmarks_.empty()) {
+    bookmarks_.clearPageFlag();
     return;
   }
   const int page = shownPage(0);
   const int pageCount = chapterPageTotal(0);
-  const ProgressRange pageRange = getPageProgressRange(epub, currentSpineIndex, page, pageCount);
-  currentPageBookmarked = std::any_of(cachedBookmarks.begin(), cachedBookmarks.end(), [&](const BookmarkEntry& b) {
-    return bookmarkMatchesProgress(b, currentSpineIndex, page, pageCount, pageRange);
-  });
+  const BookmarkedPage at{currentSpineIndex, page, pageCount,
+                          getPageProgressRange(epub, currentSpineIndex, page, pageCount)};
+  bookmarks_.updatePageFlag({&at, &bookmarkMatchesProgress});
 }
 
 ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
