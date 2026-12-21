@@ -231,10 +231,37 @@ void unreadableFileIsKept() {
   assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 1);
 }
 
+// A damaged bookmark file holds no bookmarks: sync replaces it. One that may read later stops the sync.
+void damagedFileIsSynced() {
+  fake::reset();
+  uploads.clear();
+  const std::string path = BookmarkUtil::getBookmarkPath(book);
+  fake::server = [](const std::string& method, const std::string&, const std::string& body) -> std::string {
+    if (method == "PUT") return "{\"accepted\":" + std::to_string(acceptedCount(body)) + "}";
+    return "{\"cursor\":1,\"more\":false,\"items\":[{\"id\":\"" + hexId("/there") +
+           "\",\"xpath\":\"/there\",\"percentage\":0.5,\"deleted\":0}]}";
+  };
+  SyncRequest sync;
+  assert(sync.ready());
+
+  fake::add(path, "{\"bookmarks\":[]}");
+  PersistableStoreBase::cardFails = true;
+  assert(!bookmarkSync::run(sync, book, document));
+  PersistableStoreBase::cardFails = false;
+  const auto& bytes = fake::files[path]->bytes;
+  assert(std::string(bytes.begin(), bytes.end()) == "{\"bookmarks\":[]}");
+
+  fake::add(path, "{\"bookmarks\":[");
+  assert(bookmarkSync::run(sync, book, document));
+  std::vector<BookmarkEntry> bookmarks;
+  assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 1 && bookmarks[0].xpath == "/there");
+}
+
 int main() {
   fake::syncHeap = 100000;  // room for the heap transfer buffer and TLS
   localDeletionIsRemembered();
   unreadableFileIsKept();
+  damagedFileIsSynced();
   bookmarksMerge();
   engineGatesEveryUpload();
   summaryIsCutOnCharacterBoundary();
