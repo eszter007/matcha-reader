@@ -2,6 +2,7 @@
 
 #include <SdSystemDir.h>
 
+#include <cstdint>
 #include <string>
 
 // ESP.restart() with an RTC_NOINIT flag that survives the reboot, so setup()
@@ -43,3 +44,41 @@ void silentRestartToJoinNetwork();
 // Reboots immediately after an activity releases exclusive raw storage. The
 // RTC target ensures setup() lands on Home instead of resuming a reader.
 void restartToHomeAfterStorageHandoff();
+
+// False on boards that end a Wi-Fi session in place instead of rebooting.
+bool wifiSessionEndsInRestart();
+
+// --- Boot side: where a silent restart wants to land. ---
+
+inline constexpr uint32_t SILENT_REBOOT_TARGET_HOME = 0;
+inline constexpr uint32_t SILENT_REBOOT_TARGET_READER = 1;
+inline constexpr uint32_t SILENT_REBOOT_TARGET_TRANSLATE = 2;
+// Upstream numbers Settings 2, which is this fork's Translate. The value survives the restart in
+// RTC memory, so renumbering Translate would land a device that armed one target in the other;
+// Settings takes the next free number instead.
+inline constexpr uint32_t SILENT_REBOOT_TARGET_SETTINGS = 3;
+// A Cover Grid tab screen; which one rides in SilentReboot::tab.
+inline constexpr uint32_t SILENT_REBOOT_TARGET_TAB = 4;
+// File Transfer > Join Network, entered through a reboot for a fresh heap (upstream's 3).
+inline constexpr uint32_t SILENT_REBOOT_TARGET_JOIN_NETWORK = 5;
+// 6 was the flashcard sync; above the max, a device restarted with it lands on Home.
+// Upper bound for the range check in takeSilentReboot().
+inline constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_JOIN_NETWORK;
+
+// Tab destination for SILENT_REBOOT_TARGET_TAB: a HomeTab value, a LibraryTabs value plus
+// SILENT_REBOOT_LIBRARY_TAB_BASE, or SILENT_REBOOT_OPDS_SERVERS. For SILENT_REBOOT_TARGET_SETTINGS
+// the same field holds the SettingsSection plus one; 0 is Connectivity.
+inline constexpr uint32_t SILENT_REBOOT_LIBRARY_TAB_BASE = 16;
+inline constexpr uint32_t SILENT_REBOOT_OPDS_SERVERS = 64;
+
+// What a silent restart left in RTC memory for this boot. All zero on any other boot.
+struct SilentReboot {
+  bool active;
+  uint32_t target;
+  uint32_t tab;
+  bool lightOn;
+  bool suppressPower;
+};
+
+// Reads what the last restart armed and clears it.
+SilentReboot takeSilentReboot();
