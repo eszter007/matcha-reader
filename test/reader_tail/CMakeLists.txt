@@ -1,7 +1,11 @@
 # What the reader does behind a page that is on screen: loading the neighbours' glyphs and pictures,
 # and laying out the next chapter. The stubs come first: they replace the book, the fonts and the heap.
-foreach(name ReaderGlyphWarm)
-  add_executable(${name}Test ${name}Test.cpp ${REPO_ROOT}/src/activities/reader/${name}.cpp)
+foreach(name ReaderGlyphWarm ReaderImageWarm)
+  add_executable(${name}Test
+    ${name}Test.cpp
+    ${REPO_ROOT}/src/activities/reader/${name}.cpp
+    ${REPO_ROOT}/src/activities/reader/RenderYield.cpp
+  )
   target_include_directories(${name}Test BEFORE PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${REPO_ROOT}/test/common/logging

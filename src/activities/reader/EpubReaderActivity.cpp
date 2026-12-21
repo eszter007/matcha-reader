@@ -133,17 +133,6 @@ bool xteinkClassPanel() {
 
 constexpr float bookmarkProgressEpsilon = 0.0001f;
 
-// Largest-contiguous-block floor for the background image warm. The warm needs the same
-// working set the page-turn decode it replaces would need (JPEG decoder ~20KB contiguous +
-// pixel-cache band <= 24KB); below this the decode would fail either way, so don't try --
-// the page-turn path keeps its existing on-demand behavior.
-constexpr uint32_t IMAGE_WARM_MIN_ALLOC = 30 * 1024;
-// Floor when the decoder itself can sit in the lent framebuffer: what remains on the heap is the
-// PNG row buffer, the gray line buffer and the cache stream.
-constexpr uint32_t IMAGE_WARM_LOAN_MIN_ALLOC = 12 * 1024;
-// The page's framebuffer bytes, parked here while a decode borrows the framebuffer.
-constexpr char FRAMEBUFFER_STASH_PATH[] = "/.crosspoint/fbstash.bin";
-
 constexpr int CLIP_SELECTION_PAGE_WINDOW = 3;
 
 int clampPercent(int percent) {
@@ -1180,7 +1169,7 @@ bool EpubReaderActivity::stepAutoPageTurn() {
     // A page is being drawn: its reading time starts when it is done. Pictures prepared for later pages
     // only use the time left over, and stop when the turn is due.
     if (RenderLock::peek()) {
-      if (!imageWarmAhead_.load(std::memory_order_relaxed)) {
+      if (!imageWarm_.workingAhead()) {
         autoTurn.noteTurn();
       } else if (autoTurn.due()) {
         interruptBackgroundWork();
@@ -3430,7 +3419,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // refreshing came before the tail began, and the tail then warmed the next page for seconds
   // while the menu waited (device log: 6.4s from press to menu).
   yield_.renderStarted();
-  imageWarmAhead_.store(false, std::memory_order_relaxed);
+  imageWarm_.renderStarted();
   // Overlay work the loop task could not do while this task held the lock.
   if (paintOwedOverlay()) return;
   // Cleared before the epub guard: a page without links must not leave the previous
@@ -3634,7 +3623,7 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalImagePage(
     } else {
       int iw = vpage.imageWidth;
       int ih = vpage.imageHeight;
-      // Shared with warmNextPageImageCache so a background-warmed cache has EXACTLY the
+      // Shared with ReaderImageWarm so a background-warmed cache has EXACTLY the
       // dimensions this render asks for.
       ImageBlock::fitWithin(viewportWidth, viewportHeight, iw, ih);
       ImageBlock fitBlock(vpage.imagePath, vpage.imageSrcPath, static_cast<int16_t>(iw), static_cast<int16_t>(ih));
@@ -4297,234 +4286,27 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   }
 }
 
-bool EpubReaderActivity::imageWarmHeapOk() const {
-  const uint32_t largest = ESP.getMaxAllocHeap();
-  return largest >= IMAGE_WARM_MIN_ALLOC || (largest >= IMAGE_WARM_LOAN_MIN_ALLOC && renderer.hasFrameBuffer());
-}
-
-ImageBlock::WarmResult EpubReaderActivity::warmImageWithFramebufferLoan(const ImageBlock& block) {
-  // The panel keeps showing the page while its framebuffer is lent, but menus and popups drawn
-  // over it later read those bytes, so they wait on SD and come back after the decode.
-  const bool pageInBuffer = !renderer.frameBufferContentsStale();
-  uint8_t* frame = renderer.getFrameBuffer();
-  const size_t frameSize = renderer.getBufferSize();
-  if (!frame) return ImageBlock::WarmResult::Failed;  // already lent: the loan below would be inert
-  {
-    HalFile stash;
-    if (!Storage.openFileForWrite("IWARM", FRAMEBUFFER_STASH_PATH, stash) ||
-        stash.write(frame, frameSize) != frameSize) {
-      LOG_ERR("IWARM", "Could not stash the framebuffer; skipping %s", block.getImagePath().c_str());
-      return ImageBlock::WarmResult::Failed;
-    }
-  }
-
-  ImageBlock::WarmResult result;
-  {
-    GfxRenderer::FrameBufferLoan loan(renderer);
-    result = block.warmCache(renderer, &RenderYield::shouldStop, &yield_, /*decoderInLentFramebuffer=*/true);
-  }
-
-  frame = renderer.getFrameBuffer();
-  HalFile stash;
-  if (frame && Storage.openFileForRead("IWARM", FRAMEBUFFER_STASH_PATH, stash) &&
-      stash.read(frame, frameSize) == static_cast<int>(frameSize)) {
-    if (pageInBuffer) renderer.markFrameBufferContentsRestored();
-  } else {
-    LOG_ERR("IWARM", "Could not restore the stashed framebuffer; redrawing the page");
-    requestUpdate();
-  }
-  return result;
-}
-
-void EpubReaderActivity::redrawAfterDeferredDecode(const int page, const ImageWarmPass& pass) {
-  if (pass.warmedCount == 0) return;
-  const DeferredRedrawKey key{currentSpineIndex, page, pass.vertical};
-  if (key == lastDeferredRedraw_) return;
-  lastDeferredRedraw_ = key;
-  requestUpdate();
-}
-
-bool EpubReaderActivity::warmImage(const ImageBlock& block, ImageWarmPass& pass) {
-  if (block.getImagePath() == imageWarmFailedPath_) {
-    return true;
-  }
-  const bool needsLoan = block.needsFramebufferLoanToDecode();
-  // The lower IMAGE_WARM_LOAN_MIN_ALLOC floor only covers a decoder parked in the framebuffer.
-  if (!needsLoan && ESP.getMaxAllocHeap() < IMAGE_WARM_MIN_ALLOC) {
-    pass.skippedForHeap = true;
-    return true;
-  }
-  const auto res =
-      needsLoan ? warmImageWithFramebufferLoan(block) : block.warmCache(renderer, &RenderYield::shouldStop, &yield_);
-  if (res == ImageBlock::WarmResult::Failed) {
-    imageWarmFailedPath_ = block.getImagePath();
-  } else if (res == ImageBlock::WarmResult::Warmed) {
-    pass.warmedCount++;
-  }
-  return res != ImageBlock::WarmResult::Cancelled;
-}
-
-bool EpubReaderActivity::warmPageImages(const VerticalPage& page, ImageWarmPass& pass) {
-  if (!page.isImagePage()) {
-    // Inline images ride in the text as glyphs whose text is "path\tsrc\twidth\theight".
-    for (const auto& g : page.glyphs) {
-      if (!VerticalParsedText::isImageMarker(g.codepoint)) continue;
-      const std::string& info = page.glyphTextStr(g);
-      const size_t t1 = info.find('\t');
-      const size_t t2 = t1 == std::string::npos ? t1 : info.find('\t', t1 + 1);
-      const size_t t3 = t2 == std::string::npos ? t2 : info.find('\t', t2 + 1);
-      if (t3 == std::string::npos) continue;
-      const int w = atoi(info.c_str() + t2 + 1);
-      const int h = atoi(info.c_str() + t3 + 1);
-      if (w <= 0 || h <= 0) continue;
-      if (!warmImage(ImageBlock(info.substr(0, t1), info.substr(t1 + 1, t2 - t1 - 1), static_cast<int16_t>(w),
-                                static_cast<int16_t>(h)),
-                     pass)) {
-        return false;
-      }
-    }
-    return true;
-  }
-  if (page.imageRotated) {
-    const int reserve = readerBottomReserve(/*verticalMode=*/false);
-    ImageBlock block(page.imagePath, page.imageSrcPath, page.imageWidth, page.imageHeight);
-    block.setRotated(true, static_cast<int16_t>(reserve));
-    return warmImage(block, pass);
-  }
-  // Same fit the render path computes -- shared helper keeps the cache dims identical.
-  int iw = page.imageWidth;
-  int ih = page.imageHeight;
-  ImageBlock::fitWithin(pass.viewportWidth, pass.viewportHeight, iw, ih);
-  return warmImage(ImageBlock(page.imagePath, page.imageSrcPath, static_cast<int16_t>(iw), static_cast<int16_t>(ih)),
-                   pass);
-}
-
-bool EpubReaderActivity::warmPageImages(const Page& page, ImageWarmPass& pass) {
-  for (const auto& el : page.elements) {
-    if (el->getTag() == TAG_PageImage && !warmImage(static_cast<const PageImage&>(*el).getImageBlock(), pass)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-bool EpubReaderActivity::warmChapterPage(const int page, ImageWarmPass& pass) {
-  if (pass.vertical) {
-    const VerticalPage* vp = verticalSection->getPage(page);
-    return vp && warmPageImages(*vp, pass);
-  }
-  auto hp = section->loadPageAt(page);
-  return hp && warmPageImages(*hp, pass);
-}
-
-bool EpubReaderActivity::warmRestOfChapter(const int pageCount, ImageWarmPass& pass) {
-  // The rest of the chapter, once per chapter or page size. A cancelled pass goes on where it stopped:
-  // a long chapter would otherwise be read from its first page again after every turn. The shown page's
-  // grayscale refine goes first; the next render tail resumes.
-  const ImageWarmScope scope{currentSpineIndex,       pass.viewportWidth, pass.viewportHeight,
-                             effectiveReaderFontId(), pageCount,          pass.vertical};
-  if (imageWarmScope_ != scope) {
-    imageWarmScope_ = scope;
-    imageWarmNextPage_ = 0;
-  }
-  if (!imageRefinePending()) {
-    for (; imageWarmNextPage_ < pageCount; imageWarmNextPage_++) {
-      if (!imageWarmHeapOk() || yield_.shouldStop() || imageRefinePending()) return false;
-      pass.skippedForHeap = false;
-      if (!warmChapterPage(imageWarmNextPage_, pass)) return false;
-      if (pass.skippedForHeap) break;  // not prepared: a later pass tries this page again
-    }
-  }
-  return true;
-}
-
-void EpubReaderActivity::warmAdjacentChapter(const int spine, const bool forward, const int budget,
-                                             ImageWarmPass& pass) {
-  int visited = 0;
-  if (pass.vertical) {
-    VerticalSection adjacent(epub, spine, renderer);
-    if (!adjacent.loadSectionFile(readerSpec(pass.viewportWidth, pass.viewportHeight)) || adjacent.pageCount == 0) {
-      // Kept: the neighbouring chapter has no section file, i.e. the silent index did not build
-      // it and the reader is one turn from a multi-second foreground build.
-      LOG_DBG("IWARM", "boundary peek failed: spine %d section not loadable", spine);
-      return;
-    }
-    for (int p = forward ? 0 : adjacent.pageCount - 1; p >= 0 && p < adjacent.pageCount && visited < budget;
-         p += forward ? 1 : -1, visited++) {
-      if (!imageWarmHeapOk() || yield_.shouldStop()) break;
-      const VerticalPage* vp = adjacent.getPage(p);
-      if (!vp || !warmPageImages(*vp, pass)) break;
-    }
-    return;
-  }
-  Section adjacent(epub, spine, renderer);
-  if (!adjacent.loadSectionFile(readerSpec(pass.viewportWidth, pass.viewportHeight)) || adjacent.pageCount == 0) return;
-  for (int p = forward ? 0 : adjacent.pageCount - 1; p >= 0 && p < adjacent.pageCount && visited < budget;
-       p += forward ? 1 : -1, visited++) {
-    if (!imageWarmHeapOk() || yield_.shouldStop()) break;
-    auto hp = adjacent.loadPageAt(p);
-    if (!hp || !warmPageImages(*hp, pass)) break;
-  }
-}
-
 void EpubReaderActivity::warmNextPageImageCache(const uint16_t viewportWidth, const uint16_t viewportHeight) {
-  // From the render's start, not the warm's: a press during the page's refresh cancels it too.
-  yield_.watchFromRenderStart();
-  if (yield_.shouldStop()) {
-    return;  // another render is already queued -- stay out of its way
-  }
-  if (!imageWarmHeapOk()) {
-    return;
-  }
-  // The page on screen showed a placeholder for a PNG it could not decode in place (see
-  // ImageBlock::render): decode it here first, then draw the page again.
-  const bool currentPageDeferred = ImageBlock::consumeDeferredDecode();
-  if (!currentPageDeferred) lastDeferredRedraw_ = {};
-  ImageWarmPass pass{viewportWidth, viewportHeight, useVerticalText()};
-  int currentPage = 0;
-  int pageCount = 0;
-  if (pass.vertical) {
-    if (!verticalSection) return;
-    currentPage = verticalSection->currentPage;
-    pageCount = verticalSection->pageCount;
-  } else {
-    if (!section) return;
-    currentPage = section->currentPage;
-    pageCount = section->pageCount;
-  }
-  if (pageCount == 0) return;
-
-  // The page on screen showed a placeholder for a PNG it could not decode in place: decode it
-  // first and draw the page again; the redraw's own tail resumes the lookahead.
-  if (currentPageDeferred) {
-    if (warmChapterPage(currentPage, pass)) redrawAfterDeferredDecode(currentPage, pass);
-    return;
-  }
-
-  imageWarmAhead_.store(true, std::memory_order_relaxed);
-  // Building a full-page image cache takes seconds on device (~4.4 s for 464x717), so meeting one
-  // cold stalls the turn. Warm in the reader's turn direction first, then one page the other way
-  // for a turn back, then the rest of the chapter once, then across the chapter boundary in the turn
-  // direction. Cheap to repeat: warmCache() returns AlreadyWarm after a header read.
-  constexpr int IMAGE_WARM_LOOKAHEAD_PAGES = 8;
-  const bool forward = lastTurnForward_.load(std::memory_order_relaxed);
-  const int direction = forward ? 1 : -1;
-  int warmedAhead = 0;
-  for (int page = currentPage + direction; page >= 0 && page < pageCount && warmedAhead < IMAGE_WARM_LOOKAHEAD_PAGES;
-       page += direction, warmedAhead++) {
-    if (!imageWarmHeapOk() || yield_.shouldStop()) return;
-    if (!warmChapterPage(page, pass)) return;
-  }
-  const int behind = currentPage - direction;
-  if (behind >= 0 && behind < pageCount) {
-    if (!imageWarmHeapOk() || yield_.shouldStop()) return;
-    if (!warmChapterPage(behind, pass)) return;
-  }
-  if (!warmRestOfChapter(pageCount, pass)) return;
-  const int adjacentSpine = currentSpineIndex + direction;
-  if (warmedAhead < IMAGE_WARM_LOOKAHEAD_PAGES && adjacentSpine >= 0 && adjacentSpine < epub->getSpineItemsCount()) {
-    warmAdjacentChapter(adjacentSpine, forward, IMAGE_WARM_LOOKAHEAD_PAGES - warmedAhead, pass);
-  }
+  const auto spec = [&] { return readerSpec(viewportWidth, viewportHeight); };
+  const auto refinePending = [this] { return imageRefinePending(); };
+  const auto redraw = [this] { requestUpdate(); };
+  const CallRef<ReaderRenderSpec> specRef(spec);
+  const CallRef<bool> refineRef(refinePending);
+  const CallRef<void> redrawRef(redraw);
+  imageWarm_.run({.epub = epub,
+                  .spine = currentSpineIndex,
+                  .section = section.get(),
+                  .verticalSection = verticalSection.get(),
+                  .vertical = useVerticalText(),
+                  .viewportWidth = viewportWidth,
+                  .viewportHeight = viewportHeight,
+                  .fontId = effectiveReaderFontId(),
+                  .rotatedReserve = readerBottomReserve(/*verticalMode=*/false),
+                  .forward = lastTurnForward_.load(std::memory_order_relaxed),
+                  .spec = specRef,
+                  .refinePending = refineRef,
+                  .redraw = redrawRef},
+                 yield_);
 }
 
 bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount,

@@ -1,24 +1,21 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
-struct Page;
-struct VerticalPage;
-
 // The chapters the tests describe, the state of the device, and what the code under test did.
-struct FakeChapter {
-  int pages = 10;
-};
-
 struct FakeReader {
   uint32_t freeHeap = 1 << 20;
   uint32_t maxAlloc = 1 << 20;
   unsigned long now = 10000;
   bool psram = false;
-  std::map<int, FakeChapter> chapters;
+  bool buttonDown = false;
+  int queuedRenders = 0;
+  std::map<int, int> pagesOnCard;  // laid out chapters and their page counts
 
   // Fonts
   int lookahead = 1;
@@ -29,6 +26,20 @@ struct FakeReader {
   int cacheCleared = 0;
   std::vector<int> stylesLoaded;
   std::vector<int> scanned;  // pages drawn in a glyph scan
+
+  // Pictures: one on every page, named by chapter and page ("3/5")
+  std::vector<std::string> warmed;  // every decode that was tried
+  std::set<std::string> broken;     // cannot be decoded
+  std::set<std::string> cached;     // decoded before
+  bool needsLoan = false;
+  bool deferred = false;  // the page on screen shows a placeholder
+  bool stashWorks = true;
+  int loans = 0;
+  std::function<void()> onWarm;  // runs during each decode, like another task would
 };
 
 inline FakeReader fake;
+
+inline std::string pictureName(const int spine, const int page) {
+  return std::to_string(spine) + "/" + std::to_string(page);
+}

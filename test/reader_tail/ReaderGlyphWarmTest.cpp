@@ -3,6 +3,7 @@
 #include <GfxRenderer.h>
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <vector>
 
 #include "ReaderGlyphWarm.h"
@@ -16,6 +17,8 @@ class ReaderGlyphWarmTest : public testing::Test {
  protected:
   void SetUp() override {
     fake = {};
+    chapter.pageCount = 10;
+    vertical.pageCount = 10;
     chapter.currentPage = 4;
   }
   void idle() {
@@ -30,8 +33,9 @@ class ReaderGlyphWarmTest : public testing::Test {
 
   GfxRenderer renderer;
   ReaderGlyphWarm warm{renderer};
-  Section chapter;
-  VerticalSection vertical;
+  std::shared_ptr<Epub> epub;
+  Section chapter{epub, SPINE, renderer};
+  VerticalSection vertical{epub, SPINE, renderer};
   bool input = false;
 };
 
@@ -98,7 +102,7 @@ TEST_F(ReaderGlyphWarmTest, APausedBuildNeedsMoreHeapLeft) {
 
 TEST_F(ReaderGlyphWarmTest, OnlyTheStylesOnThePageAreLoaded) {
   VerticalPage page;
-  page.glyphs = {{0}, {2}, {0}};
+  page.glyphs = {{.style = 0}, {.style = 2}, {.style = 0}};
   warm.load(page, FONT);
   EXPECT_EQ(fake.stylesLoaded, (std::vector<int>{1, 4}));
 }

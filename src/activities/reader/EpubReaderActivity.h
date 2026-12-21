@@ -30,6 +30,7 @@
 #include "ReaderGlyphWarm.h"
 #include "ReaderGrayPass.h"
 #include "ReaderIdleWork.h"
+#include "ReaderImageWarm.h"
 #include "ReaderMenuCursor.h"
 #include "ReaderPageLinks.h"
 #include "ReaderPanelControls.h"
@@ -212,42 +213,8 @@ class EpubReaderActivity final : public ReaderActivity {
 
   RenderYield yield_{mappedInput};
 
-  // --- Background image-cache warm (render-task tail) ---
-  // After a page is fully displayed, the render task warms the NEXT page's image .pxc pixel
-  // cache in place (ImageBlock::warmCache, cacheOnly decode) so landing on a full-page
-  // illustration is a cache read instead of a multi-second decode. No extra task: the warm
-  // runs at the tail of render(), still holding the RenderLock, and gives way to input between
-  // decode blocks (yield_).
-  // Set from when the render tail prepares pictures of pages not on screen until the next render: an automatic
-  // turn may stop it.
-  std::atomic<bool> imageWarmAhead_{false};
-  // The chapter whose image caches the idle warm visits page by page, so later render tails only check
-  // the pages around the reader. Render task only.
-  struct ImageWarmScope {
-    int spine = -1;
-    uint16_t width = 0;
-    uint16_t height = 0;
-    int fontId = 0;     // font size moves CSS-em image sizes, and with them the cache dimensions
-    int pageCount = 0;  // a rebuilt layout (other settings) changes it
-    bool vertical = false;
-    bool operator==(const ImageWarmScope& o) const {
-      return spine == o.spine && width == o.width && height == o.height && fontId == o.fontId &&
-             pageCount == o.pageCount && vertical == o.vertical;
-    }
-    bool operator!=(const ImageWarmScope& o) const { return !(*this == o); }
-  };
-  ImageWarmScope imageWarmScope_;
-  int imageWarmNextPage_ = 0;        // first page of that chapter not visited yet
-  std::string imageWarmFailedPath_;  // render task only: give-up-once decode-failure target
-  struct DeferredRedrawKey {
-    int spine = -1;
-    int page = -1;
-    bool vertical = false;
-    bool operator==(const DeferredRedrawKey& o) const {
-      return spine == o.spine && page == o.page && vertical == o.vertical;
-    }
-  };
-  DeferredRedrawKey lastDeferredRedraw_;  // render task only
+  // After a page is fully displayed, the pictures of the pages around it are prepared for their turn.
+  ReaderImageWarm imageWarm_{renderer};
   static constexpr uint32_t NO_IMAGE_REFINE = UINT32_MAX;
   std::atomic<uint32_t> pendingImageRefine_{NO_IMAGE_REFINE};
   std::atomic<uint32_t> requestedImageRefine_{NO_IMAGE_REFINE};
@@ -260,26 +227,6 @@ class EpubReaderActivity final : public ReaderActivity {
            requestedImageRefine_.load(std::memory_order_relaxed) != NO_IMAGE_REFINE;
   }
   void warmNextPageImageCache(uint16_t viewportWidth, uint16_t viewportHeight);
-  // One run of warmNextPageImageCache().
-  struct ImageWarmPass {
-    uint16_t viewportWidth = 0;
-    uint16_t viewportHeight = 0;
-    bool vertical = false;
-    int warmedCount = 0;
-    bool skippedForHeap = false;
-  };
-  // Its steps. The bool ones return false when the run must stop: cancelled, or a page could not be read
-  // (heap or SD), so a scan that reached it is not finished and is tried again later.
-  // A failed picture does not stop the run; the last one is remembered and not tried again.
-  bool warmImage(const ImageBlock& block, ImageWarmPass& pass);
-  bool warmPageImages(const VerticalPage& page, ImageWarmPass& pass);
-  bool warmPageImages(const Page& page, ImageWarmPass& pass);
-  bool warmChapterPage(int page, ImageWarmPass& pass);
-  bool warmRestOfChapter(int pageCount, ImageWarmPass& pass);
-  // Up to `budget` pages of the neighbouring chapter, from its near end.
-  void warmAdjacentChapter(int spine, bool forward, int budget, ImageWarmPass& pass);
-  // Redraws once per page: a cache the render then rejects anyway must not loop render -> warm.
-  void redrawAfterDeferredDecode(int page, const ImageWarmPass& pass);
   // Everything after a page reached the panel, vertical or horizontal: sync-error notice, panel
   // hand-off, screenshot, popups, image warm, and the toolbar redrawn over the new page.
   void finishPageRender(uint16_t viewportWidth, uint16_t viewportHeight);
@@ -287,9 +234,6 @@ class EpubReaderActivity final : public ReaderActivity {
   enum class SilentBuildResult : uint8_t { Built, Cancelled, Failed };
   int builtChapterPageCount(int spineIndex, uint16_t viewportWidth, uint16_t viewportHeight) const;  // -1: unbuilt
   SilentBuildResult buildChapterSilently(int spineIndex, uint16_t viewportWidth, uint16_t viewportHeight);
-  // Cache-only decode of a PNG whose decoder does not fit the heap, inside a framebuffer loan.
-  ImageBlock::WarmResult warmImageWithFramebufferLoan(const ImageBlock& block);
-  bool imageWarmHeapOk() const;
   // Shared tail of both render paths: next-chapter index, neighbour-page glyph warm, progress
   // save. `vertical` selects the section type; the margins are used by the horizontal warm only.
   // Safe to call inside an async refresh window -- nothing here touches the framebuffer.
