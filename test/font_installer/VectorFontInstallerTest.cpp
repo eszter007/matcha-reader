@@ -1,0 +1,108 @@
+#include <FontInstaller.h>
+#include <HalStorage.h>
+#include <gtest/gtest.h>
+#include <mbedtls/sha256.h>
+
+#include <string>
+
+namespace {
+
+constexpr char FONT[] = "/.fonts/Literata-TTF/Literata.ttf";
+constexpr char STAGED[] = "/.fonts/Literata-TTF/Literata.ttf.part";
+constexpr char LICENSE[] = "/.fonts/Literata-TTF/OFL.txt";
+
+// TrueType header, then more bytes than one read of the hash loop.
+std::string ttfBytes(const char fill) { return std::string("\0\1\0\0", 4) + std::string(5000, fill); }
+
+struct Digest {
+  uint8_t bytes[32] = {};
+};
+
+Digest digestOf(const std::string& data) {
+  Digest out;
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, 0);
+  mbedtls_sha256_update(&sha, reinterpret_cast<const unsigned char*>(data.data()), data.size());
+  mbedtls_sha256_finish(&sha, out.bytes);
+  return out;
+}
+
+std::string contentOf(const char* path) {
+  const auto found = fake::files.find(path);
+  return found == fake::files.end() ? "" : std::string(found->second->bytes.begin(), found->second->bytes.end());
+}
+
+class VectorFontInstallerTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    fake::reset();
+    fake::add(FONT, oldFont);
+  }
+  void TearDown() override { fake::reset(); }
+  FontInstaller::Error install(const std::string& expected, const uint32_t size, const bool fontFile = true,
+                               const char* path = FONT) {
+    return FontInstaller::installStagedHashedFile(path, size, digestOf(expected).bytes, fontFile);
+  }
+  void expectOldFontKept() {
+    EXPECT_EQ(contentOf(FONT), oldFont);
+    EXPECT_FALSE(Storage.exists(STAGED));
+  }
+
+  const std::string oldFont = ttfBytes('o');
+  const std::string newFont = ttfBytes('n');
+};
+
+TEST_F(VectorFontInstallerTest, MatchingFileReplacesTheFont) {
+  fake::add(STAGED, newFont);
+  EXPECT_EQ(install(newFont, newFont.size()), FontInstaller::Error::OK);
+  EXPECT_EQ(contentOf(FONT), newFont);
+  EXPECT_FALSE(Storage.exists(STAGED));
+}
+
+TEST_F(VectorFontInstallerTest, OtherContentOfTheSameSizeIsRefused) {
+  fake::add(STAGED, newFont);
+  EXPECT_EQ(install(ttfBytes('x'), newFont.size()), FontInstaller::Error::CHECKSUM_MISMATCH);
+  expectOldFontKept();
+}
+
+TEST_F(VectorFontInstallerTest, ShortFileIsRefused) {
+  // The server closed early: the bytes that arrived match their own hash, but not the size.
+  const std::string cut = newFont.substr(0, 1000);
+  fake::add(STAGED, cut);
+  EXPECT_EQ(install(cut, newFont.size()), FontInstaller::Error::CHECKSUM_MISMATCH);
+  expectOldFontKept();
+}
+
+TEST_F(VectorFontInstallerTest, ErrorPageIsNoFont) {
+  const std::string page = "<html>404: Not Found</html>";
+  fake::add(STAGED, page);
+  EXPECT_EQ(install(page, page.size()), FontInstaller::Error::INVALID_FILE);
+  expectOldFontKept();
+}
+
+TEST_F(VectorFontInstallerTest, OpenTypeAndCollectionHeadersAreFonts) {
+  for (const char* tag : {"OTTO", "ttcf", "true"}) {
+    const std::string font = std::string(tag) + std::string(100, 'f');
+    fake::add(STAGED, font);
+    EXPECT_EQ(install(font, font.size()), FontInstaller::Error::OK) << tag;
+    EXPECT_EQ(contentOf(FONT), font) << tag;
+  }
+}
+
+TEST_F(VectorFontInstallerTest, LicenseTextNeedsNoFontHeader) {
+  const std::string license = "Copyright 2017 The Literata Project Authors\nSIL OPEN FONT LICENSE Version 1.1\n";
+  fake::add(std::string(LICENSE) + ".part", license);
+  EXPECT_EQ(install(license, license.size(), /*fontFile=*/false, LICENSE), FontInstaller::Error::OK);
+  EXPECT_EQ(contentOf(LICENSE), license);
+}
+
+TEST_F(VectorFontInstallerTest, FailedMoveKeepsTheOldFont) {
+  fake::add(STAGED, newFont);
+  fake::failRename = 1;
+  EXPECT_EQ(install(newFont, newFont.size()), FontInstaller::Error::SD_WRITE_ERROR);
+  EXPECT_TRUE(fake::failureTriggered);
+  expectOldFontKept();
+}
+
+}  // namespace

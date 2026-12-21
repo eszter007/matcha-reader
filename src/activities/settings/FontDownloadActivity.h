@@ -60,6 +60,10 @@ class FontDownloadActivity final : public UiListActivity {
     StrRef name = 0;
     uint32_t size = 0;
     uint32_t crc32 = 0;
+#if CROSSPOINT_VECTOR_FONTS
+    // Index into ttf_catalog::FILES, or -1 for a manifest .cpfont file.
+    int16_t ttfFile = -1;
+#endif
   };
 
   struct ManifestFamily {
@@ -72,6 +76,18 @@ class FontDownloadActivity final : public UiListActivity {
     uint32_t scriptMask = 0;
     bool installed = false;
     bool hasUpdate = false;
+#if CROSSPOINT_VECTOR_FONTS
+    // Index into ttf_catalog::FAMILIES, or -1.
+    int16_t ttfIndex = -1;
+    // On the card but in neither catalog, e.g. a TTF copied to /fonts by hand.
+    bool cardOnly = false;
+    // A single .ttf/.otf directly in /fonts: not a folder, so it cannot be deleted here.
+    bool loose = false;
+    // Format shown in the row: TrueType, else .cpfont sizes minPt to maxPt (0 when unknown).
+    bool vector = false;
+    uint8_t minPt = 0;
+    uint8_t maxPt = 0;
+#endif
   };
 
   static constexpr size_t MAX_SCRIPT_GROUPS = 32;
@@ -164,6 +180,26 @@ class FontDownloadActivity final : public UiListActivity {
   void downloadAll();
   void updateAll();
   bool hasMissingOrChangedFile(const ManifestFamily& family) const;
+#if CROSSPOINT_VECTOR_FONTS
+  // Download all and Update all fetch only .cpfont families: the TTF families are large.
+  static bool inBulkActions(const ManifestFamily& family) { return family.ttfIndex < 0 && !family.cardOnly; }
+  // On the card and removable from this screen.
+  bool isDeletable(const ManifestFamily& family) const;
+  // Families and files that the TTF catalog and the card add to the manifest's, and their
+  // string bytes.
+  size_t countExtraFamilies(size_t& arenaBytes, size_t& fileCount) const;
+  // Appends the TTF catalog families and the card's other families, sorted by name, after the
+  // manifest's. groupTags are the manifest's script group tags.
+  bool appendExtraFamilies(const char* const* groupTags, size_t groupCount, size_t fileCapacity);
+  bool findFamilyByName(const char* name) const;
+  // Free space on the card covers the files still to download.
+  bool hasRoomFor(const ManifestFamily& family) const;
+  // "TTF, any size" or "cpfont, 8-18 pt", for the row subtitle.
+  void formatTag(const ManifestFamily& family, std::string& out) const;
+#else
+  static bool inBulkActions(const ManifestFamily&) { return true; }
+  static bool isDeletable(const ManifestFamily& family) { return family.installed; }
+#endif
   // After a failed download or delete: keeps every font file that is left, reads the family's
   // state again from the card and removes its folder if no font is left.
   void rereadFamilyFromCard(ManifestFamily& family);

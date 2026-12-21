@@ -5,6 +5,11 @@
 #include <Logging.h>
 #include <esp_rom_crc.h>
 #include <strings.h>
+#if CROSSPOINT_VECTOR_FONTS
+#include <Arduino.h>
+#include <Memory.h>
+#include <mbedtls/sha256.h>
+#endif
 
 #include <cctype>
 #include <cstring>
@@ -160,6 +165,83 @@ FontInstaller::Error FontInstaller::installStagedFile(const char* destPath, cons
   removeStagedFile(destPath);
   return error;
 }
+
+#if CROSSPOINT_VECTOR_FONTS
+namespace {
+bool computeFileSha256(const char* path, uint8_t (&out)[32]) {
+  // Multi-MB TrueType files: a 4KB buffer keeps the HalFile lock and SD round trips per byte low.
+  constexpr size_t BUF_SIZE = 4096;
+  auto buf = makeUniqueNoThrow<uint8_t[]>(BUF_SIZE);
+  if (!buf) {
+    LOG_ERR("FONT", "OOM: %zu byte hash buffer", BUF_SIZE);
+    return false;
+  }
+  HalFile f;
+  if (!Storage.openFileForRead("FONT", path, f)) return false;
+  const uint32_t startMs = millis();
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, /*is224=*/0);
+  bool ok = true;
+  while (f.available()) {
+    const int n = f.read(buf.get(), BUF_SIZE);
+    if (n <= 0) {
+      ok = false;
+      break;
+    }
+    mbedtls_sha256_update(&sha, buf.get(), static_cast<size_t>(n));
+  }
+  mbedtls_sha256_finish(&sha, out);
+  mbedtls_sha256_free(&sha);
+  LOG_DBG("FONT", "SHA-256 of %s took %lu ms", path, static_cast<unsigned long>(millis() - startMs));
+  return ok;
+}
+
+// TrueType 1.0, "true" (Apple TrueType), "OTTO" (OpenType CFF) or "ttcf" (collection).
+bool hasVectorFontHeader(const char* path) {
+  HalFile f;
+  uint8_t tag[4] = {};
+  if (!Storage.openFileForRead("FONT", path, f) || f.read(tag, sizeof(tag)) != static_cast<int>(sizeof(tag))) {
+    return false;
+  }
+  static constexpr uint8_t HEADER_TAGS[][4] = {
+      {0, 1, 0, 0}, {'t', 'r', 'u', 'e'}, {'O', 'T', 'T', 'O'}, {'t', 't', 'c', 'f'}};
+  for (const auto& known : HEADER_TAGS) {
+    if (memcmp(tag, known, sizeof(tag)) == 0) return true;
+  }
+  return false;
+}
+}  // namespace
+
+FontInstaller::Error FontInstaller::installStagedHashedFile(const char* destPath, const uint32_t size,
+                                                            const uint8_t (&sha256)[32], const bool fontFile) {
+  const std::string stagedPath = std::string(destPath) + ".part";
+  Error error = Error::OK;
+  uint8_t actual[32] = {};
+  size_t stagedSize = 0;
+  {
+    HalFile f;
+    if (Storage.openFileForRead("FONT", stagedPath.c_str(), f)) stagedSize = f.fileSize();
+  }
+  if (stagedSize != size) {
+    LOG_ERR("FONT", "Size mismatch for %s: got %zu expected %u", stagedPath.c_str(), stagedSize, size);
+    error = Error::CHECKSUM_MISMATCH;
+  } else if (!computeFileSha256(stagedPath.c_str(), actual)) {
+    LOG_ERR("FONT", "Failed to read file for SHA-256 check: %s", stagedPath.c_str());
+    error = Error::SD_WRITE_ERROR;
+  } else if (memcmp(actual, sha256, sizeof(actual)) != 0) {
+    LOG_ERR("FONT", "SHA-256 mismatch for %s", stagedPath.c_str());
+    error = Error::CHECKSUM_MISMATCH;
+  } else if (fontFile && !hasVectorFontHeader(stagedPath.c_str())) {
+    LOG_ERR("FONT", "Not a TrueType or OpenType file: %s", stagedPath.c_str());
+    error = Error::INVALID_FILE;
+  } else {
+    return SdCardFontRegistry::replaceFont(destPath) ? Error::OK : Error::SD_WRITE_ERROR;
+  }
+  removeStagedFile(destPath);
+  return error;
+}
+#endif
 
 void FontInstaller::removeStagedFile(const char* destPath) {
   // After an interrupted replace, the font scan needs this file to restore the old font.

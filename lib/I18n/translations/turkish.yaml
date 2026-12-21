@@ -590,6 +590,7 @@ STR_THEME_ROUNDEDRAFF: "RoundedRaff"
 STR_TOP: "Üst"
 STR_UPDATE_ALL: "Tümünü Güncelle"
 STR_UPDATE_AVAILABLE: "Güncelle"
+STR_FONT_FORMAT_TTF: "TTF, her boyut"
 STR_VALIDATING_FIRMWARE: "Firmware doğrulanıyor..."
 STR_XTC_STATUS_BAR: "XTC Durum Çubuğu"
 

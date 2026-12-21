@@ -36,6 +36,60 @@ OTF files through File Transfer.
    as reading font, and **UI Font** if it was selected there, go back to the
    built-in font
 
+On devices with external RAM, each row says which format the family is:
+`cpfont, 8-18 pt` (pre-rendered sizes) or `TTF, any size`. A family that is
+not installed also shows its download size. The list also shows the families
+on the card that the catalog does not list, such as a TTF you copied by hand.
+A family in its own folder can be deleted there. A single font file directly in
+`/fonts/` or `/.fonts/` cannot: delete the file from the card.
+
+### TrueType families from Google Fonts
+
+On devices with external RAM (X4 Pro and others), **Manage Fonts** also offers
+TrueType families from the [google/fonts](https://github.com/google/fonts)
+repository. Their names end in `-TTF`, for example `Literata-TTF` or
+`NotoSerifJP-TTF`, and they are in the same script groups as the `.cpfont`
+families (Latin, Japanese, Korean, Chinese). The ESP32-C3 devices (X3, X4)
+do not show them.
+
+- Variable fonts download their roman file and, where there is one, their
+  italic file. Bold comes from the font's weight axis. Other axes, such as
+  optical size, stay at the font's default.
+- Static families download Regular and Bold only. Italic is slanted by the
+  reader. Klee One has no Bold: its SemiBold file is used.
+- Each family folder also gets the font's `OFL.txt` license.
+- The files come from one fixed commit of google/fonts. The device checks the
+  size and SHA-256 of every file before it replaces anything on the card.
+- Before a download starts, the device checks that the card has room for it.
+- **Download All** and **Update All** fetch only `.cpfont` families. Download a
+  TTF family from its own row.
+- Delete a TTF family the same way as a `.cpfont` family.
+
+After the download the family is in the **Font** list of every text profile and
+in **Settings > Display > UI Font**.
+
+**TTF or the paired CJK `.cpfont` fonts?** For Japanese and Chinese, both are
+on the list. Korean has TTF families only.
+
+| | `NotoSansJP`, `NotoSerifJP`, ... (`.cpfont`) | `NotoSerifJP-TTF` and other `-TTF` families |
+| --- | --- | --- |
+| Devices | all | external RAM only |
+| Font list | joins the **Noto Sans** / **Noto Serif** row (see [Paired CJK fonts](#paired-cjk-fonts-noto-sans--noto-serif)) | its own row |
+| Sizes | the sizes you download (8 to 18 pt) | every reader size, 8 to 22 pt |
+| Card space | about 50 to 55 MB for all six sizes | 3 to 24 MB per family |
+| Speed | glyphs are ready on the card | the reader draws each new glyph from the font file, so a page with many new kanji takes longer to show |
+| Typefaces | Noto only | Noto, and Zen Old Mincho, Shippori Mincho, Zen Maru Gothic, M PLUS 1p, Nanum, Gowun Batang and others |
+
+Choose the `.cpfont` fonts on an X3 or X4, if page speed matters most, or to
+read Japanese and Chinese books with one **Noto** row. Choose a TTF family for
+another typeface, for a size such as 13 or 20 pt, or to save card space.
+Other CJK `.cpfont` families, such as BIZ UD, Klee One and WenKai, have rows of
+their own.
+
+The catalog is `scripts/ttf-font-catalog.yaml`. After a change, run
+`python3 scripts/generate-ttf-font-catalog.py` to write
+`src/TtfFontCatalogData.h` with each file's size and SHA-256.
+
 ### Option 2: Upload via web browser
 
 1. Start **File Transfer** and connect through **Join Network** or **Create Hotspot**
