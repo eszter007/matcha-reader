@@ -3,9 +3,9 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <strings.h>
 
 #include <cstring>
-#include <strings.h>
 
 void collectHtmlClasses(const std::string& path, std::vector<std::string>& out, const size_t maxOut) {
   out.clear();
