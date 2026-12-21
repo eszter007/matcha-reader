@@ -254,6 +254,53 @@ void listTooLargeForTheHeapIsUnreadable() {
   assert(!BookmarkFile::save(book, {}));
   fake::syncHeap = heap;
   assert(BookmarkFile::loadChecked(book, bookmarks, &state) == BookmarkFile::Loaded::Ok && state.deleted.size() == 600);
+
+  // Room for the list, not for the account.
+  fake::add(BookmarkUtil::getBookmarkPath(book),
+            "{\"acct\":\"" + std::string(5000, 'a') + "\",\"bookmarks\":[{\"xpath\":\"/a\"}]}");
+  fake::syncHeap = 6000 + (fake::syncBufferAllocated ? 16384 : 0);
+  assert(BookmarkFile::loadChecked(book, bookmarks, &state) == BookmarkFile::Loaded::Unreadable);
+  fake::syncHeap = heap;
+  assert(BookmarkFile::loadChecked(book, bookmarks, &state) == BookmarkFile::Loaded::Ok &&
+         state.account.size() == 5000);
+}
+
+// A remote bookmark the heap cannot take now is left for the next sync, which scans the server's list again.
+void remoteBookmarkWaitsForHeap() {
+  fake::reset();
+  uploads.clear();
+  assert(BookmarkFile::save(book, {bookmark("/here", false)}));
+  static size_t heap = 0;
+  static size_t lowHeap = 0;  // 0: the heap stays as it is
+  static size_t summaryBytes = 0;
+  heap = fake::syncHeap;
+  fake::server = [](const std::string& method, const std::string&, const std::string& body) -> std::string {
+    if (method == "PUT") return "{\"accepted\":" + std::to_string(acceptedCount(body)) + "}";
+    if (lowHeap) fake::syncHeap = lowHeap + (fake::syncBufferAllocated ? 16384 : 0);
+    return "{\"cursor\":1,\"more\":false,\"items\":[{\"id\":\"" + hexId("/there") +
+           "\",\"xpath\":\"/there\",\"percentage\":0.5,\"summary\":\"" + std::string(summaryBytes, 'w') +
+           "\",\"deleted\":0}]}";
+  };
+  SyncRequest sync;
+  assert(sync.ready());
+  std::vector<BookmarkEntry> bookmarks;
+  // Room for the new bookmark's strings, not for the list to grow (six slots: one page more).
+  lowHeap = 4096 + 6 * sizeof(BookmarkEntry) - 1;
+  assert(bookmarkSync::run(sync, book, document));
+  fake::syncHeap = heap;
+  assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 1 && bookmarks[0].xpath == "/here");
+
+  // Room for the list to grow, not for a long summary from the server.
+  lowHeap = 8000;
+  summaryBytes = 6000;
+  assert(bookmarkSync::run(sync, book, document));
+  fake::syncHeap = heap;
+  assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 1);
+
+  lowHeap = 0;
+  assert(bookmarkSync::run(sync, book, document));
+  assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 2 && bookmarks[0].xpath == "/there");
+  assert(bookmarks[0].summary == std::string(72, 'w'));
 }
 
 // A damaged bookmark file holds no bookmarks: sync replaces it. One that may read later stops the sync.
@@ -288,6 +335,7 @@ int main() {
   unreadableFileIsKept();
   damagedFileIsSynced();
   listTooLargeForTheHeapIsUnreadable();
+  remoteBookmarkWaitsForHeap();
   bookmarksMerge();
   engineGatesEveryUpload();
   summaryIsCutOnCharacterBoundary();
