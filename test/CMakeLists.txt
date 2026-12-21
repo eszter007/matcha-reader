@@ -193,3 +193,5 @@ add_test(NAME clipping_highlight_planes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CU
 # Compiles methods cut out of EpubReaderWordLookupActivity.cpp. When they move, change the search texts.
 add_test(NAME word_lookup_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_word_lookup_text.py)
 add_test(NAME word_lookup_heap_drop COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_word_lookup_heap_drop.py)
+add_test(NAME persist_read_result COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_persist_read_result.py)
+add_test(NAME bookmark_message COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_bookmark_message.py)

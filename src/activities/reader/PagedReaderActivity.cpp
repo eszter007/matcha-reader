@@ -52,6 +52,10 @@ void PagedReaderActivity::toggleBookmark() {
   if (!hasBook()) return;
   const uint32_t count = pageCount();
   if (count == 0) return;
+  if (!bookmarks.readyToChange(positionKey())) {
+    bookmarks.showMessage();
+    return;
+  }
 
   const BookPage at{count, currentPage};
   if (!bookmarks.removeMatching({&at, &isPageBookmark})) {

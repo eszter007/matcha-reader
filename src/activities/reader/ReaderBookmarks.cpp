@@ -10,11 +10,22 @@ void ReaderBookmarks::clear() {
   list.clear();
   pageFlag = false;
   saveFailed = false;
+  unreadable = false;
+  fromFile = false;
 }
 
 void ReaderBookmarks::load(const std::string& bookKey) {
-  BookmarkFile::load(bookKey, list);
+  const auto loaded = BookmarkFile::loadChecked(bookKey, list);
+  fromFile = loaded == BookmarkFile::Loaded::Ok;
+  unreadable = loaded == BookmarkFile::Loaded::Unreadable;
   saveFailed = false;
+}
+
+bool ReaderBookmarks::readyToChange(const std::string& bookKey) {
+  // A card error can also look like no file at all: only a list read from the file is trusted.
+  if (!fromFile) load(bookKey);
+  saveFailed = unreadable;
+  return !unreadable;
 }
 
 void ReaderBookmarks::updatePageFlag(const BookmarkMatch& match) {
@@ -40,13 +51,17 @@ void ReaderBookmarks::add(const BookmarkEntry& entry) {
 
 bool ReaderBookmarks::save(const std::string& bookKey, const BookmarkMatch& match) {
   saveFailed = !BookmarkFile::save(bookKey, list);
+  fromFile = !saveFailed;
   if (!saveFailed) return true;
   std::vector<BookmarkEntry> saved;
-  if (BookmarkFile::load(bookKey, saved)) {
+  const auto loaded = BookmarkFile::loadChecked(bookKey, saved);
+  if (loaded == BookmarkFile::Loaded::Ok) {
     list = std::move(saved);
+    fromFile = true;
   } else if (!lastRemoved && !list.empty()) {
     list.erase(list.begin());  // the bookmark add() put first
   }
+  unreadable = loaded == BookmarkFile::Loaded::Unreadable;
   updatePageFlag(match);
   return false;
 }

@@ -3763,6 +3763,10 @@ const VerticalPage* VerticalSection::getPage(int pageIndex) const {
     return nullptr;
   }
   if (pageIndex == loadedPageIndex_) {
+    // Read while it was the last page written: the next page's start is known once that page is.
+    if (loadedPage_.nextPageTextOffset == UINT32_MAX && static_cast<size_t>(pageIndex) + 1 < pageOffsets_.size()) {
+      loadedPage_.nextPageTextOffset = getVisibleTextOffsetForPage(pageIndex + 1).value_or(UINT32_MAX);
+    }
     return &loadedPage_;
   }
 

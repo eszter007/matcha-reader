@@ -25,6 +25,11 @@ bool write(const std::string& bookPath, const std::vector<BookmarkEntry>& bookma
 }  // namespace
 
 bool BookmarkFile::load(const std::string& bookPath, std::vector<BookmarkEntry>& bookmarks, SyncState* state) {
+  return loadChecked(bookPath, bookmarks, state) == Loaded::Ok;
+}
+
+BookmarkFile::Loaded BookmarkFile::loadChecked(const std::string& bookPath, std::vector<BookmarkEntry>& bookmarks,
+                                               SyncState* state) {
   bookmarks.clear();
   if (state) *state = {};
 
@@ -32,8 +37,13 @@ bool BookmarkFile::load(const std::string& bookPath, std::vector<BookmarkEntry>&
   // serializer stay instantiated once, in PersistableStore.cpp.
   const std::string path = BookmarkUtil::getBookmarkPath(bookPath);
   JsonDocument doc;
-  if (!PersistableStoreBase::readDocFromFile(path.c_str(), doc)) {
-    return false;
+  switch (PersistableStoreBase::readDoc(path.c_str(), doc)) {
+    case PersistableStoreBase::ReadResult::Ok:
+      break;
+    case PersistableStoreBase::ReadResult::Unreadable:
+      return Loaded::Unreadable;
+    default:
+      return Loaded::None;
   }
 
   JsonArray arr = doc["bookmarks"].as<JsonArray>();
@@ -61,7 +71,7 @@ bool BookmarkFile::load(const std::string& bookPath, std::vector<BookmarkEntry>&
   if (state) readSyncState(doc, *state);
 
   LOG_DBG("BKM", "Loaded %zu bookmarks from file", bookmarks.size());
-  return true;
+  return Loaded::Ok;
 }
 
 bool BookmarkFile::save(const std::string& bookPath, const std::vector<BookmarkEntry>& bookmarks) {
@@ -69,7 +79,14 @@ bool BookmarkFile::save(const std::string& bookPath, const std::vector<BookmarkE
   SyncState state;
   {
     JsonDocument previous;
-    if (PersistableStoreBase::readDocFromFile(BookmarkUtil::getBookmarkPath(bookPath).c_str(), previous)) {
+    const std::string path = BookmarkUtil::getBookmarkPath(bookPath);
+    const auto read = PersistableStoreBase::readDoc(path.c_str(), previous);
+    if (read == PersistableStoreBase::ReadResult::Unreadable) {
+      LOG_ERR("BKM", "Cannot read %s now; not saving over it", path.c_str());
+      return false;
+    }
+    if (read == PersistableStoreBase::ReadResult::Damaged) LOG_ERR("BKM", "Replacing damaged %s", path.c_str());
+    if (read == PersistableStoreBase::ReadResult::Ok) {
       readSyncState(previous, state);
       for (JsonObjectConst obj : previous["bookmarks"].as<JsonArrayConst>()) {
         // After a first sync every removal is recorded: a renamed bookmark loses its synced

@@ -893,8 +893,7 @@ void EpubReaderActivity::onClipSelectionResult(const ClippingSource& source, con
     }
   }
   if (clipping.action == ClippingResult::Action::Bookmark) {
-    addBookmark();
-    bookmarks_.showMessage();
+    if (addBookmark()) bookmarks_.showMessage();
     requestUpdate();
     return;
   }
@@ -1357,8 +1356,7 @@ bool EpubReaderActivity::stepAutoPageTurn() {
 bool EpubReaderActivity::handleConfirmLongPress() {
   switch (SETTINGS.longPressMenuFunction) {
     case CrossPointSettings::LP_MENU_BOOKMARK:
-      addBookmark();
-      bookmarks_.showMessage();
+      if (addBookmark()) bookmarks_.showMessage();
       requestUpdate();
       break;
     case CrossPointSettings::LP_MENU_KOSYNC:
@@ -7711,8 +7709,7 @@ void EpubReaderActivity::runOverlayLeafAction(const EpubReaderMenuActivity::Menu
   if (action == MA::TOGGLE_BOOKMARK) {
     // No child activity here to trigger the re-render the list menu relies on:
     // show the same confirmation popup the long-press path does.
-    addBookmark();
-    bookmarks_.showMessage();
+    if (addBookmark()) bookmarks_.showMessage();
     requestUpdate();
     return;
   }
@@ -7832,10 +7829,11 @@ void EpubReaderActivity::loadCachedBookmarks() {
   updateBookmarkFlag();
 }
 
-void EpubReaderActivity::addBookmark() {
+bool EpubReaderActivity::addBookmark() {
   if (!chapter() || !epub) {
-    return;
+    return false;
   }
+  if (!bookmarks_.readyToChange(epub->getPath())) return true;
   const int curPage = shownPage(-1);
   LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, curPage);
   int currentPage;
@@ -7885,12 +7883,12 @@ void EpubReaderActivity::addBookmark() {
     LOG_ERR("ERS", "Failed to save bookmarks");
   }
   requestUpdate();
+  return true;
 }
 
 void EpubReaderActivity::toggleBookmarkWithMessage() {
   if (bookmarks_.messageVisible()) return;
-  addBookmark();
-  bookmarks_.showMessage();
+  if (addBookmark()) bookmarks_.showMessage();
   requestUpdate();
 }
 
