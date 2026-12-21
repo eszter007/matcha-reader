@@ -59,6 +59,9 @@ inline bool isVerticalBlockTag(const char* name) {
   return isTagIn(name, HEADER_TAGS) || (isTagIn(name, BLOCK_TAGS) && !isTagIn(name, HORIZONTAL_ONLY_BLOCK_TAGS));
 }
 
+// The white space of HTML text that collapses to one space (XML allows no form feed).
+inline bool isHtmlSpace(const char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
 // An attribute's value, or null. `atts` are expat's names and values in turn, ending with a null.
 // Attribute names ignore case in HTML: HREF= is href=.
 inline const char* attribute(const char* const* atts, const char* name) {

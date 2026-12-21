@@ -108,3 +108,8 @@ TEST(ParserRules, SpanIdsAndIdsPastTheCapAreNotKept) {
   EXPECT_FALSE(keepsAnchor("span", 0));
   EXPECT_FALSE(keepsAnchor("SPAN", 0));
 }
+
+TEST(ParserRules, HtmlSpace) {
+  for (const char c : {' ', '\t', '\n', '\r'}) EXPECT_TRUE(isHtmlSpace(c)) << static_cast<int>(c);
+  for (const char c : {'a', '\0', '\x0b', static_cast<char>(0xA0)}) EXPECT_FALSE(isHtmlSpace(c)) << static_cast<int>(c);
+}

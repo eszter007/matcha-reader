@@ -51,6 +51,7 @@ constexpr size_t TEXT_BLOCK_SOFT_FLUSH_WORDS_WITH_CSS = 320;
 
 using parser_rules::BLOCK_TAGS;
 using parser_rules::HEADER_TAGS;
+using parser_rules::isHtmlSpace;
 
 // Reuse serializable PageLine/PageHorizontalRule elements for a small grid.
 constexpr int16_t TABLE_CELL_HORIZONTAL_PADDING = 4;
@@ -89,24 +90,22 @@ const char* emphasisMarkUtf8(const CssTextEmphasis e) {
 constexpr const char* UNDERLINE_TAGS[] = {"u", "ins"};
 constexpr const char* LINETHROUGH_TAGS[] = {"del", "s", "strike"};
 
-bool isWhitespace(const char c) { return c == ' ' || c == '\r' || c == '\n' || c == '\t'; }
-
 std::string trimAndNormalize(const std::string& str) {
   if (str.empty()) return "";
   size_t start = 0;
-  while (start < str.size() && isWhitespace(str[start])) {
+  while (start < str.size() && isHtmlSpace(str[start])) {
     start++;
   }
   if (start == str.size()) return "";
   size_t end = str.size() - 1;
-  while (end > start && isWhitespace(str[end])) {
+  while (end > start && isHtmlSpace(str[end])) {
     end--;
   }
   std::string result;
   result.reserve(end - start + 1);
   bool inSpace = false;
   for (size_t i = start; i <= end; i++) {
-    if (isWhitespace(str[i])) {
+    if (isHtmlSpace(str[i])) {
       if (!inSpace) {
         result.push_back(' ');
         inSpace = true;
@@ -2948,7 +2947,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
   if (self->table.depth() == 1 && !self->table.inCell()) {
     bool onlyWhitespace = true;
     for (int i = 0; i < len; ++i) {
-      if (!isWhitespace(s[i])) {
+      if (!isHtmlSpace(s[i])) {
         onlyWhitespace = false;
         break;
       }
@@ -2984,7 +2983,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
       nextCodepointOffset++;
     }
 
-    if (isWhitespace(s[i]) && self->preserveWhitespaceActive()) {
+    if (isHtmlSpace(s[i]) && self->preserveWhitespaceActive()) {
       if (self->partWordBufferIndex > 0) {
         self->flushPartWordBuffer();
       }
@@ -3005,7 +3004,7 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     if (self->preSpaceRun > 0) self->emitPreservedSpaces(codepointOffset);
     self->preJustOpened = false;
 
-    if (isWhitespace(s[i])) {
+    if (isHtmlSpace(s[i])) {
       // Currently looking at whitespace, if there's anything in the partWordBuffer, flush it
       if (self->partWordBufferIndex > 0) {
         self->flushPartWordBuffer();

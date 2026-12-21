@@ -1444,10 +1444,7 @@ struct TextExtractor {
         self->currentTextOffset = offsetOfThisRun;
       } else if (self->currentText.empty()) {
         int firstInk = 0;
-        while (firstInk < len &&
-               (s[firstInk] == '\n' || s[firstInk] == '\r' || s[firstInk] == '\t' || s[firstInk] == ' ')) {
-          firstInk++;
-        }
+        while (firstInk < len && parser_rules::isHtmlSpace(s[firstInk])) firstInk++;
         // Spaces left out before a run that goes on from splitRun() count for its size.
         if (self->splitBytes > 0) self->splitBytes += static_cast<size_t>(firstInk);
         if (firstInk == len) {
