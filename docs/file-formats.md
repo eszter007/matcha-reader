@@ -103,6 +103,12 @@ Lives beside `css_rules.cache` in the book's cache directory. It holds the verti
 table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
 scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
 
+### Version 6
+
+Layout unchanged. Bits 5 and 6 of the list type byte hold `font-weight` + 1: 1 for normal, 2 for bold (`bold`,
+`bolder` or 700 and up), 0 when the rule does not set it. Bit 5 alone held bold before, so `font-weight: normal`
+was lost.
+
 ### Version 5
 
 Layout unchanged. The block alignment byte keeps the alignment in bits 0 and 1 and `white-space` in bits 2 and 3,
@@ -828,6 +834,12 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 174
+
+No change to the records. `font-weight: normal` clears bold set by CSS: from a later or more specific rule, a
+`style` attribute or an inner element, as in horizontal text. `<b>` and `<strong>` stay bold. Text offsets are the
+same as before. Cached chapters are laid out again.
 
 ### Version 173
 

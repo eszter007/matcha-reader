@@ -1034,6 +1034,33 @@ TEST_F(VerticalChapter, FontWeightFromTheBookIsBold) {
   EXPECT_FALSE(boldOf(U'二'));
 }
 
+// font-weight: normal clears bold as in horizontal text: a later rule for the same selector, a more
+// specific rule, a style attribute, or an inner element. <b> stays bold.
+TEST_F(VerticalChapter, FontWeightNormalClearsBold) {
+  const auto boldOf = [this](const char32_t cp) {
+    for (const VerticalGlyph& g : section->getPage(0)->glyphs) {
+      if (g.codepoint == static_cast<uint32_t>(cp)) return (g.style & 1) != 0;
+    }
+    ADD_FAILURE() << "no glyph";
+    return false;
+  };
+  build(
+      "<p>一<span class=\"w\">二</span><span class=\"b n\">三</span><span class=\"b\" "
+      "style=\"font-weight:normal\">四</span><span class=\"b\">五<span "
+      "class=\"n\">六</span>七</span><b><span class=\"n\">八</span></b><span class=\"b\">九</span></p>",
+      ".w{font-weight:bold} .w{font-weight:normal} span.n{font-weight:normal} .n{font-weight:bold} "
+      ".b{font-weight:bold}");
+  EXPECT_FALSE(boldOf(U'一'));
+  EXPECT_FALSE(boldOf(U'二'));  // a later rule for the same selector
+  EXPECT_FALSE(boldOf(U'三'));  // span.n is more specific than .b and .n
+  EXPECT_FALSE(boldOf(U'四'));  // style=""
+  EXPECT_TRUE(boldOf(U'五'));
+  EXPECT_FALSE(boldOf(U'六'));  // an inner element
+  EXPECT_TRUE(boldOf(U'七'));
+  EXPECT_TRUE(boldOf(U'八'));  // inside <b>
+  EXPECT_TRUE(boldOf(U'九'));
+}
+
 // A marker longer than a column goes on at the head of the next one, and the text after it.
 TEST_F(VerticalChapter, AMarkerLongerThanTheColumnWraps) {
   viewportHeight = 100;  // 5 cells

@@ -2009,7 +2009,9 @@ CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& cs
   if (css.defined.fontFamily) vs.fontSlot = bookfonts::slotForFamily(css.fontFamilyKey);
   if (css.hasListStyleType()) vs.listTypePlus1 = static_cast<uint8_t>(static_cast<uint8_t>(css.listStyleType) + 1);
   if (css.hasWhiteSpace()) vs.whiteSpacePlus1 = static_cast<uint8_t>(static_cast<uint8_t>(css.whiteSpace()) + 1);
-  vs.bold = css.hasFontWeight() && css.fontWeight == CssFontWeight::Bold;
+  if (css.hasFontWeight() && css.fontWeight != CssFontWeight::Inherit) {
+    vs.weightPlus1 = static_cast<uint8_t>(static_cast<uint8_t>(css.fontWeight) + 1);
+  }
   return vs;
 }
 
@@ -2068,7 +2070,7 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
     if (vs.fontSlot != 0) existing.fontSlot = vs.fontSlot;
     if (vs.listTypePlus1 != 0) existing.listTypePlus1 = vs.listTypePlus1;
     if (vs.whiteSpacePlus1 != 0) existing.whiteSpacePlus1 = vs.whiteSpacePlus1;
-    if (vs.bold) existing.bold = true;
+    if (vs.weightPlus1 != 0) existing.weightPlus1 = vs.weightPlus1;
     if (vs.fontScale32 != 0) {
       existing.fontScale32 = vs.fontScale32;
       existing.fontScaleOfParent = vs.fontScaleOfParent;
