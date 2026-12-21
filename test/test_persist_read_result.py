@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "lib/Serialization/PersistableStore.cpp").read_text()
-start = source.index("namespace {\nconstexpr size_t READ_LIMIT_BYTES")
+start = source.rindex("namespace {", 0, source.index("size_t sizeOf("))
 helpers = source[start : source.index("}  // namespace\n", start) + len("}  // namespace\n")]
 start = source.index("PersistableStoreBase::ReadResult PersistableStoreBase::readDoc(")
 read_doc = source[start : source.index("\n}\n", start) + 3]
@@ -89,6 +89,10 @@ int main() {
   Storage.files.clear();
   Storage.files["/b.json.bak"] = "{}";
   assert(read() == R::Ok);  // the old file a stopped save kept
+  Storage.files["/b.json.bak"] = "{";
+  assert(read() == R::Damaged);
+  Storage.files["/b.json.bak"] = "";
+  assert(read() == R::Damaged);
   Storage.files.clear();
 
   Storage.files["/b.json"] = "{\"a\":1}";

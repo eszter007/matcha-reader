@@ -45,22 +45,25 @@ bool PersistableStoreBase::writeDocToFile(const char* path, const JsonDocument& 
 
 PersistableStoreBase::ReadResult PersistableStoreBase::readDoc(const char* path, JsonDocument& doc) {
   const char* readPath = path;
-  String tmp;
+  const char* filePath = path;  // the file readFile(readPath) reads
+  String other;
   if (!Storage.exists(path)) {
     // writeFile() moves <path> to <path>.bak and renames a complete <path>.tmp into place. A stop
     // between the two leaves the new copy; when only the .bak is left, readFile(path) reads it.
-    tmp = String(path) + ".tmp";
-    if (Storage.exists(tmp.c_str())) {
-      LOG_INF("PERSIST", "Recovering %s from %s", path, tmp.c_str());
-      readPath = tmp.c_str();
-    } else if (!Storage.exists((String(path) + ".bak").c_str())) {
-      return ReadResult::Missing;  // Expected on first boot -- not an error.
+    other = String(path) + ".tmp";
+    if (Storage.exists(other.c_str())) {
+      LOG_INF("PERSIST", "Recovering %s from %s", path, other.c_str());
+      readPath = filePath = other.c_str();
+    } else {
+      other = String(path) + ".bak";
+      if (!Storage.exists(other.c_str())) return ReadResult::Missing;  // Expected on first boot -- not an error.
+      filePath = other.c_str();
     }
   }
   const String json = Storage.readFile(readPath);
   if (json.isEmpty()) {
     // readFile() returns nothing for an empty file, one over its size limit, low heap and a card error.
-    const size_t size = sizeOf(readPath);
+    const size_t size = sizeOf(filePath);
     LOG_ERR("PERSIST", "Failed to read %s (empty)", path);
     return size == 0 || (size != SIZE_MAX && size > READ_LIMIT_BYTES) ? ReadResult::Damaged : ReadResult::Unreadable;
   }
@@ -68,7 +71,7 @@ PersistableStoreBase::ReadResult PersistableStoreBase::readDoc(const char* path,
   if (error) {
     LOG_ERR("PERSIST", "JSON parse error in %s: %s", path, error.c_str());
     // Text cut short by a card error does not parse either, but reads whole the next time.
-    if (error == DeserializationError::NoMemory || json.length() != sizeOf(readPath)) {
+    if (error == DeserializationError::NoMemory || json.length() != sizeOf(filePath)) {
       return ReadResult::Unreadable;
     }
     return ReadResult::Damaged;
