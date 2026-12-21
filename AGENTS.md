@@ -579,7 +579,7 @@ void onExit()   { /* free: vTaskDelete, free buffer, close member FsFiles */ Act
 
 ### Global Font Loading
 
-**Source**: [src/main.cpp:40-115](src/main.cpp)
+**Source**: [src/FontSetup.cpp](src/FontSetup.cpp)
 
 **All fonts are loaded as global static objects** at firmware startup:
 
@@ -886,7 +886,7 @@ renderer.drawText(FONT_UI, x, y, tr(STR_LOADING), true);
 
 1. Place source fonts in `lib/EpdFont/fontsrc/` (gitignored)
 2. Run conversion script (see `lib/EpdFont/README`)
-3. Update global font objects in `src/main.cpp:40-115`
+3. Update the global font objects and `setupFonts()` in `src/FontSetup.cpp`
 4. Add font ID constant to `src/fontIds.h`
 
 ---

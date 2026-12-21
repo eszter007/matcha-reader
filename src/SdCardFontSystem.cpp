@@ -198,7 +198,7 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   builtinUiFonts_[0] = &small;
   builtinUiFonts_[1] = &ui10;
   builtinUiFonts_[2] = &ui12;
-  // The built-in jōyō-subset fallback installed by main.cpp -- the floor we return to when
+  // The built-in jōyō-subset fallback installed by setupFonts() -- the floor we return to when
   // no CJK-capable SD font is available.
   defaultGlobalFallback_ = EpdFontFamily::getGlobalFallback();
   refreshRegistry();

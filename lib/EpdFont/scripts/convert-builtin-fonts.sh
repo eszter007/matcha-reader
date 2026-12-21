@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")"
 
 READER_FONT_STYLES=("Regular" "Italic" "Bold" "BoldItalic")
-# 16 and 18pt draw the 14pt face enlarged (FaceScale in main.cpp); no cuts are generated.
+# 16 and 18pt draw the 14pt face enlarged (FaceScale in src/FontSetup.cpp); no cuts are generated.
 NOTOSERIF_FONT_SIZES=(12 14)
 
 for size in ${NOTOSERIF_FONT_SIZES[@]}; do

@@ -12,7 +12,7 @@
 // below, or the .cpfont files a user installed for an SD family.
 
 // The sizes the built-in Noto Serif / Noto Sans rows offer (see the global font objects in
-// main.cpp). Only BUILTIN_NATIVE_POINT_SIZES are compiled-in cuts; the rest draw the 14pt face
+// FontSetup.cpp). Only BUILTIN_NATIVE_POINT_SIZES are compiled-in cuts; the rest draw the 14pt face
 // enlarged, unless an SD stand-in family ships a real cut (SdCardFontSystem::faceShipsSize).
 inline constexpr uint8_t BUILTIN_READER_POINT_SIZES[] = {12, 14, 16, 18};
 inline constexpr uint8_t BUILTIN_NATIVE_POINT_SIZES[] = {12, 14};

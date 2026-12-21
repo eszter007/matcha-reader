@@ -13,7 +13,7 @@
  *
  * The result is snapped to a size that is actually resident. Every distinct size on a page
  * is a separate loaded font, so the candidate set is deliberately tiny: the built-in Noto
- * families ship at 12/14/16/18pt and all four are registered at boot (main.cpp), which caps
+ * families ship at 12/14/16/18pt and all four are registered at boot (FontSetup.cpp), which caps
  * a chapter at three sizes beyond the body size no matter how many font-size declarations
  * the book carries.
  */
