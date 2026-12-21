@@ -14,4 +14,6 @@ struct HalMemory {
     const size_t available = fake::syncHeap - (fake::syncBufferAllocated ? 16384 : 0);
     return {available, available};
   }
+  static size_t largestBlockFor(size_t) { return getDefaultHeap().largestBlockBytes; }
+  static size_t freeBytesFor(size_t) { return getDefaultHeap().freeBytes; }
 };

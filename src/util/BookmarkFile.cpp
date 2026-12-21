@@ -1,23 +1,57 @@
 #include "BookmarkFile.h"
 
 #include <ArduinoJson.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <PersistableStore.h>
 
 #include <algorithm>
+#include <cstring>
 
 #include "BookmarkUtil.h"
 
 namespace {
 constexpr size_t MAX_FILE_BYTES = PersistableStoreBase::READ_FILE_MAX_BYTES;  // larger files do not read back
+// Left free after a list is built from the parsed file.
+constexpr size_t LIST_HEAP_HEADROOM = 4096;
+// A heap block's overhead, counted for each string the list allocates.
+constexpr size_t STRING_BLOCK_OVERHEAD = 16;
 
-void readSyncState(const JsonDocument& doc, BookmarkFile::SyncState& state) {
+// True when the heap has room for a vector of `count` items of `itemBytes`. Vectors use plain new, which
+// aborts when it fails (no exceptions).
+bool vectorFits(const size_t count, const size_t itemBytes) {
+  const size_t bytes = count * itemBytes;
+  return count == 0 || HalMemory::largestBlockFor(bytes) >= bytes + LIST_HEAP_HEADROOM;
+}
+
+// True when the heap has room for the bookmark list built from `arr`: its vector and its strings.
+bool listFits(JsonArrayConst arr) {
+  if (arr.size() == 0) return true;
+  const size_t listBytes = arr.size() * sizeof(BookmarkEntry);
+  size_t stringBytes = 0;
+  for (JsonObjectConst obj : arr) {
+    for (const char* key : {"xpath", "summary", "name"}) {
+      stringBytes += strlen(obj[key] | "") + 1 + STRING_BLOCK_OVERHEAD;
+    }
+  }
+  return vectorFits(arr.size(), sizeof(BookmarkEntry)) &&
+         HalMemory::freeBytesFor(listBytes) >= listBytes + stringBytes + LIST_HEAP_HEADROOM;
+}
+
+// False when the heap has no room for the removed ids, plus `more` that the caller adds once the book
+// has an account.
+bool readSyncState(const JsonDocument& doc, BookmarkFile::SyncState& state, const size_t more = 0) {
   state.account = doc["acct"] | "";
-  for (JsonVariantConst item : doc["del"].as<JsonArrayConst>()) {
+  const JsonArrayConst deleted = doc["del"].as<JsonArrayConst>();
+  const size_t count = deleted.size() + (state.account.empty() ? 0 : more);
+  if (!vectorFits(count, sizeof(uint64_t))) return false;
+  state.deleted.reserve(count);
+  for (JsonVariantConst item : deleted) {
     uint64_t id;
     if (BookmarkUtil::parseSyncId(item | "", id)) state.deleted.push_back(id);
   }
+  return true;
 }
 
 bool write(const std::string& bookPath, const std::vector<BookmarkEntry>& bookmarks,
@@ -47,6 +81,10 @@ BookmarkFile::Loaded BookmarkFile::loadChecked(const std::string& bookPath, std:
   }
 
   JsonArray arr = doc["bookmarks"].as<JsonArray>();
+  if (!listFits(arr)) {
+    LOG_ERR("BKM", "No heap for %zu bookmarks of %s", arr.size(), path.c_str());
+    return Loaded::Unreadable;
+  }
   bookmarks.reserve(arr.size());
   for (JsonObject obj : arr) {
     bookmarks.emplace_back();
@@ -68,7 +106,11 @@ BookmarkFile::Loaded BookmarkFile::loadChecked(const std::string& bookPath, std:
     }
     bookmark.synced = obj["sy"] | false;
   }
-  if (state) readSyncState(doc, *state);
+  if (state && !readSyncState(doc, *state)) {
+    LOG_ERR("BKM", "No heap for the sync state of %s", path.c_str());
+    bookmarks = {};
+    return Loaded::Unreadable;
+  }
 
   LOG_DBG("BKM", "Loaded %zu bookmarks from file", bookmarks.size());
   return Loaded::Ok;
@@ -87,8 +129,13 @@ bool BookmarkFile::save(const std::string& bookPath, const std::vector<BookmarkE
     }
     if (read == PersistableStoreBase::ReadResult::Damaged) LOG_ERR("BKM", "Replacing damaged %s", path.c_str());
     if (read == PersistableStoreBase::ReadResult::Ok) {
-      readSyncState(previous, state);
-      for (JsonObjectConst obj : previous["bookmarks"].as<JsonArrayConst>()) {
+      const JsonArrayConst previousList = previous["bookmarks"].as<JsonArrayConst>();
+      // Each bookmark of the file can add one removed id below.
+      if (!readSyncState(previous, state, previousList.size())) {
+        LOG_ERR("BKM", "No heap for the sync state of %s; not saving over it", path.c_str());
+        return false;
+      }
+      for (JsonObjectConst obj : previousList) {
         // After a first sync every removal is recorded: a renamed bookmark loses its synced
         // flag while the server still holds it, and deleting an unknown id is harmless there.
         const char* xpath = obj["xpath"] | "";

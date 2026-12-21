@@ -26,7 +26,8 @@ Loaded loadChecked(const std::string& bookPath, std::vector<BookmarkEntry>& book
 
 // Saves the bookmarks for bookPath, creating the bookmarks directory as needed.
 // Once the book has been synced, a bookmark missing from the list is recorded as a pending deletion.
-// Fails without writing while the file is Unreadable: the list was not made from it.
+// Fails without writing while the file is Unreadable (the list was not made from it) or the heap cannot
+// hold its removed ids.
 bool save(const std::string& bookPath, const std::vector<BookmarkEntry>& bookmarks);
 
 // Saves the list a sync with account produced and clears the pending deletions.
