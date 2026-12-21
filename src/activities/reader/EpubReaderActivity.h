@@ -873,7 +873,9 @@ class EpubReaderActivity final : public ReaderActivity {
   bool skipPages(int amount) override;
   void interruptBackgroundWork() override { imageWarmInputStamp_.fetch_add(1, std::memory_order_relaxed); }
   void loadCachedBookmarks();
-  void addBookmark();
+  // Toggles the bookmark on the shown page. False when there is no page to mark, so no message to show;
+  // true also when the bookmarks could not be read, for the failure message.
+  bool addBookmark();
   // Adds or removes the page's bookmark and shows the message; ignored while a message is up.
   void toggleBookmarkWithMessage();
   void updateBookmarkFlag();
