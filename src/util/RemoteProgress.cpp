@@ -20,6 +20,10 @@ constexpr size_t HEADER_BYTES = 1 + 4 + 8 + 2;
 constexpr size_t ENTRY_BYTES = sizeof(uint32_t) + 1;
 
 std::string indexPath() { return sdsystem::path("remote_progress.idx"); }
+// Version, account key, many-changed flag, walks cut short, count, then the keys.
+std::string changesPath() { return sdsystem::path("remote_progress.chg"); }
+constexpr uint8_t CHANGES_VERSION = 1;
+constexpr size_t CHANGES_HEADER_BYTES = 1 + 4 + 1 + 1 + 2;
 
 bool fits(const size_t count) {
   return HalMemory::getDefaultHeap().largestBlockBytes >= count * sizeof(uint32_t) + 1024;
@@ -279,7 +283,97 @@ bool Feed::begin(const uint32_t accountKey) {
     keys.reserve(1024);
     percents.reserve(1024);
   }
+  loadKeptChanges();
   return true;
+}
+
+void Feed::loadKeptChanges() {
+  const std::string path = changesPath();
+  if (!Storage.exists(path.c_str())) return;
+  keptOnCard = true;
+  HalFile f;
+  uint8_t head[CHANGES_HEADER_BYTES] = {};
+  const bool headRead =
+      Storage.openFileForRead("RPROG", path, f) && f.read(head, sizeof(head)) == static_cast<int>(sizeof(head));
+  uint32_t keptAccount;
+  uint16_t count;
+  memcpy(&keptAccount, head + 1, sizeof(keptAccount));
+  memcpy(&count, head + 7, sizeof(count));
+  const bool valid = headRead && head[0] == CHANGES_VERSION && count <= MAX_CHANGED &&
+                     f.size() == CHANGES_HEADER_BYTES + count * sizeof(uint32_t);
+  if (valid && keptAccount != account) return;  // another account's books
+  if (valid) cutWalks = head[6];
+  if (valid && head[5] != 0) {
+    manyChanged = keptMany = true;
+    return;
+  }
+  if (valid && fits(MAX_CHANGED)) {
+    changedKeys.reserve(MAX_CHANGED);
+    changedKeys.resize(count);
+    if (!count || f.read(reinterpret_cast<uint8_t*>(changedKeys.data()), count * sizeof(uint32_t)) ==
+                      static_cast<int>(count * sizeof(uint32_t))) {
+      keptCount = count;
+      return;
+    }
+    changedKeys.clear();
+  }
+  // Damaged, or not readable now (card error, low heap): every book counts as changed until a walk sees
+  // the whole card. That costs fetches, bounded per sync, and no memory.
+  LOG_ERR("RPROG", "Kept changes not read; every book counts as changed");
+  manyChanged = true;
+}
+
+bool Feed::writeKeptChanges() {
+  HalFile f;
+  if (!Storage.openFileForWrite("RPROG", changesPath(), f)) return false;
+  keptOnCard = true;
+  uint8_t head[CHANGES_HEADER_BYTES];
+  const auto count = static_cast<uint16_t>(manyChanged ? 0 : changedKeys.size());
+  head[0] = CHANGES_VERSION;
+  memcpy(head + 1, &account, sizeof(account));
+  head[5] = manyChanged ? 1 : 0;
+  head[6] = cutWalks;
+  memcpy(head + 7, &count, sizeof(count));
+  if (f.write(head, sizeof(head)) != sizeof(head) ||
+      (count && f.write(reinterpret_cast<const uint8_t*>(changedKeys.data()), count * sizeof(uint32_t)) !=
+                    count * sizeof(uint32_t))) {
+    LOG_ERR("RPROG", "Changed books not kept");
+    return false;
+  }
+  keptCount = changedKeys.size();
+  keptMany = manyChanged;
+  return true;
+}
+
+bool Feed::keepChanges() {
+  if (changedKeys.size() == keptCount && manyChanged == keptMany) return true;  // the card has them
+  return writeKeptChanges();
+}
+
+void Feed::walkEnded(const bool sawWholeCard) {
+  if (sawWholeCard) {
+    dropKeptChanges();
+  } else {
+    keepAfterCutWalk();
+  }
+}
+
+void Feed::dropKeptChanges() {
+  if (keptOnCard && Storage.exists(changesPath().c_str())) Storage.remove(changesPath().c_str());
+  keptOnCard = false;
+  keptCount = 0;
+  keptMany = false;
+  cutWalks = 0;
+}
+
+void Feed::keepAfterCutWalk() {
+  if (!keptOnCard && changedKeys.empty() && !manyChanged) return;  // nothing changed to see again
+  if (++cutWalks >= MAX_CUT_WALKS) {
+    LOG_ERR("RPROG", "Walk of the card cut short %u times; kept changes dropped", cutWalks);
+    dropKeptChanges();
+    return;
+  }
+  writeKeptChanges();
 }
 
 int Feed::percent(const std::string& path) const {
@@ -305,10 +399,13 @@ bool Feed::changed(const std::string& path) const {
 bool Feed::set(const uint32_t key, const uint8_t percent) {
   if (!manyChanged) {
     if (changedKeys.capacity() == 0 && fits(MAX_CHANGED)) changedKeys.reserve(MAX_CHANGED);
-    if (changedKeys.size() < changedKeys.capacity()) {
-      changedKeys.push_back(key);
-    } else {
-      manyChanged = true;
+    // Once per book: a later page or a kept change may name it again.
+    if (std::find(changedKeys.begin(), changedKeys.end(), key) == changedKeys.end()) {
+      if (changedKeys.size() < changedKeys.capacity()) {
+        changedKeys.push_back(key);
+      } else {
+        manyChanged = true;
+      }
     }
   }
   const auto pos = std::lower_bound(keys.begin(), keys.end(), key) - keys.begin();

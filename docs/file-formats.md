@@ -1370,3 +1370,47 @@ Per book, in the book's cache folder. Each spine file's readable character count
 
 The file is ignored, and the book counted again, when the version, the spine count or the book size differs. Counts come from the chapter's layout when it exists, otherwise from an idle pass over the raw XHTML, which does not apply CSS.
 
+
+## Progress from other devices (`remote_progress.idx`, `remote_progress.chg`, `synced.bin`)
+
+Written during an Insights sync by `src/util/RemoteProgress.cpp` and `src/util/SyncedPosition.cpp`.
+All numbers are little-endian.
+
+`remote_progress.idx`, in the system folder: each book's newest progress on any device, for the
+Library and Home badges.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | u8 | Version (1) |
+| 1 | u32 | Sync account key |
+| 5 | u64 | Feed cursor: changes up to here are applied |
+| 13 | u16 | Book count |
+| 15 | u32 × count | Document keys (first 32 bits of the document hash), sorted |
+| | u8 × count | Percent per key, in the same order |
+
+`remote_progress.chg`, in the system folder: the books the feed named as changed, kept until a walk of
+the card has seen them all, so a walk cut short does not leave a book with an old position. Removed
+after a full walk, and after 3 walks in a row that were cut short.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | u8 | Version (1) |
+| 1 | u32 | Sync account key; a file of another account is not used |
+| 5 | u8 | 1 when more books changed than fit: every book counts as changed (the key count is then 0) |
+| 6 | u8 | Walks in a row cut short since the last walk that saw the whole card |
+| 7 | u16 | Key count (at most 256) |
+| 9 | u32 × count | Document keys |
+
+A damaged file, or one that cannot be read, counts every book as changed.
+
+`synced.bin`, per book in the book's cache folder: the exact position fetched from the server.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | u8 | Version (2) |
+| 1 | f32 | Percentage, 0 to 1 |
+| 5 | u8 | 1 when matched through a twin file: only the share of the book carries over |
+| 6 | u8 | Flags: bit 0 offered once (applied, declined or overtaken), bit 1 stale (the server's record changed; fetched again, not offered) |
+| 7 | u32 | Sync account key |
+| 11 | u16 | Position length |
+| 13 | bytes | Position: an XPath, or a page number |

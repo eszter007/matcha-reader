@@ -30,6 +30,7 @@ uint32_t pageOf(const Position& position, uint32_t pageCount);
 
 // For every book on the card `feed` shows further ahead than this reader's own progress, fetches its exact
 // position from the sync server and keeps it for the next open. Runs online, after the feed is pulled.
-void fetchAhead(const remoteProgress::Feed& feed);
+// False when the walk of the card was cut short (low heap): some changed books were not seen.
+[[nodiscard]] bool fetchAhead(const remoteProgress::Feed& feed);
 
 }  // namespace syncedPosition

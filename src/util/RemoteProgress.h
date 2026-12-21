@@ -86,14 +86,31 @@ class Feed {
   bool save() const;
   // The book's percent elsewhere after this sync, -1 when the index does not have it.
   int percent(const std::string& path) const;
-  // Whether this sync's pages named the book: its position may have moved within the same percent.
+  // Whether this sync's pages, or those of an earlier sync whose walk of the card did not finish, named the
+  // book: its position may have moved within the same percent.
   bool changed(const std::string& path) const;
+  // Keeps the changed books on the card until a walk of the card has seen them all; begin() reads them back.
+  // False when they could not be written.
+  bool keepChanges();
+  // After the walk of the card: a full walk removes the kept changes. After MAX_CUT_WALKS walks in a row
+  // cut short they are dropped too: a walk that never ends would fetch the same books on every sync.
+  void walkEnded(bool sawWholeCard);
+  static constexpr uint8_t MAX_CUT_WALKS = 3;
 
  private:
-  // Keys this sync's pages named, up to MAX_CHANGED; past that every book counts as changed.
+  void loadKeptChanges();
+  bool writeKeptChanges();
+  void dropKeptChanges();
+  void keepAfterCutWalk();
+
+  // Keys this sync's pages or the kept file named, up to MAX_CHANGED; past that every book counts as changed.
   static constexpr size_t MAX_CHANGED = 256;
   std::vector<uint32_t> changedKeys;
   bool manyChanged = false;
+  size_t keptCount = 0;  // changed keys the card holds
+  bool keptMany = false;
+  bool keptOnCard = false;
+  uint8_t cutWalks = 0;  // walks cut short since the kept books were last seen in full
   uint32_t account = 0;
   uint64_t feedCursor = 0;
   bool full = false;

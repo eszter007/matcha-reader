@@ -3565,8 +3565,9 @@ async function uploadFile() {
   try {
     usedFileNames = await fetchExistingUploadNames();
   } catch (error) {
+    console.error('Failed to check existing files:', error);
     isUploadInProgress = false;
-    showWebAlert('Failed to check existing files: ' + error.message);
+    showWebAlert('Failed to check the files already in this folder. Nothing was uploaded. Please try again.');
     return;
   }
 

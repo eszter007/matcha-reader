@@ -41,7 +41,8 @@ std::string BookmarkUtil::sanitizeBookmarkSummary(std::string summary) {
       summary.end());
   // Cut on a character boundary; this also drops a split character left by older firmware.
   summary.resize(utf8SafeTruncateBuffer(summary.data(), std::min<int>(summary.size(), 72)));
-  return summary;
+  // A copy of its own size: the cut string keeps the capacity of the whole text it was given.
+  return std::string(summary);
 }
 
 uint64_t BookmarkUtil::syncId(const std::string& xpath) {

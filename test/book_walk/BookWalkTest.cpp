@@ -1,0 +1,257 @@
+#include <HalStorage.h>
+#include <gtest/gtest.h>
+
+#include <string>
+
+#include "FakeHash.h"
+#include "KOReaderSyncClient.h"
+#include "RecentBooksStore.h"
+#include "SdSystemDir.h"
+#include "stats/StatsSync.h"
+#include "util/BookProgress.h"
+#include "util/BookWalk.h"
+#include "util/BookmarkUtil.h"
+#include "util/RemoteProgress.h"
+#include "util/RenameWithState.h"
+#include "util/SyncedPosition.h"
+
+namespace {
+
+uint32_t feedKey(const std::string& path) {
+  const std::string hex = fakeHashHex(fakeBaseName(path));
+  return remoteProgress::keyOf(hex.data(), hex.size());
+}
+
+void serve(const std::string& path, const char* progress, const float percentage) {
+  fake::serverProgress[fakeHashHex(fakeBaseName(path))] = {progress, percentage};
+}
+
+// What the reader would offer on open: empty when nothing is to be offered.
+std::string offered(const std::string& path) {
+  syncedPosition::Position position;
+  return syncedPosition::load(path, position) ? position.progress : std::string();
+}
+
+// One sync's progress side: the feed's changes, then the walk of the card.
+// One sync: the feed names `changedBooks` at `percent`, then the walk fetches.
+bool sync(std::initializer_list<std::string> changedBooks, const int percent = 50) {
+  remoteProgress::Feed feed;
+  EXPECT_TRUE(feed.begin(statsSync::accountKey()));
+  for (const auto& path : changedBooks) EXPECT_TRUE(feed.set(feedKey(path), percent));
+  if (changedBooks.size() > 0) {
+    feed.advance(feed.cursor() + 1);
+    EXPECT_TRUE(feed.keepChanges() && feed.save());
+  }
+  const bool complete = syncedPosition::fetchAhead(feed);
+  feed.walkEnded(complete);
+  return complete;
+}
+
+const std::string KEPT_CHANGES = sdsystem::path("remote_progress.chg");
+
+class BookWalkTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    fake::reset();
+    fake::serverProgress.clear();
+    fake::progressRequests = 0;
+    fake::ownProgress.clear();
+    fakeRecentBooks.moved.clear();
+  }
+};
+
+}  // namespace
+
+TEST_F(BookWalkTest, ABookMissedByACutWalkIsRefreshedByTheNextSync) {
+  const std::string seen = "/c/a.epub";
+  const std::string missed = "/c/b.epub";
+  fake::add(seen);
+  fake::add(missed);
+  serve(missed, "old", 0.3f);
+  ASSERT_TRUE(sync({missed}));
+  ASSERT_EQ(offered(missed), "old");
+
+  // Both move on elsewhere; the walk of /c ends after its first book.
+  serve(seen, "new-a", 0.5f);
+  serve(missed, "new-b", 0.5f);
+  fake::cutListingPath = "/c";
+  EXPECT_FALSE(sync({seen, missed}));
+  EXPECT_EQ(offered(seen), "new-a");
+  EXPECT_EQ(offered(missed), "old");
+  EXPECT_TRUE(Storage.exists(KEPT_CHANGES.c_str()));
+
+  // Declined on open before the next sync, which has no new changes and walks the whole card.
+  syncedPosition::dismiss(seen);
+  fake::cutListingPath.clear();
+  EXPECT_TRUE(sync({}));
+  EXPECT_EQ(offered(missed), "new-b");
+  EXPECT_EQ(offered(seen), "");  // the same position again: still declined
+  EXPECT_FALSE(Storage.exists(KEPT_CHANGES.c_str()));
+}
+
+TEST_F(BookWalkTest, ADeclinedOfferStaysDeclinedWhenAFetchFails) {
+  const std::string book = "/c/a.epub";
+  fake::add(book);
+  serve(book, "p1", 0.5f);
+  ASSERT_TRUE(sync({book}));
+  ASSERT_EQ(offered(book), "p1");
+  syncedPosition::dismiss(book);
+
+  // The server's record changes but cannot be fetched now: the old position is stale, not offered.
+  fake::serverProgress.clear();
+  EXPECT_TRUE(sync({book}));
+  EXPECT_EQ(offered(book), "");
+
+  // Fetched again: the same position, still declined.
+  serve(book, "p1", 0.5f);
+  EXPECT_TRUE(sync({}));
+  EXPECT_EQ(offered(book), "");
+}
+
+TEST_F(BookWalkTest, KeptChangesThatDoNotOpenCountEveryBookAsChanged) {
+  const std::string book = "/c/a.epub";
+  fake::add(book);
+  serve(book, "old", 0.3f);
+  ASSERT_TRUE(sync({book}));
+  serve(book, "new", 0.5f);
+  fake::add(KEPT_CHANGES, std::string(9, '\0'));
+  fake::failOpenPath = KEPT_CHANGES;
+  EXPECT_TRUE(sync({}));
+  EXPECT_EQ(offered(book), "new");
+}
+
+TEST_F(BookWalkTest, ABookThatIsNoLongerAheadIsNotOfferedTheOldPosition) {
+  const std::string book = "/c/a.epub";
+  fake::add(book);
+  serve(book, "p1", 0.5f);
+  ASSERT_TRUE(sync({book}));
+  ASSERT_EQ(offered(book), "p1");
+  // Finished on the other device: the feed says 100, and the old position is no longer offered.
+  EXPECT_TRUE(sync({book}, 100));
+  EXPECT_EQ(offered(book), "");
+}
+
+TEST_F(BookWalkTest, AStaleRecordIsNotOffered) {
+  const std::string book = "/c/a.epub";
+  fake::add(book);
+  serve(book, "p1", 0.5f);
+  ASSERT_TRUE(sync({book}));
+  fake::serverProgress.clear();
+  EXPECT_TRUE(sync({book}));
+  EXPECT_EQ(offered(book), "");
+  serve(book, "p2", 0.6f);
+  EXPECT_TRUE(sync({}));
+  EXPECT_EQ(offered(book), "p2");
+}
+
+TEST_F(BookWalkTest, DamagedKeptChangesCountEveryBookAsChanged) {
+  const std::string book = "/c/a.epub";
+  fake::add(book);
+  serve(book, "old", 0.3f);
+  ASSERT_TRUE(sync({book}));
+  serve(book, "new", 0.5f);
+  fake::add(KEPT_CHANGES, "x");
+  EXPECT_TRUE(sync({}));
+  EXPECT_EQ(offered(book), "new");
+  EXPECT_FALSE(Storage.exists(KEPT_CHANGES.c_str()));
+}
+
+TEST_F(BookWalkTest, KeptChangesAreLetGoAfterRepeatedCutWalks) {
+  fake::add("/c/a.epub");
+  fake::add("/c/b.epub");
+  fake::cutListingPath = "/c";
+  for (int walk = 1; walk < remoteProgress::Feed::MAX_CUT_WALKS; walk++) {
+    EXPECT_FALSE(
+        sync(walk == 1 ? std::initializer_list<std::string>{"/c/b.epub"} : std::initializer_list<std::string>{}));
+    EXPECT_TRUE(Storage.exists(KEPT_CHANGES.c_str()));
+  }
+  EXPECT_FALSE(sync({}));
+  EXPECT_FALSE(Storage.exists(KEPT_CHANGES.c_str()));
+}
+
+TEST_F(BookWalkTest, KeptChangesOfAnotherAccountAreNotUsed) {
+  const std::string book = "/c/a.epub";
+  fake::add(book);
+  serve(book, "old", 0.3f);
+  ASSERT_TRUE(sync({book}));
+  serve(book, "new", 0.5f);
+  remoteProgress::Feed other;
+  ASSERT_TRUE(other.begin(statsSync::accountKey() + 1));
+  ASSERT_TRUE(other.set(feedKey(book), 50) && other.keepChanges());
+  EXPECT_TRUE(sync({}));
+  EXPECT_EQ(offered(book), "old");
+}
+
+TEST_F(BookWalkTest, AStartPathThatDoesNotOpenIsACutWalk) {
+  fake::add("/f/a.epub");
+  bool cutShort = false;
+  int books = 0;
+  fake::failOpenPath = "/f";
+  bookwalk::forEachBook(
+      "/f", 0,
+      [&](const std::string&) {
+        ++books;
+        return true;
+      },
+      &cutShort);
+  EXPECT_TRUE(cutShort);
+  EXPECT_EQ(books, 0);
+
+  cutShort = false;
+  bookwalk::forEachBook(
+      "/missing", 0,
+      [&](const std::string&) {
+        ++books;
+        return true;
+      },
+      &cutShort);
+  EXPECT_FALSE(cutShort);
+}
+
+TEST_F(BookWalkTest, ARenameMovesEveryBooksState) {
+  fake::add("/f/a.epub");
+  fake::add("/f/b.epub");
+  fake::add(bookCachePath("/f/a.epub") + "/progress.bin");
+  fake::add(BookmarkUtil::getBookmarkPath("/f/b.epub"), "{}");
+  ASSERT_TRUE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  EXPECT_TRUE(Storage.exists("/g/a.epub"));
+  EXPECT_TRUE(Storage.exists((bookCachePath("/g/a.epub") + "/progress.bin").c_str()));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/g/b.epub").c_str()));
+  EXPECT_FALSE(Storage.exists(bookCachePath("/f/a.epub").c_str()));
+  EXPECT_EQ(fakeRecentBooks.moved.size(), 2u);
+}
+
+TEST_F(BookWalkTest, ARenameWithACutWalkMovesNothing) {
+  fake::add("/f/a.epub");
+  fake::add("/f/b.epub");
+  fake::add(bookCachePath("/f/a.epub") + "/progress.bin");
+  fake::add(bookCachePath("/f/b.epub") + "/progress.bin");
+  fake::cutListingPath = "/f";
+  EXPECT_FALSE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  EXPECT_TRUE(Storage.exists("/f/b.epub"));
+  EXPECT_FALSE(Storage.exists("/g"));
+  EXPECT_TRUE(Storage.exists((bookCachePath("/f/a.epub") + "/progress.bin").c_str()));
+  EXPECT_TRUE(Storage.exists((bookCachePath("/f/b.epub") + "/progress.bin").c_str()));
+}
+
+TEST_F(BookWalkTest, ARenameWhosePathDoesNotOpenMovesNothing) {
+  fake::add("/f/a.epub");
+  fake::add(bookCachePath("/f/a.epub") + "/progress.bin");
+  fake::failOpenPath = "/f";
+  EXPECT_FALSE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  EXPECT_TRUE(Storage.exists("/f/a.epub"));
+  EXPECT_TRUE(Storage.exists((bookCachePath("/f/a.epub") + "/progress.bin").c_str()));
+}
+
+TEST_F(BookWalkTest, AFailedStateMoveIsRolledBack) {
+  fake::add("/f/a.epub");
+  fake::add("/f/b.epub");
+  fake::add(bookCachePath("/f/a.epub") + "/progress.bin");
+  fake::add(bookCachePath("/f/b.epub") + "/progress.bin");
+  fake::add(bookCachePath("/g/b.epub") + "/other.bin");  // b's new cache folder is taken
+  EXPECT_FALSE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  EXPECT_TRUE(Storage.exists("/f/a.epub"));
+  EXPECT_TRUE(Storage.exists((bookCachePath("/f/a.epub") + "/progress.bin").c_str()));
+  EXPECT_FALSE(Storage.exists(bookCachePath("/g/a.epub").c_str()));
+  EXPECT_TRUE(Storage.exists((bookCachePath("/g/b.epub") + "/other.bin").c_str()));
+}
