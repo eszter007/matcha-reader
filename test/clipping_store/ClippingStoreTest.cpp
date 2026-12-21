@@ -290,6 +290,29 @@ TEST(ClippingStore, MovesFolderWithClipsAndDeletionJournalAndRollsBackFailure) {
   }
 }
 
+// A folder listing that ends early (low heap) would leave clippings under the old name: the move is undone.
+TEST(ClippingStore, AFolderListingCutShortUndoesTheMove) {
+  fake::reset();
+  fake::add("/books/a.epub");
+  fake::add("/books/b.epub");
+  ClippingStore store;
+  for (const char* book : {"/books/a.epub", "/books/b.epub"}) {
+    ASSERT_TRUE(store.loadForBook(book, "Book", "", "epub"));
+    ASSERT_EQ(add(store), Result::Added);
+    store.unload();
+  }
+  fake::cutListingPath = "/books";
+  EXPECT_FALSE(ClippingStore::moveBook("/books", "/renamed"));
+  EXPECT_TRUE(Storage.exists("/books/a.epub"));
+  EXPECT_FALSE(Storage.exists("/renamed/a.epub"));
+  fake::cutListingPath.clear();
+  for (const char* book : {"/books/a.epub", "/books/b.epub"}) {
+    ASSERT_TRUE(store.loadForBook(book, "", "", "epub"));
+    EXPECT_EQ(store.clippingCount(), 1u) << book;
+    store.unload();
+  }
+}
+
 TEST(ClippingStore, MoveRefusesExistingDestinationHistoryAndDeleteCleansSidecars) {
   fake::reset();
   fake::add("/one.epub");

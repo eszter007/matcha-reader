@@ -1,7 +1,9 @@
 #include "BookWalk.h"
 
+#include <DirListing.h>
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
+#include <Logging.h>
 #include <MangaPanel.h>
 
 namespace bookwalk {
@@ -12,10 +14,15 @@ namespace {
 constexpr int MAX_DEPTH = library::LIBRARY_MAX_DEPTH;
 }  // namespace
 
-bool forEachBook(const std::string& path, const int depth, const std::function<bool(const std::string&)>& fn) {
+bool forEachBook(const std::string& path, const int depth, const std::function<bool(const std::string&)>& fn,
+                 bool* cutShort) {
   if (depth > MAX_DEPTH) return true;
   HalFile entry = Storage.open(path.c_str());
-  if (!entry) return true;
+  if (!entry) {
+    // Below the start the folder was just listed, so a failed open is the heap, not a missing folder.
+    if (depth > 0 && cutShort) *cutShort = true;
+    return true;
+  }
   if (!entry.isDirectory()) {
     entry.close();
     return fn(path);
@@ -34,7 +41,11 @@ bool forEachBook(const std::string& path, const int depth, const std::function<b
     std::string childPath = path;
     if (childPath.back() != '/') childPath += '/';
     childPath += nameBuf;
-    ok = childIsDir ? forEachBook(childPath, depth + 1, fn) : fn(childPath);
+    ok = childIsDir ? forEachBook(childPath, depth + 1, fn, cutShort) : fn(childPath);
+  }
+  if (ok && listingCutShort(entry)) {
+    LOG_ERR("WALK", "listing of %s cut short", path.c_str());
+    if (cutShort) *cutShort = true;
   }
   entry.close();
   return ok;

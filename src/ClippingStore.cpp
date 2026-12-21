@@ -1,5 +1,6 @@
 #include "ClippingStore.h"
 
+#include <DirListing.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -110,6 +111,10 @@ bool moveTreeStores(const std::string& from, const std::string& to, const MovePh
     auto& directory = stack[depth - 1];
     HalFile entry = directory.file.openNextFile();
     if (!entry) {
+      if (listingCutShort(directory.file)) {
+        LOG_ERR("CLIP", "Listing of %s cut short in folder move", directory.from.c_str());
+        if (phase != MovePhase::Rollback) return false;  // a rollback puts back what it can
+      }
       directory.file.close();
       --depth;
       continue;

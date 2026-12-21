@@ -1,5 +1,6 @@
 #include "BookStats.h"
 
+#include <DirListing.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -135,6 +136,8 @@ std::string BookStats::findMovedHistory(const char* bookPath) {
     if (!found.empty()) return "";                   // two books of that name are gone: not ours to pick
     found = recorded;
   }
+  // A history the listing did not reach could be a second match.
+  if (listingCutShort(dir)) return "";
   return found;
 }
 
