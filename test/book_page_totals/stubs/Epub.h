@@ -12,6 +12,7 @@ class Epub {
     for (int i = 0; i <= spine; i++) sum += fake.bytes[i];
     return sum;
   }
+  size_t getSpineItemSize(const int spine) const { return fake.bytes[spine]; }
   int getTocIndexForSpineIndex(const int spine) const { return fake.toc[spine]; }
   float calculateProgress(const int spine, const float fraction) const {
     const size_t before = spine > 0 ? getCumulativeSpineItemSize(spine - 1) : 0;

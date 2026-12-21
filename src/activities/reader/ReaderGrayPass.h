@@ -54,6 +54,12 @@ class ReaderGrayPass {
   // With `buffers` 0 in the result the caller uses run().
   BufferedResult runBuffered(bool refreshRunning, bool onePass, const Draw& draw, const Cancel& cancel);
 
+#ifdef BOARD_HAS_PSRAM
+  // Both planes from one `draw` into PSRAM, shown when the B/W refresh ends. Not cancellable. False when
+  // PSRAM can't hold the planes or `draw` returns false: nothing reaches the panel and the mode is B/W.
+  bool showOnePass(const CallRef<bool>& draw);
+#endif
+
  private:
   enum class Planes : uint8_t { Uploaded, Cancelled, NoMemory };
   Planes uploadStrips(const Spec& spec, const Draw& draw, const Cancel& cancel);

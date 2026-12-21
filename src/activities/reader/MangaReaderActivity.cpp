@@ -47,8 +47,6 @@
 #include "util/ScreenshotUtil.h"
 
 namespace {
-constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
-
 // Idle-dwell gates (ms since the last render) before speculative pixel-cache prefetch. The
 // next-page / next-panel warms wait the full dwell so rapid flipping doesn't queue a blocking
 // decode between presses. The first panel of a paneled page uses a shorter dwell and is warmed
@@ -334,7 +332,7 @@ void MangaReaderActivity::nextPage(const bool keepPanelMode) {
     currentPage = book->getPageCount();
     currentPanel = -1;
     viewMode = ViewMode::FullPage;
-    automaticPageTurnActive = false;
+    autoTurn.stop();
     requestUpdate();
   }
 }
@@ -372,16 +370,6 @@ bool MangaReaderActivity::renderMangaEndOfBook() {
   displayedRotated_ = false;  // this screen is drawn in the base orientation, whatever preceded it
   displayedMap_.valid = false;
   return renderEndOfBook("MRA");
-}
-
-void MangaReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption) {
-  if (selectedPageTurnOption == 0 || selectedPageTurnOption >= std::size(PAGE_TURN_RATES)) {
-    automaticPageTurnActive = false;
-    return;
-  }
-  lastPageTurnTime = millis();
-  pageTurnDuration = (1UL * 60 * 1000) / PAGE_TURN_RATES[selectedPageTurnOption];
-  automaticPageTurnActive = true;
 }
 
 // What the touch screen asks for this tick.
@@ -450,22 +438,22 @@ MangaReaderActivity::PageTouch MangaReaderActivity::readPageTouch() {
 void MangaReaderActivity::stepAutoPageTurn(const bool touchMenu) {
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
       mappedInput.wasReleased(MappedInputManager::Button::Back) || touchMenu) {
-    automaticPageTurnActive = false;
+    autoTurn.stop();
     requestUpdate();
     return;
   }
   if (RenderLock::peek()) {
-    lastPageTurnTime = millis();
+    autoTurn.noteTurn();
     return;
   }
-  if ((millis() - lastPageTurnTime) >= pageTurnDuration) {
+  if (autoTurn.due()) {
     if (viewMode == ViewMode::PanelZoom) {
       nextPanel();
     } else {
       nextPage();
     }
     notePageTurn(true, true);
-    lastPageTurnTime = millis();
+    autoTurn.noteTurn();
   }
 }
 
@@ -555,7 +543,7 @@ void MangaReaderActivity::readerLoop() {
 
   if (bookmarks.expireMessage(ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS)) requestUpdate();
 
-  if (automaticPageTurnActive) {
+  if (autoTurn.isActive()) {
     stepAutoPageTurn(touch.menu);
     return;
   }
@@ -609,7 +597,7 @@ void MangaReaderActivity::readerLoop() {
 bool MangaReaderActivity::skipPages(const int amount) {
   // A skip back on the first page can still leave a panel.
   const int panelBefore = currentPanel;
-  lastPageTurnTime = millis();
+  autoTurn.noteTurn();
   const bool moved = PagedReaderActivity::skipPages(amount);
   return moved || currentPanel != panelBefore;
 }
@@ -619,7 +607,7 @@ bool MangaReaderActivity::stepPage(const bool forward) {
   const uint32_t pageBefore = currentPage;
   const int panelBefore = currentPanel;
   const ViewMode modeBefore = viewMode;
-  lastPageTurnTime = millis();  // a remote can turn while auto page turn runs
+  autoTurn.noteTurn();  // a remote can turn while auto page turn runs
 
   if (viewMode == ViewMode::PanelZoom) {
     if (forward) {
@@ -1546,7 +1534,7 @@ void MangaReaderActivity::launchMenu() {
           ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
         }
         // The speed is picked inside the menu, which stays open: it counts however the menu closes.
-        toggleAutoPageTurn(menu.pageTurnOption);
+        autoTurn.select(menu.pageTurnOption);
         if (!result.isCancelled) onReaderMenuConfirm(static_cast<EpubReaderMenuActivity::MenuAction>(menu.action));
         requestUpdate();
       });
@@ -1928,36 +1916,7 @@ bool MangaReaderActivity::showGrayFromCacheOnePass(PixelCacheIO::Reader& cache, 
   if (!cache.isOpen() || !renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Overlay).stripUploads) {
     return false;
   }
-  const int gh = renderer.getDisplayHeight();
-  const size_t planeBytes = static_cast<size_t>(renderer.getDisplayWidthBytes()) * gh;
-  if (!grayPlanes || grayPlaneBytes < planeBytes) {
-    grayPlanes.reset();
-    grayPlaneBytes = 0;
-    grayPlanes = HalMemory::allocatePsram(2 * planeBytes);
-    if (!grayPlanes) return false;
-    grayPlaneBytes = planeBytes;
-  }
-  uint8_t* lsb = grayPlanes.get();
-  uint8_t* msb = lsb + grayPlaneBytes;
-
-  const auto t0 = millis();
-  renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
-  renderer.beginGrayPairTarget(lsb, msb, gh);
-  renderer.clearScreen(0x00);
-  const bool drawn = cache.render(renderer, x, y, w, h);
-  renderer.endStripTarget();
-  if (!drawn) {
-    renderer.setRenderMode(GfxRenderer::BW);
-    return false;
-  }
-  const auto tDraw = millis();
-  renderer.waitRefreshComplete();
-  renderer.writeGrayscalePlaneStrip(true, lsb, 0, gh);
-  renderer.writeGrayscalePlaneStrip(false, msb, 0, gh);
-  renderer.displayGrayBuffer();
-  renderer.setRenderMode(GfxRenderer::BW);
-  renderer.cleanupGrayscaleWithFrameBuffer();
-  LOG_DBG("MRA", "Gray one pass: draw=%lums total=%lums", tDraw - t0, millis() - t0);
-  return true;
+  const auto draw = [&] { return cache.render(renderer, x, y, w, h); };
+  return grayPass.showOnePass(CallRef<bool>(draw));
 }
 #endif

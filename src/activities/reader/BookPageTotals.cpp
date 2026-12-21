@@ -66,11 +66,6 @@ class CacheListing {
   bool listingFailed = false;
 };
 
-size_t spineBytes(const Epub& epub, const int spine) {
-  const size_t before = spine >= 1 ? epub.getCumulativeSpineItemSize(spine - 1) : 0;
-  return epub.getCumulativeSpineItemSize(spine) - before;
-}
-
 }  // namespace
 
 void BookPageTotals::update(const Key& wanted, const Source& source) {
@@ -135,7 +130,7 @@ BookPageTotals::KnownPages BookPageTotals::collectPages(const Source& source, co
     }
     if (hasRealPages(i)) {
       sum.pages += spinePagesReal[i];
-      sum.bytes += spineBytes(*source.epub, i);
+      sum.bytes += source.epub->getSpineItemSize(i);
     }
   }
   return sum;
@@ -215,8 +210,8 @@ void BookPageTotals::estimatePages(const Epub& epub, const int spineCount, const
     if (hasRealPages(i)) {
       spinePagesEffective[i] = spinePagesReal[i];
     } else if (knownPages.bytes > 0) {
-      const uint64_t est =
-          (static_cast<uint64_t>(spineBytes(epub, i)) * knownPages.pages + knownPages.bytes / 2) / knownPages.bytes;
+      const uint64_t est = (static_cast<uint64_t>(epub.getSpineItemSize(i)) * knownPages.pages + knownPages.bytes / 2) /
+                           knownPages.bytes;
       spinePagesEffective[i] = static_cast<uint16_t>(std::clamp<uint64_t>(est, 1, 0xFFFF));
     }
   }

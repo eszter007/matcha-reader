@@ -217,6 +217,34 @@ ReaderGrayPass::BufferedResult ReaderGrayPass::runBuffered(const bool refreshRun
 }
 
 #ifdef BOARD_HAS_PSRAM
+bool ReaderGrayPass::showOnePass(const CallRef<bool>& draw) {
+  const int gh = renderer.getDisplayHeight();
+  const size_t planeBytes = static_cast<size_t>(renderer.getDisplayWidthBytes()) * gh;
+  if (!ensureGrayPlanes(planeBytes)) return false;
+  uint8_t* lsb = grayPlanes.get();
+  uint8_t* msb = lsb + planeBytes;
+
+  const auto t0 = millis();
+  renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+  renderer.beginGrayPairTarget(lsb, msb, gh);
+  renderer.clearScreen(0x00);
+  const bool drawn = draw();
+  renderer.endStripTarget();
+  if (!drawn) {
+    renderer.setRenderMode(GfxRenderer::BW);
+    return false;
+  }
+  const auto tDraw = millis();
+  renderer.waitRefreshComplete();
+  renderer.writeGrayscalePlaneStrip(true, lsb, 0, gh);
+  renderer.writeGrayscalePlaneStrip(false, msb, 0, gh);
+  renderer.displayGrayBuffer();
+  renderer.setRenderMode(GfxRenderer::BW);
+  renderer.cleanupGrayscaleWithFrameBuffer();
+  LOG_DBG("MRA", "Gray one pass: draw=%lums total=%lums", tDraw - t0, millis() - t0);
+  return true;
+}
+
 bool ReaderGrayPass::ensureGrayPlanes(const size_t planeBytes) {
   if (!grayPlanes || grayPlaneCapacity < planeBytes) {
     grayPlanes.reset();

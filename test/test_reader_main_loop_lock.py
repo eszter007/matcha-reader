@@ -558,7 +558,10 @@ struct EpubReaderActivity : Activity {
   int panelStart = -1;
   int percentStart = -1;
   unsigned long lastRenderCompleteMs = 0;
-  unsigned long lastPageTurnTime = 0;
+  struct {
+    void noteTurn() {}
+    bool due() const { return false; }
+  } autoTurn;
   PlaceToOpen placeToOpen;
   std::atomic<bool> lastTurnForward_{false};
   std::atomic<uint32_t> imageWarmInputStamp_{0};
@@ -618,7 +621,6 @@ struct EpubReaderActivity : Activity {
   bool wantCharCounts() const { return true; }
   void onReturnFromEndOfBook() {}
   void rememberJumpOrigin() {}  // takes the lock itself
-  bool autoPageTurnDue() const { return false; }
   void stepRemote() {}
   bool stepOrientation() { return false; }
   void stepGlyphPrewarm() {}
