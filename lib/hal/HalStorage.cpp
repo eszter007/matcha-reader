@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <new>  // nothrow new; makeUniqueNoThrow's library (lib/Memory) depends on this one
 
 #define SDCard SDCardManager::getInstance()
 
@@ -191,7 +192,9 @@ HalFile HalStorage::open(const char* path, const oflag_t oflag) {
     LOG_ERR("HAL", "open() cannot reach .matcha entries, use openFileForRead: %s", path);
   }
   StorageLock lock;  // ensure thread safety for the duration of this function
-  return HalFile(std::make_unique<HalFile::Impl>(SDCard.open(path, oflag)));
+  std::unique_ptr<HalFile::Impl> impl(new (std::nothrow) HalFile::Impl(SDCard.open(path, oflag)));
+  if (!impl) LOG_ERR("HAL", "OOM: file handle for %s", path);  // the FsFile closes with the expression
+  return impl ? HalFile(std::move(impl)) : HalFile();
 }
 
 bool HalStorage::mkdir(const char* path, const bool pFlag) { HAL_STORAGE_WRAPPED_CALL(mkdir, path, pFlag); }
@@ -241,7 +244,13 @@ bool HalStorage::openFileForRead(const char* moduleName, const char* path, HalFi
   StorageLock lock;  // ensure thread safety for the duration of this function
   FsFile fsFile;
   bool ok = SDCard.openFileForRead(moduleName, path, fsFile);
-  file = HalFile(std::make_unique<HalFile::Impl>(std::move(fsFile)));
+  std::unique_ptr<HalFile::Impl> impl(new (std::nothrow) HalFile::Impl(std::move(fsFile)));
+  if (!impl) {
+    LOG_ERR("HAL", "OOM: file handle for %s", path);  // fsFile was not moved and closes here
+    file = HalFile();
+    return false;
+  }
+  file = HalFile(std::move(impl));
   return ok;
 }
 
@@ -253,7 +262,13 @@ bool HalStorage::openFileForWrite(const char* moduleName, const char* path, HalF
   StorageLock lock;  // ensure thread safety for the duration of this function
   FsFile fsFile;
   bool ok = SDCard.openFileForWrite(moduleName, path, fsFile);
-  file = HalFile(std::make_unique<HalFile::Impl>(std::move(fsFile)));
+  std::unique_ptr<HalFile::Impl> impl(new (std::nothrow) HalFile::Impl(std::move(fsFile)));
+  if (!impl) {
+    LOG_ERR("HAL", "OOM: file handle for %s", path);  // fsFile was not moved and closes here
+    file = HalFile();
+    return false;
+  }
+  file = HalFile(std::move(impl));
   return ok;
 }
 
@@ -262,7 +277,13 @@ bool HalStorage::openFileForAppend(const char* moduleName, const char* path, Hal
   FsFile fsFile = SDCard.open(path, O_WRONLY | O_CREAT | O_APPEND);
   const bool ok = static_cast<bool>(fsFile);
   if (!ok) LOG_ERR(moduleName, "Failed to open file for append: %s", path);
-  file = HalFile(std::make_unique<HalFile::Impl>(std::move(fsFile)));
+  std::unique_ptr<HalFile::Impl> impl(new (std::nothrow) HalFile::Impl(std::move(fsFile)));
+  if (!impl) {
+    LOG_ERR("HAL", "OOM: file handle for %s", path);  // fsFile was not moved and closes here
+    file = HalFile();
+    return false;
+  }
+  file = HalFile(std::move(impl));
   return ok;
 }
 
@@ -381,7 +402,9 @@ bool HalFile::close() { HAL_FILE_WRAPPED_CALL(close, ); }
 HalFile HalFile::openNextFile() {
   HalStorage::StorageLock lock;
   assert(impl != nullptr);
-  return HalFile(std::make_unique<Impl>(impl->file.openNextFile()));
+  std::unique_ptr<Impl> next(new (std::nothrow) Impl(impl->file.openNextFile()));
+  if (!next) LOG_ERR("HAL", "OOM: file handle in a directory listing");  // the FsFile closes with the expression
+  return next ? HalFile(std::move(next)) : HalFile();
 }
 bool HalFile::isOpen() const { return impl != nullptr && impl->file.isOpen(); }  // already thread-safe, no need to wrap
 HalFile::operator bool() const { return isOpen(); }
