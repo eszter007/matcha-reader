@@ -1,19 +1,18 @@
 #pragma once
 
 #include <MangaPanel.h>
-#ifdef BOARD_HAS_PSRAM
-#include <HalMemory.h>
-#endif
 
 #include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "AutoPageTurn.h"
 #include "EpubReaderMenuActivity.h"
 #include "MangaPageGeometry.h"
 #include "MangaPrefetchWorker.h"
 #include "PagedReaderActivity.h"
+#include "ReaderGrayPass.h"
 #include "util/ButtonNavigator.h"
 
 class ImageToFramebufferDecoder;
@@ -36,8 +35,8 @@ class MangaReaderActivity final : public PagedReaderActivity {
   bool hasBook() const override { return book != nullptr; }
   // Auto page turn is reading without input, so it must not trip the sleep timeout. Word selection
   // pauses it.
-  void stopAutoPageTurn() override { automaticPageTurnActive = false; }
-  bool preventAutoSleep() override { return automaticPageTurnActive && !wordSelect_; }
+  void stopAutoPageTurn() override { autoTurn.stop(); }
+  bool preventAutoSleep() override { return autoTurn.keepsDeviceAwake(!wordSelect_); }
   std::string getBookTitle() const override { return book ? book->getTitle() : std::string(); }
   std::string getBookAuthor() const override;
   std::string getBookThumbBmpPath() const override { return book ? book->getThumbBmpPath() : std::string(); }
@@ -62,9 +61,8 @@ class MangaReaderActivity final : public PagedReaderActivity {
  private:
   std::unique_ptr<manga::MangaBook> book;
 #ifdef BOARD_HAS_PSRAM
-  // LSB then MSB plane, each grayPlaneBytes; kept between pages.
-  HalMemory::PsramBuffer grayPlanes;
-  size_t grayPlaneBytes = 0;
+  // Holds the PSRAM gray planes between pages.
+  ReaderGrayPass grayPass{renderer};
   // Builds both gray planes from the pixel cache in one read and shows them. False leaves the
   // framebuffer and panel untouched, so the caller runs the two-pass path.
   bool showGrayFromCacheOnePass(PixelCacheIO::Reader& cache, int x, int y, int w, int h);
@@ -84,9 +82,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   std::vector<manga::Panel> panels;
   bool panelsLoaded = false;
 
-  bool automaticPageTurnActive = false;
-  unsigned long lastPageTurnTime = 0;
-  unsigned long pageTurnDuration = 0;
+  AutoPageTurn autoTurn;
 
   ButtonNavigator buttonNavigator;
 
@@ -364,5 +360,4 @@ class MangaReaderActivity final : public PagedReaderActivity {
   void launchWordLookupCurrentView();
   void launchMenu() override;
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
-  void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
 };

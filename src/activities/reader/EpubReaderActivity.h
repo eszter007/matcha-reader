@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "AutoPageTurn.h"
 #include "BookPageTotals.h"
 #include "BookmarkEntry.h"
 #include "ChapterBuildGate.h"
@@ -119,8 +120,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Visible-codepoint offset of the page currently on screen, captured when the page is loaded
   // (Page::visibleTextOffset). Lets saveProgress persist the offset without reopening section.bin.
   std::optional<uint32_t> currentPageVisibleOffset;
-  unsigned long lastPageTurnTime = 0UL;
-  unsigned long pageTurnDuration = 0UL;
+  AutoPageTurn autoTurn;
   // A turn that arrived while a render was in flight (or inside the debounce
   // gap), latched instead of dropped: -1 back, +1 forward, 0 none. Holds at
   // most one turn — mashing collapses to the latest direction — and is
@@ -142,7 +142,6 @@ class EpubReaderActivity final : public ReaderActivity {
     pageLoadRetryCount = 0;
     lowHeapReadSinceMs_ = 0;
   }
-  bool automaticPageTurnActive = false;
   bool ignoreNextConfirmRelease = false;
   bool showFontDamagedMessage = false;
   unsigned long fontDamagedMessageTime = 0UL;
@@ -865,7 +864,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool launchKOReaderSync(bool withClockAndInsights = false);
   bool startShortcutSync() override;
   bool startProgressSync() override { return epub && launchKOReaderSync(); }
-  void stopAutoPageTurn() override { automaticPageTurnActive = false; }
+  void stopAutoPageTurn() override { autoTurn.stop(); }
   void applyOrientation(uint8_t orientation);
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   // True when the reader moved (or, mid-build, when the page was requested).
@@ -1068,8 +1067,6 @@ class EpubReaderActivity final : public ReaderActivity {
   void cancelImageWork();
   // Updates Recent Books and the pending move to /Read/ when the end of the book is reached or left.
   void trackFinishedBook(bool atEndOfBook);
-  // Automatic page turn is on and the page on screen has had its time.
-  bool autoPageTurnDue() const;
   // The input steps of one loop tick, in the order readerLoop() calls them. The order decides what a press or touch
   // means. A step that returns true ended the tick; it also ends after each step that returns nothing.
   bool stepAutoPageTurn();
@@ -1222,7 +1219,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool remoteShortcut(RemoteShortcut shortcut) override;
   // Auto page turn is reading without input, so it must not trip the sleep timeout. An open toolbar
   // panel pauses it.
-  bool preventAutoSleep() override { return automaticPageTurnActive && overlay == Overlay::None; }
+  bool preventAutoSleep() override { return autoTurn.keepsDeviceAwake(overlay == Overlay::None); }
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;
 };

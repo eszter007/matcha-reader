@@ -172,6 +172,45 @@ TEST_F(ReaderGrayPassTest, PsramGivesOneBandPerPlane) {
   psramBytes = 2 * PLANE;
   EXPECT_EQ(run({}), "wait L band0+400 upL0+400 M band0+400 upM0+400 gray B resync");
 }
+
+// The manga reader's pass from its pixel cache, which can fail to read.
+TEST_F(ReaderGrayPassTest, OnePassDrawsOnceBeforeTheWait) {
+  psramBytes = 2 * PLANE;
+  renderer.calls.clear();
+  const auto draw = [this] {
+    draws++;
+    return true;
+  };
+  EXPECT_TRUE(pass.showOnePass(CallRef<bool>(draw)));
+  EXPECT_EQ(renderer.calls, "L pair400 wait upL0+400 upM0+400 gray B resync");
+  EXPECT_EQ(draws, 1);
+  EXPECT_EQ(renderer.lastClear, 0x00);
+}
+
+TEST_F(ReaderGrayPassTest, OnePassThatCannotDrawLeavesThePanelAlone) {
+  psramBytes = 2 * PLANE;
+  renderer.calls.clear();
+  const auto fails = [] { return false; };
+  EXPECT_FALSE(pass.showOnePass(CallRef<bool>(fails)));
+  EXPECT_EQ(renderer.calls, "L pair400 B");
+}
+
+TEST_F(ReaderGrayPassTest, OnePassWithoutPsramDoesNothing) {
+  renderer.calls.clear();
+  bool drawn = false;
+  const auto draw = [&] { return drawn = true; };
+  EXPECT_FALSE(pass.showOnePass(CallRef<bool>(draw)));
+  EXPECT_FALSE(drawn);
+  EXPECT_EQ(renderer.calls, "");
+}
+
+TEST_F(ReaderGrayPassTest, OnePassKeepsItsPlanesForTheNextPage) {
+  psramBytes = 2 * PLANE;
+  const auto draw = [] { return true; };
+  EXPECT_TRUE(pass.showOnePass(CallRef<bool>(draw)));
+  psramBytes = 0;  // a second allocation would fail
+  EXPECT_TRUE(pass.showOnePass(CallRef<bool>(draw)));
+}
 #endif
 
 }  // namespace

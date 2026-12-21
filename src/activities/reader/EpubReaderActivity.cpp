@@ -144,8 +144,6 @@ bool xteinkClassPanel() {
 }
 
 // pagesPerRefresh now comes from SETTINGS.getRefreshFrequency()
-// pages per minute, first item is 1 to prevent division by zero if accessed
-constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
 // Below this largest-contiguous-block, the render path first reclaims font memory (see
 // releaseFontsIfHeapLow()). Chosen above the word-lookup self-heal floor (28K) so the reader hands off a
 // coalesced heap BEFORE the dictionary activity opens on top of it.
@@ -701,10 +699,7 @@ bool EpubReaderActivity::suspendSectionBuild() {
   return false;
 }
 
-size_t EpubReaderActivity::currentSpineBytes() const {
-  return epub->getCumulativeSpineItemSize(currentSpineIndex) -
-         (currentSpineIndex > 0 ? epub->getCumulativeSpineItemSize(currentSpineIndex - 1) : 0);
-}
+size_t EpubReaderActivity::currentSpineBytes() const { return epub->getSpineItemSize(currentSpineIndex); }
 
 void EpubReaderActivity::releaseReloadableMemory() {
   if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
@@ -1020,7 +1015,7 @@ bool EpubReaderActivity::stepOrientation() {
 // and a button press cancels the pending refinement first (cancelImageWork()).
 bool EpubReaderActivity::stepImageRefine() {
   constexpr unsigned long IMAGE_REFINE_IDLE_MS = 150;
-  if (autoPageTurnDue()) return false;  // the page is about to go
+  if (autoTurn.due()) return false;  // the page is about to go
   uint32_t pendingRefine = pendingImageRefine_.load(std::memory_order_relaxed);
   // Held back while a vertical chapter still builds between frames: the refine decodes the image
   // again in the heap the layout needs. It runs once the chapter is done.
@@ -1175,7 +1170,7 @@ void EpubReaderActivity::stepVerticalBuild() {
       const int pageBefore = verticalLoad_.page();
       tickVerticalBuild();
       // The build drew a page itself: its automatic-turn interval starts now, not at the request.
-      if (verticalLoad_.page() > pageBefore) lastPageTurnTime = millis();
+      if (verticalLoad_.page() > pageBefore) autoTurn.noteTurn();
       // An image probe that lent the framebuffer hands it back white. Under an overlay nothing is
       // repainted now: the page is redrawn when the overlay closes (closeOverlayToPage()).
       if (overlayBefore != Overlay::None && renderer.frameBufferLoanCount() != loansBefore) {
@@ -1254,7 +1249,7 @@ void EpubReaderActivity::stepParkedBuild() {
   const ParkedBuild build{.open = section->isBuilding(),
                           .gaveUp = currentSpineIndex == backgroundBuildFailedSpine,
                           .radioWaits = radioReleasedForBuild.load() || bleturner::holdsHeap(),
-                          .turnWaiting = automaticPageTurnActive || pendingManualTurn != 0 || inputHeld() ||
+                          .turnWaiting = autoTurn.isActive() || pendingManualTurn != 0 || inputHeld() ||
                                          mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased() ||
                                          section->currentPage >= static_cast<int>(section->pageCount),
                           .restingMs = static_cast<uint32_t>(millis() - lastRenderCompleteMs)};
@@ -1327,10 +1322,6 @@ void EpubReaderActivity::trackFinishedBook(const bool atEndOfBook) {
   }
 }
 
-bool EpubReaderActivity::autoPageTurnDue() const {
-  return automaticPageTurnActive && (millis() - lastPageTurnTime) >= pageTurnDuration;
-}
-
 bool EpubReaderActivity::stepAutoPageTurn() {
   switch (mappedInput.homeButtonAction()) {
     case HomeButtonAction::FileBrowser:
@@ -1340,17 +1331,17 @@ bool EpubReaderActivity::stepAutoPageTurn() {
     case HomeButtonAction::Dictionary:
     case HomeButtonAction::Footnotes:
     case HomeButtonAction::CreateClipping:
-      automaticPageTurnActive = false;
+      autoTurn.stop();
       break;
     default:
       break;
   }
 
-  if (automaticPageTurnActive) {
+  if (autoTurn.isActive()) {
     const bool touchStopsAutoTurn = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
         mappedInput.wasReleased(MappedInputManager::Button::Back) || touchStopsAutoTurn) {
-      automaticPageTurnActive = false;
+      autoTurn.stop();
       if (touchStopsAutoTurn) haptic_feedback::touchAction();
       // updates chapter title space to indicate page turn disabled
       requestUpdate();
@@ -1366,8 +1357,8 @@ bool EpubReaderActivity::stepAutoPageTurn() {
     // only use the time left over, and stop when the turn is due.
     if (RenderLock::peek()) {
       if (!imageWarmAhead_.load(std::memory_order_relaxed)) {
-        lastPageTurnTime = millis();
-      } else if (autoPageTurnDue()) {
+        autoTurn.noteTurn();
+      } else if (autoTurn.due()) {
         interruptBackgroundWork();
       }
       return true;
@@ -1376,7 +1367,7 @@ bool EpubReaderActivity::stepAutoPageTurn() {
     // A vertical chapter that just finished loading: the queued render takes it over first.
     if (verticalLoad_.finished()) return true;
 
-    if (autoPageTurnDue()) {
+    if (autoTurn.due()) {
       notePageTurn(true, pageTurn(true));
       return true;
     }
@@ -1682,7 +1673,7 @@ void EpubReaderActivity::handlePageTurn(const ReaderUtils::TouchPageTurn& touch,
   // but there is a brief window between requesting a turn and the render task
   // acquiring the lock where peek() is still false — a mashed second tap slips
   // through there, which is what still triggered after slow image pages. The
-  // lastPageTurnTime gap bridges that startup latency; after it, peek() takes
+  // gap since the last turn bridges that startup latency; after it, peek() takes
   // over for the rest of the (variable-length) render. The press is latched, not
   // dropped: playQueuedTurns() runs it on the first idle tick, so one
   // eager tap during a slow render still turns the page. Up to four presses
@@ -1742,7 +1733,7 @@ void EpubReaderActivity::readerLoop() {
   if (overlay != Overlay::None && !overlayClosePending_) {
     if (usesToolbarMenu()) {
       // Hold the interval at zero elapsed so closing the panel starts a fresh one.
-      lastPageTurnTime = millis();
+      autoTurn.noteTurn();
       handleOverlayInput();
       return;
     }
@@ -1817,7 +1808,7 @@ void EpubReaderActivity::readerLoop() {
   // which serves each page as it is laid out.
   const bool buildServingTurns = verticalLoad_.loading();
   const bool turnGuardActive =
-      !buildServingTurns && (RenderLock::peek() || (millis() - lastPageTurnTime) < kMinManualTurnGapMs);
+      !buildServingTurns && (RenderLock::peek() || autoTurn.msSinceTurn() < kMinManualTurnGapMs);
   if (dropQueuedTurns_.exchange(false, std::memory_order_relaxed)) pendingManualTurn = 0;
   if (pendingManualTurn != 0 && !turnGuardActive) {
     playQueuedTurns(buildServingTurns);
@@ -2641,15 +2632,7 @@ void EpubReaderActivity::applyOrientation(const uint8_t orientation) {
 }
 
 void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption) {
-  if (selectedPageTurnOption == 0 || selectedPageTurnOption >= std::size(PAGE_TURN_RATES)) {
-    automaticPageTurnActive = false;
-    return;
-  }
-
-  lastPageTurnTime = millis();
-  // calculates page turn duration by dividing by number of pages
-  pageTurnDuration = (1UL * 60 * 1000) / PAGE_TURN_RATES[selectedPageTurnOption];
-  automaticPageTurnActive = true;
+  if (!autoTurn.select(selectedPageTurnOption)) return;
 
   const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
   // resets cached section so that space is reserved for auto page turn indicator when None or progress bar only
@@ -2674,7 +2657,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   // so taking it here would freeze the loop task until the chapter finishes -- exactly the wait
   // this branch exists to avoid. The branch only leaves requests the build polls.
   if (verticalLoad_.loading()) {
-    lastPageTurnTime = millis();
+    autoTurn.noteTurn();
     if (!verticalSection) return false;
     if (!isForwardTurn) {
       // Backward needs a page already written, which means a cache read-back the build's own
@@ -2733,7 +2716,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
     }
   }
   lock.unlock();
-  lastPageTurnTime = millis();
+  autoTurn.noteTurn();
   requestUpdate();
   return moved;
 }
@@ -2833,7 +2816,7 @@ void EpubReaderActivity::beginLoanTimeSync() {
 
 bool EpubReaderActivity::remoteShortcut(const RemoteShortcut shortcut) {
   if (!chapter()) return false;
-  automaticPageTurnActive = false;
+  autoTurn.stop();
   switch (shortcut) {
     case RemoteShortcut::ReaderMenu:
       openReaderMenu();
@@ -2900,7 +2883,7 @@ bool EpubReaderActivity::skipPages(const int amount) {
   // Back on the book's first page goes nowhere and must not replace a useful origin.
   if (!forward && !insideChapter && currentSpineIndex == 0) return false;
   rememberJumpOrigin();
-  lastPageTurnTime = millis();
+  autoTurn.noteTurn();
   if (!forward && insideChapter) {
     chapter()->currentPage = 0;
   } else {
@@ -2938,7 +2921,7 @@ void EpubReaderActivity::showBuildError(const char* message) {
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   GUI.drawPopup(renderer, message ? message : tr(STR_INDEX_FAILED));
-  automaticPageTurnActive = false;
+  autoTurn.stop();
 }
 
 void EpubReaderActivity::showPageLoadError() {
@@ -2947,7 +2930,7 @@ void EpubReaderActivity::showPageLoadError() {
   renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
   renderStatusBar();
   renderer.displayBuffer();
-  automaticPageTurnActive = false;
+  autoTurn.stop();
   showPendingSyncSaveError();
 }
 
@@ -3714,7 +3697,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     // Save progress at spine=spineCount so the library shows 100%.
     saveProgress(currentSpineIndex, 0, 1);
     renderEndOfBook("ERS");
-    automaticPageTurnActive = false;
+    autoTurn.stop();
     showPendingSyncSaveError();
     return;
   }
@@ -3804,7 +3787,7 @@ void EpubReaderActivity::giveUpOnPage(const bool lowHeap) {
 }
 
 bool EpubReaderActivity::keepChapterAfterFailedRead(const bool lowHeap, const bool canReadAgain) {
-  automaticPageTurnActive = false;
+  autoTurn.stop();
   bool giveUp;
   if (lowHeap) {
     // A try takes milliseconds and memory can come back a moment later: a time limit, not a count.
@@ -3915,7 +3898,7 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalTextPage(c
   ImagePageSpec spec;
   spec.page = verticalSection->currentPage;
   spec.refineOnly = hasImages && takeRequestedImageRefine(spec.page);
-  if (!spec.refineOnly) renderedVPage_ = verticalSection->currentPage;  // see the post-render warm block
+  if (!spec.refineOnly) renderedVPage_ = verticalSection->currentPage;
   const bool vGlyphsWarm = spec.refineOnly || prewarmedVPage_ == verticalSection->currentPage;
   if (hasImages) {
     // Shown like any page with images: B/W now, the grays (text too when AA is on) once the
@@ -4003,7 +3986,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
 
   if (verticalSection->pageCount == 0) {
     showChapterNotice(tr(STR_EMPTY_CHAPTER));
-    automaticPageTurnActive = false;
+    autoTurn.stop();
     showPendingSyncSaveError();
     return;
   }
@@ -4012,7 +3995,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
     LOG_DBG("ERS", "Vertical page out of bounds: %d (max %d, building=%d)", verticalSection->currentPage,
             verticalSection->pageCount, stillBuilding);
     showChapterNotice(tr(STR_OUT_OF_BOUNDS));
-    automaticPageTurnActive = false;
+    autoTurn.stop();
     showPendingSyncSaveError();
     return;
   }
@@ -4156,7 +4139,7 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
   if (section->pageCount == 0) {
     LOG_DBG("ERS", "No pages to render");
     showChapterNotice(tr(STR_EMPTY_CHAPTER));
-    automaticPageTurnActive = false;
+    autoTurn.stop();
     showPendingSyncSaveError();
     return;
   }
@@ -4164,7 +4147,7 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
   if (section->currentPage < 0 || section->currentPage >= section->pageCount) {
     LOG_DBG("ERS", "Page out of bounds: %d (max %d)", section->currentPage, section->pageCount);
     showChapterNotice(tr(STR_OUT_OF_BOUNDS));
-    automaticPageTurnActive = false;
+    autoTurn.stop();
     showPendingSyncSaveError();
     return;
   }
@@ -5886,8 +5869,8 @@ void EpubReaderActivity::renderStatusBar() const {
     title = tr(STR_BT_MAP_REMOTE);
   } else if (note != bleturner::LinkNote::None) {
     title = note == bleturner::LinkNote::Connecting ? tr(STR_BT_CONNECTING) : tr(STR_BT_FAILED);
-  } else if (automaticPageTurnActive) {
-    title = tr(STR_AUTO_TURN_ENABLED) + std::to_string(60 * 1000 / pageTurnDuration);
+  } else if (autoTurn.isActive()) {
+    title = tr(STR_AUTO_TURN_ENABLED) + std::to_string(autoTurn.pagesPerMinute());
 
     // calculates textYOffset when rendering title in status bar
     const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
@@ -7638,9 +7621,9 @@ std::string EpubReaderActivity::moreRowValue(int row) const {
     case MA::ROTATE_SCREEN:
       return I18N.get(kOrient[SETTINGS.orientation % CrossPointSettings::ORIENTATION_COUNT]);
     case MA::AUTO_PAGE_TURN:
-      return (autoTurnOption == 0 || autoTurnOption >= static_cast<int>(std::size(PAGE_TURN_RATES)))
+      return (autoTurnOption == 0 || autoTurnOption >= static_cast<int>(AutoPageTurn::OPTION_COUNT))
                  ? std::string(tr(STR_STATE_OFF))
-                 : std::to_string(PAGE_TURN_RATES[autoTurnOption]);
+                 : std::to_string(AutoPageTurn::RATES[autoTurnOption]);
     case MA::NIGHT_MODE:
       return SETTINGS.screenInverted ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
     case MA::FRONTLIGHT:
@@ -7667,9 +7650,9 @@ void EpubReaderActivity::activateMoreRow(int row) {
   switch (action) {
     case MA::AUTO_PAGE_TURN: {
       std::vector<std::string> labels;
-      labels.reserve(std::size(PAGE_TURN_RATES));
+      labels.reserve(AutoPageTurn::OPTION_COUNT);
       labels.emplace_back(tr(STR_STATE_OFF));
-      for (size_t i = 1; i < std::size(PAGE_TURN_RATES); ++i) labels.push_back(std::to_string(PAGE_TURN_RATES[i]));
+      for (size_t i = 1; i < AutoPageTurn::OPTION_COUNT; ++i) labels.push_back(std::to_string(AutoPageTurn::RATES[i]));
       overlayPopup.show(StrId::STR_AUTO_TURN_PAGES_PER_MIN, labels, autoTurnOption, [this](int idx) {
         autoTurnOption = idx;
         toggleAutoPageTurn(static_cast<uint8_t>(idx));
@@ -8094,8 +8077,7 @@ uint8_t EpubReaderActivity::readerBottomReserve(const bool verticalMode) const {
   const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
   // reserves space for automatic page turn indicator when no status bar or progress bar only
   const bool needsPageTurnLane =
-      automaticPageTurnActive &&
-      (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight());
+      autoTurn.isActive() && (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight());
   // Everything actually drawn at the bottom of the screen: the status bar, plus a text lane for
   // the page-turn indicator when nothing else is using one.
   const auto drawnHeight = static_cast<uint8_t>(
