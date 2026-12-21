@@ -724,7 +724,8 @@ void ChapterHtmlSlimParser::preservedLineBreak() {
   }
   BlockStyle lineStyle = blockStyleStack.empty() ? BlockStyle() : blockStyleStack.back();
   lineStyle = lineStyle.withoutTop().withoutBottom();
-  lineStyle.alignment = CssTextAlign::Left;
+  // pre-line text keeps its alignment (a centred poem stays centred); preformatted text is set as written.
+  if (preserveWhitespaceActive()) lineStyle.alignment = CssTextAlign::Left;
   lineStyle.textIndent = 0;
   lineStyle.textIndentDefined = true;
   startNewTextBlock(lineStyle);
@@ -1601,8 +1602,8 @@ void ChapterHtmlSlimParser::openInheritedScopes(const XML_Char* name, const CssS
   // white-space is inherited: open a scope when this element sets it (or is a <pre>).
   const bool isPre = strcmp(name, "pre") == 0;
   if ((cssStyle.hasWhiteSpace() || isPre) && whitespaceScopeCount < MAX_WHITESPACE_SCOPES) {
-    const bool preserve = cssStyle.hasWhiteSpace() ? cssStyle.preserveWhitespace() : true;
-    whitespaceScopes[whitespaceScopeCount++] = {static_cast<uint16_t>(cssPath.depth()), preserve};
+    const CssWhiteSpace mode = cssStyle.hasWhiteSpace() ? cssStyle.whiteSpace() : CssWhiteSpace::Pre;
+    whitespaceScopes[whitespaceScopeCount++] = {static_cast<uint16_t>(cssPath.depth()), mode};
     preSpaceRun = 0;
     preJustOpened = isPre;
   }
@@ -3003,6 +3004,14 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     }
     if (self->preSpaceRun > 0) self->emitPreservedSpaces(codepointOffset);
     self->preJustOpened = false;
+
+    // In a table a pre-line line end is a space, as in the vertical reader: a line break would end the cell.
+    if (s[i] == '\n' && self->whiteSpaceActive() == CssWhiteSpace::PreLine && !self->table.isOpen()) {
+      if (self->partWordBufferIndex > 0) self->flushPartWordBuffer();
+      self->nextWordContinues = false;
+      self->preservedLineBreak();
+      continue;
+    }
 
     if (isHtmlSpace(s[i])) {
       // Currently looking at whitespace, if there's anything in the partWordBuffer, flush it

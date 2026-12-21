@@ -165,10 +165,10 @@ namespace {
 // v172: no format change. A bordered block whose text ends at the foot of a page closes its frame there.
 // ID= and HREF= in capitals are read. A source line end is a column break only where white-space keeps it.
 // A Japanese or Chinese list marker is a ListMarker glyph for each character.
-// v173: no format change. A space after an inline element (<b>word</b> next) is kept, class names split at
-// any white space, font-weight from the book's CSS is bold, letter and roman list markers show, and a list
-// marker longer than the column goes on in the next one, and a bordered block with margin-top keeps its frame
-// round a Latin run at its end.
+// v173: no format change. Keeps the space after an inline element (<b>word</b> next). Splits class names at
+// any white space. Reads font-weight from the book's CSS. Shows letter and roman list markers. Wraps a list
+// marker longer than the column. Keeps the frame round a Latin run at the end of a bordered block with
+// margin-top. Under white-space: pre-line a source line end is a column end. Reads a plain SVG image href.
 constexpr uint8_t VSECTION_FILE_VERSION = 173;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
@@ -409,12 +409,18 @@ struct TextExtractor {
   // The last character of the run that currentText goes on from, after a link or a gaiji (see joinSourceLines()).
   char runEnd = '\t';
   // In a table cell and where white-space is not kept, a source line end is no column: after a Latin word it is a
-  // space.
-  void joinSourceLines(const size_t from) {
+  // space. Under pre-line (keepLineEnds) a line end stays a column end and the spaces round it go.
+  void joinSourceLines(const size_t from, const bool keepLineEnds = false) {
     for (size_t i = from; i < currentText.size(); i++) {
       const char before = i > 0 ? currentText[i - 1] : runEnd;
-      const bool afterSpace = strchr(" \t\x10\v\f", before) != nullptr;
+      const bool afterSpace = strchr(keepLineEnds ? " \t\x10\v\f\n" : " \t\x10\v\f", before) != nullptr;
       char& c = currentText[i];
+      if (keepLineEnds && c == '\n') {
+        for (size_t j = i; j > 0 && (currentText[j - 1] == ' ' || currentText[j - 1] == '\t'); j--) {
+          currentText[j - 1] = '\t';
+        }
+        continue;
+      }
       if (c == '\n' || c == '\r' || (c == ' ' && afterSpace)) c = before > ' ' && before < 0x7f ? ' ' : '\t';
     }
   }
@@ -621,25 +627,28 @@ struct TextExtractor {
       fontSlotCount--;
     }
   }
-  // CSS white-space, nested like font-family: whether each scope keeps the source's spaces and line ends.
-  bool keepsWhiteSpace[MAX_STYLE_STACK] = {};
+  // CSS white-space, nested like font-family.
+  CssWhiteSpace whiteSpaces[MAX_STYLE_STACK] = {};
   int whiteSpaceOpenedAt[MAX_STYLE_STACK] = {};
   int whiteSpaceCount = 0;
-  bool preservesWhiteSpace() const { return whiteSpaceCount > 0 && keepsWhiteSpace[whiteSpaceCount - 1]; }
+  CssWhiteSpace currentWhiteSpace() const {
+    return whiteSpaceCount > 0 ? whiteSpaces[whiteSpaceCount - 1] : CssWhiteSpace::Normal;
+  }
   void closeWhiteSpaceAt(int depth) {
     if (whiteSpaceCount > 0 && whiteSpaceOpenedAt[whiteSpaceCount - 1] - 1 == depth) whiteSpaceCount--;
   }
-  // This element's own white-space (CssParser::VERTICAL_WHITE_SPACE_*), as resolveFontSlot() finds its slot.
-  // A <pre> keeps them unless a rule says otherwise. 0 when it inherits.
-  uint8_t resolveWhiteSpace(const char* name, const char** atts) const {
-    uint8_t whiteSpace = strcasecmp(name, "pre") == 0 ? CssParser::VERTICAL_WHITE_SPACE_PRESERVE : 0;
+  // This element's own white-space, as resolveFontSlot() finds its slot. A <pre> keeps the spaces unless a
+  // rule says otherwise. Nothing when it inherits.
+  std::optional<CssWhiteSpace> resolveWhiteSpace(const char* name, const char** atts) const {
+    std::optional<CssWhiteSpace> whiteSpace;
+    if (strcasecmp(name, "pre") == 0) whiteSpace = CssWhiteSpace::Pre;
     if (blockStyles) {
       forEachRule(name, atts, [&whiteSpace](const CssParser::VerticalBlockStyle& style) {
-        if (style.whiteSpace != 0) whiteSpace = style.whiteSpace;
+        if (style.whiteSpace()) whiteSpace = style.whiteSpace();
       });
     }
     CssParser::VerticalBlockStyle own;
-    if (inlineBlockStyle(atts, own) && own.whiteSpace != 0) whiteSpace = own.whiteSpace;
+    if (inlineBlockStyle(atts, own) && own.whiteSpace()) whiteSpace = own.whiteSpace();
     return whiteSpace;
   }
   // This element's own font-family slot, as resolveFontScale() finds its size; 0 when none sets it.
@@ -1169,9 +1178,9 @@ struct TextExtractor {
         self->fontScaleCount++;
       }
       if (!self->inRt && !self->inRp && self->whiteSpaceCount < MAX_STYLE_STACK) {
-        const uint8_t whiteSpace = self->resolveWhiteSpace(name, atts);
-        if (whiteSpace != 0) {
-          self->keepsWhiteSpace[self->whiteSpaceCount] = whiteSpace == CssParser::VERTICAL_WHITE_SPACE_PRESERVE;
+        const std::optional<CssWhiteSpace> whiteSpace = self->resolveWhiteSpace(name, atts);
+        if (whiteSpace) {
+          self->whiteSpaces[self->whiteSpaceCount] = *whiteSpace;
           self->whiteSpaceOpenedAt[self->whiteSpaceCount] = self->elementDepth;
           self->whiteSpaceCount++;
         }
@@ -1483,8 +1492,10 @@ struct TextExtractor {
         self->emitRuns(false);
         self->appendChecked(self->currentText, s, static_cast<size_t>(len));
       }
-      if (self->table.isOpen() || !self->preservesWhiteSpace()) {
-        self->joinSourceLines(std::min(textBefore, self->currentText.size()));
+      const CssWhiteSpace whiteSpace = self->currentWhiteSpace();
+      if (self->table.isOpen() || whiteSpace != CssWhiteSpace::Pre) {
+        self->joinSourceLines(std::min(textBefore, self->currentText.size()),
+                              !self->table.isOpen() && whiteSpace == CssWhiteSpace::PreLine);
       }
       // Streaming cadence: hand the buffered text onward as a seamless continuation well
       // before it grows large (see SOFT_FLUSH_BYTES).

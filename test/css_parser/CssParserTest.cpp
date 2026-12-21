@@ -679,18 +679,27 @@ TEST_F(CssParserTest, PreservedWhitespaceSurvivesCacheAndNormalOverridesIt) {
     CssParser writer(cachePath());
     ASSERT_TRUE(loadCss(writer,
                         ".code { white-space: pre-wrap; }\n.plain { white-space: normal; }\n"
-                        ".wrap { white-space: break-spaces; }\n.odd { white-space: inherit; }\n"));
+                        ".wrap { white-space: break-spaces; }\n.odd { white-space: inherit; }\n"
+                        ".verse { white-space: pre-line; }\n"));
     ASSERT_TRUE(writer.saveToCache());
   }
   CssParser reader(cachePath());
   ASSERT_TRUE(reader.loadFromCache());
   const CssStyle code = reader.resolveStyle("div", "code");
   EXPECT_TRUE(code.hasWhiteSpace());
-  EXPECT_TRUE(code.preserveWhitespace());
-  EXPECT_TRUE(reader.resolveStyle("div", "wrap").preserveWhitespace());
+  EXPECT_EQ(code.whiteSpace(), CssWhiteSpace::Pre);
+  EXPECT_EQ(reader.resolveStyle("div", "wrap").whiteSpace(), CssWhiteSpace::Pre);
+  EXPECT_EQ(reader.resolveStyle("div", "verse").whiteSpace(), CssWhiteSpace::PreLine);
   const CssStyle plain = reader.resolveStyle("div", "plain");
   EXPECT_TRUE(plain.hasWhiteSpace());
-  EXPECT_FALSE(plain.preserveWhitespace());
+  EXPECT_EQ(plain.whiteSpace(), CssWhiteSpace::Normal);
+  std::vector<CssParser::VerticalBlockRule> vertical;
+  reader.collectVerticalStyles(vertical);
+  const auto verse = std::find_if(vertical.begin(), vertical.end(), [](const CssParser::VerticalBlockRule& rule) {
+    return rule.classHash == CssParser::blockSelectorHash("verse", 5);
+  });
+  ASSERT_NE(verse, vertical.end());
+  EXPECT_EQ(verse->style.whiteSpace(), CssWhiteSpace::PreLine);
   // An unsupported value leaves the property unset, so an inherited value keeps applying.
   EXPECT_FALSE(reader.resolveStyle("div", "odd").hasWhiteSpace());
 }

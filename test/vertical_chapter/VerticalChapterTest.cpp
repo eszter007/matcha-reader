@@ -682,7 +682,11 @@ TEST_F(VerticalChapter, SourceLineEndsAreColumnsOnlyWhereWhiteSpaceIsKept) {
       "<pre>一\n二</pre><p class=\"k\">三\n四</p><div class=\"k\"><p class=\"n\">五\n六</p></div>"
       "<p class=\"l\">七\n八</p>",
       ".k{white-space:pre-wrap}.n{white-space:normal}.l{white-space:pre-line}", 2000);
-  EXPECT_EQ(columns(), (Columns{"0:一", "0:二", "0:三", "0:四", "0:五六", "0:七八"}));
+  EXPECT_EQ(columns(), (Columns{"0:一", "0:二", "0:三", "0:四", "0:五六", "0:七", "0:八"}));
+  // pre-line keeps the line ends and collapses the spaces, also those at a line end.
+  cacheName = "pre-line";
+  build("<p class=\"l\">one   two  \n   three\n四</p>", ".l{white-space:pre-line}", 2000);
+  EXPECT_EQ(columns(), (Columns{"0:one two", "0:three", "0:四"}));
 }
 
 // A count that runs past the end of the cache is damage, so the reader rebuilds the chapter instead of

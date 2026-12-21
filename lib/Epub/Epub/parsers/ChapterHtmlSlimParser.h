@@ -131,18 +131,20 @@ class ChapterHtmlSlimParser {
   // the CSS ancestor chain (pushed and popped exactly once per element). Inside it a newline
   // breaks the line, a blank line keeps its height, and runs of spaces are kept: the first space
   // between two words stays an ordinary breakable gap, the rest become visible space tokens.
+  // pre-line breaks the line at a newline too, but collapses the spaces.
   struct WhitespaceScope {
     uint16_t pathDepth;
-    bool preserve;
+    CssWhiteSpace mode;
   };
   static constexpr uint8_t MAX_WHITESPACE_SCOPES = 8;
   WhitespaceScope whitespaceScopes[MAX_WHITESPACE_SCOPES] = {};
   uint8_t whitespaceScopeCount = 0;
   uint8_t preSpaceRun = 0;
   bool preJustOpened = false;  // HTML drops the newline directly after <pre>
-  [[nodiscard]] bool preserveWhitespaceActive() const {
-    return whitespaceScopeCount > 0 && whitespaceScopes[whitespaceScopeCount - 1].preserve;
+  [[nodiscard]] CssWhiteSpace whiteSpaceActive() const {
+    return whitespaceScopeCount > 0 ? whitespaceScopes[whitespaceScopeCount - 1].mode : CssWhiteSpace::Normal;
   }
+  [[nodiscard]] bool preserveWhitespaceActive() const { return whiteSpaceActive() == CssWhiteSpace::Pre; }
   // font-family is inherited too, and <body> sets it without being a block: each element that
   // names a family opens a scope holding its publisher font id (0 = the reader font).
   struct FontFamilyScope {

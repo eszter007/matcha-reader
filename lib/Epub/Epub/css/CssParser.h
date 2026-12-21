@@ -87,7 +87,8 @@ class CssParser {
   // v28: a margin's `auto` is stored as CssUnit::Auto instead of 0px (vertical block alignment).
   //      Framing is unchanged.
   // v30: list-style-type keeps the CJK counter styles (CssListStyleType::CjkDecimal on). Framing is unchanged.
-  // v31: list-style-type keeps the letter and roman styles (CssListStyleType::LowerAlpha on). Framing is unchanged.
+  // v31: list-style-type keeps the letter and roman styles (CssListStyleType::LowerAlpha on), and white-space:
+  //      pre-line sets bit 4 of textFlags. Framing is unchanged.
   static constexpr uint8_t CSS_CACHE_VERSION = 31;
 
   // The stylesheets one chapter links, as indices into the book's stylesheet list. A record from a
@@ -299,9 +300,6 @@ class CssParser {
   // VerticalBlockStyle::blockAlign values.
   static constexpr uint8_t VERTICAL_BLOCK_CENTER = 1;
   static constexpr uint8_t VERTICAL_BLOCK_END = 2;
-  // VerticalBlockStyle::whiteSpace values.
-  static constexpr uint8_t VERTICAL_WHITE_SPACE_COLLAPSE = 1;
-  static constexpr uint8_t VERTICAL_WHITE_SPACE_PRESERVE = 2;
   /**
    * Distilled per-block layout parameters the VERTICAL engine consumes, in em units (the
    * layout converts em -> cells). Populated from unscoped rules plus the EBPAJ "v|" scope.
@@ -319,21 +317,24 @@ class CssParser {
     // font-family as a bookfonts slot (0 = not set). Resolved when the rules are collected, which
     // happens while the book's fonts are loaded.
     uint8_t fontSlot : 5 = 0;
-    uint8_t blockAlign : 2 = 0;     // VERTICAL_BLOCK_*: auto head/foot margins place the whole block
-    uint8_t whiteSpace : 2 = 0;     // VERTICAL_WHITE_SPACE_*; 0 = not set
-    uint8_t borderEdges : 4 = 0;    // CssStyle::BORDER_* edge mask; vertical rendering stays solid
-    uint8_t listTypePlus1 : 5 = 0;  // list-style-type as CssListStyleType + 1; 0 = not set
-    bool bold : 1 = false;          // font-weight: bold, as CssParser::interpretFontWeight() reads it
+    uint8_t blockAlign : 2 = 0;       // VERTICAL_BLOCK_*: auto head/foot margins place the whole block
+    uint8_t whiteSpacePlus1 : 2 = 0;  // white-space as CssWhiteSpace + 1; 0 = not set
+    uint8_t borderEdges : 4 = 0;      // CssStyle::BORDER_* edge mask; vertical rendering stays solid
+    uint8_t listTypePlus1 : 5 = 0;    // list-style-type as CssListStyleType + 1; 0 = not set
+    bool bold : 1 = false;            // font-weight: bold, as CssParser::interpretFontWeight() reads it
     // font-size as a multiple of that size, in 32nds; 0 = not set. A byte keeps the rule at 32 bytes.
     uint8_t fontScale32 = 0;
     [[nodiscard]] float fontScale() const { return fontScale32 / 32.0f; }
+    [[nodiscard]] std::optional<CssWhiteSpace> whiteSpace() const {
+      return whiteSpacePlus1 != 0 ? std::optional(static_cast<CssWhiteSpace>(whiteSpacePlus1 - 1)) : std::nullopt;
+    }
     [[nodiscard]] std::optional<CssListStyleType> listType() const {
       return listTypePlus1 != 0 ? std::optional(static_cast<CssListStyleType>(listTypePlus1 - 1)) : std::nullopt;
     }
     [[nodiscard]] bool any() const {
       return startEm > 0 || beforeEm > 0 || afterEm > 0 || hangEm > 0 || alignCenter || alignEnd || blockAlign != 0 ||
              borderEdges != 0 || indentEm >= 0 || fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 ||
-             whiteSpace != 0 || bold;
+             whiteSpacePlus1 != 0 || bold;
     }
     // This style with everything but font-family unset.
     [[nodiscard]] VerticalBlockStyle fontSlotOnly() const {
