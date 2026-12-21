@@ -267,7 +267,8 @@ namespace {
 // v130: a numbered list follows its start attribute and an item its value attribute. Binary layout unchanged.
 // v131: attribute names in capitals (CLASS=, STYLE=, ID=, HREF=, SRC=) are read, and Japanese and Chinese
 //       list-style-types show their own numbers. Binary layout unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 131;
+// v132: class names in single quotes (class='x') take their CSS rules. Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 132;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

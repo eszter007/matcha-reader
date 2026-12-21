@@ -157,6 +157,11 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 132 (fork numbering)
+
+Binary layout unchanged. A chapter whose class attributes are in single quotes (`class='note'`) gets the CSS rules
+of those classes; they were filtered out. Cached pages are rebuilt.
+
 ### Version 131 (fork numbering)
 
 Binary layout unchanged. Attribute names in capitals (`CLASS=`, `STYLE=`, `ID=`, `HREF=`, `SRC=`, `START=`,
