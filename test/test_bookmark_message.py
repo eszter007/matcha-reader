@@ -19,4 +19,8 @@ toggles = len(re.findall(r"(?<!::)\baddBookmark\(\)(?!\s*\{)", source))
 asked = len(re.findall(r"if\s*\(\s*addBookmark\(\)", source))
 assert toggles > 0, "no bookmark toggle found"
 assert asked == toggles, f"{toggles - asked} bookmark toggles ignore what addBookmark() returned"
+# Toggle Bookmark in the list menu says what changed, as the user guide says.
+menu = source[source.index("case EpubReaderMenuActivity::MenuAction::TOGGLE_BOOKMARK:") :]
+menu = menu[: menu.index("break;")]
+assert re.search(r"if\s*\(\s*addBookmark\(\)\s*\)\s*bookmarks_\.showMessage\(\)", menu), "Toggle Bookmark shows no message"
 print("bookmark message tests passed")
