@@ -261,6 +261,10 @@ void SdCardFontSystem::scanSavedFamilies(const bool automaticRetry) {
 #endif
 
 void SdCardFontSystem::handleMissingFamily() const {
+  if (registry_.scanCutShort()) {
+    LOG_DBG("SDFS", "SD font scan incomplete; keeping selection: %s", SETTINGS.sdFontFamilyName);
+    return;
+  }
 #if CROSSPOINT_VECTOR_FONTS
   if (readerFontUnavailable_) {
     LOG_DBG("SDFS", "SD font scan incomplete; keeping selection: %s", SETTINGS.sdFontFamilyName);
@@ -318,6 +322,8 @@ void SdCardFontSystem::migrateHiddenSelection() {
   // carried over from an older build would be stuck and would render Latin books
   // in the CJK face. Revert it to the matching built-in and let
   // ensureCjkFallback() bring the extension back as the companion where needed.
+  // Not after a scan cut short (low heap): the families that decide it may be missing from it.
+  if (registry_.scanCutShort()) return;
   if (SETTINGS.sdFontFamilyName[0] != '\0' && isHiddenCjkExtension(SETTINGS.sdFontFamilyName, &registry_)) {
     const bool sans = normalizedFamilyKey(SETTINGS.sdFontFamilyName).rfind("notosans", 0) == 0;
     const SdCardFontFamilyInfo* sansRow = sans ? notoSansRowFamily(&registry_) : nullptr;
@@ -375,8 +381,10 @@ bool SdCardFontSystem::keepLoadedFamily(GfxRenderer& renderer, const std::string
   // does not offer the size either -- `family` may be a stand-in that happens to lack a size
   // another family for this row can render, and writing its nearest down would silently
   // demote the user's choice the first time a book pulled the stand-in in.
+  // A scan cut short (low heap) may have missed the family's other sizes.
   const auto rowSizes = rowPointSizes();
-  if (std::find(rowSizes.begin(), rowSizes.end(), SETTINGS.fontPointSize) == rowSizes.end()) {
+  if (!registry_.scanCutShort() &&
+      std::find(rowSizes.begin(), rowSizes.end(), SETTINGS.fontPointSize) == rowSizes.end()) {
     snapFontPointSizeTo(wantedPt);
   }
   if (!registryWasDirty && wantedPt == manager_.currentPointSize()) return true;
@@ -403,7 +411,9 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
     // Back on a built-in family: a size inherited from an SD family has to come back into the
     // set that row offers -- BUILTIN_READER_POINT_SIZES widened by its stand-ins, not the
     // built-in set alone, which would undo a stand-in size the picker legitimately offers.
-    snapFontPointSizeTo(snapToNearestPointSize(rowPointSizes(), SETTINGS.fontPointSize));
+    if (!registry_.scanCutShort()) {
+      snapFontPointSizeTo(snapToNearestPointSize(rowPointSizes(), SETTINGS.fontPointSize));
+    }
     return;
   }
 
@@ -445,7 +455,8 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
       // Persisted only when the row cannot offer the setting at all — see the matching guard in
       // keepLoadedFamily().
       const auto rowSizes = rowPointSizes();
-      if (std::find(rowSizes.begin(), rowSizes.end(), SETTINGS.fontPointSize) == rowSizes.end()) {
+      if (!registry_.scanCutShort() &&
+          std::find(rowSizes.begin(), rowSizes.end(), SETTINGS.fontPointSize) == rowSizes.end()) {
         snapFontPointSizeTo(manager_.currentPointSize());
       }
       setupUiFallbacks(renderer);

@@ -96,6 +96,27 @@ TEST_F(SdFontRegistryTest, HiddenRootWinsAndKeepsItsOwnRoot) {
   EXPECT_EQ(pathOf(*inter, inter->files[0]), "/fonts/Inter/Inter_14.cpfont");
 }
 
+// A listing that ends early (low heap) is reported, so a family it missed is not taken as deleted.
+TEST_F(SdFontRegistryTest, AListingCutShortIsReportedUntilAFullScan) {
+  fake::add("/.fonts/Lora/Lora_14.cpfont");
+  fake::add("/.fonts/Lora/Lora_18.cpfont");
+  fake::add("/.fonts/Inter/Inter_14.cpfont");
+
+  fake::cutListingPath = "/.fonts";
+  registry.discover();
+  EXPECT_TRUE(registry.scanCutShort());
+  EXPECT_EQ(registry.getFamilyCount(), 1);
+
+  fake::cutListingPath = "/.fonts/Lora";
+  registry.discover();
+  EXPECT_TRUE(registry.scanCutShort());
+
+  fake::cutListingPath.clear();
+  ASSERT_TRUE(registry.discover());
+  EXPECT_FALSE(registry.scanCutShort());
+  EXPECT_EQ(registry.getFamilyCount(), 2);
+}
+
 TEST_F(SdFontRegistryTest, OutOfMemoryNameCopySkipsOnlyThatFile) {
   fake::add("/.fonts/Bookerly/Bookerly-SD_14.cpfont");
   fake::add("/.fonts/Bookerly/Bookerly_16.cpfont");
