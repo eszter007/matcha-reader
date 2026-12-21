@@ -7832,7 +7832,6 @@ bool EpubReaderActivity::addBookmark() {
   if (!chapter() || !epub) {
     return false;
   }
-  if (!bookmarks_.readyToChange(epub->getPath())) return true;
   const int curPage = shownPage(-1);
   LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, curPage);
   int currentPage;
@@ -7846,11 +7845,16 @@ bool EpubReaderActivity::addBookmark() {
     discardOverlayPage();
   }
 
-  SavedProgressPosition progress = ProgressMapper::toSavedProgress(epub, getCurrentPosition());
   const BookmarkedPage at{currentSpineIndex, currentPage, pageCount,
                           getPageProgressRange(epub, currentSpineIndex, currentPage, pageCount)};
+  const BookmarkMatch match{&at, &bookmarkMatchesProgress};
+  if (!bookmarks_.readyToChange(epub->getPath(), &match)) {
+    requestUpdate();
+    return true;
+  }
+  SavedProgressPosition progress = ProgressMapper::toSavedProgress(epub, getCurrentPosition());
 
-  if (!bookmarks_.removeMatching({&at, &bookmarkMatchesProgress})) {
+  if (!bookmarks_.removeMatching(match)) {
     std::string pageText;
     std::optional<uint32_t> offset;
     if (verticalSection) {
@@ -7878,7 +7882,7 @@ bool EpubReaderActivity::addBookmark() {
     bookmarks_.add(entry);
   }
 
-  if (!bookmarks_.save(epub->getPath(), {&at, &bookmarkMatchesProgress})) {
+  if (!bookmarks_.save(epub->getPath(), match)) {
     LOG_ERR("ERS", "Failed to save bookmarks");
   }
   requestUpdate();

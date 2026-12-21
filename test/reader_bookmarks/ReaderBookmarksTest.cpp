@@ -79,7 +79,8 @@ class ReaderBookmarksTest : public testing::Test {
 
   // The toggle as the readers do it.
   bool toggle(const Page& page) {
-    if (!bookmarks.readyToChange(BOOK)) return false;
+    const BookmarkMatch match{&page, &matchesPage};
+    if (!bookmarks.readyToChange(BOOK, shown ? &match : nullptr)) return false;
     if (!bookmarks.removeMatching({&page, &matchesPage})) {
       BookmarkEntry entry;
       entry.computedChapterProgress = page.number;
@@ -96,6 +97,7 @@ class ReaderBookmarksTest : public testing::Test {
 
   ReaderBookmarks bookmarks;
   int adds = 0;
+  bool shown = false;  // the reader shows the page's mark, as the EPUB reader does
 };
 
 TEST_F(ReaderBookmarksTest, LoadReplacesTheListAndLeavesTheFlagToTheRule) {
@@ -233,6 +235,52 @@ TEST_F(ReaderBookmarksTest, AFileThatStopsReadingIsReadAgainFirst) {
   EXPECT_TRUE(toggle({5}));
   ASSERT_EQ(savedLists[BOOK].size(), 3u);
   EXPECT_EQ(savedLists[BOOK][2].computedChapterProgress, 7);
+}
+
+// A toggle that read the file again leaves a mark the page did not show: the page shows it now.
+TEST_F(ReaderBookmarksTest, AMarkFoundByTheReloadIsShownNotRemoved) {
+  shown = true;
+  savedLists[BOOK] = {saved(3), saved(5)};
+  failLoads = 1;
+  bookmarks.load(BOOK);
+  EXPECT_FALSE(flagFor({5}));
+
+  EXPECT_FALSE(toggle({5}));
+  EXPECT_EQ(saveCount, 0);
+  EXPECT_TRUE(bookmarks.pageBookmarked());
+  EXPECT_EQ(bookmarks.messageText(), StrId::STR_BOOKMARK_ADDED);
+  EXPECT_EQ(savedLists[BOOK].size(), 2u);
+
+  // The next toggle removes it.
+  EXPECT_TRUE(toggle({5}));
+  ASSERT_EQ(savedLists[BOOK].size(), 1u);
+  EXPECT_EQ(bookmarks.messageText(), StrId::STR_BOOKMARK_REMOVED);
+}
+
+// A shown mark that the file read again does not hold is gone: the toggle does not add it back.
+TEST_F(ReaderBookmarksTest, AMarkTheReloadDoesNotFindIsNotAddedBack) {
+  shown = true;
+  savedLists[BOOK] = {saved(5)};
+  bookmarks.load(BOOK);
+  failSaves = 1;
+  failLoads = 1;
+  EXPECT_FALSE(toggle({6}));  // the save fails and the file does not read: the list is no longer the file's
+  savedLists[BOOK].clear();   // a sync removed the bookmark meanwhile
+  // The flag is still page 6's: the toggle works out page 5's mark itself.
+
+  EXPECT_FALSE(toggle({5}));
+  EXPECT_EQ(saveCount, 1);
+  EXPECT_FALSE(bookmarks.pageBookmarked());
+  EXPECT_EQ(bookmarks.messageText(), StrId::STR_BOOKMARK_REMOVED);
+}
+
+// The paged readers show no mark: the toggle follows the file.
+TEST_F(ReaderBookmarksTest, WithoutAShownMarkTheToggleFollowsTheFile) {
+  savedLists[BOOK] = {saved(5)};
+  failLoads = 1;
+  bookmarks.load(BOOK);
+  EXPECT_TRUE(toggle({5}));
+  EXPECT_TRUE(savedLists[BOOK].empty());
 }
 
 // No bookmark file yet is an empty list that can be saved.
