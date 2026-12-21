@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Epub/BookMetadataCache.h"
+#include "Epub/parsers/TocNavParser.h"
 #include "ZipFile.h"
 #include "test/ScopedTempDir.h"
 
@@ -290,4 +291,41 @@ TEST(BookMetadataCacheEntries, TwoTasksReadSpineAndTocTogether) {
   tocReader.join();
   EXPECT_EQ(wrongTitles, 0);
   EXPECT_EQ(wrongHrefs, 0);
+}
+
+namespace {
+// Parses a nav document into a one-chapter book and returns its TOC titles and hrefs.
+std::vector<std::string> navToc(const std::string& nav) {
+  const ScopedTempDir tempDir;
+  zipEntrySizes.clear();
+  zipEntrySizes[chapterHref(0)] = 1000;
+  BookMetadataCache cache(tempDir.path().string());
+  EXPECT_TRUE(cache.beginWrite() && cache.beginContentOpfPass());
+  cache.createSpineEntry(chapterHref(0));
+  EXPECT_TRUE(cache.endContentOpfPass() && cache.beginTocPass());
+  const std::string base = "OEBPS/";
+  TocNavParser parser(base, nav.size(), &cache);
+  EXPECT_TRUE(parser.setup());
+  EXPECT_EQ(parser.write(reinterpret_cast<const uint8_t*>(nav.data()), nav.size()), nav.size());
+  EXPECT_TRUE(cache.endTocPass() && cache.endWrite());
+  EXPECT_TRUE(cache.buildBookBin("book.epub", {}));
+  EXPECT_TRUE(cache.load());
+  std::vector<std::string> out;
+  for (int i = 0; i < cache.getTocCount(); i++) {
+    const auto entry = cache.getTocEntry(i);
+    out.push_back(entry.title + "@" + entry.href + "#" + entry.anchor);
+  }
+  return out;
+}
+}  // namespace
+
+// Attribute names in a nav document are read in any case, as in chapters.
+TEST(TocNavParser, ReadsAttributeNamesInAnyCase) {
+  const std::string expected = "One@" + chapterHref(0) + "#a";
+  for (const char* nav : {"<nav epub:type=\"toc\"><ol><li><a href=\"Text/chapter0.xhtml#a\">One</a></li></ol></nav>",
+                          "<nav EPUB:TYPE=\"toc\"><ol><li><a HREF=\"Text/chapter0.xhtml#a\">One</a></li></ol></nav>",
+                          "<nav epub:Type=\"toc\"><ol><li><a Href=\"Text/chapter0.xhtml#a\">One</a></li></ol></nav>"}) {
+    const std::string doc = std::string("<html><body>") + nav + "</body></html>";
+    EXPECT_EQ(navToc(doc), std::vector<std::string>{expected}) << nav;
+  }
 }
