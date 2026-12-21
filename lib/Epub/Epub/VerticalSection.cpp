@@ -164,6 +164,7 @@ namespace {
 // included (also inside <rt>), a gaiji replacement not.
 // v171: no format change. Text after a link in a table cell keeps its leading space.
 // v172: no format change. A bordered block whose text ends at the foot of a page closes its frame there.
+// ID= and HREF= in capitals are read.
 constexpr uint8_t VSECTION_FILE_VERSION = 172;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
@@ -1081,7 +1082,7 @@ struct TextExtractor {
       const bool hasToc = self->tocAnchors && !self->tocAnchors->empty();
       if (general || hasToc) {
         for (int i = 0; atts[i]; i += 2) {
-          if (strcmp(atts[i], "id") != 0 || atts[i + 1][0] == '\0') continue;
+          if (strcasecmp(atts[i], "id") != 0 || atts[i + 1][0] == '\0') continue;
           if (general ||
               std::find(self->tocAnchors->begin(), self->tocAnchors->end(), atts[i + 1]) != self->tocAnchors->end()) {
             self->anchors->emplace_back(atts[i + 1], self->visibleTextOffset);
@@ -1189,7 +1190,7 @@ struct TextExtractor {
     if (self->linkDepth < 0 && strcasecmp(name, "a") == 0 && self->sink) {
       const char* href = nullptr;
       for (int i = 0; atts[i] && !href; i += 2) {
-        if (strcmp(atts[i], "href") == 0) href = atts[i + 1];
+        if (strcasecmp(atts[i], "href") == 0) href = atts[i + 1];
       }
       if (epub_link::isInternal(href)) {
         self->flushCurrentTextAtLink();

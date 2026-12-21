@@ -38,17 +38,33 @@ page 0 paragraph=5 item=3 text=0
   image 190,524 60x40 img_0.png from text/60x40.png
   link 14,485 19x38 notes.xhtml#n1
   note "1" notes.xhtml#n1
-page 1 paragraph=6 item=3 text=176
+page 1 paragraph=10 item=5 text=176
   style reader justify?
   line 0,0
     ¶14:Prefixed@176+8
   image 180,39 80x60 img_1.png from text/80x60.png
   line 0,99
     ¶14:Unknown@186+7  140:tag@194+3
+  style reader center
   line 0,138
-    ¶14:The@199+3  61:end.@203+4
+    ¶39:Attribute@199+9  163:names@209+5  246:in@215+2  282:capitals.@218+9
+  style reader justify?
+  line 0,177
+    ¶14:An@228+2/i  56:ID@231+2/i  100:and@234+3/i  144:a@238+1/i  164:style.@240+6/i
+  line 0,216
+    ¶14:5.@247+2  48:Five@247+4
+  line 0,255
+    ¶14:9.@251+2  50:Nine@251+4
+  line 0,294
+    ¶14:2@256+1/u  28:and@258+3
+  image 200,333 40x30 img_2.png from text/40x30.png
+  line 0,363
+    ¶14:The@264+3  61:end.@268+4
+  link 14,294 9x38 notes.xhtml#n2
+  note "2" notes.xhtml#n2
 chapter
-  anchors on page 1: g g2
+  anchors on page 1: g g2 upper
   note "1" notes.xhtml#n1 page=0
+  note "2" notes.xhtml#n2 page=1
   reading 字 じ
-  characters=208 readable=166 popups=0
+  characters=273 readable=217 popups=0

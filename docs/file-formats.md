@@ -145,6 +145,12 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 131 (fork numbering)
+
+Binary layout unchanged. Attribute names in capitals (`CLASS=`, `STYLE=`, `ID=`, `HREF=`, `SRC=`, `START=`,
+`VALUE=`) are read like lower case. Text hidden by such a class or style is no longer counted in text offsets,
+as in vertical books. Cached pages are rebuilt.
+
 ### Version 130 (fork numbering)
 
 Binary layout unchanged. A numbered list starts at the number in its `start` attribute, and an item with a
@@ -799,7 +805,8 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 ### Version 172
 
 No change to the records. A bordered block whose text ends in the last column of a page has its closing line on
-that page. Text offsets are the same as before. Cached chapters are laid out again.
+that page. `ID=` and `HREF=` in capitals are read like `id=` and `href=`. Text offsets are the same as before.
+Cached chapters are laid out again.
 
 ### Version 171
 

@@ -15,83 +15,11 @@
 
 #include "Epub/FootnoteHrefIo.h"
 #include "Epub/FootnoteTableIo.h"
+#include "Epub/HtmlClassScan.h"
 #include "Epub/RubyGlossary.h"
 #include "Epub/css/CssParser.h"
 #include "Page.h"
 #include "PageReadHeap.h"
-
-namespace {
-// Stream an (X)HTML file and collect its distinct class-attribute tokens (case-insensitive,
-// bounded). Rolling prefix matching handles `class="` split across read-chunk boundaries.
-// Used to filter the CSS cache load down to the chapter's actual vocabulary.
-void collectHtmlClasses(const std::string& path, std::vector<std::string>& out, const size_t maxOut) {
-  out.clear();
-  HalFile f;
-  if (!HalStorage::getInstance().openFileForRead("SCT", path, f)) return;
-  constexpr char NEEDLE[] = "class=\"";
-  constexpr size_t NLEN = sizeof(NEEDLE) - 1;
-  constexpr size_t READ_CHUNK = 512;
-  // Heap, not stack: 512 bytes is twice the project's stack-local ceiling, and this
-  // runs on the ActivityManagerRender task, which also carries full page rendering
-  // (GfxRenderer, font cache, SD I/O) in the same 8 KB. A crash dump from a chapter
-  // build showed this buffer's contents live on that stack.
-  auto buf = makeUniqueNoThrow<uint8_t[]>(READ_CHUNK);
-  if (!buf) {
-    LOG_ERR("SCT", "OOM: %u bytes for class scan", static_cast<unsigned>(READ_CHUNK));
-    return;  // out stays empty: the caller then loads the CSS cache unfiltered, as before
-  }
-  size_t matched = 0;
-  bool inValue = false;
-  std::string token;
-  auto commit = [&]() {
-    if (token.empty()) return;
-    for (const auto& u : out) {
-      if (u.size() == token.size() && strcasecmp(u.c_str(), token.c_str()) == 0) {
-        token.clear();
-        return;
-      }
-    }
-    if (out.size() < maxOut) out.push_back(token);
-    token.clear();
-  };
-  // Signed: HalFile::read() returns -1 on a read error, and an unsigned n would turn
-  // that into 0xFFFFFFFF -- passing the `> 0` test and sending the inner loop 4 GB
-  // past a 512-byte buffer.
-  int n;
-  while ((n = f.read(buf.get(), READ_CHUNK)) > 0 && out.size() < maxOut) {
-    for (int i = 0; i < n; i++) {
-      const char c = static_cast<char>(buf[i]);
-      if (inValue) {
-        if (c == '"') {
-          commit();
-          inValue = false;
-        } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-          commit();
-        } else if (token.size() < 48) {
-          token.push_back(c);
-        }
-        continue;
-      }
-      if (c == NEEDLE[matched]) {
-        matched++;
-        if (matched == NLEN) {
-          inValue = true;
-          matched = 0;
-        }
-      } else {
-        matched = (c == NEEDLE[0]) ? 1 : 0;
-      }
-    }
-  }
-  if (n < 0) {
-    // A partial list is worse than none: the caller filters the CSS cache on it, so
-    // missing classes drop rules and the chapter gets cached UNSTYLED -- one bad read
-    // frozen into a permanent layout. Fall back to unfiltered, as the OOM path does.
-    LOG_ERR("SCT", "class scan read failed, discarding partial list: %s", path.c_str());
-    out.clear();
-  }
-}
-}  // namespace
 #include "hyphenation/Hyphenator.h"
 #include "parsers/ChapterHtmlSlimParser.h"
 
@@ -337,7 +265,8 @@ namespace {
 //       fill their lines too, and a reading after hidden furigana sits over its own base. Lines move. The
 //       framing is unchanged.
 // v130: a numbered list follows its start attribute and an item its value attribute. Binary layout unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 130;
+// v131: attribute names in capitals (CLASS=, STYLE=, ID=, HREF=, SRC=) are read. Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 131;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

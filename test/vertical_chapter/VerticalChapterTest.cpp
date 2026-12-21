@@ -641,6 +641,16 @@ TEST_F(VerticalChapter, PreformattedTextStartsItsOwnColumns) {
   EXPECT_EQ(columns(), (Columns{"0:前", "0:一", "0:二", "0:後"}));
 }
 
+TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {
+  build(
+      "<P>前</P><P ID=\"z\" CLASS=\"s\">後<A HREF=\"x.xhtml\">先</A></P><P STYLE=\"margin-top:2em\">下</P>"
+      "<OL START=\"5\"><LI>五</LI><LI VALUE=\"9\">九</LI></OL>",
+      ".s{margin-top:1em}", 200);
+  EXPECT_EQ(columns(), (Columns{"0:前", "1:後先", "2:下", "[0:5]2:五", "[0:9]2:九"}));
+  EXPECT_EQ(section->getPage(0)->links.size(), 1u);
+  EXPECT_EQ(section->getPageForAnchor("z"), std::optional<int>(0));
+}
+
 // Each character with the text offset that selection and highlights give it, on all pages.
 std::vector<std::pair<char32_t, uint32_t>> cellOffsets(const GfxRenderer& renderer, const VerticalSection& section) {
   std::vector<std::pair<char32_t, uint32_t>> out;
