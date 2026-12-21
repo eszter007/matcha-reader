@@ -9,6 +9,8 @@ add_executable(ZipFileTest
 )
 target_include_directories(ZipFileTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/esp_heap_caps
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/ZipFile
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/lib/hal

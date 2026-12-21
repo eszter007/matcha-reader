@@ -5,11 +5,14 @@ add_executable(DictSiblingWindowTest
   ${REPO_ROOT}/lib/Memory/BlockCache.cpp
 )
 
-# The stubs directory comes first so <HalStorage.h> and <Logging.h> resolve to the host
-# stand-ins rather than the firmware headers.
+# The host stand-ins come first so <HalStorage.h> and <Logging.h> resolve to them rather than the
+# firmware headers.
 target_include_directories(DictSiblingWindowTest BEFORE PRIVATE
   ${REPO_ROOT}/lib/Utf8
-  ${REPO_ROOT}/test/common/dict_stubs
+  ${REPO_ROOT}/test/common/dict
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/hal_memory
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/Dict
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/lib/hal

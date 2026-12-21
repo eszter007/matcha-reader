@@ -32,8 +32,10 @@ add_executable(LayoutSnapshotTest
 # The stubs here come before the shared ones of the parser test.
 target_include_directories(LayoutSnapshotTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
-  ${REPO_ROOT}/test/chapter_html_slim_parser/page_stubs
+  ${REPO_ROOT}/test/common/hal_memory
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/src
   ${REPO_ROOT}/lib/Epub
   ${REPO_ROOT}/lib/Epub/Epub

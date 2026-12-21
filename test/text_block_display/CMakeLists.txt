@@ -10,8 +10,10 @@ add_executable(TextBlockDisplayTest
 )
 
 target_include_directories(TextBlockDisplayTest PRIVATE
-  ${REPO_ROOT}/test/chapter_html_slim_parser/page_stubs
+  ${REPO_ROOT}/test/common/hal_memory
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Epub
   ${REPO_ROOT}/lib/Epub/Epub

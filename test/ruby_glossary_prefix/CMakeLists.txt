@@ -7,6 +7,8 @@ add_executable(RubyGlossaryPrefixTest
 target_include_directories(RubyGlossaryPrefixTest BEFORE PRIVATE
   ${REPO_ROOT}/lib/Utf8
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/Epub/Epub
   ${REPO_ROOT}/lib/Memory
 )

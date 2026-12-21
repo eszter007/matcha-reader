@@ -22,7 +22,10 @@ add_executable(GifSupportTest GifSupportTest.cpp PixelCacheTest.cpp GifDecoderTe
 target_include_directories(GifSupportTest PRIVATE
   ${REPO_ROOT}/lib/GifSupport
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/esp_heap_caps
   ${REPO_ROOT}/lib/hal)
 target_link_libraries(GifSupportTest PRIVATE crosspoint_test_common GTest::gtest_main animatedgif_host)
 gtest_discover_tests(GifSupportTest)
@@ -34,7 +37,10 @@ add_executable(GifBmpTest GifBmpTest.cpp
   ${REPO_ROOT}/lib/GfxRenderer/BmpStreamWriter.cpp)
 target_include_directories(GifBmpTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/esp_heap_caps
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/GifToBmpConverter
   ${REPO_ROOT}/lib/GifSupport
   ${REPO_ROOT}/lib/GfxRenderer

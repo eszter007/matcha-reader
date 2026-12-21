@@ -11,7 +11,9 @@ target_include_directories(TxtToHtmlTest PRIVATE
   ${REPO_ROOT}/lib/Utf8
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/test/fs_helpers/stubs
+  ${REPO_ROOT}/test/common/hal_storage
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/logging
 )
 
 target_link_libraries(TxtToHtmlTest PRIVATE

@@ -2,7 +2,6 @@
 // (緋倉美津子: the dictionary has 緋 and 美津子, the book annotates the whole name).
 
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include <filesystem>
 #include <string>
@@ -10,20 +9,20 @@
 
 #include "HalStorage.h"
 #include "RubyGlossary.h"
+#include "test/ScopedTempDir.h"
 
 namespace {
 
 class RubyGlossaryPrefix : public ::testing::Test {
  protected:
   void SetUp() override {
-    root_ = std::filesystem::temp_directory_path() / ("cp_ruby_glossary_prefix_" + std::to_string(::getpid()));
-    std::filesystem::remove_all(root_);
+    root_ = tempDir_.path();
     book_ = (root_ / "book").string();
     std::filesystem::create_directories(book_);
     RubyGlossary::merge(
         book_, {{"緋", "ひ"}, {"緋倉正彦", "ひくらまさひこ"}, {"緋倉美津子", "ひくらみつこ"}, {"美津", "みつ"}});
   }
-  void TearDown() override { std::filesystem::remove_all(root_); }
+  ScopedTempDir tempDir_;
   std::filesystem::path root_;
   std::string book_;
 };

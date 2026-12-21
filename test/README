@@ -16,3 +16,11 @@ version lives in test/CMakeLists.txt.
 
 layout_snapshot compares the laid-out pages of fixed chapters with saved text. After a wanted
 layout change, regenerate the text as layout_snapshot/README.md describes.
+
+Shared host stand-ins for firmware headers live in test/common, one folder per header so a target
+takes only the ones it lists: logging (Logging.h), hal_memory (HalMemory.h), hal_storage
+(HalStorage.h on real files, with failure injection), settings (CrossPointSettings.h) and
+esp_heap_caps. Add a target's own stubs folder before them only for what the shared ones cannot
+do. A test that links the real HalMemory must not list common/hal_memory. The dictionary lookup
+tests also share common/dict: an Arduino.h with ESP and millis, and DictTestFiles.h, which writes a
+small dictionary. Temporary folders come from test/ScopedTempDir.h.

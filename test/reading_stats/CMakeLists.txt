@@ -18,7 +18,6 @@ add_custom_command(
 
 add_executable(ReadingStatsTest
   ReadingStatsTest.cpp
-  stubs/StubDefs.cpp
   ${REPO_ROOT}/src/ReadingStatsStore.cpp
   ${REPO_ROOT}/src/BookStats.cpp
   ${REPO_ROOT}/src/BookStatsDownload.cpp
@@ -29,10 +28,13 @@ add_executable(ReadingStatsTest
   ${I18N_GEN_DIR}/I18nStrings.cpp
 )
 
-# The stubs directory comes first so <HalStorage.h> and <Logging.h> resolve to the host
-# stand-ins rather than the firmware headers.
+# The host stand-ins come first so <HalStorage.h> and <Logging.h> resolve to them rather than the
+# firmware headers.
 target_include_directories(ReadingStatsTest BEFORE PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/hal_memory
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/src
   ${I18N_GEN_DIR}
   ${REPO_ROOT}/lib/I18n

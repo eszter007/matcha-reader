@@ -13,8 +13,10 @@ foreach(target IN ITEMS PngToBmpTest PngToBmpScalarTest)
   target_include_directories(${target} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+    ${REPO_ROOT}/test/common/hal_storage
+    ${REPO_ROOT}/test/common/logging
     ${REPO_ROOT}/test/gif_support/stubs
-    ${REPO_ROOT}/test/inflate_stream/stubs
+    ${REPO_ROOT}/test/common/esp_heap_caps
     ${REPO_ROOT}/lib/PngToBmpConverter
     ${REPO_ROOT}/lib/JpegToBmpConverter
     ${REPO_ROOT}/lib/GfxRenderer

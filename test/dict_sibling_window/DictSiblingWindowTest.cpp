@@ -14,17 +14,18 @@
 // the accelerated and fallback search paths return byte-identical results.
 
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "DictIndex.h"
 #include "HalStorage.h"
+#include "test/ScopedTempDir.h"
 
 namespace {
 
@@ -169,21 +170,20 @@ Result lookup(const std::string& headword, bool needDefinition, uint8_t posMask)
 
 class DictSiblingWindow : public ::testing::Test {
  protected:
-  static std::filesystem::path root_;
-  static std::filesystem::path spxPath_;
+  static inline std::optional<ScopedTempDir> tempDir_;
+  static inline std::filesystem::path spxPath_;
 
   static void SetUpTestSuite() {
     // ctest runs each discovered case as its own parallel process, and these cases rename the
-    // sidecar in place -- a shared directory name would have them hiding each other's .spx
-    // mid-run. Keep the synthetic dictionary private to this process.
-    root_ = std::filesystem::temp_directory_path() / ("cp_dict_sibling_window_" + std::to_string(::getpid()));
-    std::filesystem::remove_all(root_);
-    buildDictionary(root_);
-    spxPath_ = root_ / "dictionaries" / "jp" / "vocab.spx";
-    testRoot() = root_.string();
+    // sidecar in place -- a shared directory would have them hiding each other's .spx mid-run.
+    // Keep the synthetic dictionary private to this process.
+    const std::filesystem::path& root = tempDir_.emplace().path();
+    buildDictionary(root);
+    spxPath_ = root / "dictionaries" / "jp" / "vocab.spx";
+    testRoot() = root.string();
   }
 
-  static void TearDownTestSuite() { std::filesystem::remove_all(root_); }
+  static void TearDownTestSuite() { tempDir_.reset(); }
 
   void TearDown() override {
     restoreSpx();
@@ -213,9 +213,6 @@ class DictSiblingWindow : public ::testing::Test {
     restoreSpx();
   }
 };
-
-std::filesystem::path DictSiblingWindow::root_;
-std::filesystem::path DictSiblingWindow::spxPath_;
 
 // The fixture is only meaningful if the sidecar is actually being used; a silently rejected
 // .spx would make every "both paths agree" assertion below pass trivially.

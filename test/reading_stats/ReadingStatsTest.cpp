@@ -17,25 +17,21 @@
 #include "BookStats.h"
 #include "BookStatsDownload.h"
 #include "ReadingStatsStore.h"
+#include "test/ScopedTempDir.h"
 #include "util/DateFormat.h"
 
 namespace {
 
 // The stores write through the HalStorage stub. Each test gets its own root: ctest runs them
-// as parallel processes sharing a working directory, so a fixed root races.
+// as parallel processes, so a fixed root races.
 class StatsTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-    testRoot() = std::string("sdroot_") + info->name();
-    std::filesystem::remove_all(testRoot());
+    testRoot() = tempDir_.path().string();
     ASSERT_TRUE(std::filesystem::create_directories(testRoot() + "/system"));
     READING_STATS_STORE = ReadingStatsStore{};
   }
-  void TearDown() override {
-    std::error_code ec;
-    std::filesystem::remove_all(testRoot(), ec);  // best effort; a leftover dir fails no test
-  }
+  ScopedTempDir tempDir_;
 };
 
 // 2026-08-08 is the anchor for every fixture below.

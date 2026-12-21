@@ -6,7 +6,9 @@ add_executable(ReaderBookSettingsTest
 
 target_include_directories(ReaderBookSettingsTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/settings
   ${REPO_ROOT}/test/library_builder/stubs
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
   ${REPO_ROOT}/src
   ${REPO_ROOT}/src/activities/reader

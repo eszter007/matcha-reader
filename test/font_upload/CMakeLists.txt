@@ -9,6 +9,7 @@ target_include_directories(FontUploadTest PRIVATE
   ${REPO_ROOT}/lib/EpdFont
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/test/library_builder/stubs
+  ${REPO_ROOT}/test/common/logging
 )
 target_link_libraries(FontUploadTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(FontUploadTest)

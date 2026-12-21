@@ -11,6 +11,7 @@ add_executable(LibraryBuilderTest
 )
 target_include_directories(LibraryBuilderTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/test/fs_helpers/stubs
   ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/LibraryIndex

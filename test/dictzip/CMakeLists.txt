@@ -7,9 +7,9 @@ add_executable(DictZipTest
   ${REPO_ROOT}/lib/uzlib/src/tinflate.c
 )
 
-# The stubs directory comes first so <HalStorage.h> resolves to the host stand-in.
+# The host <HalStorage.h> comes first.
 target_include_directories(DictZipTest BEFORE PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/hal_storage
   ${REPO_ROOT}/src
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/lib/InflateReader

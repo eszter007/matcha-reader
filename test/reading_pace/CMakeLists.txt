@@ -1,12 +1,12 @@
 add_executable(ReadingPaceTest
   ReadingPaceTest.cpp
-  ${REPO_ROOT}/test/reading_stats/stubs/StubDefs.cpp
   ${REPO_ROOT}/src/activities/reader/ReadingPace.cpp
 )
 
-# Reuses the reading-stats host stand-ins for <HalStorage.h> and <Logging.h>.
+# Host stand-ins for <HalStorage.h> and <Logging.h>.
 target_include_directories(ReadingPaceTest BEFORE PRIVATE
-  ${REPO_ROOT}/test/reading_stats/stubs
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/src/activities/reader
 )
 

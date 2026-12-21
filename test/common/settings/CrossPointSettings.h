@@ -3,9 +3,21 @@
 #include <cstdint>
 #include <cstring>
 
-// The reading settings and text profiles of the real class, which needs the firmware libraries.
-// saveToFile() keeps what the settings file would hold: the Latin values while they are held.
+// Host stand-in for src/CrossPointSettings.h, which needs the firmware libraries: the fields, limits
+// and text profiles the tested code reads. saveToFile() counts calls in `saves` and copies the Latin
+// profile it would write into `savedLatin`.
 struct CrossPointSettings {
+  enum { ORIENTATION_COUNT = 4 };
+  enum {
+    LINE_SPACING_100 = 0,
+    LINE_SPACING_120 = 2,
+    LINE_SPACING_145 = 4,
+    LINE_SPACING_175 = 6,
+    LINE_COMPRESSION_COUNT = 7
+  };
+  static constexpr uint8_t SCREEN_MARGIN_MIN = 5;
+  static constexpr uint8_t SCREEN_MARGIN_MAX = 40;
+  static constexpr uint8_t SCREEN_MARGIN_STEP = 5;
   enum VERTICAL_MODE : uint8_t { VERTICAL_AUTOMATIC = 0, VERTICAL_ON = 1, VERTICAL_OFF = 2 };
   enum class TextProfileId : uint8_t { Latin, Japanese, TraditionalChinese, SimplifiedChinese, Korean, Count };
   struct TextProfile {
@@ -24,6 +36,8 @@ struct CrossPointSettings {
 
   uint8_t fontFamily = 0;
   char sdFontFamilyName[32] = "";
+  char uiFontFamilyName[32] = "";
+  uint8_t clockFormat = 0;  // 1 = 12-hour
   uint8_t fontPointSize = 14;
   uint8_t lineSpacing = 2;
   uint8_t characterSpacing = 2;
@@ -85,7 +99,13 @@ struct CrossPointSettings {
     return latinIsHeld ? latinHeld : liveTextProfile();
   }
   void setTextProfile(const TextProfileId id, const TextProfile& p) {
-    scriptTextProfiles[static_cast<int>(id) - 1] = p;
+    if (id != TextProfileId::Latin) {
+      scriptTextProfiles[static_cast<int>(id) - 1] = p;
+    } else if (latinIsHeld) {
+      latinHeld = p;
+    } else {
+      setLiveTextProfile(p);
+    }
   }
   void holdLatinTextProfile(const TextProfile& latin) {
     if (latinIsHeld) return;

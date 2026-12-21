@@ -1,4 +1,6 @@
 #pragma once
+
+// Host stand-in for ESP-IDF esp_heap_caps.h: plain malloc, and no heap figures to report.
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>

@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "ReadingPace.h"
+#include "test/ScopedTempDir.h"
 
 namespace {
 
@@ -82,12 +83,8 @@ TEST(ReadingPace, CorrectionIsCappedAtTwoAndAHalf) {
 
 class ReadingPaceFile : public ::testing::Test {
  protected:
-  void SetUp() override {
-    testRoot() = std::string("sdroot_") + ::testing::UnitTest::GetInstance()->current_test_info()->name();
-    std::filesystem::remove_all(testRoot());
-    std::filesystem::create_directories(testRoot());
-  }
-  void TearDown() override { std::filesystem::remove_all(testRoot()); }
+  void SetUp() override { testRoot() = tempDir_.path().string(); }
+  ScopedTempDir tempDir_;
 };
 
 TEST_F(ReadingPaceFile, SavesAndLoadsBothSpeeds) {

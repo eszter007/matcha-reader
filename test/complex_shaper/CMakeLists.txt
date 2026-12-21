@@ -7,6 +7,7 @@ add_executable(ComplexShaperTest
 
 target_include_directories(ComplexShaperTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/EpdFont
   ${OT_SHAPER_INCLUDE_DIR}
   ${REPO_ROOT}/lib/Utf8

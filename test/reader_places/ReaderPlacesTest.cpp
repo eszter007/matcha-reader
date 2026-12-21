@@ -45,7 +45,7 @@ class ReaderPlacesTest : public testing::Test {
     fake::reset();
     fakeMillis = 1000;
     halClock = {};
-    testSettings = {};
+    SETTINGS = {};
     renderLocks = 0;
   }
   // A place read for longer than a pass-through, so the next one does not replace it.
@@ -253,7 +253,7 @@ TEST_F(ReaderPlacesTest, LabelsNameTheChapterThePageAndTheTime) {
                                 "Page 9 · Yesterday 00:07", "One · Page 2 · February 27, 09:05"}));
   EXPECT_EQ(renderLocks, 1);
 
-  testSettings.clockFormat = 1;
+  SETTINGS.clockFormat = 1;
   const auto labels = places.recentPageLabels(&epub);
   EXPECT_EQ(labels[1], "A chapter name l… · Page 1 · 12:00 PM");
   EXPECT_EQ(labels[2], "Page 9 · Yesterday 12:07 AM");
