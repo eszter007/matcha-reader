@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "css/CssSelector.h"
+#include "htmlEntities.h"
 
 // Rules for chapter HTML that the horizontal (ChapterHtmlSlimParser) and the vertical reader
 // (VerticalSection) share.
@@ -82,6 +83,15 @@ inline bool hasClass(const char* const* atts, const std::string_view name) {
     found = found || (cls.size() == name.size() && strncasecmp(cls.data(), name.data(), name.size()) == 0);
   });
   return found;
+}
+
+// The text of an entity reference that expat hands over unexpanded (an HTML name such as &nbsp;): its value,
+// or the reference itself when the name is unknown. Both readers lay it out and count it in text offsets.
+// Empty for anything that is not a reference.
+inline std::string_view entityText(const char* s, const size_t len) {
+  if (len < 3 || s[0] != '&' || s[len - 1] != ';') return {};
+  const char* known = lookupHtmlEntity(s, len);
+  return known ? std::string_view(known) : std::string_view(s, len);
 }
 
 }  // namespace parser_rules

@@ -27,7 +27,6 @@
 #include "Epub/blocks/ImageBlock.h"
 #include "Epub/converters/ImageDecoderFactory.h"
 #include "Epub/converters/ImageDimsProbe.h"
-#include "Epub/htmlEntities.h"
 #include "Epub/parsers/XhtmlDoctype.h"
 #include "GfxRenderer.h"
 #include "PageCountEstimate.h"
@@ -1501,12 +1500,9 @@ struct TextExtractor {
   }
 
   static void XMLCALL defaultHandler(void* userData, const char* s, int len) {
-    if (len < 3 || s[0] != '&' || s[len - 1] != ';') return;
+    const std::string_view source = parser_rules::entityText(s, static_cast<size_t>(len));
+    if (source.empty()) return;
     auto* self = static_cast<TextExtractor*>(userData);
-    // The horizontal parser lays out what lookupHtmlEntity() gives, or the reference itself, and counts
-    // it in text offsets. Both layouts count the same text.
-    const char* known = lookupHtmlEntity(s, static_cast<size_t>(len));
-    const std::string_view source = known ? std::string_view(known) : std::string_view(s, static_cast<size_t>(len));
     const uint32_t sourceChars = static_cast<uint32_t>(std::count_if(
         source.begin(), source.end(), [](const char c) { return (static_cast<uint8_t>(c) & 0xC0) != 0x80; }));
     // A no-break space sets as an ordinary space in a column.

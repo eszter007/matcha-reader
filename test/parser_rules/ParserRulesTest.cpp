@@ -80,3 +80,12 @@ TEST(ParserRules, ClassNamesSplitAtAnyWhiteSpace) {
   EXPECT_EQ(names, (std::vector<std::string>{"first", "Bold", "mr-gen"}));
   EXPECT_FALSE(hasClass(nullptr, "first"));
 }
+
+TEST(ParserRules, AnEntityIsItsValueOrItself) {
+  const auto text = [](const char* s) { return std::string(entityText(s, strlen(s))); };
+  EXPECT_EQ(text("&nbsp;"), "\xc2\xa0");
+  EXPECT_EQ(text("&hellip;"), "\xe2\x80\xa6");
+  EXPECT_EQ(text("&nosuchname;"), "&nosuchname;");
+  EXPECT_EQ(text("<!-- note -->"), "");
+  EXPECT_EQ(text("&;"), "");
+}
