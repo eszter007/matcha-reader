@@ -566,6 +566,18 @@ TEST_F(LibraryBuilderTest, ReadWriteCloseAndAllocationFailuresRetainPreviousInde
   EXPECT_EQ(fake::files[INDEX]->bytes, old);
 }
 
+// A listing that ends early (no heap for the next entry) is not the folder: the shelf keeps the last index.
+TEST_F(LibraryBuilderTest, AListingCutShortRetainsPreviousIndex) {
+  initial();
+  const auto old = fake::files[INDEX]->bytes;
+  fake::files["/a.epub"]->time++;
+  fake::cutListingPath = "/";
+  EXPECT_FALSE(buildLibraryIndex("/", stats, true));
+  EXPECT_EQ(fake::files[INDEX]->bytes, old);
+  fake::cutListingPath.clear();
+  EXPECT_TRUE(buildLibraryIndex("/", stats, true));
+}
+
 TEST_F(LibraryBuilderTest, TruncatedPersistedPathHashAbortsAndRetainsTheLiveIndex) {
   initial();
   auto& bytes = fake::files[INDEX]->bytes;

@@ -133,6 +133,9 @@ class HalFile : public Print {
   void rewindDirectory();
   bool close();
   HalFile openNextFile();
+  // True once openNextFile() could not allocate the next entry's handle: the listing ended early.
+  // Read it through listingCutShort() (DirListing.h), which also builds with the simulator's HAL.
+  bool listingFailed() const;
   bool isOpen() const;
   operator bool() const;
 

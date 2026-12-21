@@ -36,6 +36,7 @@ inline std::map<std::string, unsigned> writesByPath;
 inline std::map<std::string, unsigned> directoryEntriesByPath;
 inline std::map<std::string, unsigned> directoryOpensByPath;
 inline std::map<std::string, std::string> openPathAliases;
+inline std::string cutListingPath;  // this folder's listing ends after its first entry, as when the heap runs out
 inline bool failureTriggered = false;
 inline std::map<std::string, std::vector<std::string>> extraDirectoryEntries;
 
@@ -69,6 +70,7 @@ inline void reset() {
   directoryEntriesByPath.clear();
   directoryOpensByPath.clear();
   openPathAliases.clear();
+  cutListingPath.clear();
   failureTriggered = false;
   extraDirectoryEntries.clear();
 }
@@ -105,6 +107,8 @@ class HalFile {
   std::shared_ptr<fake::Node> node;
   std::string path;
   size_t pos = 0;
+  bool cut = false;
+  bool listingFailed() const { return cut; }
 
   explicit operator bool() const { return bool(node); }
   bool isOpen() const { return bool(node); }
@@ -131,6 +135,10 @@ class HalFile {
       children.insert(children.end(), extras->second.begin(), extras->second.end());
     }
     if (pos >= children.size()) return {};
+    if (pos >= 1 && path == fake::cutListingPath) {
+      cut = true;
+      return {};
+    }
     HalFile file;
     file.path = children[pos++];
     file.node = fake::files[file.path];

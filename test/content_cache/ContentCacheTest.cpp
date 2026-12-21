@@ -150,6 +150,21 @@ TEST_F(ContentCacheTest, FailedClearIsRetriedAtTheNextOpen) {
   EXPECT_FALSE(fake::has(CACHE + "/sections"));
 }
 
+// A listing that ends early (no heap for the next entry) leaves the stamp, so the clear is retried.
+TEST_F(ContentCacheTest, AListingCutShortIsClearedAgainLater) {
+  fake::addFile(BOOK, bookBytes('a'));
+  addReadCache();
+  content_cache::stamp(BOOK, CACHE);
+  fake::addFile(BOOK, bookBytes('b', 3500));
+  fake::listingCutAfter = 1;
+  content_cache::checkSource(BOOK, CACHE);
+  EXPECT_TRUE(fake::has(CACHE + "/source.bin"));  // still naming the old file
+  fake::listingCutAfter = -1;
+  content_cache::checkSource(BOOK, CACHE);
+  expectContentCleared();
+  expectStateKept();
+}
+
 TEST_F(ContentCacheTest, ClearForAnUploadLeavesTheStampToTheNextOpen) {
   fake::addFile(BOOK, bookBytes('a'));
   addReadCache();
