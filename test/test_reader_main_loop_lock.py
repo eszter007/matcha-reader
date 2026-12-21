@@ -20,6 +20,18 @@ def method(start):
     return SOURCE[at : SOURCE.index("\n}\n", at) + 3]
 
 
+def menu_case(action):
+    """One case of onReaderMenuConfirm(), wrapped in a method of its own."""
+    at = SOURCE.index(f"    case EpubReaderMenuActivity::MenuAction::{action}: {{")
+    end = SOURCE.index("\n      break;\n    }\n", at) + len("\n      break;\n    }\n")
+    return (
+        f"void EpubReaderActivity::menuCase{action}() {{\n"
+        "  switch (EpubReaderMenuActivity::MenuAction::" + action + ") {\n"
+        + SOURCE[at:end]
+        + "    default:\n      break;\n  }\n}\n"
+    )
+
+
 methods = "".join(
     method(start)
     for start in (
@@ -34,8 +46,16 @@ methods = "".join(
         "bool EpubReaderActivity::refreshSectionFootnotesIfBuilt()",
         "void EpubReaderActivity::openFootnotesPanel()",
         "int EpubReaderActivity::currentTocIndex() const",
+        "bool EpubReaderActivity::stepImageRefine()",
+        "void EpubReaderActivity::stepVerticalBuild()",
+        "bool EpubReaderActivity::runBackgroundWork()",
+        "void EpubReaderActivity::applyProgressChange(",
+        "void EpubReaderActivity::navigateToHref(",
+        "bool EpubReaderActivity::addBookmark()",
+        "void EpubReaderActivity::loadCachedBookmarks()",
+        "void EpubReaderActivity::updateBookmarkFlag()",
     )
-)
+) + menu_case("GO_TO_PERCENT")
 
 harness = r"""
 #include <algorithm>
@@ -46,30 +66,41 @@ harness = r"""
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
 #include <vector>
 #define LOG_ERR(...) ((void)0)
+template <typename... A>
+void logArgs(const A&...) {}
+#define LOG_DBG(tag, format, ...) logArgs(__VA_ARGS__)
 
 int locks = 0;          // render locks held by the test's only task
 bool renderBusy = false;  // a Try or TryFor lock fails while set
+int waits = 0;            // blocking locks taken while set
 struct Activity {};
 struct RenderLock {
   struct Try {};
   struct TryFor {
     unsigned long ms;
   };
+  bool nested = locks > 0;  // already held by this task: succeeds, and the outer lock releases it
   bool owned = false;
-  RenderLock() : owned(true) { ++locks; }
+  RenderLock() : owned(!nested) {
+    locks += owned;
+    waits += owned && renderBusy;
+  }
   explicit RenderLock(Activity&) : RenderLock() {}
-  explicit RenderLock(Try) : owned(!renderBusy) { locks += owned; }
-  explicit RenderLock(TryFor) : owned(!renderBusy) { locks += owned; }
+  explicit RenderLock(Try) : owned(!nested && !renderBusy) { locks += owned; }
+  explicit RenderLock(TryFor) : owned(!nested && !renderBusy) { locks += owned; }
   ~RenderLock() { unlock(); }
-  bool held() const { return owned; }
+  bool held() const { return owned || nested; }
+  static bool peek() { return renderBusy; }
   void unlock() {
     if (owned) --locks;
     owned = false;
+    nested = false;
   }
 };
 void needLock() { assert(locks > 0); }
@@ -83,7 +114,10 @@ namespace bleturner {
 void acknowledgeLinkNote() {}
 }  // namespace bleturner
 constexpr size_t FOOTNOTE_HREF_LEN = 64;
-constexpr int NO_IMAGE_REFINE = -1;
+constexpr uint32_t NO_IMAGE_REFINE = UINT32_MAX;
+struct ImageBlock {
+  static bool renderHadDecodeFailure() { return false; }
+};
 
 template <typename T, typename... A>
 std::unique_ptr<T> makeUniqueNoThrow(A&&... a) {
@@ -165,6 +199,11 @@ struct Chapter {
     needLock();
     return false;
   }
+  int pageCount = 4;
+  std::optional<int> getPageForVisibleTextOffset(uint32_t) const {
+    needLock();
+    return 1;
+  }
 };
 struct VerticalPage {};
 struct PageTextExtractor {
@@ -176,6 +215,11 @@ struct TocItem {
 };
 struct Epub {
   std::string getTitle() const { return "Book"; }
+  std::string getPath() const { return "/book.epub"; }
+  int resolveHrefToSpineIndex(const std::string&) const {
+    assert(locks == 0 && linkLocks == 0);  // reads the book: not under either lock
+    return 2;
+  }
   int getTocIndexForSpineIndex(int) const {
     needLock();
     return 0;
@@ -194,6 +238,7 @@ struct Epub {
 };
 struct VerticalLoad {
   bool loading() const { return false; }
+  bool finished() const { return false; }
   bool dropped() const { return false; }
   int page() const { return 0; }
   template <typename F>
@@ -203,6 +248,11 @@ struct VerticalLoad {
 };
 struct PlaceToOpen {
   static PlaceToOpen atLastPage() { return {}; }
+  static PlaceToOpen atLink(std::string) { return {}; }
+  static PlaceToOpen atPage(int) { return {}; }
+  static PlaceToOpen atText(uint32_t, int, int) { return {}; }
+  int page() const { return 0; }
+  int total() const { return 0; }
   void forgetLayout() { needLock(); }
 };
 struct BookPageTotals {
@@ -254,8 +304,21 @@ struct PageRest {
   bool layingOut = false;
   bool overlayOpen = false;
   unsigned long lastRenderMs = 0;
+  bool lastedFor(unsigned long, unsigned long) const { return !layingOut && !overlayOpen; }
+};
+struct WordSelectionScan {};
+struct PageSource {
+  void* ctx;
+  bool (*fill)(void*, int, WordSelectionScan&);
 };
 struct IdleWork {
+  int scannedPage = -1;
+  void stepSpxBuild(const PageRest&, const Epub*, bool) {}
+  void stepLookupScan(const PageRest&, const Epub*, bool, int, int page, const PageSource&) {
+    assert(locks == 0);  // reads files: not under the lock
+    scannedPage = page;
+  }
+  void stepDictionaryIndexing(const PageRest&, int) {}
   int counts() const { return 0; }
   bool takeCharCountsChanged() const { return false; }
   bool charCountsLoaded() const { return true; }
@@ -269,14 +332,109 @@ struct IdleWork {
 };
 struct BookSettings {
   bool mayBeVertical() const { return true; }
+  bool isCjk() const { return true; }
+  int language() const { return 0; }
 };
 struct Places {
+  struct Link {
+    int spineIndex = 0;
+    int page = 0;
+  };
+  Link pushed;
+  void pushLink(const Link& link) {
+    needLock();  // the page is the render task's
+    pushed = link;
+  }
   void formatJumpBackTarget(char* out, size_t size) const { snprintf(out, size, "%s", ""); }
   bool hasJumpOrigin() const { return false; }
   std::vector<std::string> recentPageLabels(const Epub*) const { return {}; }
 };
+struct BookmarkEntry {
+  float percentage = 0.0f;
+  std::string xpath;
+  std::string summary;
+  int computedSpineIndex = 0;
+  int computedChapterPageCount = 0;
+  int computedChapterProgress = 0;
+  uint32_t visibleTextOffset = 0;
+  bool hasVisibleTextOffset = false;
+};
+struct BookmarkMatch {
+  const void* ctx;
+  bool (*matches)(const void*, const BookmarkEntry&);
+};
 struct Bookmarks {
-  bool empty() const { return true; }
+  std::vector<BookmarkEntry> list;
+  int flagUpdates = 0;
+  bool empty() const { return list.empty(); }
+  std::vector<BookmarkEntry>& entries() { return list; }
+  void clear() { list.clear(); }
+  void load(const std::string&) {
+    assert(locks == 0);  // reads the SD card
+    list.resize(1);
+  }
+  void clearPageFlag() {}
+  void updatePageFlag(const BookmarkMatch&) { ++flagUpdates; }
+  bool readyToChange(const std::string&, const BookmarkMatch*) { return true; }
+  bool removeMatching(const BookmarkMatch&) { return false; }
+  void add(const BookmarkEntry& entry) { list.push_back(entry); }
+  bool save(const std::string&, const BookmarkMatch&) {
+    assert(locks == 0);  // writes the SD card
+    return true;
+  }
+};
+struct ProgressRange {
+  float start;
+  float end;
+};
+ProgressRange getPageProgressRange(const std::shared_ptr<Epub>&, int, int, int) {
+  assert(locks == 0);  // can read the book
+  return {0.0f, 1.0f};
+}
+struct BookmarkedPage {
+  int spineIndex;
+  int page;
+  int pageCount;
+  ProgressRange pageRange;
+};
+bool bookmarkMatchesProgress(const void*, const BookmarkEntry&) { return false; }
+namespace BookmarkUtil {
+std::string sanitizeBookmarkSummary(const std::string& text) { return text; }
+}  // namespace BookmarkUtil
+struct CrossPointPosition {
+  int spineIndex = 0;
+  int pageNumber = 0;
+};
+struct KoPosition {
+  std::string xpath;
+  float percentage = 0.0f;
+};
+struct SavedProgressPosition {
+  float percentage = 0.0f;
+  std::string xpath;
+};
+namespace ProgressMapper {
+CrossPointPosition toCrossPoint(const std::shared_ptr<Epub>&, const KoPosition&, int, int, int) {
+  assert(locks == 0);  // reads the book
+  return {0, 1};
+}
+SavedProgressPosition toSavedProgress(const std::shared_ptr<Epub>&, const CrossPointPosition&) { return {}; }
+}  // namespace ProgressMapper
+struct ProgressChangeResult {
+  int spineIndex = 0;
+  int page = 0;
+  int totalPages = 0;
+  std::string xpath;
+  float percentage = 0.0f;
+  bool hasSavedProgress = false;
+  bool hasVisibleTextOffset = false;
+  uint32_t visibleTextOffset = 0;
+};
+struct SavedVerticalTextCheck {
+  static constexpr unsigned long REST_MS = 1500;
+};
+struct PercentResult {
+  int percent = 0;
 };
 struct MenuResult {
   int orientation = 0;
@@ -292,7 +450,11 @@ struct FootnoteResult {
 };
 struct ActivityResult {
   bool isCancelled = true;
-  std::variant<MenuResult, FootnoteResult> data;
+  std::variant<MenuResult, FootnoteResult, PercentResult> data;
+};
+struct EpubReaderPercentSelectionActivity {
+  int initialPercent;
+  EpubReaderPercentSelectionActivity(int, const auto&, int percent, bool) : initialPercent(percent) {}
 };
 struct EpubReaderFootnotesActivity {
   int start;
@@ -301,7 +463,7 @@ struct EpubReaderFootnotesActivity {
   void setPageTurnReversed(bool) {}
 };
 struct EpubReaderMenuActivity {
-  enum class MenuAction { NONE };
+  enum class MenuAction { NONE, GO_TO_PERCENT };
   bool hasFootnotes = false;
   int currentPage = 0;
   template <typename... A>
@@ -318,6 +480,8 @@ struct Cursor {
 };
 struct MappedInput {
   bool hasTouch() const { return true; }
+  bool wasAnyPressed() const { return false; }
+  bool wasAnyReleased() const { return false; }
   bool wasScreenTapped(int& x, int& y) const {
     x = 10;
     y = 20;
@@ -325,8 +489,22 @@ struct MappedInput {
   }
 };
 
+struct Renderer {
+  uint32_t frameBufferLoanCount() const { return 0; }
+  operator int() const { return 0; }
+};
+struct SavedText {
+  int steps = 0;
+  bool done(int) const { return false; }
+  template <typename S>
+  void step(const S&, int, const std::string&, std::vector<BookmarkEntry>&) {
+    needLock();  // reads the chapter (it then reads its own file)
+    ++steps;
+  }
+};
+
 struct EpubReaderActivity : Activity {
-  int renderer = 0;
+  Renderer renderer;
   MappedInput mappedInput;
   int currentSpineIndex = 1;
   int pendingManualTurn = 0;
@@ -351,6 +529,17 @@ struct EpubReaderActivity : Activity {
       return false;
     }
     void findAnchorPages(const std::vector<std::string>&, std::vector<int>&) const { needLock(); }
+    int pageCount = 4;
+    int pendingPageRequest() const { return -1; }
+    bool buildNoticePending() const { return false; }
+    bool isBuilding() const {
+      needLock();
+      return false;
+    }
+    std::optional<int> getPageForSavedText(uint32_t, int) const {
+      needLock();
+      return 1;
+    }
   };
   std::unique_ptr<VerticalSection> verticalSection;
   std::unique_ptr<ReaderToolbarUi> toolbarUi;
@@ -367,16 +556,21 @@ struct EpubReaderActivity : Activity {
   std::vector<FootnoteEntry> currentPageFootnotes;
   std::vector<FootnoteEntry> footnotePanelEntries;
   int panelStart = -1;
+  int percentStart = -1;
   unsigned long lastRenderCompleteMs = 0;
   unsigned long lastPageTurnTime = 0;
   PlaceToOpen placeToOpen;
   std::atomic<bool> lastTurnForward_{false};
   std::atomic<uint32_t> imageWarmInputStamp_{0};
-  std::atomic<int> pendingImageRefine_{0};
-  std::atomic<int> requestedImageRefine_{0};
+  std::atomic<uint32_t> pendingImageRefine_{NO_IMAGE_REFINE};
+  std::atomic<uint32_t> requestedImageRefine_{NO_IMAGE_REFINE};
+  std::atomic<uint32_t> imageRetryKey_{NO_IMAGE_REFINE};
+  std::atomic<bool> imageRetryRequested_{false};
+  bool pageBufferStale = false;
+  bool textSettingsDirty = false;
+  SavedText savedVerticalText_;
   int movedTo = -1;
   std::unique_ptr<EpubReaderMenuActivity> menu;
-  std::string followedHref;
 
   Chapter* chapter() const {
     needLock();
@@ -413,10 +607,7 @@ struct EpubReaderActivity : Activity {
   int bookPercentFor(const ChapterPosition&) const { return 25; }
   bool isAtEndOfBook() const { return false; }
   int shownBookPercent(float percent) const { return static_cast<int>(percent); }
-  std::string horizontalPageText() {
-    needLock();
-    return "text";
-  }
+  std::string horizontalPageText() { return "text"; }  // takes the lock itself
   void requestVerticalBuildNotice() {}
   bool usesToolbarMenu() const { return false; }
   void discardOverlayPage() {}
@@ -426,7 +617,27 @@ struct EpubReaderActivity : Activity {
   bool hideGenericLookup() const { return false; }
   bool wantCharCounts() const { return true; }
   void onReturnFromEndOfBook() {}
-  void rememberJumpOrigin() { needLock(); }
+  void rememberJumpOrigin() {}  // takes the lock itself
+  bool autoPageTurnDue() const { return false; }
+  void stepRemote() {}
+  bool stepOrientation() { return false; }
+  void stepGlyphPrewarm() {}
+  void stepPartialExtension() {}
+  void stepSectionBuild() {}
+  void stepParkedBuild() {}
+  void tickVerticalBuild() {}
+  bool canSaveTextSettings() const { return true; }
+  void saveTextSettingsIfDirty() {}
+  static bool fillLookupScan(void*, int, WordSelectionScan&) { return true; }
+  // These take the lock themselves.
+  CrossPointPosition getCurrentPosition() const { return {}; }
+  std::optional<uint32_t> visibleOffsetForPage(int) const { return 7; }
+  void jumpToPercent(int) {}
+  template <typename F>
+  void startActivityForResult(std::unique_ptr<EpubReaderPercentSelectionActivity> activity, F&&) {
+    assert(locks == 0);
+    percentStart = activity->initialPercent;
+  }
   void moveTo(int spine, PlaceToOpen = {}) {
     needLock();
     movedTo = spine;
@@ -448,10 +659,6 @@ struct EpubReaderActivity : Activity {
     panelStart = activity->start;
   }
   bool useReversedPageTurn() const { return false; }
-  void navigateToHref(const std::string& href, bool) {
-    assert(locks == 0);  // it takes the lock itself, and may push a screen
-    followedHref = href;
-  }
   bool textAtPoint(int, int, int, bool*) { return false; }
   void openDictionaryWordSelect(bool, int, int) {}
 
@@ -466,6 +673,15 @@ struct EpubReaderActivity : Activity {
   bool refreshSectionFootnotesIfBuilt();
   void openFootnotesPanel();
   int currentTocIndex() const;
+  bool stepImageRefine();
+  void stepVerticalBuild();
+  bool runBackgroundWork();
+  void applyProgressChange(const ProgressChangeResult& sync);
+  void navigateToHref(const std::string& hrefStr, bool savePosition);
+  bool addBookmark();
+  void loadCachedBookmarks();
+  void updateBookmarkFlag();
+  void menuCaseGO_TO_PERCENT();  // that case of onReaderMenuConfirm()
 };
 """ + methods + r"""
 int main() {
@@ -500,12 +716,12 @@ int main() {
     a.currentPageLinks.resize(1);
     bool unanswered = false;
     assert(a.handlePageTap(false, true, unanswered));
-    assert(a.followedHref == "notes.xhtml#a" && !unanswered && linkLocks == 0);
+    assert(a.movedTo == 2 && a.places_.pushed.page == 2 && !unanswered && locks == 0 && linkLocks == 0);
     renderBusy = true;  // a drawing page does not hold up a link tap
     EpubReaderActivity busy;
     busy.currentPageLinks.resize(1);
     assert(busy.handlePageTap(false, true, unanswered));
-    assert(busy.followedHref == "notes.xhtml#a" && locks == 0);
+    assert(busy.movedTo == 2 && locks == 0);
     renderBusy = false;
   }
   {
@@ -540,6 +756,74 @@ int main() {
   {
     EpubReaderActivity a;
     assert(a.currentTocIndex() == 1 && locks == 0);
+  }
+  {
+    EpubReaderActivity a;
+    a.lastRenderCompleteMs = 500;
+    a.pendingImageRefine_ = (1u << 16) | 2u;
+    renderBusy = true;  // a page being drawn is not idle
+    assert(!a.stepImageRefine() && locks == 0);
+    renderBusy = false;
+    assert(a.stepImageRefine() && a.requestedImageRefine_ == ((1u << 16) | 2u) && locks == 0);
+  }
+  {
+    EpubReaderActivity a;
+    a.verticalSection = std::make_unique<EpubReaderActivity::VerticalSection>();
+    a.stepVerticalBuild();
+    assert(a.savedVerticalText_.steps == 1 && locks == 0);
+    renderBusy = true;  // skipped without waiting while a page is drawn
+    a.stepVerticalBuild();
+    assert(a.savedVerticalText_.steps == 1 && locks == 0);
+    renderBusy = false;
+  }
+  {
+    EpubReaderActivity a;
+    assert(!a.runBackgroundWork() && a.idleWork_.scannedPage == 2 && locks == 0);
+    renderBusy = true;  // no scan step on a page being drawn, and no wait for it
+    EpubReaderActivity busy;
+    assert(!busy.runBackgroundWork() && busy.idleWork_.scannedPage == -1 && locks == 0);
+    renderBusy = false;
+  }
+  {
+    EpubReaderActivity a;
+    ProgressChangeResult sync;
+    sync.spineIndex = 1;
+    sync.page = 3;
+    sync.totalPages = 4;
+    a.applyProgressChange(sync);  // the same chapter and layout: the page is set in place
+    assert(a.section->currentPage == 3 && a.movedTo == -1 && locks == 0);
+    sync.totalPages = 9;  // another layout: mapped through the book
+    sync.hasSavedProgress = true;
+    a.applyProgressChange(sync);
+    assert(a.movedTo == 0 && locks == 0);
+  }
+  {
+    EpubReaderActivity a;
+    a.navigateToHref("notes.xhtml#a", true);
+    assert(a.movedTo == 2 && a.places_.pushed.spineIndex == 1 && a.places_.pushed.page == 2 && locks == 0);
+  }
+  {
+    EpubReaderActivity a;
+    a.section.reset();  // a chapter still loading: no wait for it
+    renderBusy = true;
+    waits = 0;
+    assert(!a.addBookmark() && locks == 0 && waits == 0);
+    renderBusy = false;
+  }
+  {
+    EpubReaderActivity a;
+    assert(a.addBookmark() && a.bookmarks_.list.size() == 1 && locks == 0);
+    assert(a.bookmarks_.list[0].computedChapterProgress == 2 && a.bookmarks_.list[0].visibleTextOffset == 7);
+  }
+  {
+    EpubReaderActivity a;  // after a menu screen
+    a.loadCachedBookmarks();
+    assert(a.bookmarks_.flagUpdates == 1 && locks == 0);
+  }
+  {
+    EpubReaderActivity a;
+    a.menuCaseGO_TO_PERCENT();
+    assert(a.percentStart == 25 && locks == 0);
   }
 }
 """
