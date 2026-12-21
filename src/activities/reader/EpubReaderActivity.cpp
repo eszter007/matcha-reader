@@ -88,10 +88,9 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
-#include "util/BookInsights.h"
-#include "util/BookProgress.h"
 #include "util/BookmarkUtil.h"
 #include "util/CjkScript.h"
+#include "util/FinishedBookFolder.h"
 #include "util/PageGlyphSnapshot.h"
 #if CROSSPOINT_VECTOR_FONTS
 #include <TtfEpdFont.h>
@@ -183,17 +182,6 @@ int shownBookPercent(const float percent) {
   return percent >= 100.0f ? 100 : std::clamp(static_cast<int>(percent + 0.5f), 0, 99);
 }
 
-// SD card folder finished books are moved into. Single source of truth for the path.
-// constexpr ⇒ lives in flash .rodata, no DRAM cost.
-constexpr char READ_FOLDER[] = "/read";
-
-// True if path is inside READ_FOLDER (starts with "<READ_FOLDER>/"). Non-allocating so
-// it is cheap to call from loop(), and avoids reintroducing a separate "/Read/" literal.
-bool isInReadFolder(const std::string& path) {
-  constexpr size_t n = sizeof(READ_FOLDER) - 1;  // length of "/Read" (excludes NUL)
-  return path.size() > n && path.compare(0, n, READ_FOLDER) == 0 && path[n] == '/';
-}
-
 struct ProgressRange {
   float start;
   float end;
@@ -231,89 +219,6 @@ bool bookmarkMatchesProgress(const void* ctx, const BookmarkEntry& bookmark) {
   const float bookmarkProgress = std::clamp(bookmark.percentage, 0.0f, 1.0f);
   return bookmarkProgress + bookmarkProgressEpsilon >= at->pageRange.start &&
          bookmarkProgress - bookmarkProgressEpsilon <= at->pageRange.end;
-}
-
-// Pick a non-colliding destination path inside /Read/ for a finished book.
-// Mirrors the suffixing scheme used elsewhere: "name.epub" -> "name (2).epub", etc.
-std::string buildReadFolderDestination(const std::string& srcPath) {
-  const size_t lastSlash = srcPath.rfind('/');
-  const std::string filename = (lastSlash != std::string::npos) ? srcPath.substr(lastSlash + 1) : srcPath;
-
-  Storage.mkdir(READ_FOLDER);
-  std::string dstPath = std::string(READ_FOLDER) + "/" + filename;
-  if (!Storage.exists(dstPath.c_str())) {
-    return dstPath;
-  }
-
-  const size_t dotPos = filename.rfind('.');
-  const std::string base = (dotPos != std::string::npos) ? filename.substr(0, dotPos) : filename;
-  const std::string ext = (dotPos != std::string::npos) ? filename.substr(dotPos) : "";
-  int suffix = 2;
-  do {
-    dstPath = std::string(READ_FOLDER) + "/" + base + " (" + std::to_string(suffix) + ")" + ext;
-    suffix++;
-  } while (Storage.exists(dstPath.c_str()) && suffix < 100);
-  return dstPath;
-}
-
-// Relocate a finished book and its cache dir into /read/, keep it in recents by
-// repointing its entry to the new path, and repoint the resume pointer too.
-// On rename failure: LOG_ERR and leave everything in place (no UI alert subsystem here).
-void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string& dstPath,
-                                  const std::string& oldCachePath) {
-  LOG_INF("ERS", "Moving finished epub: %s -> %s", srcPath.c_str(), dstPath.c_str());
-  if (!ClippingStore::moveBook(srcPath, dstPath)) {
-    LOG_ERR("ERS", "Failed to move finished book and clippings to '/Read' folder");
-    return;
-  }
-
-  // Sidecars travel with the book: a protected book separated from its key no
-  // longer opens, and sync reads the plugin metadata next to the book. A failed
-  // move rolls everything back.
-  static constexpr const char* SIDECARS[] = {".key", ".rights", ".meta.json"};
-  for (size_t i = 0; i < std::size(SIDECARS); i++) {
-    const std::string from = srcPath + SIDECARS[i];
-    if (!Storage.exists(from.c_str())) continue;
-    const std::string to = dstPath + SIDECARS[i];
-    if (Storage.rename(from.c_str(), to.c_str())) continue;
-    LOG_ERR("ERS", "Failed to move sidecar %s -> %s", from.c_str(), to.c_str());
-    for (size_t j = 0; j < i; j++) {
-      Storage.rename((dstPath + SIDECARS[j]).c_str(), (srcPath + SIDECARS[j]).c_str());
-    }
-    if (!Storage.rename(dstPath.c_str(), srcPath.c_str())) {
-      LOG_ERR("ERS", "Failed to restore epub after sidecar move failure: %s -> %s", dstPath.c_str(), srcPath.c_str());
-    }
-    return;
-  }
-
-  // The cache folder name includes the path hash, so it must be re-keyed.
-  // A rename target: no old-style folder at dstPath may be moved onto this name first.
-  const std::string newCachePath = bookCachePath(dstPath, dstPath);
-  bool cacheMoved = false;
-  if (!oldCachePath.empty() && Storage.exists(oldCachePath.c_str())) {
-    cacheMoved = Storage.rename(oldCachePath.c_str(), newCachePath.c_str());
-    if (!cacheMoved) {
-      LOG_ERR("ERS", "Failed to rename cache dir %s -> %s (non-fatal)", oldCachePath.c_str(), newCachePath.c_str());
-    }
-  }
-
-  // Bookmarks are stored under the book's path. Like the cache, a failed move
-  // is not fatal: the book is already in place.
-  const std::string oldBookmarkPath = BookmarkUtil::getBookmarkPath(srcPath);
-  const std::string newBookmarkPath = BookmarkUtil::getBookmarkPath(dstPath);
-  if (Storage.exists(oldBookmarkPath.c_str()) &&
-      (Storage.exists(newBookmarkPath.c_str()) || !Storage.rename(oldBookmarkPath.c_str(), newBookmarkPath.c_str()))) {
-    LOG_ERR("ERS", "Failed to move bookmarks %s -> %s (non-fatal)", oldBookmarkPath.c_str(), newBookmarkPath.c_str());
-  }
-
-  RECENT_BOOKS.updatePath(srcPath, dstPath, oldCachePath, cacheMoved ? newCachePath : oldCachePath);
-  // Insights are filed under the book path as well.
-  bookinsights::followMove(srcPath, dstPath);
-  syncEngine::sleepBookMoved(srcPath, dstPath);
-  if (APP_STATE.openEpubPath == srcPath) {
-    APP_STATE.openEpubPath = dstPath;
-    APP_STATE.saveToFile();
-  }
 }
 
 // A button contact is closed right now (HalGPIO::rawInputActive()). Input it cannot read stops the
@@ -611,9 +516,9 @@ void EpubReaderActivity::onReaderExit() {
   if (pendingReadFolderMove && epub) {
     const std::string srcPath = epub->getPath();
     const std::string oldCachePath = epub->getCachePath();
-    const std::string dstPath = buildReadFolderDestination(srcPath);
+    const std::string dstPath = finishedbooks::freePathFor(srcPath);
     epub.reset();  // release the Epub (and any open handles) before renaming on the SD card
-    moveFinishedBookToReadFolder(srcPath, dstPath, oldCachePath);
+    finishedbooks::move(srcPath, dstPath, oldCachePath);
   } else {
     epub.reset();
   }
@@ -1316,7 +1221,7 @@ void EpubReaderActivity::trackFinishedBook(const bool atEndOfBook) {
   // finished). If removeReadBooksFromRecents also fired, RecentBooksStore::updatePath in the
   // move path becomes a safe no-op since the entry was already removed.
   if (atEndOfBook) {
-    pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
+    pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !finishedbooks::isInside(epub->getPath());
   } else {
     pendingReadFolderMove = false;
   }
