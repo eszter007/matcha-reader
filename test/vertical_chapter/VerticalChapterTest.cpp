@@ -151,6 +151,28 @@ TEST_F(VerticalChapter, TheBookChoosesTheMarker) {
   EXPECT_EQ(columns(), (Columns{"0:無", "1:内", "[0:○]1:丸", "[0:■]1:角", "[0:1]2:数"}));
 }
 
+// What the page glyph snapshot keeps of a page: "style:text" for each style in the order met.
+std::string drawnCharacters(const VerticalPage& page, const bool furigana) {
+  std::string out;
+  PageTextExtractor::forEachVerticalPageCharacter(
+      page, furigana,
+      [](void* ctx, const uint8_t style, const uint32_t codepoint) {
+        auto& text = *static_cast<std::string*>(ctx);
+        text += std::to_string(style) + ":";
+        utf8AppendCodepoint(codepoint, text);
+        text += " ";
+      },
+      &out);
+  return out;
+}
+
+TEST_F(VerticalChapter, AGlyphSnapshotHasTheListNumbersWithAndWithoutFurigana) {
+  build("<ol><li><ruby>本<rt>ほん</rt></ruby></li><li><b>二</b></li></ol><ul><li>梨</li></ul>");
+  const VerticalPage& page = *section->getPage(0);
+  EXPECT_EQ(drawnCharacters(page, false), "0:1 0:本 0:2 1:二 0:梨 ");
+  EXPECT_EQ(drawnCharacters(page, true), "0:1 0:本 0:ほ 0:ん 0:ほ 0:ん 0:2 1:二 0:梨 ");
+}
+
 TEST_F(VerticalChapter, AMarkerStaysWithTheFirstTextOfItsItem) {
   build(
       "<ol><li>\n <p>\n "
