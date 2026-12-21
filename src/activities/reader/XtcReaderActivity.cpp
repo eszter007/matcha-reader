@@ -61,6 +61,23 @@ void XtcReaderActivity::onReaderExit() {
   xtc.reset();
 }
 
+namespace {
+uint8_t flippedOrientation(const uint8_t o) {
+  switch (o) {
+    case CrossPointSettings::PORTRAIT:
+      return CrossPointSettings::INVERTED;
+    case CrossPointSettings::INVERTED:
+      return CrossPointSettings::PORTRAIT;
+    case CrossPointSettings::LANDSCAPE_CW:
+      return CrossPointSettings::LANDSCAPE_CCW;
+    case CrossPointSettings::LANDSCAPE_CCW:
+      return CrossPointSettings::LANDSCAPE_CW;
+    default:
+      return o;
+  }
+}
+}  // namespace
+
 void XtcReaderActivity::readerLoop() {
   // Auto-dismiss the bookmark toast.
   if (bookmarks.expireMessage(ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS)) requestUpdate();
@@ -68,6 +85,7 @@ void XtcReaderActivity::readerLoop() {
   if (!xtc) {
     return;
   }
+
 
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
 
@@ -92,6 +110,7 @@ void XtcReaderActivity::readerLoop() {
   prevTriggered = prevTriggered || touch.prev;
   nextTriggered = nextTriggered || touch.next;
   if (!prevTriggered && !nextTriggered) {
+    orientationLongPressTriggered = false;
     return;
   }
 
@@ -100,8 +119,18 @@ void XtcReaderActivity::readerLoop() {
   if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
 
   const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
-  const bool skipHeld =
-      !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
+  const bool longPress = !fromTilt && heldMs >= ReaderUtils::SKIP_HOLD_MS;
+  if (!longPress) orientationLongPressTriggered = false;
+  const bool skipHeld = !orientationLongPressTriggered && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && longPress;
+  const bool orientationHeld = !orientationLongPressTriggered && SETTINGS.longPressButtonBehavior == SETTINGS.ORIENTATION_CHANGE && longPress;
+  if (orientationHeld) {
+    orientationLongPressTriggered = true;
+    SETTINGS.orientation = flippedOrientation(SETTINGS.orientation);
+    ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+    requestUpdate();
+    if (touch.prev || touch.next) haptic_feedback::touchAction(true);
+    return;
+  }
 
   const bool forward = !prevTriggered;
   const bool changed = skipHeld ? skipPages(forward ? 1 : -1) : pageTurn(forward);
