@@ -20,7 +20,8 @@ bool forEachBook(const std::string& path, const int depth, const std::function<b
   HalFile entry = Storage.open(path.c_str());
   if (!entry) {
     // Below the start the folder was just listed, so a failed open is the heap, not a missing folder.
-    if (depth > 0 && cutShort) *cutShort = true;
+    // At the start, a path that is there but does not open is the heap too.
+    if (cutShort && (depth > 0 || Storage.exists(path.c_str()))) *cutShort = true;
     return true;
   }
   if (!entry.isDirectory()) {
