@@ -1,6 +1,7 @@
 #include "UITheme.h"
 
 #include <BoardConfig.h>
+#include <DirListing.h>
 #include <Epub/converters/ImageDecoderFactory.h>
 #include <Epub/converters/ImageToFramebufferDecoder.h>
 #include <FsHelpers.h>
@@ -342,6 +343,8 @@ std::string UITheme::findSiblingCoverThumb(const std::string& missingThumbPath) 
       best = prefix + candidate;
     }
   }
+  // A listing cut short (low heap) may have missed a larger thumb: none, so nothing smaller is kept.
+  if (listingCutShort(folder)) return "";
   return best;
 }
 
