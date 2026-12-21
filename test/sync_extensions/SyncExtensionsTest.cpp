@@ -4,6 +4,7 @@
 #include <KOReaderCredentialStore.h>
 #include <KOReaderDocumentId.h>
 #include <KOReaderSyncClient.h>
+#include <PersistableStore.h>
 #include <TrustedTime.h>
 
 #include <cassert>
@@ -210,9 +211,30 @@ void summaryIsCutOnCharacterBoundary() {
 }
 }  // namespace
 
+// A bookmark file that cannot be read now is not replaced: the list being saved was not made from it.
+// One that will never read is.
+void unreadableFileIsKept() {
+  fake::reset();
+  const std::string path = BookmarkUtil::getBookmarkPath(book);
+  fake::add(path, "{\"bookmarks\":[]}");
+  std::vector<BookmarkEntry> bookmarks;
+  PersistableStoreBase::cardFails = true;
+  assert(BookmarkFile::loadChecked(book, bookmarks) == BookmarkFile::Loaded::Unreadable);
+  assert(!BookmarkFile::save(book, {bookmark("/new", false)}));
+  const auto& bytes = fake::files[path]->bytes;
+  assert(std::string(bytes.begin(), bytes.end()) == "{\"bookmarks\":[]}");
+  PersistableStoreBase::cardFails = false;
+
+  fake::add(path, "{\"bookmarks\":[");
+  assert(BookmarkFile::loadChecked(book, bookmarks) == BookmarkFile::Loaded::None);
+  assert(BookmarkFile::save(book, {bookmark("/new", false)}));
+  assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 1);
+}
+
 int main() {
   fake::syncHeap = 100000;  // room for the heap transfer buffer and TLS
   localDeletionIsRemembered();
+  unreadableFileIsKept();
   bookmarksMerge();
   engineGatesEveryUpload();
   summaryIsCutOnCharacterBoundary();

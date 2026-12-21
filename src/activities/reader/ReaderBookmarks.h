@@ -27,6 +27,9 @@ class ReaderBookmarks {
   void clear();
   // Replaces the list with the saved one. The page flag is left to updatePageFlag().
   void load(const std::string& bookKey);
+  // A change must start from what the file holds. Loads again unless the list came from the file; false,
+  // with the failure message, while the file cannot be read.
+  bool readyToChange(const std::string& bookKey);
   void updatePageFlag(const BookmarkMatch& match);
   void clearPageFlag() { pageFlag = false; }
 
@@ -54,6 +57,8 @@ class ReaderBookmarks {
   bool pageFlag = false;
   bool lastRemoved = false;
   bool saveFailed = false;
+  bool unreadable = false;  // the file exists but could not be read: the list is not what it holds
+  bool fromFile = false;    // the list is what the file held when it was last read or written
   bool messageShown = false;
   unsigned long messageTime = 0UL;
 };

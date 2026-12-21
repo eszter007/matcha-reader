@@ -7836,6 +7836,7 @@ void EpubReaderActivity::addBookmark() {
   if (!chapter() || !epub) {
     return;
   }
+  if (!bookmarks_.readyToChange(epub->getPath())) return;
   const int curPage = shownPage(-1);
   LOG_DBG("ERS", "Toggle bookmark at spine %d, page %d", currentSpineIndex, curPage);
   int currentPage;

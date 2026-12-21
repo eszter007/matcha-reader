@@ -14,22 +14,30 @@ std::map<std::string, std::vector<BookmarkEntry>> savedLists;
 int failSaves = 0;
 int failLoads = 0;
 int saveCount = 0;
+bool unreadableFile = false;  // the book's file exists but cannot be read
 }  // namespace
 
-bool BookmarkFile::load(const std::string& bookPath, std::vector<BookmarkEntry>& bookmarks, SyncState*) {
+BookmarkFile::Loaded BookmarkFile::loadChecked(const std::string& bookPath, std::vector<BookmarkEntry>& bookmarks,
+                                               SyncState*) {
   bookmarks.clear();
   if (failLoads > 0) {
     failLoads--;
-    return false;
+    return Loaded::None;
   }
   const auto it = savedLists.find(bookPath);
-  if (it == savedLists.end()) return false;
+  if (it == savedLists.end()) return Loaded::None;
+  if (unreadableFile) return Loaded::Unreadable;
   bookmarks = it->second;
-  return true;
+  return Loaded::Ok;
+}
+
+bool BookmarkFile::load(const std::string& bookPath, std::vector<BookmarkEntry>& bookmarks, SyncState* state) {
+  return loadChecked(bookPath, bookmarks, state) == Loaded::Ok;
 }
 
 bool BookmarkFile::save(const std::string& bookPath, const std::vector<BookmarkEntry>& bookmarks) {
   saveCount++;
+  if (unreadableFile && savedLists.count(bookPath) > 0) return false;
   if (failSaves > 0) {
     failSaves--;
     return false;
@@ -64,12 +72,14 @@ class ReaderBookmarksTest : public testing::Test {
     failSaves = 0;
     failLoads = 0;
     saveCount = 0;
+    unreadableFile = false;
     adds = 0;
     fakeMillis = 1000;
   }
 
   // The toggle as the readers do it.
   bool toggle(const Page& page) {
+    if (!bookmarks.readyToChange(BOOK)) return false;
     if (!bookmarks.removeMatching({&page, &matchesPage})) {
       BookmarkEntry entry;
       entry.computedChapterProgress = page.number;
@@ -171,14 +181,65 @@ TEST_F(ReaderBookmarksTest, AnUnreadableFileAfterAFailedSaveKeepsTheList) {
   EXPECT_FALSE(bookmarks.pageBookmarked());
   EXPECT_EQ(bookmarks.entries().size(), 2u);
 
-  failSaves = 1;
-  failLoads = 1;
-  EXPECT_FALSE(toggle({4}));
-  EXPECT_FALSE(bookmarks.pageBookmarked());
+  // The next change reads the file again first.
   EXPECT_TRUE(toggle({6}));
-  ASSERT_EQ(savedLists[BOOK].size(), 2u);
+  ASSERT_EQ(savedLists[BOOK].size(), 3u);
   EXPECT_EQ(savedLists[BOOK][0].computedChapterProgress, 6);
+  EXPECT_EQ(savedLists[BOOK][2].computedChapterProgress, 4);
+}
+
+// A load that found no file, as a card error can make it look, is tried again before a change.
+TEST_F(ReaderBookmarksTest, NoFileAtOpenIsCheckedAgainBeforeAChange) {
+  savedLists[BOOK] = {saved(3)};
+  failLoads = 1;
+  bookmarks.load(BOOK);
+  EXPECT_TRUE(bookmarks.empty());
+  EXPECT_TRUE(toggle({5}));
+  ASSERT_EQ(savedLists[BOOK].size(), 2u);
   EXPECT_EQ(savedLists[BOOK][1].computedChapterProgress, 3);
+}
+
+// A file that cannot be read when the book opens is no empty list: nothing is saved over it, and the
+// next change reads it again first.
+TEST_F(ReaderBookmarksTest, AFileThatCannotBeReadIsNotSavedOver) {
+  savedLists[BOOK] = {saved(3), saved(4)};
+  unreadableFile = true;
+  bookmarks.load(BOOK);
+  EXPECT_TRUE(bookmarks.empty());
+
+  EXPECT_FALSE(toggle({5}));
+  EXPECT_EQ(saveCount, 0);
+  EXPECT_EQ(adds, 0);
+  EXPECT_EQ(bookmarks.messageText(), StrId::STR_DICT_WRITE_FAILED);
+  ASSERT_EQ(savedLists[BOOK].size(), 2u);
+
+  unreadableFile = false;
+  EXPECT_TRUE(toggle({5}));
+  ASSERT_EQ(savedLists[BOOK].size(), 3u);
+  EXPECT_EQ(savedLists[BOOK][0].computedChapterProgress, 5);
+  EXPECT_EQ(bookmarks.messageText(), StrId::STR_BOOKMARK_ADDED);
+}
+
+// A file that stops reading after the book opened is read again before the next change.
+TEST_F(ReaderBookmarksTest, AFileThatStopsReadingIsReadAgainFirst) {
+  savedLists[BOOK] = {saved(3)};
+  bookmarks.load(BOOK);
+  unreadableFile = true;
+  EXPECT_FALSE(toggle({5}));
+  EXPECT_EQ(bookmarks.entries().size(), 1u);
+
+  unreadableFile = false;
+  savedLists[BOOK].push_back(saved(7));  // what the file holds once it reads again
+  EXPECT_TRUE(toggle({5}));
+  ASSERT_EQ(savedLists[BOOK].size(), 3u);
+  EXPECT_EQ(savedLists[BOOK][2].computedChapterProgress, 7);
+}
+
+// No bookmark file yet is an empty list that can be saved.
+TEST_F(ReaderBookmarksTest, NoFileIsAnEmptyList) {
+  bookmarks.load(BOOK);
+  EXPECT_TRUE(toggle({2}));
+  ASSERT_EQ(savedLists[BOOK].size(), 1u);
 }
 
 TEST_F(ReaderBookmarksTest, ClearDropsListAndFlag) {

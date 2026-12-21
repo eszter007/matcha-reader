@@ -19,8 +19,14 @@ struct SyncState {
 
 bool load(const std::string& bookPath, std::vector<BookmarkEntry>& bookmarks, SyncState* state = nullptr);
 
+// load(), saying why nothing was loaded. Unreadable: a file is there and may read later (low heap, card
+// error). A missing or damaged file is None: there are no bookmarks to keep.
+enum class Loaded : uint8_t { Ok, None, Unreadable };
+Loaded loadChecked(const std::string& bookPath, std::vector<BookmarkEntry>& bookmarks, SyncState* state = nullptr);
+
 // Saves the bookmarks for bookPath, creating the bookmarks directory as needed.
 // Once the book has been synced, a bookmark missing from the list is recorded as a pending deletion.
+// Fails without writing while the file is Unreadable: the list was not made from it.
 bool save(const std::string& bookPath, const std::vector<BookmarkEntry>& bookmarks);
 
 // Saves the list a sync with account produced and clears the pending deletions.
