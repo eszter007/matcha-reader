@@ -41,7 +41,7 @@ bool HeapCare::reclaim(GfxRenderer& renderer, const char* tag, const char* when)
 
 // Runs before the scan builds its glyph vectors, which cannot grow on a fragmented heap. Font
 // buffers regrown while drawing definitions outlive the panel and split the block the dictionary
-// caches need. 40K matches EpubReaderActivity's RESUME_HEAP_FLOOR.
+// caches need. 40K matches RESUME_HEAP_FLOOR in ReaderGlyphWarm.cpp.
 void HeapCare::reclaimAtOpen(GfxRenderer& renderer, const char* tag) {
   if (reclaimIsFutile || ESP.getMaxAllocHeap() >= 40 * 1024) return;
   reclaim(renderer, tag, "at open");

@@ -27,6 +27,7 @@
 #include "ReaderBookmarks.h"
 #include "ReaderClippings.h"
 #include "ReaderControlRows.h"
+#include "ReaderGlyphWarm.h"
 #include "ReaderGrayPass.h"
 #include "ReaderIdleWork.h"
 #include "ReaderMenuCursor.h"
@@ -147,15 +148,6 @@ class EpubReaderActivity final : public ReaderActivity {
   unsigned long fontDamagedMessageTime = 0UL;
   ReaderClippings clippings_{renderer};
   ReaderBookmarks bookmarks_;
-  // Idle-time glyph prewarm: after a page settles, scan the pages after it (scan
-  // mode draws nothing) and load their missing glyphs during idle, so the next
-  // turn's in-render prewarm is a cache hit instead of ~100 ms of SD reads on the
-  // page-turn critical path. idlePrewarmOffset counts the pages warmed ahead of
-  // this position (FontCacheManager::getIdleLookaheadPages caps it).
-  int idlePrewarmSpine = -1;
-  int idlePrewarmPage = -1;
-  int idlePrewarmOffset = 0;
-  bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
   // Tracks whether this book is currently removed from Recent Books by the
   // removeReadBooksFromRecents feature (set at End-of-Book, cleared if paged back in).
@@ -378,25 +370,13 @@ class EpubReaderActivity final : public ReaderActivity {
   bool drawHorizontalTextPage(const PlacedPage& at);
   // Draws one gray plane of the page.
   void drawHorizontalGrayPlane(const PlacedPage& at, bool absolute, bool withText);
-  // Horizontal analog of prewarmedVPage_: the page index whose glyphs currently sit warm in
-  // the font cache from the idle next-page prewarm; -1 = cold/unknown. Written on the render
-  // task only.
-  int prewarmedHPage_ = -1;
   void renderStatusBar() const;
-  // Bulk-loads a vertical page's glyphs into the SD-font mini cache (heap-gated). Returns
-  // false when the heap was too tight to prewarm -- rendering still works via the slower
-  // per-glyph on-demand path.
-  bool prewarmVerticalPageGlyphs(const VerticalPage& vpage);
   // Glyphs of the page the book closes on, kept in its cache for a faster reopen.
   void savePageGlyphSnapshot();
   void restorePageGlyphSnapshot();
-  // True only while a mid-build early render is running (the build is paused mid-layout and
-  // resumes the moment it returns). Selects the conservative prewarm heap floor there, and the
-  // reading floor everywhere else -- see prewarmVerticalPageGlyphs().
-  bool duringEarlyBuildRender_ = false;
   // Draws one vertical TEXT page into the framebuffer; shared by the normal render path and
   // the early-first-render hook. Does not touch the display. glyphsAlreadyWarm skips the
-  // prewarm when the page's glyphs were pre-loaded during idle (see prewarmedVPage_).
+  // prewarm when the page's glyphs were pre-loaded during idle (see ReaderGlyphWarm).
   // imagesOnly: just the page's inline images, for their grayscale refine while the text stays B/W.
   void renderVerticalPageBody(const VerticalPage& vpage, bool glyphsAlreadyWarm = false, bool imagesOnly = false);
   // Makes the page's links tappable and listable.
@@ -439,22 +419,8 @@ class EpubReaderActivity final : public ReaderActivity {
     return renderer.supportsAsyncRefresh() && renderer.grayscaleCapabilities().asyncBase;
   }
   static bool imageWantsGrayPass(const std::string& imagePath);
-  // Page index whose glyphs currently sit in the SD-font mini cache from the idle next-page
-  // warm; -1 = cache cold/unknown. Kindle-class turns: the NEXT page's glyphs are loaded
-  // while the reader looks at the current one, so a forward turn renders warm (~200ms)
-  // instead of paying the ~500-700ms per-page SD bulk load at button time.
-  int prewarmedVPage_ = -1;
-  // The vertical page index actually drawn by the last render, captured BEFORE the draw.
-  // verticalSection->currentPage can advance mid-render (a button press during a 100-700ms
-  // render), so the post-render warm must not re-read it -- see the warm block in runPostRenderTail().
-  int renderedVPage_ = -1;
-  // Evidence gate for the pre-render font release (see releaseFontsIfHeapLow()), which costs a
-  // full font-cache rebuild on the next render -- kern classes, mini kern, advance table, glyph
-  // groups, ~400ms. These track whether the PREVIOUS render ran short of glyph memory: a clean render
-  // means the heap is adequate at this level, so do not release. Needed because vertical reading sits
-  // at maxAlloc 12-32K, where a bare floor test is true almost always.
-  uint32_t starvedGlyphsAtLastRender_ = 0;
-  bool forceFontReleaseCheck_ = true;  // armed on entry: the resume path this was written for
+  // Font caches and the pages whose glyphs are in them.
+  ReaderGlyphWarm glyphWarm_{renderer};
   // Backoff for the silent next-chapter index when the heap is too tight to build clean:
   // without it the attempt re-fires every tick while the reader sits on a chapter's last two
   // pages, and each attempt releases the font caches (cold glyphs on the next turn) for
@@ -464,11 +430,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // the build on arrival.
   uint8_t silentIndexFailures_ = 0;
   static constexpr uint8_t MAX_SILENT_INDEX_FAILURES = 2;
-  // Page index the last vertical render actually drew. The idle warm evicts it (the mini font
-  // cache holds exactly one page), so running that warm again after a re-render of the SAME
-  // page -- status bar tick, closed menu, bookmark toast -- costs two bulk SD loads and buys
-  // nothing. Device log: "idle warm page=20" twice around one re-render of page 19.
-  int lastRenderedVPage_ = -1;
   // Direction of the most recent page turn; the idle warm follows it (forward turns warm
   // the next page, backward turns the previous one) so sustained paging in EITHER
   // direction hits a warm cache. Written by pageTurn() on the loop() task.
@@ -582,13 +543,6 @@ class EpubReaderActivity final : public ReaderActivity {
   bool buildTickHeapGate();
   // True when the heap is below the floors a background build tick needs.
   static bool buildHeapBelowFloors();
-  // Frees what reloads on demand (font caches, so the prewarmed-page claims go too). The one way
-  // the reader trades caches for heap, in either layout.
-  void releaseReloadableMemory();
-  // Frees only what a render claims (font page slots, the glyph slab), even with plenty of total
-  // free heap, keeping the SD fonts' advance tables: a build in progress measures with them, and rebuilding their 16KB
-  // under build pressure fails (buildAdvanceTable OOM, dropped glyphs). For heap handed back to a live build.
-  void releaseRenderFontMemory();
   // Every build of `section` starts here: Section::startBuild() empties the font caches, so the
   // prewarmed-page claims go with them.
   bool startSectionBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr);
@@ -1090,7 +1044,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // Drops the open chapter, keeping the position, when its layout settings changed. True when that was a
   // vertical chapter.
   bool reflowIfLayoutChanged(const ReaderRenderSpec& renderSpec);
-  void releaseFontsIfHeapLow();
   // The two page paths of render(): load the chapter if needed, draw the page, then the work after it.
   void renderVerticalPage(uint16_t viewportWidth, uint16_t viewportHeight, int orientedMarginLeft,
                           int orientedMarginTop, bool reflowingInPlace);
