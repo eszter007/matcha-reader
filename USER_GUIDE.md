@@ -1446,7 +1446,10 @@ one you were reading, in the same panel.
 
 The bottom of the entry shows which dictionary answered (e.g. `Vocab | JMdict` or `Vocab | CC-CEDICT`) and, when
 there is more than one screen to page through, which one you are on, counting the screens of every entry (e.g. 1/3). You only land on words the dictionary has. When stepping from word to word in manga, each word
-shows one entry so stepping stays quick.
+shows one entry so stepping stays quick. The word you held or picked shows all of its entries, as in a book.
+
+If the panel shows "No match found" or "Low memory - try again", **Select** (Confirm) tries again. **Back** returns
+to reading. So do a short power click and a side button, when they are set to **Word Lookup**.
 
 **Settings**
 
