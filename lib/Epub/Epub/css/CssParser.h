@@ -87,7 +87,8 @@ class CssParser {
   // v28: a margin's `auto` is stored as CssUnit::Auto instead of 0px (vertical block alignment).
   //      Framing is unchanged.
   // v30: list-style-type keeps the CJK counter styles (CssListStyleType::CjkDecimal on). Framing is unchanged.
-  static constexpr uint8_t CSS_CACHE_VERSION = 30;
+  // v31: list-style-type keeps the letter and roman styles (CssListStyleType::LowerAlpha on). Framing is unchanged.
+  static constexpr uint8_t CSS_CACHE_VERSION = 31;
 
   // The stylesheets one chapter links, as indices into the book's stylesheet list. A record from a
   // stylesheet the chapter does not link is skipped on load: an image-page stylesheet's
@@ -320,8 +321,8 @@ class CssParser {
     uint8_t fontSlot : 5 = 0;
     uint8_t blockAlign : 2 = 0;     // VERTICAL_BLOCK_*: auto head/foot margins place the whole block
     uint8_t whiteSpace : 2 = 0;     // VERTICAL_WHITE_SPACE_*; 0 = not set
-    uint8_t listTypePlus1 : 4 = 0;  // list-style-type as CssListStyleType + 1; 0 = not set
     uint8_t borderEdges : 4 = 0;    // CssStyle::BORDER_* edge mask; vertical rendering stays solid
+    uint8_t listTypePlus1 : 5 = 0;  // list-style-type as CssListStyleType + 1; 0 = not set
     bool bold : 1 = false;          // font-weight: bold, as CssParser::interpretFontWeight() reads it
     // font-size as a multiple of that size, in 32nds; 0 = not set. A byte keeps the rule at 32 bytes.
     uint8_t fontScale32 = 0;
@@ -351,6 +352,7 @@ class CssParser {
     VerticalBlockStyle style;
   };
   static_assert(sizeof(VerticalBlockRule) == 32, "the vertical build holds 256 of these");
+  static_assert(static_cast<int>(CssListStyleType::UpperRoman) + 1 < (1 << 5), "listTypePlus1 is too narrow");
 
   // What the vertical engine takes from a style: its block indents, hanging indent, text-indent,
   // centring and borders, in em, its list marker type and whether it is bold. The rules in the cache and a style=""

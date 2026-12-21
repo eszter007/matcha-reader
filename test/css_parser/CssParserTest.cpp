@@ -307,11 +307,26 @@ TEST(CssParserListStyle, JapaneseAndChineseCounterStyles) {
   EXPECT_EQ(typeOf("list-style-type: katakana"), CssListStyleType::Katakana);
   EXPECT_EQ(typeOf("list-style-type: hiragana-iroha"), CssListStyleType::HiraganaIroha);
   EXPECT_EQ(typeOf("list-style-type: katakana-iroha"), CssListStyleType::KatakanaIroha);
-  EXPECT_EQ(typeOf("list-style-type: upper-roman"), CssListStyleType::Decimal);
-  // The vertical rule table keeps the type in 4 bits.
+  EXPECT_EQ(typeOf("list-style-type: decimal-leading-zero"), CssListStyleType::Decimal);
   CssParser::VerticalBlockStyle vs =
       CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle("list-style-type: katakana-iroha"));
   EXPECT_EQ(vs.listType(), CssListStyleType::KatakanaIroha);
+}
+
+TEST(CssParserListStyle, LettersAndRomanNumerals) {
+  const auto typeOf = [](const char* css) { return CssParser::parseInlineStyle(css).listStyleType; };
+  EXPECT_EQ(typeOf("list-style-type: lower-alpha"), CssListStyleType::LowerAlpha);
+  EXPECT_EQ(typeOf("list-style-type: lower-latin"), CssListStyleType::LowerAlpha);
+  EXPECT_EQ(typeOf("list-style-type: UPPER-ALPHA"), CssListStyleType::UpperAlpha);
+  EXPECT_EQ(typeOf("list-style-type: upper-latin"), CssListStyleType::UpperAlpha);
+  EXPECT_EQ(typeOf("list-style: lower-roman inside"), CssListStyleType::LowerRoman);
+  EXPECT_EQ(typeOf("list-style-type: upper-roman"), CssListStyleType::UpperRoman);
+  // The built-in fonts have no Greek letters.
+  EXPECT_EQ(typeOf("list-style-type: lower-greek"), CssListStyleType::Decimal);
+  // The last type fits the vertical rule table.
+  CssParser::VerticalBlockStyle vs =
+      CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle("list-style-type: upper-roman"));
+  EXPECT_EQ(vs.listType(), CssListStyleType::UpperRoman);
 }
 
 // A reopened book (a new parser) reads the collected table back instead of scanning the rules.

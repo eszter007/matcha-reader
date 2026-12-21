@@ -759,16 +759,18 @@ CssListStyleType CssParser::interpretListStyleType(std::string_view val) {
       result = CssListStyleType::HiraganaIroha;
     } else if (iequalsAscii(token, "katakana-iroha")) {
       result = CssListStyleType::KatakanaIroha;
-    } else {
-      // Numbered and alphabetic/roman ordered types all render as decimal numbers.
-      static constexpr const char* kOrdered[] = {"decimal",     "decimal-leading-zero", "lower-alpha", "upper-alpha",
-                                                 "lower-latin", "upper-latin",          "lower-roman", "upper-roman"};
-      for (const char* k : kOrdered) {
-        if (iequalsAscii(token, k)) {
-          result = CssListStyleType::Decimal;
-          break;
-        }
-      }
+    } else if (iequalsAscii(token, "lower-alpha") || iequalsAscii(token, "lower-latin")) {
+      result = CssListStyleType::LowerAlpha;
+    } else if (iequalsAscii(token, "upper-alpha") || iequalsAscii(token, "upper-latin")) {
+      result = CssListStyleType::UpperAlpha;
+    } else if (iequalsAscii(token, "lower-roman")) {
+      result = CssListStyleType::LowerRoman;
+    } else if (iequalsAscii(token, "upper-roman")) {
+      result = CssListStyleType::UpperRoman;
+    } else if (iequalsAscii(token, "decimal") || iequalsAscii(token, "decimal-leading-zero") ||
+               iequalsAscii(token, "lower-greek")) {
+      // The built-in fonts have no Greek letters: lower-greek counts in numbers.
+      result = CssListStyleType::Decimal;
     }
   });
   return result;

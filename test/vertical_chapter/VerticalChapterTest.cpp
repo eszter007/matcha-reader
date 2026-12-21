@@ -152,6 +152,16 @@ TEST_F(VerticalChapter, TheBookChoosesTheMarker) {
   EXPECT_EQ(columns(), (Columns{"0:無", "1:内", "[0:○]1:丸", "[0:■]1:角", "[0:1]2:数"}));
 }
 
+// Letters and roman numerals are in one cell, as digits are.
+TEST_F(VerticalChapter, LettersAndRomanNumeralsAreOneCell) {
+  build(
+      "<ol class=\"a\"><li>一</li><li>二</li></ol><ol style=\"list-style-type:upper-roman\" "
+      "start=\"4\"><li>四</li></ol>"
+      "<ol style=\"list-style-type:lower-greek\"><li>α</li></ol>",
+      ".a{list-style-type:lower-alpha}");
+  EXPECT_EQ(columns(), (Columns{"[0:a]2:一", "[0:b]2:二", "[0:IV]2:四", "[0:1]2:α"}));
+}
+
 TEST_F(VerticalChapter, JapaneseNumbersGoDownTheColumn) {
   build(
       "<ol class=\"j\" start=\"10\"><li>十</li><li><ol class=\"k\"><li>中</li></ol></li></ol>"

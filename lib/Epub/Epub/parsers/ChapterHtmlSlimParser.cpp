@@ -2550,7 +2550,7 @@ void ChapterHtmlSlimParser::addListMarker(const CssStyle& cssStyle, const char* 
   if (marker.visible()) {
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
-    if (marker.isNumber()) strcat(text, ".");
+    if (marker.isLetterOrNumber()) strcat(text, ".");
     if (marker.isCjk()) strcat(text, "\xe3\x80\x81");  // 、
     // Markers are not part of the book's text: anchor them at the current visible offset.
     currentTextBlock->addWord(text, EpdFontFamily::REGULAR, false, false, 0, visibleTextOffset);

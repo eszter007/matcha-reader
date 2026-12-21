@@ -105,8 +105,10 @@ scan the whole rules cache again. It is deleted whenever `css_rules.cache` is wr
 
 ### Version 5
 
-Layout unchanged. The border edge byte keeps the edges in bits 0 to 3; bit 4 is set when the rule makes text bold
-(`font-weight: bold`, `bolder` or 700 and up).
+Layout unchanged. The block alignment byte keeps the alignment in bits 0 and 1 and `white-space` in bits 2 and 3,
+and now holds the border edges in bits 4 to 7. The byte after it, which held the border edges, now holds
+`list-style-type` + 1 in bits 0 to 4, up to 17 (`CssListStyleType::UpperRoman`), and bit 5 is set when the rule
+makes text bold (`font-weight: bold`, `bolder` or 700 and up).
 
 ### Version 4
 
@@ -160,7 +162,9 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 ### Version 132 (fork numbering)
 
 Binary layout unchanged. A chapter whose class attributes are in single quotes (`class='note'`) gets the CSS rules
-of those classes; they were filtered out. Cached pages are rebuilt.
+of those classes; they were filtered out. A list with `list-style-type` `lower-alpha`, `upper-alpha`,
+`lower-latin`, `upper-latin`, `lower-roman` or `upper-roman` shows its own markers (b., IV.), not numbers.
+`lower-greek` counts in numbers, as the built-in fonts have no Greek letters. CSS cache version 31 keeps these types. Cached pages are rebuilt.
 
 ### Version 131 (fork numbering)
 
@@ -825,7 +829,8 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 
 No change to the records. A space after an inline element is kept: `<b>word</b> next` showed "wordnext". A class
 attribute is split into class names at any white space, not only at spaces. Text is bold where a class or a
-`style` attribute sets `font-weight: bold`. Text offsets are the same as before.
+`style` attribute sets `font-weight: bold`. A list marker in letters or roman numerals (`lower-alpha`,
+`upper-roman` and the others) takes one cell, as a number does. Text offsets are the same as before.
 Cached chapters are laid out again.
 
 ### Version 172
