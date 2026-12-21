@@ -39,7 +39,6 @@ class PagedReaderActivity : public ReaderActivity {
   virtual void fillSyncBook(PagedSyncBook&) const {}
 
   void loadCachedBookmarks();
-  void updateBookmarkFlag();
   // Bookmarks the page, or removes its bookmark, and shows the popup.
   void toggleBookmark();
   // Handles the menu actions every paged reader shares. False for the others.

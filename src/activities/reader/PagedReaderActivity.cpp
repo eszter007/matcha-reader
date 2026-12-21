@@ -46,12 +46,6 @@ void PagedReaderActivity::loadCachedBookmarks() {
   } else {
     bookmarks.clear();
   }
-  updateBookmarkFlag();
-}
-
-void PagedReaderActivity::updateBookmarkFlag() {
-  const BookPage at{hasBook() ? pageCount() : 0, currentPage};
-  bookmarks.updatePageFlag({&at, &isPageBookmark});
 }
 
 void PagedReaderActivity::toggleBookmark() {

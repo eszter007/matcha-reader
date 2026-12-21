@@ -123,7 +123,6 @@ void XtcReaderActivity::render(RenderLock&&) {
     return;
   }
 
-  updateBookmarkFlag();
   renderPage();
   saveProgress();
 
