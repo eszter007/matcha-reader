@@ -88,7 +88,7 @@ Found matchesAt(const VerticalSection& section, const std::string_view text, con
 }  // namespace
 
 Found find(const VerticalSection& section, const std::string_view text, const uint32_t saved, Range& out) {
-  if (section.pageCount <= 0) return Found::Unreadable;
+  if (section.pageCount == 0) return Found::Unreadable;
   // Places where the first PREFIX codepoints match are the candidates; the whole text is then compared
   // at the nearest ones.
   constexpr int PREFIX = 12;
