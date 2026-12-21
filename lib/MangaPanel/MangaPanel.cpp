@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <BmpToBmpConverter.h>
+#include <DirListing.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -115,6 +116,8 @@ std::string MangaBook::findCoverImage(const std::string& folderPath, BmpConvertC
       if (firstAnyImage.empty() || imgFn < firstAnyImage) firstAnyImage = imgName;
     }
   }
+  // A listing cut short (low heap) may have missed the first page: no cover now, so no wrong thumb is made.
+  if (dir && listingCutShort(dir)) return "";
   if (dir) dir.close();
   const std::string& chosen = !firstPageImage.empty() ? firstPageImage : firstAnyImage;
   if (!chosen.empty()) return folderPath + "/" + chosen;
@@ -332,6 +335,12 @@ bool MangaBook::scanImages() {
       }
     }
     file.close();
+  }
+  if (listingCutShort(dir)) {
+    // Pages after a gap would pair with the wrong image: none rather than wrong ones.
+    LOG_ERR("MNG", "Listing of %s cut short", dirPath.c_str());
+    imageFiles = {};
+    return false;
   }
   dir.close();
   const unsigned long scanMs = millis() - scanStart;

@@ -12,6 +12,7 @@ target_include_directories(FontInstallerTest PRIVATE
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/test/library_builder/stubs
   ${REPO_ROOT}/test/common/logging
+  ${REPO_ROOT}/lib/FsHelpers
 )
 target_link_libraries(FontInstallerTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(FontInstallerTest)

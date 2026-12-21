@@ -43,6 +43,23 @@ TEST_F(VectorFontRegistryTest, FilenameStylesSurviveMissingItalicMetadata) {
   expectFace(3, "Family-BoldItalic.ttf");
 }
 
+// After a listing cut short (low heap), a saved family the scan did not find counts as unavailable, not gone.
+TEST_F(VectorFontRegistryTest, ASavedFamilyMissedByACutListingIsUnavailable) {
+  fake::add("/fonts/Other/Other_14.cpfont");
+  fake::add("/fonts/Zeta/Zeta_14.cpfont");
+  fake::cutListingPath = "/fonts";
+  SdCardFontRegistry::SavedFamilies saved{"Zeta", "Zeta"};
+  registry.discover(&saved);
+  EXPECT_EQ(registry.findFamily("Zeta"), nullptr);
+  EXPECT_TRUE(saved.readerUnavailable);
+  EXPECT_TRUE(saved.uiUnavailable);
+  fake::cutListingPath.clear();
+  registry.discover(&saved);
+  EXPECT_NE(registry.findFamily("Zeta"), nullptr);
+  EXPECT_FALSE(saved.readerUnavailable);
+  EXPECT_FALSE(saved.uiUnavailable);
+}
+
 TEST_F(VectorFontRegistryTest, EmptyFilesCannotReserveExplicitStyles) {
   for (const char* style : {"Regular", "Bold", "Italic", "BoldItalic"}) {
     fake::add(std::string("/fonts/Family/Family-") + style + ".ttf", "");

@@ -244,6 +244,7 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   struct LibraryScanState {
     bool active = false;
     bool walkDone = false;
+    bool cutShort = false;  // a folder listing ended early (low heap): the walk did not see every book
     std::vector<std::string> dirStack;
     HalFile activeDir;
     std::string activeDirPath;

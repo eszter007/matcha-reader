@@ -82,7 +82,7 @@ bool findStem(const char* folderPath, std::string& stemOut, bool& cutShort) {
 
 }  // namespace
 
-bool discover(std::vector<DictionaryEntry>& out) {
+void discover(std::vector<DictionaryEntry>& out) {
   out.clear();
   out.reserve(8);
   bool cutShort = false;
@@ -126,14 +126,13 @@ bool discover(std::vector<DictionaryEntry>& out) {
     // A partial list would show the chosen dictionary as gone, and saving the settings would clear it.
     LOG_ERR("DREG", "Dictionary scan cut short; none listed");
     out.clear();
-    return false;
+    return;
   }
 
   // Case-insensitive sort by folder name (matches FileBrowserActivity ordering).
   std::sort(out.begin(), out.end(), [](const DictionaryEntry& a, const DictionaryEntry& b) {
     return StringUtils::asciiCaseCmp(a.name.c_str(), b.name.c_str()) < 0;
   });
-  return true;
 }
 
 bool resolveBasePath(const char* folderName, std::string& basePathOut) {

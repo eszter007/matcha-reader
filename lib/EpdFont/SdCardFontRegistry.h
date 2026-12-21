@@ -103,6 +103,9 @@ class SdCardFontRegistry {
 #endif
 
   const std::vector<SdCardFontFamilyInfo>& getFamilies() const { return families_; }
+  // True when a folder listing in the last scan ended early (low heap): a family missing from it may still
+  // be on the card, so a saved choice must not be cleared or changed because of it.
+  bool scanCutShort() const { return scanCutShort_; }
   const SdCardFontFamilyInfo* findFamily(std::string_view name) const;
   int getFamilyCount() const { return static_cast<int>(families_.size()); }
 
@@ -118,6 +121,7 @@ class SdCardFontRegistry {
 
  private:
   std::vector<SdCardFontFamilyInfo> families_;  // sorted alphabetically
+  bool scanCutShort_ = false;
 
   static bool parseFilename(const char* filename, uint8_t& size, uint8_t& style);
   // True when `filename` is exactly "<family>_<size>.cpfont", the name
@@ -134,10 +138,10 @@ class SdCardFontRegistry {
   // Rank nearest 400 (unsuffixed italic: regular weight) or regular weight + 300 for bold.
   // Ties prefer heavier, then lexical. No file reuse.
   static bool refineVectorStyles(const char* dirPath, std::vector<SdCardFontFileInfo>& files);
-  static bool scanDirectory(const char* dirPath, SdCardFontFamilyInfo& family);
+  bool scanDirectory(const char* dirPath, SdCardFontFamilyInfo& family);
   void scanRoot(const char* rootPath, SavedFamilies* saved);
 #else
-  static void scanDirectory(const char* dirPath, SdCardFontFamilyInfo& family);
+  void scanDirectory(const char* dirPath, SdCardFontFamilyInfo& family);
   void scanRoot(const char* rootPath);
 #endif
 };

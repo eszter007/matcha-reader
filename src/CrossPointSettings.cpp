@@ -310,8 +310,12 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   // of users who already have SD plugins installed, while keeping the new
   // default disabled on clean installs.
   if (doc["pluginsEnabled"].isNull()) {
-    pluginsEnabled = PluginLocations::anyPluginInstalledOnDisk() ? 1 : 0;
-    needsResave = true;
+    bool cutShort = false;
+    const bool installed = PluginLocations::anyPluginInstalledOnDisk(cutShort);
+    // A listing cut short (low heap) may have missed an installed plugin: on, so installed plugins keep
+    // working. This migration does not save the guess; another save may.
+    pluginsEnabled = installed || cutShort ? 1 : 0;
+    if (!cutShort) needsResave = true;
   }
 
   const auto indentSpaces = doc["paragraphIndentSpaces"];

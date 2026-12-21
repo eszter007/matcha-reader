@@ -94,6 +94,10 @@ Response:
 ]
 ```
 
+A listing the device cannot finish (low memory, a folder that does not open)
+ends without the closing `]`. Treat a reply that does not parse as a failed
+request, not as an empty folder.
+
 Hidden dotfiles are omitted unless the device setting `showHiddenFiles` is
 enabled. `System Volume Information` and `XTCache` are always hidden and
 protected. Everything else the listing shows can be deleted.
@@ -541,6 +545,9 @@ Notes:
   A font in `/fonts` or `/.fonts` goes to `<name>.part` instead, as in the web
   font upload, so the font scan can restore the old font after a power loss.
 - Protected paths are rejected.
+- A `PROPFIND` listing the device cannot finish (low memory) ends without
+  `</D:multistatus>`. If the root does not open, `PROPFIND /` with depth 1
+  returns `500`.
 - `LOCK` and `UNLOCK` are accepted for client compatibility only. The server
   does not implement full WebDAV Class 2 locking semantics such as persistent
   locks or lock discovery.

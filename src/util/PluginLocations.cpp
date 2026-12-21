@@ -1,5 +1,6 @@
 #include "PluginLocations.h"
 
+#include <DirListing.h>
 #include <HalStorage.h>
 
 #include <algorithm>
@@ -49,7 +50,8 @@ std::vector<Entry> scanPlugins() {
   return plugins;
 }
 
-bool anyPluginInstalledOnDisk() {
+bool anyPluginInstalledOnDisk(bool& cutShort) {
+  cutShort = false;
   for (size_t r = 0; r < ROOT_COUNT; r++) {
     HalFile root = Storage.open(ROOTS[r]);
     if (!root || !root.isDirectory()) continue;
@@ -63,6 +65,7 @@ bool anyPluginInstalledOnDisk() {
         return true;
       }
     }
+    if (listingCutShort(root)) cutShort = true;
   }
   return false;
 }

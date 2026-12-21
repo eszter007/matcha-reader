@@ -53,35 +53,47 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
   // first failure, and pass 1b puts back everything pass 1 moved -- all-or-nothing, so the card is
   // never left with a book's state filed under a name no book has.
   bool allMoved = true;
-  bookwalk::forEachBook(oldPath, 0, [&](const std::string& bookPath) {
-    const std::string newBookPath = rebase(bookPath, oldPath, newPath);
-    bool cacheMoved = false;
-    bool marksMoved = false;
-    const std::string oldCache = ::bookCachePath(bookPath);
-    const std::string newCache = ::bookCachePath(newBookPath, bookPath);
-    if (!moveState(oldCache, newCache, cacheMoved, logTag)) {
-      allMoved = false;
-      return false;
-    }
-    const bool isEpub = FsHelpers::hasReflowableBookExtension(bookPath);
-    if (!moveState(isEpub ? BookmarkUtil::getBookmarkPath(bookPath) : "",
-                   isEpub ? BookmarkUtil::getBookmarkPath(newBookPath) : "", marksMoved, logTag)) {
-      moveStateBack(newCache, oldCache, logTag);  // this book's cache, before giving up
-      allMoved = false;
-      return false;
-    }
-    return true;
-  });
+  bool cutShort = false;
+  bookwalk::forEachBook(
+      oldPath, 0,
+      [&](const std::string& bookPath) {
+        if (cutShort) return false;  // rolled back anyway: move no more
+        const std::string newBookPath = rebase(bookPath, oldPath, newPath);
+        bool cacheMoved = false;
+        bool marksMoved = false;
+        const std::string oldCache = ::bookCachePath(bookPath);
+        const std::string newCache = ::bookCachePath(newBookPath, bookPath);
+        if (!moveState(oldCache, newCache, cacheMoved, logTag)) {
+          allMoved = false;
+          return false;
+        }
+        const bool isEpub = FsHelpers::hasReflowableBookExtension(bookPath);
+        if (!moveState(isEpub ? BookmarkUtil::getBookmarkPath(bookPath) : "",
+                       isEpub ? BookmarkUtil::getBookmarkPath(newBookPath) : "", marksMoved, logTag)) {
+          moveStateBack(newCache, oldCache, logTag);  // this book's cache, before giving up
+          allMoved = false;
+          return false;
+        }
+        return true;
+      },
+      &cutShort);
+  // A listing cut short (low heap) leaves books the walk did not reach with their state under the old name.
+  if (cutShort) allMoved = false;
 
   const auto rollBackState = [&]() {
-    bookwalk::forEachBook(oldPath, 0, [&](const std::string& bookPath) {
-      const std::string newBookPath = rebase(bookPath, oldPath, newPath);
-      moveStateBack(::bookCachePath(newBookPath, bookPath), ::bookCachePath(bookPath), logTag);
-      if (FsHelpers::hasReflowableBookExtension(bookPath)) {
-        moveStateBack(BookmarkUtil::getBookmarkPath(newBookPath), BookmarkUtil::getBookmarkPath(bookPath), logTag);
-      }
-      return true;
-    });
+    bool rollbackCutShort = false;
+    bookwalk::forEachBook(
+        oldPath, 0,
+        [&](const std::string& bookPath) {
+          const std::string newBookPath = rebase(bookPath, oldPath, newPath);
+          moveStateBack(::bookCachePath(newBookPath, bookPath), ::bookCachePath(bookPath), logTag);
+          if (FsHelpers::hasReflowableBookExtension(bookPath)) {
+            moveStateBack(BookmarkUtil::getBookmarkPath(newBookPath), BookmarkUtil::getBookmarkPath(bookPath), logTag);
+          }
+          return true;
+        },
+        &rollbackCutShort);
+    if (rollbackCutShort) LOG_ERR(logTag, "Rollback walk of %s cut short: some state may stay moved", oldPath.c_str());
   };
 
   if (!allMoved) {
@@ -100,12 +112,17 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
 
   // Pass 3: recents. The walk now has to run over the NEW path, and reports the new book paths,
   // so each entry is mapped back to find what it used to be.
-  bookwalk::forEachBook(newPath, 0, [&](const std::string& newBookPath) {
-    const std::string oldBookPath = rebase(newBookPath, newPath, oldPath);
-    RECENT_BOOKS.updatePath(oldBookPath, newBookPath, ::bookCachePath(oldBookPath, newBookPath),
-                            ::bookCachePath(newBookPath, newBookPath));
-    return true;
-  });
+  bool recentsCutShort = false;
+  bookwalk::forEachBook(
+      newPath, 0,
+      [&](const std::string& newBookPath) {
+        const std::string oldBookPath = rebase(newBookPath, newPath, oldPath);
+        RECENT_BOOKS.updatePath(oldBookPath, newBookPath, ::bookCachePath(oldBookPath, newBookPath),
+                                ::bookCachePath(newBookPath, newBookPath));
+        return true;
+      },
+      &recentsCutShort);
+  if (recentsCutShort) LOG_ERR(logTag, "Recents walk of %s cut short", newPath.c_str());
   // Pass 4: insights, which are filed under the book path too.
   bookinsights::followMove(oldPath, newPath);
   return true;

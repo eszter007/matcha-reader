@@ -231,6 +231,31 @@ void unreadableFileIsKept() {
   assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 1);
 }
 
+// A list the heap cannot hold is not built (a failed growth would abort): the file reads later.
+void listTooLargeForTheHeapIsUnreadable() {
+  fake::reset();
+  assert(BookmarkFile::save(book, {bookmark("/a", false), bookmark("/b", false)}));
+  std::vector<BookmarkEntry> bookmarks;
+  const size_t heap = fake::syncHeap;
+  fake::syncHeap = 4096 + (fake::syncBufferAllocated ? 16384 : 0);
+  assert(BookmarkFile::loadChecked(book, bookmarks) == BookmarkFile::Loaded::Unreadable);
+  fake::syncHeap = heap;
+  assert(BookmarkFile::loadChecked(book, bookmarks) == BookmarkFile::Loaded::Ok && bookmarks.size() == 2);
+
+  // Room for the list, not for the removed ids the sync keeps.
+  std::string json = "{\"acct\":\"me\",\"bookmarks\":[{\"xpath\":\"/a\"}],\"del\":[";
+  for (int i = 0; i < 600; i++) json += (i ? ",\"" : "\"") + hexId("/gone" + std::to_string(i)) + "\"";
+  json += "]}";
+  fake::add(BookmarkUtil::getBookmarkPath(book), json);
+  fake::syncHeap = 6000 + (fake::syncBufferAllocated ? 16384 : 0);
+  assert(BookmarkFile::loadChecked(book, bookmarks) == BookmarkFile::Loaded::Ok);  // no sync state asked
+  BookmarkFile::SyncState state;
+  assert(BookmarkFile::loadChecked(book, bookmarks, &state) == BookmarkFile::Loaded::Unreadable);
+  assert(!BookmarkFile::save(book, {}));
+  fake::syncHeap = heap;
+  assert(BookmarkFile::loadChecked(book, bookmarks, &state) == BookmarkFile::Loaded::Ok && state.deleted.size() == 600);
+}
+
 // A damaged bookmark file holds no bookmarks: sync replaces it. One that may read later stops the sync.
 void damagedFileIsSynced() {
   fake::reset();
@@ -262,6 +287,7 @@ int main() {
   localDeletionIsRemembered();
   unreadableFileIsKept();
   damagedFileIsSynced();
+  listTooLargeForTheHeapIsUnreadable();
   bookmarksMerge();
   engineGatesEveryUpload();
   summaryIsCutOnCharacterBoundary();

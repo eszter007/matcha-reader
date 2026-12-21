@@ -3,6 +3,7 @@
 #if CROSSPOINT_VECTOR_FONTS
 #include <FtFont.h>
 #endif
+#include <DirListing.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -499,6 +500,10 @@ void SdCardFontRegistry::scanDirectory(const char* dirPath, SdCardFontFamilyInfo
     }
 #endif
   }
+  if (listingCutShort(dir)) {
+    LOG_ERR("SDREG", "Listing of %s cut short", dirPath);
+    scanCutShort_ = true;
+  }
 
   if (!cpfontFiles.empty()) {
     family.vector = false;
@@ -626,6 +631,10 @@ void SdCardFontRegistry::scanRoot(const char* rootPath) {
 #endif  // CROSSPOINT_VECTOR_FONTS — loose .ttf/.otf files are ignored without the engine
     }
   }
+  if (listingCutShort(root)) {
+    LOG_ERR("SDREG", "Listing of %s cut short", rootPath);
+    scanCutShort_ = true;
+  }
 }
 
 #if CROSSPOINT_VECTOR_FONTS
@@ -634,6 +643,7 @@ bool SdCardFontRegistry::discover(SavedFamilies* saved) {
 bool SdCardFontRegistry::discover() {
 #endif
   families_.clear();
+  scanCutShort_ = false;
 #if CROSSPOINT_VECTOR_FONTS
   if (saved) saved->readerUnavailable = saved->uiUnavailable = false;
   if (++scanGeneration_ == 0) ++scanGeneration_;  // Zero means no shareable sources.
@@ -677,6 +687,10 @@ bool SdCardFontRegistry::discover() {
   shrinkToFit(families_);  // the list is read-only until the next scan
 #if CROSSPOINT_VECTOR_FONTS
   if (saved) {
+    if (scanCutShort_) {
+      saved->readerUnavailable = saved->readerUnavailable || !saved->reader.empty();
+      saved->uiUnavailable = saved->uiUnavailable || !saved->ui.empty();
+    }
     if (saved->readerUnavailable && findFamily(saved->reader)) saved->readerUnavailable = false;
     if (saved->uiUnavailable && findFamily(saved->ui)) saved->uiUnavailable = false;
   }

@@ -1,5 +1,6 @@
 #include "CoverLibraryActivity.h"
 
+#include <DirListing.h>
 #include <Epub.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
@@ -645,7 +646,15 @@ void CoverLibraryActivity::scanDirectoryEntry() {
     scan_.activeDirPath = std::move(scan_.dirStack.back());
     scan_.dirStack.pop_back();
     scan_.activeDir = Storage.open(scan_.activeDirPath.c_str());
-    if (!scan_.activeDir || !scan_.activeDir.isDirectory()) {
+    if (!scan_.activeDir) {
+      // Listed as a folder a moment ago: a failed open is the heap, as for a listing cut short.
+      LOG_ERR("RBA", "Cannot open %s", scan_.activeDirPath.c_str());
+      scan_.cutShort = true;
+      scan_.dirStack.clear();
+      scan_.activeDirPath.clear();
+      return;
+    }
+    if (!scan_.activeDir.isDirectory()) {
       scan_.activeDir.close();
       scan_.activeDirPath.clear();
       return;
@@ -656,6 +665,11 @@ void CoverLibraryActivity::scanDirectoryEntry() {
 
   auto file = scan_.activeDir.openNextFile();
   if (!file) {
+    if (listingCutShort(scan_.activeDir)) {
+      LOG_ERR("RBA", "Listing of %s cut short", scan_.activeDirPath.c_str());
+      scan_.cutShort = true;
+      scan_.dirStack.clear();  // the result is not kept: stop walking
+    }
     scan_.activeDir.close();
     scan_.activeDirPath.clear();
     return;
@@ -705,6 +719,11 @@ void CoverLibraryActivity::scanDirectoryEntry() {
 }
 
 bool CoverLibraryActivity::applyLibraryScan() {
+  if (scan_.cutShort) {
+    // The shelf keeps the last full scan; the next Library visit scans again.
+    scan_.results = {};
+    return true;
+  }
   RenderLock lock{RenderLock::Try{}};
   if (!lock.held()) return false;
 
@@ -744,7 +763,8 @@ bool CoverLibraryActivity::applyLibraryScan() {
 
 void CoverLibraryActivity::finishLibraryScan() {
   saveLibraryIndex();
-  RecentBooksStore::saveBooksToPath(recentBooks, LIBRARY_CACHE_JSON);
+  // After a scan cut short the list may be only the recent books: the saved one stays.
+  if (!scan_.cutShort) RecentBooksStore::saveBooksToPath(recentBooks, LIBRARY_CACHE_JSON);
 }
 
 void CoverLibraryActivity::loadBookProgress() {
@@ -950,7 +970,7 @@ void CoverLibraryActivity::onExit() {
   coverWorker_.stop();
   Activity::onExit();
   // A series pass cut short keeps what it read, so the next visit does not read it again.
-  if (scan_.seriesUnsaved > 0) RecentBooksStore::saveBooksToPath(recentBooks, LIBRARY_CACHE_JSON);
+  if (scan_.seriesUnsaved > 0 && !scan_.cutShort) RecentBooksStore::saveBooksToPath(recentBooks, LIBRARY_CACHE_JSON);
   scan_ = LibraryScanState{};
   libraryIndex_.clear();
   recentBooks.clear();
