@@ -17,6 +17,13 @@ struct FakeReader {
   int queuedRenders = 0;
   std::map<int, int> pagesOnCard;  // laid out chapters and their page counts
 
+  // Building chapters
+  std::set<int> partial;   // laid out only in part
+  std::vector<int> built;  // every chapter a build was started for
+  bool buildsFail = false;
+  int buildSteps = 3;
+  std::function<void()> onBuildStep;
+
   // Fonts
   int lookahead = 1;
   bool cacheHasRoom = true;

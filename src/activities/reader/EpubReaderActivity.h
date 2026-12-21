@@ -19,6 +19,7 @@
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
+#include "NextChapterBuild.h"
 #include "PageTapText.h"
 #include "PlaceToOpen.h"
 #include "ProgressMapper.h"
@@ -97,7 +98,7 @@ class EpubReaderActivity final : public ReaderActivity {
     backgroundBuildFailedSpine = -1;
     openingFailedSpine = -1;
     parkedBuildPolicy = {};
-    silentIndexFailures_ = 0;
+    nextChapterBuild_.forgetFailures();
   }
   int currentSpineIndex = 0;
   // Where the next load of the current chapter lands; also the reader's place while no chapter is loaded.
@@ -230,10 +231,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // Everything after a page reached the panel, vertical or horizontal: sync-error notice, panel
   // hand-off, screenshot, popups, image warm, and the toolbar redrawn over the new page.
   void finishPageRender(uint16_t viewportWidth, uint16_t viewportHeight);
-  // Background next-chapter build: the two layouts differ only in these two steps.
-  enum class SilentBuildResult : uint8_t { Built, Cancelled, Failed };
-  int builtChapterPageCount(int spineIndex, uint16_t viewportWidth, uint16_t viewportHeight) const;  // -1: unbuilt
-  SilentBuildResult buildChapterSilently(int spineIndex, uint16_t viewportWidth, uint16_t viewportHeight);
   // Shared tail of both render paths: next-chapter index, neighbour-page glyph warm, progress
   // save. `vertical` selects the section type; the margins are used by the horizontal warm only.
   // Safe to call inside an async refresh window -- nothing here touches the framebuffer.
@@ -346,15 +343,7 @@ class EpubReaderActivity final : public ReaderActivity {
   static bool imageWantsGrayPass(const std::string& imagePath);
   // Font caches and the pages whose glyphs are in them.
   ReaderGlyphWarm glyphWarm_{renderer};
-  // Backoff for the silent next-chapter index when the heap is too tight to build clean:
-  // without it the attempt re-fires every tick while the reader sits on a chapter's last two
-  // pages, and each attempt releases the font caches (cold glyphs on the next turn) for
-  // nothing -- observed on device firing at 1Hz+ with maxAlloc pinned at the same value.
-  uint32_t silentIndexBackoffUntilMs_ = 0;
-  // Failed silent builds since the reader entered this chapter. After the last one the next chapter is left to
-  // the build on arrival.
-  uint8_t silentIndexFailures_ = 0;
-  static constexpr uint8_t MAX_SILENT_INDEX_FAILURES = 2;
+  NextChapterBuild nextChapterBuild_{renderer};
   // Direction of the most recent page turn; the idle warm follows it (forward turns warm
   // the next page, backward turns the previous one) so sustained paging in EITHER
   // direction hits a warm cache. Written by pageTurn() on the loop() task.

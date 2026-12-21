@@ -21,6 +21,22 @@ class VerticalSection {
     pageCount = static_cast<uint16_t>(found->second);
     return true;
   }
+  void setBuildCancelHook(const void* ctx, bool (*cancel)(const void*)) {
+    cancelCtx = ctx;
+    shouldCancel = cancel;
+  }
+  bool createSectionFile(const ReaderRenderSpec&) {
+    fake.built.push_back(spine);
+    if (fake.buildsFail) return false;
+    for (int step = 0; step < fake.buildSteps; step++) {
+      if (fake.onBuildStep) fake.onBuildStep();
+      cancelled = shouldCancel(cancelCtx);
+      if (cancelled) return false;
+    }
+    fake.pagesOnCard[spine] = 20;
+    return true;
+  }
+  bool lastBuildCancelled() const { return cancelled; }
   // One slot, as in the real class.
   const VerticalPage* getPage(const int page) const {
     slot = {};
@@ -30,5 +46,8 @@ class VerticalSection {
 
  private:
   int spine;
+  const void* cancelCtx = nullptr;
+  bool (*shouldCancel)(const void*) = nullptr;
+  bool cancelled = false;
   mutable VerticalPage slot;
 };

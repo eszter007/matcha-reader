@@ -13,7 +13,6 @@
 #include <Epub/blocks/VerticalTextBlock.h>
 #include <Epub/converters/BmpToFramebufferConverter.h>
 #include <FontCacheManager.h>
-#include <FontDecompressor.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
@@ -29,8 +28,6 @@
 #include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <esp_system.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
 
 #include <algorithm>
 #include <array>
@@ -4029,141 +4026,28 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
   }
 }
 
-int EpubReaderActivity::builtChapterPageCount(const int spineIndex, const uint16_t viewportWidth,
-                                              const uint16_t viewportHeight) const {
-  if (useVerticalText()) {
-    VerticalSection built(epub, spineIndex, renderer);
-    return built.loadSectionFile(readerSpec(viewportWidth, viewportHeight)) ? built.pageCount : -1;
-  }
-  // A partial file counts as unbuilt: its page count is only a watermark.
-  Section built(epub, spineIndex, renderer);
-  return built.loadSectionFile(readerSpec(viewportWidth, viewportHeight)) && !built.isPartial() ? built.pageCount : -1;
-}
-
-EpubReaderActivity::SilentBuildResult EpubReaderActivity::buildChapterSilently(const int spineIndex,
-                                                                               const uint16_t viewportWidth,
-                                                                               const uint16_t viewportHeight) {
-  if (useVerticalText()) {
-    VerticalSection next(epub, spineIndex, renderer);
-    next.setBuildCancelHook(&yield_, &RenderYield::shouldStop);
-    if (next.createSectionFile(readerSpec(viewportWidth, viewportHeight))) {
-      return SilentBuildResult::Built;
-    }
-    // A cancelled vertical build persists nothing: the next attempt starts clean.
-    return next.lastBuildCancelled() ? SilentBuildResult::Cancelled : SilentBuildResult::Failed;
-  }
-  // The horizontal build is incremental: lay it out in short slices and check for input between
-  // them. On a cancel the Section's destructor keeps the pages laid out so far as a partial file,
-  // so the work is not lost (see Section::suspendBuild).
-  constexpr uint32_t SLICE_MS = 50;
-  const ReaderRenderSpec spec = readerSpec(viewportWidth, viewportHeight);
-  Section next(epub, spineIndex, renderer);
-  // Load an existing partial into THIS instance before building over it: suspendBuild() keeps the
-  // larger of the old partial and the new pages only when it knows the partial is there, so a
-  // cancelled retry never shrinks the persisted watermark.
-  next.loadSectionFile(spec);
-  if (!next.startBuild(spec)) return SilentBuildResult::Failed;
-  while (!next.isBuildComplete()) {
-    if (yield_.shouldStop()) return SilentBuildResult::Cancelled;
-    if (!next.buildSomeMore(0, SLICE_MS)) return SilentBuildResult::Failed;
-  }
-  return SilentBuildResult::Built;
-}
-
 void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportWidth, const uint16_t viewportHeight) {
-  const bool vertical = useVerticalText();
   if (!epub) return;
-  // Fire over the last few pages, and on short chapters (image-only illustration chapters are
-  // one page each -- with a penultimate-page-only trigger a run of them showed the Indexing popup
-  // on every page turn). The window must be wide enough for SEVERAL attempts, not one: the heap
-  // gate below rejects on transient fragmentation (observed: maxAlloc 69620 on one turn, 114676 two
-  // turns later), so a single-attempt window loses the chapter to that sampling noise and the
-  // transition pays a multi-second foreground build. Only the first attempt to pass does any work.
-  constexpr int SILENT_INDEX_WINDOW_PAGES = 5;
-  int currentPage = 0;
-  int pageCount = 0;
+  const bool vertical = useVerticalText();
+  const PagedChapter* open = nullptr;
   if (vertical) {
-    if (!verticalSection) return;
-    currentPage = verticalSection->currentPage;
-    pageCount = verticalSection->pageCount;
-  } else {
+    open = verticalSection.get();
+  } else if (section && !section->mayHaveMorePages()) {
     // Never while this chapter is still building: the silent build would fight it for the heap
     // and the RenderLock, and loop() has more of this chapter to lay out first.
     // Nor with only its first pages saved: the end of those pages is not the end of the chapter.
-    if (!section || section->mayHaveMorePages()) return;
-    currentPage = section->currentPage;
-    pageCount = section->pageCount;
+    open = section.get();
   }
-  if (pageCount < 1 || currentPage < pageCount - SILENT_INDEX_WINDOW_PAGES) return;
-  if (silentIndexFailures_ >= MAX_SILENT_INDEX_FAILURES) return;
-
-  // A skip or cancel below set a backoff: retrying every tick releases the font caches each time
-  // (cold glyphs on the next turn), and a reader paging through a chapter's closing pages would
-  // restart the build on every turn so it never reaches the end. One attempt per window is plenty.
-  if (silentIndexBackoffUntilMs_ != 0 && millis() < silentIndexBackoffUntilMs_) return;
-
-  // The first unbuilt chapter ahead, looking past one already-built one-page chapter: a full-page
-  // illustration is read in a second, too briefly for the build after it to run there, so the
-  // chapter behind it has to be built from here.
-  int nextSpineIndex = currentSpineIndex + 1;
-  for (int ahead = 0;; ahead++) {
-    if (nextSpineIndex < 0 || nextSpineIndex >= epub->getSpineItemsCount()) return;
-    const int built = builtChapterPageCount(nextSpineIndex, viewportWidth, viewportHeight);
-    if (built < 0) break;
-    if (ahead > 0 || built > 1) return;
-    nextSpineIndex++;
-  }
-
-  // Do NOT add a heap pre-gate above the release below. Free heap while reading sits near the
-  // vertical floor (~95K) and the release is worth ~40-50K, so any pre-release check rejects
-  // attempts that would have passed. Skipping a release costs ~250ms; the foreground build a missed
-  // index causes costs 5-13s. The build runs at the worst heap moment -- right after a page render,
-  // with the glyph slab warm and the current chapter resident -- so it gets the font memory first.
-  // This is why the call runs BEFORE the idle glyph warm: the release empties the mini-font cache.
-  glyphWarm_.releaseAll();
-
-  // Post-release gate. Vertical (the most memory-hungry build in the reader): if the largest
-  // block is STILL small the build runs degraded -- observed at maxAlloc=63476: styled blocks
-  // skipped, glyphs dropped, the section stamped stale the moment it was written. Leave it unbuilt:
-  // a roomier tick retries, and the foreground open (which frees more first) builds it properly.
-#ifdef BOARD_HAS_PSRAM
-  // The build's large buffers go to PSRAM here: builds measured clean from 62 KB up. After a
-  // long chapter the largest block sits near 69 KB, so a higher gate left the next chapter to
-  // the foreground build.
-  constexpr uint32_t SILENT_VBUILD_MIN_ALLOC = 64 * 1024;
-#else
-  constexpr uint32_t SILENT_VBUILD_MIN_ALLOC = 96 * 1024;
-#endif
-  constexpr uint32_t SILENT_INDEX_BACKOFF_MS = 1500;  // well under WINDOW * a turn (~600 ms)
-  // Horizontal: below this the build would inflate in the lent framebuffer, leaving it white under
-  // the page this tail has just drawn. The foreground build on arrival lends safely instead.
-  const uint32_t minAlloc = vertical ? SILENT_VBUILD_MIN_ALLOC : Section::INFLATE_HEAP_NEEDED;
-  if (ESP.getMaxAllocHeap() < minAlloc) {
-    LOG_DBG("ERS", "Silent index skipped, heap too tight (maxAlloc=%u)", ESP.getMaxAllocHeap());
-    silentIndexBackoffUntilMs_ = millis() + SILENT_INDEX_BACKOFF_MS;
-    return;
-  }
-  silentIndexBackoffUntilMs_ = 0;
-
-  LOG_DBG("ERS", "Silently indexing chapter %d (%s, maxAlloc=%u)", nextSpineIndex, vertical ? "vertical" : "horizontal",
-          ESP.getMaxAllocHeap());
-  // The build owns the render task for as long as it runs -- up to 18 s on a 282-page vertical
-  // chapter, measured. Like every other tail task it yields the task back on a button press; the
-  // foreground build that then runs early-renders, so the reader sees the page in seconds.
-  yield_.watchFromNow();
-  switch (buildChapterSilently(nextSpineIndex, viewportWidth, viewportHeight)) {
-    case SilentBuildResult::Built:
-      break;
-    case SilentBuildResult::Cancelled:
-      LOG_DBG("ERS", "Silent index of chapter %d cancelled by input", nextSpineIndex);
-      silentIndexBackoffUntilMs_ = millis() + SILENT_INDEX_BACKOFF_MS;
-      break;
-    case SilentBuildResult::Failed:
-      LOG_ERR("ERS", "Failed silent indexing for chapter: %d", nextSpineIndex);
-      silentIndexFailures_++;
-      silentIndexBackoffUntilMs_ = millis() + SILENT_INDEX_BACKOFF_MS;
-      break;
-  }
+  if (!open) return;
+  const auto spec = [&] { return readerSpec(viewportWidth, viewportHeight); };
+  const CallRef<ReaderRenderSpec> specRef(spec);
+  nextChapterBuild_.run({.epub = epub,
+                         .spine = currentSpineIndex,
+                         .page = open->currentPage,
+                         .pageCount = open->pageCount,
+                         .vertical = vertical,
+                         .spec = specRef},
+                        yield_, glyphWarm_);
 }
 
 bool EpubReaderActivity::applyDeferredReposition() {
