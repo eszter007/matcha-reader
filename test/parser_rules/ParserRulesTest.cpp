@@ -46,3 +46,22 @@ TEST(ParserRules, InlineAndSimilarTagsStartNoParagraph) {
     EXPECT_FALSE(isVerticalBlockTag(tag)) << tag;
   }
 }
+
+TEST(ParserRules, AttributeNamesIgnoreCase) {
+  const char* atts[] = {"ID", "a", "Href", "b.xhtml", nullptr};
+  EXPECT_STREQ(attribute(atts, "href"), "b.xhtml");
+  EXPECT_STREQ(attribute(atts, "id"), "a");
+  EXPECT_EQ(attribute(atts, "src"), nullptr);
+  EXPECT_EQ(attribute(nullptr, "src"), nullptr);
+}
+
+TEST(ParserRules, AnImageShowsItsSourceBeforeAnyLink) {
+  const char* src[] = {"xlink:href", "b.png", "SRC", "a.png", nullptr};
+  EXPECT_STREQ(imageSource(src), "a.png");
+  const char* svg[] = {"width", "10", "xlink:href", "b.png", "href", "c.png", nullptr};
+  EXPECT_STREQ(imageSource(svg), "b.png");
+  const char* emptySrc[] = {"src", "", "href", "c.png", nullptr};
+  EXPECT_STREQ(imageSource(emptySrc), "c.png");
+  const char* none[] = {"alt", "x", nullptr};
+  EXPECT_EQ(imageSource(none), nullptr);
+}

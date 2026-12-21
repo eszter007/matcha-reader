@@ -38,4 +38,23 @@ inline bool isVerticalBlockTag(const char* name) {
   return isIn(HEADER_TAGS) || (isIn(BLOCK_TAGS) && !isIn(HORIZONTAL_ONLY_BLOCK_TAGS));
 }
 
+// An attribute's value, or null. `atts` are expat's names and values in turn, ending with a null.
+// Attribute names ignore case in HTML: HREF= is href=.
+inline const char* attribute(const char* const* atts, const char* name) {
+  for (int i = 0; atts && atts[i]; i += 2) {
+    if (strcasecmp(atts[i], name) == 0) return atts[i + 1];
+  }
+  return nullptr;
+}
+
+// The file an <img> or <image> shows: its src, else its first href or xlink:href (SVG). Null without one.
+inline const char* imageSource(const char* const* atts) {
+  const char* href = nullptr;
+  for (int i = 0; atts && atts[i]; i += 2) {
+    if (strcasecmp(atts[i], "src") == 0 && atts[i + 1][0] != '\0') return atts[i + 1];
+    if (!href && (strcasecmp(atts[i], "href") == 0 || strcasecmp(atts[i], "xlink:href") == 0)) href = atts[i + 1];
+  }
+  return href;
+}
+
 }  // namespace parser_rules

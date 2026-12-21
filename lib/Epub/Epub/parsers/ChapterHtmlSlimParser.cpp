@@ -159,14 +159,6 @@ class LowerCaseTagName {
 
 bool isNonVisibleTextTag(const char* name) { return VisibleTextUtils::isNonVisibleElement(name); }
 
-const char* getAttribute(const XML_Char** atts, const char* attrName) {
-  if (!atts) return nullptr;
-  for (int i = 0; atts[i]; i += 2) {
-    if (strcasecmp(atts[i], attrName) == 0) return atts[i + 1];
-  }
-  return nullptr;
-}
-
 // Returns true if the HTML element is a purely inline, non-navigable wrapper.
 // IDs on these elements are never meaningful navigation targets in epub content.
 // Reading-system converters (Kobo KePub, Calibre, etc.) frequently inject thousands
@@ -1687,7 +1679,7 @@ void ChapterHtmlSlimParser::startTable(const XML_Char** atts, const CssStyle& cs
   tableRowRtl = cssStyle.hasDirection() && cssStyle.direction == CssTextDirection::Rtl;
   tableCellTextBytes = 0;
   tableBorderSpec = 0;
-  if (const char* borderAttr = getAttribute(atts, "border")) {
+  if (const char* borderAttr = parser_rules::attribute(atts, "border")) {
     const int width = atoi(borderAttr);
     if (width > 0) {
       tableBorderSpec = CssStyle::makeBorderSpec(CssStyle::BORDER_ALL, CssBorderLineStyle::Solid,
@@ -1809,7 +1801,7 @@ bool ChapterHtmlSlimParser::startTableTag(const XML_Char* name, const XML_Char**
 
   if (table.isOpen() && table.inCell() && matches(name, IMAGE_TAGS, std::size(IMAGE_TAGS))) {
     // Preserve alt text without allocating an image framebuffer in the row.
-    const char* alt = getAttribute(atts, "alt");
+    const char* alt = parser_rules::attribute(atts, "alt");
     if (alt && alt[0] != '\0') {
       syntheticCharacterData = true;
       characterData(this, alt, strlen(alt));
@@ -2321,17 +2313,10 @@ bool ChapterHtmlSlimParser::placeImage(const std::string& src, const CssStyle& c
 }
 
 void ChapterHtmlSlimParser::startImage(const XML_Char** atts, const TagAttributes& tag, const CssStyle& cssStyle) {
-  std::string src;
-  std::string alt;
-  for (int i = 0; atts[i]; i += 2) {
-    if (strcasecmp(atts[i], "src") == 0) {
-      src = atts[i + 1];
-    } else if (src.empty() && (strcasecmp(atts[i], "href") == 0 || strcasecmp(atts[i], "xlink:href") == 0)) {
-      src = atts[i + 1];
-    } else if (strcasecmp(atts[i], "alt") == 0) {
-      alt = atts[i + 1];
-    }
-  }
+  const char* source = parser_rules::imageSource(atts);
+  std::string src = source ? source : "";
+  const char* altAttr = parser_rules::attribute(atts, "alt");
+  std::string alt = altAttr ? altAttr : "";
 
   const size_t fragmentPos = src.find('#');
   if (fragmentPos != std::string::npos) {
@@ -2431,7 +2416,7 @@ bool ChapterHtmlSlimParser::startRubyTag(const XML_Char* name, const XML_Char** 
 }
 
 bool ChapterHtmlSlimParser::startInternalLink(const XML_Char** atts, const CssStyle& cssStyle) {
-  const char* href = getAttribute(atts, "href");
+  const char* href = parser_rules::attribute(atts, "href");
 
   bool isInternalLink = epub_link::isInternal(href);
 

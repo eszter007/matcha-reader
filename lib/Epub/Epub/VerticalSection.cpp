@@ -432,7 +432,7 @@ struct TextExtractor {
   }
   void openListItem(const char* name, const char** atts) {
     if (itemCount == ListMarkers::MAX_NESTING) return;
-    const ListMarker marker = listMarkers.nextItem(resolveListType(name, atts), attribute(atts, "value"));
+    const ListMarker marker = listMarkers.nextItem(resolveListType(name, atts), parser_rules::attribute(atts, "value"));
     // Items without a marker keep the text edge of the list, but a nested one still steps in.
     const int step = marker.visible() ? VerticalParsedText::listMarkerRows(marker) : (itemCount > 0 ? 1 : 0);
     const auto rows = static_cast<uint8_t>(currentListRows() + step);
@@ -461,12 +461,6 @@ struct TextExtractor {
       appendRun(std::move(run));
     }
     if (itemCount <= itemsOutsideTable) pushTableMarks(textOffset);
-  }
-  static const char* attribute(const char** atts, const char* name) {
-    for (int i = 0; atts && atts[i]; i += 2) {
-      if (strcasecmp(atts[i], name) == 0) return atts[i + 1];
-    }
-    return nullptr;
   }
   // This element's own list-style-type: its rules, then its style="" over them.
   std::optional<CssListStyleType> resolveListType(const char* name, const char** atts) const {
@@ -1157,7 +1151,7 @@ struct TextExtractor {
       const bool ordered = strcasecmp(name, "ol") == 0;
       if (ordered || strcasecmp(name, "ul") == 0) {
         self->listMarkers.open(self->elementDepth, ordered, self->resolveListType(name, atts),
-                               attribute(atts, "start"));
+                               parser_rules::attribute(atts, "start"));
       } else if (strcasecmp(name, "li") == 0) {
         self->openListItem(name, atts);
       }
@@ -1219,10 +1213,7 @@ struct TextExtractor {
       }
     }
     if (self->linkDepth < 0 && strcasecmp(name, "a") == 0 && self->sink) {
-      const char* href = nullptr;
-      for (int i = 0; atts[i] && !href; i += 2) {
-        if (strcasecmp(atts[i], "href") == 0) href = atts[i + 1];
-      }
+      const char* href = parser_rules::attribute(atts, "href");
       if (epub_link::isInternal(href)) {
         self->flushCurrentTextAtLink();
         self->linkId = self->sink->onLinkStart(href, self->visibleTextOffset);
@@ -1256,17 +1247,8 @@ struct TextExtractor {
       }
     }
     if (strcasecmp(name, "img") == 0 || strcasecmp(name, "image") == 0) {
-      const char* src = nullptr;
-      const char* alt = nullptr;
-      if (atts) {
-        for (int i = 0; atts[i]; i += 2) {
-          if (strcasecmp(atts[i], "src") == 0 || strcasecmp(atts[i], "xlink:href") == 0) {
-            if (!src) src = atts[i + 1];
-          } else if (strcasecmp(atts[i], "alt") == 0) {
-            alt = atts[i + 1];
-          }
-        }
-      }
+      const char* src = parser_rules::imageSource(atts);
+      const char* alt = parser_rules::attribute(atts, "alt");
       if (hasClass(atts, "gaiji")) {
         // Gaiji: a tiny inline image standing in for a rare glyph mid-sentence.
         // Routing it through onImage would split the paragraph and insert a
