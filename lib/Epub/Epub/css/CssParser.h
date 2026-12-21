@@ -340,6 +340,12 @@ class CssParser {
              borderEdges != 0 || indentEm >= 0 || fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 ||
              whiteSpacePlus1 != 0 || weightPlus1 != 0;
     }
+    // Whether font-weight is all the style sets.
+    [[nodiscard]] bool weightOnly() const {
+      VerticalBlockStyle rest = *this;
+      rest.weightPlus1 = 0;
+      return weightPlus1 != 0 && !rest.any();
+    }
     // This style with everything but font-family unset.
     [[nodiscard]] VerticalBlockStyle fontSlotOnly() const {
       VerticalBlockStyle only;
@@ -439,9 +445,11 @@ class CssParser {
   // Lookup over a run of pieces (a simple selector is a run of one).
   [[nodiscard]] const CssStyle* findStyle(const std::string_view* pieces, size_t count) const;
   [[nodiscard]] std::unique_ptr<uint16_t[]> sourceOrder() const;
-  // One rule into the vertical engine's table: v|-scoped or unscoped, tag/class selectors only.
-  // False when the rule holds nothing the vertical engine reads.
-  static bool addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css);
+  // One rule into the vertical engine's table: v|-scoped or unscoped, tag/class selectors only. The
+  // table holds at most `maxOut` rules and its capacity; when it is full, a rule that only sets
+  // font-weight gives way to any other. False when the rule holds nothing the vertical engine reads.
+  static bool addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css,
+                              size_t maxOut = SIZE_MAX);
   // Copies every <style> block's contents from the HTML into cssPath. False when there is none.
   // `scannedWhole`, when given, is set when the whole file was read (false on an open or read error).
   static bool extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath, bool* scannedWhole = nullptr);
@@ -514,7 +522,8 @@ class CssParser {
   };
   // css_vstyles.cache: complete collectVerticalStyles() results, so a chapter build after the
   // book is reopened does not scan the whole rules cache again.
-  // v6: bit 5 of the list type byte became a 2-bit font-weight (bits 5 and 6), so normal is kept too.
+  // v6: bit 5 of the list type byte became a 2-bit font-weight (bits 5 and 6), so normal is kept too. A
+  //     full table keeps other rules before those that only set font-weight.
   static constexpr uint8_t VSTYLES_CACHE_VERSION = 6;
   static constexpr uint8_t VSTYLES_MAX_ENTRIES = 4;
   // Reads the entry for `key` into `out` (reserved for key.maxOut). False on a miss.

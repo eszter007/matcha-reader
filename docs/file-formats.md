@@ -107,7 +107,8 @@ scan the whole rules cache again. It is deleted whenever `css_rules.cache` is wr
 
 Layout unchanged. Bits 5 and 6 of the list type byte hold `font-weight` + 1: 1 for normal, 2 for bold (`bold`,
 `bolder` or 700 and up), 0 when the rule does not set it. Bit 5 alone held bold before, so `font-weight: normal`
-was lost.
+was lost. A table that reaches its cap (256 rules) gives up the rules that only set `font-weight` to make room
+for others, so a book with many bold classes keeps its borders and margins.
 
 ### Version 5
 

@@ -2015,7 +2015,8 @@ CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& cs
   return vs;
 }
 
-bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css) {
+bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css,
+                                const size_t maxOut) {
   // Only unscoped and "v|"-scoped selectors feed the vertical engine.
   bool verticalScope = false;
   if (selector.size() >= 2 && selector[1] == '|') {
@@ -2077,8 +2078,16 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
     }
     return true;
   }
-  // Within the capacity the caller reserved: growing it would need room for two copies.
-  if (out.size() < out.capacity()) out.push_back(rule);
+  // Within the capacity the caller reserved: growing it would need room for two copies. When full, the last
+  // rule that only sets font-weight makes room for any other rule; erasing it keeps the order of the rest.
+  if (out.size() >= std::min(maxOut, out.capacity())) {
+    if (vs.weightOnly()) return true;
+    const auto weightOnly =
+        std::find_if(out.rbegin(), out.rend(), [](const VerticalBlockRule& entry) { return entry.style.weightOnly(); });
+    if (weightOnly == out.rend()) return true;
+    out.erase(std::next(weightOnly).base());
+  }
+  out.push_back(rule);
   return true;
 }
 
@@ -2265,7 +2274,8 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
 
   std::string selector;
   uint16_t i = 0;
-  for (; i < ruleCount && out.size() < maxOut; i++) {
+  // Read to the end even once the table is full: a later rule can still take the place of a weight-only one.
+  for (; i < ruleCount; i++) {
     uint8_t source = 0;
     if (file.read(&source, 1) != 1) break;
     uint16_t selectorLen = 0;
@@ -2345,14 +2355,14 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     css.defined.fontFamily = (definedBits & (1u << 30)) != 0;
     css.textFlags = static_cast<uint8_t>(textFlagsVal & CSS_WHITE_SPACE_MASK);
     css.defined.whiteSpace = (definedBits & (1u << 29)) != 0;
-    addVerticalRule(out, selector, css);
+    addVerticalRule(out, selector, css, maxOut);
   }
   if (out.size() >= maxOut) {
-    LOG_ERR("CSS", "collectVerticalStyles hit the %u-entry cap; later rules (e.g. borders) may be dropped",
+    LOG_ERR("CSS", "collectVerticalStyles hit the %u-entry cap; rules that only set font-weight gave way first",
             static_cast<unsigned>(maxOut));
   }
-  // Only a whole read is kept: a read error stops the loop before the cap and the last record.
-  const bool complete = i == ruleCount || out.size() >= maxOut;
+  // Only a whole read is kept: a read error stops the loop before the last record.
+  const bool complete = i == ruleCount;
   if (complete && !filterHeapShort) {
     file.close();
     saveVerticalStyles(key, rulesSize, out);
