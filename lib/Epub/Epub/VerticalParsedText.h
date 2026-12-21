@@ -105,9 +105,12 @@ struct VerticalGlyph {
   // Opening bracket starting its column: set flush to the line head (tentsuki), the half em
   // before it deleted. Decided in layout, which knows where columns start (indents included).
   uint32_t lineHeadFlush : 1 = 0;
-  uint32_t byteOffset = 0;  // UTF-8 byte offset into that paragraph's text
-  uint16_t x = 0;           // logical screen-space draw position
-  uint16_t y = 0;           // logical screen-space draw position
+  uint32_t byteOffset : 20 = 0;  // UTF-8 byte offset into that paragraph's text
+  // The low bits of the glyph's text offset (its first character's place in the chapter, see
+  // TextExtractor::visibleTextOffset). textOffsetNear() gives the whole offset back.
+  uint32_t textOffsetLow : 12 = 0;
+  uint16_t x = 0;  // logical screen-space draw position
+  uint16_t y = 0;  // logical screen-space draw position
   // Index into the owning VerticalPage's texts pool: the run string for
   // RotatedRun/UprightRun glyphs, the furigana/ruby annotation (UTF-8) for
   // every other kind. NO_TEXT = none. An id instead of inline std::strings
@@ -125,6 +128,17 @@ struct VerticalGlyph {
 static_assert(sizeof(VerticalGlyph) == 20, "VerticalGlyph packing");
 static_assert(VerticalGlyph::ListMarker < (1u << 3), "renderKind bit-field too narrow");
 static_assert((EpdFontFamily::RUBY_CONTINUE << 1) - 1 < (1u << 7), "style bit-field too narrow");
+// The offset with these low bits that is at most TEXT_OFFSET_BACK below `near`, where the glyph before ends.
+// A glyph starts there or later, and less than 4096 - TEXT_OFFSET_BACK codepoints after it: what lies between
+// two glyphs (spaces, ruby text) is far shorter.
+inline constexpr uint32_t TEXT_OFFSET_BACK = 256;
+inline uint32_t textOffsetNear(const uint32_t low, const uint32_t near) {
+  constexpr uint32_t RANGE = 1u << 12;
+  const uint32_t from = near > TEXT_OFFSET_BACK ? near - TEXT_OFFSET_BACK : 0;
+  uint32_t offset = (from & ~(RANGE - 1)) | low;
+  if (offset < from) offset += RANGE;
+  return offset;
+}
 
 // One screen's worth of vertically laid out text, ready to hand to
 // VerticalTextBlock::render(). Glyph records are fixed-size; the variable-length
@@ -297,6 +311,9 @@ class VerticalParsedText {
     // A list item's marker, a run of its own before the item's text: without text, and at the offset of
     // the text after it. Its text starts listRows down, the marker listMarkerRows() above that.
     ListMarker marker{};
+    // False for a gaiji's replacement, which is not the book's text: its characters all take the offset of
+    // the text after it.
+    bool textCounted = true;
   };
   // Cells a marker takes along the column: a number keeps an empty one after it, or it would read as one
   // with a digit that starts the text.
@@ -463,20 +480,26 @@ class VerticalParsedText {
   static constexpr uint32_t LIST_NUMBER_BASE = 0x110000;                    // + the number
   static constexpr uint32_t LIST_BULLET_BASE = LIST_NUMBER_BASE + 0x10000;  // + the CssListStyleType
   // Control characters that XML does not allow in a book, so the extractor can put them in a run's
-  // text. A line break counts as a character in text offsets: saved highlights, bookmarks and positions were
-  // made that way. The others count as none.
+  // text. None of them counts in text offsets: horizontal books do not count a <br> either.
   static constexpr char LINE_BREAK = '\v';   // <br>
   static constexpr char BLANK_LINE = '\f';   // keeps the current column blank, except at the top of a page
   static constexpr char ROW_START = '\x0e';  // the first column of a table row starts above the others
   static constexpr char CELL_GAP = '\x0f';   // the space between two cells of a table row
+  static constexpr char NO_LINE = '\x10';    // a <br> that ends no line: laid out like a tab
   static constexpr int CELL_GAP_ROWS = 2;
-  static bool isLayoutMark(const uint32_t cp) { return cp == BLANK_LINE || cp == ROW_START || cp == CELL_GAP; }
+  static bool isLayoutMark(const uint32_t cp) {
+    return cp == BLANK_LINE || cp == ROW_START || cp == CELL_GAP || cp == NO_LINE;
+  }
+  static bool isCountedCodepoint(const uint32_t cp) {
+    return cp != static_cast<uint8_t>(LINE_BREAK) && !isLayoutMark(cp);
+  }
   static bool isCounted(const char c) {
-    return (static_cast<uint8_t>(c) & 0xC0) != 0x80 && !isLayoutMark(static_cast<uint8_t>(c));
+    return (static_cast<uint8_t>(c) & 0xC0) != 0x80 && isCountedCodepoint(static_cast<uint8_t>(c));
   }
   static uint32_t countedChars(const std::string& s) {
     return static_cast<uint32_t>(std::count_if(s.begin(), s.end(), isCounted));
   }
+  static uint32_t countedChars(const RubyRun& run) { return run.textCounted ? countedChars(run.baseText) : 0; }
   static bool isListMarker(const uint32_t cp) { return cp >= LIST_NUMBER_BASE; }
   static uint32_t codepointOf(const ListMarker& marker) {
     return marker.isNumber() ? LIST_NUMBER_BASE + marker.number : LIST_BULLET_BASE + static_cast<uint32_t>(marker.type);

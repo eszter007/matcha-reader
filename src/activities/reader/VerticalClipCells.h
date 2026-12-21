@@ -30,9 +30,23 @@ struct VerticalClipCell {
 void verticalColumnXs(const VerticalPage& page, std::vector<int>& columnX);
 int verticalCellTop(const VerticalPage& page, size_t glyphIndex, int cellPx);
 
+// The text offsets of a page's cells, glyph by glyph in reading order.
+class VerticalCellOffsets {
+ public:
+  explicit VerticalCellOffsets(const VerticalPage& page) : page_(page), offset_(page.visibleTextOffset) {}
+  // The cell of glyph i, the glyphs taken in order. False for a glyph with no cell: an inline image or an
+  // empty run. A run's cell holds its codepoints, up to where the next cell starts.
+  bool next(size_t i, uint32_t& start, uint32_t& codepoints);
+
+ private:
+  bool cellText(size_t i, uint32_t& codepoints) const;
+  const VerticalPage& page_;
+  uint32_t offset_;
+};
+
 // Visits every text cell of `page` in reading order. The visitor returns false to stop early.
-// Offsets are derived from the page's first offset by counting the codepoints the cells carry,
-// which is how the layout assigned them; inline images and ruby carry none.
+// Each glyph carries the low bits of its own offset; text without a cell (spaces, ruby) lies between
+// two cells.
 using VerticalClipCellVisitor = bool (*)(void* ctx, const VerticalClipCell& cell);
 // cellPx > 0 gives the cell size, measured where the reader font is loaded: measured after it is
 // released, the reference glyph reports the line height and every cell comes out too narrow.

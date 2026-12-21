@@ -17,15 +17,17 @@
 #include "activities/RenderLock.h"
 
 namespace {
-constexpr uint8_t JUMP_FILE_VERSION = 1;
+// Version 1: a text offset in a vertical book counted <br> and gaiji replacements and left out entities.
+constexpr uint8_t JUMP_OLD_COUNTING_VERSION = 1;
+constexpr uint8_t JUMP_FILE_VERSION = 2;
 // [version] [spine u16] [page u16] [totalPages u16] [percent u8] [hasOffset u8] [offset u32], LE
 constexpr size_t JUMP_FILE_SIZE = 13;
 }  // namespace
 
-void ReaderPlaces::load(const std::string& cachePath, const int spineCount) {
+void ReaderPlaces::load(const std::string& cachePath, const int spineCount, const bool verticalBook) {
   loadLinks(cachePath, spineCount);
-  loadJumpOrigin(cachePath, spineCount);
-  loadRecentPages(cachePath, spineCount);
+  loadJumpOrigin(cachePath, spineCount, verticalBook);
+  loadRecentPages(cachePath, spineCount, verticalBook);
 }
 
 void ReaderPlaces::save(const std::string& cachePath) const {
@@ -131,7 +133,7 @@ void ReaderPlaces::saveJumpOrigin(const std::string& cachePath) const {
   if (f.write(data, sizeof(data)) != sizeof(data)) LOG_ERR("ERS", "Failed to write jump origin");
 }
 
-void ReaderPlaces::loadJumpOrigin(const std::string& cachePath, const int spineCount) {
+void ReaderPlaces::loadJumpOrigin(const std::string& cachePath, const int spineCount, const bool verticalBook) {
   const std::string path = cachePath + "/jump.bin";
   if (!Storage.exists(path.c_str())) return;
   bool readable = false;
@@ -139,13 +141,14 @@ void ReaderPlaces::loadJumpOrigin(const std::string& cachePath, const int spineC
     HalFile f;
     uint8_t data[JUMP_FILE_SIZE];
     readable = Storage.openFileForRead("ERS", path, f) && f.read(data, sizeof(data)) == static_cast<int>(sizeof(data));
-    if (readable && data[0] == JUMP_FILE_VERSION) {
+    if (readable && (data[0] == JUMP_FILE_VERSION || data[0] == JUMP_OLD_COUNTING_VERSION)) {
       JumpOrigin origin;
       origin.spineIndex = data[1] | (data[2] << 8);
       origin.page = data[3] | (data[4] << 8);
       origin.totalPages = data[5] | (data[6] << 8);
       origin.bookPercent = std::min<int>(data[7], 100);
-      if (data[8]) {
+      // An older file's offset in a vertical book was counted differently; the page number opens it.
+      if (data[8] && !(data[0] == JUMP_OLD_COUNTING_VERSION && verticalBook)) {
         origin.visibleTextOffset = static_cast<uint32_t>(data[9]) | (static_cast<uint32_t>(data[10]) << 8) |
                                    (static_cast<uint32_t>(data[11]) << 16) | (static_cast<uint32_t>(data[12]) << 24);
       }
@@ -289,7 +292,7 @@ void ReaderPlaces::saveRecentPages(const std::string& cachePath) const {
   if (f.write(data, size) != size) LOG_ERR("ERS", "Failed to write recent pages");
 }
 
-void ReaderPlaces::loadRecentPages(const std::string& cachePath, const int spineCount) {
+void ReaderPlaces::loadRecentPages(const std::string& cachePath, const int spineCount, const bool verticalBook) {
   const std::string path = cachePath + "/recent.bin";
   if (!Storage.exists(path.c_str())) return;
   HalFile f;
@@ -297,7 +300,7 @@ void ReaderPlaces::loadRecentPages(const std::string& cachePath, const int spine
   if (!Storage.openFileForRead("ERS", path, f)) return;
   const int size = f.read(data, sizeof(data));
   std::lock_guard<std::mutex> lock(recentPagesMutex);
-  if (size <= 0 || !recentPages.deserialize(data, static_cast<size_t>(size), spineCount)) {
+  if (size <= 0 || !recentPages.deserialize(data, static_cast<size_t>(size), spineCount, verticalBook)) {
     LOG_ERR("ERS", "Ignoring unreadable recent.bin (%d bytes)", size);
   }
 }

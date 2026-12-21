@@ -40,8 +40,9 @@ class RecentPages {
   static constexpr size_t MAX_SERIALIZED_SIZE = 2 + MAX_PLACES * PLACE_BYTES;
   // Returns the bytes written, 0 when empty or out does not fit.
   size_t serialize(uint8_t* out, size_t size) const;
-  // Rejects the whole file when any part is wrong; the history then starts empty.
-  bool deserialize(const uint8_t* data, size_t size, int spineCount);
+  // Rejects the whole file when any part is wrong; the history then starts empty. verticalBook: the book
+  // is read in vertical layout, where an older file's text offsets were counted differently.
+  bool deserialize(const uint8_t* data, size_t size, int spineCount, bool verticalBook);
 
   // Days since 1970-01-01 for a proleptic Gregorian date, for "today"/"yesterday" checks.
   static int dayNumber(int year, int month, int day);

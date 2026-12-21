@@ -26,8 +26,8 @@ inline bool saveProgress(const Epub& epub, int spineIndex, int pageNumber, int p
   // readers then fall back to the legacy byte-weighted computation. Old 8-byte files stay valid.
   // data[9..12]: content-based visible-text offset (upstream #2805), written only when known;
   // presence is signaled by file size >= 13. Kept AFTER the fork's vertical/furigana/percent
-  // bytes so older fork progress files parse unchanged.
-  uint8_t data[13];
+  // bytes so older fork progress files parse unchanged. data[13]: see ProgressFile::CHECKED_OFFSET_SIZE.
+  uint8_t data[ProgressFile::CHECKED_OFFSET_SIZE];
   data[0] = spineIndex & 0xFF;
   data[1] = (spineIndex >> 8) & 0xFF;
   data[2] = pageNumber & 0xFF;
@@ -43,6 +43,7 @@ inline bool saveProgress(const Epub& epub, int spineIndex, int pageNumber, int p
     data[10] = (*visibleTextOffset >> 8) & 0xFF;
     data[11] = (*visibleTextOffset >> 16) & 0xFF;
     data[12] = (*visibleTextOffset >> 24) & 0xFF;
+    data[13] = 1;
     dataSize = sizeof(data);
   }
   if (!ProgressFile::writeAtomic(epub.getCachePath(), data, dataSize)) {

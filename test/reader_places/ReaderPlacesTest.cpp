@@ -88,7 +88,7 @@ TEST_F(ReaderPlacesTest, LinkFileKeepsItsFormat) {
   EXPECT_EQ(fileBytes(LINKS), (Bytes{2, 1, 0, 2, 0, 0x02, 0x01, 0x04, 0x03}));
 
   ReaderPlaces loaded;
-  loaded.load(CACHE, SPINE_COUNT);
+  loaded.load(CACHE, SPINE_COUNT, false);
   EXPECT_FALSE(fake::files.count(LINKS));
   expectLink(loaded.popLink(), 0x0102, 0x0304);
   expectLink(loaded.popLink(), 1, 2);
@@ -101,7 +101,7 @@ TEST_F(ReaderPlacesTest, UnusableLinkFilesAreDroppedWhole) {
                              Bytes{2, 1, 0, 2, 0, 9, 0, 2, 0}}) {                    // a chapter the book lacks
     writeFile(LINKS, bytes);
     ReaderPlaces loaded;
-    loaded.load(CACHE, /*spineCount=*/9);
+    loaded.load(CACHE, /*spineCount=*/9, false);
     EXPECT_FALSE(loaded.hasLink());
     EXPECT_FALSE(fake::files.count(LINKS));
   }
@@ -110,10 +110,10 @@ TEST_F(ReaderPlacesTest, UnusableLinkFilesAreDroppedWhole) {
 TEST_F(ReaderPlacesTest, JumpFileKeepsItsFormat) {
   places.setJumpOrigin({0x0102, 0x0304, 0x0506, 42, 0x0A0B0C0D});
   places.save(CACHE);
-  EXPECT_EQ(fileBytes(JUMP), (Bytes{1, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 42, 1, 0x0D, 0x0C, 0x0B, 0x0A}));
+  EXPECT_EQ(fileBytes(JUMP), (Bytes{2, 0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 42, 1, 0x0D, 0x0C, 0x0B, 0x0A}));
 
   ReaderPlaces loaded;
-  loaded.load(CACHE, SPINE_COUNT);
+  loaded.load(CACHE, SPINE_COUNT, false);
   EXPECT_FALSE(fake::files.count(JUMP));
   ProgressChangeResult target;
   ASSERT_TRUE(loaded.jumpBackTarget(target));
@@ -130,12 +130,34 @@ TEST_F(ReaderPlacesTest, JumpFileKeepsItsFormat) {
 TEST_F(ReaderPlacesTest, JumpOriginWithoutATextOffsetStaysWithoutOne) {
   places.setJumpOrigin({3, 4, 5, 6, std::nullopt});
   places.save(CACHE);
-  EXPECT_EQ(fileBytes(JUMP), (Bytes{1, 3, 0, 4, 0, 5, 0, 6, 0, 0, 0, 0, 0}));
+  EXPECT_EQ(fileBytes(JUMP), (Bytes{2, 3, 0, 4, 0, 5, 0, 6, 0, 0, 0, 0, 0}));
   ReaderPlaces loaded;
-  loaded.load(CACHE, SPINE_COUNT);
+  loaded.load(CACHE, SPINE_COUNT, false);
   ProgressChangeResult target;
   ASSERT_TRUE(loaded.jumpBackTarget(target));
   EXPECT_FALSE(target.hasVisibleTextOffset);
+}
+
+// A version 1 file counted a vertical book's text offsets differently: there it opens by its page number.
+TEST_F(ReaderPlacesTest, AnOlderJumpFileKeepsItsTextOffsetInAHorizontalBookOnly) {
+  for (const bool vertical : {false, true}) {
+    writeFile(JUMP, Bytes{1, 3, 0, 4, 0, 5, 0, 6, 1, 7, 0, 0, 0});
+    ReaderPlaces loaded;
+    loaded.load(CACHE, SPINE_COUNT, vertical);
+    ProgressChangeResult target;
+    ASSERT_TRUE(loaded.jumpBackTarget(target));
+    EXPECT_EQ(target.page, 4);
+    EXPECT_EQ(target.totalPages, 5);
+    EXPECT_EQ(target.hasVisibleTextOffset, !vertical);
+  }
+  // This version's offsets count as both layouts count.
+  writeFile(JUMP, Bytes{2, 3, 0, 4, 0, 5, 0, 6, 1, 7, 0, 0, 0});
+  ReaderPlaces loaded;
+  loaded.load(CACHE, SPINE_COUNT, true);
+  ProgressChangeResult target;
+  ASSERT_TRUE(loaded.jumpBackTarget(target));
+  EXPECT_TRUE(target.hasVisibleTextOffset);
+  EXPECT_EQ(target.visibleTextOffset, 7u);
 }
 
 TEST_F(ReaderPlacesTest, NoJumpOriginGivesNoTargetAndAnEmptyLabel) {
@@ -153,20 +175,20 @@ TEST_F(ReaderPlacesTest, AJumpFileThatCouldNotBeReadIsKeptForTheNextOpen) {
   places.save(CACHE);
   fake::failRead = 0;
   ReaderPlaces failed;
-  failed.load(CACHE, SPINE_COUNT);
+  failed.load(CACHE, SPINE_COUNT, false);
   EXPECT_FALSE(failed.hasJumpOrigin());
   EXPECT_TRUE(fake::files.count(JUMP));
   ReaderPlaces loaded;
-  loaded.load(CACHE, SPINE_COUNT);
+  loaded.load(CACHE, SPINE_COUNT, false);
   EXPECT_TRUE(loaded.hasJumpOrigin());
 }
 
 TEST_F(ReaderPlacesTest, AJumpFileOfAnotherVersionOrBookIsDropped) {
   for (const Bytes& bytes :
-       {Bytes{2, 3, 0, 4, 0, 5, 0, 6, 0, 0, 0, 0, 0}, Bytes{1, 9, 0, 4, 0, 5, 0, 6, 0, 0, 0, 0, 0}}) {
+       {Bytes{3, 3, 0, 4, 0, 5, 0, 6, 0, 0, 0, 0, 0}, Bytes{2, 9, 0, 4, 0, 5, 0, 6, 0, 0, 0, 0, 0}}) {
     writeFile(JUMP, bytes);
     ReaderPlaces loaded;
-    loaded.load(CACHE, /*spineCount=*/9);
+    loaded.load(CACHE, /*spineCount=*/9, false);
     EXPECT_FALSE(loaded.hasJumpOrigin());
     EXPECT_FALSE(fake::files.count(JUMP));
   }
@@ -199,7 +221,7 @@ TEST_F(ReaderPlacesTest, RecentPagesSurviveReopeningAndKeepTheirFile) {
   read(3, 7);
   places.save(CACHE);
   ReaderPlaces loaded;
-  loaded.load(CACHE, SPINE_COUNT);
+  loaded.load(CACHE, SPINE_COUNT, false);
   EXPECT_TRUE(fake::files.count(RECENT));
   ProgressChangeResult target;
   ASSERT_TRUE(loaded.recentPageTarget(0, target));

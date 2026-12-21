@@ -86,6 +86,9 @@ void maximumTextRoundTrip() {
   assert(upload["items"][0]["text"].as<std::string>() == text);
   assert(CLIPPINGS.loadForBook(book, "", "", "epub"));
   assert(CLIPPINGS.clippingCount() == 2);
+  // A clipping from the server is checked against the chapter's text before it is trusted (SavedVerticalText).
+  assert(CLIPPINGS.clippingAt(0)->offsetsChecked);
+  assert(!CLIPPINGS.clippingAt(1)->offsetsChecked);
   std::string stored;
   assert(CLIPPINGS.readClippingText(1, stored));
   assert(stored == text);

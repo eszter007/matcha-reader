@@ -16,6 +16,35 @@ uint32_t countCodepoints(const std::string& text) {
 
 }  // namespace
 
+bool VerticalCellOffsets::cellText(const size_t i, uint32_t& codepoints) const {
+  const VerticalGlyph& g = page_.glyphs[i];
+  if (VerticalParsedText::isImageMarker(g.codepoint)) return false;
+  codepoints = 1;
+  if (g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun) {
+    const std::string& text = page_.glyphTextStr(g);
+    if (text.empty()) return false;
+    codepoints = countCodepoints(text);
+  } else if (g.codepoint == 0) {
+    return false;
+  }
+  return true;
+}
+
+bool VerticalCellOffsets::next(const size_t i, uint32_t& start, uint32_t& codepoints) {
+  if (!cellText(i, codepoints)) return false;
+  start = textOffsetNear(page_.glyphs[i].textOffsetLow, offset_);
+  // A gaiji's replacement takes no offset: its cells end where the next one starts.
+  for (size_t j = i + 1; j < page_.glyphs.size(); j++) {
+    uint32_t ignored = 0;
+    if (!cellText(j, ignored)) continue;
+    const uint32_t nextStart = textOffsetNear(page_.glyphs[j].textOffsetLow, start);
+    codepoints = std::min(codepoints, nextStart - start);
+    break;
+  }
+  offset_ = start + codepoints;
+  return true;
+}
+
 void verticalColumnXs(const VerticalPage& page, std::vector<int>& columnX) {
   // Punctuation and small kana are drawn shifted inside their cell, so their glyph x is not the
   // column's. Anchor every cell to the leftmost upright glyph of its column (or the leftmost glyph
@@ -67,7 +96,7 @@ void forEachVerticalClipCell(const GfxRenderer& renderer, const VerticalPage& pa
   const int cellPx = knownCellPx > 0 ? knownCellPx : verticalCellPx(renderer, fontId);
   std::vector<int> columnX;
   verticalColumnXs(page, columnX);
-  uint32_t offset = page.visibleTextOffset;
+  VerticalCellOffsets offsets(page);
   uint32_t previousParagraph = UINT32_MAX;
   // Cells are handed over one behind, so a cell can be stretched down to the next one in its
   // column: a selection then reads as one unbroken bar per column, across the air that
@@ -84,21 +113,15 @@ void forEachVerticalClipCell(const GfxRenderer& renderer, const VerticalPage& pa
   };
   for (size_t i = 0; i < page.glyphs.size(); i++) {
     const VerticalGlyph& g = page.glyphs[i];
-    if (VerticalParsedText::isImageMarker(g.codepoint)) continue;
-    const bool run = g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun;
-    uint32_t codepoints = 1;
+    uint32_t start = 0;
+    uint32_t codepoints = 0;
+    if (!offsets.next(i, start, codepoints)) continue;
     const int glyphCell = glyphCellPx(g, cellPx);
     int height = glyphCell;
-    if (run) {
+    if (g.renderKind == VerticalGlyph::RotatedRun) {
       const std::string& text = page.glyphTextStr(g);
-      if (text.empty()) continue;
-      codepoints = countCodepoints(text);
-      if (g.renderKind == VerticalGlyph::RotatedRun) {
-        const int advance = renderer.getTextAdvanceX(fontId, text.c_str(), static_cast<EpdFontFamily::Style>(g.style));
-        height = std::max(glyphCell, glyphCell == cellPx ? advance : advance * glyphCell / std::max(1, cellPx));
-      }
-    } else if (g.codepoint == 0) {
-      continue;
+      const int advance = renderer.getTextAdvanceX(fontId, text.c_str(), static_cast<EpdFontFamily::Style>(g.style));
+      height = std::max(glyphCell, glyphCell == cellPx ? advance : advance * glyphCell / std::max(1, cellPx));
     }
     VerticalClipCell cell;
     const int x = g.column < columnX.size() && columnX[g.column] >= 0 ? columnX[g.column] : g.x;
@@ -109,11 +132,10 @@ void forEachVerticalClipCell(const GfxRenderer& renderer, const VerticalPage& pa
     cell.column = g.column;
     cell.row = g.row;
     cell.glyphIndex = static_cast<uint16_t>(std::min<size_t>(i, UINT16_MAX));
-    cell.startOffset = offset;
-    cell.endOffset = offset + codepoints;
+    cell.startOffset = start;
+    cell.endOffset = start + codepoints;
     cell.paragraphStart = previousParagraph != UINT32_MAX && g.paragraphIndex != previousParagraph;
     previousParagraph = g.paragraphIndex;
-    offset += codepoints;
     if (!emit(&cell)) return;
     pending = cell;
     hasPending = true;

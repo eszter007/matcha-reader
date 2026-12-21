@@ -131,7 +131,7 @@ TEST(RecentPagesTest, SerializesAndLoadsBack) {
   ASSERT_EQ(size, 2 + 2 * RecentPages::PLACE_BYTES);
 
   RecentPages loaded;
-  ASSERT_TRUE(loaded.deserialize(data, size, 20));
+  ASSERT_TRUE(loaded.deserialize(data, size, 20, false));
   ASSERT_EQ(loaded.count(), 2);
   const RecentPages::Place& p = loaded.at(1);
   EXPECT_EQ(p.spineIndex, 3);
@@ -152,6 +152,28 @@ TEST(RecentPagesTest, SerializesAndLoadsBack) {
   EXPECT_EQ(loaded.count(), 3);
 }
 
+// A version 1 file counted a vertical book's text offsets differently: there its places open by page number.
+TEST(RecentPagesTest, AnOlderFileKeepsTextOffsetsInAHorizontalBookOnly) {
+  RecentPages recent;
+  RecentPages::Place withOffset = place(3, 10, 40);
+  withOffset.hasOffset = true;
+  withOffset.offset = 77;
+  recent.note(withOffset, 0);
+  uint8_t data[RecentPages::MAX_SERIALIZED_SIZE];
+  const size_t size = recent.serialize(data, sizeof(data));
+  ASSERT_EQ(data[0], 2);
+  for (const uint8_t version : {1, 2}) {
+    data[0] = version;
+    for (const bool vertical : {false, true}) {
+      RecentPages loaded;
+      ASSERT_TRUE(loaded.deserialize(data, size, 20, vertical));
+      EXPECT_EQ(loaded.at(0).page, 10);
+      EXPECT_EQ(loaded.at(0).totalPages, 40);
+      EXPECT_EQ(loaded.at(0).hasOffset, version == 2 || !vertical) << int{version} << vertical;
+    }
+  }
+}
+
 TEST(RecentPagesTest, RejectsBadFiles) {
   RecentPages recent;
   recent.note(place(3, 10), 0);
@@ -159,10 +181,10 @@ TEST(RecentPagesTest, RejectsBadFiles) {
   const size_t size = recent.serialize(data, sizeof(data));
 
   RecentPages loaded;
-  EXPECT_FALSE(loaded.deserialize(data, size - 1, 20));  // truncated
-  EXPECT_FALSE(loaded.deserialize(data, size, 3));       // spine past the book's end
+  EXPECT_FALSE(loaded.deserialize(data, size - 1, 20, false));  // truncated
+  EXPECT_FALSE(loaded.deserialize(data, size, 3, false));       // spine past the book's end
   data[0] = 99;
-  EXPECT_FALSE(loaded.deserialize(data, size, 20));  // unknown version
+  EXPECT_FALSE(loaded.deserialize(data, size, 20, false));  // unknown version
   EXPECT_EQ(loaded.count(), 0);
   EXPECT_EQ(RecentPages().serialize(data, sizeof(data)), 0u);  // nothing to save
 }

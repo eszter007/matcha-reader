@@ -729,6 +729,7 @@ struct VerticalParsedText::LayoutCursor {
     g.fontSlot = pc.fontSlot;
     g.linkId = pc.linkId;
     g.byteOffset = pc.byteOffset;
+    g.textOffsetLow = pc.visibleTextOffset;
     g.style = pc.style;
     g.emphasis = pc.emphasis;
     pushGlyph(page, g, o.rubyOf(pc));  // shares the previous mark's cell: lastCellTop stays
@@ -848,6 +849,7 @@ struct VerticalParsedText::LayoutCursor {
     g.fontSlot = pc.fontSlot;
     g.linkId = pc.linkId;
     g.byteOffset = pc.byteOffset;
+    g.textOffsetLow = pc.visibleTextOffset;
     g.style = pc.style;
     g.emphasis = pc.emphasis;
 
@@ -1002,6 +1004,7 @@ struct VerticalParsedText::LayoutCursor {
     g.fontSlot = o.stream_[i0].fontSlot;
     g.linkId = o.stream_[i0].linkId != 0 ? o.stream_[i0].linkId : o.stream_[i0 + 1].linkId;
     g.byteOffset = o.stream_[i0].byteOffset;
+    g.textOffsetLow = o.stream_[i0].visibleTextOffset;
     g.style = o.stream_[i0].style;
     g.renderKind = VerticalGlyph::UprightRun;
     lastCellTop = rowY;
@@ -1260,6 +1263,7 @@ struct VerticalParsedText::LayoutCursor {
       g.paragraphIndex = pc.paragraphIndex;
       g.fontSlot = pc.fontSlot;
       g.byteOffset = pc.byteOffset;
+      g.textOffsetLow = pc.visibleTextOffset;
       g.style = pc.style;
       g.renderKind = VerticalGlyph::Upright;
       lastCellTop = 0;
@@ -1326,6 +1330,7 @@ struct VerticalParsedText::LayoutCursor {
     g.y = static_cast<uint16_t>(rowY);
     g.paragraphIndex = pc.paragraphIndex;
     g.byteOffset = pc.byteOffset;
+    g.textOffsetLow = pc.visibleTextOffset;
     g.renderKind = VerticalGlyph::ListMarker;
     lastCellTop = rowY;
     pushGlyph(page, g, text);
@@ -1374,6 +1379,7 @@ struct VerticalParsedText::LayoutCursor {
     g.fontSlot = pc.fontSlot;
     g.linkId = linkId;
     g.byteOffset = pc.byteOffset;
+    g.textOffsetLow = pc.visibleTextOffset;
     g.style = pc.style;
     g.renderKind = VerticalGlyph::RotatedRun;
     pushGlyph(page, g, text);
@@ -1873,6 +1879,7 @@ struct VerticalParsedText::LayoutCursor {
       g.fontSlot = pc.fontSlot;
       g.linkId = pc.linkId;
       g.byteOffset = pc.byteOffset;
+      g.textOffsetLow = pc.visibleTextOffset;
       g.scale8 = static_cast<uint8_t>(scale8);
       if (o.prevPageColWidened_) g.x = static_cast<uint16_t>(std::max(0, g.x + o.columnXDelta(o.prevPageColW_, g)));
       lastCellTop = nextTop;

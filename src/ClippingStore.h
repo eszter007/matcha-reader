@@ -38,6 +38,9 @@ struct Clipping {
   uint64_t syncRevision = 0;
   char id[65] = {};
   bool pendingUpload = true;
+  // The offsets count text as this firmware does. False for a clipping from an older file or from a
+  // sync, until a vertical chapter has checked it against its text (see SavedVerticalTextCheck).
+  bool offsetsChecked = true;
   uint32_t textOffset = 0;
   uint16_t textLength = 0;
   char chapterTitle[CLIPPING_CHAPTER_TITLE_MAX] = {};
@@ -62,6 +65,9 @@ class ClippingStore {
                         uint16_t paragraphIndex, const std::string& text, uint32_t layoutSignature,
                         uint32_t startOffset = UINT32_MAX, uint32_t endOffset = UINT32_MAX);
   bool removeClippingAt(size_t index);
+  // Marks the clipping checked, at new offsets when it moved; a moved one is uploaded again. saveToFile()
+  // writes it.
+  void setOffsetsChecked(size_t index, uint32_t startOffset, uint32_t endOffset);
   bool saveToFile();
   bool prepareSync();
   bool finishUploads();
