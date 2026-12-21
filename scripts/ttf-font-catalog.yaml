@@ -1,0 +1,43 @@
+# TrueType families that Settings > Reader > Text Settings > Font > Manage Fonts can download on boards with PSRAM.
+# Files come from the google/fonts repository at the pinned commit below.
+# After a change, run: python3 scripts/generate-ttf-font-catalog.py
+# It writes src/TtfFontCatalogData.h with each file's size and SHA-256.
+#
+# folder:  the family folder under ofl/ in google/fonts.
+# name:    the folder name on the SD card. Ends in "-TTF" so it never meets a .cpfont family of the
+#          same name (the CJK .cpfont names such as NotoSansJP also have a special role).
+# scripts: tags of the scriptGroups in lib/EpdFont/scripts/sd-fonts.yaml.
+# Variable fonts: the roman file and the italic file. Static fonts: Regular and Bold only.
+commit: ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9
+
+families:
+  # Latin
+  - {folder: literata, name: Literata-TTF, scripts: [latin, cyrillic, greek], description: "Screen serif for books"}
+  - {folder: merriweather, name: Merriweather-TTF, scripts: [latin, cyrillic], description: "Sturdy serif for small screens"}
+  - {folder: ebgaramond, name: EBGaramond-TTF, scripts: [latin, cyrillic, greek], description: "Classic Garamond book serif"}
+  - {folder: sourceserif4, name: SourceSerif4-TTF, scripts: [latin, cyrillic, greek], description: "Adobe text serif"}
+  - {folder: atkinsonhyperlegiblenext, name: AtkinsonHyperlegibleNext-TTF, scripts: [latin], description: "Sans for low vision readers"}
+  - {folder: inter, name: Inter-TTF, scripts: [latin, cyrillic, greek], description: "Clear interface sans"}
+  - {folder: notosans, name: NotoSans-TTF, scripts: [latin, cyrillic, greek], description: "Noto sans, wide Latin coverage"}
+  - {folder: notoserif, name: NotoSerif-TTF, scripts: [latin, cyrillic, greek], description: "Noto serif, wide Latin coverage"}
+  # Japanese
+  - {folder: notosansjp, name: NotoSansJP-TTF, scripts: [japanese, latin], description: "Japanese gothic (sans)"}
+  - {folder: notoserifjp, name: NotoSerifJP-TTF, scripts: [japanese, latin], description: "Japanese mincho (serif)"}
+  - {folder: zenoldmincho, name: ZenOldMincho-TTF, scripts: [japanese, latin], description: "Japanese old style mincho"}
+  - {folder: zenmarugothic, name: ZenMaruGothic-TTF, scripts: [japanese, latin], description: "Japanese rounded gothic"}
+  - {folder: kleeone, name: KleeOne-TTF, scripts: [japanese, latin], description: "Japanese pen script"}
+  - {folder: mplus1p, name: MPlus1p-TTF, scripts: [japanese, latin], description: "Japanese gothic, light files"}
+  - {folder: shipporimincho, name: ShipporiMincho-TTF, scripts: [japanese, latin], description: "Japanese mincho for books"}
+  # Chinese
+  - {folder: notosanssc, name: NotoSansSC-TTF, scripts: [chinese, latin], description: "Simplified Chinese sans"}
+  - {folder: notoserifsc, name: NotoSerifSC-TTF, scripts: [chinese, latin], description: "Simplified Chinese serif"}
+  - {folder: notosanstc, name: NotoSansTC-TTF, scripts: [chinese, latin], description: "Traditional Chinese sans"}
+  - {folder: notoseriftc, name: NotoSerifTC-TTF, scripts: [chinese, latin], description: "Traditional Chinese serif"}
+  - {folder: notosanshk, name: NotoSansHK-TTF, scripts: [chinese, latin], description: "Hong Kong Chinese sans"}
+  - {folder: lxgwwenkaitc, name: LXGWWenKaiTC-TTF, scripts: [chinese, latin], description: "Traditional Chinese kai script"}
+  # Korean
+  - {folder: notosanskr, name: NotoSansKR-TTF, scripts: [hangul, latin], description: "Korean sans"}
+  - {folder: notoserifkr, name: NotoSerifKR-TTF, scripts: [hangul, latin], description: "Korean serif"}
+  - {folder: nanummyeongjo, name: NanumMyeongjo-TTF, scripts: [hangul, latin], description: "Korean myeongjo (serif)"}
+  - {folder: nanumgothic, name: NanumGothic-TTF, scripts: [hangul, latin], description: "Korean gothic (sans)"}
+  - {folder: gowunbatang, name: GowunBatang-TTF, scripts: [hangul, latin], description: "Korean batang for books"}

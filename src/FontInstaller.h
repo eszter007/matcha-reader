@@ -48,6 +48,12 @@ class FontInstaller {
   /// On an error the old font stays, or the next font scan restores it.
   static Error installStagedFile(const char* destPath, uint32_t crc32);
 
+#if CROSSPOINT_VECTOR_FONTS
+  /// Check a downloaded file at "<destPath>.part" against its size and SHA-256 and move it to
+  /// destPath. A font file must also start with a TrueType, OpenType or TTC header.
+  static Error installStagedHashedFile(const char* destPath, uint32_t size, const uint8_t (&sha256)[32], bool fontFile);
+#endif
+
   /// Remove a "<destPath>.part" left by a download that lost power.
   static void removeStagedFile(const char* destPath);
 

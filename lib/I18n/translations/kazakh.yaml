@@ -618,6 +618,7 @@ STR_TRANSLATION_NO_API_KEY: "API кілті жоқ (gemini.key файлын /.sy
 STR_TRANSLATION_WIFI_FAILED: "WiFi қосылымы сәтсіз"
 STR_UPDATE_ALL: "Барлығын жаңарту"
 STR_UPDATE_AVAILABLE: "Жаңарту"
+STR_FONT_FORMAT_TTF: "TTF, кез келген өлшем"
 STR_VALIDATING_FIRMWARE: "Микробағдарлама тексерілуде..."
 STR_XTC_STATUS_BAR: "XTC күй жолағы"
 STR_IN_THIS_BOOK: "Бұл кітапта:"

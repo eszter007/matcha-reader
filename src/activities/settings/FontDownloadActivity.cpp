@@ -28,6 +28,9 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
+#if CROSSPOINT_VECTOR_FONTS
+#include "TtfFontCatalogData.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -65,6 +68,35 @@ constexpr int DOWNLOAD_PROGRESS_STEP_PERCENT = 5;
 constexpr unsigned long DOWNLOAD_PROGRESS_MIN_UPDATE_MS = 5000;
 // Holding Confirm this long on a family that is on the card asks to delete it.
 constexpr unsigned long DELETE_HOLD_MS = 1000;
+
+#if CROSSPOINT_VECTOR_FONTS
+// Room left on the card after a TTF download, for the reader's caches.
+constexpr uint64_t TTF_FREE_SPACE_MARGIN = 1024 * 1024;
+// Heap block of one row subtitle such as "TTF, any size · 24.0 MB · Simplified Chinese serif".
+constexpr size_t ROW_SUBTITLE_BYTES = 96;
+
+// Point size of "<Family>_<size>.cpfont", or 0.
+uint8_t cpfontPointSize(const char* fileName) {
+  const char* underscore = strrchr(fileName, '_');
+  if (!underscore) return 0;
+  char* end = nullptr;
+  const unsigned long size = strtoul(underscore + 1, &end, 10);
+  return end != underscore + 1 && strcasecmp(end, ".cpfont") == 0 && size <= UINT8_MAX ? static_cast<uint8_t>(size) : 0;
+}
+
+// Whether a comma-separated tag list such as "japanese,latin" holds `tag`.
+bool hasTag(const char* tags, const char* tag) {
+  const size_t length = strlen(tag);
+  for (const char* p = tags; *p;) {
+    const char* end = strchr(p, ',');
+    const size_t itemLength = end ? static_cast<size_t>(end - p) : strlen(p);
+    if (itemLength == length && strncmp(p, tag, length) == 0) return true;
+    if (!end) break;
+    p = end + 1;
+  }
+  return false;
+}
+#endif
 }  // namespace
 
 FontDownloadActivity::FontDownloadActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -430,6 +462,15 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
     }
   }
   if (err) return false;
+  // Rows the manifest does not list; an upper bound, since some may share a manifest name.
+  size_t fileCapacity = manifestFileCount;
+#if CROSSPOINT_VECTOR_FONTS
+  size_t extraFiles = 0;
+  const size_t tableCount = familyCount + countExtraFamilies(arenaBytes, extraFiles);
+  fileCapacity += extraFiles;
+#else
+  const size_t tableCount = familyCount;
+#endif
 
   // Release the previous catalog before measuring, so a retry is judged on the
   // heap the build will really see rather than on one still holding the state
@@ -447,15 +488,19 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
   // are reserved at the end of this function, while the document is still live.
   // sizeof the element types rather than constants, so the arithmetic follows
   // the structs.
-  const size_t rowCapacity = std::max(familyCount + 2, groupCount + 1);
-  const size_t fileTableBytes = manifestFileCount * sizeof(ManifestFile);
-  const size_t familyTableBytes = familyCount * sizeof(ManifestFamily);
+  const size_t rowCapacity = std::max(tableCount + 2, groupCount + 1);
+  const size_t fileTableBytes = fileCapacity * sizeof(ManifestFile);
+  const size_t familyTableBytes = tableCount * sizeof(ManifestFamily);
   const size_t groupLabelBytes = groupCount * sizeof(StrRef);
-  const size_t filteredIndexBytes = familyCount * sizeof(int);
+  const size_t filteredIndexBytes = tableCount * sizeof(int);
   const size_t rowLabelBytes = rowCapacity * sizeof(decltype(rowLabels_)::value_type);
   const size_t rowItemBytes = rowCapacity * sizeof(decltype(rowItems_)::value_type);
-  const size_t buildBytes = arenaBytes + fileTableBytes + familyTableBytes + groupLabelBytes + filteredIndexBytes +
-                            rowLabelBytes + rowItemBytes;
+  size_t buildBytes = arenaBytes + fileTableBytes + familyTableBytes + groupLabelBytes + filteredIndexBytes +
+                      rowLabelBytes + rowItemBytes;
+#if CROSSPOINT_VECTOR_FONTS
+  // Each row subtitle ("TTF, any size · 9.1 MB · ...") is a string of its own on the heap.
+  buildBytes += rowCapacity * ROW_SUBTITLE_BYTES;
+#endif
   // The largest single block decides whether a fragmented heap can serve the
   // build at all, however much total free it reports.
   const size_t largestBlock = std::max(
@@ -479,9 +524,9 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
   stringArena_[0] = '\0';
   arenaUsed_ = 1;
   arenaCapacity_ = static_cast<uint32_t>(arenaBytes);
-  files_ = makeUniqueNoThrow<ManifestFile[]>(manifestFileCount);
+  files_ = makeUniqueNoThrow<ManifestFile[]>(fileCapacity);
   if (!files_) {
-    LOG_ERR("FONT", "OOM: %zu manifest file entries", manifestFileCount);
+    LOG_ERR("FONT", "OOM: %zu manifest file entries", fileCapacity);
     errorMessage_ = tr(STR_MEMORY_ERROR);
     return false;
   }
@@ -520,7 +565,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
     scriptGroupLabels_.push_back(labelRef);
   }
 
-  if (!reserveRows(families_, familyCount) || !reserveRows(filteredIndices_, familyCount)) return false;
+  if (!reserveRows(families_, tableCount) || !reserveRows(filteredIndices_, tableCount)) return false;
 
   if (!reader.rewindFamilies()) {
     LOG_ERR("FONT", "Cannot rewind manifest families");
@@ -561,6 +606,12 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
         return false;
       }
       file.size = fileObj["size"] | 0u;
+#if CROSSPOINT_VECTOR_FONTS
+      if (const uint8_t pt = cpfontPointSize(str(file.name))) {
+        family.minPt = family.minPt == 0 ? pt : std::min(family.minPt, pt);
+        family.maxPt = std::max(family.maxPt, pt);
+      }
+#endif
 
       if (!fileObj["crc32"].is<uint32_t>()) {
         LOG_ERR("FONT", "Malformed manifest file entry: missing or invalid crc32 for %s", str(file.name));
@@ -587,6 +638,13 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
   }
 
   if (err) return false;
+#if CROSSPOINT_VECTOR_FONTS
+  const char* groupTags[MAX_SCRIPT_GROUPS] = {};
+  for (size_t groupIndex = 0; groupIndex < scriptGroupLabels_.size(); groupIndex++) {
+    groupTags[groupIndex] = groupsArr[groupIndex]["tag"] | "";
+  }
+  if (!appendExtraFamilies(groupTags, scriptGroupLabels_.size(), fileCapacity)) return false;
+#endif
 
   // rowCapacity is the figure the gate above budgeted for.
   if (!reserveRows(rowLabels_, rowCapacity) || !reserveRows(rowItems_, rowCapacity)) return false;
@@ -600,7 +658,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
 void FontDownloadActivity::downloadAll() {
   cancelRequested_ = false;
   for (const int familyIndex : filteredIndices_) {
-    if (families_[familyIndex].installed) continue;
+    if (families_[familyIndex].installed || !inBulkActions(families_[familyIndex])) continue;
     downloadFamily(families_[familyIndex]);
     if (state_ == ERROR || cancelRequested_) return;
   }
@@ -615,7 +673,7 @@ void FontDownloadActivity::downloadAll() {
 void FontDownloadActivity::updateAll() {
   cancelRequested_ = false;
   for (const int familyIndex : filteredIndices_) {
-    if (!families_[familyIndex].hasUpdate) continue;
+    if (!families_[familyIndex].hasUpdate || !inBulkActions(families_[familyIndex])) continue;
     downloadFamily(families_[familyIndex]);
     if (state_ == ERROR || cancelRequested_) return;
   }
@@ -629,14 +687,14 @@ void FontDownloadActivity::updateAll() {
 
 bool FontDownloadActivity::showDownloadAllRow() const {
   for (const int familyIndex : filteredIndices_) {
-    if (!families_[familyIndex].installed) return true;
+    if (!families_[familyIndex].installed && inBulkActions(families_[familyIndex])) return true;
   }
   return false;
 }
 
 bool FontDownloadActivity::showUpdateAllRow() const {
   for (const int familyIndex : filteredIndices_) {
-    if (families_[familyIndex].hasUpdate) return true;
+    if (families_[familyIndex].hasUpdate && inBulkActions(families_[familyIndex])) return true;
   }
   return false;
 }
@@ -718,7 +776,8 @@ void FontDownloadActivity::enterGroup(const int groupListIndex) {
 size_t FontDownloadActivity::totalDownloadSize() const {
   size_t total = 0;
   for (const int familyIndex : filteredIndices_) {
-    if (!families_[familyIndex].installed) total += families_[familyIndex].totalSize;
+    const auto& family = families_[familyIndex];
+    if (!family.installed && inBulkActions(family)) total += family.totalSize;
   }
   return total;
 }
@@ -726,7 +785,8 @@ size_t FontDownloadActivity::totalDownloadSize() const {
 size_t FontDownloadActivity::totalUpdateSize() const {
   size_t total = 0;
   for (const int familyIndex : filteredIndices_) {
-    if (families_[familyIndex].hasUpdate) total += families_[familyIndex].totalSize;
+    const auto& family = families_[familyIndex];
+    if (family.hasUpdate && inBulkActions(family)) total += family.totalSize;
   }
   return total;
 }
@@ -797,6 +857,15 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     return;
   }
 
+#if CROSSPOINT_VECTOR_FONTS
+  if (family.ttfIndex >= 0 && !hasRoomFor(family)) {
+    RenderLock lock(*this);
+    state_ = ERROR;
+    errorMessage_ = tr(STR_DICT_NO_SPACE);
+    return;
+  }
+#endif
+
   if (!fontInstaller_.ensureFamilyDir(str(family.name))) {
     RenderLock lock(*this);
     state_ = ERROR;
@@ -806,12 +875,31 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
 
   const size_t firstFileIndex = currentFileIndex_;
   for (uint32_t i = 0; i < family.fileCount; i++) {
-    const ManifestFile& file = files_[family.fileStart + i];
+    const ManifestFile& manifestFile = files_[family.fileStart + i];
+    const char* fileName = str(manifestFile.name);
+    const uint32_t fileSize = manifestFile.size;
+#if CROSSPOINT_VECTOR_FONTS
+    const ttf_catalog::File* ttfFile = manifestFile.ttfFile >= 0 ? &ttf_catalog::FILES[manifestFile.ttfFile] : nullptr;
+#endif
     char destPath[128];
-    FontInstaller::buildFontPath(str(family.name), str(file.name), destPath, sizeof(destPath));
+    FontInstaller::buildFontPath(str(family.name), fileName, destPath, sizeof(destPath));
 
-    // A retry or an update downloads only the files that are missing or different.
-    if (family.installed && FontInstaller::isFileCurrent(destPath, file.size, file.crc32)) {
+    // A retry or an update downloads only the files that are missing or different. A TTF
+    // file gets its name only after its SHA-256 matched, so its size is enough: hashing it
+    // again would read megabytes.
+    bool current = false;
+    if (family.installed) {
+#if CROSSPOINT_VECTOR_FONTS
+      if (ttfFile) {
+        HalFile f;
+        current = Storage.openFileForRead("FONT", destPath, f) && f.fileSize() == fileSize;
+      } else
+#endif
+      {
+        current = FontInstaller::isFileCurrent(destPath, fileSize, manifestFile.crc32);
+      }
+    }
+    if (current) {
       currentFileIndex_++;
       continue;
     }
@@ -819,14 +907,21 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     {
       RenderLock lock(*this);
       fileProgress_ = 0;
-      fileTotal_ = file.size;
+      fileTotal_ = fileSize;
     }
     requestUpdateAndWait();
 
     // Checked under this name first, so a bad file never replaces a working one.
     const std::string stagedPath = std::string(destPath) + ".part";
     FontInstaller::removeStagedFile(destPath);
-    downloadUrl_.assign(baseUrl_).append(str(file.name));
+#if CROSSPOINT_VECTOR_FONTS
+    if (ttfFile) {
+      downloadUrl_.assign(ttf_catalog::URL_PREFIX).append(ttf_catalog::COMMIT).append("/ofl/").append(ttfFile->source);
+    } else
+#endif
+    {
+      downloadUrl_.assign(baseUrl_).append(fileName);
+    }
 
     int lastRenderedPercent = -1;
     unsigned long lastProgressUpdateMs = 0;
@@ -883,10 +978,20 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     // A damaged or wrong file is a failed download to the user; the log names the reason.
     const char* failure = nullptr;
     if (result != HttpDownloader::OK) {
-      LOG_ERR("FONT", "Download failed: %s (%d)", str(file.name), result);
+      LOG_ERR("FONT", "Download failed: %s (%d)", fileName, result);
       failure = tr(STR_DOWNLOAD_FAILED);
     } else {
-      switch (fontInstaller_.installStagedFile(destPath, file.crc32)) {
+      FontInstaller::Error installed;
+#if CROSSPOINT_VECTOR_FONTS
+      if (ttfFile) {
+        installed = fontInstaller_.installStagedHashedFile(destPath, ttfFile->size, ttfFile->sha256,
+                                                           FontInstaller::isValidVectorFontFilename(ttfFile->saveAs));
+      } else
+#endif
+      {
+        installed = fontInstaller_.installStagedFile(destPath, manifestFile.crc32);
+      }
+      switch (installed) {
         case FontInstaller::Error::OK:
           break;
         case FontInstaller::Error::SD_WRITE_ERROR:
@@ -905,10 +1010,10 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
       RenderLock lock(*this);
       currentFileIndex_ = firstFileIndex;  // Retry counts the family's files again
       state_ = ERROR;
-      errorMessage_ = std::string(failure) + "\n" + str(file.name);
+      errorMessage_ = std::string(failure) + "\n" + fileName;
       return;
     }
-    LOG_DBG("FONT", "Downloaded %s (size=%u crc32=%08x)", str(file.name), file.size, file.crc32);
+    LOG_DBG("FONT", "Downloaded %s (size=%u)", fileName, fileSize);
     currentFileIndex_++;
   }
 
@@ -923,9 +1028,155 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
   }
 }
 
+#if CROSSPOINT_VECTOR_FONTS
+bool FontDownloadActivity::isDeletable(const ManifestFamily& family) const {
+  // deleteFamily() removes folders with a plain name only.
+  if (family.cardOnly && (family.loose || !FontInstaller::isValidFamilyName(str(family.name)))) return false;
+  return family.installed;
+}
+
+size_t FontDownloadActivity::countExtraFamilies(size_t& arenaBytes, size_t& fileCount) const {
+  size_t count = 0;
+  for (const auto& family : ttf_catalog::FAMILIES) {
+    arenaBytes += std::strlen(family.name) + 1 + std::strlen(family.description) + 1;
+    for (uint32_t f = 0; f < family.fileCount; f++) {
+      arenaBytes += std::strlen(ttf_catalog::FILES[family.firstFile + f].saveAs) + 1;
+    }
+    fileCount += family.fileCount;
+    count++;
+  }
+  for (const auto& family : sdFontSystem.registry().getFamilies()) {
+    arenaBytes += family.name.size() + 1;
+    count++;
+  }
+  return count;
+}
+
+bool FontDownloadActivity::findFamilyByName(const char* name) const {
+  // Exact, like SdCardFontRegistry::findFamily(), which decides the installed state.
+  return std::any_of(families_.begin(), families_.end(),
+                     [&](const ManifestFamily& family) { return std::strcmp(str(family.name), name) == 0; });
+}
+
+bool FontDownloadActivity::appendExtraFamilies(const char* const* groupTags, const size_t groupCount,
+                                               const size_t fileCapacity) {
+  const size_t manifestFamilies = families_.size();
+  const auto add = [this](ManifestFamily& family) {
+    // Within the capacity reserved by parseManifest(), so the table never reallocates.
+    if (families_.size() >= families_.capacity()) {
+      LOG_ERR("FONT", "Font table full");
+      errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+      return false;
+    }
+    families_.push_back(family);
+    return true;
+  };
+
+  for (size_t i = 0; i < std::size(ttf_catalog::FAMILIES); i++) {
+    const auto& entry = ttf_catalog::FAMILIES[i];
+    if (findFamilyByName(entry.name)) continue;
+    ManifestFamily family;
+    if (!internString(entry.name, family.name) || !internString(entry.description, family.description)) {
+      errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+      return false;
+    }
+    family.ttfIndex = static_cast<int16_t>(i);
+    family.vector = true;
+    for (size_t groupIndex = 0; groupIndex < groupCount; groupIndex++) {
+      if (hasTag(entry.scripts, groupTags[groupIndex])) family.scriptMask |= uint32_t{1} << groupIndex;
+    }
+    if (fileEntryCount_ + entry.fileCount > fileCapacity) {
+      LOG_ERR("FONT", "Font file table full");
+      errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+      return false;
+    }
+    family.fileStart = fileEntryCount_;
+    family.fileCount = entry.fileCount;
+    for (uint32_t f = 0; f < entry.fileCount; f++) {
+      const auto& catalogFile = ttf_catalog::FILES[entry.firstFile + f];
+      ManifestFile file;
+      if (!internString(catalogFile.saveAs, file.name)) {
+        errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+        return false;
+      }
+      file.size = catalogFile.size;
+      file.ttfFile = static_cast<int16_t>(entry.firstFile + f);
+      files_[fileEntryCount_++] = file;
+      family.totalSize += file.size;
+    }
+    family.installed = fontInstaller_.isFamilyInstalled(entry.name);
+    family.hasUpdate = family.installed && hasMissingOrChangedFile(family);
+    if (!add(family)) return false;
+  }
+
+  for (const auto& onCard : sdFontSystem.registry().getFamilies()) {
+    if (findFamilyByName(onCard.name.c_str())) continue;
+    ManifestFamily family;
+    if (!internString(onCard.name.c_str(), family.name)) {
+      errorMessage_ = tr(STR_INVALID_FONT_MANIFEST);
+      return false;
+    }
+    family.cardOnly = true;
+    family.installed = true;
+    family.loose = onCard.loose;
+    family.vector = onCard.vector;
+    for (const auto& file : onCard.files) {
+      if (file.pointSize == 0) continue;
+      family.minPt = family.minPt == 0 ? file.pointSize : std::min(family.minPt, file.pointSize);
+      family.maxPt = std::max(family.maxPt, file.pointSize);
+    }
+    if (!add(family)) return false;
+  }
+
+  // The manifest keeps its own order; the added rows follow it.
+  std::sort(
+      families_.begin() + static_cast<std::ptrdiff_t>(manifestFamilies), families_.end(),
+      [this](const ManifestFamily& a, const ManifestFamily& b) { return std::strcmp(str(a.name), str(b.name)) < 0; });
+  return true;
+}
+
+bool FontDownloadActivity::hasRoomFor(const ManifestFamily& family) const {
+  uint64_t needed = TTF_FREE_SPACE_MARGIN;
+  for (uint32_t i = 0; i < family.fileCount; i++) {
+    const ManifestFile& file = files_[family.fileStart + i];
+    char path[128];
+    FontInstaller::buildFontPath(str(family.name), str(file.name), path, sizeof(path));
+    HalFile f;
+    if (!Storage.openFileForRead("FONT", path, f) || f.fileSize() != file.size) needed += file.size;
+  }
+  uint64_t used = 0;
+  // Unknown free space does not block the download: the write fails cleanly if the card fills.
+  // The used figure can be up to 20 s old, with the same fallback.
+  if (!Storage.sdUsedBytes(used)) return true;
+  const uint64_t total = Storage.sdTotalBytes();
+  const uint64_t freeBytes = used < total ? total - used : 0;
+  if (freeBytes >= needed) return true;
+  LOG_ERR("FONT", "Not enough space for %s: %llu free, %llu needed", str(family.name),
+          static_cast<unsigned long long>(freeBytes), static_cast<unsigned long long>(needed));
+  return false;
+}
+
+void FontDownloadActivity::formatTag(const ManifestFamily& family, std::string& out) const {
+  if (family.vector) {
+    out = tr(STR_FONT_FORMAT_TTF);
+    return;
+  }
+  out = tr(STR_FONT_FORMAT_CPFONT);
+  if (family.minPt == 0) return;
+  char sizes[24];
+  if (family.minPt == family.maxPt) {
+    snprintf(sizes, sizeof(sizes), ", %u pt", family.minPt);
+  } else {
+    snprintf(sizes, sizeof(sizes), ", %u-%u pt", family.minPt, family.maxPt);
+  }
+  out += sizes;
+}
+#endif
+
 void FontDownloadActivity::promptDeleteSelectedFamily() {
   const int pendingDeleteFamilyIndex = familyIndexFromList(nav.selected);
-  if (pendingDeleteFamilyIndex < 0 || pendingDeleteFamilyIndex >= static_cast<int>(families_.size())) {
+  if (pendingDeleteFamilyIndex < 0 || pendingDeleteFamilyIndex >= static_cast<int>(families_.size()) ||
+      !isDeletable(families_[pendingDeleteFamilyIndex])) {
     return;
   }
 
@@ -973,6 +1224,13 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
     // state_ transition to hang the rebuild off), so it must set the flag
     // directly.
     rowsDirty_ = true;
+#if CROSSPOINT_VECTOR_FONTS
+    // No catalog offers it again: build the list without its row.
+    if (family.cardOnly) {
+      selectedBeforeTrim_ = nav.selected;
+      restoreCatalog();
+    }
+#endif
   }
 
   requestUpdate();
@@ -981,7 +1239,7 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
 bool FontDownloadActivity::isSelectedFamilyOnCard() const {
   if (isDownloadAllRow(nav.selected) || isUpdateAllRow(nav.selected)) return false;
   if (nav.selected < specialRowCount() || nav.selected >= listItemCount()) return false;
-  return families_[familyIndexFromList(nav.selected)].installed;
+  return isDeletable(families_[familyIndexFromList(nav.selected)]);
 }
 
 bool FontDownloadActivity::isSelectedFamilyDeletable() const {
@@ -1093,7 +1351,7 @@ void FontDownloadActivity::activateSelected() {
       selected.reserve(filteredIndices_.size());
       for (const int familyIndex : filteredIndices_) {
         const auto& family = families_[familyIndex];
-        if (update ? family.hasUpdate : !family.installed) {
+        if (inBulkActions(family) && (update ? family.hasUpdate : !family.installed)) {
           currentFileTotal_ += family.fileCount;
           selected.push_back(familyIndex);
         }
@@ -1202,7 +1460,15 @@ void FontDownloadActivity::rebuildFamilyRowItems() {
     } else {
       const auto& family = families_[familyIndexFromList(i)];
       item.label = str(family.name);
+#if CROSSPOINT_VECTOR_FONTS
+      // "TTF, any size · 9.1 MB · Japanese gothic (sans)": the size only before a download.
+      formatTag(family, rowLabels_[i]);
+      if (!family.installed && family.totalSize > 0) rowLabels_[i].append(" · ").append(formatSize(family.totalSize));
+      if (family.description != 0) rowLabels_[i].append(" · ").append(str(family.description));
+      item.subtitle = rowLabels_[i].c_str();
+#else
       if (family.description != 0) item.subtitle = str(family.description);
+#endif
       if (family.hasUpdate) {
         item.value = tr(STR_UPDATE_AVAILABLE);
       } else if (family.installed) {
