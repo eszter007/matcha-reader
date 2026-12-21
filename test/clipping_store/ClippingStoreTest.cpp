@@ -331,8 +331,8 @@ TEST(ClippingStore, OffsetsCheckedRoundTripsAndOlderFilesAreUnchecked) {
   ASSERT_EQ(bytes[0], 5);
   bytes[0] = 4;
   for (size_t i = bytes.size(); i-- > 1;) {
-    if (bytes[i] == 'C' && std::equal(bytes.begin() + static_cast<long>(i), bytes.begin() + static_cast<long>(i) + 7,
-                                      "Chapter")) {
+    if (bytes[i] == 'C' &&
+        std::equal(bytes.begin() + static_cast<long>(i), bytes.begin() + static_cast<long>(i) + 7, "Chapter")) {
       ASSERT_EQ(bytes[i - 1], 1);
       bytes.erase(bytes.begin() + static_cast<long>(--i));
     }
