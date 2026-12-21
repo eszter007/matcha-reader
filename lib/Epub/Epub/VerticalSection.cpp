@@ -1777,6 +1777,27 @@ ReadResult readLinks(HalFile& file, std::vector<VerticalPageLink>& links) {
   return ReadResult::Ok;
 }
 
+// Bytes one glyph takes in a page record.
+struct PodSizeArchive {
+  uint32_t bytes = 0;
+  template <typename T>
+  void operator()(const T&) {
+    bytes += sizeof(T);
+  }
+};
+uint32_t glyphRecordBytes() {
+  PodSizeArchive size;
+  VerticalGlyph g;
+  visitGlyphFields(size, g);
+  return size.bytes;
+}
+
+// A length that runs past the end of the file is a damaged record, whatever the heap holds.
+bool pastEndOfFile(const HalFile& file, const uint32_t bytes) {
+  const int remaining = file.available();
+  return remaining >= 0 && bytes > static_cast<uint32_t>(remaining);
+}
+
 ReadResult readPage(HalFile& file, VerticalPage& page) {
   serialization::readPod(file, page.visibleTextOffset);
   if (const ReadResult links = readLinks(file, page.links); links != ReadResult::Ok) return links;
@@ -1834,6 +1855,10 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   // more: the render draws from a REFERENCE and the page is freed/reused right after; a 4K
   // margin permanently starved mid-build page turns against a stable 13.3K hole.
   if (page.glyphs.capacity() < glyphCount && ESP.getMaxAllocHeap() < glyphBytes + 2 * 1024) {
+    if (pastEndOfFile(file, glyphCount * glyphRecordBytes())) {
+      LOG_ERR("VSC", "Corrupt page record: %u glyphs past the end of the file", glyphCount);
+      return ReadResult::Corrupt;
+    }
     LOG_ERR("VSC", "Page record needs %u bytes, maxAlloc=%u; refusing read", glyphBytes, ESP.getMaxAllocHeap());
     return ReadResult::HeapRefused;
   }
@@ -1858,6 +1883,10 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   // back as HeapRefused (retry later), never a crash and never a cache invalidation.
   const uint32_t textVecBytes = static_cast<uint32_t>(textCount) * sizeof(std::string);
   if (page.texts.capacity() < textCount && ESP.getMaxAllocHeap() < textVecBytes + 2 * 1024) {
+    if (pastEndOfFile(file, textCount * static_cast<uint32_t>(sizeof(uint16_t)))) {
+      LOG_ERR("VSC", "Corrupt page record: %u pool texts past the end of the file", textCount);
+      return ReadResult::Corrupt;
+    }
     LOG_ERR("VSC", "Text pool needs %u bytes, maxAlloc=%u; refusing read", textVecBytes, ESP.getMaxAllocHeap());
     return ReadResult::HeapRefused;
   }
@@ -1868,6 +1897,10 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
     std::string t;
     if (len > 0) {
       if (ESP.getMaxAllocHeap() < static_cast<uint32_t>(len) + 2 * 1024) {
+        if (pastEndOfFile(file, len)) {
+          LOG_ERR("VSC", "Corrupt page record: pool text %u past the end of the file", ti);
+          return ReadResult::Corrupt;
+        }
         LOG_ERR("VSC", "Pool text %u needs %u bytes, maxAlloc=%u; refusing read", ti, len, ESP.getMaxAllocHeap());
         return ReadResult::HeapRefused;
       }

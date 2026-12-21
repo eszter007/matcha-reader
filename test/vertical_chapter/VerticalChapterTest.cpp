@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -664,6 +665,46 @@ TEST_F(VerticalChapter, SourceLineEndsAreColumnsOnlyWhereWhiteSpaceIsKept) {
       "<p class=\"l\">七\n八</p>",
       ".k{white-space:pre-wrap}.n{white-space:normal}.l{white-space:pre-line}", 2000);
   EXPECT_EQ(columns(), (Columns{"0:一", "0:二", "0:三", "0:四", "0:五六", "0:七八"}));
+}
+
+// A count that runs past the end of the cache is damage, so the reader rebuilds the chapter instead of
+// waiting for more memory.
+TEST_F(VerticalChapter, ADamagedPageIsNotLowMemory) {
+  std::string text;
+  for (int i = 0; i < 150; i++) text += "あ";
+  build("<p>" + text + "</p>");
+  ASSERT_EQ(section->pageCount, 2);
+  const VerticalPage& first = *section->getPage(0);
+  const auto glyphs = static_cast<uint32_t>(first.glyphs.size());
+  uint8_t pattern[8];
+  memcpy(pattern, &glyphs, 4);
+  memcpy(pattern + 4, &first.columnCount, 2);
+  memcpy(pattern + 6, &first.rowsPerColumn, 2);
+  const std::string path = epub->getCachePath() + "/vsections/0.bin";
+  std::string bytes;
+  {
+    HalFile in;
+    ASSERT_TRUE(in.open(path.c_str(), "rb"));
+    bytes.resize(in.size());
+    ASSERT_EQ(in.read(reinterpret_cast<uint8_t*>(bytes.data()), bytes.size()), static_cast<int>(bytes.size()));
+  }
+  const size_t at = bytes.find(std::string(reinterpret_cast<const char*>(pattern), sizeof(pattern)));
+  ASSERT_NE(at, std::string::npos);
+  const auto rewrite = [&](const uint32_t count) {
+    memcpy(bytes.data() + at, &count, 4);
+    HalFile out;
+    ASSERT_TRUE(out.open(path.c_str(), "wb"));
+    out.write(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+  };
+
+  struct LowHeap {
+    LowHeap() { ESP.maxAllocHeap = 1024; }
+    ~LowHeap() { ESP.maxAllocHeap = UINT32_MAX; }
+  } lowHeap;
+  ASSERT_NE(section->getPage(1), nullptr);
+  rewrite(4096);
+  EXPECT_EQ(section->getPage(0), nullptr);
+  EXPECT_FALSE(section->lastReadHeapRefused());
 }
 
 TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {
