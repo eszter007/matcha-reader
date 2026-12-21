@@ -759,13 +759,15 @@ struct VerticalParsedText::LayoutCursor {
       // column and continue from column 0 on the next page.
       if (o.inBox_) {
         const uint16_t lastColumn = static_cast<uint16_t>(column > 0 ? column - 1 : 0);
+        // A block whose text ends at the foot of the page is closed here: the next page holds none of it.
+        const bool blockDone = blockEndsWithLastGlyph();
         o.appendBoxRectToPage(page, o.boxStartCol_, lastColumn,
-                              /*openLeft=*/true, /*openRight=*/o.boxContinuedFromPrevPage_);
+                              /*openLeft=*/!blockDone, /*openRight=*/o.boxContinuedFromPrevPage_);
         if (o.activeBlock_.aligns()) {
           o.alignBlockColumns(page, o.boxStartCol_, lastColumn);
         }
         o.boxStartCol_ = 0;
-        o.boxContinuedFromPrevPage_ = true;
+        o.boxContinuedFromPrevPage_ = !blockDone;
       }
       spreadPageToFoot(page, column);
       o.oidashiColumns_ = 0;
@@ -1157,6 +1159,28 @@ struct VerticalParsedText::LayoutCursor {
     return nextParagraphBreakIdx < o.paragraphBreaksBeforeIndex_.size()
                ? o.paragraphBreaksBeforeIndex_[nextParagraphBreakIdx]
                : o.stream_.size();
+  }
+
+  // The open block's end marker comes right after the last glyph placed.
+  bool blockEndsWithLastGlyph() const {
+    if (nextBoxEndIdx >= o.boxEndsBeforeIndex_.size() || page.glyphs.empty()) return false;
+    const size_t end = o.boxEndsBeforeIndex_[nextBoxEndIdx];
+    if (end == 0 || end > o.stream_.size()) return false;
+    const VerticalGlyph& g = page.glyphs.back();
+    // A glyph keeps the position of its first character; a run glyph holds the text of all of them.
+    size_t characters = 1;
+    if (g.codepoint == 0) {
+      characters = 0;
+      for (const char c : page.glyphTextStr(g)) characters += (static_cast<uint8_t>(c) & 0xC0) != 0x80;
+      if (characters == 0 || characters > end) return false;
+    } else if (g.codepoint != o.stream_[end - 1].codepoint) {
+      return false;
+    }
+    const PendingChar& first = o.stream_[end - characters];
+    VerticalGlyph at;
+    at.paragraphIndex = first.paragraphIndex;
+    at.byteOffset = first.byteOffset;
+    return g.paragraphIndex == at.paragraphIndex && g.byteOffset == at.byteOffset;
   }
 
   // Box END before the paragraph break: the box's content ended with the previous glyph, so its

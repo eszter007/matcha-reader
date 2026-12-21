@@ -433,6 +433,7 @@ class VerticalParsedText {
     if (!blockOpen_ || blockParamsQueue_.empty()) return;
     blockParamsQueue_.back() = params;
   }
+  bool blockOpen() const { return blockOpen_; }
   void markBlockEnd() {
     // A block that holds no text (a figure with only a page image) ends where it starts. The
     // layout loop reads ends before starts at one index, so it would open the block and never

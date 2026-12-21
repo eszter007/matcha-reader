@@ -554,6 +554,38 @@ TEST_F(VerticalChapter, ABlockThatEndsAtTheFootOfAPageLeavesNoFrameOnTheNext) {
   }
 }
 
+// The layout gets a chapter in batches of about 160 characters, so the longer blocks also end at a batch's end.
+TEST_F(VerticalChapter, ABlockThatFillsItsLastPageClosesItsFrameThere) {
+  int i = 0;
+  const std::vector<std::pair<const char*, std::vector<const char*>>> cases = {
+      {".s{border:1px solid}", {"", "10", "abc", "!?", " Sokrates", "abc def ghi jkl"}},
+      {".s{border:1px solid;margin-top:1em}", {""}}};
+  for (const auto& [css, ends] : cases) {
+    for (const char* end : ends) {
+      for (const char* after : {"", "<p>後</p>"}) {
+        for (int length = 60; length < 260; length++) {
+          SCOPED_TRACE(std::string(css) + end + after + std::to_string(length));
+          cacheName = std::to_string(i++);
+          std::string body = "<p>前</p><div class=\"s\"><p>";
+          for (int n = 0; n < length; n++) body += "字";
+          build(body + end + "</p></div>" + after, css);
+          int last = -1;
+          for (int p = 0; p < section->pageCount; p++) {
+            const auto& boxes = section->getPage(p)->boxes;
+            if (boxes.empty()) continue;
+            if (last >= 0) EXPECT_TRUE(section->getPage(last)->boxes.back().edges & VerticalBoxRect::EXTEND_LEFT);
+            last = p;
+          }
+          ASSERT_GE(last, 0);
+          const auto& boxes = section->getPage(last)->boxes;
+          EXPECT_TRUE(boxes.back().edges & VerticalBoxRect::DRAW_LEFT);
+          EXPECT_FALSE(boxes.back().edges & VerticalBoxRect::EXTEND_LEFT);
+        }
+      }
+    }
+  }
+}
+
 TEST_F(VerticalChapter, TextAfterAnImageInAParagraphIsNotIndented) {
   build("<p>一<img src=\"a.png\"/>二</p><p>三</p>", "p{text-indent:1em}", 40);
   EXPECT_EQ(columns(), (Columns{"1:一", "|", "|", "0:二", "|", "1:三"}));

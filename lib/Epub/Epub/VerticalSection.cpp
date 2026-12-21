@@ -163,7 +163,8 @@ namespace {
 // the glyph's text offset above them. Text offsets count as horizontal books count them: no <br>, entities
 // included (also inside <rt>), a gaiji replacement not.
 // v171: no format change. Text after a link in a table cell keeps its leading space.
-constexpr uint8_t VSECTION_FILE_VERSION = 171;
+// v172: no format change. A bordered block whose text ends at the foot of a page closes its frame there.
+constexpr uint8_t VSECTION_FILE_VERSION = 172;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -2091,6 +2092,7 @@ struct LayoutPageSink final : ParagraphSink {
 
   void onParagraph(std::vector<RubyRun>& runs, const bool continuesPrevious) override {
     if (failed) return;
+    if (flushOwed) flushText();
     if (anchorOffset != UINT32_MAX && !anchorReached && !runs.empty()) {
       // A blank line that ends the paragraph can be a run of its own, without any text.
       const bool blankLast = runs.size() > 1 && runs.back().baseText.size() == 1 &&
@@ -2179,6 +2181,10 @@ struct LayoutPageSink final : ParagraphSink {
       return n;
     };
     auto pushRun = [&](RubyRun&& run) {
+      if (flushOwed) {
+        flushText();
+        if (failed) return;
+      }
       // Only baseText contributes actual stream_ entries -- rubyText is folded into each base
       // character's PendingChar.rubyText field. Counting is EXACT (UTF-8 lead bytes): the old
       // bytes/3 estimate undercounted ASCII runs 3x, letting a chunk overshoot the batch cap
@@ -2191,7 +2197,8 @@ struct LayoutPageSink final : ParagraphSink {
         firstChunkOfParagraph = false;
         chunk.clear();
         chunkEstimatedChars = 0;
-        if (layout.pendingCount() >= BATCH_CHARS) flushText();
+        // Laid out before the next run, or at the end of the paragraph.
+        if (layout.pendingCount() >= BATCH_CHARS) flushOwed = true;
       }
     };
     // Chunking can only split BETWEEN runs, but sparse-furigana prose delivers multi-KB
@@ -2241,14 +2248,21 @@ struct LayoutPageSink final : ParagraphSink {
       layout.addAnnotatedParagraph(chunk, !firstChunkOfParagraph);
     }
     runs.clear();  // free this paragraph's text now -- layout owns its own copy in the stream
-    if (layout.pendingCount() >= BATCH_CHARS ||
+    if (flushOwed || layout.pendingCount() >= BATCH_CHARS ||
         (pendingLinks.size() >= FLUSH_PENDING_LINKS && layout.pendingCount() > 0)) {
-      flushText();
+      // In a styled block the layout waits for what comes next: when the block ends here, a page that its
+      // last column fills closes the block's frame.
+      if (layout.blockOpen()) {
+        flushOwed = true;
+      } else {
+        flushText();
+      }
     }
   }
 
   void onImage(const std::string& src, const uint32_t visibleTextOffset) override {
     if (failed) return;
+    if (flushOwed) flushText();
     if (anchorOffset != UINT32_MAX && !anchorReached && visibleTextOffset >= anchorOffset) {
       reachAnchor();  // the reading position is this image page
       if (failed) return;
@@ -2305,7 +2319,10 @@ struct LayoutPageSink final : ParagraphSink {
   }
   static bool cancelDuringExtraction(void* self) { return static_cast<LayoutPageSink*>(self)->checkCancelled(); }
 
+  // A flush that onParagraph() put off until the next text or image.
+  bool flushOwed = false;
   void flushText(bool isFinalFlush = false) {
+    flushOwed = false;
     if (checkCancelled()) return;
     if (!isFinalFlush && layout.pendingCount() == 0) return;
     // Streaming pages out via callback as they're finalized keeps at most ~2 pages' worth of
