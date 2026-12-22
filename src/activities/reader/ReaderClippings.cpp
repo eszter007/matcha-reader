@@ -36,14 +36,20 @@ struct VerticalClipMatch {
   // highlight pass
   const GfxRenderer* renderer = nullptr;
   size_t highlighted = 0;
+  uint32_t cells = 0;
   uint32_t liveStart = UINT32_MAX;  // a clip selection in progress, drawn like a saved clipping
   uint32_t liveEnd = 0;
 };
 
 int clippingIndexForCell(const VerticalClipMatch& m, const uint16_t cellIndex, const VerticalClipCell& cell) {
+  // During the layout (no page count yet) only text around the last character shows that it is in a clipping. In a
+  // finished chapter it ends the chapter.
+  const uint32_t end = cell.endUnknown && m.at.pageCount == 0 ? cell.startOffset : cell.endOffset;
   for (size_t j = 0; j < CLIPPINGS.clippingCount(); ++j) {
-    if (clippingContainsWord(*CLIPPINGS.clippingAt(j), m.at.spineIndex, m.at.page, m.at.pageCount, m.at.layoutSignature,
-                             cellIndex, cell.startOffset, cell.endOffset))
+    const Clipping& clipping = *CLIPPINGS.clippingAt(j);
+    if (!clipping.offsetsChecked && clipping.startOffset != UINT32_MAX) continue;
+    if (clippingContainsWord(clipping, m.at.spineIndex, m.at.page, m.at.pageCount, m.at.layoutSignature, cellIndex,
+                             cell.startOffset, end))
       return static_cast<int>(j);
   }
   return -1;
@@ -190,28 +196,53 @@ bool ReaderClippings::drawHighlights(const Page& page, const ClippingPage& at) c
   return highlightedWords != 0;
 }
 
-void ReaderClippings::drawHighlights(const VerticalPage& page, const ClippingPage& at) const {
+bool ReaderClippings::hasPageNumberClipping(const ClippingPage& at) {
+  for (size_t i = 0; i < CLIPPINGS.clippingCount(); ++i) {
+    const Clipping& clipping = *CLIPPINGS.clippingAt(i);
+    if (clipping.spineIndex == at.spineIndex && clipping.startOffset == UINT32_MAX &&
+        clippingStoredRangeMatchesLayout(clipping, at.pageCount, at.layoutSignature) && at.page >= clipping.startPage &&
+        at.page <= clipping.endPage) {
+      return true;
+    }
+  }
+  return false;
+}
+
+uint32_t ReaderClippings::drawHighlights(const VerticalPage& page, const ClippingPage& at) const {
+  return matchCells(page, at, /*draw=*/true);
+}
+
+uint32_t ReaderClippings::highlightedCells(const VerticalPage& page, const ClippingPage& at) const {
+  return matchCells(page, at, /*draw=*/false);
+}
+
+uint32_t ReaderClippings::matchCells(const VerticalPage& page, const ClippingPage& at, const bool draw) const {
   const size_t chapterClippings = countInChapter(at.spineIndex);
-  if (!chapterClippings && !hasLiveSelection()) return;
+  if (!chapterClippings && !(draw && hasLiveSelection())) return 0;
 
   const auto started = millis();
   VerticalClipMatch m{at};
-  m.renderer = &renderer;
+  m.renderer = draw ? &renderer : nullptr;
   m.liveStart = liveStart;
   m.liveEnd = liveEnd;
   forEachVerticalClipCell(renderer, page, at.fontId, at.marginLeft, at.marginTop, &m,
                           [](void* ctx, const VerticalClipCell& cell) {
                             auto& m = *static_cast<VerticalClipMatch*>(ctx);
+                            const uint16_t index = m.cellIndex++;
+                            const bool inClipping = clippingIndexForCell(m, index, cell) >= 0;
+                            if (inClipping) m.cells = m.cells * 31 + index + 1;
                             const bool inSelection = cell.startOffset < m.liveEnd && m.liveStart < cell.endOffset;
-                            const bool inClipping = clippingIndexForCell(m, m.cellIndex++, cell) >= 0 || inSelection;
-                            if (inClipping) {
+                            if (m.renderer && (inClipping || inSelection)) {
                               m.renderer->fillRectDither(cell.x, cell.y, cell.width, cell.height, Color::LightGray);
                               m.highlighted++;
                             }
                             return true;
                           });
-  LOG_DBG("CLIP", "Vertical highlight pass: chapter_clips=%u cells=%u time=%lums",
-          static_cast<unsigned>(chapterClippings), static_cast<unsigned>(m.highlighted), millis() - started);
+  if (draw) {
+    LOG_DBG("CLIP", "Vertical highlight pass: chapter_clips=%u cells=%u time=%lums",
+            static_cast<unsigned>(chapterClippings), static_cast<unsigned>(m.highlighted), millis() - started);
+  }
+  return m.cells;
 }
 
 void ReaderClippings::removeAt(const int index) {

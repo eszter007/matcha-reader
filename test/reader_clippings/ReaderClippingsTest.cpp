@@ -123,6 +123,60 @@ TEST_F(ReaderClippingsTest, VerticalHighlightAndHitTest) {
   EXPECT_EQ(clippings.indexAt(page, PAGE, 230, 30), -1);
 }
 
+// A page drawn while its chapter is laid out: the page count is not known yet.
+constexpr ClippingPage DURING_LAYOUT{SPINE, 4, 0, 77, /*fontId=*/1, /*marginTop=*/20, /*marginLeft=*/10};
+
+TEST_F(ReaderClippingsTest, HighlightsWithTextOffsetsAreDrawnDuringTheLayout) {
+  const VerticalPage page = verticalPage();
+  clip(51, 53);
+  const uint32_t cells = clippings.drawHighlights(page, DURING_LAYOUT);
+  EXPECT_EQ(renderer.fills, (std::vector<Fill>{{210, 28, 8, 8}, {210, 36, 8, 8}}));
+  // Nothing changes when the chapter is ready, so the page is not drawn again.
+  EXPECT_NE(cells, 0u);
+  EXPECT_EQ(clippings.highlightedCells(page, PAGE), cells);
+  EXPECT_EQ(renderer.fills.size(), 2u);  // counting draws nothing
+}
+
+TEST_F(ReaderClippingsTest, AClippingWithOnlyPageNumbersWaitsForThePageCount) {
+  const VerticalPage page = verticalPage();
+  ClippingResult selection;
+  selection.text = "text";
+  selection.startWordIndex = 1;
+  selection.endWordIndex = 2;
+  clippings.save({SPINE, PAGE.page, PAGE.pageCount, PAGE.layoutSignature, "Book", "Author", "Chapter"}, selection, 0);
+  EXPECT_EQ(clippings.drawHighlights(page, DURING_LAYOUT), 0u);
+  EXPECT_FALSE(ReaderClippings::hasPageNumberClipping(DURING_LAYOUT));
+  EXPECT_TRUE(renderer.fills.empty());
+  EXPECT_NE(clippings.highlightedCells(page, PAGE), 0u);
+  EXPECT_TRUE(ReaderClippings::hasPageNumberClipping(PAGE));
+  EXPECT_FALSE(ReaderClippings::hasPageNumberClipping({SPINE, 5, 10, 77}));
+}
+
+TEST_F(ReaderClippingsTest, AnUncheckedClippingWaitsForItsCheck) {
+  const VerticalPage page = verticalPage();
+  clip(51, 53);
+  const_cast<Clipping*>(CLIPPINGS.clippingAt(0))->offsetsChecked = false;  // as read from an older file
+  EXPECT_EQ(clippings.drawHighlights(page, PAGE), 0u);
+  EXPECT_EQ(clippings.indexAt(page, PAGE, 212, 30), -1);
+  CLIPPINGS.setOffsetsChecked(0, 50, 51);
+  EXPECT_NE(clippings.highlightedCells(page, PAGE), 0u);
+}
+
+// The last glyph can be a gaiji, whose offset is that of the next page's first character.
+TEST_F(ReaderClippingsTest, TheLastCellWaitsWhenItsTextIsNotKnown) {
+  VerticalPage page = verticalPage();
+  clip(53, 60);
+  EXPECT_EQ(clippings.drawHighlights(page, DURING_LAYOUT), 0u);
+  VerticalGlyph image;  // an inline image after it has no text
+  image.codepoint = VerticalParsedText::IMAGE_MARKER_BASE;
+  page.glyphs.push_back(image);
+  EXPECT_EQ(clippings.drawHighlights(page, DURING_LAYOUT), 0u);
+  page.nextPageTextOffset = 53;  // it is a gaiji
+  EXPECT_EQ(clippings.highlightedCells(page, PAGE), 0u);
+  page.nextPageTextOffset = 54;
+  EXPECT_NE(clippings.highlightedCells(page, PAGE), 0u);
+}
+
 TEST_F(ReaderClippingsTest, LiveSelectionIsDrawnUntilCleared) {
   const VerticalPage page = verticalPage();
   EXPECT_FALSE(clippings.hasLiveSelection());

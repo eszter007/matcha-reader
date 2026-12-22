@@ -363,6 +363,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void earlyRenderVerticalPage(const VerticalPage& page, int pageIndex);
   // The kept early page must be drawn again when its build ends; see repaintEarlyPageIfNeeded().
   bool earlyPageNeedsRepaint_ = false;
+  std::atomic<bool> marksOwed_{false};  // the kept early page may miss a highlight or bookmark mark
+  uint32_t shownHighlights_ = 0;        // ReaderClippings::drawHighlights() of the vertical page drawn last
   // False when the page could not be read: nothing was drawn, and the caller draws it as any other page.
   bool repaintEarlyPageIfNeeded();
   // The current vertical page with its status bar, without a refresh. False when it could not be read.
@@ -618,7 +620,13 @@ class EpubReaderActivity final : public ReaderActivity {
   PageTapText tapText_;
   // Vertical pages: the same selection over character cells (ClipSelectionActivity, vertical form).
   void startVerticalClipSelection(int initialX, int initialY, int dragX, int dragY);
-  void drawVerticalClippingHighlights(const VerticalPage& vpage, int orientedMarginTop, int orientedMarginLeft) const;
+  void drawVerticalClippingHighlights(const VerticalPage& vpage, int orientedMarginTop, int orientedMarginLeft);
+  // The shown page as clippings are matched with it. Render lock held.
+  ClippingPage horizontalClippingPage() const;
+  ClippingPage verticalClippingPage() const;
+  // Whether the shown page now has other highlights or another bookmark mark than it was drawn with. Render lock held.
+  bool verticalHighlightsChanged() const;
+  bool bookmarkMarkChanged();
   void openClippings();
   void applyProgressChange(const ProgressChangeResult& progress);
   unsigned long confirmLongPressThreshold() const;

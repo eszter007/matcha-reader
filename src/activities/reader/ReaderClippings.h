@@ -17,7 +17,7 @@ struct VerticalPage;
 struct ClippingPage {
   uint16_t spineIndex = 0;
   uint16_t page = 0;
-  uint16_t pageCount = 0;
+  uint16_t pageCount = 0;  // 0 while the chapter is laid out: clippings that only have page numbers wait
   uint32_t layoutSignature = 0;
   int fontId = 0;
   int marginTop = 0;
@@ -41,6 +41,8 @@ Rect clippingWordRect(const GfxRenderer& renderer, int fontId, const PageLine& l
 
 // The open book's clippings as the EPUB reader shows them: highlights, the selection in progress on
 // a vertical page, and the message after a change. The records themselves are in ClippingStore.
+// A vertical page leaves out a clipping until its text offsets are checked (SavedVerticalTextCheck): before that it
+// can lie on other text.
 // Takes no lock itself: the caller holds the render lock for removeAt(), the draw calls, and
 // indexAt() on a vertical page. The page snapshot contains highlights, so the caller drops it
 // before removeAt() and save().
@@ -54,7 +56,12 @@ class ReaderClippings {
 
   // Drawn before the page's text. The horizontal form returns whether it drew anything.
   bool drawHighlights(const Page& page, const ClippingPage& at) const;
-  void drawHighlights(const VerticalPage& page, const ClippingPage& at) const;
+  // The vertical form returns which cells it highlighted, 0 for none, as highlightedCells() does without drawing.
+  // The selection in progress is not counted.
+  uint32_t drawHighlights(const VerticalPage& page, const ClippingPage& at) const;
+  uint32_t highlightedCells(const VerticalPage& page, const ClippingPage& at) const;
+  // Whether a clipping without text offsets lies on the page, by its page numbers.
+  static bool hasPageNumberClipping(const ClippingPage& at);
 
   // Both show a message with the outcome.
   void removeAt(int index);
@@ -72,6 +79,8 @@ class ReaderClippings {
   StrId messageText() const { return message; }
 
  private:
+  uint32_t matchCells(const VerticalPage& page, const ClippingPage& at, bool draw) const;
+
   GfxRenderer& renderer;
   uint32_t liveStart = UINT32_MAX;
   uint32_t liveEnd = 0;

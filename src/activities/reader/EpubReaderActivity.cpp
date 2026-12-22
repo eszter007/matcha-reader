@@ -637,8 +637,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     auto page = section->loadPage(pageNumber + pageOffset);
     if (!page) break;
     if (pageOffset == 0 && initialX >= 0 && dragX < 0 && CLIPPINGS.hasClippings()) {
-      const int clippingIndex =
-          clippings_.indexAt(*page, clippingPage(section->currentPage, section->pageCount), initialX, initialY);
+      const int clippingIndex = clippings_.indexAt(*page, horizontalClippingPage(), initialX, initialY);
       if (clippingIndex >= 0) {
         invalidatePageSnapshot();
         clippings_.removeAt(clippingIndex);
@@ -923,13 +922,20 @@ void EpubReaderActivity::stepVerticalBuild() {
         pageBufferStale = true;
       }
     }
-  } else if (verticalSection && !savedVerticalText_.done(currentSpineIndex) &&
+  } else if (verticalSection && (marksOwed_ || !savedVerticalText_.done(currentSpineIndex)) &&
              pageRest().lastedFor(SavedVerticalTextCheck::REST_MS, millis()) && !inputHeld() &&
              !mappedInput.wasAnyPressed() && !mappedInput.wasAnyReleased()) {
     // Never waits: the render task replaces the chapter.
     RenderLock lock{RenderLock::Try{}};
     if (lock.held() && verticalSection && chapterLaidOut()) {
       savedVerticalText_.step(*verticalSection, currentSpineIndex, epub->getPath(), bookmarks_.entries());
+      // The highlights that waited for the check, or that it moved. Not a page turn: no cleaning refresh.
+      const bool owed = marksOwed_.exchange(false);
+      if ((owed && bookmarkMarkChanged()) ||
+          ((owed || savedVerticalText_.done(currentSpineIndex)) && verticalHighlightsChanged())) {
+        pagesUntilFullRefresh = std::max(pagesUntilFullRefresh, 2);
+        requestUpdate();
+      }
     }
   }
 }
@@ -965,6 +971,11 @@ void EpubReaderActivity::stepSectionBuild() {
       } else if (section->isBuildComplete() && applyDeferredReposition()) {
         // The chapter re-paginated since the saved progress (settings changed): we now know the
         // real page count, so re-render at the remapped page. No-op for an unchanged resume.
+        requestUpdate();
+      } else if (section->isBuildComplete() && pendingManualTurn == 0 &&
+                 (bookmarkMarkChanged() || ReaderClippings::hasPageNumberClipping(horizontalClippingPage()))) {
+        // Marks that needed the final page count.
+        pagesUntilFullRefresh = std::max(pagesUntilFullRefresh, 2);
         requestUpdate();
       }
     } else if (buildPolicy_.stalled(millis())) {
@@ -1196,8 +1207,7 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
           // The render task may drop the section, and measuring may load glyphs that it reads.
           RenderLock lock(*this);
           const auto page = section ? section->loadPage(section->currentPage) : nullptr;
-          onClipping = page && clippings_.indexAt(*page, clippingPage(section->currentPage, section->pageCount), pressX,
-                                                  pressY) >= 0;
+          onClipping = page && clippings_.indexAt(*page, horizontalClippingPage(), pressX, pressY) >= 0;
         }
         if (onClipping) {
           haptic_feedback::touchAction(/*longPress=*/true);
@@ -1210,9 +1220,7 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
         {
           RenderLock lock(*this);
           const VerticalPage* vpage = verticalSection ? verticalSection->getPage() : nullptr;
-          onClipping = vpage && clippings_.indexAt(
-                                    *vpage, clippingPage(verticalSection->currentPage, verticalSection->pageCount),
-                                    pressX, pressY) >= 0;
+          onClipping = vpage && clippings_.indexAt(*vpage, verticalClippingPage(), pressX, pressY) >= 0;
         }
         if (onClipping) {
           haptic_feedback::touchAction(/*longPress=*/true);
@@ -3376,6 +3384,14 @@ bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
     // The build lent the framebuffer after the page was drawn and handed it back white. The panel
     // still shows the page, but a transparent sleep screen draws over the buffer: repaint it.
     if (renderer.frameBufferLoanCount() != earlyPageLoanCount_) earlyPageNeedsRepaint_ = true;
+    // Marks the page could not show before the chapter was laid out. After an input, which can be a page turn, and
+    // under an open panel, stepVerticalBuild() looks for them once the page rests.
+    if (yield_.turnRequested() || overlayDrawn()) {
+      marksOwed_ = true;
+    } else if (bookmarkMarkChanged() || verticalHighlightsChanged()) {
+      earlyPageNeedsRepaint_ = true;
+      invalidatePageSnapshot();
+    }
     // Under an open toolbar or panel the page and chrome on screen stay as they are; the status bar
     // catches up with the next page drawn.
     if (!overlayDrawn() && !repaintEarlyPageIfNeeded()) return false;
@@ -4561,6 +4577,8 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   renderVerticalPageBody(page, /*glyphsAlreadyWarm=*/skipPrewarm);
   glyphWarm_.setBuildPaused(false);
   collectVerticalPageLinks(page);
+  // Which page a bookmark is on needs the chapter's page count: keepEarlyPage() adds the mark.
+  bookmarks_.clearPageFlag();
   // Into the SAME buffer as the page and before the single displayBuffer() below, so it costs no extra
   // refresh. Safe mid-build: renderStatusBar() reads estimatedTotalPages() and marks an estimate with
   // "~". Without it the bar is absent for a vertical chapter's first pages, until the build ends and
@@ -4594,7 +4612,8 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
 bool EpubReaderActivity::repaintEarlyPageIfNeeded() {
   // The early page's status bar shows an estimated page count ("~"); the next page drawn shows the
   // real one, so a changed count alone costs no refresh. Repaint only when the page must be drawn
-  // again (an overlay closed over it, or the build lent the framebuffer and handed it back white).
+  // again (an overlay closed over it, the build lent the framebuffer and handed it back white, or a
+  // highlight or bookmark mark was missing).
   if (!earlyPageNeedsRepaint_ || !renderer.hasFrameBuffer()) return true;
   earlyPageNeedsRepaint_ = false;
   if (!drawVerticalPageIntoBuffer()) return false;
@@ -4681,24 +4700,43 @@ bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
   if (!section || !CLIPPINGS.hasClippings() || section->currentPage < 0 || section->currentPage >= section->pageCount) {
     return false;
   }
-  ClippingPage at = clippingPage(section->currentPage, section->pageCount);
+  ClippingPage at = horizontalClippingPage();
   at.fontId = fontId;
   at.marginTop = orientedMarginTop;
   at.marginLeft = orientedMarginLeft;
   return clippings_.drawHighlights(page, at);
 }
 
+ClippingPage EpubReaderActivity::horizontalClippingPage() const {
+  return clippingPage(section->currentPage, section->mayHaveMorePages() ? 0 : section->pageCount);
+}
+
+ClippingPage EpubReaderActivity::verticalClippingPage() const {
+  return clippingPage(verticalSection->currentPage, verticalSection->isBuilding() ? 0 : verticalSection->pageCount);
+}
+
+// No check against pageCount: the page drawn during the layout is not counted yet.
 void EpubReaderActivity::drawVerticalClippingHighlights(const VerticalPage& vpage, const int orientedMarginTop,
-                                                        const int orientedMarginLeft) const {
-  if (!verticalSection || verticalSection->currentPage < 0 ||
-      verticalSection->currentPage >= verticalSection->pageCount) {
-    return;
-  }
+                                                        const int orientedMarginLeft) {
+  shownHighlights_ = 0;
+  if (!verticalSection || verticalSection->currentPage < 0) return;
   if (!CLIPPINGS.hasClippings() && !clippings_.hasLiveSelection()) return;
-  ClippingPage at = clippingPage(verticalSection->currentPage, verticalSection->pageCount);
+  ClippingPage at = verticalClippingPage();
   at.marginTop = orientedMarginTop;
   at.marginLeft = orientedMarginLeft;
-  clippings_.drawHighlights(vpage, at);
+  shownHighlights_ = clippings_.drawHighlights(vpage, at);
+}
+
+bool EpubReaderActivity::verticalHighlightsChanged() const {
+  if (!verticalSection || !CLIPPINGS.hasClippings()) return false;
+  const VerticalPage* page = verticalSection->getPage();
+  return page && !page->isImagePage() && clippings_.highlightedCells(*page, verticalClippingPage()) != shownHighlights_;
+}
+
+bool EpubReaderActivity::bookmarkMarkChanged() {
+  const bool shown = bookmarks_.pageBookmarked();
+  updateBookmarkFlag();
+  return bookmarks_.pageBookmarked() != shown && SETTINGS.statusBarSpec().textLaneVisible(halClock.hasTime());
 }
 
 void EpubReaderActivity::startVerticalClipSelection(const int initialX, const int initialY, const int dragX,
@@ -4724,8 +4762,7 @@ void EpubReaderActivity::startVerticalClipSelection(const int initialX, const in
       return;
     }
     if (initialX >= 0 && dragX < 0 && CLIPPINGS.hasClippings()) {
-      const int clippingIndex = clippings_.indexAt(
-          *vpage, clippingPage(verticalSection->currentPage, verticalSection->pageCount), initialX, initialY);
+      const int clippingIndex = clippings_.indexAt(*vpage, verticalClippingPage(), initialX, initialY);
       if (clippingIndex >= 0) {
         invalidatePageSnapshot();
         clippings_.removeAt(clippingIndex);
@@ -6813,7 +6850,7 @@ void EpubReaderActivity::toggleBookmarkInToolbar() {
 
 void EpubReaderActivity::updateBookmarkFlag() {
   // The render task replaces the chapter. On the main loop, released before the page range, which
-  // can read the book.
+  // can read the book, unless the caller holds the lock.
   RenderLock lock;
   if (!chapter() || !epub || bookmarks_.empty()) {
     bookmarks_.clearPageFlag();
