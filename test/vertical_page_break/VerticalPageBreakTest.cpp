@@ -877,3 +877,27 @@ TEST(VerticalPageBreak, ALongNumberLeavesNoBlankColumnInABlock) {
     EXPECT_EQ(pages[0].glyphs[0].column, 0) << number;
   }
 }
+
+// A 。 after an upright digit or pair that fills the page hangs below it, as after any other character.
+TEST(VerticalPageBreak, AStopAfterAnUprightNumberStaysOnItsPage) {
+  for (const char* last : {"1", "12", "!?", "あ", "漢"}) {
+    for (int before = 0; before <= 52; before++) {
+      std::string kana;
+      for (int i = 0; i < before; i++) kana += "あ";
+      SCOPED_TRACE(kana + last);
+      std::string shown;
+      for (const auto& page : layout({kana + last + "。いう"})) {
+        ASSERT_FALSE(page.glyphs.empty());
+        EXPECT_NE(page.glyphs[0].codepoint, U'。');
+        for (const auto& g : page.glyphs) {
+          if (g.codepoint != 0) {
+            utf8AppendCodepoint(g.codepoint, shown);
+          } else {
+            shown += page.glyphText(g);
+          }
+        }
+      }
+      EXPECT_EQ(shown, kana + last + "。いう");
+    }
+  }
+}

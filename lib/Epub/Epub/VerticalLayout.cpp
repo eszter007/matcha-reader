@@ -986,7 +986,8 @@ struct VerticalParsedText::LayoutCursor {
 
   // Place a two-character tate-chu-yoko run (a 2-digit number, or a !?/!! pair) upright in one
   // cell, ink-centred on the column, and advance row/column past it.
-  void placeTcyPairAt(size_t i0) {
+  void placeTcyPairAt(size_t& idx) {
+    const size_t i0 = idx;
     makeRoomForHeight(i0);
     const int tcyFont = o.fontOf(o.stream_[i0].fontSlot);
     std::string runUtf8;
@@ -1059,12 +1060,8 @@ struct VerticalParsedText::LayoutCursor {
     pushGlyph(page, g, runUtf8);
 
     advanceRows(1);
-    if (rowsLeft() <= 0) {
-      column++;
-      startColumnAt(0);
-      finalizePageIfNeeded();
-      startColumnAt(columnStartRow(false));
-    }
+    idx += 2;
+    endFullColumn(idx);
   }
 
   void placeUpright(const PendingChar& pc) { placeUprightAt(pc, column, row, rowY); }
@@ -1451,7 +1448,6 @@ struct VerticalParsedText::LayoutCursor {
     const bool nextAlnum = markEnd < o.stream_.size() && isAsciiAlnum(o.stream_[markEnd].codepoint);
     if (markEnd - idx != 2 || prevAlnum || nextAlnum) return false;
     placeTcyPairAt(idx);
-    idx = markEnd;
     return true;
   }
 
@@ -1514,7 +1510,6 @@ struct VerticalParsedText::LayoutCursor {
 
     if (digitCount == 2) {
       placeTcyPairAt(idx);
-      idx = digitEnd;
       return true;
     }
 
@@ -1557,8 +1552,8 @@ struct VerticalParsedText::LayoutCursor {
     makeRoomForHeight(idx);
     placeUprightAt(pc, column, row, rowY);
     advanceRows(1);
-    if (rowsLeft() <= 0) nextColumn();
     idx++;
+    endFullColumn(idx);
     return true;
   }
 
