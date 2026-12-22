@@ -402,6 +402,12 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
   const std::string wantedFamily = resolveSelectedFamily();
   const bool standingIn = wantedFamily != SETTINGS.sdFontFamilyName;
 
+#if CROSSPOINT_VECTOR_FONTS
+  // The .cpfont manager does not know the vector family. Left loaded, one from another text profile
+  // counts as the selected font in ensureCjkFallback().
+  if (!ttfFamily_.empty() && ttfFamily_ != wantedFamily) unloadTtf(renderer);
+#endif
+
   const std::string& currentFamily = manager_.currentFamilyName();
 
   if (wantedFamily.empty()) {
@@ -1180,7 +1186,11 @@ bool SdCardFontSystem::tryCompanion(GfxRenderer& renderer, const SdCardFontFamil
           want ? want->pointSize : 0);
 #if CROSSPOINT_VECTOR_FONTS
   if (fam.vector) {
-    if (companionTtf_ && companionTtfFamily_ == fam.name && companionTtfPointSize_ == loadPt) return true;
+    if (companionTtf_ && companionTtfFamily_ == fam.name && companionTtfPointSize_ == loadPt) {
+      // Unloading the previously selected font cleared the UI mappings.
+      if (!selectedHasCjk) lendCompanionToUiFonts(renderer, companionTtfFontId_, loadPt);
+      return true;
+    }
     if (!fallbackManager_.currentFamilyName().empty()) fallbackManager_.unloadAll(renderer);
     if (loadCompanionTtf(fam, renderer, loadPt) && companionTtf_->coversCodepoint(cjkProbe()) &&
         companionTtf_->coversCodepoint('a')) {
@@ -1195,7 +1205,12 @@ bool SdCardFontSystem::tryCompanion(GfxRenderer& renderer, const SdCardFontFamil
 #endif
   // Already loaded at the right size? Keep it.
   if (fallbackManager_.currentFamilyName() == fam.name) {
-    if (want && want->pointSize == fallbackManager_.currentPointSize()) return true;
+    if (want && want->pointSize == fallbackManager_.currentPointSize()) {
+      if (!selectedHasCjk) {
+        lendCompanionToUiFonts(renderer, fallbackManager_.getFontId(fam.name), fallbackManager_.currentPointSize());
+      }
+      return true;
+    }
   }
   // Make room before asking, the same way ensureSelectedLoaded() does for the selected family.
   // The companion's interval table is one contiguous block -- 26 KB for a broad CJK face at a
