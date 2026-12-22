@@ -29,9 +29,12 @@
 #include "Epub/converters/ImageDimsProbe.h"
 #include "Epub/parsers/XhtmlDoctype.h"
 #include "GfxRenderer.h"
+#include "HeapFit.h"
 #include "PageCountEstimate.h"
+#include "PageReadHeap.h"
 #include "ParserRules.h"
 #include "ReaderFontScale.h"
+#include "SectionHeader.h"
 #include "VisibleTextUtils.h"
 
 namespace {
@@ -175,7 +178,9 @@ namespace {
 // page that starts with one starts there. Text larger than the rest of its column starts the next one.
 // A list marker in a table cell starts below text of another size.
 // A mark at the foot stays clear of the sideways word before it, and a long Latin phrase is cut at a space.
-constexpr uint8_t VSECTION_FILE_VERSION = 176;
+// v178: no format change. The columns of a page before an image are spread to the foot like those of any other page.
+// A character pulled back over a page break keeps its style, and a gap is measured in the next character's font.
+constexpr uint8_t VSECTION_FILE_VERSION = 178;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -575,6 +580,7 @@ struct TextExtractor {
   // bold/italic was activated. On endElement, if we're leaving that
   // depth, pop and flush.
   int elementDepth = 0;
+  bool rootEnded = false;  // </html> was read
 
   static constexpr int MAX_STYLE_STACK = 8;
   // One inline style's nesting. This existed three times over -- three counters, three arrays,
@@ -734,19 +740,6 @@ struct TextExtractor {
     return bold;
   }
 
-  // Diagnostic: bisects a ~11KB drop seen accumulating within a single furigana-dense paragraph's
-  // SAX processing, too large to be explained by RubyRun/string vector growth alone. Call at the
-  // top of each SAX callback -- logs only on a drop since the last checkpoint, so a normal chapter
-  // stays quiet and only the actual culprit tag/callback prints. Remove once found.
-  uint32_t lastCheckpointMaxAlloc = 0;
-  void checkHeap(const char* phase, const char* tag = "") {
-    const uint32_t now = ESP.getMaxAllocHeap();
-    if (lastCheckpointMaxAlloc != 0 && now + 256 < lastCheckpointMaxAlloc) {
-      LOG_DBG("VSC", "heap drop at %s(%s): %u -> %u", phase, tag, lastCheckpointMaxAlloc, now);
-    }
-    lastCheckpointMaxAlloc = now;
-  }
-
   uint8_t currentStyle() const {
     uint8_t s = 0;
     if (boldStack.active() || (weightCount > 0 && weights[weightCount - 1]) || headerCell) {
@@ -761,17 +754,10 @@ struct TextExtractor {
            strcasecmp(name, "title") == 0;
   }
 
-  // std::move()-ing currentText/currentRuns into the sink hands off their heap buffer and leaves
-  // the local variable at capacity 0 -- so without a reserve() right after, the NEXT run/paragraph
-  // has to regrow from scratch via std::string/vector's own doubling, one malloc+free cycle at a
-  // time. For furigana-dense text (ruby annotations on nearly every kanji, e.g. "kyokasho"-style
-  // textbook readings) that's dozens to hundreds of tiny alloc/free cycles per paragraph -- exactly
-  // the kind of churn that fragments a ~220KB heap. These hints are small requests sized for the
-  // common case (a handful of CJK characters / a handful of runs between markup boundaries), not a
-  // correctness requirement -- an unusually long run still grows normally via doubling.
-  static constexpr size_t TEXT_RESERVE_HINT = 128;  // bytes
-  static constexpr size_t RUBY_RESERVE_HINT = 32;   // bytes
-  static constexpr size_t RUNS_RESERVE_HINT = 16;   // elements
+  // Moving rubyBase/rubyAnnotation into a run hands off their heap buffer, so each is reserved again
+  // right after: with furigana on nearly every kanji, regrowing from scratch would be dozens to hundreds of
+  // tiny alloc/free cycles per paragraph. Sized for the common case; a longer reading still grows normally.
+  static constexpr size_t RUBY_RESERVE_HINT = 32;  // bytes
 
   // Headroom to leave behind a growth here, so serving it never takes the last usable block.
   static constexpr uint32_t GROWTH_MARGIN = 2048;
@@ -867,7 +853,7 @@ struct TextExtractor {
     if (currentText.empty()) return;
     blankLineBytes = 0;
     // COPY, don't move, while the heap allows it: moving handed currentText's grown buffer to a
-    // transient RubyRun and restarted this one at TEXT_RESERVE_HINT, so every paragraph re-grew it
+    // transient RubyRun and restarted this one empty, so every paragraph re-grew it
     // by doubling (alloc-copy-free per step, hundreds of times per chapter) -- the main planter of
     // the persistent fragments that shredded maxAlloc on long single-file books. The copy is a
     // transient that coalesces back; currentText's capacity then lives for the whole build. Under
@@ -938,7 +924,7 @@ struct TextExtractor {
                 static_cast<unsigned>(currentRuns.size()), static_cast<unsigned>(totalBytes), ESP.getMaxAllocHeap());
         // By reference: onParagraph moves the individual runs' strings out and clear()s the
         // vector, handing its capacity back -- currentRuns keeps one stable buffer for the
-        // whole build instead of re-growing from RUNS_RESERVE_HINT every paragraph.
+        // whole build instead of re-growing it every paragraph.
         sink->onParagraph(currentRuns, midParagraph);
         LOG_DBG("VSC", "flushParagraph: maxAlloc=%u after onParagraph", ESP.getMaxAllocHeap());
       }
@@ -1084,7 +1070,6 @@ struct TextExtractor {
 
   static void XMLCALL startElement(void* userData, const char* name, const char** atts) {
     auto* self = static_cast<TextExtractor*>(userData);
-    self->checkHeap("startElement", name);
     self->yieldIfSliceOver();
     self->elementDepth++;
     if (self->skipDepth >= 0) {
@@ -1316,9 +1301,9 @@ struct TextExtractor {
 
   static void XMLCALL endElement(void* userData, const char* name) {
     auto* self = static_cast<TextExtractor*>(userData);
-    self->checkHeap("endElement", name);
     self->yieldIfSliceOver();
     self->elementDepth--;
+    if (self->elementDepth == 0) self->rootEnded = true;
     if (self->skipDepth > 0) {
       self->skipDepth--;
       if (self->skipDepth == 0) self->skipDepth = -1;
@@ -1455,7 +1440,6 @@ struct TextExtractor {
 
   static void XMLCALL characterData(void* userData, const char* s, int len) {
     auto* self = static_cast<TextExtractor*>(userData);
-    self->checkHeap("characterData");
     self->yieldIfSliceOver();
     // Position bookkeeping first, and independent of every layout-side early return below:
     // the count must track the DOCUMENT, not what this layout chooses to render. Dropped
@@ -1568,9 +1552,8 @@ namespace {
 
 // ---- Page (de)serialization (cache format v37) -----------------------------------------------
 // File layout:
-//   header: u8 version, i32 fontId, u16 viewportWidth, u16 viewportHeight, u8 lineSpacing,
-//           u8 furigana, i8 characterSpacing, u16 rightMargin, u16 pageCount, u32 indexOffset (pageCount/indexOffset
-//           patched post-stream)
+//   header: u8 version, the layout values (visitHeaderFields), u16 pageCount, u32 indexOffset, u32 visibleChars,
+//           u32 readableChars (from pageCount on patched post-stream)
 //   page records (variable length, written as pages are laid out)
 //   footer at indexOffset: pageCount x u32 file offset of each page record
 //   link table: u16 count, count x u16 page number
@@ -1584,9 +1567,19 @@ namespace {
 // back scrambled. G is const on the write side, mutable on the read side.
 struct PodReadArchive {
   HalFile& file;
+  bool ok = true;  // false once a read failed
   template <typename T>
   void operator()(T& v) {
-    serialization::readPod(file, v);
+    ok = serialization::readPod(file, v) && ok;
+  }
+};
+// Reads fields from a record already in memory.
+struct MemoryReadArchive {
+  const uint8_t* at;
+  template <typename T>
+  void operator()(T& v) {
+    memcpy(&v, at, sizeof(T));
+    at += sizeof(T);
   }
 };
 template <typename Sink>
@@ -1600,7 +1593,7 @@ struct PodWriteArchive {
 
 // G is const on the write side, mutable on the read side.
 template <typename Ar, typename G>
-void visitGlyphFields(Ar& ar, G& g) {
+constexpr void visitGlyphFields(Ar& ar, G& g) {
   // The record keeps its full-width fields; VerticalGlyph packs some into bit-fields, which cannot
   // be bound to the archive's references, so they pass through locals.
   uint32_t codepoint = g.codepoint;
@@ -1726,22 +1719,25 @@ bool writePage(Sink& file, const VerticalPage& page) {
 // cache and trigger an expensive rebuild loop.
 enum class ReadResult { Ok, HeapRefused, Corrupt };
 
+// A page is read, drawn and freed, so its buffers may be anywhere malloc finds room for them.
+bool fitsPageRead(const size_t bytes) { return fitsHeap(bytes, TextExtractor::GROWTH_MARGIN); }
+
+ReadResult refuseRead(const char* what, const uint32_t bytes) {
+  LOG_ERR("VSC", "Page %s need %u bytes, largest block %u; refusing read", what, bytes,
+          vertical_batch::largestBlockFor(bytes));
+  return ReadResult::HeapRefused;
+}
+
 ReadResult readLinks(HalFile& file, std::vector<VerticalPageLink>& links) {
   links.clear();
   uint8_t count = 0;
   if (!serialization::readPod(file, count) || count > MAX_LINKS_PER_PAGE) return ReadResult::Corrupt;
   if (count == 0) return ReadResult::Ok;
   const uint32_t bytes = count * static_cast<uint32_t>(sizeof(VerticalPageLink));
-  if (links.capacity() < count && ESP.getMaxAllocHeap() < bytes + 2 * 1024) {
-    LOG_ERR("VSC", "Page links need %u bytes, maxAlloc=%u; refusing read", bytes, ESP.getMaxAllocHeap());
-    return ReadResult::HeapRefused;
-  }
+  if (links.capacity() < count && !fitsPageRead(bytes)) return refuseRead("links", bytes);
   links.reserve(count);
   for (uint8_t i = 0; i < count; i++) {
-    if (ESP.getMaxAllocHeap() < FOOTNOTE_HREF_LEN + 2 * 1024) {
-      LOG_ERR("VSC", "Link %u needs an href, maxAlloc=%u; refusing read", i, ESP.getMaxAllocHeap());
-      return ReadResult::HeapRefused;
-    }
+    if (!fitsPageRead(FOOTNOTE_HREF_LEN)) return refuseRead("link target", FOOTNOTE_HREF_LEN);
     VerticalPageLink& link = links.emplace_back();
     uint8_t labelLen = 0;
     if (!serialization::readPod(file, link.id) || !serialization::readPod(file, link.continued) ||
@@ -1760,16 +1756,18 @@ ReadResult readLinks(HalFile& file, std::vector<VerticalPageLink>& links) {
 struct PodSizeArchive {
   uint32_t bytes = 0;
   template <typename T>
-  void operator()(const T&) {
+  constexpr void operator()(const T&) {
     bytes += sizeof(T);
   }
 };
-uint32_t glyphRecordBytes() {
+constexpr uint32_t glyphRecordBytes() {
   PodSizeArchive size;
-  VerticalGlyph g;
+  const VerticalGlyph g;
   visitGlyphFields(size, g);
   return size.bytes;
 }
+constexpr uint32_t GLYPH_RECORD_BYTES = glyphRecordBytes();
+static_assert(GLYPH_RECORD_BYTES == 29, "The glyph record changed: raise VSECTION_FILE_VERSION");
 
 // A length that runs past the end of the file is a damaged record, whatever the heap holds.
 bool pastEndOfFile(const HalFile& file, const uint32_t bytes) {
@@ -1777,8 +1775,13 @@ bool pastEndOfFile(const HalFile& file, const uint32_t bytes) {
   return remaining >= 0 && bytes > static_cast<uint32_t>(remaining);
 }
 
+// Every read is checked: a card error here would otherwise leave a page with wrong or missing text in memory.
 ReadResult readPage(HalFile& file, VerticalPage& page) {
-  serialization::readPod(file, page.visibleTextOffset);
+  const auto cutShort = [](const char* what) {
+    LOG_ERR("VSC", "Page record cut short at its %s", what);
+    return ReadResult::Corrupt;
+  };
+  if (!serialization::readPod(file, page.visibleTextOffset)) return cutShort("text offset");
   if (const ReadResult links = readLinks(file, page.links); links != ReadResult::Ok) return links;
   page.glyphs.clear();
   page.boxes.clear();
@@ -1787,23 +1790,22 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   page.imageSrcPath.clear();
 
   bool isImg = false;
-  serialization::readPod(file, isImg);
+  if (!serialization::readPod(file, isImg)) return cutShort("kind");
   if (isImg) {
-    serialization::readString(file, page.imagePath);
-    serialization::readString(file, page.imageSrcPath);
-    serialization::readPod(file, page.imageWidth);
-    serialization::readPod(file, page.imageHeight);
-    serialization::readPod(file, page.imageRotated);
-    return page.imagePath.empty() ? ReadResult::Corrupt : ReadResult::Ok;
+    bool lowMemory = false;
+    if (readPageString(file, page.imagePath, &lowMemory) && readPageString(file, page.imageSrcPath, &lowMemory) &&
+        serialization::readPods(file, page.imageWidth, page.imageHeight, page.imageRotated) &&
+        !page.imagePath.empty()) {
+      return ReadResult::Ok;
+    }
+    return lowMemory ? ReadResult::HeapRefused : cutShort("image");
   }
 
-  uint32_t glyphCount;
-  serialization::readPod(file, glyphCount);
-  serialization::readPod(file, page.columnCount);
-  serialization::readPod(file, page.rowsPerColumn);
-
+  uint32_t glyphCount = 0;
   uint8_t boxCount = 0;
-  serialization::readPod(file, boxCount);
+  if (!serialization::readPods(file, glyphCount, page.columnCount, page.rowsPerColumn, boxCount)) {
+    return cutShort("counts");
+  }
   if (boxCount > 8) {
     LOG_ERR("VSC", "Corrupt page record: %u boxes", boxCount);
     return ReadResult::Corrupt;
@@ -1815,6 +1817,7 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
     visitBoxFields(ar, r);
     page.boxes.push_back(r);
   }
+  if (!ar.ok) return cutShort("boxes");
 
   // One page is bounded by screen geometry (a few hundred cells); a corrupt count must not
   // drive a huge reserve on a heap that can't take it.
@@ -1833,26 +1836,33 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   // build's serve slot) reads with zero allocation and must not be refused. 2K margin, not
   // more: the render draws from a REFERENCE and the page is freed/reused right after; a 4K
   // margin permanently starved mid-build page turns against a stable 13.3K hole.
-  if (page.glyphs.capacity() < glyphCount && ESP.getMaxAllocHeap() < glyphBytes + 2 * 1024) {
-    if (pastEndOfFile(file, glyphCount * glyphRecordBytes())) {
+  if (page.glyphs.capacity() < glyphCount && !fitsPageRead(glyphBytes)) {
+    if (pastEndOfFile(file, glyphCount * GLYPH_RECORD_BYTES)) {
       LOG_ERR("VSC", "Corrupt page record: %u glyphs past the end of the file", glyphCount);
       return ReadResult::Corrupt;
     }
-    LOG_ERR("VSC", "Page record needs %u bytes, maxAlloc=%u; refusing read", glyphBytes, ESP.getMaxAllocHeap());
-    return ReadResult::HeapRefused;
+    return refuseRead("glyphs", glyphBytes);
   }
   page.glyphs.reserve(glyphCount);
 
-  for (uint32_t gi = 0; gi < glyphCount; gi++) {
-    VerticalGlyph g;
-    visitGlyphFields(ar, g);
-    page.glyphs.push_back(g);
+  // Several records at a time: every read takes the storage lock.
+  constexpr uint32_t RECORDS_PER_READ = 6;
+  uint8_t records[RECORDS_PER_READ * GLYPH_RECORD_BYTES];
+  for (uint32_t left = glyphCount; left > 0;) {
+    const uint32_t count = std::min(left, RECORDS_PER_READ);
+    const auto bytes = count * GLYPH_RECORD_BYTES;
+    if (file.read(records, bytes) != static_cast<int>(bytes)) return cutShort("glyphs");
+    for (uint32_t i = 0; i < count; i++) {
+      MemoryReadArchive record{records + i * GLYPH_RECORD_BYTES};
+      visitGlyphFields(record, page.glyphs.emplace_back());
+    }
+    left -= count;
   }
 
   // Per-page text pool (v104). Out-of-range textIds render as "no text" (glyphText bounds-
   // checks), so a short pool degrades visibly but safely.
   uint16_t textCount = 0;
-  serialization::readPod(file, textCount);
+  if (!serialization::readPod(file, textCount)) return cutShort("text count");
   if (textCount > MAX_GLYPHS_PER_PAGE) {
     LOG_ERR("VSC", "Corrupt page record: %u pool texts", textCount);
     return ReadResult::Corrupt;
@@ -1861,27 +1871,25 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   // -fno-exceptions, and a valid on-disk record read on a momentarily tight heap must come
   // back as HeapRefused (retry later), never a crash and never a cache invalidation.
   const uint32_t textVecBytes = static_cast<uint32_t>(textCount) * sizeof(std::string);
-  if (page.texts.capacity() < textCount && ESP.getMaxAllocHeap() < textVecBytes + 2 * 1024) {
+  if (page.texts.capacity() < textCount && !fitsPageRead(textVecBytes)) {
     if (pastEndOfFile(file, textCount * static_cast<uint32_t>(sizeof(uint16_t)))) {
       LOG_ERR("VSC", "Corrupt page record: %u pool texts past the end of the file", textCount);
       return ReadResult::Corrupt;
     }
-    LOG_ERR("VSC", "Text pool needs %u bytes, maxAlloc=%u; refusing read", textVecBytes, ESP.getMaxAllocHeap());
-    return ReadResult::HeapRefused;
+    return refuseRead("texts", textVecBytes);
   }
   page.texts.reserve(textCount);
   for (uint16_t ti = 0; ti < textCount; ti++) {
     uint16_t len = 0;
-    serialization::readPod(file, len);
+    if (!serialization::readPod(file, len)) return cutShort("text length");
     std::string t;
     if (len > 0) {
-      if (ESP.getMaxAllocHeap() < static_cast<uint32_t>(len) + 2 * 1024) {
+      if (!fitsPageRead(len)) {
         if (pastEndOfFile(file, len)) {
           LOG_ERR("VSC", "Corrupt page record: pool text %u past the end of the file", ti);
           return ReadResult::Corrupt;
         }
-        LOG_ERR("VSC", "Pool text %u needs %u bytes, maxAlloc=%u; refusing read", ti, len, ESP.getMaxAllocHeap());
-        return ReadResult::HeapRefused;
+        return refuseRead("text", len);
       }
       t.resize(len);
       if (file.read(reinterpret_cast<uint8_t*>(t.data()), len) != static_cast<int>(len)) {
@@ -1892,36 +1900,6 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
     page.texts.push_back(std::move(t));
   }
   return ReadResult::Ok;
-}
-
-// Streams the temp HTML once looking for "<rt", to decide ruby layout geometry (column gap /
-// right padding) before the first paragraph is laid out. The old design scanned the fully
-// accumulated paragraph list for ruby runs; a streaming pipeline has to know up front. A false
-// positive (e.g. "<rt" inside a comment) merely pads columns slightly -- harmless.
-bool fileContainsRubyTag(const std::string& path) {
-  HalFile f;
-  if (!Storage.openFileForRead("VSC", path, f)) return false;
-  uint8_t buf[512];
-  int state = 0;  // matched prefix length of "<rt"
-  int n;
-  while ((n = f.read(buf, sizeof(buf))) > 0) {
-    for (int i = 0; i < n; i++) {
-      const char c = static_cast<char>(buf[i]);
-      if (state == 0) {
-        state = (c == '<') ? 1 : 0;
-      } else if (state == 1) {
-        state = (c == 'r') ? 2 : (c == '<' ? 1 : 0);
-      } else {
-        if (c == 't') {
-          f.close();
-          return true;
-        }
-        state = (c == '<') ? 1 : 0;
-      }
-    }
-  }
-  f.close();
-  return false;
 }
 
 // Concrete sink: feeds each extracted paragraph straight into the column layout, and whenever a
@@ -2802,25 +2780,35 @@ struct LayoutPageSink final : ParagraphSink {
   }
 };
 
-// Byte offset of the pageCount field: everything createSectionFile writes ahead of it. Keep in step
-// with that write order. This is a SEEK target, so a stale value silently overwrites the preceding
-// field instead of failing -- adding the furigana flag without updating it wrote pageCount over the
-// flag, and a chapter whose page count happened to equal the flag passed the parameter check and
-// then read its page table from a shifted offset ("empty chapter").
-constexpr size_t HEADER_PAGECOUNT_OFFSET = sizeof(uint8_t)      // version
-                                           + sizeof(int)        // fontId
-                                           + sizeof(uint16_t)   // viewportWidth
-                                           + sizeof(uint16_t)   // viewportHeight
-                                           + sizeof(uint8_t)    // lineSpacing
-                                           + sizeof(uint8_t)    // furiganaFlag
-                                           + sizeof(int8_t)     // characterSpacing
-                                           + sizeof(uint16_t)   // rightMarginPx
-                                           + sizeof(uint32_t);  // extraFontsKey
-
 // The line spacing byte, with the top bit set when Embedded Style is off.
-uint8_t lineSpacingCacheByte(const ReaderRenderSpec& spec) {
+constexpr uint8_t lineSpacingCacheByte(const ReaderRenderSpec& spec) {
   return static_cast<uint8_t>(spec.lineSpacingLevel | (spec.embeddedStyle ? 0 : 0x80));
 }
+
+// The layout values of the header, in file order (see SectionHeader.h).
+template <typename Visit>
+constexpr void visitHeaderFields(const ReaderRenderSpec& spec, Visit& visit) {
+  visit("fontId", spec.fontId);
+  visit("viewportWidth", spec.viewportWidth);
+  visit("viewportHeight", spec.viewportHeight);
+  visit("lineSpacing", lineSpacingCacheByte(spec));
+  visit("furigana", furiganaCacheByte(spec));
+  visit("characterSpacing", spec.characterSpacing);
+  visit("rightMargin", spec.rightMarginPx);
+  visit("extraFonts", spec.extraFontsKey());
+}
+
+constexpr uint32_t headerFieldBytes() {
+  section_header::Size size;
+  visitHeaderFields(ReaderRenderSpec{}, size);
+  return size.bytes;
+}
+
+// The page count and what follows it in the header are written last, by a seek back to here.
+constexpr uint32_t PAGE_COUNT_SLOT = sizeof(VSECTION_FILE_VERSION) + headerFieldBytes();
+// Behind the slot: the page count, the index offset and the two text totals.
+constexpr uint32_t HEADER_SIZE = PAGE_COUNT_SLOT + sizeof(uint16_t) + 3 * sizeof(uint32_t);
+static_assert(HEADER_SIZE == 32, "The header changed: raise VSECTION_FILE_VERSION");
 
 }  // namespace
 
@@ -2967,8 +2955,6 @@ bool unpackChapter(const void* ctx, HalFile& out) {
 bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   abandonBuild();
   const int fontId = spec.fontId;
-  const uint16_t viewportWidth = spec.viewportWidth;
-  const uint16_t viewportHeight = spec.viewportHeight;
   const uint8_t lineSpacing = spec.lineSpacingLevel;
   const bool furiganaEnabled = spec.furiganaEnabled;
   const auto vsectionsDir = epub->getCachePath() + "/vsections";
@@ -2999,9 +2985,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   ChapterHtml html;
   const UnpackRequest request{*epub, localPath, renderer};
   if (!html.open("VSC", epub->getCachePath(), spineIndex, &unpackChapter, &request)) return false;
-  // Diagnostic: bisecting a ~10KB drop seen between chapter start and the first paragraph flush --
-  // isolates whether it's the HTML-to-tempfile copy (zip inflate window), the ruby-tag scan, or
-  // XML_ParserCreate's own setup.
+  // Tells the heap that unpacking takes from what XML_ParserCreate takes.
   LOG_DBG("VSC", "after chapter HTML open: maxAlloc=%u", ESP.getMaxAllocHeap());
 
   // Resolve image paths relative to the chapter's directory in the EPUB.
@@ -3032,15 +3016,8 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   // pages have been streamed out, so finishBuild() patches them by seeking back. The write mode
   // is O_RDWR (not append), so the seek-back write lands in place.
   serialization::writePod(b.out, VSECTION_FILE_VERSION);
-  serialization::writePod(b.out, fontId);
-  serialization::writePod(b.out, viewportWidth);
-  serialization::writePod(b.out, viewportHeight);
-  serialization::writePod(b.out, lineSpacingCacheByte(spec));
-  const uint8_t furiganaFlag = furiganaCacheByte(spec);
-  serialization::writePod(b.out, furiganaFlag);
-  serialization::writePod(b.out, spec.characterSpacing);
-  serialization::writePod(b.out, spec.rightMarginPx);
-  serialization::writePod(b.out, spec.extraFontsKey());
+  section_header::Writer writer{b.out};
+  visitHeaderFields(spec, writer);
   const uint16_t pageCountPlaceholder = 0;
   const uint32_t indexOffsetPlaceholder = 0;
   serialization::writePod(b.out, pageCountPlaceholder);
@@ -3273,16 +3250,22 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
     b.html.discard();
     if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
   };
+  // Text after </html> does not parse, but the chapter is complete. Horizontal text ignores it too.
+  const auto onlyJunkLeft = [&] {
+    if (!b.extractor.rootEnded) return false;
+    LOG_DBG("VSC", "Ignoring trailing data after </html>: %s", XML_ErrorString(XML_GetErrorCode(b.parser)));
+    return true;
+  };
 
   bool parseOk = true;
   if (b.suspended) {
     const XML_Status status = XML_ResumeParser(b.parser);
     if (status == XML_STATUS_SUSPENDED) return inProgress();
     b.suspended = false;
-    if (status == XML_STATUS_ERROR) {
+    if (status == XML_STATUS_ERROR && !onlyJunkLeft()) {
       parseFailed();
       parseOk = false;
-    } else if (b.suspendedOnFinalBuffer) {
+    } else if (status == XML_STATUS_ERROR || b.suspendedOnFinalBuffer) {
       b.parseDone = true;
     }
   }
@@ -3326,7 +3309,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
       }
     }
     const XML_Status status = XML_ParseBuffer(b.parser, static_cast<int>(len), done);
-    if (status == XML_STATUS_ERROR) {
+    if (status == XML_STATUS_ERROR && !onlyJunkLeft()) {
       parseFailed();
       parseOk = false;
       break;
@@ -3336,7 +3319,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
       b.suspendedOnFinalBuffer = done != 0;
       return inProgress();
     }
-    if (done) b.parseDone = true;
+    if (done || status == XML_STATUS_ERROR) b.parseDone = true;
   }
   accountStarved();
   return finishBuild(parseOk) ? BuildStep::Done : BuildStep::Failed;
@@ -3416,7 +3399,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   std::vector<std::pair<std::string, uint32_t>>().swap(buildAnchors_);
 
   pageCount = static_cast<uint16_t>(pageOffsets_.size());
-  if (!file.seek(HEADER_PAGECOUNT_OFFSET)) {
+  if (!file.seek(PAGE_COUNT_SLOT)) {
     abandonBuild();
     return false;
   }
@@ -3479,10 +3462,14 @@ bool VerticalSection::finishBuild(const bool parseOk) {
 }
 
 bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool retryDegraded) {
-  const int fontId = spec.fontId;
-  const uint16_t viewportWidth = spec.viewportWidth;
-  const uint16_t viewportHeight = spec.viewportHeight;
-  const bool furiganaEnabled = spec.furiganaEnabled;
+  // A build would write over the saved chapter, so a card error, which can pass, gets one more try first.
+  bool cardFailed = false;
+  return readSectionFile(spec, retryDegraded, cardFailed) ||
+         (cardFailed && readSectionFile(spec, retryDegraded, cardFailed));
+}
+
+bool VerticalSection::readSectionFile(const ReaderRenderSpec& spec, const bool retryDegraded, bool& cardFailed) {
+  cardFailed = false;
   // A missing cache file is the NORMAL case here, not an error: the book-progress counter probes
   // every spine's section on each page turn, and unbuilt chapters simply don't have one yet.
   // openFileForRead would print "File does not exist" per spine per probe -- pure log spam.
@@ -3492,11 +3479,14 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
   // the build that produced it had at the same point.
   if (retryDegraded && Storage.exists(degradedPath().c_str())) {
     uint32_t degradedAt = 0;
+    bool known = false;
     {
       HalFile deg;
-      if (Storage.openFileForRead("VSC", degradedPath(), deg)) serialization::readPod(deg, degradedAt);
+      // Empty when the build was interrupted: then the figure is 0, and any open has more room.
+      known = Storage.openFileForRead("VSC", degradedPath(), deg) &&
+              (deg.fileSize() < sizeof(degradedAt) || serialization::readPod(deg, degradedAt));
     }
-    if (lastLoadMaxAlloc_ >= degradedAt + DEGRADED_RETRY_MARGIN) {
+    if (known && lastLoadMaxAlloc_ >= degradedAt + DEGRADED_RETRY_MARGIN) {
       LOG_INF("VSC", "Best-effort cache built at maxAlloc=%u; now %u, rebuilding", degradedAt, lastLoadMaxAlloc_);
       rebuildingFromStale_ = true;  // a retry that degrades again is kept, with its own figure
       clearCache();
@@ -3505,11 +3495,28 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
   }
   HalFile file;
   if (!Storage.openFileForRead("VSC", filePath, file)) {
+    cardFailed = true;
     return false;
   }
 
+  if (file.fileSize() < HEADER_SIZE) {
+    file.close();
+    LOG_ERR("VSC", "Cache cut short, rebuilding");
+    clearCache();
+    return false;
+  }
+  // The file is long enough for every read below, so one that fails is a card error, which can pass. The cache may
+  // be fine and stays.
+  const auto cardError = [&](const char* what) {
+    pageOffsets_.clear();
+    file.close();
+    LOG_ERR("VSC", "Card error at the %s of the cache", what);
+    cardFailed = true;
+    return false;
+  };
+
   uint8_t version;
-  serialization::readPod(file, version);
+  if (!serialization::readPod(file, version)) return cardError("version");
   if (version != VSECTION_FILE_VERSION) {
     file.close();
     LOG_DBG("VSC", "Version mismatch: %u vs %u", version, VSECTION_FILE_VERSION);
@@ -3522,38 +3529,21 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
     return false;
   }
 
-  int cachedFontId;
-  uint16_t cachedWidth, cachedHeight;
-  uint8_t cachedLineSpacing;
-  uint8_t cachedFurigana;
-  serialization::readPod(file, cachedFontId);
-  serialization::readPod(file, cachedWidth);
-  serialization::readPod(file, cachedHeight);
-  serialization::readPod(file, cachedLineSpacing);
-  serialization::readPod(file, cachedFurigana);
-  int8_t cachedCharacterSpacing;
-  serialization::readPod(file, cachedCharacterSpacing);
-  uint16_t cachedRightMargin;
-  serialization::readPod(file, cachedRightMargin);
-  uint32_t cachedExtraFonts;
-  serialization::readPod(file, cachedExtraFonts);
-
-  if (cachedFontId != fontId || cachedWidth != viewportWidth || cachedHeight != viewportHeight ||
-      cachedLineSpacing != lineSpacingCacheByte(spec) || cachedFurigana != furiganaCacheByte(spec) ||
-      cachedCharacterSpacing != spec.characterSpacing || cachedRightMargin != spec.rightMarginPx ||
-      cachedExtraFonts != spec.extraFontsKey()) {
+  section_header::Check check{file};
+  visitHeaderFields(spec, check);
+  if (check.readFailed) return cardError("header");
+  if (!check.matches) {
     file.close();
-    LOG_DBG("VSC", "Parameter mismatch, clearing cache");
+    LOG_DBG("VSC", "Parameter mismatch, clearing cache: now!=saved %s", check.differences);
     clearCache();
     return false;
   }
 
   uint16_t cachedPageCount;
   uint32_t indexOffset;
-  serialization::readPod(file, cachedPageCount);
-  serialization::readPod(file, indexOffset);
-  serialization::readPod(file, visibleChars);
-  serialization::readPod(file, readableChars);
+  if (!serialization::readPods(file, cachedPageCount, indexOffset, visibleChars, readableChars)) {
+    return cardError("page count");
+  }
 
   pageOffsets_.clear();
   loadedPageIndex_ = -1;
@@ -3569,33 +3559,29 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
 
   if (cachedPageCount > 0) {
     const size_t indexBytes = static_cast<size_t>(cachedPageCount) * sizeof(uint32_t);
-    if (indexOffset > file.fileSize() || file.fileSize() - indexOffset < indexBytes || !file.seek(indexOffset)) {
+    if (indexOffset > file.fileSize() || file.fileSize() - indexOffset < indexBytes) {
       file.close();
       LOG_ERR("VSC", "Bad page index offset in cache");
       clearCache();
       return false;
     }
     pageOffsets_.resize(cachedPageCount);
-    const size_t want = static_cast<size_t>(cachedPageCount) * sizeof(uint32_t);
-    const size_t got = file.read(reinterpret_cast<uint8_t*>(pageOffsets_.data()), want);
-    if (got != want) {
-      pageOffsets_.clear();
-      file.close();
-      LOG_ERR("VSC", "Truncated page index in cache");
-      clearCache();
-      return false;
+    if (!file.seek(indexOffset) ||
+        file.read(reinterpret_cast<uint8_t*>(pageOffsets_.data()), indexBytes) != static_cast<int>(indexBytes)) {
+      return cardError("page index");
     }
   }
 
   linkTableOffset_ = indexOffset + static_cast<uint32_t>(cachedPageCount) * sizeof(uint32_t);
   uint16_t listedLinks = 0;
-  if (!file.seek(linkTableOffset_) || !serialization::readPod(file, listedLinks)) {
+  if (linkTableOffset_ + sizeof(listedLinks) > file.fileSize()) {
     pageOffsets_.clear();
     file.close();
     LOG_ERR("VSC", "Truncated link table in cache");
     clearCache();
     return false;
   }
+  if (!file.seek(linkTableOffset_) || !serialization::readPod(file, listedLinks)) return cardError("link table");
   anchorTableOffset_ = linkTableOffset_ + sizeof(listedLinks) + listedLinks * sizeof(uint16_t);
   file.close();
   pageCount = cachedPageCount;

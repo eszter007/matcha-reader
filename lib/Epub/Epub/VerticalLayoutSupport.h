@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Epub/VerticalBatch.h"
+#include "HeapFit.h"
 
 namespace {
 // Headroom required ON TOP of a reserve() before it is attempted. Below it, skip the reserve and
@@ -31,9 +32,7 @@ constexpr uint32_t SMALL_ALLOC_MARGIN = 8 * 1024;
 // Every reserve() here is one contiguous allocation that ABORTS the process on failure under
 // -fno-exceptions, so nothing may be requested without first checking it fits. `margin` is what
 // the request must leave behind for everything else.
-inline bool heapCanAfford(const size_t bytes, const uint32_t margin) {
-  return vertical_batch::largestBlockFor(bytes) >= bytes + margin;
-}
+inline bool heapCanAfford(const size_t bytes, const uint32_t margin) { return fitsHeap(bytes, margin); }
 
 // Cushion for the per-run reserves in addAnnotatedParagraph, which are a few hundred bytes each --
 // far below MIN_FREE_HEAP_FOR_RESERVE, sized for the multi-KB page and stream reserves. Charging

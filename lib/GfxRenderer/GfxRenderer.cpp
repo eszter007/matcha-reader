@@ -3824,43 +3824,6 @@ bool GfxRenderer::drawCharUpscaled(const int fontId, const uint32_t cp, const in
   return true;
 }
 
-void GfxRenderer::drawCharVerticalCornerTopRight(const int fontId, const int cellLeftX, const int cellTopY,
-                                                 const int cellSize, const uint32_t cp, const bool black,
-                                                 const EpdFontFamily::Style style) const {
-  const auto fontIt = fontMap.find(fontId);
-  if (fontIt == fontMap.end()) {
-    LOG_ERR("GFX", "Font %d not found", fontId);
-    return;
-  }
-  const auto& font = fontIt->second;
-  const auto glyph = font.getGlyph(cp, style);
-  if (!glyph) return;
-
-  const int top = glyph->top;
-  const int height = glyph->height;
-  const int left = glyph->left;
-  const int width = glyph->width;
-  // Keep small kana in the top-right quarter, but with enough inset to avoid
-  // touching neighboring columns/rows at small sizes.
-  const int padX = std::max(1, cellSize / 4);
-
-  // Upright maps: screenX in [cursorX + left, cursorX + left + (width-1)],
-  //               screenY in [cursorY - top, cursorY - top + (height-1)].
-  // Place the ink bbox flush to the cell's top-right (small padding).
-  const int cursorX = cellLeftX + cellSize - padX - width - left;
-
-  // Small kana should sit in the right half but vertically around the middle
-  // of the cell (not at the very top), otherwise they collide with the
-  // previous character in the column.
-  int topPos = cellTopY + cellSize / 2 - height / 2;
-  const int minTop = cellTopY + 1;
-  const int maxTop = cellTopY + std::max(1, cellSize - height - 1);
-  topPos = std::clamp(topPos, minTop, maxTop);
-  const int cursorY = topPos + top;
-
-  renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, cursorX, cursorY, black, style);
-}
-
 // Shared by the drawing path and by verticalPunctInkBox(): when inkTopOut is non-null the
 // function stops once the ink box is known and reports it instead of painting. Vertical layout
 // needs the SAME numbers the drawer uses -- rotated punctuation is placed from its cell box with

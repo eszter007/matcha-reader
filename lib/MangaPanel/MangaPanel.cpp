@@ -146,10 +146,8 @@ std::string MangaBook::getThumbBmpPath(int height) const {
 bool MangaBook::generateThumbBmp(int height, BmpConvertCancelFn shouldCancel, void* cancelCtx) const {
   if (height <= 0) return false;
   const std::string thumbPath = getThumbBmpPath(height);
-  // hasContent(), not exists(): the destination is opened for writing before the page image is
-  // converted, so a failed or cancelled run leaves a 0-byte file that exists() would report as
-  // a finished thumbnail forever (see Epub::generateThumbBmp).
-  if (FsHelpers::hasContent("MNG", thumbPath)) return true;
+  // hasCompleteBmp(), not exists(): a reset or power loss during the conversion leaves a cut file.
+  if (FsHelpers::hasCompleteBmp("MNG", thumbPath)) return true;
 
   const std::string cover = findCoverImage(folderPath, shouldCancel, cancelCtx);
   if (cover.empty()) return false;

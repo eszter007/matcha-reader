@@ -14,8 +14,6 @@
 #include "Kinsoku.h"
 
 namespace {
-constexpr int kNoStyle = 0;
-
 // An inline image glyph: its text is "path\tsrc\twidth\theight", already placed by the layout.
 void drawInlineImage(GfxRenderer& renderer, const VerticalPage& page, const VerticalGlyph& g, const int x,
                      const int y) {
@@ -223,12 +221,6 @@ int drawGlyphs(GfxRenderer& renderer, const VerticalPage& page, int fontId, int 
       if (g.lineHeadFlush) dy -= sized.cellPx / 2;
       renderer.drawCharVerticalRotatedInCell(gFont, dx, dy, sized.cellPx, g.codepoint, shiftType, black,
                                              static_cast<EpdFontFamily::Style>(g.style), nullptr, nullptr, sized.scale);
-      continue;
-    }
-
-    if (g.renderKind == VerticalGlyph::SmallKanaCorner) {
-      renderer.drawCharVerticalCornerTopRight(gFont, dx, dy, cellPx, g.codepoint, black,
-                                              static_cast<EpdFontFamily::Style>(g.style));
       continue;
     }
 

@@ -237,6 +237,9 @@ uint16_t rotatedRunRows(const int rowPitchPx, const int startY, const int inkWid
   return static_cast<uint16_t>(std::max(1, (endPx + rowPitchPx - 1) / rowPitchPx));
 }
 
+// The most two characters of a column move apart when it is spread to its foot: an em over this.
+constexpr int MAX_SPREAD_PER_GAP_DIVISOR = 8;
+
 }  // namespace
 
 // Members are REFERENCES to layoutPages' own locals and share their names, so a rule moved in
@@ -262,9 +265,10 @@ struct VerticalParsedText::LayoutCursor {
 
   // Can one more glyph be appended without a reallocation that the heap cannot serve?
   bool pageVectorCanTakeMore() const {
-    if (page.glyphs.size() + PAGE_GLYPH_HEADROOM <= page.glyphs.capacity()) return true;
-    const size_t growBytes = (page.glyphs.capacity() + PAGE_GLYPH_HEADROOM) * sizeof(VerticalGlyph);
-    return ESP.getMaxAllocHeap() >= growBytes;
+    return page.glyphs.size() + PAGE_GLYPH_HEADROOM <= page.glyphs.capacity() || canGrowGlyphs(page);
+  }
+  static bool canGrowGlyphs(const VerticalPage& p) {
+    return heapCanAfford((p.glyphs.capacity() + PAGE_GLYPH_HEADROOM) * sizeof(VerticalGlyph), 0);
   }
 
   void reservePageGlyphs(VerticalPage& p) const {
@@ -372,10 +376,11 @@ struct VerticalParsedText::LayoutCursor {
   // chapter hits this once per embedded word, number and ellipsis, often for the same few
   // characters (は、。 dominate). A tiny direct-mapped cache keeps the repeat lookups off the
   // card without holding a map. Deliberately small: this runs on the render task, and the
-  // project's stack budget for locals is 256 bytes total -- 16 entries is 96 bytes.
+  // project's stack budget for locals is 256 bytes total -- 16 entries is 128 bytes.
   struct InkOffsetCacheEntry {
     uint32_t key = 0;  // codepoint | style << 24 | scale8 << 26; 0 = empty (never a real key, cp 0 is unused)
     int16_t offset = 0;
+    uint8_t fontSlot = 0;
   };
   static constexpr size_t INK_CACHE_SLOTS = 16;
   InkOffsetCacheEntry inkOffsetCache[INK_CACHE_SLOTS];
@@ -423,7 +428,7 @@ struct VerticalParsedText::LayoutCursor {
     const uint32_t key = (next.codepoint & 0x00FFFFFFu) | (static_cast<uint32_t>(next.style & 3) << 24) |
                          (static_cast<uint32_t>(next.scale8) << 26);
     auto& slot = inkOffsetCache[key % INK_CACHE_SLOTS];
-    if (slot.key == key) return slot.offset;
+    if (slot.key == key && slot.fontSlot == next.fontSlot) return slot.offset;
 
     const auto nextStyle = static_cast<EpdFontFamily::Style>(next.style);
     // At its own size, which can differ from the run's.
@@ -454,7 +459,7 @@ struct VerticalParsedText::LayoutCursor {
     }
     // A miss is worth caching too -- it is the expensive case, and a glyph the font lacks
     // stays missing for the rest of the chapter.
-    slot = {key, static_cast<int16_t>(offset)};
+    slot = {key, static_cast<int16_t>(offset), static_cast<uint8_t>(next.fontSlot)};
     return offset;
   }
 
@@ -516,44 +521,6 @@ struct VerticalParsedText::LayoutCursor {
   //     stretching it would space a two-character line down the whole page. A column oidashi
   //     pushed characters out of ends short mid-paragraph, so it is spread whatever the shortfall.
   //   - the last glyph HANGS past the foot (burasage), i.e. leftover is negative.
-  static constexpr int MAX_SPREAD_PER_GAP_DIVISOR = 8;  // em / 8
-  // Every column of a finished page at once (the per-column rule below): one pass finds each
-  // column's last glyph, a second moves only the columns that spread.
-  void spreadPageToFoot(VerticalPage& pg, const uint16_t columns) {
-    const uint16_t n = std::min<uint16_t>(columns, MAX_PAGE_COLUMNS);
-    if (n == 0) return;
-    int16_t* lastRow = o.spreadLastRow_;
-    uint16_t* lastY = o.spreadLastY_;
-    uint8_t* lastScale = o.spreadLastScale_;
-    int16_t* spread = o.spreadPx_;
-    std::fill(lastRow, lastRow + n, static_cast<int16_t>(-1));
-    for (const auto& g : pg.glyphs) {
-      if (g.column >= n || g.row <= lastRow[g.column]) continue;
-      lastRow[g.column] = g.row;
-      lastY[g.column] = g.y;
-      lastScale[g.column] = g.scale8 == 0 ? 8 : g.scale8;
-    }
-    bool any = false;
-    for (uint16_t col = 0; col < n; col++) {
-      spread[col] = 0;
-      if (lastRow[col] < 1) continue;  // nothing to spread across
-      const ColumnGeometry lastGeom =
-          lastScale[col] == 8 ? base : scaledGeometry(base, lastScale[col], o.characterSpacingPx_);
-      const int leftover = static_cast<int>(o.viewportHeight_) - (lastY[col] + lastGeom.cellPx);
-      const bool pushedOut = col < 64 && (o.oidashiColumns_ >> col) & 1u;
-      if (leftover <= 0 || (leftover >= lastGeom.rowPitchPx && !pushedOut)) continue;
-      spread[col] =
-          static_cast<int16_t>(std::min(leftover, lastRow[col] * lastGeom.cellPx / MAX_SPREAD_PER_GAP_DIVISOR));
-      any = any || spread[col] != 0;
-    }
-    if (!any) return;
-    for (auto& g : pg.glyphs) {
-      if (g.column >= n || spread[g.column] == 0) continue;
-      g.y =
-          static_cast<uint16_t>(static_cast<int>(g.y) + spread[g.column] * static_cast<int>(g.row) / lastRow[g.column]);
-    }
-  }
-
   void spreadColumnToFoot(VerticalPage& pg, const uint16_t col) {
     int lastRow = -1;
     int lastY = 0;
@@ -738,21 +705,11 @@ struct VerticalParsedText::LayoutCursor {
     }
     const int prevCellPx = geomOf(prev).cellPx;
     if (geom.cellPx > prevCellPx) return false;  // larger than the half em left free
-    VerticalGlyph g;
-    g.codepoint = pc.codepoint;
-    g.column = prev.column;
-    g.row = prev.row;
+    VerticalGlyph g = glyphOf(pc, prev.column, prev.row);
     g.x = static_cast<uint16_t>(base.columnLeftX(prev.column));
     // Raw grid position: pushGlyph applies this column's slide, as every other path expects.
     g.y = static_cast<uint16_t>(lastCellTop + prevCellPx / 2);
     g.renderKind = VerticalGlyph::RotatedPunct;
-    g.paragraphIndex = pc.paragraphIndex;
-    g.fontSlot = pc.fontSlot;
-    g.linkId = pc.linkId;
-    g.byteOffset = pc.byteOffset;
-    g.textOffsetLow = pc.visibleTextOffset;
-    g.style = pc.style;
-    g.emphasis = pc.emphasis;
     pushGlyph(page, g, o.rubyOf(pc));  // shares the previous mark's cell: lastCellTop stays
     return true;
   }
@@ -797,7 +754,7 @@ struct VerticalParsedText::LayoutCursor {
       closedPageSlide = !page.glyphs.empty() && page.glyphs.back().column == shiftColumn ? columnYShift : 0;
       columnYShift = 0;
       shiftColumn = UINT16_MAX;
-      spreadPageToFoot(page, column);
+      o.spreadPageToFoot(page, column);
       o.oidashiColumns_ = 0;
       o.resolveColumnX(page);
       pages.push_back(std::move(page));
@@ -885,12 +842,8 @@ struct VerticalParsedText::LayoutCursor {
     startColumnAt(columnStartRow(false));
   }
 
-  // Place one upright character in a given cell, applying the JLREQ quadrant/half-em rules.
-  // `cellTopY` is the top of its cell before the column's slide (pushGlyph applies that).
-  void placeUprightAt(const PendingChar& pc, uint16_t col, uint16_t rowIdx, const int cellTopY) {
-    applyPunctPairSpacing(pc.codepoint, col);
-    lastCellTop = cellTopY;
-    const int colLeftX = base.columnLeftX(col);
+  // The stream's character as a glyph of this cell, without its place in pixels.
+  static VerticalGlyph glyphOf(const PendingChar& pc, const uint16_t col, const uint16_t rowIdx) {
     VerticalGlyph g;
     g.codepoint = pc.codepoint;
     g.column = col;
@@ -902,6 +855,14 @@ struct VerticalParsedText::LayoutCursor {
     g.textOffsetLow = pc.visibleTextOffset;
     g.style = pc.style;
     g.emphasis = pc.emphasis;
+    return g;
+  }
+
+  // The character in a given cell, by the JLREQ quadrant and half-em rules. Not on a page yet.
+  // `cellTopY` is the top of its cell before the column's slide (pushGlyph applies that).
+  VerticalGlyph uprightGlyph(const PendingChar& pc, const uint16_t col, const uint16_t rowIdx, const int cellTopY) {
+    const int colLeftX = base.columnLeftX(col);
+    VerticalGlyph g = glyphOf(pc, col, rowIdx);
 
     if (Kinsoku::needsVerticalRotation(pc.codepoint)) {
       // Bracket / dash / chōonpu: keep one-cell layout, but mark as rotated
@@ -910,21 +871,7 @@ struct VerticalParsedText::LayoutCursor {
       g.x = static_cast<uint16_t>(colLeftX);
       g.y = static_cast<uint16_t>(cellTopY);
       g.renderKind = VerticalGlyph::RotatedPunct;
-      // JLREQ: an opening bracket at the LINE HEAD is set flush to it (tentsuki), the half em
-      // before it deleted. "Line head" is the first glyph of THIS column, not row 0 -- a styled
-      // block (CSS indent, hanging indent) opens its column further down, and dialogue paragraphs
-      // are typically indented. Checked before the push, when the bracket is not yet the last.
-      const bool atLineHead = page.glyphs.empty() || page.glyphs.back().column != col ||
-                              page.glyphs.back().renderKind == VerticalGlyph::ListMarker;
-      const bool flushOpeningBracket = atLineHead && Kinsoku::verticalShiftType(pc.codepoint) == 3;
-      if (flushOpeningBracket) g.lineHeadFlush = 1;
-      pushGlyph(page, g, o.rubyOf(pc));
-      if (flushOpeningBracket) {
-        // The half em it no longer needs comes off the rest of the column.
-        columnYShift += geom.cellPx / 2;
-        shiftColumn = col;
-      }
-      return;
+      return g;
     }
 
     if (Kinsoku::isSmallKana(pc.codepoint)) {
@@ -941,8 +888,7 @@ struct VerticalParsedText::LayoutCursor {
         g.y = static_cast<uint16_t>(cellTopY);
       }
       g.renderKind = VerticalGlyph::Upright;
-      pushGlyph(page, g, o.rubyOf(pc));
-      return;
+      return g;
     }
 
     int gx = colLeftX;
@@ -984,7 +930,29 @@ struct VerticalParsedText::LayoutCursor {
     g.x = static_cast<uint16_t>(gx);
     g.y = static_cast<uint16_t>(gy);
     g.renderKind = VerticalGlyph::Upright;
+    return g;
+  }
+
+  // Places one upright character in a given cell of this page. `cellTopY` as for uprightGlyph().
+  void placeUprightAt(const PendingChar& pc, uint16_t col, uint16_t rowIdx, const int cellTopY) {
+    applyPunctPairSpacing(pc.codepoint, col);
+    lastCellTop = cellTopY;
+    VerticalGlyph g = uprightGlyph(pc, col, rowIdx, cellTopY);
+    // JLREQ: an opening bracket at the LINE HEAD is set flush to it (tentsuki), the half em
+    // before it deleted. "Line head" is the first glyph of THIS column, not row 0 -- a styled
+    // block (CSS indent, hanging indent) opens its column further down, and dialogue paragraphs
+    // are typically indented. Checked before the push, when the bracket is not yet the last.
+    const bool atLineHead = page.glyphs.empty() || page.glyphs.back().column != col ||
+                            page.glyphs.back().renderKind == VerticalGlyph::ListMarker;
+    const bool flushOpeningBracket =
+        g.renderKind == VerticalGlyph::RotatedPunct && atLineHead && Kinsoku::verticalShiftType(pc.codepoint) == 3;
+    if (flushOpeningBracket) g.lineHeadFlush = 1;
     pushGlyph(page, g, o.rubyOf(pc));
+    if (flushOpeningBracket) {
+      // The half em it no longer needs comes off the rest of the column.
+      columnYShift += geom.cellPx / 2;
+      shiftColumn = col;
+    }
   }
 
   // Place a two-character tate-chu-yoko run (a 2-digit number, or a !?/!! pair) upright in one
@@ -2035,39 +2003,9 @@ struct VerticalParsedText::LayoutCursor {
     // The previous page's last glyph is still the last one placed.
     const int nextTop = prevPage.glyphs.empty() ? 0 : lastCellTop + geomOf(prevPage.glyphs.back()).rowPitchPx;
     const bool prevColumnHasRoom = !prevPage.glyphs.empty() && cellsFitFrom(nextTop) >= 1;
-    if (prevColumnHasRoom && (hasHeadroom || ESP.getMaxAllocHeap() >= MIN_FREE_HEAP_FOR_RESERVE)) {
+    if (prevColumnHasRoom && (hasHeadroom || canGrowGlyphs(prevPage))) {
       const VerticalGlyph& prev = prevPage.glyphs.back();
-      VerticalGlyph g;
-      g.codepoint = pc.codepoint;
-      g.column = prev.column;
-      g.row = static_cast<uint16_t>(prev.row + 1);
-      int gx = base.columnLeftX(prev.column);
-      int gy = nextTop;
-      const int pullShift = Kinsoku::verticalShiftType(pc.codepoint);
-      if (pullShift == 1 || pullShift == 5) {
-        int qx = 0, qy = 0;
-        if (rightAlignedInk(face, o.fontOf(pc.fontSlot), inkMemo, geom, pc.codepoint, pc.style, gx, nextTop,
-                            pullShift == 1 ? InkVAlign::HalfEmHead : InkVAlign::CentreCell, &qx, &qy)) {
-          gx = qx;
-          gy = qy;
-        } else if (pullShift == 1) {
-          gx += geom.cellPx / 2;
-          gy = std::max(0, gy - geom.cellPx / 2);
-        }
-      }
-      g.x = static_cast<uint16_t>(gx);
-      g.y = static_cast<uint16_t>(gy);
-      g.renderKind = VerticalGlyph::Upright;
-      if (Kinsoku::needsVerticalRotation(pc.codepoint)) {
-        g.x = static_cast<uint16_t>(base.columnLeftX(prev.column));
-        g.y = static_cast<uint16_t>(nextTop);
-        g.renderKind = VerticalGlyph::RotatedPunct;
-      }
-      g.paragraphIndex = pc.paragraphIndex;
-      g.fontSlot = pc.fontSlot;
-      g.linkId = pc.linkId;
-      g.byteOffset = pc.byteOffset;
-      g.textOffsetLow = pc.visibleTextOffset;
+      VerticalGlyph g = uprightGlyph(pc, prev.column, static_cast<uint16_t>(prev.row + 1), nextTop);
       g.scale8 = static_cast<uint8_t>(scale8);
       if (o.prevPageColWidened_) g.x = static_cast<uint16_t>(std::max(0, g.x + o.columnXDelta(o.prevPageColW_, g)));
       lastCellTop = nextTop;
@@ -2431,19 +2369,7 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
   }
 
   if (isFinalFlush) {
-    // A block still open here ends with the chapter: its end marker sits at the stream's end, which the
-    // loop never visits. Close it as finalizePendingPage() does, or it loses its rect and alignment.
-    if (inBox_) {
-      const uint16_t lastCol = lastBlockColumn(page, boxStartCol_);
-      appendBoxRectToPage(page, boxStartCol_, lastCol, /*openLeft=*/false, /*openRight=*/boxContinuedFromPrevPage_);
-      if (activeBlock_.aligns()) alignBlockColumns(page, boxStartCol_, lastCol);
-      inBox_ = false;
-      boxContinuedFromPrevPage_ = false;
-    }
-    cur.spreadPageToFoot(page, static_cast<uint16_t>(column + 1));
-    resolveColumnX(page);
-    clearColumnWidths();
-    oidashiColumns_ = 0;
+    closeLastPage();
     if (!page.glyphs.empty() || !anyPageEverProduced_) {
       pages.push_back(std::move(page));
       anyPageEverProduced_ = true;
@@ -2557,22 +2483,64 @@ uint16_t VerticalParsedText::lastBlockColumn(const VerticalPage& p, const uint16
   return last;
 }
 
+// Every column of a finished page at once: one pass finds each column's last glyph, a second moves only the
+// columns that spread. LayoutCursor::spreadColumnToFoot() has the rule for one column.
+void VerticalParsedText::spreadPageToFoot(VerticalPage& pg, const uint16_t columns) {
+  const uint16_t n = std::min<uint16_t>(columns, MAX_PAGE_COLUMNS);
+  if (n == 0) return;
+  int16_t* lastRow = spreadLastRow_;
+  uint16_t* lastY = spreadLastY_;
+  uint8_t* lastScale = spreadLastScale_;
+  int16_t* spread = spreadPx_;
+  std::fill(lastRow, lastRow + n, static_cast<int16_t>(-1));
+  for (const auto& g : pg.glyphs) {
+    if (g.column >= n || g.row <= lastRow[g.column]) continue;
+    lastRow[g.column] = g.row;
+    lastY[g.column] = g.y;
+    lastScale[g.column] = g.scale8 == 0 ? 8 : g.scale8;
+  }
+  const ColumnGeometry base{.cellPx = boxGeomCellPx_, .rowPitchPx = boxGeomRowPitchPx_};
+  bool any = false;
+  for (uint16_t col = 0; col < n; col++) {
+    spread[col] = 0;
+    if (lastRow[col] < 1) continue;  // nothing to spread across
+    const ColumnGeometry lastGeom =
+        lastScale[col] == 8 ? base : scaledGeometry(base, lastScale[col], characterSpacingPx_);
+    const int leftover = static_cast<int>(viewportHeight_) - (lastY[col] + lastGeom.cellPx);
+    const bool pushedOut = col < 64 && (oidashiColumns_ >> col) & 1u;
+    if (leftover <= 0 || (leftover >= lastGeom.rowPitchPx && !pushedOut)) continue;
+    spread[col] = static_cast<int16_t>(std::min(leftover, lastRow[col] * lastGeom.cellPx / MAX_SPREAD_PER_GAP_DIVISOR));
+    any = any || spread[col] != 0;
+  }
+  if (!any) return;
+  for (auto& g : pg.glyphs) {
+    if (g.column >= n || spread[g.column] == 0) continue;
+    g.y = static_cast<uint16_t>(static_cast<int>(g.y) + spread[g.column] * static_cast<int>(g.row) / lastRow[g.column]);
+  }
+}
+
+// A block still open here ends with the page: its end marker sits past the last character, which the layout
+// loop never visits, and it would lose its rect and alignment.
+void VerticalParsedText::closeLastPage() {
+  VerticalPage& page = pendingPage_;
+  if (inBox_) {
+    const uint16_t lastCol = lastBlockColumn(page, boxStartCol_);
+    appendBoxRectToPage(page, boxStartCol_, lastCol, /*openLeft=*/false, /*openRight=*/boxContinuedFromPrevPage_);
+    if (activeBlock_.aligns()) alignBlockColumns(page, boxStartCol_, lastCol);
+    inBox_ = false;
+    boxContinuedFromPrevPage_ = false;
+  }
+  spreadPageToFoot(page, static_cast<uint16_t>(pendingColumn_ + 1));
+  resolveColumnX(page);
+  clearColumnWidths();
+  oidashiColumns_ = 0;
+}
+
 bool VerticalParsedText::finalizePendingPage(VerticalPage& out) {
   if (!pendingPageValid_) return false;
   pendingPageValid_ = false;  // next layoutPages() call starts a fresh page either way
   if (pendingPage_.glyphs.empty()) return false;
-  // Chapter ended while inside a box (end marker carried past the last batch, or a truncated
-  // chapter): close the rect on this final page so the border isn't silently dropped.
-  if (inBox_) {
-    const uint16_t lastCol = lastBlockColumn(pendingPage_, boxStartCol_);
-    appendBoxRectToPage(pendingPage_, boxStartCol_, lastCol, /*openLeft=*/false,
-                        /*openRight=*/boxContinuedFromPrevPage_);
-    if (activeBlock_.aligns()) alignBlockColumns(pendingPage_, boxStartCol_, lastCol);
-    inBox_ = false;
-    boxContinuedFromPrevPage_ = false;
-  }
-  resolveColumnX(pendingPage_);
-  clearColumnWidths();
+  closeLastPage();
   out = std::move(pendingPage_);
   anyPageEverProduced_ = true;  // set, NOT reset -- see the header doc comment
   return true;

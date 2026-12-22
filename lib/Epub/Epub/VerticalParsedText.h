@@ -72,9 +72,6 @@ struct VerticalGlyph {
   //   RotatedPunct     - a single bracket/dash rotated 90° CCW and aligned in
   //                      its cell using glyph metrics; x,y is the cell top-left
   //                      and codepoint holds the character.
-  //   SmallKanaCorner  - small (yoon/sokuon) kana placed toward the cell's
-  //                      top-right corner; x,y is the cell's top-left and
-  //                      codepoint holds the character.
   //   ListMarker       - the number or bullet of a list item, upright and centred
   //                      in one cell; x,y is the cell top-left, the text pool
   //                      holds it and codepoint is 0. Not part of the book's
@@ -83,7 +80,7 @@ struct VerticalGlyph {
     Upright = 0,
     RotatedRun = 1,
     RotatedPunct = 2,
-    SmallKanaCorner = 3,
+    // 3 is unused; the values are saved in the page records.
     UprightRun = 4,
     ListMarker = 5
   };
@@ -615,7 +612,6 @@ class VerticalParsedText {
   std::vector<VerticalBlockParams> blockParamsQueue_;  // FIFO, one entry per markBlockStart
   bool blockOpen_ = false;                             // a markBlockStart with no markBlockEnd yet
   VerticalBlockParams activeBlock_;                    // valid while inBox_
-  bool blockContinuationColumn_ = false;               // current column wraps mid-paragraph
   uint8_t listRows_ = 0;  // RubyRun::listRows of the paragraph being placed, capped to the column
   // Geometry snapshot from the last layoutPages() call so finalizePendingPage() (called outside
   // layoutPages) can still close an open box rect on the final page.
@@ -655,6 +651,9 @@ class VerticalParsedText {
   int columnXDelta(const uint16_t (&widths)[MAX_PAGE_COLUMNS], const VerticalGlyph& g) const;
   // Moves every glyph of a finished page to its column's real place.
   void resolveColumnX(VerticalPage& p) const;
+  void spreadPageToFoot(VerticalPage& pg, uint16_t columns);
+  // Ends pendingPage_: the chapter's last page, or one that something else follows (an image page).
+  void closeLastPage();
   void clearColumnWidths();
   void alignBlockColumns(VerticalPage& p, uint16_t startCol, uint16_t endCol) const;
   static uint16_t lastBlockColumn(const VerticalPage& p, uint16_t startCol);

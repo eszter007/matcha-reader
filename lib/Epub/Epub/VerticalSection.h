@@ -221,6 +221,8 @@ class VerticalSection final : public PagedChapter {
   }
   bool clearCache() const;
   // Sidecar marking the cache as a best-effort low-heap build; holds lastLoadMaxAlloc_ of that open.
+  // One try at loadSectionFile(). cardFailed is set when the card failed, so the file itself may be fine.
+  bool readSectionFile(const ReaderRenderSpec& spec, bool retryDegraded, bool& cardFailed);
   std::string degradedPath() const { return filePath + ".deg"; }
   // The chapter may miss text: this build dropped some on a low heap, or a best-effort cache was loaded.
   bool textMayBeIncomplete() const;

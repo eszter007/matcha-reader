@@ -698,11 +698,6 @@ class GfxRenderer {
                         EpdFontFamily::Style style = EpdFontFamily::REGULAR, int* inkWidthOut = nullptr,
                         int* inkHeightOut = nullptr) const;
 
-  // Renders a single upright codepoint flush to the top-right corner of the
-  // cell box [cellLeftX, cellLeftX+cellSize] × [cellTopY, cellTopY+cellSize],
-  // using the glyph's own metrics. Used for vertical-text small kana.
-  void drawCharVerticalCornerTopRight(int fontId, int cellLeftX, int cellTopY, int cellSize, uint32_t cp,
-                                      bool black = true, EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   // Renders a single codepoint rotated 90° CCW and positioned inside a vertical
   // cell. shiftType is from Kinsoku::verticalShiftType():
   // 0=no bias, 2=closing bracket, 3=opening bracket, 4=dash/choonpu.

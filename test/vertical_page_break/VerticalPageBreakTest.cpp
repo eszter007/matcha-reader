@@ -1,7 +1,9 @@
+#include <Epub/BookFontMap.h>
 #include <Epub/Kinsoku.h>
 #include <Epub/RubySize.h>
 #include <Epub/VerticalParsedText.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <Utf8.h>
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -59,6 +61,24 @@ TEST(VerticalPageBreak, ParagraphAfterHangingFullStopStartsInFirstColumn) {
   EXPECT_EQ(head->row, 0);
 }
 
+TEST(VerticalPageBreak, AFullInternalHeapDropsNothingWithPsram) {
+  const std::string text = fullPage(TEN) + fullPage(TEN) + TEN;
+  fake::largestBlock = 1024;
+  fake::psramBlock = size_t{1} << 20;
+  GfxRenderer renderer;
+  VerticalParsedText layoutOnPsram(renderer, 0, VIEWPORT_W, VIEWPORT_H);
+  layoutOnPsram.addParagraph(text);
+  const auto pages = layoutOnPsram.layoutPages();
+  fake::largestBlock = size_t{1} << 30;
+  fake::psramBlock = 0;
+  EXPECT_FALSE(layoutOnPsram.everDroppedForHeap());
+  EXPECT_FALSE(layoutOnPsram.everSplitForHeap());
+  ASSERT_EQ(pages.size(), 3u);
+  EXPECT_EQ(pages[0].glyphs.size(), 50u);
+  EXPECT_EQ(pages[1].glyphs.size(), 50u);
+  EXPECT_EQ(pages[2].glyphs.size(), 10u);
+}
+
 TEST(VerticalPageBreak, ParagraphMidPageStillStartsFreshColumn) {
   const auto pages = layout({"あいう。", "今やら"});
   ASSERT_EQ(pages.size(), 1u);
@@ -85,6 +105,33 @@ TEST(VerticalPageBreak, ShortenedColumnSpreadsAtMostAnEighthEmPerGap) {
   constexpr int EM = 20;
   for (size_t i = 1; i < ys.size(); i++)
     EXPECT_LE(ys[i] - ys[i - 1], fullPitch + EM / 8 + 1) << "gap " << i;  // +1: rounding
+}
+
+TEST(VerticalPageBreak, APageBeforeAnImageSpreadsItsColumnsLikeTheLastPage) {
+  // た。…… moves to the second column as one and leaves the first three rows short.
+  const std::string paragraph = "あいうえおかきた。……と";
+  const auto lastPage = layout({paragraph});
+  ASSERT_EQ(lastPage.size(), 1u);
+
+  GfxRenderer renderer;
+  VerticalParsedText text(renderer, 0, VIEWPORT_W, VIEWPORT_H);
+  text.addParagraph(paragraph);
+  ASSERT_TRUE(text.layoutPages(nullptr, nullptr, /*isFinalFlush=*/false).empty());
+  text.reset();
+  VerticalPage beforeImage;
+  ASSERT_TRUE(text.finalizePendingPage(beforeImage));
+  const auto tops = [](const VerticalPage& page) {
+    std::vector<int> ys;
+    for (const auto& g : page.glyphs) ys.push_back(g.y);
+    return ys;
+  };
+  EXPECT_EQ(tops(beforeImage), tops(lastPage[0]));
+
+  // The page after the image starts on its own: its short line is not spread.
+  text.addParagraph("さしす");
+  const auto after = text.layoutPages();
+  ASSERT_EQ(after.size(), 1u);
+  EXPECT_EQ(tops(after[0]), tops(layout({"さしす"})[0]));
 }
 
 TEST(VerticalPageBreak, OpeningBracketNeverEndsAColumn) {
@@ -622,6 +669,59 @@ TEST(VerticalSizedRuns, ASmallStopHangsBelowALargerCharacter) {
   ASSERT_NE(stop, nullptr);
   EXPECT_EQ(stop->column, large->column);
   EXPECT_GE(stop->y, large->y + 36);  // the ink of 大 ends 4px above its cell's end
+}
+
+TEST(VerticalSizedRuns, ACharacterPulledBackOverThePageBreakKeepsItsStyle) {
+  // The large え leaves room for a small っ below it, but the text at its size has already gone on: to the next
+  // column on a wide page, to the next page on one of five columns.
+  std::vector<VerticalParsedText::RubyRun> runs(3);
+  runs[0].baseText = fullPage("あいうえおかきく");
+  runs[1].baseText = "え";
+  runs[1].scale8 = 12;
+  runs[2].baseText = "っと";
+  runs[2].scale8 = 4;
+  runs[2].style = EpdFontFamily::BOLD;
+  runs[2].emphasis = true;
+  const auto pulledBack = [&](const uint16_t width) {
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, width, VIEWPORT_H);
+    text.addAnnotatedParagraph(runs);
+    const auto pages = text.layoutPages();
+    const VerticalGlyph* small = firstGlyphOf(pages[0], U'っ');
+    return small ? *small : VerticalGlyph{};
+  };
+  constexpr uint16_t FIVE_COLUMNS = 110;  // four of 20 px and one of 30
+  const VerticalGlyph overPage = pulledBack(FIVE_COLUMNS);
+  const VerticalGlyph overColumn = pulledBack(FIVE_COLUMNS + 20);
+  ASSERT_EQ(overPage.codepoint, static_cast<uint32_t>(U'っ'));
+  ASSERT_EQ(overColumn.codepoint, static_cast<uint32_t>(U'っ'));
+  EXPECT_EQ(overPage.column, 4);
+  EXPECT_EQ(overPage.style, static_cast<uint32_t>(EpdFontFamily::BOLD));
+  EXPECT_EQ(overPage.emphasis, 1u);
+  EXPECT_EQ(overPage.x + 20, overColumn.x);
+  EXPECT_EQ(overPage.y, overColumn.y);
+}
+
+TEST(VerticalPageBreak, TextAfterAnEllipsisIsMeasuredInItsOwnFont) {
+  const uint16_t family = 9;
+  const int font = GfxRenderer::HIGH_INK_FONT;
+  bookfonts::setFamilies(&family, &font, 1);
+  const auto gapAfterDots = [](const std::vector<VerticalParsedText::RubyRun>& runs) {
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, VIEWPORT_W, VIEWPORT_H);
+    text.addAnnotatedParagraph(runs);
+    const auto pages = text.layoutPages();
+    const auto& glyphs = pages.back().glyphs;
+    return glyphs.back().y - glyphs[glyphs.size() - 2].y;
+  };
+  VerticalParsedText::RubyRun readerFont, bookFont;
+  readerFont.baseText = "…漢";
+  bookFont.baseText = "…漢";
+  bookFont.fontSlot = bookfonts::slotForFamily(family);
+  const int alone = gapAfterDots({bookFont});
+  EXPECT_GT(alone, gapAfterDots({readerFont}));
+  EXPECT_EQ(gapAfterDots({readerFont, bookFont}), alone);
+  bookfonts::clear();
 }
 
 // A <br> after the last character that fits a page, before one that may not start a column, and a Latin word or a

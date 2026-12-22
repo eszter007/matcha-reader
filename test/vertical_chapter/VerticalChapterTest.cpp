@@ -4,6 +4,7 @@
 #include <Epub/VerticalSection.h>
 #include <Epub/blocks/ImageBlock.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Utf8.h>
 #include <gtest/gtest.h>
@@ -694,6 +695,184 @@ TEST_F(VerticalChapter, SourceLineEndsAreColumnsOnlyWhereWhiteSpaceIsKept) {
   EXPECT_EQ(columns(), (Columns{"0:one two", "0:three", "0:四"}));
 }
 
+// A chapter is laid out again when a value in its header differs, whichever one it is.
+TEST_F(VerticalChapter, EachLayoutValueIsPartOfTheCacheKey) {
+  ReaderRenderSpec spec;
+  prepare("<p>前</p>", {}, VIEWPORT_W, UINT32_MAX, spec);
+  spec.fontId = 0x01020304;
+  spec.characterSpacing = -1;
+  spec.rightMarginPx = 0x0506;
+  spec.bookFontsSignature = 0x0708090A;
+  const auto reopen = [&](const ReaderRenderSpec& now) {
+    return VerticalSection(epub, 0, renderer).loadSectionFile(now, false);
+  };
+  using Change = void (*)(ReaderRenderSpec&);
+  const Change changes[] = {
+      [](ReaderRenderSpec& s) { s.fontId++; },
+      [](ReaderRenderSpec& s) { s.viewportWidth++; },
+      [](ReaderRenderSpec& s) { s.viewportHeight++; },
+      [](ReaderRenderSpec& s) { s.lineSpacingLevel = 2; },
+      [](ReaderRenderSpec& s) { s.embeddedStyle = false; },
+      [](ReaderRenderSpec& s) { s.furiganaEnabled = false; },
+      [](ReaderRenderSpec& s) { s.rubyScale = 153; },
+      [](ReaderRenderSpec& s) { s.generatedRubyHidden = true; },
+      [](ReaderRenderSpec& s) { s.characterSpacing = 1; },
+      [](ReaderRenderSpec& s) { s.rightMarginPx++; },
+      [](ReaderRenderSpec& s) { s.bookFontsSignature++; },
+      [](ReaderRenderSpec& s) { s.companionFontId = 5; },
+  };
+  for (size_t i = 0; i < std::size(changes); i++) {
+    ASSERT_TRUE(section->createSectionFile(spec));
+    EXPECT_TRUE(reopen(spec)) << i;
+    ReaderRenderSpec changed = spec;
+    changes[i](changed);
+    EXPECT_FALSE(reopen(changed)) << i;
+  }
+
+  // The header as older firmware wrote it: 400x200, normal line spacing, half-size furigana, one page.
+  ASSERT_TRUE(section->createSectionFile(spec));
+  HalFile in;
+  ASSERT_TRUE(in.open((epub->getCachePath() + "/vsections/0.bin").c_str(), "rb"));
+  uint8_t header[20];
+  ASSERT_EQ(in.read(header, sizeof(header)), static_cast<int>(sizeof(header)));
+  const uint8_t expected[] = {4, 3, 2, 1, 0x90, 1, 200, 0, 1, 64, 0xFF, 6, 5, 0x0A, 9, 8, 7, 1, 0};
+  EXPECT_EQ(std::vector<uint8_t>(header + 1, header + 20), std::vector<uint8_t>(expected, expected + 19));
+}
+
+// Fails each read and each seek of an open in turn. The saved chapter may be fine, so it stays.
+TEST_F(VerticalChapter, ACardErrorOnOpenKeepsTheSavedChapter) {
+  ReaderRenderSpec spec;
+  prepare("<p>前</p><p>後</p>", {}, VIEWPORT_W, UINT32_MAX, spec);
+  ASSERT_TRUE(section->createSectionFile(spec));
+  const std::string path = epub->getCachePath() + "/vsections/0.bin";
+  // As after a build that ran short of memory: this open has no more than it had.
+  {
+    HalFile degraded;
+    ASSERT_TRUE(degraded.open((path + ".deg").c_str(), "wb"));
+    const uint32_t headroom = UINT32_MAX - 100 * 1024;
+    degraded.write(&headroom, sizeof(headroom));
+  }
+  for (const bool retryDegraded : {false, true}) {
+    ESP.maxAllocHeap = UINT32_MAX - 100 * 1024;
+    for (int* const calls : {&HalFileTest::readsUntilFailure, &HalFileTest::seeksUntilFailure}) {
+      // Once: a second try succeeds. From there on: no more than the second try.
+      for (const bool keepFailing : {false, true}) {
+        for (int n = 0;; n++) {
+          ASSERT_LT(n, 200);
+          VerticalSection opened(epub, 0, renderer);
+          HalFileTest::keepFailing = keepFailing;
+          *calls = n;
+          Storage.readOpens = 0;
+          const bool loaded = opened.loadSectionFile(spec, retryDegraded);
+          const bool noError = HalFileTest::failures == 0;
+          HalFileTest::reset();
+          ASSERT_TRUE(std::filesystem::exists(path)) << n;
+          EXPECT_LE(Storage.readOpens, retryDegraded ? 4 : 2) << n;
+          EXPECT_EQ(loaded, noError || !keepFailing) << n;
+          if (loaded) {
+            EXPECT_EQ(opened.pageCount, section->pageCount) << n;
+            EXPECT_EQ(opened.visibleChars, section->visibleChars) << n;
+          }
+          if (noError) break;
+        }
+      }
+    }
+    ESP.maxAllocHeap = UINT32_MAX;
+  }
+  // A missing file and one of other settings are not tried twice.
+  Storage.readOpens = 0;
+  ReaderRenderSpec other = spec;
+  other.fontId++;
+  EXPECT_FALSE(VerticalSection(epub, 0, renderer).loadSectionFile(other));
+  EXPECT_EQ(Storage.readOpens, 1);
+  EXPECT_FALSE(VerticalSection(epub, 0, renderer).loadSectionFile(spec));
+  EXPECT_EQ(Storage.readOpens, 1);
+  // A file that is really cut short is laid out again.
+  for (const int bytes : {0, 1, 20, 31, 40}) {
+    ASSERT_TRUE(section->createSectionFile(spec));
+    std::filesystem::resize_file(path, bytes);
+    EXPECT_FALSE(VerticalSection(epub, 0, renderer).loadSectionFile(spec)) << bytes;
+    EXPECT_FALSE(std::filesystem::exists(path)) << bytes;
+  }
+}
+
+TEST_F(VerticalChapter, JunkAfterTheEndTagIsIgnored) {
+  ReaderRenderSpec spec;
+  const auto buildWith = [&](const std::string& tail) {
+    cacheName += "x";
+    prepare("<p>前</p><p>後</p>", {}, VIEWPORT_W, UINT32_MAX, spec);
+    epub->html += tail;
+    return section->createSectionFile(spec);
+  };
+  for (const std::string tail : {"\n", "junk", "<p>more</p>", "</div>", "&nbsp;"}) {
+    ASSERT_TRUE(buildWith(tail)) << tail;
+    EXPECT_EQ(columns(), (Columns{"0:前", "0:後"})) << tail;
+  }
+  // Longer than the parse buffer, and in slices.
+  ASSERT_TRUE(buildWith(std::string(20000, 'x')));
+  EXPECT_EQ(columns(), (Columns{"0:前", "0:後"}));
+  // Stopped at any callback and resumed, </html> included.
+  for (uint32_t slice = 2; slice < 40; slice++) {
+    cacheName = "slice" + std::to_string(slice);
+    prepare("<p>前</p><p>後</p>", {}, VIEWPORT_W, UINT32_MAX, spec);
+    epub->html += "junk";
+    ASSERT_TRUE(section->startBuild(spec));
+    hostMillisStep = 1;
+    auto step = VerticalSection::BuildStep::InProgress;
+    for (int i = 0; i < 1000 && step == VerticalSection::BuildStep::InProgress; i++)
+      step = section->buildSomeMore(slice);
+    hostMillisStep = 0;
+    ASSERT_EQ(step, VerticalSection::BuildStep::Done) << slice;
+    EXPECT_EQ(columns(), (Columns{"0:前", "0:後"})) << slice;
+  }
+
+  // An error before </html> still fails.
+  cacheName += "bad";
+  prepare("<p>前</div>", {}, VIEWPORT_W, UINT32_MAX, spec);
+  EXPECT_FALSE(section->createSectionFile(spec));
+}
+
+// Each read takes the storage lock, so a page turn must not need one for each field of each character.
+TEST_F(VerticalChapter, APageIsReadWithFewCardCalls) {
+  std::string text;
+  for (int i = 0; i < 400; i++) text += "あ";
+  viewportHeight = 600;
+  build("<p>" + text + "</p>");
+  HalFileTest::reads = 0;
+  const VerticalPage* page = section->getPage(0);
+  ASSERT_NE(page, nullptr);
+  ASSERT_EQ(page->glyphs.size(), 330u);
+  EXPECT_LE(HalFileTest::reads, 330 / 6 + 10);
+  RecordProperty("reads", HalFileTest::reads);
+}
+
+// The largest block a page read can use.
+struct LowHeap {
+  explicit LowHeap(const size_t bytes = 1024) { fake::largestBlock = bytes; }
+  ~LowHeap() { fake::largestBlock = size_t{1} << 30; }
+};
+
+// With PSRAM the buffers of a page come from there, so little internal RAM does not stop a page read.
+TEST_F(VerticalChapter, APageIsReadIntoPsram) {
+  std::string text;
+  for (int i = 0; i < 250; i++) text += "あ";
+  build("<p><a href=\"x.xhtml\">先</a><ruby>漢字<rt>かんじ</rt></ruby>" + text + "</p><img src=\"a.png\"/>");
+  ASSERT_GE(section->pageCount, 3);
+  {
+    const LowHeap lowHeap;
+    EXPECT_EQ(section->getPage(0), nullptr);
+    EXPECT_TRUE(section->lastReadHeapRefused());
+  }
+  // About 2 KB of glyphs: too little for malloc to ask PSRAM first, but it goes there when internal RAM is full.
+  const LowHeap lowHeap;
+  fake::psramBlock = size_t{1} << 20;
+  const VerticalPage* page = section->getPage(0);
+  fake::psramBlock = 0;
+  ASSERT_NE(page, nullptr);
+  EXPECT_GT(page->glyphs.size(), 50u);
+  EXPECT_LT(page->glyphs.size() * sizeof(VerticalGlyph), HalMemory::PSRAM_FIRST_BYTES);
+}
+
 // A count that runs past the end of the cache is damage, so the reader rebuilds the chapter instead of
 // waiting for more memory.
 TEST_F(VerticalChapter, ADamagedPageIsNotLowMemory) {
@@ -724,14 +903,65 @@ TEST_F(VerticalChapter, ADamagedPageIsNotLowMemory) {
     out.write(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
   };
 
-  struct LowHeap {
-    LowHeap() { ESP.maxAllocHeap = 1024; }
-    ~LowHeap() { ESP.maxAllocHeap = UINT32_MAX; }
-  } lowHeap;
+  const LowHeap lowHeap;
   ASSERT_NE(section->getPage(1), nullptr);
   rewrite(4096);
   EXPECT_EQ(section->getPage(0), nullptr);
   EXPECT_FALSE(section->lastReadHeapRefused());
+}
+
+// All that a page record holds, as text.
+std::string pageDump(const VerticalPage& page) {
+  std::string out = std::to_string(page.visibleTextOffset) + " " + std::to_string(page.columnCount) + " " +
+                    std::to_string(page.rowsPerColumn);
+  if (page.isImagePage()) {
+    return out + " " + page.imagePath + " " + page.imageSrcPath + " " + std::to_string(page.imageWidth) + "x" +
+           std::to_string(page.imageHeight);
+  }
+  for (const auto& box : page.boxes) {
+    for (const int v : {int{box.x}, int{box.y}, int{box.w}, int{box.h}, int{box.edges}}) out += " " + std::to_string(v);
+  }
+  for (const auto& link : page.links) out += " " + link.entry.href;
+  for (const auto& g : page.glyphs) {
+    for (const uint32_t v : {uint32_t{g.codepoint}, uint32_t{g.x}, uint32_t{g.y}, uint32_t{g.column}, uint32_t{g.row},
+                             uint32_t{g.style}, uint32_t{g.scale8}, uint32_t{g.textOffsetLow}}) {
+      out += " " + std::to_string(v);
+    }
+    out += page.glyphText(g);
+  }
+  return out;
+}
+
+// One card error in a page record must not pass as a page with other text.
+TEST_F(VerticalChapter, ACardErrorInsideAPageIsNotAPage) {
+  build(
+      "<p class=\"b\">一<ruby>漢字<rt>かんじ</rt></ruby>word<a href=\"x.xhtml\">先</a></p>"
+      "<img src=\"a.png\"/><p>後</p>",
+      ".b{border:1px solid;font-weight:bold}", 40);
+  ASSERT_GT(section->pageCount, 1);
+  int images = 0;
+  for (int i = 0; i < section->pageCount; i++) {
+    const std::string whole = pageDump(*section->getPage(i));
+    images += section->getPage(i)->isImagePage();
+    int failed = 0;
+    for (int reads = 0;; reads++) {
+      ASSERT_LT(reads, 5000);
+      section->getPage(i == 0 ? 1 : 0);  // so that page i is read again
+      HalFileTest::readsUntilFailure = reads;
+      const VerticalPage* page = section->getPage(i);
+      const bool noError = HalFileTest::readsUntilFailure >= 0;
+      HalFileTest::readsUntilFailure = -1;
+      if (page) {
+        EXPECT_EQ(pageDump(*page), whole) << "page " << i << ", read " << reads;
+      } else {
+        EXPECT_FALSE(section->lastReadHeapRefused());
+        failed++;
+      }
+      if (noError) break;
+    }
+    EXPECT_GT(failed, 5) << "page " << i;
+  }
+  EXPECT_EQ(images, 1);
 }
 
 TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {

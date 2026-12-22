@@ -4,7 +4,6 @@
 #include <string>
 
 struct VerticalPage;
-class Page;
 
 namespace PageTextExtractor {
 
@@ -19,8 +18,5 @@ std::string fromVerticalPage(const VerticalPage& page, int fontStyle = -1, bool 
 // regular one. Bullets are drawn as shapes and images are not text, so neither is visited.
 void forEachVerticalPageCharacter(const VerticalPage& page, bool furigana,
                                   void (*visit)(void* ctx, uint8_t style, uint32_t codepoint), void* ctx);
-
-// Extract plain UTF-8 text from a horizontal page's element tree.
-std::string fromHorizontalPage(const Page& page);
 
 }  // namespace PageTextExtractor

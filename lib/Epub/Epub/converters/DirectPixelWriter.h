@@ -254,27 +254,6 @@ struct DirectPixelWriter {
     }
   }
 #endif
-  inline void writePixelOpaque(int logicalX, uint8_t pixelValue) const {
-    if (mode != GfxRenderer::BW) {
-      writePixel(logicalX, pixelValue);
-      return;
-    }
-
-    const int phyX = rowPhyXBase + logicalX * phyXStepX;
-    const int phyY = rowPhyYBase + logicalX * phyYStepX;
-
-    const int sy = phyY - originY;
-    if (static_cast<unsigned>(sy) >= static_cast<unsigned>(clipRows)) return;
-
-    const uint16_t byteIndex = static_cast<uint16_t>(sy * displayWidthBytes + (phyX >> 3));
-    const uint8_t bitMask = 1 << (7 - (phyX & 7));
-
-    if (pixelValue < 3) {
-      fb[byteIndex] &= ~bitMask;  // Clear bit (draw black)
-    } else {
-      fb[byteIndex] |= bitMask;  // Set bit (draw white)
-    }
-  }
 };
 
 // Direct cache writer that eliminates per-pixel overhead from PixelCache::setPixel().
