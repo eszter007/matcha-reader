@@ -19,6 +19,7 @@
 #include <Utf8.h>
 
 #include <algorithm>
+#include <cmath>
 #include <new>
 
 #include "../Memory/Memory.h"
