@@ -250,7 +250,7 @@ struct VerticalParsedText::LayoutCursor {
   uint16_t& column;
   uint16_t& row;
   int& rowY;         // top of the next cell in this column, before this column's slide
-  int& lastCellTop;  // the last placed glyph's cell top, before its column's slide
+  int& lastCellTop;  // cell top of the last glyph placed, of a sideways run its last cell's, before its column's slide
   int& columnYShift;
   uint16_t& shiftColumn;
   const size_t glyphsPerPage;

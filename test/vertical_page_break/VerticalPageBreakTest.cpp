@@ -593,7 +593,7 @@ TEST(VerticalSizedRuns, LargerTextStaysAboveTheFoot) {
           EXPECT_EQ(page.glyphs[i + 1].column, g.column);
         }
         if (i == 0 || page.glyphs[i - 1].column != g.column) continue;
-        // Two marks close up by the size of the second one.
+        // Two marks close up: MarksOfTwoSizesDoNotOverlap checks them.
         if (mark == 0 || Kinsoku::verticalShiftType(page.glyphs[i - 1].codepoint) == 0) {
           EXPECT_GT(g.y, page.glyphs[i - 1].y);
         }

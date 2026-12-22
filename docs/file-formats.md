@@ -873,8 +873,10 @@ rest of its column starts the next one, and an opening bracket before it moves w
 column. The marker of a list in a table cell starts below the text of the cell before it when that text has another
 size: it was drawn over larger text. A mark after a sideways word at the foot of a column hangs below the word or
 takes it along to the next column: it was drawn over the word. A Latin phrase of more than 65 characters is cut at a
-space. Two marks of different sizes close up by the white half of the mark that has it. A `<br>` at the end of a page
-is kept before a mark that may not start a column. Cached chapters are laid out again.
+space. A word longer than its column is placed alone, and the rest of its phrase goes on in the next column. Two
+marks of different sizes close up by the white half of the mark that has it. A `<br>` at the end of a page is kept
+before a mark that may not start a column. On a page of one column, the space that marks give up no longer moves the
+first characters of the next page over each other. Cached chapters are laid out again.
 
 ### Version 175
 
