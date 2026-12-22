@@ -102,10 +102,11 @@ struct VerticalGlyph {
   // Opening bracket starting its column: set flush to the line head (tentsuki), the half em
   // before it deleted. Decided in layout, which knows where columns start (indents included).
   uint32_t lineHeadFlush : 1 = 0;
-  uint32_t byteOffset : 20 = 0;  // UTF-8 byte offset into that paragraph's text
+  uint32_t byteOffset : 16 = 0;  // UTF-8 byte offset into that paragraph's text
   // The low bits of the glyph's text offset (its first character's place in the chapter, see
   // TextExtractor::visibleTextOffset). textOffsetNear() gives the whole offset back.
-  uint32_t textOffsetLow : 12 = 0;
+  static constexpr int TEXT_OFFSET_BITS = 16;
+  uint32_t textOffsetLow : TEXT_OFFSET_BITS = 0;
   uint16_t x = 0;  // logical screen-space draw position
   uint16_t y = 0;  // logical screen-space draw position
   // Index into the owning VerticalPage's texts pool: the run string for
@@ -126,11 +127,11 @@ static_assert(sizeof(VerticalGlyph) == 20, "VerticalGlyph packing");
 static_assert(VerticalGlyph::ListMarker < (1u << 3), "renderKind bit-field too narrow");
 static_assert((EpdFontFamily::RUBY_CONTINUE << 1) - 1 < (1u << 7), "style bit-field too narrow");
 // The offset with these low bits that is at most TEXT_OFFSET_BACK below `near`, where the glyph before ends.
-// A glyph starts there or later, and less than 4096 - TEXT_OFFSET_BACK codepoints after it: what lies between
-// two glyphs (spaces, ruby text) is far shorter.
+// A glyph starts there or later, and less than 65536 - TEXT_OFFSET_BACK codepoints after it: what lies between
+// two glyphs (spaces, ruby text, text that the book's CSS hides) is shorter.
 inline constexpr uint32_t TEXT_OFFSET_BACK = 256;
 inline uint32_t textOffsetNear(const uint32_t low, const uint32_t near) {
-  constexpr uint32_t RANGE = 1u << 12;
+  constexpr uint32_t RANGE = 1u << VerticalGlyph::TEXT_OFFSET_BITS;
   const uint32_t from = near > TEXT_OFFSET_BACK ? near - TEXT_OFFSET_BACK : 0;
   uint32_t offset = (from & ~(RANGE - 1)) | low;
   if (offset < from) offset += RANGE;
@@ -313,6 +314,9 @@ class VerticalParsedText {
     // False for a gaiji's replacement, which is not the book's text: its characters all take the offset of
     // the text after it.
     bool textCounted = true;
+    // Text that the book's CSS hides lies before this run. A sideways word or a number ends there: its glyph holds
+    // the offset of its first character only.
+    bool afterHidden = false;
   };
   // Cells a marker takes along the column: a number or letter keeps an empty one after it, or it would read
   // as one with a letter or digit that starts the text.
@@ -545,9 +549,10 @@ class VerticalParsedText {
   struct PendingChar {
     uint32_t codepoint : 24 = 0;  // a character, or an image or list marker
     uint32_t listRows : 8 = 0;    // see RubyRun::listRows
-    uint32_t paragraphIndex : 19 = 0;
-    uint32_t fontSlot : 5 = 0;  // see VerticalGlyph::fontSlot
-    uint32_t linkId : 8 = 0;    // see VerticalGlyph::linkId
+    uint32_t paragraphIndex : 18 = 0;
+    uint32_t fontSlot : 5 = 0;     // see VerticalGlyph::fontSlot
+    uint32_t linkId : 8 = 0;       // see VerticalGlyph::linkId
+    uint32_t afterHidden : 1 = 0;  // see RubyRun::afterHidden
     uint32_t byteOffset{};
     uint8_t style{};
     uint8_t emphasis : 1 = 0;
@@ -569,6 +574,13 @@ class VerticalParsedText {
   // carriedRunTail_ across the reset between batches.
   std::string rubyPool_;
   std::string carriedRubyPool_;
+  // A run after hidden text was added: the next character pushed is PendingChar::afterHidden.
+  bool afterHidden_ = false;
+  bool takeAfterHidden() {
+    const bool after = afterHidden_;
+    afterHidden_ = false;
+    return after;
+  }
   std::string rubyOf(const PendingChar& pc) const {
     return pc.rubyLen ? rubyPool_.substr(pc.rubyOffset, pc.rubyLen) : std::string();
   }

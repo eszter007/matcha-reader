@@ -119,7 +119,7 @@ scan the whole rules cache again. It is deleted whenever `css_rules.cache` is wr
 ### Version 7
 
 Same size. The hanging indent has no field of its own: it is a negative `indentEm`. New flags say whether a rule sets
-`text-indent`, `text-align`, a margin and the border, so `text-align: left`, `border: none` and `margin: 0` are kept. A full table gives up
+`text-indent`, `text-align`, `display`, a margin and the border, so `text-align: left`, `border: none` and `margin: 0` are kept. A full table gives up
 rules that only put back such a default, like those that only set `font-weight`.
 
 ### Version 6
@@ -900,7 +900,11 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 
 ### Version 179
 
-No change to the records. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then
+A glyph record's `byteOffset` field (u32) holds the byte offset in bits 0 to 15 and the low 16 bits of the glyph's text
+offset in bits 16 to 31 (20 and 12 bits before). A glyph now starts less than 65280 codepoints after the one before it.
+
+`display: none` hides an element, also from `style=""`. It was shown before. Its text is not on the page but still counts
+in text offsets, so saved places and KOReader positions do not move and do not depend on **Embedded Style**. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then
 one written for vertical text (`.vrtl`), then the later one, for every property. Only `font-weight` followed that before; the others took the later rule. `text-align: left`,
 `start` or `justify` clears a centring rule, `border: none` a frame and `margin: 0` a margin. A `font-size` on `<body>` or `<html>` is ignored, as in horizontal
 text: the reader's font size is the size of the body text. Cached chapters are laid out again.

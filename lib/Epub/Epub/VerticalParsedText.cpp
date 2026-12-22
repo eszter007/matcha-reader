@@ -336,7 +336,7 @@ void VerticalParsedText::addParagraph(const std::string& utf8Text) {
     // there is no chapter-wide position to attribute it to. Only the annotated path (the one
     // the real chapter build uses) carries offsets.
     stream_.push_back(
-        PendingChar{Kinsoku::verticalFormOf(cp), 0, paragraphIndex, 0, 0, static_cast<uint32_t>(i), 0, false, 0});
+        PendingChar{Kinsoku::verticalFormOf(cp), 0, paragraphIndex, 0, 0, 0, static_cast<uint32_t>(i), 0, false, 0});
     i += consumed;
   }
 }
@@ -399,6 +399,7 @@ void VerticalParsedText::addAnnotatedParagraph(const std::vector<RubyRun>& runs,
       continue;
     }
     if (run.baseText.empty()) continue;
+    if (run.afterHidden) afterHidden_ = true;
 
     // Decode base text into codepoints, then distribute ruby across them. The scratch vectors are
     // members, cleared per run and kept for the build: one small block each for the whole chapter
@@ -489,9 +490,16 @@ void VerticalParsedText::addAnnotatedParagraph(const std::vector<RubyRun>& runs,
     if (run.rubyText.empty()) {
       for (size_t k = 0; k < baseCps.size(); k++) {
         if (!canPushStreamChar()) return;
-        PendingChar pc{
-            Kinsoku::verticalFormOf(baseCps[k]),   run.listRows, paragraphIndex, run.fontSlot,      run.linkId,
-            static_cast<uint32_t>(baseOffsets[k]), run.style,    run.emphasis,   run.indentQuarters};
+        PendingChar pc{Kinsoku::verticalFormOf(baseCps[k]),
+                       run.listRows,
+                       paragraphIndex,
+                       run.fontSlot,
+                       run.linkId,
+                       takeAfterHidden(),
+                       static_cast<uint32_t>(baseOffsets[k]),
+                       run.style,
+                       run.emphasis,
+                       run.indentQuarters};
         if (k >= firstLineEnd) pc.indentQuarters = 0;
         pc.scale8 = run.scale8;
         pc.visibleTextOffset = run.visibleTextOffset + baseCpIndex[k];
@@ -530,9 +538,16 @@ void VerticalParsedText::addAnnotatedParagraph(const std::vector<RubyRun>& runs,
         // column and the renderer sets the annotation over the whole group (JLREQ 3.3.6). Each
         // still carries its share, which keeps a group split across a page drawable.
         const uint8_t style = k > 0 ? static_cast<uint8_t>(run.style | EpdFontFamily::RUBY_CONTINUE) : run.style;
-        PendingChar pc{
-            Kinsoku::verticalFormOf(baseCps[k]),   run.listRows, paragraphIndex, run.fontSlot,      run.linkId,
-            static_cast<uint32_t>(baseOffsets[k]), style,        run.emphasis,   run.indentQuarters};
+        PendingChar pc{Kinsoku::verticalFormOf(baseCps[k]),
+                       run.listRows,
+                       paragraphIndex,
+                       run.fontSlot,
+                       run.linkId,
+                       takeAfterHidden(),
+                       static_cast<uint32_t>(baseOffsets[k]),
+                       style,
+                       run.emphasis,
+                       run.indentQuarters};
         pc.scale8 = run.scale8;
         pc.visibleTextOffset = run.visibleTextOffset + baseCpIndex[k];
         setRuby(pc, slice.data(), slice.size());

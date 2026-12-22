@@ -2008,6 +2008,10 @@ CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& cs
     vs.alignCenter = css.textAlign == CssTextAlign::Center;
     vs.alignEnd = css.textAlign == CssTextAlign::Right;  // the foot of a vertical column
   }
+  if (css.defined.display) {
+    vs.displaySet = true;
+    vs.hidden = css.display == CssDisplay::None;
+  }
   if (css.defined.border) {
     vs.borderSet = true;
     vs.borderEdges = CssStyle::edgeMaskOf(css.borderEdges);

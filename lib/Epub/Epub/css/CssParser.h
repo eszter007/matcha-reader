@@ -323,6 +323,8 @@ class CssParser {
     bool alignCenter : 1 = false;  // text-align: center -> column content vertically centered
     bool alignEnd : 1 = false;     // text-align: right/end -> each column ends at the foot
     bool borderSet : 1 = false;    // border: borderEdges, which is 0 for `none`
+    bool displaySet : 1 = false;   // display: `none` when hidden is set too
+    bool hidden : 1 = false;
     // font-size relative to the parent's size (em, %) rather than the body's (px, rem, keywords).
     bool fontScaleOfParent : 1 = false;
     // font-family as a bookfonts slot (0 = not set). Resolved when the rules are collected, which
@@ -347,11 +349,11 @@ class CssParser {
       return listTypePlus1 != 0 ? std::optional(static_cast<CssListStyleType>(listTypePlus1 - 1)) : std::nullopt;
     }
     [[nodiscard]] bool any() const {
-      return startSet || beforeSet || afterSet || indentSet || alignSet || borderSet || fontScale32 != 0 ||
-             fontSlot != 0 || listTypePlus1 != 0 || whiteSpacePlus1 != 0 || weightPlus1 != 0;
+      return startSet || beforeSet || afterSet || indentSet || alignSet || borderSet || displaySet ||
+             fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 || whiteSpacePlus1 != 0 || weightPlus1 != 0;
     }
     // Whether the style only sets font-weight or puts back a default (text-align: left, border: none,
-    // margin: 0).
+    // margin: 0, display: block).
     [[nodiscard]] bool minor() const {
       VerticalBlockStyle rest = *this;
       rest.weightPlus1 = 0;
@@ -360,6 +362,7 @@ class CssParser {
       rest.afterSet = afterEm > 0;
       rest.alignSet = alignCenter || alignEnd;
       rest.borderSet = borderEdges != 0;
+      rest.displaySet = hidden;
       return any() && !rest.any();
     }
     // Sets what `over` sets, on top of this style.
@@ -389,6 +392,10 @@ class CssParser {
       if (over.borderSet) {
         borderSet = true;
         borderEdges = over.borderEdges;
+      }
+      if (over.displaySet) {
+        displaySet = true;
+        hidden = over.hidden;
       }
       if (over.fontSlot != 0) fontSlot = over.fontSlot;
       if (over.listTypePlus1 != 0) listTypePlus1 = over.listTypePlus1;
@@ -577,8 +584,8 @@ class CssParser {
   // book is reopened does not scan the whole rules cache again.
   // v6: bit 5 of the list type byte became a 2-bit font-weight (bits 5 and 6), so normal is kept too. A
   //     full table keeps other rules before those that only set font-weight.
-  // v7: the hanging indent is a negative indentEm, and flags tell a margin of 0, text-align: left and border: none
-  //     from not set.
+  // v7: the hanging indent is a negative indentEm, and flags tell a margin of 0, text-align: left, border: none
+  //     and display from not set.
   static constexpr uint8_t VSTYLES_CACHE_VERSION = 7;
   static constexpr uint8_t VSTYLES_MAX_ENTRIES = 4;
   // Reads the entry for `key` into `out` (reserved for key.maxOut). False on a miss.
