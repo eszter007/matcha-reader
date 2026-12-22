@@ -513,6 +513,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool usesToolbarMenu() const;
   void openOverlay(Overlay target);
   void closeOverlayToPage();
+  void storeOverlayPage();
   void discardOverlayPage();
   void handleOverlayInput();
   // The option picker over a panel.
