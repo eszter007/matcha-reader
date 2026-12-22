@@ -19,6 +19,7 @@ HEADER = (ROOT / "src/activities/reader/EpubReaderActivity.h").read_text()
 QUEUED_TURNS = ROOT / "src/activities/reader/QueuedTurns.h"
 PANEL_STATE = ROOT / "src/activities/reader/ReaderPanelState.h"
 EARLY_PAGE = ROOT / "src/activities/reader/EarlyPage.h"
+THREAD_SAFETY = ROOT / "src/ThreadSafety.h"
 
 
 def method(start, source=SOURCE):
@@ -70,7 +71,7 @@ methods = "".join(
         "void EpubReaderActivity::updateBookmarkFlag()",
     )
 ) + menu_case("GO_TO_PERCENT")
-methods += HEADER[HEADER.index("  void requestChapterReload() {") : HEADER.index("  void dropVerticalSection() {")].replace(
+methods += HEADER[HEADER.index("  void requestChapterReload() {") : HEADER.index("  void dropVerticalSection() NEEDS_RENDER_LOCK {")].replace(
     "  void requestChapterReload()", "void EpubReaderActivity::requestChapterReload()"
 )
 methods += method("bool ReaderPageLinks::hrefAt(", LINKS) + method("int ReaderPageLinks::buildPanelList(", LINKS)
@@ -93,6 +94,7 @@ harness = r"""
 #include QUEUED_TURNS_H
 #include PANEL_STATE_H
 #include EARLY_PAGE_H
+#include THREAD_SAFETY_H
 #define LOG_ERR(...) ((void)0)
 template <typename... A>
 void logArgs(const A&...) {}
@@ -305,6 +307,11 @@ struct VerticalLoad {
   bool takeFinished() { return std::exchange(isFinished, false); }
   bool dropped() const { return false; }
   int page() const { return shown; }
+  template <typename F>
+  bool whileLoading(F&& use) {
+    if (isLoading) use();
+    return isLoading;
+  }
   template <typename F>
   bool turnForward(F&& request) {
     asked = shown + 1;
@@ -616,6 +623,14 @@ struct EpubReaderActivity : Activity {
     }
   };
   std::unique_ptr<VerticalSection> verticalSection;
+  bool chapterSeen() const { return section || verticalSection; }
+  bool verticalChapterSeen() const { return verticalSection != nullptr; }
+  template <typename F>
+  bool withLoadingChapter(F&& use) {
+    return verticalLoad_.whileLoading([&] {
+      if (verticalSection) use(*verticalSection);
+    });
+  }
   std::unique_ptr<ReaderToolbarUi> toolbarUi;
   ReaderPanelState panel_;
   Cursor cursor_;
@@ -1065,6 +1080,7 @@ with tempfile.TemporaryDirectory() as directory:
         f'-DQUEUED_TURNS_H="{QUEUED_TURNS}"',
         f'-DPANEL_STATE_H="{PANEL_STATE}"',
         f'-DEARLY_PAGE_H="{EARLY_PAGE}"',
+        f'-DTHREAD_SAFETY_H="{THREAD_SAFETY}"',
     ]
     command = ["c++", "-std=c++20", "-Wall", *headers, str(cpp), "-o", str(executable)]
     subprocess.run(command, check=True)

@@ -242,3 +242,18 @@ TEST(VerticalChapterLoad, TheSavedPlaceDecidesWithoutATurnOrADrawnPage) {
   turn(load);  // counted from an estimate that no drawn page confirmed
   EXPECT_EQ(load.finishInsideRender(4), NONE);
 }
+
+TEST(VerticalChapterLoad, WhileLoadingRunsOnlyDuringTheLayout) {
+  VerticalChapterLoad load;
+  int runs = 0;
+  const auto use = [&runs] { ++runs; };
+  EXPECT_FALSE(load.whileLoading(use));
+  load.begin(3);
+  EXPECT_TRUE(load.whileLoading(use));
+  load.stop();
+  EXPECT_FALSE(load.whileLoading(use));
+  load.begin(3);
+  load.drop();
+  EXPECT_FALSE(load.whileLoading(use));
+  EXPECT_EQ(runs, 1);
+}

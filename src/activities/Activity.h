@@ -64,7 +64,7 @@ class Activity {
   // Request an immediate render and block until it completes.
   virtual void requestUpdateAndWait();
 
-  virtual bool skipLoopDelay() { return false; }
+  virtual bool skipLoopDelay() { return false; }  // called with the render lock held
   virtual bool preventAutoSleep() { return false; }
   // Exclusive storage activities suspend global controls and normal activity
   // transitions so no filesystem code races a raw SD-card owner.

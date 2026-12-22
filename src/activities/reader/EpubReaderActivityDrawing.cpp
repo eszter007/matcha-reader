@@ -39,6 +39,9 @@
 #include <TtfEpdFont.h>
 #endif
 
+// The lambdas marked NO_LOCK_CHECK in this file are handed on through CallRef, where Clang cannot see that
+// the lock is held. They run before the method that makes them returns.
+
 // TODO: Failure handling
 void EpubReaderActivity::render(RenderLock&& lock) {
   // Recorded on every exit, after any vertical build this render starts has set its flag.
@@ -289,7 +292,7 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalImagePage(
   // Each strip re-reads the WHOLE pixel cache (it is row-major in image space, so a physical
   // band can't seek to its rows): 160-row strips make a 480px page 3 strips instead of 6.
   spec.gray.stripRows = 160;
-  const auto drawPage = [&] {
+  const auto drawPage = [&]() NO_LOCK_CHECK {
     drawImagePage();
     renderStatusBar();
   };
@@ -314,11 +317,11 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalTextPage(c
     shown.refreshRunning = spec.asyncBw && !spec.refineOnly;
     spec.gray.strips = renderer.supportsStripGrayscale();
     spec.gray.stripRows = 160;
-    const auto drawPage = [&] {
+    const auto drawPage = [&]() NO_LOCK_CHECK {
       renderVerticalPageBody(vpage, vGlyphsWarm);
       renderStatusBar();
     };
-    const auto drawPlanes = [&] {
+    const auto drawPlanes = [&]() NO_LOCK_CHECK {
       renderVerticalPageBody(vpage, /*glyphsAlreadyWarm=*/true, /*imagesOnly=*/!SETTINGS.textAntiAliasing);
     };
     const auto wantsGray = [] { return true; };
@@ -898,12 +901,12 @@ void EpubReaderActivity::showHorizontalImagePage(const PlacedPage& at, const boo
   spec.gray.clear = absolute ? 0xFF : 0x00;
   spec.gray.absolute = absolute;
   spec.gray.resyncIfSkipped = absolute;
-  const auto drawPage = [&] {
+  const auto drawPage = [&]() NO_LOCK_CHECK {
     drawClippingHighlights(at.page, at.fontId, at.marginTop, at.marginLeft);
     at.page.render(renderer, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
     renderStatusBar();
   };
-  const auto drawPlane = [&] { drawHorizontalGrayPlane(at, absolute, textGrays); };
+  const auto drawPlane = [&]() NO_LOCK_CHECK { drawHorizontalGrayPlane(at, absolute, textGrays); };
   const auto wantsGray = [&] {
     // Text AA has gray tones of its own; otherwise only images that are not 1-bit BMPs do.
     return textGrays || std::any_of(at.page.elements.begin(), at.page.elements.end(), [](const auto& el) {
@@ -966,7 +969,7 @@ void EpubReaderActivity::showHorizontalTextPage(const PlacedPage& at, const bool
     return;
   }
 
-  const auto drawPlane = [&] { drawHorizontalGrayPlane(at, /*absolute=*/false, /*withText=*/true); };
+  const auto drawPlane = [&]() NO_LOCK_CHECK { drawHorizontalGrayPlane(at, /*absolute=*/false, /*withText=*/true); };
   const auto cancel = [&] { return yield_.inputSince(inputStamp); };
   const ReaderGrayPass::Draw draw(drawPlane);
   const ReaderGrayPass::Cancel cancelled(cancel);
@@ -1056,7 +1059,7 @@ void EpubReaderActivity::renderVerticalGrayPlanes(const bool withText, const boo
     ReaderGrayPass::Spec spec;
     spec.strips = renderer.supportsStripGrayscale();
     spec.stripRows = withImages ? 160 : 80;
-    const auto drawPlane = [&] {
+    const auto drawPlane = [&]() NO_LOCK_CHECK {
       renderVerticalPageBody(*vpage, /*glyphsAlreadyWarm=*/true, /*imagesOnly=*/!withText);
     };
     const auto cancel = [this] { return yield_.shouldStop(); };

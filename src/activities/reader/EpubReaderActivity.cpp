@@ -622,7 +622,6 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
   if (currentSpineIndex != targetSpineIndex || !chapter() || verticalLoading()) {
     moveTo(targetSpineIndex, PlaceToOpen::atPage(targetPage));
   } else if (verticalSection && verticalSection->currentPage != targetPage) {
-    RenderLock lock(*this);
     // A page saved under another layout can be past this chapter's end.
     verticalSection->currentPage = std::max(0, std::min(targetPage, verticalSection->pageCount - 1));
   } else if (section && section->currentPage != targetPage) {
@@ -1143,7 +1142,7 @@ void EpubReaderActivity::loadCachedBookmarks() {
 
 bool EpubReaderActivity::addBookmark() {
   // No wait on a chapter still loading: it has no page to mark.
-  if (!epub || (!section && !verticalSection)) return false;
+  if (!epub || !chapterSeen()) return false;
   int currentPage;
   int pageCount;
   {
@@ -1169,14 +1168,15 @@ bool EpubReaderActivity::addBookmark() {
   if (!bookmarks_.removeMatching(match)) {
     std::string pageText;
     std::optional<uint32_t> offset;
-    if (verticalSection) {
-      // The render task's warm tail re-faults the section's single page slot; read it under the lock.
-      RenderLock lock(*this);
-      const VerticalPage* vp = verticalSection ? verticalSection->getPage() : nullptr;
-      if (vp) pageText = PageTextExtractor::fromVerticalPage(*vp);
+    {
+      RenderLock lock(*this);  // one lock, so that the text and its offset are from the same layout
+      if (verticalSection) {
+        if (const VerticalPage* page = verticalSection->getPage())
+          pageText = PageTextExtractor::fromVerticalPage(*page);
+      } else {
+        pageText = horizontalPageText();
+      }
       offset = visibleOffsetForPage(currentPage);
-    } else {
-      pageText = horizontalPageText();
     }
     BookmarkEntry entry;
     entry.percentage = progress.percentage;
@@ -1186,7 +1186,6 @@ bool EpubReaderActivity::addBookmark() {
     entry.computedChapterPageCount = pageCount;
     entry.computedChapterProgress = currentPage;
     // The exact content offset, so the bookmark lands correctly after any re-pagination.
-    if (!verticalSection) offset = visibleOffsetForPage(currentPage);
     if (offset.has_value()) {
       entry.visibleTextOffset = *offset;
       entry.hasVisibleTextOffset = true;

@@ -116,7 +116,7 @@ bool EpubReaderActivity::stepAutoPageTurn() {
       return true;
     }
 
-    if (!chapter()) {
+    if (!chapterSeen()) {
       requestUpdate();
       return true;
     }
@@ -251,7 +251,7 @@ bool EpubReaderActivity::handleHomeButtonAction() {
       startClipSelection();
       return true;
     case HomeButtonAction::ReaderMenu:
-      if (usesToolbarMenu() && chapter()) {
+      if (usesToolbarMenu() && chapterSeen()) {
         openOverlay(Overlay::Toolbar);
       } else {
         openReaderMenu();
@@ -278,7 +278,7 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
       // A long press on highlighted text removes that clipping; anywhere else it looks the word up,
       // or, when a tap already does that, starts a clipping with the finger still down.
       // Buzzed while the finger is still down, so the reader feels when a hold took over from a tap.
-      if (section && CLIPPINGS.hasClippings()) {
+      if (horizontalChapterSeen() && CLIPPINGS.hasClippings()) {
         bool onClipping = false;
         {
           // The render task may drop the section, and measuring may load glyphs that it reads.
@@ -292,7 +292,7 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
           return true;
         }
       }
-      if (verticalSection && CLIPPINGS.hasClippings()) {
+      if (verticalChapterSeen() && CLIPPINGS.hasClippings()) {
         bool onClipping = false;
         {
           RenderLock lock(*this);
@@ -357,7 +357,7 @@ void EpubReaderActivity::handleMenuRequest(const bool touchMenu) {
     // Entered the reader with Confirm still held (opened from the file browser); the
     // release ending that press must not also open the menu.
     ignoreNextConfirmRelease = false;
-  } else if (usesToolbarMenu() && chapter()) {
+  } else if (usesToolbarMenu() && chapterSeen()) {
     // Toolbar style: the page is on screen and in the framebuffer, so paint the
     // toolbar over it (one refresh) instead of pushing a full-screen menu.
     pendingManualTurn = 0;
@@ -394,7 +394,7 @@ bool EpubReaderActivity::handleShortcutButtons(const bool endOfBookMenuOpen) {
 }
 
 void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
-  if (!section && !verticalSection) {
+  if (!chapterSeen()) {
     // The chapter was dropped after the latch (re-layout, build failure,
     // bookmark jump): the queued turn no longer names a page.
     pendingManualTurn = 0;
@@ -475,7 +475,7 @@ void EpubReaderActivity::handlePageTurn(const ReaderUtils::TouchPageTurn& touch,
   }
 
   // No current section, attempt to rerender the book
-  if (!chapter()) {
+  if (!chapterSeen()) {
     {
       RenderLock lock{RenderLock::Try{}};  // not held: the chapter is loading now, and this is no new try
       if (lock.held()) forgetLoadFailure();
@@ -765,7 +765,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           applyLanguageOverride(menu->languageOverride);
         }
         // A Tategaki/Zhipai change applies to the open book unless it has its own choice.
-        if (chapter() && useVerticalText() != (verticalSection != nullptr)) {
+        if (chapterSeen() && useVerticalText() != verticalChapterSeen()) {
           dropSectionsKeepingPosition();
         }
         sdFontSystem.ensureLoaded(renderer);
@@ -779,7 +779,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
         // Return to the reader MENU (where the user came from), not the page. The list menu
         // is built before the next render and reads the section, so after a switch from the
         // toolbar style dropped it, go back to the page instead.
-        if (!usesToolbarMenu() && !chapter()) {
+        if (!usesToolbarMenu() && !chapterSeen()) {
           requestUpdate();
           return;
         }
@@ -982,11 +982,12 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
 // build polls.
 bool EpubReaderActivity::turnWhileLoading(const bool isForwardTurn) {
   autoTurn.noteTurn();
-  if (!verticalSection) return false;
   if (!isForwardTurn) {
     // Backward needs a page already written, which means a cache read-back the build's own
     // working set cannot fund. Say so instead of ignoring the press.
-    if (verticalLoad_.page() >= 0) verticalSection->requestBuildNotice();
+    withLoadingChapter([this](VerticalSection& loading) {
+      if (verticalLoad_.page() >= 0) loading.requestBuildNotice();
+    });
     return false;
   }
   // Served by the build itself, the moment the page is laid out (the next slice reads it back
@@ -995,7 +996,10 @@ bool EpubReaderActivity::turnWhileLoading(const bool isForwardTurn) {
   // the page index after three turns).
   // verticalLoad_ keeps the page too: one behind the build's frontier is served by a read-back
   // that a tight heap refuses. tickVerticalBuild() lands on it at the end.
-  return verticalLoad_.turnForward([this](const int page) { verticalSection->requestPageDuringBuild(page); });
+  // turnForward() finds no page once the chapter is dropped, and dropVerticalSection() waits for it.
+  return verticalLoad_.turnForward([this](const int page) NO_LOCK_CHECK {
+    if (verticalSection) verticalSection->requestPageDuringBuild(page);
+  });
 }
 
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
@@ -1023,7 +1027,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   yield_.inputArrived();
   imagePage_.cancel();
   // The render task draws, replaces and drops the chapter.
-  const bool hadChapter = section || verticalSection;
+  const bool hadChapter = chapterSeen();
   RenderLock lock(*this);
   // It may have done so while this waited: a chapter that loads now counts only the pages laid out so far,
   // and one that is gone has no page to turn. The turn below would take either for the end of the chapter.
@@ -1068,7 +1072,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
 }
 
 bool EpubReaderActivity::remoteShortcut(const RemoteShortcut shortcut) {
-  if (!chapter()) return false;
+  if (!chapterSeen()) return false;
   autoTurn.stop();
   switch (shortcut) {
     case RemoteShortcut::ReaderMenu:
@@ -1105,13 +1109,18 @@ bool EpubReaderActivity::skipPages(const int amount) {
   // Ahead of the lock, which the build holds until it ends: the build ends on the page it showed and
   // would undo this, so it is refused until then, as in pageTurn(). A build never drops its chapter.
   const auto refusedByLoad = [&] {
-    if (forward || !verticalLoad_.loading() || !verticalSection || verticalSection->currentPage <= 0) return false;
-    verticalSection->requestBuildNotice();
-    return true;
+    if (forward) return false;
+    bool refused = false;
+    withLoadingChapter([&refused](VerticalSection& loading) {
+      if (loading.currentPage <= 0) return;
+      loading.requestBuildNotice();
+      refused = true;
+    });
+    return refused;
   };
   if (refusedByLoad()) return false;
   // The render task draws, replaces and drops the chapter.
-  const bool hadChapter = section || verticalSection;
+  const bool hadChapter = chapterSeen();
   RenderLock lock(*this);
   // It may have done so while this waited. Without its chapter a skip back would go to the one before.
   if (refusedByLoad()) return false;

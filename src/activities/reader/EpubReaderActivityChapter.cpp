@@ -153,9 +153,10 @@ void EpubReaderActivity::stepVerticalBuild() {
   if (verticalLoad_.loading() && !ReaderUtils::inputHeld() && !mappedInput.wasAnyPressed() &&
       !mappedInput.wasAnyReleased()) {
     RenderLock lock{RenderLock::Try{}};
-    const bool drawsNothing =
-        verticalSection && verticalSection->pendingPageRequest() < 0 && !verticalSection->buildNoticePending();
-    if (lock.held() && (!panel_.isOpen() || drawsNothing)) {
+    const bool mayBuild =
+        lock.held() && (!panel_.isOpen() || (verticalSection && verticalSection->pendingPageRequest() < 0 &&
+                                             !verticalSection->buildNoticePending()));
+    if (mayBuild) {
       const bool underPanel = panel_.isOpen();
       const uint32_t loansBefore = renderer.frameBufferLoanCount();
       const int pageBefore = verticalLoad_.page();
@@ -168,7 +169,7 @@ void EpubReaderActivity::stepVerticalBuild() {
         pageBufferStale = true;
       }
     }
-  } else if (verticalSection && (earlyPage_.marksOwed() || !savedVerticalText_.done(currentSpineIndex)) &&
+  } else if (verticalChapterSeen() && (earlyPage_.marksOwed() || !savedVerticalText_.done(currentSpineIndex)) &&
              pageRest().lastedFor(SavedVerticalTextCheck::REST_MS, millis()) && !ReaderUtils::inputHeld() &&
              !mappedInput.wasAnyPressed() && !mappedInput.wasAnyReleased()) {
     // Never waits: the render task replaces the chapter.
@@ -612,7 +613,7 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
   glyphWarm_.releaseAll();
 
   // Already in a partial: it can be shown when the build that extends the partial does not start.
-  const auto pageSaved = [&] {
+  const auto pageSaved = [&]() NEEDS_RENDER_LOCK {
     if (!section->isPartial() || textTarget.has_value()) return false;
     return anchorJump ? section->getPageForAnchor(placeToOpen.link()).has_value()
                       : target < static_cast<int>(section->pageCount);
@@ -1139,9 +1140,7 @@ void EpubReaderActivity::tickVerticalBuild() {
 void EpubReaderActivity::requestVerticalBuildNotice() {
   // Not once the reader's page is on screen: the menu opens over it without waiting for the build.
   if (verticalLoad_.pageDrawn()) return;
-  if (verticalLoad_.loading() && verticalSection) {
-    verticalSection->requestBuildNotice();
-  }
+  withLoadingChapter([](VerticalSection& loading) { loading.requestBuildNotice(); });
 }
 
 void EpubReaderActivity::anchorPageThunk(void* ctx, const int pageIndex) {
@@ -1149,7 +1148,7 @@ void EpubReaderActivity::anchorPageThunk(void* ctx, const int pageIndex) {
   const auto offBy = self->earlyPage_.reachedRealPage(pageIndex);
   if (!offBy) return;
   // Everything so far counted pages from the estimate; from here they count from the real index.
-  self->verticalLoad_.shiftPages(*offBy, [self](const auto& shift) {
+  self->verticalLoad_.shiftPages(*offBy, [self](const auto& shift) NO_LOCK_CHECK {  // called at once, under the lock
     if (!self->verticalSection) return;
     const int req = self->verticalSection->pendingPageRequest();
     if (req >= 0) self->verticalSection->requestPageDuringBuild(shift(req));

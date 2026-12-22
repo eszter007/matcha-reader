@@ -444,6 +444,8 @@ Child calls: setResult(MyResult{...}); finish();
 
 **Creating background tasks that outlive the activity**: Any FreeRTOS task created in `onEnter()` must be deleted in `onExit()` before the activity is destroyed. The `ActivityManager` does not track or clean up background tasks.
 
+**Annotations the compiler checks**: Mark a member that both tasks use with `GUARDED_BY_RENDER_LOCK`, and a function whose caller must hold the lock with `NEEDS_RENDER_LOCK` (both in `src/RenderLock.h`). Clang then reports each use without the lock when the simulator is built with CMake (`-Wthread-safety`). GCC, which builds the firmware, ignores them. `EpubReaderActivity` does this for the open chapter. An override does not inherit the annotation, and a lambda is checked as a function of its own. `NO_LOCK_CHECK` turns the check off for one function; say why next to it.
+
 **Holding `RenderLock` across blocking calls**: The render task is blocked on the mutex while you hold the lock. Keep critical sections short — acquire, mutate state, release, then do blocking work.
 
 ```cpp

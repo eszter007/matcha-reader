@@ -1609,7 +1609,6 @@ void EpubReaderWordLookupActivity::performLookup() {
   lookupInFlight = true;
   // Another word is being looked up: the selection's pages belonged to the one before.
   if (selectionWalk != SelectionWalk::NotStarted) {
-    RenderLock lock;
     selectionWalk = SelectionWalk::Done;
     selectionSpans.clear();
   }

@@ -445,7 +445,7 @@ void EpubReaderActivity::openOverlay(Overlay target) {
   // task at the same time interleaves the two frames. Never wait for it: the
   // render task holds the lock through a whole refresh. It paints the chrome the
   // same way once it is free (render()).
-  if (!chapter() || pageBufferStale) {
+  if (!chapterSeen() || pageBufferStale) {
     requestUpdate();  // no page in the framebuffer: renderBook() draws the overlay once it is
     return;
   }
@@ -1045,7 +1045,7 @@ void EpubReaderActivity::buildMoreActions() {
   // Mirrors the full menu's row set -- this fork's buildMenuItems takes the Japanese-reading
   // flags -- minus the two rows the toolbar's own Contents and Text panels already cover.
   const bool isCjkContent = bookSettings_.mayBeVertical();
-  const bool hasWordLookup = isCjkContent && chapter() && DictIndex::isAvailable();
+  const bool hasWordLookup = isCjkContent && chapterSeen() && DictIndex::isAvailable();
   moreItems = EpubReaderMenuActivity::buildMenuItems(
       hasFootnotes, !bookmarks_.empty(), hasWordLookup,
       /*imageReaderMinimal=*/false, /*mangaMode=*/false, /*hideGenericLookup=*/hideGenericLookup(),
