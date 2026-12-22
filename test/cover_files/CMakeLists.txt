@@ -1,0 +1,66 @@
+# The BMP converter is the real one. The test replaces the JPG, PNG and GIF ones, which have suites of their own.
+add_executable(CoverFilesTest
+  CoverFilesTest.cpp
+  ${REPO_ROOT}/lib/BmpToBmpConverter/BmpToBmpConverter.cpp
+  ${REPO_ROOT}/lib/Epub/Epub.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/BookFontMap.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/BookMetadataCache.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/ReaderFontScale.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/css/CssParser.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/ContainerParser.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/ContentOpfParser.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/TocNavParser.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/TocNcxParser.cpp
+  ${REPO_ROOT}/lib/FsHelpers/CoverBmpFile.cpp
+  ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
+  ${REPO_ROOT}/lib/GfxRenderer/Bitmap.cpp
+  ${REPO_ROOT}/lib/GfxRenderer/BitmapHelpers.cpp
+  ${REPO_ROOT}/lib/ImageOps/src/Indexed.cpp
+  ${REPO_ROOT}/lib/ImageOps/src/Rgb24.cpp
+  ${REPO_ROOT}/lib/MangaPanel/MangaPanel.cpp
+  ${REPO_ROOT}/lib/Memory/BuildScratch.cpp
+  ${REPO_ROOT}/lib/Txt/Txt.cpp
+  ${REPO_ROOT}/lib/Txt/TxtToHtml.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
+  ${REPO_ROOT}/lib/ZipFile/ZipFile.cpp
+  ${REPO_ROOT}/lib/hal/HalMemory.cpp
+  ${REPO_ROOT}/lib/miniz/src/InflateStream.cpp
+  ${REPO_ROOT}/lib/miniz/src/MinizAlloc.cpp
+  ${REPO_ROOT}/lib/miniz/src/miniz_impl.c
+)
+# The parser test's folder has stubs of FsHelpers.h, Epub.h and GfxRenderer.h, so the real ones come first. lib/hal
+# comes after the HalStorage.h stand-in.
+target_include_directories(CoverFilesTest PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/lib/AsciiText
+  ${REPO_ROOT}/lib/BmpToBmpConverter
+  ${REPO_ROOT}/lib/EpdFont
+  ${REPO_ROOT}/lib/Epub
+  ${REPO_ROOT}/lib/Epub/Epub
+  ${REPO_ROOT}/lib/FsHelpers
+  ${REPO_ROOT}/lib/GfxRenderer
+  ${REPO_ROOT}/lib/GifSupport
+  ${REPO_ROOT}/lib/GifToBmpConverter
+  ${REPO_ROOT}/lib/ImageOps/include
+  ${REPO_ROOT}/lib/JpegToBmpConverter
+  ${REPO_ROOT}/lib/MangaPanel
+  ${REPO_ROOT}/lib/Memory
+  ${REPO_ROOT}/lib/PngToBmpConverter
+  ${REPO_ROOT}/lib/Serialization
+  ${REPO_ROOT}/lib/Txt
+  ${REPO_ROOT}/lib/Utf8
+  ${REPO_ROOT}/lib/XmlParserUtils
+  ${REPO_ROOT}/lib/ZipFile
+  ${REPO_ROOT}/lib/miniz/src
+  ${REPO_ROOT}/freeink-sdk/libs/book/ContentProtection/include
+  ${REPO_ROOT}/test/fs_helpers/stubs
+  ${REPO_ROOT}/test/gif_support/stubs
+  ${REPO_ROOT}/test/png_to_bmp/stubs
+  ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
+  ${REPO_ROOT}/test/common/esp_heap_caps
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
+  ${REPO_ROOT}/lib/hal
+)
+target_link_libraries(CoverFilesTest PRIVATE crosspoint_test_common GTest::gtest_main expat)
+gtest_discover_tests(CoverFilesTest)

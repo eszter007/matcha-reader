@@ -1,4 +1,5 @@
 // The cover and thumbnail BMPs of an XTC book, written to and read back from real files.
+#include <FsHelpers.h>
 #include <HalStorage.h>
 #include <Xtc.h>
 #include <gtest/gtest.h>
@@ -87,8 +88,7 @@ class XtcCover : public testing::Test {
   }
   void TearDown() override {
     largestAllocation = SIZE_MAX;
-    HalFileTest::failNextWrite = false;
-    HalFileTest::failNextClose = false;
+    HalFileTest::reset();
   }
 
   static std::vector<uint8_t> read(const std::string& path) {
@@ -99,6 +99,9 @@ class XtcCover : public testing::Test {
   ScopedTempDir dir;
   std::unique_ptr<Xtc> xtc;
 };
+
+int pollsUntilCancel = 0;
+bool cancelLater(void*) { return pollsUntilCancel-- <= 0; }
 
 const auto leftHalf = [](const int x, int) { return x < 48; };
 }  // namespace
@@ -142,5 +145,46 @@ TEST_F(XtcCover, AThumbnailMadeColumnByColumnHasAllColumns) {
     }
     EXPECT_EQ(white, 0) << height;
     ASSERT_TRUE(Storage.remove(xtc->getThumbBmpPath(72)));
+  }
+}
+
+TEST_F(XtcCover, ACardFailureOrACancelLeavesNoCoverOrThumbnail) {
+  struct Case {
+    int height;      // of the thumbnail, 0 for the cover
+    size_t largest;  // allocation
+  };
+  // The cover, a scaled thumbnail, one made column by column and a copy of the cover.
+  for (const Case& c : {Case{0, SIZE_MAX}, Case{72, SIZE_MAX}, Case{72, 2000}, Case{200, SIZE_MAX}}) {
+    SCOPED_TRACE(testing::Message() << c.height << " " << c.largest);
+    open(book(96, 144, true, leftHalf));
+    if (c.height == 200) ASSERT_TRUE(xtc->generateCoverBmp());
+    const std::string path = c.height ? xtc->getThumbBmpPath(c.height) : xtc->getCoverBmpPath();
+    const auto make = [&](const Xtc::CancelFn cancel = nullptr) {
+      largestAllocation = c.largest;
+      const bool made = c.height ? xtc->generateThumbBmp(c.height, cancel) : xtc->generateCoverBmp();
+      largestAllocation = SIZE_MAX;
+      return made;
+    };
+    for (bool* failure : {&HalFileTest::failNextWriteOpen, &HalFileTest::failNextWrite, &HalFileTest::failNextClose}) {
+      HalFileTest::reset();
+      HalFileTest::onlyFor = path.substr(path.rfind('/'));
+      *failure = true;
+      EXPECT_FALSE(make());
+      EXPECT_FALSE(*failure) << "the failure was not reached";
+      EXPECT_FALSE(Storage.exists(path.c_str()));
+      EXPECT_EQ(HalFileTest::closesWithoutOpen, 0);
+    }
+    HalFileTest::reset();
+    if (c.height) {
+      int polls = 0;
+      for (pollsUntilCancel = 0; !make(cancelLater); pollsUntilCancel = ++polls) {
+        EXPECT_FALSE(Storage.exists(path.c_str())) << polls;
+      }
+      EXPECT_GT(polls, 1);
+    } else {
+      EXPECT_TRUE(make());
+    }
+    EXPECT_TRUE(FsHelpers::hasCompleteBmp("TEST", path));
+    std::filesystem::remove_all(dir.path() / "cache");
   }
 }

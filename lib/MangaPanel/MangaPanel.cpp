@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <BmpToBmpConverter.h>
+#include <CoverBmpFile.h>
 #include <DirListing.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
@@ -159,8 +160,9 @@ bool MangaBook::generateThumbBmp(int height, BmpConvertCancelFn shouldCancel, vo
   Storage.mkdir(getCachePath().c_str());
   HalFile src;
   if (!Storage.openFileForRead("MNG", cover, src)) return false;
-  HalFile out;
-  if (!Storage.openFileForWrite("MNG", thumbPath, out)) return false;
+  CoverBmpFile thumb;
+  if (!thumb.open("MNG", thumbPath)) return false;
+  HalFile& out = thumb.stream();
   // Cover the 2:3 cover box and let the converter trim the overflow -- same box as Epub's, so a
   // manga thumb draws through the same fast packed path instead of a crop at draw time.
   const int targetWidth = (height * 2) / 3;
@@ -174,14 +176,8 @@ bool MangaBook::generateThumbBmp(int height, BmpConvertCancelFn shouldCancel, vo
     // cell instead makes a dithered cover come out near-black -- see BmpToBmpConverter.
     ok = BmpToBmpConverter::bmpFileTo1BitBmpStreamWithSize(src, out, targetWidth, height, shouldCancel, cancelCtx);
   }
-  // Explicit close() before Storage.remove() on the same path (required despite
-  // DESTRUCTOR_CLOSES_FILE); a partial thumb must not survive to masquerade as a cached one.
-  src.close();
-  out.close();
-  if (!ok) {
-    Storage.remove(thumbPath.c_str());
-    LOG_ERR("MNG", "Thumb generation failed for %s (h=%d)", cover.c_str(), height);
-  }
+  ok = thumb.finish(ok);
+  if (!ok) LOG_ERR("MNG", "Thumb generation failed for %s (h=%d)", cover.c_str(), height);
   return ok;
 }
 
