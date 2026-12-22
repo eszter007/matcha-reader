@@ -34,7 +34,7 @@ toggles, with a label along the lines of "Vertical text (Japanese)".
 
 ## 3. Branch the chapter-load path
 
-In `EpubReaderActivity.cpp`, wherever the activity currently asks
+In `EpubReaderActivityChapter.cpp`, wherever the activity currently asks
 `ChapterHtmlSlimParser`/`Section` to produce pages for the current spine
 item, branch on `SETTINGS.verticalTextMode`:
 

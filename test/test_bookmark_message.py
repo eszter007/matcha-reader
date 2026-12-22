@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-source = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
+source = "\n".join(
+    path.read_text() for path in sorted((ROOT / "src/activities/reader").glob("EpubReaderActivity*.cpp"))
+)
 
 calls = source.count("bookmarks_.showMessage()")
 guarded = len(re.findall(r"if\s*\(\s*addBookmark\(\)(?:\s*&&\s*bookmarks_\.changeFailed\(\))?\s*\)\s*\{?\s*bookmarks_\.showMessage\(\)", source))

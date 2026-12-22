@@ -5,7 +5,9 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-source = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
+source = "\n".join(
+    path.read_text() for path in sorted((ROOT / "src/activities/reader").glob("EpubReaderActivity*.cpp"))
+)
 clippings = (ROOT / "src/activities/reader/ReaderClippings.cpp").read_text()
 fill = "const auto fillHighlight =" + clippings.split("const auto fillHighlight =", 1)[1].split("\n  uint16_t pageWordIndex", 1)[0]
 render = "{" + source.split("void EpubReaderActivity::drawHorizontalGrayPlane(", 1)[1].split("{", 1)[1].split("\n}\n", 1)[0] + "\n}"

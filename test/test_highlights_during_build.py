@@ -10,7 +10,9 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
+SOURCE = "\n".join(
+    path.read_text() for path in sorted((ROOT / "src/activities/reader").glob("EpubReaderActivity*.cpp"))
+)
 
 
 def method(start):

@@ -30,6 +30,24 @@ namespace ReaderUtils {
 constexpr unsigned long GO_HOME_MS = 1000;
 constexpr unsigned long GO_BACK_OR_HOME_MS = GO_HOME_MS;
 
+// The X4 Pro and X4 Classic carry the X4's panel but sit outside isXteinkDevice()
+// (that helper also gates power management). Overlay refresh choices are per-panel:
+// this family runs the grayscale anti-aliasing pass, so chrome painted over a
+// fresh page needs the HALF ghost-cleanup and closing re-renders the page.
+inline bool xteinkClassPanel() {
+  return gpio.isXteinkDevice() || BoardConfig::isX4Pro() || BoardConfig::isX4Classic() || BoardConfig::isEegoA4();
+}
+
+// A button contact is closed right now (HalGPIO::rawInputActive()). Input it cannot read stops the
+// build once the loop has debounced it.
+inline bool buttonContactClosed() { return gpio.rawInputActive(); }
+// A held button or finger: background work yields to it.
+inline bool inputHeld() {
+  float x = 0.0f;
+  float y = 0.0f;
+  return gpio.rawInputActive() || (gpio.hasTouch() && gpio.isTouchHeldAt(x, y));
+}
+
 // The page-based readers' (XTC, manga) share of Long-Press Menu: with it set to KOSync, true once
 // Confirm has been held long enough to start a sync. Same hold and conditions as the EPUB reader.
 inline bool confirmHoldStartsSync(MappedInputManager& input) {
