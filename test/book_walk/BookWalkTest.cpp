@@ -497,9 +497,27 @@ TEST_F(BookWalkTest, AnOldBookmarkNameCanBeTheNewOneOfAnotherBook) {
 
   fake::failRenameFrom.clear();
   fake::add(BookmarkUtil::getBookmarkPath("/a/c.epub"), "{}");
-  EXPECT_TRUE(renamestate::renamePathWithState("/a", "/a_b", "TEST"));
-  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/a_b/b_c.epub").c_str()));
+  // Both have bookmarks: a rollback could not tell them apart, so nothing moves.
+  EXPECT_FALSE(renamestate::renamePathWithState("/a", "/a_b", "TEST"));
   EXPECT_TRUE(Storage.exists(first.c_str()));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/a/c.epub").c_str()));
+}
+
+TEST_F(BookWalkTest, AChainOfBookmarkNamesSurvivesARollback) {
+  // Each book gets the bookmark name that the one before it had.
+  const char* const books[] = {"/a/b_c.epub", "/a/c.epub"};
+  ASSERT_EQ(BookmarkUtil::getBookmarkPath("/a_b/c.epub"), BookmarkUtil::getBookmarkPath(books[0]));
+  for (const char* book : books) {
+    fake::add(book);
+    fake::add(BookmarkUtil::getBookmarkPath(book), book);
+  }
+  fake::failRenameFrom = "/a";
+  EXPECT_FALSE(renamestate::renamePathWithState("/a", "/a_b", "TEST"));
+  for (const char* book : books) {
+    const auto marks = fake::files.find(BookmarkUtil::getBookmarkPath(book));
+    ASSERT_NE(marks, fake::files.end()) << book;
+    EXPECT_EQ(std::string(marks->second->bytes.begin(), marks->second->bytes.end()), book);
+  }
 }
 
 TEST_F(BookWalkTest, ABookDoesNotTakeBookmarksThatJustGotItsOldName) {
