@@ -826,6 +826,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void onReaderEnter() override;
   void onReaderExit() override;
   void onLeaving() override;
+  // True once this reader is about to be replaced. From any task.
+  static bool leavingReader();
   void readerLoop() override;
   // The background work of one loop tick, ahead of the input handling. True when a rotation or an image refine ended
   // the tick. Each step decides for itself when to wait: for the render lock, for input, for heap, or while an overlay

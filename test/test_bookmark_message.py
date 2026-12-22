@@ -9,9 +9,8 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-source = "".join(
-    (ROOT / "src/activities/reader" / name).read_text()
-    for name in ("EpubReaderActivity.cpp", "EpubReaderActivityToolbar.cpp")
+source = "\n".join(
+    path.read_text() for path in sorted((ROOT / "src/activities/reader").glob("EpubReaderActivity*.cpp"))
 )
 
 calls = source.count("bookmarks_.showMessage()")
