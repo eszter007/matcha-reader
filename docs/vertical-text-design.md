@@ -92,10 +92,6 @@ desktop `g++`.**
   that the current `.cpfont` binary format likely doesn't carry (it wasn't
   designed with vertical metrics in mind) -- worth checking before
   investing in this polish.
-- **Ruby/furigana.** Not handled at all; `<rt>`/`<rb>` would currently just
-  fall through the normal HTML tag handling untouched (or get stripped,
-  depending on how `ChapterHtmlSlimParser` treats unrecognized tags --
-  verify against the actual parser before assuming either way).
 - **Full JIS X 4051 kinsoku.** The rule set in `Kinsoku.cpp` covers the
   punctuation/kana you'll hit constantly in real prose, not edge cases like
   prohibiting a break between a numeral and its counter suffix.

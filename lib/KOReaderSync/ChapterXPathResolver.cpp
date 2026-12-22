@@ -566,7 +566,7 @@ class XPathProgressResolver final : public Print {
 
   // Visible-offset counting mirrors ChapterHtmlReader (every body
   // codepoint outside non-visible elements), so offsets recorded by the page LUT line up
-  // with what is counted here regardless of which elements hold the text.
+  // with what is counted here. Text that the book's CSS hides is the exception: see VisibleTextUtils.h.
   void onCharacterData(const XML_Char* data, const int len) {
     // Count every visible body text node, not just paragraph/list text: ChapterHtmlReader
     // produces the offsets resolved here and counts headings, divs and bare body text too. Restricting the count here

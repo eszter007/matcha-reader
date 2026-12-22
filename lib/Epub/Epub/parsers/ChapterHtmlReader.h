@@ -19,7 +19,7 @@ class ChapterHtmlReader {
     // False leaves out the text and the elements inside it.
     virtual bool openElement(const char* name, const char** atts) = 0;
     // An element that openElement() is not asked about: one that is never shown (neverShown()), or one inside a
-    // part that is left out.
+    // part that is left out. Horizontal text keeps no link target inside such a part, vertical text does.
     virtual void passElement(const char* name, const char** atts, bool insideLeftOut) = 0;
     // The end of an element that was opened, or of the outermost one of a part that is left out.
     virtual void closeElement(const char* name, bool leftOut) = 0;
@@ -71,7 +71,7 @@ class ChapterHtmlReader {
 
   // Elements that are not text of the page: <head>, scripts, the brackets around furigana (<rp>) and the page
   // numbers of the printed book. An element with the hidden attribute is the handler's to leave out, as one hidden
-  // by CSS is.
+  // by CSS is: a hidden <rt> still ends the ruby base before it.
   static bool neverShown(const char* name, const char* const* atts);
 
  private:
@@ -105,7 +105,7 @@ class ChapterHtmlReader {
   int leftOutDepth_ = -1;  // depth() of the element that is left out, -1 outside one
   int rtDepth_ = -1;       // the same for the open <rt>
   bool insideBody_ = false;
-  bool htmlEnded_ = false;
+  bool rootEnded_ = false;
   uint32_t textOffset_ = 0;
   uint32_t readableChars_ = 0;
 };

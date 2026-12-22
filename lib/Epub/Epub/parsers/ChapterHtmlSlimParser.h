@@ -1,7 +1,5 @@
 #pragma once
 
-#include <HalStorage.h>
-
 #include <array>
 #include <climits>
 #include <cstdint>

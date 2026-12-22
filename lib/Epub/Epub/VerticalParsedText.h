@@ -104,7 +104,7 @@ struct VerticalGlyph {
   uint32_t lineHeadFlush : 1 = 0;
   uint32_t byteOffset : 16 = 0;  // UTF-8 byte offset into that paragraph's text
   // The low bits of the glyph's text offset (its first character's place in the chapter, see
-  // TextExtractor::visibleTextOffset). textOffsetNear() gives the whole offset back.
+  // ChapterHtmlReader::textOffset()). textOffsetNear() gives the whole offset back.
   static constexpr int TEXT_OFFSET_BITS = 16;
   uint32_t textOffsetLow : TEXT_OFFSET_BITS = 0;
   uint16_t x = 0;  // logical screen-space draw position
@@ -296,8 +296,7 @@ class VerticalParsedText {
     uint8_t style = 0;
     bool emphasis = false;
     // Codepoint index, within the chapter's visible character data, of this run's FIRST base
-    // character. Counted by the extractor over the same rule the horizontal parser uses
-    // (VisibleTextUtils::isNonVisibleElement), so the number means the same thing in both
+    // character. Counted by ChapterHtmlReader for both layouts, so the number means the same thing in both
     // layouts -- that shared meaning is the whole point: it is what lets a reading position
     // survive a vertical/horizontal switch. See VerticalPage::visibleTextOffset.
     uint32_t visibleTextOffset = 0;

@@ -282,7 +282,9 @@ namespace {
 //       An inline-block box holds an enlarged last word.
 // v137: a chapter with over 64 class names, or one longer than 48 characters, keeps the CSS rules of all its
 //       classes. Lines move. Binary layout unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 137;
+// v138: printed page numbers in table cells, and pictures marked as one, are left out. A hidden element with others
+//       inside it no longer splits the word before it. Lines and text offsets move. Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 138;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

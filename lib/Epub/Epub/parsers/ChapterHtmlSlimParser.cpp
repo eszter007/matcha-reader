@@ -451,7 +451,7 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
     return;
   }
 
-  // Determine font style from reader_.depth()-based tracking and CSS effective style
+  // Determine font style from depth-based tracking and CSS effective style
   const bool isBold = boldUntilDepth != INT_MAX || effectiveBold;
   const bool isItalic = italicUntilDepth != INT_MAX || effectiveItalic;
 
@@ -2548,7 +2548,7 @@ void ChapterHtmlSlimParser::startBold(const CssStyle& cssStyle) {
   boldUntilDepth = std::min(boldUntilDepth, reader_.depth());
   // Push inline style entry for bold tag
   StyleStackEntry entry;
-  entry.depth = reader_.depth();  // Track reader_.depth() for matching pop
+  entry.depth = reader_.depth();
   entry.hasBold = true;
   entry.bold = true;
   if (cssStyle.hasFontStyle()) {
@@ -2568,7 +2568,7 @@ void ChapterHtmlSlimParser::startItalic(const CssStyle& cssStyle) {
   italicUntilDepth = std::min(italicUntilDepth, reader_.depth());
   // Push inline style entry for italic tag
   StyleStackEntry entry;
-  entry.depth = reader_.depth();  // Track reader_.depth() for matching pop
+  entry.depth = reader_.depth();
   entry.hasItalic = true;
   entry.italic = true;
   if (cssStyle.hasFontWeight()) {
@@ -2684,7 +2684,7 @@ void ChapterHtmlSlimParser::startStyledInline(const char* name, const CssStyle& 
   applyInlineDropCap(cssStyle);
   flushWordBeforeInline();
   StyleStackEntry entry;
-  entry.depth = reader_.depth();  // Track reader_.depth() for matching pop
+  entry.depth = reader_.depth();
   if (cssStyle.hasFontWeight()) {
     entry.hasBold = true;
     entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
@@ -3047,7 +3047,7 @@ void ChapterHtmlSlimParser::closeElement(const char* name, const bool leftOut) {
   cssPath.pop();
 
   // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state. Hidden ones take the
-  // common path below, which ends the skip.
+  // common path below, which closes their styles.
   if (!leftOut && strcmp(name, "rt") == 0) {
     collectingRubyText = false;
     if (inRuby && currentTextBlock) {
@@ -3246,7 +3246,7 @@ void ChapterHtmlSlimParser::closeElement(const char* name, const bool leftOut) {
   releaseInlineDropCapIfNotSingleLetter();
 
   // Pop every inline style entry this element pushed: inline elements (b, i, u, span, ...) and a
-  // block's font-size scale, which can share its reader_.depth() with a table cell's text style.
+  // block's font-size scale, which can share its depth with a table cell's text style.
   bool popped = false;
   while (!inlineStyleStack.empty() && inlineStyleStack.back().depth == reader_.depth()) {
     inlineStyleStack.pop_back();

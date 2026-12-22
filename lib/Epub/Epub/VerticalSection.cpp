@@ -34,7 +34,6 @@
 #include "ReaderFontScale.h"
 #include "SectionHeader.h"
 #include "TocAnchors.h"
-#include "VisibleTextUtils.h"
 
 namespace {
 
@@ -997,8 +996,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       rubyAnnotation.reserve(RUBY_RESERVE_HINT);
     }
     // Annotation size is fixed relative to its base, so <rt> styles are ignored.
-    const bool inAnnotation = inRt;
-    if (!inAnnotation && fontScaleCount < MAX_STYLE_STACK && style.fontScale32 != 0) {
+    if (!inRt && fontScaleCount < MAX_STYLE_STACK && style.fontScale32 != 0) {
       // Before the change, so the run built so far keeps the OLD size.
       flushCurrentTextInline();
       fontScales[fontScaleCount] = style.fontScaleOfParent ? currentFontScale() * style.fontScale() : style.fontScale();
@@ -1008,12 +1006,12 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     // A <pre> keeps the spaces unless a rule says otherwise.
     std::optional<CssWhiteSpace> whiteSpace = style.whiteSpace();
     if (!whiteSpace && strcasecmp(name, "pre") == 0) whiteSpace = CssWhiteSpace::Pre;
-    if (!inAnnotation && whiteSpaceCount < MAX_STYLE_STACK && whiteSpace) {
+    if (!inRt && whiteSpaceCount < MAX_STYLE_STACK && whiteSpace) {
       whiteSpaces[whiteSpaceCount] = *whiteSpace;
       whiteSpaceOpenedAt[whiteSpaceCount] = reader.depth();
       whiteSpaceCount++;
     }
-    if (!inAnnotation && fontSlotCount < MAX_STYLE_STACK && style.fontSlot != 0) {
+    if (!inRt && fontSlotCount < MAX_STYLE_STACK && style.fontSlot != 0) {
       flushCurrentTextInline();
       fontSlots[fontSlotCount] = style.fontSlot;
       fontSlotOpenedAt[fontSlotCount] = reader.depth();
@@ -1027,7 +1025,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
         linkDepth = reader.depth();
       }
     }
-    if (!inAnnotation && weightCount < MAX_STYLE_STACK) {
+    if (!inRt && weightCount < MAX_STYLE_STACK) {
       if (const std::optional<bool> bold = style.bold()) {
         // Before the change, so the run built so far keeps the OLD weight.
         flushCurrentTextInline();
@@ -1252,7 +1250,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       anchorsPending = 0;
       if (boxOpenedAtDepth >= 0) boxHasText = true;  // a ruby word is the block's text too
       noteRubyBaseLink();
-      if (rubyBase.empty()) rubyBaseOffset = offset;
+      beginRubyBaseIfEmpty(offset);
       appendChecked(rubyBase, s, static_cast<size_t>(len));
     } else {
       // Forced split for markup-less mega-paragraphs; see MAX_PARAGRAPH_BYTES. (Not applied
@@ -1281,7 +1279,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
         if (boxOpenedAtDepth >= 0 && splitBytes == 0) boxHasText = true;
         s += firstInk;
         len -= firstInk;
-        // The dropped whitespace was counted above, so the surviving text starts that many
+        // `offset` is before the dropped whitespace, so the surviving text starts that many
         // codepoints later. All of it is ASCII, so bytes and codepoints agree here.
         currentTextOffset = offset + static_cast<uint32_t>(firstInk);
       }

@@ -76,6 +76,18 @@ TEST_F(ChapterHtmlReaderTest, TextThatIsLeftOutIsNotCounted) {
   EXPECT_EQ(reader.textOffset(), 3u);
 }
 
+TEST_F(ChapterHtmlReaderTest, PageNumbersAreLeftOutInTablesAndAsPictures) {
+  body("<table><tr><td>a<div epub:type=\"pagebreak\">12</div>b<img role=\"doc-pagebreak\"/></td></tr></table>c");
+  EXPECT_EQ(reader.textOffset(), 3u);
+}
+
+// A chapter without <html> shows its first part.
+TEST_F(ChapterHtmlReaderTest, ASecondOutermostElementIsIgnored) {
+  open("<body>one</body><body>two</body>");
+  EXPECT_EQ(readToEnd(), Status::Done);
+  EXPECT_EQ(reader.textOffset(), 3u);
+}
+
 TEST_F(ChapterHtmlReaderTest, FuriganaIsCountedButNotReadable) {
   body("<ruby>ab<rp>(</rp><rt>c<i>d</i></rt><rp>)</rp></ruby>e");
   EXPECT_EQ(reader.textOffset(), 5u);

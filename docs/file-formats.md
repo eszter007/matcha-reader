@@ -186,6 +186,13 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 138 (fork numbering)
+
+No change to the records. A printed page number (`role="doc-pagebreak"`, `epub:type="pagebreak"`) is left out everywhere,
+also in a table cell or when it is a picture, and is not counted in text offsets. An element with the `hidden` attribute
+that has other elements inside it no longer splits the word before it. Saved places in a chapter with a page number in
+a table move by its length.
+
 ### Version 137 (fork numbering)
 
 Binary layout unchanged. A chapter gets the CSS rules of all the classes it uses. With more than 64 different class
@@ -646,7 +653,7 @@ import std.core;
 
 // PARTIAL_VERSION comes first: ImHex expands macros in the order they are defined.
 #define PARTIAL_VERSION (0xFE - (EXPECTED_VERSION - 28))
-#define EXPECTED_VERSION 137
+#define EXPECTED_VERSION 138
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -947,10 +954,12 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 
 No change to the records. Text that `display: none` hides is not counted in text offsets, as in horizontal text. Before,
 it was counted in vertical text only. Bookmarks, highlights and reading positions saved in a vertical chapter move by
-the length of the hidden text before them. Cached chapters are laid out again.
+the length of the hidden text before them. As in horizontal text, the offsets of such a chapter now depend on
+**Embedded Style**, and a position synced with KOReader is off by the length of the hidden text, since the sync does not
+read the CSS. Cached chapters are laid out again.
 
-The anchor table also has the ids of printed page numbers and of elements with the `hidden` attribute. Links to them
-lead to the text that follows.
+The anchor table also has the ids of printed page numbers and of elements with the `hidden` attribute, except on a
+`<span>` that the table of contents does not link to. Links to them lead to the place where the element stands.
 
 ### Version 179
 

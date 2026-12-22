@@ -62,7 +62,7 @@ bool ChapterHtmlReader::open(const std::string& path) {
   done_ = suspended_ = suspendedInLastPart_ = false;
   depth_ = 0;
   leftOutDepth_ = rtDepth_ = -1;
-  insideBody_ = htmlEnded_ = false;
+  insideBody_ = rootEnded_ = false;
   textOffset_ = readableChars_ = 0;
 
   XML_SetUserData(parser_, this);
@@ -126,9 +126,9 @@ ChapterHtmlReader::Status ChapterHtmlReader::finishPart(const XML_Status status,
     return Status::Suspended;
   }
   if (status == XML_STATUS_ERROR) {
-    if (!htmlEnded_) return failure();
-    // Text after </html> does not parse, but the chapter is complete.
-    LOG_DBG(logTag_, "Ignoring trailing data after </html>: %s", XML_ErrorString(XML_GetErrorCode(parser_)));
+    if (!rootEnded_) return failure();
+    // Text after the outermost element does not parse. What came before it is shown.
+    LOG_INF(logTag_, "Ignoring what follows the outermost element: %s", XML_ErrorString(XML_GetErrorCode(parser_)));
   }
   done_ = lastPart || status == XML_STATUS_ERROR;
   return done_ ? Status::Done : Status::More;
@@ -202,7 +202,7 @@ void XMLCALL ChapterHtmlReader::endElement(void* userData, const XML_Char* xmlNa
   auto& self = *static_cast<ChapterHtmlReader*>(userData);
   self.yieldIfSliceOver();
   self.depth_--;
-  if (self.depth_ == 0) self.htmlEnded_ = true;
+  if (self.depth_ == 0) self.rootEnded_ = true;
   if (self.leftOutDepth_ >= 0 && self.depth_ > self.leftOutDepth_) return;
   const bool leftOut = self.leftOutDepth_ >= 0;
   self.leftOutDepth_ = -1;

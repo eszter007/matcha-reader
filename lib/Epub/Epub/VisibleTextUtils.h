@@ -52,7 +52,7 @@ inline bool isPageBreak(const char* const* atts) {
 }
 
 // The reader's character count: every visible codepoint except whitespace. Furigana (<rt>) is
-// left out by the callers. Both parsers must apply this alike, as with the offsets above.
+// left out by the callers.
 inline bool isReadableCodepoint(const uint32_t cp) {
   return cp != ' ' && cp != '\t' && cp != '\n' && cp != '\r' && cp != 0x00A0 && cp != 0x3000;
 }
