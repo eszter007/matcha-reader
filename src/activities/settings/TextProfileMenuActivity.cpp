@@ -1,6 +1,8 @@
 #include "TextProfileMenuActivity.h"
 
 #include <I18n.h>
+#include <Logging.h>
+#include <Memory.h>
 
 #include <iterator>
 #include <memory>
@@ -57,12 +59,16 @@ void TextProfileMenuActivity::buildScreen(UiScreen& screen) {
 void TextProfileMenuActivity::activateIndex(const int index) {
   app.clearTapFlash();
   const auto profile = MENU_PROFILES[index];
-  startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
-                                                                profile, textprofile::script(profile),
-                                                                /*verticalText=*/false, /*editStoredProfile=*/true),
-                         [this](const ActivityResult&) {
-                           // Not every row there saves, and the profile went back only in memory.
-                           SETTINGS.saveToFile();
-                           requestUpdate();
-                         });
+  auto textSettings = makeUniqueNoThrow<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(), profile,
+                                                              textprofile::script(profile),
+                                                              /*verticalText=*/false, /*editStoredProfile=*/true);
+  if (!textSettings) {
+    LOG_ERR("SETTINGS", "OOM: TextSettingsActivity");
+    return;
+  }
+  startActivityForResult(std::move(textSettings), [this](const ActivityResult&) {
+    // Not every row there saves, and the profile went back only in memory.
+    SETTINGS.saveToFile();
+    requestUpdate();
+  });
 }

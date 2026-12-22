@@ -537,13 +537,19 @@ void ReaderSettingsActivity::toggleCurrentSetting() {
       std::unique_ptr<Activity> next;
       if (finishOnBack) {
         auto textSettings =
-            std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(), bookTextProfile,
-                                                   bookScript, bookVerticalText, /*editStoredProfile=*/false, bookRtl);
-        textSettings->setHyphenationPack(hyphenationPack, hyphenationBookPath);
-        textSettings->setBookFontOffered(bookFontOffered);
+            makeUniqueNoThrow<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(), bookTextProfile,
+                                                    bookScript, bookVerticalText, /*editStoredProfile=*/false, bookRtl);
+        if (textSettings) {
+          textSettings->setHyphenationPack(hyphenationPack, hyphenationBookPath);
+          textSettings->setBookFontOffered(bookFontOffered);
+        }
         next = std::move(textSettings);
       } else {
-        next = std::make_unique<TextProfileMenuActivity>(renderer, mappedInput);
+        next = makeUniqueNoThrow<TextProfileMenuActivity>(renderer, mappedInput);
+      }
+      if (!next) {
+        LOG_ERR("SETTINGS", "OOM: text settings");
+        break;
       }
       startActivityForResult(std::move(next), [this](const ActivityResult&) {
         saveSettings();

@@ -3,6 +3,8 @@
 #include <GfxRenderer.h>
 #include <HttpHeader.h>
 #include <I18n.h>
+#include <Logging.h>
+#include <Memory.h>
 
 #include <memory>
 #include <string>
@@ -152,14 +154,16 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
     KOREADER_STORE.setSyncOnSleep(!KOREADER_STORE.getSyncOnSleep());
     KOREADER_STORE.saveToFile();
     requestUpdate();
-  } else if (index == IDX_SIGN_UP) {
+  } else if (index == IDX_SIGN_UP || index == IDX_AUTHENTICATE) {
     if (!KOREADER_STORE.hasCredentials()) return;
-    startActivityForResult(
-        std::make_unique<KOReaderAuthActivity>(renderer, mappedInput, KOReaderAuthActivity::Mode::SIGN_UP),
-        [](const ActivityResult&) {});
-  } else if (index == IDX_AUTHENTICATE) {
-    if (!KOREADER_STORE.hasCredentials()) return;
-    startActivityForResult(std::make_unique<KOReaderAuthActivity>(renderer, mappedInput), [](const ActivityResult&) {});
+    const auto mode =
+        index == IDX_SIGN_UP ? KOReaderAuthActivity::Mode::SIGN_UP : KOReaderAuthActivity::Mode::AUTHENTICATE;
+    auto auth = makeUniqueNoThrow<KOReaderAuthActivity>(renderer, mappedInput, mode);
+    if (!auth) {
+      LOG_ERR("SETTINGS", "OOM: KOReaderAuthActivity");
+      return;
+    }
+    startActivityForResult(std::move(auth), [](const ActivityResult&) {});
   }
 }
 

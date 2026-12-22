@@ -510,11 +510,15 @@ void SettingsActivity::toggleSelectedSetting() {
     case SettingAction::StatsDayStart:
       editor.openDayStartPicker();
       break;
-    case SettingAction::SyncStats:
-      startActivityForResult(
-          std::make_unique<StatsSyncActivity>(renderer, mappedInput, StatsSyncActivity::Origin::Settings),
-          [](const ActivityResult&) { SETTINGS.saveToFile(); });
+    case SettingAction::SyncStats: {
+      auto activity = makeUniqueNoThrow<StatsSyncActivity>(renderer, mappedInput, StatsSyncActivity::Origin::Settings);
+      if (!activity) {
+        LOG_ERR("SETTINGS", "OOM: StatsSyncActivity");
+        return;
+      }
+      startActivityForResult(std::move(activity), [](const ActivityResult&) { SETTINGS.saveToFile(); });
       return;
+    }
     case SettingAction::Bluetooth: {
       auto activity = makeUniqueNoThrow<BleSettingsActivity>(renderer, mappedInput);
       if (!activity) {
@@ -524,10 +528,15 @@ void SettingsActivity::toggleSelectedSetting() {
       startActivityForResult(std::move(activity), [](const ActivityResult&) { SETTINGS.saveToFile(); });
       return;
     }
-    case SettingAction::TextSettings:
-      startActivityForResult(std::make_unique<TextProfileMenuActivity>(renderer, mappedInput),
-                             [this](const ActivityResult&) { rebuildSettings(); });
+    case SettingAction::TextSettings: {
+      auto activity = makeUniqueNoThrow<TextProfileMenuActivity>(renderer, mappedInput);
+      if (!activity) {
+        LOG_ERR("SETTINGS", "OOM: TextProfileMenuActivity");
+        return;
+      }
+      startActivityForResult(std::move(activity), [this](const ActivityResult&) { rebuildSettings(); });
       return;
+    }
     case SettingAction::HyphenationLanguages:
       if (auto activity = makeUniqueNoThrow<HyphenationLanguagesActivity>(renderer, mappedInput)) {
         startActivityForResult(std::move(activity), [](const ActivityResult&) {});

@@ -7,6 +7,7 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <SdSystemDir.h>
 #include <SecureHttpClient.h>
 #include <WiFi.h>
@@ -227,13 +228,20 @@ void EpubReaderTranslationActivity::pollQuickConnect() {
 }
 
 void EpubReaderTranslationActivity::startWifiSelection() {
+  auto wifi = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
+  if (!wifi) {
+    LOG_ERR("XLAT", "OOM: Wi-Fi selection");
+    errorMessage = tr(STR_TRANSLATION_LOW_MEMORY);
+    state = ERROR;
+    requestUpdate();
+    return;
+  }
   state = WIFI_SELECTION;
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
-                         [this](const ActivityResult& result) {
-                           // The list drew over the page behind the panel.
-                           restoreBackgroundPending = true;
-                           onWifiComplete(!result.isCancelled);
-                         });
+  startActivityForResult(std::move(wifi), [this](const ActivityResult& result) {
+    // The list drew over the page behind the panel.
+    restoreBackgroundPending = true;
+    onWifiComplete(!result.isCancelled);
+  });
 }
 
 void EpubReaderTranslationActivity::onExit() {

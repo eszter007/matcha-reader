@@ -107,6 +107,13 @@ SettingRowEditor::EditResult SettingRowEditor::editValue(const SettingInfo& sett
 
 bool SettingRowEditor::launchSharedAction(const SettingAction action) {
   auto resultHandler = [this](const ActivityResult&) { host.saveSettings(); };
+  const auto open = [this](std::unique_ptr<Activity> next, ActivityResultHandler handler) {
+    if (!next) {
+      LOG_ERR("SETTINGS", "OOM: settings sub-screen");
+      return;
+    }
+    activity.startActivityForResult(std::move(next), std::move(handler));
+  };
   auto rebuildOnReturn = [this](const ActivityResult&) { host.commitSettingChange(nullptr); };
 
   switch (action) {
@@ -121,11 +128,10 @@ bool SettingRowEditor::launchSharedAction(const SettingAction action) {
       return true;
     }
     case SettingAction::RemapFrontButtons:
-      activity.startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
+      open(makeUniqueNoThrow<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
       return true;
     case SettingAction::CustomiseStatusBar:
-      activity.startActivityForResult(std::make_unique<StatusBarSettingsActivity>(renderer, mappedInput),
-                                      resultHandler);
+      open(makeUniqueNoThrow<StatusBarSettingsActivity>(renderer, mappedInput), resultHandler);
       return true;
     case SettingAction::ClockSettings:
       if (auto next = makeUniqueNoThrow<ClockSettingsActivity>(renderer, mappedInput)) {
@@ -135,10 +141,10 @@ bool SettingRowEditor::launchSharedAction(const SettingAction action) {
       }
       return true;
     case SettingAction::KOReaderSync:
-      activity.startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
+      open(makeUniqueNoThrow<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
       return true;
     case SettingAction::OPDSBrowser:
-      activity.startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
+      open(makeUniqueNoThrow<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
       return true;
     case SettingAction::Network: {
       auto next = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput, false);
@@ -166,13 +172,13 @@ bool SettingRowEditor::launchSharedAction(const SettingAction action) {
       rebuildLibraryIndex();
       return true;
     case SettingAction::ClearCache:
-      activity.startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
+      open(makeUniqueNoThrow<ClearCacheActivity>(renderer, mappedInput), resultHandler);
       return true;
     case SettingAction::CheckForUpdates:
-      activity.startActivityForResult(std::make_unique<OtaUpdateActivity>(renderer, mappedInput), resultHandler);
+      open(makeUniqueNoThrow<OtaUpdateActivity>(renderer, mappedInput), resultHandler);
       return true;
     case SettingAction::SdFirmwareUpdate:
-      activity.startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
+      open(makeUniqueNoThrow<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
       return true;
     case SettingAction::DownloadFonts: {
       auto fontDownload = makeUniqueNoThrow<FontDownloadActivity>(renderer, mappedInput);
@@ -187,7 +193,7 @@ bool SettingRowEditor::launchSharedAction(const SettingAction action) {
       // Row labels are translated once when the rows are built and don't
       // re-run on Pop (see ActivityManager::loop()), so a language switch
       // needs an explicit rebuild here rather than the generic resultHandler.
-      activity.startActivityForResult(std::make_unique<LanguageSelectActivity>(renderer, mappedInput), rebuildOnReturn);
+      open(makeUniqueNoThrow<LanguageSelectActivity>(renderer, mappedInput), rebuildOnReturn);
       return true;
     case SettingAction::KeyboardLayouts:
       if (auto next = makeUniqueNoThrow<KeyboardLayoutsActivity>(renderer, mappedInput)) {
