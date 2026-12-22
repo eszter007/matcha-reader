@@ -97,6 +97,22 @@ TEST_F(ReadingPaceFile, SavesAndLoadsBothSpeeds) {
   EXPECT_EQ(loaded.secondsForChars(300), 60);
 }
 
+TEST_F(ReadingPaceFile, AFailedSaveKeepsTheOldFile) {
+  ReadingPace pace;
+  for (int i = 0; i < 5; i++) pace.addPage(60, 10, 300);
+  pace.save("/pace.bin");
+  for (int i = 0; i < 5; i++) pace.addPage(180, 10, 300);
+  for (bool* fault : {&HalFileTest::failNextWrite, &HalFileTest::failNextClose, &HalFileTest::failNextReplace}) {
+    *fault = true;
+    pace.save("/pace.bin");
+    EXPECT_FALSE(*fault);
+    ReadingPace loaded;
+    loaded.load("/pace.bin");
+    EXPECT_EQ(loaded.secondsForChars(300), 60);
+    EXPECT_FALSE(Storage.exists("/pace.bin.tmp"));
+  }
+}
+
 TEST_F(ReadingPaceFile, LoadsTheOldFormatWithoutCharacters) {
   // Version 1: magic, pages, seconds, progress -- 16 bytes.
   const uint32_t values[3] = {5, 300, 50};

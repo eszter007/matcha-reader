@@ -18,6 +18,7 @@ add_executable(ReaderPlacesTest
   ReaderPlacesTest.cpp
   ${REPO_ROOT}/src/activities/reader/ReaderPlaces.cpp
   ${REPO_ROOT}/src/util/RecentPages.cpp
+  ${REPO_ROOT}/lib/FsHelpers/StagedFile.cpp
   ${REPO_ROOT}/lib/I18n/I18n.cpp
   ${I18N_GEN_DIR}/I18nStrings.cpp
 )
@@ -31,6 +32,7 @@ target_include_directories(ReaderPlacesTest BEFORE PRIVATE
   ${I18N_GEN_DIR}
   ${REPO_ROOT}/src
   ${REPO_ROOT}/src/activities/reader
+  ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/I18n
   ${REPO_ROOT}/lib/Memory
 )

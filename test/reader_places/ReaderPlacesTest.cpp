@@ -95,6 +95,34 @@ TEST_F(ReaderPlacesTest, LinkFileKeepsItsFormat) {
   EXPECT_FALSE(loaded.hasLink());
 }
 
+TEST_F(ReaderPlacesTest, AFailedSaveKeepsTheOldFiles) {
+  places.pushLink({1, 2});
+  places.setJumpOrigin({3, 4, 5, 6, std::nullopt});
+  read(1, 2);
+  places.save(CACHE);
+  const Bytes links = fileBytes(LINKS), jump = fileBytes(JUMP), recent = fileBytes(RECENT);
+  ASSERT_FALSE(links.empty() || jump.empty() || recent.empty());
+
+  places.pushLink({7, 8});
+  places.setJumpOrigin({7, 8, 9, 10, std::nullopt});
+  read(7, 8);
+  for (const std::string& path : {LINKS, JUMP, RECENT}) {
+    const Bytes before = fileBytes(path);
+    for (std::string* fault : {&fake::failWritePath, &fake::failClosePath, &fake::failRenameFrom}) {
+      *fault = path + ".tmp";
+      places.save(CACHE);
+      fault->clear();
+      EXPECT_EQ(fileBytes(path), before) << path;
+      EXPECT_FALSE(fake::files.count(path + ".tmp")) << path;
+      EXPECT_FALSE(fake::files.count(path + ".bak")) << path;
+    }
+  }
+  places.save(CACHE);
+  EXPECT_NE(fileBytes(LINKS), links);
+  EXPECT_NE(fileBytes(JUMP), jump);
+  EXPECT_NE(fileBytes(RECENT), recent);
+}
+
 TEST_F(ReaderPlacesTest, UnusableLinkFilesAreDroppedWhole) {
   for (const Bytes& bytes : {Bytes{}, Bytes{0}, Bytes{1, 1, 0, 2},                   // empty, no links, cut short
                              Bytes{4, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1},  // too deep

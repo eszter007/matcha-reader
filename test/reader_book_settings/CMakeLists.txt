@@ -1,6 +1,7 @@
 add_executable(ReaderBookSettingsTest
   ReaderBookSettingsTest.cpp
   ${REPO_ROOT}/src/activities/reader/ReaderBookSettings.cpp
+  ${REPO_ROOT}/lib/FsHelpers/StagedFile.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
 )
 
@@ -14,6 +15,7 @@ target_include_directories(ReaderBookSettingsTest PRIVATE
   ${REPO_ROOT}/src/activities/reader
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/Epub
+  ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/lib/Serialization
   ${REPO_ROOT}/lib/Utf8

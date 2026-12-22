@@ -1,0 +1,24 @@
+#pragma once
+
+enum class StrId {
+  STR_GEMINI_MODEL_CUSTOM,
+  STR_XLAT_LANG_EN,
+  STR_XLAT_LANG_DE,
+  STR_XLAT_LANG_FR,
+  STR_XLAT_LANG_ES,
+  STR_XLAT_LANG_IT,
+  STR_XLAT_LANG_PT,
+  STR_XLAT_LANG_NL,
+  STR_XLAT_LANG_HU,
+  STR_XLAT_LANG_PL,
+  STR_XLAT_LANG_RU,
+  STR_XLAT_LANG_UK,
+  STR_XLAT_LANG_JA,
+  STR_XLAT_LANG_ZH,
+  STR_XLAT_LANG_KO
+};
+
+struct FakeI18n {
+  const char* get(StrId) const { return ""; }
+};
+inline FakeI18n I18N;

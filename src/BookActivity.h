@@ -1,12 +1,12 @@
 #pragma once
 
 #include <HalStorage.h>
+#include <StagedFile.h>
 
 #include <string>
 #include <vector>
 
 #include "BookStats.h"
-#include "util/StagedFile.h"
 
 // Each book's reading history across every device on the sync account, as the server's per-book
 // activity (GET /api/v1/stats/activity/books) tells it: when it was started and finished, and every

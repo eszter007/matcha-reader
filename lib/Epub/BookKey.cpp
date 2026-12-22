@@ -4,6 +4,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <StagedFile.h>
 #include <esp_random.h>
 #include <wolfssl/wolfcrypt/aes.h>
 #include <wolfssl/wolfcrypt/hash.h>
@@ -76,24 +77,8 @@ bool write(const std::string& bookPath, const uint8_t* key, const size_t keyLen,
     LOG_ERR("BKEY", "Wrap failed");
     return false;
   }
-  // Stage and swap: a torn write must not replace a working key with garbage.
-  const std::string path = keyPath(bookPath);
-  const std::string tmp = path + ".tmp";
-  {
-    HalFile f;
-    bool written = false;
-    if (Storage.openFileForWrite("BKEY", tmp, f)) {
-      written = f.write(file, fileLen) == fileLen;
-      // The close writes the size, so it can fail too.
-      written = f.close() && written;
-    }
-    if (!written) {
-      LOG_ERR("BKEY", "Write failed: %s", tmp.c_str());
-      Storage.remove(tmp.c_str());
-      return false;
-    }
-  }
-  return Storage.replaceFile(tmp.c_str(), path.c_str());
+  // A torn write must not replace a working key.
+  return StagedFile::save("BKEY", keyPath(bookPath), file, fileLen);
 }
 
 size_t read(const std::string& bookPath, uint8_t (&key)[MAX_KEY_LEN], int64_t* expiresAt) {
@@ -101,7 +86,7 @@ size_t read(const std::string& bookPath, uint8_t (&key)[MAX_KEY_LEN], int64_t* e
   size_t got = 0;
   {
     HalFile f;
-    if (!Storage.openFileForRead("BKEY", keyPath(bookPath), f)) return 0;
+    if (!StagedFile::openForRead("BKEY", keyPath(bookPath), f)) return 0;
     const int n = f.read(file, sizeof(file));
     if (n <= 0) return 0;
     got = static_cast<size_t>(n);

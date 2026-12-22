@@ -1,24 +1,18 @@
 #pragma once
 
 #include <HalStorage.h>
-#include <Logging.h>
+#include <StagedFile.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
-
-#include "util/StagedFile.h"
 
 namespace ProgressFile {
 
 // Opens a book's progress.bin. When it is missing, a save a power cut interrupted may have left
 // the previous one as progress.bin.bak (see writeAtomic): that is put back and opened.
 inline bool openForRead(const char* tag, const std::string& cachePath, HalFile& f) {
-  const std::string path = cachePath + "/progress.bin";
-  if (Storage.openFileForRead(tag, path, f)) return true;
-  const std::string backup = path + ".bak";
-  if (!Storage.exists(backup.c_str()) || !Storage.recoverWrittenFile(path.c_str())) return false;
-  return Storage.openFileForRead(tag, path, f);
+  return StagedFile::openForRead(tag, cachePath + "/progress.bin", f);
 }
 
 // Two layouts share progress.bin. Stock CrossPoint writes 4, 6 or 10 bytes: spine, page,
@@ -101,14 +95,7 @@ inline SavedSpot readSavedSpot(const std::string& cachePath) {
 // could neither rewrite nor clear (issue #2275). A cut during the swap leaves progress.bin.bak, which openForRead()
 // puts back. True only when the new progress.bin is in place.
 inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, const size_t len) {
-  const std::string path = cachePath + "/progress.bin";
-  StagedFile file;
-  if (!file.open("PRG", path, path + ".tmp")) {
-    LOG_ERR("PRG", "Could not open temp progress file for write: %s", path.c_str());
-    return false;
-  }
-  file.put(data, len);
-  return file.commit();
+  return StagedFile::save("PRG", cachePath + "/progress.bin", data, len);
 }
 
 }  // namespace ProgressFile
