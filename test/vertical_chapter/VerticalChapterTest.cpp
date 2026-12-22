@@ -4,6 +4,7 @@
 #include <Epub/VerticalSection.h>
 #include <Epub/blocks/ImageBlock.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Utf8.h>
 #include <gtest/gtest.h>
@@ -694,6 +695,30 @@ TEST_F(VerticalChapter, SourceLineEndsAreColumnsOnlyWhereWhiteSpaceIsKept) {
   EXPECT_EQ(columns(), (Columns{"0:one two", "0:three", "0:四"}));
 }
 
+// The largest block a page read can use.
+struct LowHeap {
+  explicit LowHeap(const size_t bytes = 1024) { fake::largestBlock = bytes; }
+  ~LowHeap() { fake::largestBlock = size_t{1} << 30; }
+};
+
+// With PSRAM the buffers of a page come from there, so little internal RAM does not stop a page read.
+TEST_F(VerticalChapter, APageIsReadIntoPsram) {
+  std::string text;
+  for (int i = 0; i < 250; i++) text += "あ";
+  build("<p>" + text + "</p><img src=\"a.png\"/>");
+  ASSERT_GE(section->pageCount, 3);
+  {
+    const LowHeap lowHeap;
+    EXPECT_EQ(section->getPage(0), nullptr);
+    EXPECT_TRUE(section->lastReadHeapRefused());
+  }
+  ESP.maxAllocHeap = 1024;
+  const VerticalPage* page = section->getPage(0);
+  ESP.maxAllocHeap = UINT32_MAX;
+  ASSERT_NE(page, nullptr);
+  EXPECT_GT(page->glyphs.size(), 50u);
+}
+
 // A count that runs past the end of the cache is damage, so the reader rebuilds the chapter instead of
 // waiting for more memory.
 TEST_F(VerticalChapter, ADamagedPageIsNotLowMemory) {
@@ -724,10 +749,7 @@ TEST_F(VerticalChapter, ADamagedPageIsNotLowMemory) {
     out.write(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
   };
 
-  struct LowHeap {
-    LowHeap() { ESP.maxAllocHeap = 1024; }
-    ~LowHeap() { ESP.maxAllocHeap = UINT32_MAX; }
-  } lowHeap;
+  const LowHeap lowHeap;
   ASSERT_NE(section->getPage(1), nullptr);
   rewrite(4096);
   EXPECT_EQ(section->getPage(0), nullptr);
