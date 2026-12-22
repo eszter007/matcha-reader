@@ -382,9 +382,6 @@ bool CoverLibraryActivity::stepLibraryScan() {
                          result->coverKnownAbsent);
       }
       const bool completed = result->completed;
-      if (matches && completed && !result->hasGridThumb && !result->coverKnownAbsent) {
-        CoverWorker::noteRetryableFailure(book.path);
-      }
       coverWorker_.consumeResult();
       if (matches && completed) scan_.thumbIndex++;
       return false;

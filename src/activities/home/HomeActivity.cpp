@@ -142,7 +142,7 @@ void HomeActivity::fillCoverGridFromLibrary() {
 
 void HomeActivity::resolveGridCoverPaths() {
   for (auto& book : recentBooks) {
-    if (!book.coverBmpPath.empty()) continue;
+    if (!book.coverBmpPath.empty() || CoverWorker::knownCoverless(book.path)) continue;
     // Constructors only derive cache paths; no metadata parsing or image generation.
     // Keep these large objects off the task stack and release each before the next book.
     if (FsHelpers::hasReflowableBookExtension(book.path)) {
@@ -198,7 +198,7 @@ void HomeActivity::postNextCoverJob(const int coverHeight) {
     const bool coverMissing =
         !coverIsThumb || !FsHelpers::hasCurrentThumbBmp(
                              "HOME", UITheme::getCoverThumbPath(book.coverBmpPath, coverHeight), THUMB_BMP_FORMAT);
-    if (!coverMissing || CoverWorker::failedThisSession(book.path)) {
+    if (!coverMissing || CoverWorker::failedThisSession(book.path) || CoverWorker::knownCoverless(book.path)) {
       coverScanIndex_++;
       continue;
     }
@@ -253,8 +253,9 @@ void HomeActivity::applyCoverResult() {
       live->coverBmpPath = coverPath;
       RECENT_BOOKS.updateBook(path, live->title, live->author, coverPath);
     } else if (knownAbsent) {
-      // Genuinely no cover in the book: a permanent fact, worth recording so later visits stop
-      // re-parsing it.
+      // Genuinely no cover in the book: draw the placeholder instead of looking for a thumbnail.
+      // An empty path also means "not made yet", so knownCoverless() is what stops later visits
+      // from parsing the book again.
       RECENT_BOOKS.updateBook(path, live->title, live->author, "");
       live->coverBmpPath.clear();
     } else {
@@ -262,7 +263,6 @@ void HomeActivity::applyCoverResult() {
       // would turn one low-heap moment into a permanent verdict: the entry loses its path, the
       // "is it missing?" test above skips it from then on, and the cover never comes back.
       LOG_ERR("HOME", "Cover thumb failed for %s; keeping path to retry", path.c_str());
-      if (completed) CoverWorker::noteRetryableFailure(path);
     }
   }
   if (completed) coverScanIndex_++;

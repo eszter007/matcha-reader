@@ -75,7 +75,8 @@ class CoverWorker {
   // The finished job, or nullptr while none is waiting. Clears the slot, so each result is
   // delivered exactly once.
   Result* takeResult() { return result_.pending ? &result_ : nullptr; }
-  void consumeResult() { result_.pending = false; }
+  // Also remembers a job that ran its course without a thumbnail, for the two checks below.
+  void consumeResult();
 
   // A cached cover thumb is only usable when it is exactly the requested height -- earlier builds
   // generated aspect-fill thumbs that could come out TALLER than requested (e.g. 232px for a
@@ -87,8 +88,10 @@ class CoverWorker {
   // verdict (a protected book missing its key, a decode that did not fit). Each attempt releases
   // every font cache ahead of the decode and the next render reloads them from SD, so such a
   // book is retried after the next boot rather than on every visit. RAM only: nothing persists.
-  static void noteRetryableFailure(const std::string& path);
   static bool failedThisSession(const std::string& path);
+  // A job this session found no cover to convert (Result::coverKnownAbsent). For Home, which has
+  // no record of it; the Library keeps one in library.idx and needs its own job to write it.
+  static bool knownCoverless(const std::string& path);
 
  private:
   static void trampoline(void* ctx);
