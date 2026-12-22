@@ -146,6 +146,10 @@ class SdCardFontSystem {
   /// layout, drawing and the settings preview alike, or they disagree about both face and size.
   int effectiveReaderFontId(CjkScript script) const;
 
+  /// The companion that supplies the Latin letters of a CJK book whose reader font has none; 0 when
+  /// the reader font has them, or no companion is loaded. Saved pages hold its glyph widths.
+  int borrowedReaderFontId(CjkScript script) const;
+
   /// True when the currently selected reader font covers the codepoint. Built-in fonts are
   /// treated as Latin-complete and CJK-less (their CJK subset is a degraded fallback, not
   /// proper coverage).

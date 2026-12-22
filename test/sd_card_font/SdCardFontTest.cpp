@@ -851,6 +851,28 @@ TEST(SdCardFontTest, StylesWithTheSameCoverageAddNoAllocation) {
   EXPECT_EQ((sparseRuns().size() + 31) / 32 * 6, trace.sizes[2]);
 }
 
+// Another font draws a character this one lacks, so the replacement glyph's width must not stand for it.
+TEST(SdCardFontTest, AMissingCharacterHasNoAdvance) {
+  makeFont();
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  EXPECT_EQ(2, font.buildAdvanceTable(("1 " + page(FIRST, 1)).c_str(), 1));
+  EXPECT_EQ(0, font.getAdvance('1', 0));
+  EXPECT_EQ(0, font.getAdvance(' ', 0));
+  EXPECT_EQ(32 << 4, font.getAdvance(FIRST, 0));
+}
+
+// All kanji share one advance. A kanji the font lacks must not be the one it is read from.
+TEST(SdCardFontTest, TheSharedKanjiAdvanceComesFromAKanjiTheFontHas) {
+  makeFont();
+  put32(64, 0x4E10);
+  put32(68, 0x4E10 + GLYPHS - 2);
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  EXPECT_EQ(1, font.buildAdvanceTable((page(0x4E00, 1) + page(0x4E10, 1)).c_str(), 1));
+  EXPECT_EQ(32 << 4, font.getAdvance(0x4E10, 0));
+}
+
 TEST(SdCardFontTest, RunsAboveTheBmpAreLookedUpOnTheCard) {
   makeFont();
   put32(76, 0x20000);

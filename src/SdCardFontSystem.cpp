@@ -1422,6 +1422,12 @@ int SdCardFontSystem::companionFontId() const {
   return fallback.empty() ? 0 : fallbackManager_.getFontId(fallback);
 }
 
+int SdCardFontSystem::borrowedReaderFontId(const CjkScript script) const {
+  if (script == CjkScript::None || selectedFontCovers('a')) return 0;
+  const int companion = companionFontId();
+  return companion == effectiveReaderFontId(script) ? 0 : companion;
+}
+
 bool SdCardFontSystem::selectedFontCovers(const uint32_t cp) const {
   const std::string& selected = manager_.currentFamilyName();
   if (selected.empty()) {

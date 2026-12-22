@@ -109,7 +109,7 @@ class GfxRenderer : public FixedWidthRenderer {
     return advance > 0;
   }
 
-  bool isSdCardFont(const int font) const { return emOf(font) == 27; }
+  bool measuresFromSdTable(const int font) const { return emOf(font) == 27; }
   // Stands in for shaping: an Indic word is drawn in the form layout measured. A word with a danda
   // gets a wider form, one with a double danda a narrower one, and one with a ZWNJ none. The 12 pt
   // font has no forms at all.

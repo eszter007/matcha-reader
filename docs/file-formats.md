@@ -180,6 +180,15 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 135 (fork numbering)
+
+Binary layout unchanged. A character that the reader font lacks is laid out with its width in the font that draws it.
+In a Japanese `.cpfont` without Latin letters (UD Digi Kyokasho) every Latin and Hebrew word had an estimated width,
+which left large gaps; a font with a replacement glyph gave each such character the width of that glyph. For a reader
+font without Latin letters, the `u32` for the publisher fonts is combined with the id of the companion font that
+supplies them, here and in the vertical section cache: a different companion rebuilds the pages. Cached pages are
+rebuilt.
+
 ### Version 134 (fork numbering)
 
 Binary layout unchanged. In a font drawn at a fixed scale (built-in Noto Serif at 16 and 18 pt, an SD card font that

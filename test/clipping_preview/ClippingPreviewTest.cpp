@@ -366,6 +366,20 @@ TEST(ClippingHighlight, LegacySignatureIncludesCharacterAndWordSpacing) {
   EXPECT_NE(readerRenderSpecSignature(spec), original);
 }
 
+TEST(ReaderRenderSpecKey, FollowsTheCompanionFont) {
+  ReaderRenderSpec spec;
+  EXPECT_EQ(spec.extraFontsKey(), 0u);
+  spec.bookFontsSignature = 7;
+  EXPECT_EQ(spec.extraFontsKey(), 7u);
+  const auto alone = readerRenderSpecSignature(spec);
+  spec.companionFontId = 5;
+  const auto key = spec.extraFontsKey();
+  EXPECT_NE(key, 7u);
+  EXPECT_NE(readerRenderSpecSignature(spec), alone);
+  spec.companionFontId = 6;
+  EXPECT_NE(spec.extraFontsKey(), key);
+}
+
 TEST(SelectionGeometry, KeepsCursorClearOfHintsOnEitherAxis) {
   EXPECT_EQ(selectionGeometry::keepVisible(0, 20, 40, 700), 40);
   EXPECT_EQ(selectionGeometry::keepVisible(735, 20, 40, 700), -15);

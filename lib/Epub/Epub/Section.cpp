@@ -272,7 +272,9 @@ namespace {
 // v133: under white-space: pre or pre-wrap a line end in a table is a space. Binary layout unchanged.
 // v134: small caps in a font drawn at a fixed scale (built-in 16 and 18 pt) take the width of their capitals.
 //       Lines move. Binary layout unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 134;
+// v135: a character the font lacks takes the width it has in the font that draws it. Lines move. The font key
+//       also covers the companion font of a reader font without Latin letters. Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 135;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -344,7 +346,7 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
                          sizeof(pageCount) + sizeof(spec.hyphenationEnabled) + sizeof(spec.embeddedStyle) +
                          sizeof(spec.imageRendering) + sizeof(spec.focusReadingEnabled) + sizeof(spec.honorBookInsets) +
                          sizeof(spec.furiganaEnabled) + sizeof(spec.characterSpacing) +
-                         sizeof(spec.wordSpacingPercent) + sizeof(uint8_t) + sizeof(spec.bookFontsSignature) +
+                         sizeof(spec.wordSpacingPercent) + sizeof(uint8_t) + sizeof(spec.extraFontsKey()) +
                          sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
       "Header size mismatch");
   // Written as the incomplete sentinel; finalizeBuild() patches it to
@@ -367,7 +369,7 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
   serialization::writePod(file, spec.wordSpacingPercent);
   // Patterns change the layout, and a pack can be installed (or fail to load) after a build.
   serialization::writePod(file, static_cast<uint8_t>(Hyphenator::hasPatterns()));
-  serialization::writePod(file, spec.bookFontsSignature);
+  serialization::writePod(file, spec.extraFontsKey());
   serialization::writePod(file, pageCount);  // Placeholder for page count (will be initially 0, patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for LUT offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for anchor map offset (patched later)
@@ -413,7 +415,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     int8_t fileCharacterSpacing;
     uint8_t fileWordSpacingPercent;
     uint8_t fileHyphenationPatterns;
-    uint32_t fileBookFontsSignature;
+    uint32_t fileExtraFontsKey;
     serialization::readPod(file, fileFontId);
     serialization::readPod(file, fileLineCompression);
     serialization::readPod(file, fileExtraParagraphSpacing);
@@ -430,7 +432,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     serialization::readPod(file, fileCharacterSpacing);
     serialization::readPod(file, fileWordSpacingPercent);
     serialization::readPod(file, fileHyphenationPatterns);
-    serialization::readPod(file, fileBookFontsSignature);
+    serialization::readPod(file, fileExtraFontsKey);
     Hyphenator::setPreferredLanguage(epub->getLanguage(), spec.hyphenationEnabled);
     const uint8_t hyphenationPatterns = Hyphenator::hasPatterns() ? 1 : 0;
 
@@ -442,7 +444,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
         spec.imageRendering != fileImageRendering || spec.focusReadingEnabled != fileFocusReadingEnabled ||
         spec.honorBookInsets != fileHonorBookInsets || furiganaCacheByte(spec) != fileFurigana ||
         spec.characterSpacing != fileCharacterSpacing || spec.wordSpacingPercent != fileWordSpacingPercent ||
-        spec.bookFontsSignature != fileBookFontsSignature || hyphenationPatterns != fileHyphenationPatterns) {
+        spec.extraFontsKey() != fileExtraFontsKey || hyphenationPatterns != fileHyphenationPatterns) {
       // Name the field(s). A mismatch here throws the whole chapter away and rebuilds it, and on a
       // build long enough to be SUSPENDED (which persists a partial) an unexplained rejection is
       // indistinguishable from an infinite rebuild loop -- reported in #209 as the orientation
@@ -483,8 +485,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
         note("characterSpacing", spec.characterSpacing, fileCharacterSpacing);
       if (spec.wordSpacingPercent != fileWordSpacingPercent)
         note("wordSpacing", spec.wordSpacingPercent, fileWordSpacingPercent);
-      if (spec.bookFontsSignature != fileBookFontsSignature)
-        note("bookFonts", spec.bookFontsSignature, fileBookFontsSignature);
+      if (spec.extraFontsKey() != fileExtraFontsKey) note("extraFonts", spec.extraFontsKey(), fileExtraFontsKey);
       if (hyphenationPatterns != fileHyphenationPatterns)
         note("hyphenationPatterns", hyphenationPatterns, fileHyphenationPatterns);
       why[at] = '\0';

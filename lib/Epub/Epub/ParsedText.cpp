@@ -1110,12 +1110,12 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int ba
       (blockStyle.isRtl ? blockStyle.alignment == CssTextAlign::Right : blockStyle.alignment == CssTextAlign::Left);
 
   // Ensure SD card font glyph metrics are loaded before measuring word widths.
-  // For flash-based fonts isSdCardFont() returns false and this block is skipped
+  // For flash-based fonts measuresFromSdTable() returns false and this block is skipped
   // entirely — no heap allocation. For SD card fonts this reads glyph metadata
   // (advanceX only, no bitmaps) for all unique codepoints in this paragraph so
   // that calculateWordWidths() can measure text without on-demand SD I/O.
   const bool hyphenationActive = hyphenationEnabled && !blockStyle.suppressHyphens;
-  if (renderer.isSdCardFont(fontId)) {
+  if (renderer.measuresFromSdTable(fontId)) {
     // Style mask: only ask the SD font to load advances for styles actually
     // used in this paragraph. Style index is the low two bits (regular/bold/
     // italic/bold-italic); the underline bit is irrelevant to advance metrics.
