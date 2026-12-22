@@ -11,6 +11,7 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
+#include "activities/ActivityManager.h"
 #include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiStart.h"
 #include "components/UITheme.h"
@@ -36,7 +37,7 @@ void ClockSyncActivity::onExit() {
   if (shouldTearDownWifiOnExit && WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
-    if (returnToReader) {
+    if (returnToReader && !activityManager.isGoingHome()) {
       silentRestartToReader();
     } else {
       silentRestart();

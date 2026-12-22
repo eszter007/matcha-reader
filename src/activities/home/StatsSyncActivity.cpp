@@ -64,19 +64,23 @@ void StatsSyncActivity::onExit() {
       WiFi.disconnect(false);
       delay(30);
     }
-    switch (origin) {
-      case Origin::Settings:
-        silentRestartToSettings(static_cast<int>(SettingsSection::Insights));
-        break;
-      case Origin::Insights:
-        silentRestartToHomeTab(static_cast<int>(HomeTab::Stats));
-        break;
-      case Origin::ShortcutInReader:
-        silentRestartToReader();
-        break;
-      case Origin::Shortcut:
-        silentRestart();
-        break;
+    if (activityManager.isGoingHome()) {
+      silentRestart();
+    } else {
+      switch (origin) {
+        case Origin::Settings:
+          silentRestartToSettings(static_cast<int>(SettingsSection::Insights));
+          break;
+        case Origin::Insights:
+          silentRestartToHomeTab(static_cast<int>(HomeTab::Stats));
+          break;
+        case Origin::ShortcutInReader:
+          silentRestartToReader();
+          break;
+        case Origin::Shortcut:
+          silentRestart();
+          break;
+      }
     }
     wifistart::reloadFonts(renderer);
   }

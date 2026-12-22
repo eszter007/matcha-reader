@@ -641,7 +641,11 @@ void KOReaderSyncActivity::onExit() {
   if (wifiActivated) {
     WiFi.disconnect(false);
     delay(30);
-    silentRestartToReader();
+    if (activityManager.isGoingHome()) {
+      silentRestart();
+    } else {
+      silentRestartToReader();
+    }
   }
 }
 

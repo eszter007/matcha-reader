@@ -18,6 +18,7 @@
 #include "PanelInput.h"
 #include "SilentRestart.h"
 #include "WifiCredentialStore.h"
+#include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/DictionaryPanel.h"
 #include "components/UITheme.h"
@@ -251,7 +252,11 @@ void EpubReaderTranslationActivity::onExit() {
   if (!hasPreTranslation && WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
-    silentRestartToReader();
+    if (activityManager.isGoingHome()) {
+      silentRestart();
+    } else {
+      silentRestartToReader();
+    }
   }
 }
 
