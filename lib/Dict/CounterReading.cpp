@@ -539,6 +539,15 @@ size_t matchCounter(const std::string_view text) {
   return at;
 }
 
+CounterSpan counterSpan(const std::string_view text, const bool afterDigits) {
+  if (afterDigits) return {0, matchCounter(text)};
+  const size_t numberBytes = kanjiNumberLength(text);
+  uint64_t number = 0;
+  if (numberBytes == 0 || !parseNumber(text.substr(0, numberBytes), number)) return {};
+  const size_t counterBytes = matchCounter(text.substr(numberBytes));
+  return counterBytes > 0 ? CounterSpan{numberBytes, counterBytes} : CounterSpan{};
+}
+
 size_t multiplierLength(const std::string_view text) {
   for (const Multiplier& m : kMultipliers) {
     if (startsWith(text, m.text)) return std::strlen(m.text);

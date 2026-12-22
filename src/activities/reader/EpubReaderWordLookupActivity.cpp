@@ -1697,19 +1697,15 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   std::string digitPrefix = japanese_lookup::splitDigitPrefix(text);
   // Japanese only: Chinese and Cantonese read 3名 by their own dictionaries.
   const bool japanese = std::strcmp(DictIndex::languageFolder(), "jp") == 0;
-  if (digitPrefix.empty() && japanese) {
-    // A kanji number (八歳) the same way, as the scan selected it: only where the dictionary lacks
-    // the whole word (十分, 一人).
-    const size_t numberBytes = CounterReading::kanjiNumberLength(text);
-    const size_t counterBytes =
-        numberBytes > 0 ? CounterReading::matchCounter(std::string_view(text).substr(numberBytes)) : 0;
-    uint64_t number = 0;
+  CounterReading::CounterSpan counter;
+  if (japanese) counter = CounterReading::counterSpan(text, !digitPrefix.empty());
+  if (counter.numberBytes > 0) {
+    // A kanji number (八歳) the same way, as the scan selected it.
     WordLookupResult whole;
-    if (counterBytes > 0 && CounterReading::parseNumber(std::string_view(text).substr(0, numberBytes), number) &&
-        !(WordLookup::lookup(text, 0, whole, /*needDefinition=*/false) &&
-          whole.matchLength >= numberBytes + counterBytes)) {
-      digitPrefix = text.substr(0, numberBytes);
-      text.erase(0, numberBytes);
+    const bool known = WordLookup::lookup(text, 0, whole, /*needDefinition=*/false);
+    if (counter.winsOver(known ? whole.matchLength : 0)) {
+      digitPrefix = text.substr(0, counter.numberBytes);
+      text.erase(0, counter.numberBytes);
     }
   }
 
@@ -1757,7 +1753,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     for (const char c : s) n += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
     return n;
   };
-  size_t counterBytes = digitPrefix.empty() || !japanese ? 0 : CounterReading::matchCounter(text);
+  size_t counterBytes = digitPrefix.empty() ? 0 : counter.counterBytes;
   // The cells the number and counter cover on the page, taken before km becomes キロメートル:
   // the saved card bolds these.
   const int sourceSpan = charCount(digitPrefix) + charCount(text.substr(0, counterBytes));

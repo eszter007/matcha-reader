@@ -45,6 +45,12 @@ class WordSelectionScanTest : public ::testing::Test {
     }
     return out;
   }
+  static std::string wordsOf(const std::string& text) {
+    WordSelectionScan scan;
+    scan.initFromUtf8Text(text);
+    return words(scan);
+  }
+
   ScopedTempDir dir;
 };
 
@@ -103,6 +109,25 @@ TEST_F(WordSelectionScanTest, MarksDoNotLengthenAGrammarMatch) {
   japanese_lookup::grammarAround(scan, 0, nullptr, length, headword, definition, "TEST");
   EXPECT_EQ(length, 2);
   EXPECT_EQ(headword, "");
+}
+
+// After digits the counter is the word, as the lookup shows it, whatever longer word the dictionary has.
+TEST_F(WordSelectionScanTest, ACounterEndsTheWordAfterDigits) {
+  buildDictionary(dir.path(), {{"日", 200, NOUN, "[counter] day"},
+                               {"日中", 220, NOUN, "daytime"},
+                               {"中", 200, NOUN, "middle"},
+                               {"目", 200, NOUN, "eye"}});
+  buildDictionary(dir.path(), {{"日後", 100, NOUN, "Hino"}}, "names");
+  EXPECT_EQ(wordsOf("1日中"), "1日 中");
+  EXPECT_EQ(wordsOf("5日後"), "5日");
+  EXPECT_EQ(wordsOf("3日目"), "3日目");
+  EXPECT_EQ(wordsOf("日中"), "日中");
+}
+
+TEST_F(WordSelectionScanTest, AKanjiNumberTakesItsCounterUnlessTheDictionaryHasTheWord) {
+  buildDictionary(dir.path(), {{"八", 200, NOUN, "eight"}, {"歳", 200, NOUN, "years"}, {"十分", 200, NOUN, "enough"}});
+  EXPECT_EQ(wordsOf("八歳"), "八歳");
+  EXPECT_EQ(wordsOf("十分"), "十分");
 }
 
 }  // namespace

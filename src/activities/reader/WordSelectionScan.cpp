@@ -657,7 +657,7 @@ namespace {
 // the tate-chu-yoko NUL truncation, where a match claimed the cells of the word after an upright
 // "!?" run: the word stayed unselectable on that page for good, since nothing re-examined a
 // cache that looked valid. Rebuilding costs one rescan (~300 ms, once per page).
-constexpr uint32_t WLSCAN_MULTI_MAGIC = 0x424D4C57;  // "WLMB": bumped whenever segmentation changes
+constexpr uint32_t WLSCAN_MULTI_MAGIC = 0x434D4C57;  // "WLMC": bumped whenever segmentation changes
 #ifdef BOARD_HAS_PSRAM
 // Paging back past a few pages finds them still cached. The carry buffer (over 4 KB) is in PSRAM.
 constexpr uint16_t WLSCAN_MAX_PAGES = 32;
@@ -1026,30 +1026,14 @@ void WordSelectionScan::scanOnePosition() {
   // っ-start positions accept exact entries only (see the small-kana skip above): a deinflected
   // hit there is a conjugation fragment (って→う), not the quotative って.
   if (sokuonTeStart && hasMatch && result.deinflected) hasMatch = false;
-  // After digits the counter is one unit with the number even where the dictionary stops short of
-  // it or lacks it: 3日目, 5万円, 5km. Japanese only: Chinese reads 3名 by its own dictionary.
-  if (digitGlyphs > 0 && std::strcmp(DictIndex::languageFolder(), "jp") == 0) {
-    const size_t counterBytes = CounterReading::matchCounter(text);
-    // A name that runs past the counter (日後 of 5日後) gives way to it.
-    const bool nameRunsOn =
-        hasMatch && result.entry.sourceDict == DictIndex::DICT_NAMES && result.matchLength > counterBytes;
-    if (counterBytes > 0 && (!hasMatch || counterBytes > result.matchLength || nameRunsOn)) {
+  // A number and its counter are one word, also where the dictionary stops short of it or lacks it:
+  // 3日目, 5万円, 5km, 八歳. Japanese only: Chinese reads 3名 by its own dictionary.
+  if (std::strcmp(DictIndex::languageFolder(), "jp") == 0) {
+    const CounterReading::CounterSpan counter = CounterReading::counterSpan(text, digitGlyphs > 0);
+    if (counter.winsOver(hasMatch ? result.matchLength : 0)) {
       hasMatch = true;
-      result.matchLength = counterBytes;
-      result.deinflected = false;
-    }
-  } else if (digitGlyphs == 0 && std::strcmp(DictIndex::languageFolder(), "jp") == 0) {
-    // A kanji number with a counter (八歳, 二十人) likewise, unless the dictionary has the whole
-    // word (十分, 一人, 一番).
-    const size_t numberBytes = CounterReading::kanjiNumberLength(text);
-    const size_t counterBytes =
-        numberBytes > 0 ? CounterReading::matchCounter(std::string_view(text).substr(numberBytes)) : 0;
-    uint64_t number = 0;
-    if (counterBytes > 0 && numberBytes + counterBytes > (hasMatch ? result.matchLength : 0) &&
-        CounterReading::parseNumber(std::string_view(text).substr(0, numberBytes), number)) {
-      hasMatch = true;
-      result.matchLength = numberBytes + counterBytes;
-      result.deinflected = false;
+      result = WordLookupResult{};  // the entry of another word
+      result.matchLength = counter.bytes();
     }
   }
   // Declared out here so the push below can record the match's cell span (see GlyphRef::matchLen).
