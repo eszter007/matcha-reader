@@ -154,16 +154,14 @@ std::string BookStats::findMovedHistory(const char* bookPath) {
   std::string found;
   std::string recorded;
   for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
-    // A save can leave a .tmp or .bak file that names the same book.
-    char fileName[32];
-    if (entry.isDirectory() || entry.getName(fileName, sizeof(fileName)) == 0 ||
-        !FsHelpers::checkFileExtension(std::string_view(fileName), ".bin") || !readRecordedPath(entry, recorded)) {
-      continue;
-    }
+    // Also a .tmp or .bak file: after a power cut it can be all there is of a history.
+    if (entry.isDirectory() || !readRecordedPath(entry, recorded)) continue;
     entry.close();
     if (baseName(statsKey(recorded)) != name || statsKey(recorded) == statsKey(bookPath)) continue;
-    if (Storage.exists(recorded.c_str())) continue;  // still there: a copy, not a move
-    if (!found.empty()) return "";                   // two books of that name are gone: not ours to pick
+    if (Storage.exists(recorded.c_str())) continue;            // still there: a copy, not a move
+    if (statsKey(recorded) == statsKey(found)) continue;       // another file of the same history
+    if (!hasHistory(filePathFor(recorded.c_str()))) continue;  // a leftover that cannot be used
+    if (!found.empty()) return "";                             // two books of that name are gone: not ours to pick
     found = recorded;
   }
   // A history the listing did not reach could be a second match.

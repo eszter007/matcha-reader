@@ -1546,6 +1546,39 @@ TEST_F(StatsTest, SaveLeftoversDoNotReturnAfterAMoveByTheReader) {
   EXPECT_EQ(historyMinutes("/read/a.epub"), 30u);
 }
 
+// A power cut during the save, then the book was moved over USB.
+TEST_F(StatsTest, ACutOffSaveFollowsABookMovedOutsideTheReader) {
+  for (const char* left : {".tmp", ".bak", "both"}) {
+    const std::string name = std::string("/") + left + ".epub";
+    const std::string oldPath = "/books" + name;
+    const std::string newPath = "/moved" + name;
+    openTwiceAndRead(oldPath.c_str());
+    const std::string file = historyFile(oldPath.c_str());
+    if (std::string(left) == "both") {
+      std::filesystem::copy_file(file, file + ".bak");
+      std::filesystem::rename(file, file + ".tmp");
+    } else {
+      std::filesystem::rename(file, file + left);
+    }
+    ASSERT_TRUE(readSession(newPath.c_str())) << left;
+    EXPECT_EQ(historyMinutes(newPath.c_str()), 30u) << left;
+    for (const char* end : {"", ".tmp", ".bak"}) EXPECT_FALSE(std::filesystem::exists(file + end)) << left << end;
+  }
+}
+
+// An unfinished first save holds nothing: it does not make the other book of that name a guess.
+TEST_F(StatsTest, AnUnusableTempIsNotAMovedBook) {
+  putBook("/one/a.epub");
+  openTwiceAndRead("/one/a.epub");
+  openTwiceAndRead("/two/a.epub");
+  removeBook("/one/a.epub");
+  const std::string file = historyFile("/two/a.epub");
+  std::filesystem::rename(file, file + ".tmp");
+  std::filesystem::resize_file(file + ".tmp", std::filesystem::file_size(file + ".tmp") - 1);
+  ASSERT_TRUE(readSession("/moved/a.epub"));
+  EXPECT_EQ(historyMinutes("/moved/a.epub"), 30u);
+}
+
 // Without a finished temp file the previous stats come back, not an empty history.
 TEST_F(StatsTest, UnfinishedStatsTempGivesThePreviousStats) {
   auto& s = READING_STATS_STORE;
