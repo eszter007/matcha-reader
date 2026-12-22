@@ -21,9 +21,7 @@ constexpr uint8_t LEGACY_VERSION = 1;
 constexpr uint8_t LAYOUT_VERSION = 3;
 constexpr uint8_t SYNC_VERSION = 4;
 // Adds offsetsChecked.
-constexpr uint8_t CHECKED_VERSION = 5;
-// No format change: version 5 checked offsets that counted a split Latin phrase from its start in each part.
-constexpr uint8_t VERSION = 6;
+constexpr uint8_t VERSION = 5;
 constexpr char CLIPPINGS_DIR[] = "/.crosspoint/clippings";
 constexpr size_t TEXT_COPY_BUFFER_SIZE = 128;
 constexpr size_t HEADER_STRING_MAX = CLIPPING_TEXT_MAX;
@@ -501,11 +499,10 @@ bool ClippingStore::readFromFile() {
       return false;
     }
     clipping.offsetsChecked = false;
-    if (version >= CHECKED_VERSION && !serialization::tryReadPod(f, clipping.offsetsChecked)) {
+    if (version >= VERSION && !serialization::tryReadPod(f, clipping.offsetsChecked)) {
       LOG_ERR("CLIP", "Clipping file truncated at offset check, record %u: %s", i, path.c_str());
       return false;
     }
-    if (version < VERSION) clipping.offsetsChecked = false;
     clipping.id[sizeof(clipping.id) - 1] = '\0';
     if (f.read(reinterpret_cast<uint8_t*>(clipping.chapterTitle), sizeof(clipping.chapterTitle)) !=
         sizeof(clipping.chapterTitle)) {

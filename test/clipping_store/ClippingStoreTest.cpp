@@ -350,18 +350,8 @@ TEST(ClippingStore, OffsetsCheckedRoundTripsAndOlderFilesAreUnchecked) {
 
   // The same file as version 4, which has no offsetsChecked byte before the chapter title.
   auto& bytes = fake::files.at(storePath())->bytes;
-  const auto v6 = bytes;
-  ASSERT_EQ(bytes[0], 6);
-  // Version 5 has the byte, but checked against another counting.
-  bytes[0] = 5;
-  ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
-  ASSERT_EQ(store.clippingCount(), 2u);
-  EXPECT_FALSE(store.clippingAt(0)->offsetsChecked);
-  EXPECT_FALSE(store.clippingAt(1)->offsetsChecked);
-  std::string text;
-  ASSERT_TRUE(store.readClippingText(1, text));
-  EXPECT_EQ(text, "two");
-  store.unload();
+  const auto v5 = bytes;
+  ASSERT_EQ(bytes[0], 5);
   bytes[0] = 4;
   for (size_t i = bytes.size(); i-- > 1;) {
     if (bytes[i] == 'C' &&
@@ -370,11 +360,12 @@ TEST(ClippingStore, OffsetsCheckedRoundTripsAndOlderFilesAreUnchecked) {
       bytes.erase(bytes.begin() + static_cast<long>(--i));
     }
   }
-  ASSERT_EQ(bytes.size(), v6.size() - 2);
+  ASSERT_EQ(bytes.size(), v5.size() - 2);
   ASSERT_TRUE(store.loadForBook("/book.epub", "Book", "Author", "epub"));
   ASSERT_EQ(store.clippingCount(), 2u);
   EXPECT_FALSE(store.clippingAt(0)->offsetsChecked);
   EXPECT_FALSE(store.clippingAt(1)->offsetsChecked);
+  std::string text;
   ASSERT_TRUE(store.readClippingText(1, text));
   EXPECT_EQ(text, "two");
 

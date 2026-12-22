@@ -1362,12 +1362,13 @@ and read it memory-mapped; other boards read it into PSRAM.
 Vertical section version 170 changed how text offsets are counted in vertical books, and version 176 the offsets in a
 split Latin phrase. Saved places mark offsets counted this way, so older ones are corrected once:
 
-- Clippings file version 6: `offsetsChecked` (see the clipping store below). When a vertical chapter is laid out
+- Clippings file version 5: `offsetsChecked` (see the clipping store below). When a vertical chapter is laid out
   with all its text, each unchecked clipping of it is looked for by its text within 2048 codepoints of its
-  offset. Spaces are not compared. It moves to the nearest place when only one place is nearest, and keeps its
-  end when its start is right, or gets the end of its text when that is later. It is then checked either way. A clipping that moved is uploaded again.
-- Bookmarks JSON: `"oc": 2` beside `"vo"` marks a checked offset. Bookmarks from older files have `true` or no
-  `"oc"`, and those received by sync have none, so they are unchecked. An unchecked one is looked for by its `summary` in
+  offset. Spaces are not compared. It moves to the nearest place when only one place is nearest. When its start is
+  right, it keeps its end, or gets the end of its text when that is later. It is then checked either way. A clipping
+  whose start or end changed is uploaded again.
+- Bookmarks JSON: `"oc": true` beside `"vo"` marks a checked offset. Bookmarks from older files and bookmarks
+  received by sync have no `"oc"`, so they are unchecked. An unchecked one is looked for by its `summary` in
   the same way. One without a summary keeps its offset.
 - `progress.bin`: the fork layout gains byte 13 = 1 (14 bytes). In a book read vertically, a 13-byte file's
   offset is ignored and the saved page number opens the book.
@@ -1390,8 +1391,8 @@ chapter title, text length, and text follow.
 
 Version 5 adds one byte, `offsetsChecked`, after the sync ID. 1 means the offsets are counted as this firmware
 counts them. Records read from version 4 or older, and clippings received by sync, start unchecked (see
-[Saved text offsets in vertical books](#saved-text-offsets-in-vertical-books)). Version 6 has the same fields;
-clippings read from version 5 start unchecked too. Versions 1 to 5 remain readable.
+[Saved text offsets in vertical books](#saved-text-offsets-in-vertical-books)). Versions 1 to 4 remain
+readable.
 
 Stable IDs are saved before upload. A sibling `.deleted` file stores fixed
 65-byte IDs awaiting server acknowledgement. Deletions are queued before the

@@ -18,8 +18,6 @@ constexpr size_t MAX_FILE_BYTES = PersistableStoreBase::READ_FILE_MAX_BYTES;  //
 constexpr size_t LIST_HEAP_HEADROOM = 4096;
 // A heap block's overhead, counted for each string the list allocates.
 constexpr size_t STRING_BLOCK_OVERHEAD = 16;
-// "oc" of a bookmark whose offset counts text as this firmware does. Older files have true or nothing.
-constexpr int OFFSET_COUNTING = 2;
 
 // True when the heap has room for one block of `bytes`. Vectors and strings use plain new, which aborts
 // when it fails (no exceptions).
@@ -116,7 +114,7 @@ BookmarkFile::Loaded BookmarkFile::loadChecked(const std::string& bookPath, std:
     if (!obj["vo"].isNull()) {
       bookmark.visibleTextOffset = obj["vo"] | static_cast<uint32_t>(0);
       bookmark.hasVisibleTextOffset = true;
-      bookmark.offsetChecked = (obj["oc"] | 0) == OFFSET_COUNTING;
+      bookmark.offsetChecked = obj["oc"] | false;
     }
     bookmark.synced = obj["sy"] | false;
   }
@@ -200,7 +198,7 @@ bool write(const std::string& bookPath, const std::vector<BookmarkEntry>& bookma
     obj["pp"] = bookmark.computedChapterProgress;
     if (bookmark.hasVisibleTextOffset) {
       obj["vo"] = bookmark.visibleTextOffset;
-      if (bookmark.offsetChecked) obj["oc"] = OFFSET_COUNTING;
+      if (bookmark.offsetChecked) obj["oc"] = true;
     }
     if (bookmark.synced) {
       obj["sy"] = true;
