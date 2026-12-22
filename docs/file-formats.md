@@ -900,8 +900,8 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 
 ### Version 179
 
-No change to the records. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then the
-later one, for every property. Only `font-weight` followed that before; the others took the later rule. `text-align: left`,
+No change to the records. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then
+one written for vertical text (`.vrtl`), then the later one, for every property. Only `font-weight` followed that before; the others took the later rule. `text-align: left`,
 `start` or `justify` clears a centring rule, `border: none` a frame and `margin: 0` a margin. A `font-size` on `<body>` or `<html>` is ignored, as in horizontal
 text: the reader's font size is the size of the body text. Cached chapters are laid out again.
 

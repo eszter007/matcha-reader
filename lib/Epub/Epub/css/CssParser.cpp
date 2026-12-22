@@ -2052,6 +2052,8 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
   }
   if (!vs.any()) return false;
 
+  vs.verticalScope = verticalScope;
+
   VerticalBlockRule rule;
   rule.style = vs;
   if (selector[0] == '.') {
@@ -2066,7 +2068,10 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
 
   // Merge with an existing entry for the same selector (later record overrides per property).
   for (auto& entry : out) {
-    if (entry.tagHash != rule.tagHash || entry.classHash != rule.classHash) continue;
+    if (entry.tagHash != rule.tagHash || entry.classHash != rule.classHash ||
+        entry.style.verticalScope != verticalScope) {
+      continue;
+    }
     entry.style.apply(vs);
     return true;
   }

@@ -891,7 +891,8 @@ struct TextExtractor {
   }
 
   // What the book's CSS sets on this element itself, as horizontal text resolves it: for each property the most
-  // specific of its rules wins (tag.class over class over tag), then the later one. Its style="" goes over them.
+  // specific of its rules wins (tag.class over class over tag), then one for vertical text alone, then the later one.
+  // Its style="" goes over them.
   CssParser::VerticalBlockStyle resolveStyle(const char* name, const char** atts) const {
     CssParser::VerticalBlockStyle style;
     if (blockStyles && !blockStyles->empty()) {
@@ -903,16 +904,17 @@ struct TextExtractor {
       parser_rules::forEachClass(atts, [&](const std::string_view cls) {
         if (classCount < MAX_CLASSES) classHashes[classCount++] = CssParser::blockSelectorHash(cls.data(), cls.size());
       });
-      CssParser::VerticalBlockStyle bySpecificity[3];  // tag, .class, tag.class
+      CssParser::VerticalBlockStyle byRank[6];  // tag, .class, tag.class, each followed by its vertical-only twin
       for (const auto& rule : *blockStyles) {
         if (rule.tagHash != 0 && rule.tagHash != tagHash) continue;
         if (rule.classHash != 0 &&
             std::find(classHashes, classHashes + classCount, rule.classHash) == classHashes + classCount) {
           continue;
         }
-        bySpecificity[rule.classHash == 0 ? 0 : rule.tagHash == 0 ? 1 : 2].apply(rule.style);
+        const int specificity = rule.classHash == 0 ? 0 : rule.tagHash == 0 ? 1 : 2;
+        byRank[specificity * 2 + (rule.style.verticalScope ? 1 : 0)].apply(rule.style);
       }
-      for (const auto& rules : bySpecificity) style.apply(rules);
+      for (const auto& rules : byRank) style.apply(rules);
     }
     if (const char* own = parser_rules::attribute(atts, "style"); own && *own) style.apply(inlineStyle(own));
     if (parser_rules::isRootFontSize(name)) style.fontScale32 = 0;

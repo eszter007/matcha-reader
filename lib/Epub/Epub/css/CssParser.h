@@ -313,6 +313,8 @@ class CssParser {
     // text-indent, when indentSet: a paragraph's first column starts this far down. Negative for a hanging indent
     // (negative text-indent with a padding-top): the other columns start this far down instead.
     float indentEm = 0;
+    // From a rule for vertical text alone (EBPAJ .vrtl): it wins over the others of its specificity.
+    bool verticalScope : 1 = false;
     bool startSet : 1 = false;  // a margin the rule sets, also to 0
     bool beforeSet : 1 = false;
     bool afterSet : 1 = false;
@@ -401,6 +403,7 @@ class CssParser {
     [[nodiscard]] VerticalBlockStyle fontSlotOnly() const {
       VerticalBlockStyle only;
       only.fontSlot = fontSlot;
+      only.verticalScope = verticalScope;
       return only;
     }
   };

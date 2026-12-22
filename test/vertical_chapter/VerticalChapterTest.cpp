@@ -1413,6 +1413,13 @@ TEST_F(VerticalChapter, TheMostSpecificRuleWins) {
   EXPECT_EQ(columns(), (Columns{"3:一", "2:二", "1:三"}));
 }
 
+// A rule for vertical text alone wins over another of its specificity, wherever it is.
+TEST_F(VerticalChapter, ARuleForVerticalTextWinsATie) {
+  build("<p class=\"a\">一</p><p class=\"b\">二</p>",
+        ".vrtl .a{margin-top:3em} .a{margin-top:1em} .vrtl .b{margin-top:3em} p.b{margin-top:2em}");
+  EXPECT_EQ(columns(), (Columns{"3:一", "2:二"}));
+}
+
 // text-align: left, start or justify takes an element out of a centring rule: it starts at the head of the column.
 TEST_F(VerticalChapter, TextAlignLeftClearsCentring) {
   build("<p>一</p><p class=\"l\">二</p><p class=\"j\">三</p><p style=\"text-align:start\">四</p>",
