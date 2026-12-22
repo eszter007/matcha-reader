@@ -453,8 +453,6 @@ bool ImageBlock::hasValidCache() const {
   return readValidCacheHeader(cacheFile, width, height, cachedWidth, cachedHeight);
 }
 
-bool ImageBlock::needsDecode() const { return !imageFailedThisRender(imagePath) && !hasValidCache(); }
-
 void ImageBlock::clearRenderFailures() {
   failedImageCount = 0;
   decodeFailedThisRender = false;
@@ -479,10 +477,6 @@ bool ImageBlock::consumeDeferredDecode() {
 }
 
 void ImageBlock::releaseRenderCache() { releasePxcSlot(); }
-
-void ImageBlock::renderPlaceholder(GfxRenderer& renderer, const int x, const int y) const {
-  renderPlaceholderAt(renderer, x, y, width, height);
-}
 
 // Sized form: render() needs the placeholder to match the geometry it actually drew at, which for
 // a rotated block is the fitted size in the rotated frame, not the stored natural size.

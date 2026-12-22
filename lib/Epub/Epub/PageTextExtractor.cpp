@@ -2,7 +2,6 @@
 
 #include <Utf8.h>
 
-#include "Page.h"
 #include "VerticalParsedText.h"
 
 namespace {
@@ -106,19 +105,4 @@ void PageTextExtractor::forEachVerticalPageCharacter(const VerticalPage& page, c
       visitText(EpdFontFamily::REGULAR, text);
     }
   }
-}
-
-std::string PageTextExtractor::fromHorizontalPage(const Page& page) {
-  std::string text;
-  for (const auto& el : page.elements) {
-    if (el->getTag() != TAG_PageLine) continue;
-    const auto& line = static_cast<const PageLine&>(*el);
-    if (!line.getBlock()) continue;
-    const auto& block = line.getBlock();
-    for (uint16_t i = 0; i < block->wordCount(); i++) {
-      if (!text.empty()) text += " ";
-      text += block->wordText(i);
-    }
-  }
-  return text;
 }

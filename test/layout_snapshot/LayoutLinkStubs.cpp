@@ -7,8 +7,6 @@
 ImageBlock::ImageBlock(std::string imagePath, std::string srcPath, int16_t width, int16_t height)
     : imagePath(std::move(imagePath)), srcPath(std::move(srcPath)), width(width), height(height) {}
 void ImageBlock::render(GfxRenderer&, int, int) {}
-void ImageBlock::renderPlaceholder(GfxRenderer&, int, int) const {}
-bool ImageBlock::needsDecode() const { return false; }
 bool ImageBlock::serialize(HalFile&) { return false; }
 std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile&, bool*) { return nullptr; }
 

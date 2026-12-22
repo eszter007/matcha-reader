@@ -766,17 +766,10 @@ struct TextExtractor {
            strcasecmp(name, "title") == 0;
   }
 
-  // std::move()-ing currentText/currentRuns into the sink hands off their heap buffer and leaves
-  // the local variable at capacity 0 -- so without a reserve() right after, the NEXT run/paragraph
-  // has to regrow from scratch via std::string/vector's own doubling, one malloc+free cycle at a
-  // time. For furigana-dense text (ruby annotations on nearly every kanji, e.g. "kyokasho"-style
-  // textbook readings) that's dozens to hundreds of tiny alloc/free cycles per paragraph -- exactly
-  // the kind of churn that fragments a ~220KB heap. These hints are small requests sized for the
-  // common case (a handful of CJK characters / a handful of runs between markup boundaries), not a
-  // correctness requirement -- an unusually long run still grows normally via doubling.
-  static constexpr size_t TEXT_RESERVE_HINT = 128;  // bytes
-  static constexpr size_t RUBY_RESERVE_HINT = 32;   // bytes
-  static constexpr size_t RUNS_RESERVE_HINT = 16;   // elements
+  // Moving rubyBase/rubyAnnotation into a run hands off their heap buffer, so each is reserved again
+  // right after: with furigana on nearly every kanji, regrowing from scratch would be dozens to hundreds of
+  // tiny alloc/free cycles per paragraph. Sized for the common case; a longer reading still grows normally.
+  static constexpr size_t RUBY_RESERVE_HINT = 32;  // bytes
 
   // Headroom to leave behind a growth here, so serving it never takes the last usable block.
   static constexpr uint32_t GROWTH_MARGIN = 2048;
@@ -872,7 +865,7 @@ struct TextExtractor {
     if (currentText.empty()) return;
     blankLineBytes = 0;
     // COPY, don't move, while the heap allows it: moving handed currentText's grown buffer to a
-    // transient RubyRun and restarted this one at TEXT_RESERVE_HINT, so every paragraph re-grew it
+    // transient RubyRun and restarted this one empty, so every paragraph re-grew it
     // by doubling (alloc-copy-free per step, hundreds of times per chapter) -- the main planter of
     // the persistent fragments that shredded maxAlloc on long single-file books. The copy is a
     // transient that coalesces back; currentText's capacity then lives for the whole build. Under
@@ -943,7 +936,7 @@ struct TextExtractor {
                 static_cast<unsigned>(currentRuns.size()), static_cast<unsigned>(totalBytes), ESP.getMaxAllocHeap());
         // By reference: onParagraph moves the individual runs' strings out and clear()s the
         // vector, handing its capacity back -- currentRuns keeps one stable buffer for the
-        // whole build instead of re-growing from RUNS_RESERVE_HINT every paragraph.
+        // whole build instead of re-growing it every paragraph.
         sink->onParagraph(currentRuns, midParagraph);
         LOG_DBG("VSC", "flushParagraph: maxAlloc=%u after onParagraph", ESP.getMaxAllocHeap());
       }
@@ -1901,36 +1894,6 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
     page.texts.push_back(std::move(t));
   }
   return ReadResult::Ok;
-}
-
-// Streams the temp HTML once looking for "<rt", to decide ruby layout geometry (column gap /
-// right padding) before the first paragraph is laid out. The old design scanned the fully
-// accumulated paragraph list for ruby runs; a streaming pipeline has to know up front. A false
-// positive (e.g. "<rt" inside a comment) merely pads columns slightly -- harmless.
-bool fileContainsRubyTag(const std::string& path) {
-  HalFile f;
-  if (!Storage.openFileForRead("VSC", path, f)) return false;
-  uint8_t buf[512];
-  int state = 0;  // matched prefix length of "<rt"
-  int n;
-  while ((n = f.read(buf, sizeof(buf))) > 0) {
-    for (int i = 0; i < n; i++) {
-      const char c = static_cast<char>(buf[i]);
-      if (state == 0) {
-        state = (c == '<') ? 1 : 0;
-      } else if (state == 1) {
-        state = (c == 'r') ? 2 : (c == '<' ? 1 : 0);
-      } else {
-        if (c == 't') {
-          f.close();
-          return true;
-        }
-        state = (c == '<') ? 1 : 0;
-      }
-    }
-  }
-  f.close();
-  return false;
 }
 
 // Concrete sink: feeds each extracted paragraph straight into the column layout, and whenever a
@@ -3013,9 +2976,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   ChapterHtml html;
   const UnpackRequest request{*epub, localPath, renderer};
   if (!html.open("VSC", epub->getCachePath(), spineIndex, &unpackChapter, &request)) return false;
-  // Diagnostic: bisecting a ~10KB drop seen between chapter start and the first paragraph flush --
-  // isolates whether it's the HTML-to-tempfile copy (zip inflate window), the ruby-tag scan, or
-  // XML_ParserCreate's own setup.
+  // Tells the heap that unpacking takes from what XML_ParserCreate takes.
   LOG_DBG("VSC", "after chapter HTML open: maxAlloc=%u", ESP.getMaxAllocHeap());
 
   // Resolve image paths relative to the chapter's directory in the EPUB.

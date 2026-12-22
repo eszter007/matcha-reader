@@ -615,7 +615,6 @@ class VerticalParsedText {
   std::vector<VerticalBlockParams> blockParamsQueue_;  // FIFO, one entry per markBlockStart
   bool blockOpen_ = false;                             // a markBlockStart with no markBlockEnd yet
   VerticalBlockParams activeBlock_;                    // valid while inBox_
-  bool blockContinuationColumn_ = false;               // current column wraps mid-paragraph
   uint8_t listRows_ = 0;  // RubyRun::listRows of the paragraph being placed, capped to the column
   // Geometry snapshot from the last layoutPages() call so finalizePendingPage() (called outside
   // layoutPages) can still close an open box rect on the final page.

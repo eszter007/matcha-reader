@@ -14,8 +14,6 @@
 #include "Kinsoku.h"
 
 namespace {
-constexpr int kNoStyle = 0;
-
 // An inline image glyph: its text is "path\tsrc\twidth\theight", already placed by the layout.
 void drawInlineImage(GfxRenderer& renderer, const VerticalPage& page, const VerticalGlyph& g, const int x,
                      const int y) {

@@ -22,11 +22,8 @@ class ImageBlock final : public Block {
     rotated = r;
     reserveMargin_ = reserveMargin;
   }
-  bool isRotated() const { return rotated; }
 
   bool hasValidCache() const;
-  bool needsDecode() const;
-  void renderPlaceholder(GfxRenderer& renderer, int x, int y) const;
   // Sized form, used by render() so a rotated block's placeholder matches the geometry actually
   // drawn (fitted, in the rotated frame) rather than its stored natural size.
   void renderPlaceholderAt(GfxRenderer& renderer, int x, int y, int w, int h) const;
