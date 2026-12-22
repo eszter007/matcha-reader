@@ -33,11 +33,6 @@
 #endif
 
 namespace {
-constexpr int trackingBetween(const uint32_t leftCp, const uint32_t rightCp, const int8_t tracking) {
-  const auto isSpace = [](const uint32_t cp) { return cp == ' ' || cp == 0xA0 || cp == 0x3000; };
-  return leftCp == 0 || isSpace(leftCp) || isSpace(rightCp) ? 0 : tracking;
-}
-
 /**
  * Resolves the requested style to the best available style in the given SD card font.
  * Falls back gracefully when the font lacks the requested variant.
@@ -91,17 +86,12 @@ VisualText resolveLaidOutText(const GfxRenderer::LaidOutText& text, std::string&
                               BidiUtils::BidiBaseDir baseDir, const std::map<int, EpdFontFamily>& fonts, int fontId,
                               EpdFontFamily::Style style);
 
-// The shaper already applied the font's kerning; letter spacing inside a
-// shaped run would pull marks off their bases. Only a `shaped` string
+// The shaper already applied the font's kerning. Only a `shaped` string
 // (VisualText) holds glyph tokens.
 int8_t kernUnlessShaped(const EpdFontFamily& font, const uint32_t leftCp, const uint32_t rightCp,
                         const EpdFontFamily::Style style, const bool shaped) {
   if (shaped && (shaping::isGlyphToken(leftCp) || shaping::isGlyphToken(rightCp))) return 0;
   return font.getKerning(leftCp, rightCp, style);
-}
-int trackingUnlessShaped(const uint32_t leftCp, const uint32_t rightCp, const int8_t tracking, const bool shaped) {
-  if (shaped && shaping::isGlyphToken(leftCp) && shaping::isGlyphToken(rightCp)) return 0;
-  return trackingBetween(leftCp, rightCp, tracking);
 }
 
 // Appends the shaped visual form of every RTL token in `text` to `shapedOut`.
@@ -1583,7 +1573,8 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
     }
     prevCp = cp;
   }
-  pen256 += fp4::toPixel(prevAdvanceFP) * prevScale;  // final glyph's advance
+  // The final glyph's advance, with its letter spacing as measureVisualText() counts it.
+  if (prevCp != 0) pen256 += textAdvance::withLetterSpacing(fp4::toPixel(prevAdvanceFP), 1, letterSpacing) * prevScale;
   return std::max(0, static_cast<int>((pen256 + 128) / 256));
 }
 
@@ -3264,11 +3255,11 @@ int GfxRenderer::rawSpaceAdvance(const int fontId, const uint32_t leftCp, const 
 }
 
 int GfxRenderer::rawKerning(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
-                            const EpdFontFamily::Style style, const int8_t tracking) const {
+                            const EpdFontFamily::Style style) const {
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
-  const int kernFP = fontIt->second.getKerning(leftCp, rightCp, style);      // 4.4 fixed-point
-  return fp4::toPixel(kernFP) + trackingBetween(leftCp, rightCp, tracking);  // snap 4.4 fixed-point to nearest pixel
+  const int kernFP = fontIt->second.getKerning(leftCp, rightCp, style);  // 4.4 fixed-point
+  return fp4::toPixel(kernFP);                                           // snap 4.4 fixed-point to nearest pixel
 }
 
 int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFamily::Style style,
@@ -3405,7 +3396,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     // matching drawText so measurement and rendering agree exactly.
     if (prevCp != 0) {
       const auto kernFP = kernUnlessShaped(font, prevCp, cp, style, shapedText);  // 4.4 fixed-point kern
-      widthPx += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
+      widthPx += fp4::toPixel(prevAdvanceFP + kernFP);
     }
 
     // A vector (TTF/OTF) face has no resident glyph table: FreeType rasterizes on demand, so
@@ -4249,8 +4240,8 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
 }
 
 int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
-                            const EpdFontFamily::Style style, const int8_t tracking) const {
-  return scaleSigned(rawKerning(fontId, leftCp, rightCp, style, tracking), faceScaleFor(fontId).own);
+                            const EpdFontFamily::Style style) const {
+  return scaleSigned(rawKerning(fontId, leftCp, rightCp, style), faceScaleFor(fontId).own);
 }
 
 bool GfxRenderer::drawsSyntheticSolid(const int fontId, const uint32_t cp, const EpdFontFamily::Style style) const {

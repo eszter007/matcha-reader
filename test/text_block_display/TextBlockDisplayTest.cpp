@@ -74,6 +74,26 @@ TEST(TextBlockDisplay, LinesWithoutComplexScriptStoreNoDisplayRegion) {
   EXPECT_EQ(restored->displayForm(1), nullptr);
 }
 
+TEST(TextBlockDisplay, ADropCapComesBackWithItsWord) {
+  for (const bool opensWord : {true, false}) {
+    TextBlock block({"he", "cat"}, {40, 80}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, BlockStyle(), {},
+                    {}, {}, {}, /*paragraphStartWord=*/0);
+    TextBlock::DropCap cap;
+    cap.cp = 'T';
+    cap.prefixCp = 0x2014;  // —
+    cap.scale = 4;
+    cap.opensWord = opensWord;
+    block.setDropCap(cap);
+    const auto restored = roundTrip(block, "drop-cap.bin");
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->dropCapOpensWord(0), opensWord);
+    EXPECT_FALSE(restored->dropCapOpensWord(1));
+    EXPECT_EQ(restored->dropCapTextBefore(0), opensWord ? "\xE2\x80\x94T" : "\xE2\x80\x94T ");
+  }
+  TextBlock plain({"he"}, {0}, {EpdFontFamily::REGULAR}, {}, {});
+  EXPECT_EQ(plain.dropCapTextBefore(0), "");
+}
+
 TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
   const std::vector<std::string> words = {"\xE0\xA6\x95", "\xE0\xA6\x96"};
   TextBlock block(words, {0, 20}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, BlockStyle(), {}, {}, {},

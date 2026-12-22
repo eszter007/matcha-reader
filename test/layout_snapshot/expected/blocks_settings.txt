@@ -99,11 +99,11 @@ page 3 paragraph=15 item=0 text=1068
 page 4 paragraph=20 item=0 text=1324
   style reader left? letter-spacing=2 ink=0
   line 0,0
-    ¶18:Tracked@1324+7  132:letters@1332+7  228:stand@1340+5  300:apart,@1346+6  383:and@1353+3
+    ¶18:Tracked@1324+7  134:letters@1332+7  232:stand@1340+5  306:apart,@1346+6  391:and@1353+3
   line 0,40
-    0:so@1357+2  42:do@1360+2  77:the@1363+3  115:words,@1367+6  217:on@1374+2  257:both@1377+4  312:lines@1382+5  385:of@1388+2
+    0:so@1357+2  44:do@1360+2  81:the@1363+3  121:words,@1367+6  225:on@1374+2  267:both@1377+4  324:lines@1382+5  399:of@1388+2
   line 0,80
-    0:this@1391+4  56:one.@1396+4
+    0:this@1391+4  58:one.@1396+4
   style reader left? ink=0
   line 0,140
     ¶18:UPPER@1401+5  107:CASE@1407+4  173:BY@1412+2  217:CSS@1415+3

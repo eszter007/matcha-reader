@@ -80,6 +80,43 @@ TEST_F(ReaderClippingsTest, HighlightIsAsWideAsTheScaledText) {
   EXPECT_EQ(renderer.fills, (std::vector<Fill>{{75, 120, 48, 16}}));
 }
 
+// "two" is drawn at double size: its line moves down by one ascender (12 px) and it keeps the line's baseline.
+TEST_F(ReaderClippingsTest, HighlightCoversAnEnlargedWordAndItsLine) {
+  const Page page = horizontalPage({0, -512, 0});
+  page.render(renderer, PAGE.fontId, PAGE.marginLeft, PAGE.marginTop);
+  ASSERT_EQ(renderer.drawnWords.size(), 3u);
+  EXPECT_EQ(renderer.drawnWords[0].y, 132);
+  EXPECT_EQ(renderer.drawnWords[1].y, 120);
+  clip(0, 11);
+  EXPECT_TRUE(clippings.drawHighlights(page, PAGE));
+  // The gaps are as high as the smaller word.
+  EXPECT_EQ(renderer.fills,
+            (std::vector<Fill>{{15, 132, 24, 16}, {39, 132, 6, 16}, {45, 120, 30, 32}, {75, 132, 24, 16}}));
+  EXPECT_EQ(clippings.indexAt(page, PAGE, 20, 125), -1);  // above "one"
+  EXPECT_EQ(clippings.indexAt(page, PAGE, 20, 147), 0);
+  EXPECT_EQ(clippings.indexAt(page, PAGE, 50, 122), 0);
+}
+
+TEST_F(ReaderClippingsTest, HighlightFollowsTheLineWhenRubyIsHidden) {
+  const Page page = horizontalPage({}, {"a", "", ""});
+  clip(0, 3);
+  for (const bool hideRuby : {false, true}) {
+    ClippingPage at = PAGE;
+    at.hideRuby = hideRuby;
+    renderer.fills.clear();
+    renderer.drawnWords.clear();
+    page.render(renderer, at.fontId, at.marginLeft, at.marginTop, hideRuby);
+    EXPECT_TRUE(clippings.drawHighlights(page, at));
+    const int y = hideRuby ? 120 : 126;
+    // The ruby is drawn right after its word.
+    ASSERT_FALSE(renderer.drawnWords.empty());
+    EXPECT_EQ(renderer.drawnWords[0].y, y);
+    EXPECT_EQ(renderer.fills, (std::vector<Fill>{{15, y, 24, 16}}));
+    EXPECT_EQ(clippings.indexAt(page, at, 20, y), 0);
+    EXPECT_EQ(clippings.indexAt(page, at, 20, y - 1), -1);
+  }
+}
+
 TEST_F(ReaderClippingsTest, AnotherChaptersClippingIsNotShown) {
   const Page page = horizontalPage();
   clip(0, 7, SPINE + 1);

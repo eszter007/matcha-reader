@@ -107,6 +107,7 @@ class PageBox final : public PageElement {
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
   bool serialize(HalFile& file) override;
   PageElementTag getTag() const override { return TAG_PageBox; }
+  int16_t getWidth() const { return width; }
   static std::unique_ptr<PageBox> deserialize(HalFile& file, bool* lowMemory = nullptr);
 };
 

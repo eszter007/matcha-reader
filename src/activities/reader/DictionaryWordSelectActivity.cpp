@@ -42,6 +42,12 @@ bool isSelectableToken(const char* text) {
   return false;
 }
 
+// The faces a word is drawn in, as a mask: focus reading adds bold.
+uint8_t drawnStyles(const TextBlock& block, const uint16_t i) {
+  const auto face = static_cast<uint8_t>(block.wordStyle(i)) & 0x03;
+  return static_cast<uint8_t>(1u << face | (block.focusBoundary(i) > 0 ? 1u << (face | EpdFontFamily::BOLD) : 0u));
+}
+
 void indexBuildYield(void*) { vTaskDelay(1); }
 
 // Separates the words of a selection: ASCII spaces and punctuation other than the apostrophe and
@@ -59,16 +65,15 @@ bool separatesWords(const uint32_t cp) {
 
 void DictionaryWordSelectActivity::onEnter() {
   Activity::onEnter();
-  lineHeight = renderer.getLineHeight(fontId);
   if (!lookupText.empty()) {
     // The screen still holds the selection bar and handles; the definition opens over the page.
     {
       RenderLock lock(*this);
       renderer.clearScreen();
       auto scope = renderer.getFontCacheManager()->createPrewarmScope();
-      page->render(renderer, fontId, marginLeft, marginTop);
+      page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
       scope.endScanAndPrewarm();
-      page->render(renderer, fontId, marginLeft, marginTop);
+      page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
     }
     performLookup();
     return;
@@ -95,9 +100,7 @@ void DictionaryWordSelectActivity::onEnter() {
         // The definition opens over the reader's page without this screen ever rendering, so mark
         // the word on that page here: it then reads as selected beside the handles.
         RenderLock lock(*this);
-        const WordBox& word = words[selected];
-        renderer.getFontCacheManager()->prewarmCache(
-            word.fontId, word.text, static_cast<uint8_t>(1u << (static_cast<uint8_t>(word.style) & 0x03)));
+        prewarmWord(words[selected]);
         drawHighlightWithSnapshot();
       }
       requestUpdate();
@@ -118,7 +121,6 @@ void DictionaryWordSelectActivity::onEnter() {
 
 void DictionaryWordSelectActivity::extractWords() {
   words.clear();
-  dropCapWord_ = -1;
   words.reserve(128);
   rowCount = 0;
 
@@ -149,28 +151,18 @@ void DictionaryWordSelectActivity::extractWords() {
     }
 
     bool rowHasWords = false;
-    const int lineFontId = block->getBlockStyle().resolveFontId(fontId);
-    const size_t lineFirstWord = words.size();
-    const bool lineHasDropCap = dropCapWord_ < 0 && block->getDropCap().present();
+    const int afterDropCap = block->getDropCap().present() ? block->firstWordInText(isSelectableToken) : -1;
     const uint16_t lastWordIndex = block->wordCount() > 0 ? static_cast<uint16_t>(block->wordCount() - 1) : 0;
-    const int ascender = renderer.getFontAscenderSize(lineFontId);
-    const int rubyShift = block->getRubyShift(ascender, ruby::horizontalScale(renderer, lineFontId));
     for (uint16_t i = 0; i < block->wordCount(); i++) {
       const char* text = block->wordText(i);
       if (!isSelectableToken(text)) continue;
 
-      WordBox box;
-      box.x = static_cast<int16_t>(line->xPos + block->wordXpos(i) + marginLeft);
-      box.y = static_cast<int16_t>(line->yPos + marginTop + rubyShift);
-      box.style = block->wordStyle(i);
-      box.width = 0;  // measured below, once the advance table is ready
+      WordBox box;  // measured below, once the advance table is ready
       box.row = rowCount;
+      box.index = i;
+      box.line = line;
       box.text = text;
-      // An inline font-size (a <span> inside the block) overrides the block's font for this
-      // word alone, exactly as TextBlock::render resolves it. 0 = no override.
-      const int32_t wordFont = block->wordFont(i);
-      box.fontId = wordFont != 0 ? static_cast<int>(wordFont) : lineFontId;
-      box.scale = block->wordFontScale(i);
+      box.afterDropCap = i == afterDropCap;
       // Link a hyphenated pair as it is discovered: the prefix was remembered when its line ended,
       // and this is the first selectable word of the next line -- the remainder.
       if (pendingHyphen >= 0) {
@@ -189,13 +181,7 @@ void DictionaryWordSelectActivity::extractWords() {
 
       pageText.append(text);
       pageText.push_back(' ');
-      styleMask |= static_cast<uint8_t>(1u << (static_cast<uint8_t>(box.style) & 0x03));
-    }
-    // Only when the line put a word down: its first word is the one missing the letter.
-    if (lineHasDropCap && words.size() > lineFirstWord) {
-      dropCapWord_ = static_cast<int16_t>(lineFirstWord);
-      dropCapCp_ = block->getDropCap().cp;
-      dropCapPrefixCp_ = block->getDropCap().prefixCp;
+      styleMask |= static_cast<uint8_t>(1u << (static_cast<uint8_t>(block->wordStyle(i)) & 0x03));
     }
     if (rowHasWords) {
       rowCount++;
@@ -208,33 +194,38 @@ void DictionaryWordSelectActivity::extractWords() {
   if (styleMask == 0) styleMask = 0x01;  // REGULAR
   renderer.ensureSdCardFontReady(fontId, pageText.c_str(), styleMask);
   for (auto& word : words) {
-    word.width =
-        static_cast<int16_t>(word.scale == TextBlock::WORD_SCALE_ONE
-                                 ? renderer.getTextAdvanceX(word.fontId, word.text, word.style)
-                                 : renderer.getTextWidthScaled(word.fontId, word.text, word.scale, word.style));
+    const LineWordBoxes boxes = lineBoxes(word);
+    const Rect rect = boxes.box(word.index, boxes.width(word.index));
+    word.x = static_cast<int16_t>(rect.x);
+    word.y = static_cast<int16_t>(rect.y);
+    word.width = static_cast<int16_t>(rect.width);
+    word.height = static_cast<int16_t>(rect.height);
   }
 }
 
 // Either half of a hyphenated pair looks up the whole word: "any-" joins the remainder that
 // follows it, "one" joins the prefix before it. The hyphen itself is dropped -- layout put it
-// there, the author did not. Words that are not part of a split are returned untouched, with no
-// allocation.
+// there, the author did not. "HE" after a drop cap T looks up "THE". Any other word is returned
+// untouched, with no allocation.
 const char* DictionaryWordSelectActivity::lookupTextFor(const size_t index, std::string& scratch) const {
-  const WordBox& box = words[index];
-  const WordBox* prefix = nullptr;
+  const WordBox* first = &words[index];
   const WordBox* remainder = nullptr;
-  if (box.joinNext >= 0 && static_cast<size_t>(box.joinNext) < words.size()) {
-    prefix = &box;
-    remainder = &words[static_cast<size_t>(box.joinNext)];
-  } else if (box.joinPrev >= 0 && static_cast<size_t>(box.joinPrev) < words.size()) {
-    prefix = &words[static_cast<size_t>(box.joinPrev)];
-    remainder = &box;
-  } else {
-    return box.text;
+  if (first->joinNext >= 0 && static_cast<size_t>(first->joinNext) < words.size()) {
+    remainder = &words[static_cast<size_t>(first->joinNext)];
+  } else if (first->joinPrev >= 0 && static_cast<size_t>(first->joinPrev) < words.size()) {
+    remainder = first;
+    first = &words[static_cast<size_t>(first->joinPrev)];
   }
-  scratch.assign(prefix->text);
-  if (!scratch.empty() && scratch.back() == '-') scratch.pop_back();
-  scratch.append(remainder->text);
+  const TextBlock& block = *first->line->getBlock();
+  const bool dropCap = first->afterDropCap && block.dropCapOpensWord(first->index);
+  if (!remainder && !dropCap) return first->text;
+  scratch.clear();
+  if (dropCap) WordSelectionScan::encodeUtf8(block.getDropCap().cp, scratch);
+  scratch.append(first->text);
+  if (remainder) {
+    if (!scratch.empty() && scratch.back() == '-') scratch.pop_back();
+    scratch.append(remainder->text);
+  }
   return scratch.c_str();
 }
 
@@ -245,20 +236,13 @@ const DictionaryWordSelectActivity::WordBox* DictionaryWordSelectActivity::joine
   return &words[static_cast<size_t>(other)];
 }
 
-void DictionaryWordSelectActivity::drawWordInverted(const WordBox& word) const {
-  if (word.scale == TextBlock::WORD_SCALE_ONE) {
-    renderer.drawText(word.fontId, word.x, word.y, word.text, false, word.style);
-    return;
-  }
-  // Same baseline correction as TextBlock::render: drawTextScaled puts the baseline at the scaled
-  // ascender, the page keeps the line's own.
-  const int ascender = renderer.getFontAscenderSize(word.fontId);
-  const int y = word.y + ascender - (ascender * word.scale + 128) / TextBlock::WORD_SCALE_ONE;
-  renderer.drawTextScaled(word.fontId, word.x, y, word.text, word.scale, false, word.style);
+LineWordBoxes DictionaryWordSelectActivity::lineBoxes(const WordBox& word) const {
+  return LineWordBoxes(renderer, *word.line, fontId, marginLeft, marginTop, hideRuby);
 }
 
-int DictionaryWordSelectActivity::wordHeight(const WordBox& word) const {
-  return word.fontId == fontId ? lineHeight : renderer.getLineHeight(word.fontId);
+void DictionaryWordSelectActivity::prewarmWord(const WordBox& word) const {
+  renderer.getFontCacheManager()->prewarmCache(lineBoxes(word).fontId(word.index), word.text,
+                                               drawnStyles(*word.line->getBlock(), word.index));
 }
 
 // Index of the word the touch is meant for. A fingertip is not a stylus: a touch between two lines
@@ -267,7 +251,7 @@ int DictionaryWordSelectActivity::wordHeight(const WordBox& word) const {
 int DictionaryWordSelectActivity::wordAt(const int x, const int y) const {
   int distance = 0;
   const int nearest = nearestWord(x, y, distance);
-  return nearest >= 0 && distance <= wordHeight(words[nearest]) ? nearest : -1;
+  return nearest >= 0 && distance <= words[nearest].height ? nearest : -1;
 }
 
 // The word whose box is closest to the point, as the gap to its nearest edge (0 inside).
@@ -278,7 +262,7 @@ int DictionaryWordSelectActivity::nearestWord(const int x, const int y, int& out
   for (int i = 0; i < static_cast<int>(words.size()); i++) {
     const WordBox& word = words[i];
     const int right = word.x + word.width;
-    const int bottom = word.y + wordHeight(word);
+    const int bottom = word.y + word.height;
     const int dx = x < word.x ? word.x - x : (x >= right ? x - right + 1 : 0);
     const int dy = y < word.y ? word.y - y : (y >= bottom ? y - bottom + 1 : 0);
     const int distance = std::max(dx, dy);
@@ -336,20 +320,18 @@ std::string DictionaryWordSelectActivity::miningSentence(const std::string_view 
   int minAdvance = 0;
   for (size_t i = 1; i < words.size(); ++i) {
     if (words[i].row == words[i - 1].row) continue;
-    const int advance = words[i].y - words[i - 1].y;
+    const int advance = words[i].line->yPos - words[i - 1].line->yPos;
     if (advance > 0 && (minAdvance == 0 || advance < minAdvance)) minAdvance = advance;
   }
   const auto breaksBetween = [&](const size_t a, const size_t b) {
     if (minAdvance == 0 || words[a].row == words[b].row) return false;
-    return words[b].y - words[a].y > minAdvance * 13 / 10;
+    return words[b].line->yPos - words[a].line->yPos > minAdvance * 13 / 10;
   };
-  // A drop cap's letter belongs in front of the first word of its line ("I" + "T" = "IT").
+  // A drop cap goes in front of the first word of its line ("I" + "T" = "IT", "A" + "man" = "A man").
   const auto appendWord = [this](std::string& out, const size_t index) {
-    if (static_cast<int>(index) == dropCapWord_) {
-      if (dropCapPrefixCp_ != 0) WordSelectionScan::encodeUtf8(dropCapPrefixCp_, out);
-      WordSelectionScan::encodeUtf8(dropCapCp_, out);
-    }
-    out += words[index].text;
+    const WordBox& word = words[index];
+    if (word.afterDropCap) out += word.line->getBlock()->dropCapTextBefore(word.index);
+    out += word.text;
   };
 
   size_t from = first;
@@ -358,6 +340,14 @@ std::string DictionaryWordSelectActivity::miningSentence(const std::string_view 
   for (size_t i = from; i < first; ++i) {
     appendWord(before, i);
     before += ' ';
+  }
+  if (words[first].afterDropCap) {
+    const TextBlock& block = *words[first].line->getBlock();
+    if (!block.dropCapOpensWord(words[first].index)) {
+      before += block.dropCapTextBefore(words[first].index);
+    } else if (block.getDropCap().prefixCp != 0) {
+      WordSelectionScan::encodeUtf8(block.getDropCap().prefixCp, before);  // the letter is in `surface`
+    }
   }
   std::string after;
   size_t i = last + 1;
@@ -389,13 +379,11 @@ void DictionaryWordSelectActivity::markSelectionForLookup() {
   } else {
     renderer.clearScreen();
     auto scope = renderer.getFontCacheManager()->createPrewarmScope();
-    page->render(renderer, fontId, marginLeft, marginTop);
+    page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
     scope.endScanAndPrewarm();
-    page->render(renderer, fontId, marginLeft, marginTop);
+    page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
   }
-  const WordBox& word = words[selected];
-  renderer.getFontCacheManager()->prewarmCache(word.fontId, word.text,
-                                               static_cast<uint8_t>(1u << (static_cast<uint8_t>(word.style) & 0x03)));
+  prewarmWord(words[selected]);
   drawHighlightWithSnapshot();
   drawHints();
 }
@@ -461,7 +449,7 @@ void DictionaryWordSelectActivity::performLookup() {
     // A lookup of selected text (lookupText) never extracts the page's words, so it has no box.
     if (mappedInput.hasTouch() && selected >= 0 && static_cast<size_t>(selected) < words.size()) {
       const WordBox& box = words[selected];
-      const Rect wordRect{box.x, box.y, box.width, wordHeight(box)};
+      const Rect wordRect{box.x, box.y, box.width, box.height};
       LookupClipHandles handles;
       handles.set(wordRect, wordRect, /*isVertical=*/false);
       definitionView->setClipHandles(handles);
@@ -606,7 +594,7 @@ bool DictionaryWordSelectActivity::drawHighlightWithSnapshot() {
   int hx = word.x - 2;
   int hy = word.y - 2;
   int hw = word.width + 4;
-  int hh = wordHeight(word) + 4;
+  int hh = word.height + 4;
   // Clamp to the panel so save, draw and restore all use the same box.
   if (hx < 0) {
     hw += hx;
@@ -650,15 +638,13 @@ bool DictionaryWordSelectActivity::drawHighlightWithSnapshot() {
   snapshotIdx = saved ? selected : -1;
 
   renderer.fillRect(boxX, boxY, boxW, boxH, true);
-  // word.fontId, NOT the reader's font: the box was measured with the font the page laid this
-  // word out in, so drawing it in a different size spills white glyphs past the black panel and
-  // over the neighbouring words (the page's own ink is only erased inside the box).
-  drawWordInverted(word);
+  // As the page draws it: anything else would leave white ink outside the box or the page's own ink in it.
+  lineBoxes(word).draw(word.index, false);
   if (partner) {
     int px = partner->x - 2;
     int py = partner->y - 2;
     int pw = partner->width + 4;
-    int ph = wordHeight(*partner) + 4;
+    int ph = partner->height + 4;
     if (px < 0) {
       pw += px;
       px = 0;
@@ -669,7 +655,7 @@ bool DictionaryWordSelectActivity::drawHighlightWithSnapshot() {
     }
     if (pw > 0 && ph > 0) {
       renderer.fillRect(px, py, pw, ph, true);
-      drawWordInverted(*partner);
+      lineBoxes(*partner).draw(partner->index, false);
     }
   }
   pageHandles.draw(renderer);
@@ -682,7 +668,7 @@ void DictionaryWordSelectActivity::refreshPageHandles() {
     return;
   }
   const WordBox& box = words[selected];
-  const Rect rect{box.x, box.y, box.width, wordHeight(box)};
+  const Rect rect{box.x, box.y, box.width, box.height};
   pageHandles.set(rect, rect, /*isVertical=*/false);
 }
 
@@ -714,9 +700,7 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
     renderer.writeFramebufferRegion(snapshotX, snapshotY, snapshotW, snapshotH, snapshot.get());
     // The full path's PrewarmScope cleared the glyph cache on exit; batch-load
     // just the highlighted word's glyphs before drawing them white-on-black.
-    renderer.getFontCacheManager()->prewarmCache(
-        words[selected].fontId, words[selected].text,
-        static_cast<uint8_t>(1u << (static_cast<uint8_t>(words[selected].style) & 0x03)));
+    prewarmWord(words[selected]);
     if (drawHighlightWithSnapshot()) {
       drawHints();
       renderer.displayBuffer(HalDisplay::FAST_REFRESH);
@@ -731,9 +715,9 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
   // the in-RAM glyph cache during the real draw.
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
-  page->render(renderer, fontId, marginLeft, marginTop);
+  page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
   scope.endScanAndPrewarm();
-  page->render(renderer, fontId, marginLeft, marginTop);
+  page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
 
   if (!words.empty()) {
     drawHighlightWithSnapshot();

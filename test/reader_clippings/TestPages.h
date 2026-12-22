@@ -5,20 +5,21 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 // One line at (5, 100): "one" at x 0, "two" at 30, "six" at 60, each 24 px wide.
-inline Page horizontalPage() {
+// fonts: a TextBlock font slot per word. ruby: a reading per word.
+inline Page horizontalPage(const std::vector<int32_t>& fonts = {}, std::vector<std::string> ruby = {}) {
   std::vector<TextBlock::SourceRange> ranges(3);
   for (uint32_t i = 0; i < 3; i++) {
     ranges[i].start = i * 4;
     ranges[i].end = i * 4 + 3;
   }
   const std::vector<EpdFontFamily::Style> styles(3, EpdFontFamily::REGULAR);
-  auto block = std::make_unique<TextBlock>(std::vector<std::string>{"one", "two", "six"},
-                                           std::vector<int16_t>{0, 30, 60}, styles, std::vector<uint8_t>{},
-                                           std::vector<uint16_t>{}, BlockStyle(), std::vector<std::string>{},
-                                           std::vector<int32_t>{}, std::vector<TextBlock::LinkSpan>{}, ranges);
+  auto block = std::make_unique<TextBlock>(
+      std::vector<std::string>{"one", "two", "six"}, std::vector<int16_t>{0, 30, 60}, styles, std::vector<uint8_t>{},
+      std::vector<uint16_t>{}, BlockStyle(), std::move(ruby), fonts, std::vector<TextBlock::LinkSpan>{}, ranges);
   Page page;
   page.elements.push_back(std::make_unique<PageLine>(std::move(block), 5, 100));
   return page;

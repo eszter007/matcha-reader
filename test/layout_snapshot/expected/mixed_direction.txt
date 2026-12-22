@@ -171,7 +171,7 @@ page 2 paragraph=14 item=0 text=819
     ¶14:English@819+7  127:in@827+2  163:it.@830+3
   style reader justify?
   line 0,39 drop-cap U+0044 prefix U+0000 at 0,8 scale=6 face=0
-    ¶103:rop@834+3
+    ¶103:rop@834+4
     157:cap@839+3
     213:with@843+4
     275:طويل@856+4
@@ -185,7 +185,7 @@ page 2 paragraph=14 item=0 text=819
     ¶0:that@914+4  48:the@919+3  88:text@923+4  145:goes@928+4  222:around@933+6  312:the@940+3  351:letter.@944+7
   style reader right
   line 0,195 drop-cap U+0052 prefix U+0000 at 0,8 scale=6 face=0
-    ¶181:ight@952+4
+    ¶181:ight@952+5
     238:drop@958+4
     298:cap@963+3
     350:with@967+4

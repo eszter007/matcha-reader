@@ -8,6 +8,7 @@
 
 #include "DictionaryDefinitionActivity.h"
 #include "activities/Activity.h"
+#include "clippings/LineWordBoxes.h"
 #include "clippings/LookupClipHandles.h"
 #include "util/Dictionary.h"
 #include "util/SentenceMining.h"
@@ -19,13 +20,14 @@
 class DictionaryWordSelectActivity final : public Activity {
  public:
   explicit DictionaryWordSelectActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                        std::unique_ptr<Page> page, int marginLeft, int marginTop,
+                                        std::unique_ptr<Page> page, bool hideRuby, int marginLeft, int marginTop,
                                         std::vector<std::string> folderNames, std::string language, int baseFontId,
                                         int lookupAtX = -1, int lookupAtY = -1)
       : Activity("DictionaryWordSelect", renderer, mappedInput),
         lookupAtX(lookupAtX),
         lookupAtY(lookupAtY),
         page(std::move(page)),
+        hideRuby(hideRuby),
         marginLeft(marginLeft),
         marginTop(marginTop),
         fontId(baseFontId),
@@ -69,39 +71,33 @@ class DictionaryWordSelectActivity final : public Activity {
     int16_t x = 0;
     int16_t y = 0;
     int16_t width = 0;
+    int16_t height = 0;
     uint16_t row = 0;
+    uint16_t index = 0;  // in the line's TextBlock
+    // First word of a line with a drop cap, whose letter is drawn outside the text and is in no word.
+    bool afterDropCap = false;
+    const PageLine* line = nullptr;
     const char* text = nullptr;
-    EpdFontFamily::Style style = EpdFontFamily::REGULAR;
-    // The font this word was laid out AND drawn with by the page: the block's own font when it
-    // carries a CSS font-size, or an inline font-size on the word itself. Measuring the box with
-    // one font and repainting the word with another sizes the highlight for text that is not
-    // there -- see drawHighlightWithSnapshot.
-    int fontId = 0;
-    // The 256-based bitmap scale the page drew this word at (a scaled font-size on a single-size
-    // SD-card font); TextBlock::WORD_SCALE_ONE when unscaled.
-    uint16_t scale = TextBlock::WORD_SCALE_ONE;
     // Layout hyphenation splits a word across a line break ("any-" / "one"), and each half reaches
     // this list as its own selectable token. These link the two halves so either one looks up the
     // whole word; -1 when the word is not part of a split. Indices into `words`.
     int16_t joinNext = -1;  // set on the "any-" half: index of the remainder
     int16_t joinPrev = -1;  // set on the "one" half: index of the hyphenated prefix
   };
-  // The word to look up for a box, joining a hyphenated pair back together. Returns a reference
-  // into `scratch` when a join happened, so the caller owns the storage.
+  // The word to look up for a box, with a hyphenated pair joined and the letter of a drop cap put back. Returns a
+  // reference into `scratch` when the text is not the box's own, so the caller owns the storage.
   const char* lookupTextFor(size_t index, std::string& scratch) const;
   // The other half of a hyphenated pair, or nullptr. Both halves are highlighted together: the
   // reader selected one word, and showing only the half they pointed at makes the selection look
   // like it stopped at the line break.
   const WordBox* joinedPartner(size_t index) const;
-  // Draws the word white on black exactly where and at the size the page drew it.
-  void drawWordInverted(const WordBox& word) const;
+  LineWordBoxes lineBoxes(const WordBox& word) const;
+  // Loads the glyphs of a word that is about to be drawn alone.
+  void prewarmWord(const WordBox& word) const;
 
   enum class Popup : uint8_t { None, NotFound, Error };
 
   void extractWords();
-  // Hit-test / highlight height for a word: the line height of its own font when CSS gave it
-  // one, the page's otherwise.
-  int wordHeight(const WordBox& word) const;
   // Touch: drag handles on the highlighted word, as the definition card has, so a hold that
   // finds no entry (or a picker the reader is browsing) can still be dragged into a clipping.
   LookupClipHandles pageHandles;
@@ -117,23 +113,17 @@ class DictionaryWordSelectActivity final : public Activity {
   void drawHints() const;
 
   std::unique_ptr<Page> page;
+  const bool hideRuby;  // the reader draws the page without its ruby
   const int marginLeft;
   const int marginTop;
   // The page's base font, as the reader laid it out: effectiveReaderFontId(), not the raw
   // setting. A book whose script the selected family cannot carry is rendered with a
   // substitute, and measuring the page here with the setting would disagree with the pixels.
   int fontId = 0;
-  int lineHeight = 0;
 
   std::vector<WordBox> words;
   int selected = 0;
   sentencemining::BookContext mining_;
-  // A paragraph's drop cap is drawn outside the text flow, so its letter is in no word: the
-  // first word of that line reads "T" for "IT". Kept here (one per page is the norm) so the
-  // saved sentence gets the letter back. -1 when the page has none.
-  int16_t dropCapWord_ = -1;
-  uint32_t dropCapCp_ = 0;
-  uint32_t dropCapPrefixCp_ = 0;
   // The sentence around the selected word (and its hyphen-split half, if any), as card HTML.
   std::string miningSentence(std::string_view surface) const;
   uint16_t rowCount = 0;

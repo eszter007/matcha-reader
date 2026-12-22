@@ -1,0 +1,46 @@
+# Lines laid out by the real ParsedText with the real GfxRenderer.
+add_executable(LetterSpacingTest
+  LetterSpacingTest.cpp
+  ${REPO_ROOT}/test/gfx_renderer/FontCacheManagerStub.cpp
+  ${REPO_ROOT}/lib/EpdFont/EpdFont.cpp
+  ${REPO_ROOT}/lib/EpdFont/EpdFontFamily.cpp
+  ${REPO_ROOT}/lib/EpdFont/FlashBlobCache.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/BookFontMap.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/CjkBreaks.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/ParsedText.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/WordStore.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/blocks/TextBlock.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/hyphenation/HyphenationCommon.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/hyphenation/HyphenationPack.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/hyphenation/Hyphenator.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/hyphenation/LanguageRegistry.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/hyphenation/LiangHyphenation.cpp
+  ${REPO_ROOT}/lib/GfxRenderer/Bitmap.cpp
+  ${REPO_ROOT}/lib/GfxRenderer/BitmapHelpers.cpp
+  ${REPO_ROOT}/lib/GfxRenderer/GfxRenderer.cpp
+  ${REPO_ROOT}/lib/Memory/BuildScratch.cpp
+  ${REPO_ROOT}/lib/MiniBidi/BidiUtils.cpp
+  ${REPO_ROOT}/lib/MiniBidi/minibidi.c
+  ${REPO_ROOT}/lib/Utf8/IndicReorder.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
+)
+target_include_directories(LetterSpacingTest PRIVATE
+  ${REPO_ROOT}/test/gfx_renderer/stubs
+  ${REPO_ROOT}/test/gfx_renderer
+  ${REPO_ROOT}/test/common/hal_memory
+  ${REPO_ROOT}/test/common/hal_storage
+  ${REPO_ROOT}/test/common/logging
+  ${REPO_ROOT}/lib
+  ${REPO_ROOT}/lib/EpdFont
+  ${REPO_ROOT}/lib/Epub
+  ${REPO_ROOT}/lib/Epub/Epub
+  ${REPO_ROOT}/lib/FsHelpers
+  ${REPO_ROOT}/lib/GfxRenderer
+  ${REPO_ROOT}/lib/ImageOps/include
+  ${REPO_ROOT}/lib/Memory
+  ${REPO_ROOT}/lib/MiniBidi
+  ${REPO_ROOT}/lib/Serialization
+  ${REPO_ROOT}/lib/Utf8
+)
+target_link_libraries(LetterSpacingTest PRIVATE crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(LetterSpacingTest)

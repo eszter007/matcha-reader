@@ -836,6 +836,61 @@ TEST_F(DropCapTest, TheLetterLeavesTheTextFlow) {
   EXPECT_EQ(stubLineWords[0][0], "e");
 }
 
+// The letter of "The" belongs to the first word left in the text; "A" is a word of its own.
+TEST_F(DropCapTest, KnowsWhetherTheLetterStartsTheFirstWord) {
+  struct Case {
+    const char* css;
+    const char* span;  // text of an enlarged span that opens the paragraph
+    const char* text;
+    const char* firstWord;
+    bool opensWord;
+    TextBlock::SourceRange range;
+  };
+  const Case cases[] = {
+      {"p::first-letter { font-size: 300%; }\n", nullptr, "The cat ", "he", true, {0, 3}},
+      {"p::first-letter { font-size: 300%; }\n", nullptr, "A man ", "man", false, {2, 5}},
+      {".let { font-size: 300%; }\n", "T", "he cat ", "he", true, {1, 3}},
+      {".let { font-size: 300%; }\n", "A", " man ", "man", false, {2, 5}},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.text);
+    lines.clear();
+    makeParser(c.css);
+    parser->insideBody = true;
+    openParagraph();
+    if (c.span) feedSpan("let", c.span);
+    ChapterHtmlSlimParser::characterData(parser.get(), c.text, static_cast<int>(strlen(c.text)));
+    layout();
+    ASSERT_FALSE(lines.empty());
+    const TextBlock& line = *lines[0];
+    ASSERT_TRUE(line.getDropCap().present());
+    ASSERT_STREQ(line.wordText(0), c.firstWord);
+    EXPECT_EQ(line.dropCapOpensWord(0), c.opensWord);
+    EXPECT_FALSE(line.dropCapOpensWord(1));
+    EXPECT_EQ(line.wordSourceRange(0).start, c.range.start);
+    EXPECT_EQ(line.wordSourceRange(0).end, c.range.end);
+  }
+}
+
+// A line of right-to-left text is stored from left to right: the word after the letter is the last one.
+TEST_F(DropCapTest, FindsTheWordAfterAHebrewLetter) {
+  makeParser("p::first-letter { font-size: 300%; }\n");
+  parser->insideBody = true;
+  const XML_Char* rtl[] = {"dir", "rtl", nullptr};
+  ChapterHtmlSlimParser::startElement(parser.get(), "p", rtl);
+  const char* text = "\u05E9\u05DC\u05D5\u05DD \u05DC\u05DA ";  // שלום לך
+  ChapterHtmlSlimParser::characterData(parser.get(), text, static_cast<int>(strlen(text)));
+  layout();
+  ASSERT_FALSE(lines.empty());
+  const TextBlock& line = *lines[0];
+  ASSERT_TRUE(line.getDropCap().present());
+  const int first = line.firstWordInText([](const char* word) { return *word > ' ' || *word < 0; });
+  ASSERT_EQ(first, line.wordCount() - 1);
+  EXPECT_STREQ(line.wordText(static_cast<uint16_t>(first)), "\u05DC\u05D5\u05DD");
+  EXPECT_TRUE(line.dropCapOpensWord(static_cast<uint16_t>(first)));
+  EXPECT_EQ(line.dropCapTextBefore(static_cast<uint16_t>(first)), "\u05E9");
+}
+
 TEST_F(DropCapTest, KeepsTheFaceOfTheWordTheLetterCameFrom) {
   // An italic chapter opening must not get a regular initial: the glyph is measured and drawn
   // with the first word's own face, or the reserved column does not match what lands in it.
@@ -1247,14 +1302,14 @@ TEST(TextSpacingLayout, TrackingSeparatesCjkTokensAndScalesWordSpaces) {
         },
         true, 1.0f, -1, 150);
     EXPECT_EQ(lines, 1u);
-    // 8 px glyph with -1 px tracking, and a 4 px space scaled to 150% between the two tokens.
-    EXPECT_EQ(xpos, (std::vector<int16_t>{0, 7, 14, 28, 35}));
+    // 8 px glyph with -1 px tracking, also before the 4 px space scaled to 150% between the two tokens.
+    EXPECT_EQ(xpos, (std::vector<int16_t>{0, 7, 14, 27, 34}));
   }
   EXPECT_EQ(renderer.getTextAdvanceX(0, "ab", EpdFontFamily::REGULAR), 16);
   EXPECT_EQ(renderer.getSpaceWidth(0, EpdFontFamily::REGULAR), 4);
 }
 
-// "ab" made of two tokens, as in a<b>b</b>: the spacing between them is part of the line's width.
+// "ab" made of two tokens, as in a<b>b</b>: the line's width counts the spacing after every letter, the last one's too.
 TEST(TextSpacingLayout, TrackedLinesEndAtTheRightEdge) {
   GfxRenderer renderer;
   constexpr int width = 100;
@@ -1273,7 +1328,7 @@ TEST(TextSpacingLayout, TrackedLinesEndAtTheRightEdge) {
           [&](std::unique_ptr<TextBlock> line, auto) {
             const uint16_t last = line->wordCount() - 1;
             ends.push_back(line->wordXpos(last) +
-                           renderer.getTextAdvanceX(0, line->wordText(last), line->wordStyle(last)));
+                           renderer.getTextAdvanceX(0, line->wordText(last), line->wordStyle(last), tracking));
           },
           true, 1.0f, tracking, 100);
       ASSERT_GT(ends.size(), 1u);
@@ -1424,7 +1479,7 @@ TEST_F(ChapterHtmlSlimParserTest, ParserAppliesTextSpacingToParagraphs) {
   EXPECT_EQ(lines, 1u);
   ASSERT_EQ(xpos.size(), 5u);
   EXPECT_EQ(xpos[1] - xpos[0], 7);   // 8 px glyph, -1 px tracking
-  EXPECT_EQ(xpos[3] - xpos[2], 14);  // glyph plus 150% of a 4 px space
+  EXPECT_EQ(xpos[3] - xpos[2], 13);  // the same plus 150% of a 4 px space
 }
 
 TEST_F(ChapterHtmlSlimParserTest, NfdWordAcrossInlineStyleKeepsSourceRange) {
@@ -2054,6 +2109,29 @@ class ChapterTableBorderTest : public ChapterPagingTest {
   }
 };
 
+// An inline-block box is as wide as its text, also when the last word is enlarged.
+TEST_F(ChapterTableBorderTest, AnInlineBlockBoxHoldsAnEnlargedLastWord) {
+  makeParser("div { display: inline-block; border: 1px solid black; } span { font-size: 200%; }\n");
+  open("div");
+  text("a ");
+  open("span");
+  text("big");
+  close("span");
+  close("div");
+  finish();
+  ASSERT_EQ(count(TAG_PageBox), 1);
+  int right = 0;
+  int wordRight = 0;
+  for (const auto& element : pageObjects[0]->elements) {
+    if (element->getTag() == TAG_PageBox) right = element->xPos + static_cast<const PageBox&>(*element).getWidth();
+    if (element->getTag() == TAG_PageLine) {
+      const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+      wordRight = element->xPos + block.wordXpos(block.wordCount() - 1) + 3 * 8 * 2;  // "big" at double size
+    }
+  }
+  EXPECT_GE(right, wordRight);
+}
+
 TEST_F(ChapterTableBorderTest, BorderAttributeFramesEveryCell) {
   makeParser("");
   table("1");
@@ -2158,6 +2236,65 @@ TEST_F(ChapterBreakSpacingTest, RepeatedSectionBreaksEachAddOneLine) {
   ASSERT_GT(line, 0);
   ASSERT_GT(gap, 0);
   EXPECT_EQ(yOf("d") - yOf("c"), line + 2 * gap);
+}
+
+int lineY(const Page& page) {
+  const auto line = std::find_if(page.elements.begin(), page.elements.end(),
+                                 [](const auto& element) { return element->getTag() == TAG_PageLine; });
+  return line == page.elements.end() ? -1 : (*line)->yPos;
+}
+
+// A link is tapped where its word is drawn: on a line with an enlarged word that is lower, and an enlarged link is
+// covered in full.
+TEST_F(ChapterWidowOrphanTest, LinksFollowEnlargedWords) {
+  makeParser("span { font-size: 200%; }\n", 400);
+  const XML_Char* link[] = {"href", "notes.xhtml#n1", nullptr};
+  open("p");
+  text("one ");
+  ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+  text("two");
+  close("a");
+  text(" ");
+  open("span");
+  ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+  text("big");
+  close("a");
+  close("span");
+  close("p");
+  finish();
+  ASSERT_EQ(pageObjects.size(), 1u);
+  const Page& page = *pageObjects[0];
+  ASSERT_EQ(page.links.size(), 2u);
+  const int line = lineY(page);
+  // The enlarged word moves the line down by one ascender (12 px); lines are 16 px high here.
+  EXPECT_EQ(page.links[0].y, line + 12);
+  EXPECT_EQ(page.links[0].height, 16);
+  EXPECT_EQ(page.links[1].y, line);
+  EXPECT_EQ(page.links[1].height, 12 + 16);
+}
+
+TEST_F(ChapterWidowOrphanTest, LinksMakeRoomForFuriganaOnlyWhenItIsShown) {
+  for (const bool furigana : {true, false}) {
+    pageObjects.clear();
+    makeParser("", 400);
+    parser->furiganaEnabled = furigana;
+    open("p");
+    const XML_Char* link[] = {"href", "notes.xhtml#n1", nullptr};
+    ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+    open("ruby");
+    text("\u6F22");
+    open("rt");
+    text("\u304B");
+    close("rt");
+    close("ruby");
+    close("a");
+    close("p");
+    finish();
+    ASSERT_EQ(pageObjects.size(), 1u);
+    ASSERT_EQ(pageObjects[0]->links.size(), 1u);
+    // Half an ascender above the line.
+    EXPECT_EQ(pageObjects[0]->links[0].y, lineY(*pageObjects[0]) + (furigana ? 6 : 0)) << furigana;
+  }
 }
 
 // A lone first line that carries a footnote link is NOT moved: its link rectangle and footnote

@@ -53,11 +53,12 @@ class GfxRenderer : public FixedWidthRenderer {
     return key == 0 ? -2 : key == 1 ? -1 : key == 2 ? 1 : 0;
   }
 
-  int getKerning(const int font, const uint32_t left, const uint32_t right, const EpdFontFamily::Style style,
-                 const int8_t tracking = 0) const {
-    return pairKerning(font, left, right, style) + trackingBetween(left, right, tracking);
+  int getKerning(const int font, const uint32_t left, const uint32_t right, const EpdFontFamily::Style style) const {
+    return pairKerning(font, left, right, style);
   }
-  int getSpaceWidth(const int font, EpdFontFamily::Style, int8_t = 0) const { return emOf(font) / 4; }
+  int getSpaceWidth(const int font, EpdFontFamily::Style, const int8_t tracking = 0) const {
+    return emOf(font) / 4 + tracking;
+  }
   int getSpaceAdvance(const int font, const uint32_t left, const uint32_t right, const EpdFontFamily::Style style,
                       const int8_t tracking = 0) const {
     return emOf(font) / 4 + pairKerning(font, left, ' ', style) + pairKerning(font, ' ', right, style) + tracking;
@@ -69,8 +70,8 @@ class GfxRenderer : public FixedWidthRenderer {
     const auto* p = reinterpret_cast<const unsigned char*>(text);
     while (*p != '\0') {
       const uint32_t cp = utf8NextCodepoint(&p);
-      if (previous != 0) width += getKerning(font, previous, cp, style, tracking);
-      width += glyphAdvance(font, cp, style);
+      if (previous != 0) width += getKerning(font, previous, cp, style);
+      width += glyphAdvance(font, cp, style) + (utf8IsCombiningMark(cp) ? 0 : tracking);
       previous = cp;
     }
     return width;

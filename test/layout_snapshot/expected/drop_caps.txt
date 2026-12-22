@@ -1,7 +1,7 @@
 page 0 paragraph=4 item=0 text=0
   style reader justify?
   line 0,0 drop-cap U+0054 prefix U+0000 at 0,8 scale=6 face=0
-    ¶91:he@1+2  132:opening@5+7  251:letter@13+6  337:of@20+2  390:this@23+4
+    ¶91:he@1+3  132:opening@5+7  251:letter@13+6  337:of@20+2  390:this@23+4
   line 0,39
     91:paragraph@28+9  239:stands@38+6  355:beside@45+6
   line 0,78
@@ -13,7 +13,7 @@ page 0 paragraph=4 item=0 text=0
   line 0,195
     0:the@149+3  40:full@153+4  95:width@158+5  162:of@164+2  205:the@167+3  245:page@171+4  305:again.@176+6
   line 0,234 drop-cap U+0049 prefix U+0000 at 0,8 scale=6 face=2
-    ¶109:talic@183+5/i  180:openings@190+8  315:keep@199+4  382:their@204+5
+    ¶109:talic@183+6/i  180:openings@190+8  315:keep@199+4  382:their@204+5
   line 0,273
     109:italic@210+6  208:letter@217+6  299:beside@224+6  406:the@231+3
   line 0,312
@@ -21,7 +21,7 @@ page 0 paragraph=4 item=0 text=0
   line 0,351
     ¶0:this@259+4  56:paragraph@264+9  182:of@274+2  225:the@277+3  265:book.@281+5
   line 0,390 drop-cap U+0054 prefix U+0000 at 0,8 scale=4 face=0
-    ¶63:wo@287+2  116:lines@291+5  205:high@297+4  273:is@302+2  322:the@305+3  371:letter@309+6
+    ¶63:wo@287+3  116:lines@291+5  205:high@297+4  273:is@302+2  322:the@305+3  371:letter@309+6
   line 0,429
     63:here,@316+5  138:and@322+3  184:the@326+3  224:third@330+5  282:line@336+4  342:of@341+2  385:the@344+3
   line 0,468
@@ -82,7 +82,7 @@ page 2 paragraph=14 item=0 text=780
     0:no@970+2  40:initial.@973+8
   style reader center
   line 0,373 drop-cap U+0043 prefix U+0000 at 0,8 scale=6 face=0
-    ¶84:entered@982+7  179:text@991+4  235:beside@996+6  327:the@1003+3  366:letter@1007+6
+    ¶84:entered@982+8  179:text@991+4  235:beside@996+6  327:the@1003+3  366:letter@1007+6
   line 0,412
     95:stays@1014+5  174:clear@1020+5  251:of@1026+2  294:the@1029+3  334:column@1033+6
   line 0,451
@@ -92,7 +92,7 @@ page 2 paragraph=14 item=0 text=780
 page 3 paragraph=17 item=0 text=1093
   style reader right
   line 0,0 drop-cap U+0052 prefix U+0000 at 0,8 scale=6 face=0
-    ¶140:ight@1093+4  195:aligned@1099+7  299:text@1107+4  355:beside@1112+6
+    ¶140:ight@1093+5  195:aligned@1099+7  299:text@1107+4  355:beside@1112+6
   line 0,39
     133:the@1119+3  172:letter@1123+6  248:stays@1130+5  327:clear@1136+5  404:of@1142+2
   line 0,78
@@ -103,7 +103,7 @@ page 3 paragraph=17 item=0 text=1093
     358:lines.@1196+6
   style reader left
   line 0,195 drop-cap U+004C prefix U+0000 at 0,8 scale=6 face=0
-    ¶97:eft@1203+3  141:aligned@1208+7  245:text@1216+4  301:beside@1221+6  393:the@1228+3
+    ¶97:eft@1203+4  141:aligned@1208+7  245:text@1216+4  301:beside@1221+6  393:the@1228+3
   line 0,234
     97:letter@1232+6  173:stays@1239+5  252:clear@1245+5  329:of@1251+2  372:the@1254+3
   line 0,273
@@ -116,7 +116,7 @@ page 3 paragraph=17 item=0 text=1093
     64:גדולה@1329+5
     144:באות@1324+4
     213:פותחת@1318+5
-    ¶295:ברית@1312+4
+    ¶295:ברית@1312+5
   line 0,390
     0:עד@1363+2
     42:סביבה@1357+5
@@ -136,7 +136,7 @@ page 3 paragraph=17 item=0 text=1093
     ¶340:חוזרות@1390+6
   style reader justify?
   line 0,507 drop-cap U+004C prefix U+0000 at 0,8 scale=6 face=0
-    ¶97:inked@1418+5/u  190:first@1425+5  280:words@1431+5  382:keep@1437+4
+    ¶97:inked@1418+6/u  190:first@1425+5  280:words@1431+5  382:keep@1437+4
   line 0,546
     97:their@1442+5  191:link@1448+4  285:beside@1453+6  407:the@1460+3
   link 97,507 73x38 #x

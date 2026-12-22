@@ -21,6 +21,7 @@
 #include "MappedInputManager.h"
 #include "activities/ActivityResult.h"
 #include "clippings/ClippingText.h"
+#include "clippings/LineWordBoxes.h"
 #include "clippings/SelectionGeometry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
@@ -54,11 +55,12 @@ const char* cleanWordStart(const char* text) {
 }  // namespace
 
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                             std::vector<std::unique_ptr<Page>> pages, const int marginLeft,
-                                             const int marginTop, const int readerFontId, const int initialX,
-                                             const int initialY)
+                                             std::vector<std::unique_ptr<Page>> pages, const bool furigana,
+                                             const int marginLeft, const int marginTop, const int readerFontId,
+                                             const int initialX, const int initialY)
     : Activity("ClipSelection", renderer, mappedInput),
       pages(std::move(pages)),
+      furigana(furigana),
       marginLeft(marginLeft),
       marginTop(marginTop),
       initialX(initialX),
@@ -177,37 +179,34 @@ bool ClipSelectionActivity::extractWords() {
       const bool isRtl = block->getBlockStyle().isRtl;
       const size_t remaining = capacity - lineStart;
       size_t rtlWordCount = 0;
-      const int rubyShift =
-          block->getRubyShift(renderer.getFontAscenderSize(fontId), ruby::horizontalScale(renderer, fontId));
+      const int afterDropCap =
+          block->getDropCap().present() ? block->firstWordInText(clippingText::hasVisibleText) : -1;
+      const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop, !furigana);
       for (uint16_t i = 0; i < block->wordCount(); ++i) {
         if (block->wordStartsParagraph(i)) paragraphStartPending = true;
         const char* text = block->wordText(i);
         if (!clippingText::hasVisibleText(text)) continue;
 
-        const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-        const ClippingWordFont wordFont = clippingWordFont(*block, i, fontId);
-        int width = clippingWordWidth(renderer, wordFont, block->laidOutWord(i), style);
+        const int width = boxes.width(i);
         if (width <= 0) continue;
-        if (i + 1 < block->wordCount() && block->wordXpos(i + 1) > block->wordXpos(i)) {
-          width = std::min(width, static_cast<int>(block->wordXpos(i + 1) - block->wordXpos(i)));
-        }
 
         if (!isRtl && wordCount == capacity) break;
 
         WordBox& word = isRtl ? words[lineStart + (rtlWordCount < remaining ? rtlWordCount : rtlWordCount % remaining)]
                               : words[wordCount++];
-        word.x = static_cast<int16_t>(marginLeft + line.xPos + block->wordXpos(i));
-        word.y = static_cast<int16_t>(marginTop + line.yPos + rubyShift);
-        word.width = static_cast<int16_t>(width);
-        word.height = static_cast<int16_t>(lineHeight);
+        const Rect box = boxes.box(i, width);
+        word.x = static_cast<int16_t>(box.x);
+        word.y = static_cast<int16_t>(box.y);
+        word.width = static_cast<int16_t>(box.width);
+        word.height = static_cast<int16_t>(box.height);
         word.row = rowCount;
         word.pageOffset = static_cast<uint8_t>(pageOffset);
         word.pageWordIndex = pageWordIndex++;
         word.startOffset = block->wordSourceRange(i).start;
         word.endOffset = block->wordSourceRange(i).end;
         word.text = text;
-        word.style = style;
-        word.font = wordFont;
+        word.lineWordIndex = i;
+        word.dropCapLine = i == afterDropCap ? block : nullptr;
         word.paragraphStart = false;
         word.isRtl = isRtl;
         word.discretionaryHyphen = block->wordHasDiscretionaryHyphen(i);
@@ -243,13 +242,18 @@ bool ClipSelectionActivity::extractWords() {
 
   // Tight line spacing packs rows closer than a line height. The selection is XOR-inverted, so a
   // box reaching into the next row would flip the overlap twice and leave a white seam.
+  int nextRowTop = 0;
   for (size_t i = 0, next = 0; i < wordCount; ++i) {
     if (next <= i) {
       next = i + 1;
       while (next < wordCount && words[next].row == words[i].row) ++next;
+      nextRowTop = INT_MAX;
+      for (size_t j = next; j < wordCount && words[j].row == words[next].row; ++j) {
+        nextRowTop = std::min<int>(nextRowTop, words[j].y);
+      }
     }
     if (next < wordCount && words[next].pageOffset == words[i].pageOffset) {
-      const int pitch = words[next].y - words[i].y;
+      const int pitch = nextRowTop - words[i].y;
       if (pitch > 0 && pitch < words[i].height) words[i].height = static_cast<int16_t>(pitch);
     }
   }
@@ -320,8 +324,6 @@ bool ClipSelectionActivity::extractVerticalCells() {
           ctx.poolUsed += static_cast<size_t>(len) + 1;
           word.text = out;
         }
-        word.style = static_cast<EpdFontFamily::Style>(g.style);
-        word.font = {self.fontId, TextBlock::WORD_SCALE_ONE, 0};
         word.paragraphStart = cell.paragraphStart;
         word.isRtl = false;
         word.discretionaryHyphen = false;
@@ -373,6 +375,17 @@ int ClipSelectionActivity::dragWordAt(const int x, int y) const {
         vertical() ? Rect{word.y, word.x, word.height, word.width} : Rect{word.x, word.y, word.width, word.height};
     if (best < 0 || (vertical() ? selectionGeometry::nearerWord(candidate, nearest, y, x)
                                 : selectionGeometry::nearerWord(candidate, nearest, x, y))) {
+      nearest = candidate;
+      best = i;
+    }
+  }
+  if (best < 0 || vertical()) return best;
+  // An enlarged word is higher than its row: within the row only the distance along it counts.
+  const WordBox& inRow = words[best];
+  for (int i = 0; i < static_cast<int>(wordCount); ++i) {
+    if (words[i].row != inRow.row) continue;
+    const Rect candidate{words[i].x, inRow.y, words[i].width, inRow.height};
+    if (selectionGeometry::nearerWord(candidate, nearest, x, y)) {
       nearest = candidate;
       best = i;
     }
@@ -494,6 +507,14 @@ bool ClipSelectionActivity::buildSelectedText(const int first, const int last, s
       } else if (separated) {
         separator = ' ';
       }
+    }
+    // "THE" for a "HE" after its drop cap. A drop cap that is a word of its own comes with a longer selection only.
+    if (current.dropCapLine && (count > 1 || current.dropCapLine->dropCapOpensWord(current.lineWordIndex))) {
+      if (!clippingText::append(text, current.dropCapLine->dropCapTextBefore(current.lineWordIndex), separator,
+                                CLIPPING_TEXT_MAX)) {
+        return false;
+      }
+      separator = '\0';
     }
     if (!clippingText::append(text, word, separator, CLIPPING_TEXT_MAX, current.discretionaryHyphen)) {
       return false;
@@ -680,10 +701,6 @@ void ClipSelectionActivity::loop() {
         touchDragPageEndIndex = -1;
         return;
       }
-      // After the handles: one under the action bar must still be draggable.
-      if (selectionGeometry::actionAt(actionRect(), BaseTheme::selectionActionWidths(renderer, actions_),
-                                      actions_.count, BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY) >= 0)
-        return;
       return;
     }
     const int hit = wordAt(touchX, touchY);
@@ -1134,9 +1151,9 @@ void ClipSelectionActivity::drawPage(const int offsetX, const int offsetY) {
   }
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
-  pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY);
+  pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY, !furigana);
   scope.endScanAndPrewarm();
-  pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY);
+  pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY, !furigana);
 }
 
 bool ClipSelectionActivity::restoreCleanPage(const int offsetX, const int offset) {

@@ -17,11 +17,12 @@ constexpr int LEFT = 10;
 // horizontalPage() has its line at x 15 to 99, y 120 to 136, with the margins applied. Half a line is 8 px.
 class PageTapTextTest : public testing::Test {
  protected:
-  void record(const Page& page) { taps.record(renderer, page, FONT, TOP, LEFT); }
+  void record(const Page& page) { taps.record(renderer, page, FONT, TOP, LEFT, hideRuby); }
   bool pageHit(const Page& page, const int x, const int y, const int reach) const {
-    return textAt(renderer, page, FONT, TOP, LEFT, x, y, reach);
+    return textAt(renderer, page, FONT, TOP, LEFT, hideRuby, x, y, reach);
   }
 
+  bool hideRuby = false;
   GfxRenderer renderer;
   PageTapText taps;
 };
@@ -89,6 +90,20 @@ TEST_F(PageTapTextTest, VerticalTextReachesHalfACellFurtherPerStep) {
   EXPECT_FALSE(at(205, 20, 2));
   EXPECT_TRUE(at(214, 55, 2));
   EXPECT_FALSE(at(214, 56, 2));
+}
+
+// Shown ruby moves the line down by half an ascender (6 px); without it the line keeps its place.
+TEST_F(PageTapTextTest, HiddenRubyDoesNotMoveTheLine) {
+  const Page page = horizontalPage({}, {"a", "", ""});
+  record(page);
+  EXPECT_EQ(taps.hit(20, 117, 1), false);
+  EXPECT_FALSE(pageHit(page, 20, 117, 1));
+  EXPECT_EQ(taps.hit(20, 149, 1), true);
+  hideRuby = true;
+  record(page);
+  EXPECT_EQ(taps.hit(20, 112, 1), true);
+  EXPECT_TRUE(pageHit(page, 20, 112, 1));
+  EXPECT_EQ(taps.hit(20, 144, 1), false);
 }
 
 }  // namespace

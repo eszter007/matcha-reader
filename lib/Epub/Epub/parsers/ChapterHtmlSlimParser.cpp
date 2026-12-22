@@ -954,7 +954,6 @@ int16_t ChapterHtmlSlimParser::emitBoxRect(OpenBox& box, const bool openBottom) 
       if (element->getTag() != TAG_PageLine) continue;
       const auto* line = static_cast<const PageLine*>(element.get());
       const auto& text = line->getBlock();
-      const int lineFontId = text->getBlockStyle().resolveFontId(fontId);
       int rightmostX = 0;
       uint16_t rightmostWord = 0;
       for (uint16_t word = 0; word < text->wordCount(); ++word) {
@@ -968,11 +967,9 @@ int16_t ChapterHtmlSlimParser::emitBoxRect(OpenBox& box, const bool openBottom) 
       if (text->wordCount() > 0) {
         // x positions already encode every earlier word's advance. Measure only the final
         // visual word instead of walking the whole heading through the small SD-font cache.
-        const int32_t wf = text->wordFont(rightmostWord);
-        const int wordWidth =
-            renderer.getTextAdvanceX(wf != 0 ? wf : lineFontId, text->wordText(rightmostWord),
-                                     text->wordStyle(rightmostWord), text->getBlockStyle().letterSpacing);
-        contentRight = std::max(contentRight, rightmostX + wordWidth);
+        const auto placed = text->linePlacement(renderer, fontId, line->xPos, line->yPos, !furiganaEnabled);
+        const auto last = text->wordPlacement(renderer, placed, rightmostWord);
+        contentRight = std::max(contentRight, rightmostX + text->wordWidth(renderer, last, rightmostWord));
       }
     }
     if (contentRight > contentLeft) {
@@ -3788,13 +3785,18 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
 
   // Apply horizontal left inset (margin + padding) as x position offset
   const int16_t xOffset = line->getBlockStyle().leftInset();
-  const int rubyShift =
-      line->getRubyShift(renderer.getFontAscenderSize(fontId), ruby::horizontalScale(renderer, fontId));
-  const int baseLineHeight = renderer.getLineHeight(fontId, lineCompression);
+  const TextBlock::LinePlacement placed =
+      line->linePlacement(renderer, fontId, xOffset, currentPageNextY, /*suppressRuby=*/!furiganaEnabled);
+  const int linkBottom = placed.y + renderer.getLineHeight(lineFontId, lineCompression);
   for (const auto& link : line->takeLinkSpans()) {
-    if (!currentPage->addLink(link.href, static_cast<int16_t>(xOffset + link.x),
-                              static_cast<int16_t>(currentPageNextY + rubyShift - link.topLift), link.width,
-                              static_cast<int16_t>(baseLineHeight + link.topLift))) {
+    int top = placed.y - link.topLift;
+    // An enlarged link starts above the line's own text.
+    for (uint16_t w = 0; w < line->wordCount(); ++w) {
+      if (line->wordXpos(w) < link.x || line->wordXpos(w) >= link.x + link.width) continue;
+      top = std::min<int>(top, line->wordPlacement(renderer, placed, w).top);
+    }
+    if (!currentPage->addLink(link.href, static_cast<int16_t>(xOffset + link.x), static_cast<int16_t>(top), link.width,
+                              static_cast<int16_t>(linkBottom - top))) {
       LOG_DBG("EHP", "Dropped page link: %.48s", link.href);
     }
   }

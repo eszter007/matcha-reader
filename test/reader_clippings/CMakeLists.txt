@@ -16,12 +16,14 @@ add_custom_command(
 
 add_executable(ReaderClippingsTest
   ReaderClippingsTest.cpp
+  LineWordBoxesTest.cpp
   LookupTailTest.cpp
   PageTapTextTest.cpp
   ReaderPageLinksTest.cpp
   ${I18N_GEN_DIR}/I18nKeys.h
   ${REPO_ROOT}/src/ClippingStore.cpp
   ${REPO_ROOT}/src/activities/reader/ReaderClippings.cpp
+  ${REPO_ROOT}/src/clippings/LineWordBoxes.cpp
   ${REPO_ROOT}/src/activities/reader/LookupTail.cpp
   ${REPO_ROOT}/src/activities/reader/ReaderPageLinks.cpp
   ${REPO_ROOT}/src/activities/reader/PageTapText.cpp

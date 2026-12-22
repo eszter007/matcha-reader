@@ -57,7 +57,7 @@ page 1 paragraph=7 item=0 text=250
   line 0,468
     0:space.@447+6
   line 0,507 drop-cap U+0057 prefix U+0000 at 0,8 scale=6 face=0
-    ¶67:ords@454+4  130:␣@459+1  156:beside@460+6  241:␣@466+1  265:a@467+1
+    ¶67:ords@454+5  130:␣@459+1  156:beside@460+6  241:␣@466+1  265:a@467+1
   line 0,546
     67:drop@469+4  120:␣@473+1  131:cap@474+3  175:␣@477+1  186:that@478+4  227:␣@482+1  236:are@483+3
 page 2 paragraph=8 item=0 text=487
@@ -69,7 +69,7 @@ page 2 paragraph=8 item=0 text=487
   line 0,78
     0:Mr.@524+3  44:␣@527+1  51:Smith@528+5  116:below@534+5  198:it.@540+3
   line 0,117 drop-cap U+0047 prefix U+0000 at 0,8 scale=6 face=0
-    ¶79:lued@544+4  125:bold@549+4/b  188:italic@553+6/i
+    ¶79:lued@544+5  125:bold@549+4/b  188:italic@553+6/i
   line 0,156
     79:bold@559+4/b  142:italic@563+6/i  214:bold@569+4/b
   line 0,195

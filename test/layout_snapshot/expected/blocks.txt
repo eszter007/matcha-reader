@@ -118,11 +118,11 @@ page 3 paragraph=18 item=0 text=1068
     0:paragraph@1300+9  126:of@1310+2  169:two@1313+3  221:lines.@1317+6
   style reader justify? letter-spacing=2 ink=0
   line 0,405
-    ¶14:Tracked@1324+7  149:letters@1332+7  263:stand@1340+5  352:apart,@1346+6
+    ¶14:Tracked@1324+7  148:letters@1332+7  261:stand@1340+5  349:apart,@1346+6
   line 0,444
     0:and@1353+3  56:so@1357+2  109:do@1360+2  153:the@1363+3  204:words,@1367+6  323:on@1374+2  374:both@1377+4
   line 0,483
-    0:lines@1382+5  89:of@1388+2  136:this@1391+4  200:one.@1396+4
+    0:lines@1382+5  91:of@1388+2  140:this@1391+4  206:one.@1396+4
   style reader justify? ink=0
   line 0,522
     ¶14:UPPER@1401+5  116:CASE@1407+4  192:BY@1412+2  243:CSS@1415+3

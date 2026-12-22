@@ -92,6 +92,8 @@ class ParsedText {
   // it are out, so a soft flush mid-paragraph cannot start a second one.
   TextBlock::DropCap dropCap;
   bool dropCapResolved = false;
+  // The first word was cut after the drop cap letter and keeps the text offset of that letter.
+  bool firstWordOffsetAtDropCap = false;
   // Set once the lines beside the enlarged letter are out. The paragraph tail then re-enters
   // line breaking as break index 0, which is otherwise how "this is the paragraph's first
   // line" is spelled -- without this it would take the first-line text-indent a second time,

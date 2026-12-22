@@ -983,6 +983,7 @@ bool ParsedText::prepareDropCap(const GfxRenderer& renderer, const int fontId, c
   // obligation (see WordStore::suffix), so exactly one of the two is ever released.
   words[0] = WordStore::suffix(words[0], letterBytes);
   if (words[0].len == 0) {
+    dropCap.opensWord = words.size() > 1 && (wordContinues[1] || wordNoSpaceBefore[1]);
     // The whole token was the letter (a one-character word, which is what a drop cap span holds).
     // Drop the now-empty token, keeping every parallel array in lockstep exactly as
     // layoutAndExtractLines does.
@@ -995,10 +996,14 @@ bool ParsedText::prepareDropCap(const GfxRenderer& renderer, const int fontId, c
     wordLinkIds.erase(wordLinkIds.begin());
     eraseVisibleOffsetPrefix(1);
     if (!rubyTexts.empty()) rubyTexts.erase(rubyTexts.begin());
-  } else if (!wordFocusBoundary.empty() && wordFocusBoundary[0] != 0) {
-    // The focus-reading bold prefix is a BYTE count into the word that just got shorter.
-    wordFocusBoundary[0] =
-        static_cast<uint8_t>(wordFocusBoundary[0] > letterBytes ? wordFocusBoundary[0] - letterBytes : 0);
+  } else {
+    dropCap.opensWord = true;
+    firstWordOffsetAtDropCap = true;
+    if (!wordFocusBoundary.empty() && wordFocusBoundary[0] != 0) {
+      // The focus-reading bold prefix is a BYTE count into the word that just got shorter.
+      wordFocusBoundary[0] =
+          static_cast<uint8_t>(wordFocusBoundary[0] > letterBytes ? wordFocusBoundary[0] - letterBytes : 0);
+    }
   }
   return true;
 }
@@ -1031,11 +1036,8 @@ std::vector<size_t> ParsedText::computeDropCapLineBreaks(const GfxRenderer& rend
       int gap = 0;
       if (j > start) {
         if (continuesVec[j]) {
-          gap = renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)), wordStyles[j - 1],
-                                    blockStyle.characterSpacing);
-        } else if (noSpaceBeforeVec[j]) {
-          gap = blockStyle.characterSpacing;
-        } else {
+          gap = renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)), wordStyles[j - 1]);
+        } else if (!noSpaceBeforeVec[j]) {
           gap = scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)),
                                                     wordStyles[j - 1], blockStyle.letterSpacing),
                            wordSpacingPercent);
@@ -1180,6 +1182,7 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int ba
     blockStyle.dropCapLines = 0;
     blockStyle.dropCapIndent = 0;
     dropCap = TextBlock::DropCap{};
+    firstWordOffsetAtDropCap = false;
     dropCapLinesEmitted = true;
     if (words.empty()) return;
   }
@@ -1485,11 +1488,9 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
       int gap = 0;
       if (j > lineStart && continuesVec[j]) {
         // Attached and breakable-attached boundaries both use kerning when kept on one line.
-        gap = renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)),
-                                  getWordStyleAt(j - 1), blockStyle.characterSpacing);
-      } else if (j > lineStart && noSpaceBeforeVec[j]) {
-        gap = blockStyle.characterSpacing;
-      } else if (j > lineStart) {
+        gap =
+            renderer.getKerning(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)), getWordStyleAt(j - 1));
+      } else if (j > lineStart && !noSpaceBeforeVec[j]) {
         gap = scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(wordAt(j - 1)), firstCodepoint(wordAt(j)),
                                                   getWordStyleAt(j - 1), blockStyle.letterSpacing),
                          wordSpacingPercent);
@@ -1603,12 +1604,9 @@ std::vector<size_t> ParsedText::computeHyphenatedLineBreaks(const GfxRenderer& r
       int spacing = 0;
       if (!isFirstWord && continuesVec[currentIndex]) {
         // Attached and breakable-attached boundaries both use kerning when kept on one line.
-        spacing =
-            renderer.getKerning(fontId, lastCodepoint(wordAt(currentIndex - 1)), firstCodepoint(wordAt(currentIndex)),
-                                getWordStyleAt(currentIndex - 1), blockStyle.characterSpacing);
-      } else if (!isFirstWord && noSpaceBeforeVec[currentIndex]) {
-        spacing = blockStyle.characterSpacing;
-      } else if (!isFirstWord) {
+        spacing = renderer.getKerning(fontId, lastCodepoint(wordAt(currentIndex - 1)),
+                                      firstCodepoint(wordAt(currentIndex)), getWordStyleAt(currentIndex - 1));
+      } else if (!isFirstWord && !noSpaceBeforeVec[currentIndex]) {
         spacing = scaleSpace(renderer.getSpaceAdvance(fontId, lastCodepoint(wordAt(currentIndex - 1)),
                                                       firstCodepoint(wordAt(currentIndex)),
                                                       getWordStyleAt(currentIndex - 1), blockStyle.letterSpacing),
@@ -2007,13 +2005,8 @@ ParsedText::LineWidth ParsedText::measureLine(const LineLayout& line) const {
     }
     if (line.continuesVec[boundaryIdx]) {
       totalNaturalGaps += line.renderer.getKerning(line.fontId, lastCodepoint(line.words[wordIdx - 1]),
-                                                   firstCodepoint(line.words[wordIdx]), line.styles[wordIdx - 1],
-                                                   blockStyle.characterSpacing);
-    } else if (line.noSpaceBeforeVec[boundaryIdx]) {
-      // Same tracking the placeWords functions add at a CJK boundary, so the line's measured
-      // width and its drawn x positions agree.
-      totalNaturalGaps += blockStyle.characterSpacing;
-    } else {
+                                                   firstCodepoint(line.words[wordIdx]), line.styles[wordIdx - 1]);
+    } else if (!line.noSpaceBeforeVec[boundaryIdx]) {
       totalNaturalGaps += scaleSpace(line.renderer.getSpaceAdvance(line.fontId, lastCodepoint(line.words[wordIdx - 1]),
                                                                    firstCodepoint(line.words[wordIdx]),
                                                                    line.styles[wordIdx - 1], blockStyle.letterSpacing),
@@ -2085,7 +2078,6 @@ ParsedText::LineWidth ParsedText::measureReorderedLine(const LineLayout& line) c
       // Unicode break opportunity with no inserted Latin-style space. It is still
       // a stretchable gap for justified CJK/Korean text.
       reorderedGapCount++;
-      reorderedNaturalGaps += blockStyle.characterSpacing;
     } else if (wordIdx > 0 && !reorderedContinuesScratch[wordIdx]) {
       reorderedGapCount++;
       reorderedNaturalGaps +=
@@ -2100,8 +2092,7 @@ ParsedText::LineWidth ParsedText::measureReorderedLine(const LineLayout& line) c
       }
       reorderedNaturalGaps +=
           line.renderer.getKerning(line.fontId, lastCodepoint(reorderedWordsScratch[wordIdx - 1]),
-                                   firstCodepoint(reorderedWordsScratch[wordIdx]), reorderedStylesScratch[wordIdx - 1],
-                                   blockStyle.characterSpacing);
+                                   firstCodepoint(reorderedWordsScratch[wordIdx]), reorderedStylesScratch[wordIdx - 1]);
     }
   }
   return {reorderedWordWidthSum, reorderedGapCount, reorderedNaturalGaps};
@@ -2154,9 +2145,9 @@ void ParsedText::placeWordsInVisualOrder(LineLayout& line) {
     const bool nextIsContinuation =
         wordIdx + 1 < reorderedWidthsScratch.size() && reorderedContinuesScratch[wordIdx + 1];
     if (nextIsContinuation) {
-      int advance = line.renderer.getKerning(line.fontId, lastCodepoint(reorderedWordsScratch[wordIdx]),
-                                             firstCodepoint(reorderedWordsScratch[wordIdx + 1]),
-                                             reorderedStylesScratch[wordIdx], blockStyle.characterSpacing);
+      int advance =
+          line.renderer.getKerning(line.fontId, lastCodepoint(reorderedWordsScratch[wordIdx]),
+                                   firstCodepoint(reorderedWordsScratch[wordIdx + 1]), reorderedStylesScratch[wordIdx]);
       // wordIdx > 0 mirrors measureReorderedLine() (which skips index 0): a leading
       // no-break space must not receive justifyExtra, or the line over-stretches by one
       // gap and the last word is pushed past the right margin (issue #2185).
@@ -2169,7 +2160,7 @@ void ParsedText::placeWordsInVisualOrder(LineLayout& line) {
       const bool nextNoSpace = reorderedNoSpaceBeforeScratch[wordIdx + 1];
       int gap =
           nextNoSpace
-              ? blockStyle.characterSpacing
+              ? 0
               : scaleSpace(line.renderer.getSpaceAdvance(line.fontId, lastCodepoint(reorderedWordsScratch[wordIdx]),
                                                          firstCodepoint(reorderedWordsScratch[wordIdx + 1]),
                                                          reorderedStylesScratch[wordIdx], blockStyle.letterSpacing),
@@ -2208,8 +2199,7 @@ void ParsedText::placeWordsRightToLeft(LineLayout& line) const {
     if (nextIsContinuation) {
       // Cross-boundary kerning for continuation words
       int advance = line.renderer.getKerning(line.fontId, lastCodepoint(line.words[wordIdx]),
-                                             firstCodepoint(line.words[wordIdx + 1]), line.styles[wordIdx],
-                                             blockStyle.characterSpacing);
+                                             firstCodepoint(line.words[wordIdx + 1]), line.styles[wordIdx]);
       // wordIdx > 0: see placeWordsLeftToRight(), a leading no-break space is not a justifiable gap.
       if (wordIdx > 0 && line.words[wordIdx] == " " && line.continuesVec[line.firstWord + wordIdx] &&
           line.alignment == CssTextAlign::Justify && !line.isLastLine) {
@@ -2221,7 +2211,7 @@ void ParsedText::placeWordsRightToLeft(LineLayout& line) const {
       bool nextNoSpace = false;
       if (wordIdx + 1 < line.wordCount) {
         nextNoSpace = line.noSpaceBeforeVec[line.firstWord + wordIdx + 1];
-        gap = nextNoSpace ? blockStyle.characterSpacing
+        gap = nextNoSpace ? 0
                           : scaleSpace(line.renderer.getSpaceAdvance(line.fontId, lastCodepoint(line.words[wordIdx]),
                                                                      firstCodepoint(line.words[wordIdx + 1]),
                                                                      line.styles[wordIdx], blockStyle.letterSpacing),
@@ -2252,8 +2242,7 @@ void ParsedText::placeWordsLeftToRight(LineLayout& line) const {
     if (nextIsContinuation) {
       int advance = line.wordWidths[line.firstWord + wordIdx];
       advance += line.renderer.getKerning(line.fontId, lastCodepoint(line.words[wordIdx]),
-                                          firstCodepoint(line.words[wordIdx + 1]), line.styles[wordIdx],
-                                          blockStyle.characterSpacing);
+                                          firstCodepoint(line.words[wordIdx + 1]), line.styles[wordIdx]);
       // wordIdx > 0 mirrors measureLine() (which skips index 0): a leading
       // no-break space must not receive justifyExtra, or the line over-stretches by one
       // gap and the last word is pushed past the right margin (issue #2185).
@@ -2267,7 +2256,7 @@ void ParsedText::placeWordsLeftToRight(LineLayout& line) const {
       bool nextNoSpace = false;
       if (wordIdx + 1 < line.wordCount) {
         nextNoSpace = line.noSpaceBeforeVec[line.firstWord + wordIdx + 1];
-        gap = nextNoSpace ? blockStyle.characterSpacing
+        gap = nextNoSpace ? 0
                           : scaleSpace(line.renderer.getSpaceAdvance(line.fontId, lastCodepoint(line.words[wordIdx]),
                                                                      firstCodepoint(line.words[wordIdx + 1]),
                                                                      line.styles[wordIdx], blockStyle.letterSpacing),
@@ -2338,9 +2327,8 @@ void ParsedText::collectDisplayForms(LineLayout& line) const {
     const EpdFontFamily::Style wordStyle = getWordStyleAt(logical);
     if (!line.renderer.resolveForDisplay(wordFont, line.words[i].c_str(), wordStyle, form)) continue;
     const int measured = line.reordered ? reorderedWidthsScratch[i] : line.wordWidths[line.firstWord + i];
-    const int formWidth =
-        line.renderer.getTextAdvanceX(wordFont, GfxRenderer::LaidOutText{line.words[i].c_str(), form.c_str()},
-                                      wordStyle, blockStyle.characterSpacing);
+    const int formWidth = line.renderer.getTextAdvanceX(
+        wordFont, GfxRenderer::LaidOutText{line.words[i].c_str(), form.c_str()}, wordStyle, blockStyle.letterSpacing);
     if (formWidth != measured) {
       LOG_DBG("PTX", "Display form measures %d px, layout %d px: resolved when drawn", formWidth, measured);
       form.clear();
@@ -2356,7 +2344,8 @@ void ParsedText::collectSourceRanges(LineLayout& line) const {
     if (!firstLineConsumed && logical == 0) line.paragraphStartWord = static_cast<uint16_t>(i);
     const uint32_t start = visibleOffsetAt(logical);
     const bool discretionaryHyphen = (wordStyles[logical] & TextBlock::DISCRETIONARY_HYPHEN_FLAG) != 0;
-    uint32_t end = sourceOffsetAfter(start, countCodepoints(wordAt(logical)) - discretionaryHyphen);
+    const bool dropCapLetter = firstWordOffsetAtDropCap && logical == 0;
+    uint32_t end = sourceOffsetAfter(start, countCodepoints(wordAt(logical)) - discretionaryHyphen + dropCapLetter);
     if (discretionaryHyphen) {
       line.styles[i] = static_cast<EpdFontFamily::Style>(line.styles[i] | TextBlock::DISCRETIONARY_HYPHEN_FLAG);
     }
