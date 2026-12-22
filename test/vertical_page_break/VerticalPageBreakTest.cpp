@@ -657,3 +657,43 @@ TEST(VerticalPageBreakDeathTest, ABreakAtTheEndOfAPageEndsTheLayout) {
   };
   EXPECT_EXIT(layoutAll(), testing::ExitedWithCode(0), "");
 }
+
+// A mark after a sideways word or number that ends at the foot: 。 hangs right below the word, any other goes to the
+// next column with it. Neither is drawn over the word.
+TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
+  for (const char* word : {"abc", "abcdef", "of", "two words", "1234"}) {
+    for (const char* mark : {"。", "」", "ー", "っ", "？"}) {
+      for (const char* before : {"あ", "、"}) {
+        for (int count = 1; count <= 41; count++) {
+          for (const uint8_t scale8 : {8, 12}) {
+            std::string kana;
+            for (int i = 0; i < count; i++) kana += i % 4 == 3 ? before : "あ";
+            SCOPED_TRACE(kana + word + mark + std::to_string(scale8));
+            GfxRenderer renderer;
+            VerticalParsedText text(renderer, 0, 60, VIEWPORT_H);
+            text.addAnnotatedParagraph(
+                {sizedRun(kana.c_str(), 8), sizedRun(word, scale8), sizedRun(mark, 8), sizedRun("いう", 8)});
+            std::string shown;
+            for (const auto& page : text.layoutPages()) {
+              const auto ink = inkSpans(page);
+              for (size_t i = 0; i < ink.size(); i++) {
+                const VerticalGlyph& g = page.glyphs[i];
+                if (g.codepoint != 0) {
+                  utf8AppendCodepoint(g.codepoint, shown);
+                } else {
+                  shown += std::string(page.glyphText(g)) + (std::string(page.glyphText(g)) == "two" ? " " : "");
+                }
+                const bool afterRun = i > 0 && page.glyphs[i - 1].renderKind == VerticalGlyph::RotatedRun;
+                if (afterRun && ink[i].column == ink[i - 1].column) {
+                  EXPECT_GE(ink[i].top, ink[i - 1].bottom - 1);
+                  if (g.codepoint == U'。') EXPECT_LE(ink[i].top, VIEWPORT_H + 2);
+                }
+              }
+            }
+            EXPECT_EQ(shown, kana + word + mark + "いう");
+          }
+        }
+      }
+    }
+  }
+}

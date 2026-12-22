@@ -709,12 +709,14 @@ struct VerticalParsedText::LayoutCursor {
   void placeAfterSqueeze(const PendingChar& pc, const uint16_t col, const uint16_t rowIdx, const int rawTopY,
                          const int applied) {
     if (page.glyphs.empty()) return;
+    const bool afterRun = page.glyphs.back().renderKind == VerticalGlyph::RotatedRun;
     const int cellTop = cellTopOf(page.glyphs.back()) + geomOf(page.glyphs.back()).rowPitchPx;
     const size_t before = page.glyphs.size();
     placeUprightAt(pc, col, rowIdx, rawTopY);
     if (page.glyphs.size() == before) return;
     VerticalGlyph& placed = page.glyphs.back();
-    const int lift = applied > 0 ? cellTopOf(placed) - cellTop : 0;
+    // A run is longer than a cell, but rawTopY is below it and only this squeeze has moved it.
+    const int lift = applied > 0 ? (afterRun ? applied : cellTopOf(placed) - cellTop) : 0;
     placed.y = static_cast<uint16_t>(std::max(0, static_cast<int>(placed.y) - lift));
   }
 
@@ -757,12 +759,15 @@ struct VerticalParsedText::LayoutCursor {
   // the next character follows at normal spacing instead of after a partly empty cell.
   void takeUpRunSlack(const int startY, const int inkWidthPx, const uint16_t rowAfter, const uint16_t columnArg,
                       const int nextInkOffset, const int trailSpacePx) {
-    (void)rowAfter;  // == row: the run has just been advanced past
-    if (nextInkOffset < 0 || rowsLeft() <= 0) return;
+    (void)rowAfter;                        // == row: the run has just been advanced past
+    lastCellTop = rowY - geom.rowPitchPx;  // what is added to this column later goes below the whole run
+    if (nextInkOffset < 0) return;
     const int nextGridInkTop = rowY + nextInkOffset;
     // Leave the run's trailing space (3.2.6), never less than the gap a normal pair leaves.
     const int slack = nextGridInkTop - (startY + inkWidthPx) - std::max(geom.inkGapPx, trailSpacePx);
-    if (slack > 0) {
+    if (slack > 0 && rowsLeft() <= 0) {
+      lastCellTop -= slack;  // the column is full: only a hanging mark can follow
+    } else if (slack > 0) {
       columnYShift += slack;
       shiftColumn = columnArg;
     }
@@ -842,22 +847,33 @@ struct VerticalParsedText::LayoutCursor {
     if (!Kinsoku::isLineStartProhibited(next.codepoint)) return false;
     const uint16_t prevColumn = static_cast<uint16_t>(column - 1);
     const int lastScale8 = scale8;
+    const int top = page.glyphs.back().renderKind == VerticalGlyph::RotatedRun ? lastCellTop + geom.rowPitchPx : rowY;
     useScale(next.scale8);
     bool absorbed = true;
     if (Kinsoku::verticalShiftType(next.codepoint) == 1) {
       // 。/、 hang past the column end (JLREQ 3.1.9). Only these may.
-      placeUprightAt(next, prevColumn, row, rowY);
+      placeUprightAt(next, prevColumn, row, top);
     } else if (placeHalfEmPair(next)) {
       // A closing bracket after a half-em mark shares its cell -- no room needed at all.
     } else if (const int applied = squeezeColumnForOneMore(prevColumn, spaceNeededFor(next.codepoint))) {
       // 3.8 line adjustment freed room in the closing column.
-      placeAfterSqueeze(next, prevColumn, row, rowY, applied);
+      placeAfterSqueeze(next, prevColumn, row, top, applied);
     } else {
       absorbed = false;
     }
     useScale(lastScale8);
     if (absorbed) idx++;
     return absorbed;
+  }
+
+  // Opens the next column when this one is full. On a page's last column the character at idx may still join it.
+  void endFullColumn(size_t& idx) {
+    if (rowsLeft() > 0) return;
+    column++;
+    if (pageFull()) absorbIntoClosingColumn(idx);
+    startColumnAt(0);
+    finalizePageIfNeeded();
+    startColumnAt(columnStartRow(false));
   }
 
   // Place one upright character in a given cell, applying the JLREQ quadrant/half-em rules.
@@ -1512,9 +1528,10 @@ struct VerticalParsedText::LayoutCursor {
       const int digitInkWidth = runInkWidth(face, o.fontOf(pc.fontSlot), runUtf8, runWidthPx, runStyle);
       const int nextInkOffset = nextGlyphInkOffset(digitEnd, pc.paragraphIndex);
       const int intrusion = runIntrusion(digitEnd, nextInkOffset);
+      const int markRows = unitRows != 0 ? unitRows : rowsForMark(digitEnd, pc.paragraphIndex);
       int startY = rotatedRunStartY(column, rowY);
       uint16_t rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, rowY, intrusion);
-      if (row != 0 && rowsNeeded + unitRows > rowsLeft()) {
+      if (row != 0 && rowsNeeded + markRows > rowsLeft()) {
         nextColumn();
         startY = rotatedRunStartY(column, rowY);
         rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, rowY, intrusion);
@@ -1524,8 +1541,8 @@ struct VerticalParsedText::LayoutCursor {
       advanceRows(rowsNeeded);
       takeUpRunSlack(startY, digitInkWidth, row, digitColumn, nextInkOffset,
                      latinTrailSpacePx(digitEnd, pc.paragraphIndex));
-      if (rowsLeft() <= 0) nextColumn();
       idx = digitEnd;
+      endFullColumn(idx);
       return true;
     }
 
@@ -1536,6 +1553,14 @@ struct VerticalParsedText::LayoutCursor {
     if (rowsLeft() <= 0) nextColumn();
     idx++;
     return true;
+  }
+
+  // Rows a sideways run leaves for the character after it: one that may not start a column stays with the run. 。 and
+  // 、 hang below the foot instead.
+  int rowsForMark(const size_t nextIdx, const uint32_t paragraphIndex) const {
+    if (nextIdx >= boundaryLimit() || o.stream_[nextIdx].paragraphIndex != paragraphIndex) return 0;
+    const uint32_t cp = o.stream_[nextIdx].codepoint;
+    return Kinsoku::isLineStartProhibited(cp) && Kinsoku::verticalShiftType(cp) != 1 ? 1 : 0;
   }
 
   // An embedded Latin word or phrase (with any numbers in it), set sideways as one block and split
@@ -1619,15 +1644,18 @@ struct VerticalParsedText::LayoutCursor {
       const uint16_t remRows = rotatedRunRows(geom.rowPitchPx, startY, inkOf(remaining), rowY, intrusion);
       const uint16_t availRows = static_cast<uint16_t>(std::max(0, rowsLeft()));
 
-      if (remRows <= availRows) {
+      // A mark that may not start a column needs a row after the last word, or that word goes on with it.
+      const int markRows = remRows > 1 && row > columnStartRow(false) ? rowsForMark(runEnd, pc.paragraphIndex) : 0;
+      if (remRows + markRows <= availRows) {
         // Fits in the current column.
         pushRotatedRun(pc, firstRemaining(), runLink, startY, remaining);
         const uint16_t runColumn = column;
         advanceRows(remRows);
         takeUpRunSlack(startY, inkOf(remaining), row, runColumn, nextInkOffset,
                        latinTrailSpacePx(runEnd, pc.paragraphIndex));
-        if (rowsLeft() <= 0) nextColumn();
-        break;
+        idx = runEnd;
+        endFullColumn(idx);
+        return true;
       }
 
       // Doesn't fit -- find the longest prefix ending at a space that fits within availRows.
@@ -2057,17 +2085,8 @@ struct VerticalParsedText::LayoutCursor {
     if (endsEllipsisGroup && rowsLeft() > 0) {
       clearEllipsisDots(pc, rowY - geom.rowPitchPx, idx + 1, pc.paragraphIndex);
     }
-    if (rowsLeft() <= 0) {
-      column++;
-      if (pageFull()) {
-        size_t nextIdx = idx + 1;
-        if (absorbIntoClosingColumn(nextIdx)) idx = nextIdx - 1;  // the idx++ below steps past it
-      }
-      startColumnAt(0);
-      finalizePageIfNeeded();
-      startColumnAt(columnStartRow(false));
-    }
     idx++;
+    endFullColumn(idx);
   }
 };
 
