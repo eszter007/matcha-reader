@@ -176,7 +176,9 @@ name becomes the family name. For example:
     /fonts/Bookerly/Bookerly-BoldItalic.ttf
 
 The reader selects regular, bold, italic, and bold italic faces from the font
-files. One regular file is enough; the reader derives missing styles. A `.cpfont`
+files. One regular file is enough; the reader derives missing styles. Bold text in
+a `.cpfont` without a bold style, or in a built-in font without one (such as the
+built-in Japanese characters), is drawn thicker (one pixel at normal size). A `.cpfont`
 file in the same family folder takes priority over TTF/OTF/TTC files, so keep
 the two formats in separate folders. If both font roots contain the same family
 name, the copy in `/.fonts/` takes priority.

@@ -325,6 +325,9 @@ class GfxRenderer {
   // demand rather than held in a resident table. Measurement has to resolve those through
   // getGlyph() or it prices them from whatever fallback is resident instead.
   bool isVectorFont(const int fontId) const { return ttfFonts_.find(fontId) != ttfFonts_.end(); }
+  // Whether fontId's own face covers cp. Fallback fonts are left out: a cached layout is keyed by fontId
+  // only, so it must not depend on them. Bitmap and SD fonts answer from coverage tables in RAM.
+  bool ownFaceHasCodepoint(int fontId, uint32_t cp, EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   // Ruby (furigana) size relative to its base text, 8.8 fixed point; 128 is half (the JLREQ size).
   // The reader sets it from its render spec, which keys the section caches on it, so layout and
   // drawing read the same value.

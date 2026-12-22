@@ -169,7 +169,8 @@ namespace {
 // any white space. Reads font-weight from the book's CSS. Shows letter and roman list markers. Wraps a list
 // marker longer than the column. Keeps the frame round a Latin run at the end of a bordered block with
 // margin-top. Under white-space: pre-line a source line end is a column end. Reads a plain SVG image href.
-constexpr uint8_t VSECTION_FILE_VERSION = 173;
+// v174: no format change. font-weight: normal clears bold from CSS, as in horizontal text.
+constexpr uint8_t VSECTION_FILE_VERSION = 174;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -596,7 +597,7 @@ struct TextExtractor {
       size--;
     }
   };
-  StyleStack boldStack;
+  StyleStack boldStack;  // <b>, <strong> and class="bold": bold whatever the CSS says inside
   StyleStack italicStack;
   StyleStack emphasisStack;
 
@@ -625,6 +626,16 @@ struct TextExtractor {
     if (fontSlotCount > 0 && fontSlotOpenedAt[fontSlotCount - 1] - 1 == depth) {
       flushCurrentTextInline();
       fontSlotCount--;
+    }
+  }
+  // CSS font-weight, nested like font-family: whether each scope is bold.
+  bool weights[MAX_STYLE_STACK] = {};
+  int weightOpenedAt[MAX_STYLE_STACK] = {};
+  int weightCount = 0;
+  void closeWeightAt(int depth) {
+    if (weightCount > 0 && weightOpenedAt[weightCount - 1] - 1 == depth) {
+      flushCurrentTextInline();
+      weightCount--;
     }
   }
   // CSS white-space, nested like font-family.
@@ -695,14 +706,27 @@ struct TextExtractor {
 
   bool hasEmphasis() const { return emphasisStack.active(); }
 
-  // Whether this element's own rules or its style="" set it bold, as <b> does.
-  bool resolveBold(const char* name, const char** atts) const {
-    bool bold = false;
-    if (blockStyles) {
-      forEachRule(name, atts, [&bold](const CssParser::VerticalBlockStyle& style) { bold = bold || style.bold; });
+  // This element's own font-weight: true for bold, false for normal, nothing when it inherits. Of its
+  // rules the most specific wins (tag.class over class over tag), then the later one; its style="" wins
+  // over them. Only font-weight weighs specificity, as horizontal text does; the other resolvers take the
+  // later rule.
+  std::optional<bool> resolveWeight(const char* name, const char** atts) const {
+    std::optional<bool> bold;
+    if (blockStyles && !blockStyles->empty()) {
+      const uint32_t tagHash = CssParser::blockSelectorHash(name, strlen(name));
+      int specificity = 0;
+      for (const auto& rule : *blockStyles) {
+        if (rule.style.weightPlus1 == 0 || (rule.tagHash != 0 && rule.tagHash != tagHash)) continue;
+        if (rule.classHash != 0 && !hasClassHash(atts, rule.classHash)) continue;
+        const int ruleSpecificity = (rule.tagHash != 0 ? 1 : 0) + (rule.classHash != 0 ? 2 : 0);
+        if (ruleSpecificity < specificity) continue;
+        specificity = ruleSpecificity;
+        bold = rule.style.bold();
+      }
     }
     CssParser::VerticalBlockStyle own;
-    return (inlineBlockStyle(atts, own) && own.bold) || bold;
+    if (inlineBlockStyle(atts, own) && own.bold()) bold = own.bold();
+    return bold;
   }
 
   // Diagnostic: bisects a ~11KB drop seen accumulating within a single furigana-dense paragraph's
@@ -720,8 +744,10 @@ struct TextExtractor {
 
   uint8_t currentStyle() const {
     uint8_t s = 0;
-    if (boldStack.active() || headerCell) s |= 1;  // EpdFontFamily::BOLD
-    if (italicStack.active()) s |= 2;              // EpdFontFamily::ITALIC
+    if (boldStack.active() || (weightCount > 0 && weights[weightCount - 1]) || headerCell) {
+      s |= 1;  // EpdFontFamily::BOLD
+    }
+    if (italicStack.active()) s |= 2;  // EpdFontFamily::ITALIC
     return s;
   }
 
@@ -1190,8 +1216,16 @@ struct TextExtractor {
         self->linkDepth = self->elementDepth;
       }
     }
-    if (parser_rules::isTagIn(name, parser_rules::BOLD_TAGS) || parser_rules::hasClass(atts, "bold") ||
-        self->resolveBold(name, atts)) {
+    if (!self->inRt && !self->inRp && self->weightCount < MAX_STYLE_STACK) {
+      if (const std::optional<bool> bold = self->resolveWeight(name, atts)) {
+        // Before the change, so the run built so far keeps the OLD weight.
+        self->flushCurrentTextInline();
+        self->weights[self->weightCount] = *bold;
+        self->weightOpenedAt[self->weightCount] = self->elementDepth;
+        self->weightCount++;
+      }
+    }
+    if (parser_rules::isTagIn(name, parser_rules::BOLD_TAGS) || parser_rules::hasClass(atts, "bold")) {
       if (self->boldStack.canOpen()) {
         // Before the change, so the run built so far is closed under the OLD style. A full
         // stack changes nothing, so it must not split the run either.
@@ -1375,6 +1409,7 @@ struct TextExtractor {
       self->closeFontScaleAt(self->elementDepth);
       self->closeFontSlotAt(self->elementDepth);
       self->closeWhiteSpaceAt(self->elementDepth);
+      self->closeWeightAt(self->elementDepth);
       return;
     }
     self->closeFontScaleAt(self->elementDepth);
@@ -1386,6 +1421,7 @@ struct TextExtractor {
       self->linkId = 0;
       self->linkDepth = -1;
     }
+    self->closeWeightAt(self->elementDepth);
     if (self->boldStack.closesHere(self->elementDepth)) {
       self->flushCurrentTextInline();
       self->boldStack.close();

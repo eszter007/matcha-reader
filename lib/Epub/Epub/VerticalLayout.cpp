@@ -1326,7 +1326,8 @@ struct VerticalParsedText::LayoutCursor {
   // A list item's marker, above the row its text starts at. The columns after the first have nothing there.
   bool placeListMarker(size_t& idx) {
     const PendingChar& pc = o.stream_[idx];
-    const ListMarker marker = listMarkerOf(pc.codepoint);
+    // Marker glyphs are drawn in the base font (no publisher font slot).
+    const ListMarker marker = listMarkerOf(pc.codepoint).forFont(o.renderer_, o.fontId_);
     // The first item of a nested list may share the column with the marker of the item around it.
     setListRows(pc.listRows);
     int textRow = columnStartRow(true);

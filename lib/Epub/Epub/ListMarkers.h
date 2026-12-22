@@ -90,8 +90,10 @@ inline char* alphabetic(char* out, unsigned number, const char* chars, const uns
 
 }  // namespace cjk_counter
 
-// Roman numerals for list markers.
+// Letters and roman numerals for list markers.
 namespace letter_counter {
+
+inline constexpr char LOWER_GREEK[] = "αβγδεζηθικλμνξοπρστυφχψω";  // 2 bytes of UTF-8 each
 
 // "mcmxciv" for 1 to 3999.
 inline char* roman(char* out, unsigned number, const bool upper) {
@@ -119,11 +121,24 @@ struct ListMarker {
   // Digits, letters or a roman numeral in one cell: "12", "b", "iv".
   [[nodiscard]] bool isLetterOrNumber() const {
     return type == CssListStyleType::Decimal ||
-           (type >= CssListStyleType::LowerAlpha && type <= CssListStyleType::UpperRoman);
+           (type >= CssListStyleType::LowerAlpha && type <= CssListStyleType::LowerGreek);
   }
   // Japanese or Chinese characters, "十二": one cell for each in a vertical column.
   [[nodiscard]] bool isCjk() const {
     return type >= CssListStyleType::CjkDecimal && type <= CssListStyleType::KatakanaIroha;
+  }
+  // This marker as fontId can draw it: a Greek one in numbers when the font lacks one of its letters.
+  // Layout decides it, so a cached page holds what the font it was built with can draw.
+  template <typename Renderer>
+  [[nodiscard]] ListMarker forFont(const Renderer& renderer, const int fontId) const {
+    if (type != CssListStyleType::LowerGreek) return *this;
+    char text[TEXT_SIZE];
+    format(text);
+    for (const char* p = text; p[0] != '\0' && p[1] != '\0'; p += 2) {  // LOWER_GREEK: 2 bytes a letter
+      const uint32_t cp = (static_cast<uint32_t>(p[0] & 0x1F) << 6) | static_cast<uint32_t>(p[1] & 0x3F);
+      if (!renderer.ownFaceHasCodepoint(fontId, cp)) return ListMarker{CssListStyleType::Decimal, number};
+    }
+    return *this;
   }
   // Whether the item takes a number in the list's count.
   [[nodiscard]] bool isCounted() const { return isLetterOrNumber() || isCjk(); }
@@ -174,11 +189,16 @@ struct ListMarker {
       case CssListStyleType::HiraganaIroha:
       case CssListStyleType::KatakanaIroha:
       case CssListStyleType::LowerAlpha:
-      case CssListStyleType::UpperAlpha: {
+      case CssListStyleType::UpperAlpha:
+      case CssListStyleType::LowerGreek: {
         // A kana or letter counter has no zero: 0 falls back to decimal.
         if (number == 0) {
           snprintf(out, sizeof(out), "0");
           return;
+        }
+        if (type == CssListStyleType::LowerGreek) {
+          end = cjk_counter::alphabetic(out, number, letter_counter::LOWER_GREEK, 24, 2);
+          break;
         }
         if (type == CssListStyleType::LowerAlpha || type == CssListStyleType::UpperAlpha) {
           end = cjk_counter::alphabetic(

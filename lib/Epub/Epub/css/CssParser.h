@@ -89,7 +89,8 @@ class CssParser {
   // v30: list-style-type keeps the CJK counter styles (CssListStyleType::CjkDecimal on). Framing is unchanged.
   // v31: list-style-type keeps the letter and roman styles (CssListStyleType::LowerAlpha on), and white-space:
   //      pre-line sets bit 4 of textFlags. Framing is unchanged.
-  static constexpr uint8_t CSS_CACHE_VERSION = 31;
+  // v32: list-style-type keeps lower-greek (CssListStyleType::LowerGreek). Framing is unchanged.
+  static constexpr uint8_t CSS_CACHE_VERSION = 32;
 
   // The stylesheets one chapter links, as indices into the book's stylesheet list. A record from a
   // stylesheet the chapter does not link is skipped on load: an image-page stylesheet's
@@ -321,12 +322,16 @@ class CssParser {
     uint8_t whiteSpacePlus1 : 2 = 0;  // white-space as CssWhiteSpace + 1; 0 = not set
     uint8_t borderEdges : 4 = 0;      // CssStyle::BORDER_* edge mask; vertical rendering stays solid
     uint8_t listTypePlus1 : 5 = 0;    // list-style-type as CssListStyleType + 1; 0 = not set
-    bool bold : 1 = false;            // font-weight: bold, as CssParser::interpretFontWeight() reads it
+    uint8_t weightPlus1 : 2 = 0;      // font-weight as CssFontWeight + 1, Normal or Bold; 0 = not set
     // font-size as a multiple of that size, in 32nds; 0 = not set. A byte keeps the rule at 32 bytes.
     uint8_t fontScale32 = 0;
     [[nodiscard]] float fontScale() const { return fontScale32 / 32.0f; }
     [[nodiscard]] std::optional<CssWhiteSpace> whiteSpace() const {
       return whiteSpacePlus1 != 0 ? std::optional(static_cast<CssWhiteSpace>(whiteSpacePlus1 - 1)) : std::nullopt;
+    }
+    // Whether the rule makes text bold (font-weight: bold, bolder, 700 and up) or normal; nothing when unset.
+    [[nodiscard]] std::optional<bool> bold() const {
+      return weightPlus1 != 0 ? std::optional(weightPlus1 - 1 == static_cast<int>(CssFontWeight::Bold)) : std::nullopt;
     }
     [[nodiscard]] std::optional<CssListStyleType> listType() const {
       return listTypePlus1 != 0 ? std::optional(static_cast<CssListStyleType>(listTypePlus1 - 1)) : std::nullopt;
@@ -334,7 +339,13 @@ class CssParser {
     [[nodiscard]] bool any() const {
       return startEm > 0 || beforeEm > 0 || afterEm > 0 || hangEm > 0 || alignCenter || alignEnd || blockAlign != 0 ||
              borderEdges != 0 || indentEm >= 0 || fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 ||
-             whiteSpacePlus1 != 0 || bold;
+             whiteSpacePlus1 != 0 || weightPlus1 != 0;
+    }
+    // Whether font-weight is all the style sets.
+    [[nodiscard]] bool weightOnly() const {
+      VerticalBlockStyle rest = *this;
+      rest.weightPlus1 = 0;
+      return weightPlus1 != 0 && !rest.any();
     }
     // This style with everything but font-family unset.
     [[nodiscard]] VerticalBlockStyle fontSlotOnly() const {
@@ -353,7 +364,8 @@ class CssParser {
     VerticalBlockStyle style;
   };
   static_assert(sizeof(VerticalBlockRule) == 32, "the vertical build holds 256 of these");
-  static_assert(static_cast<int>(CssListStyleType::UpperRoman) + 1 < (1 << 5), "listTypePlus1 is too narrow");
+  static_assert(static_cast<int>(CssFontWeight::Bold) + 1 < (1 << 2), "weightPlus1 is too narrow");
+  static_assert(static_cast<int>(CssListStyleType::LowerGreek) + 1 < (1 << 5), "listTypePlus1 is too narrow");
 
   // What the vertical engine takes from a style: its block indents, hanging indent, text-indent,
   // centring and borders, in em, its list marker type and whether it is bold. The rules in the cache and a style=""
@@ -434,9 +446,11 @@ class CssParser {
   // Lookup over a run of pieces (a simple selector is a run of one).
   [[nodiscard]] const CssStyle* findStyle(const std::string_view* pieces, size_t count) const;
   [[nodiscard]] std::unique_ptr<uint16_t[]> sourceOrder() const;
-  // One rule into the vertical engine's table: v|-scoped or unscoped, tag/class selectors only.
-  // False when the rule holds nothing the vertical engine reads.
-  static bool addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css);
+  // One rule into the vertical engine's table: v|-scoped or unscoped, tag/class selectors only. The
+  // table holds at most `maxOut` rules and its capacity; when it is full, a rule that only sets
+  // font-weight gives way to any other. False when the rule holds nothing the vertical engine reads.
+  static bool addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css,
+                              size_t maxOut = SIZE_MAX);
   // Copies every <style> block's contents from the HTML into cssPath. False when there is none.
   // `scannedWhole`, when given, is set when the whole file was read (false on an open or read error).
   static bool extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath, bool* scannedWhole = nullptr);
@@ -509,7 +523,9 @@ class CssParser {
   };
   // css_vstyles.cache: complete collectVerticalStyles() results, so a chapter build after the
   // book is reopened does not scan the whole rules cache again.
-  static constexpr uint8_t VSTYLES_CACHE_VERSION = 5;
+  // v6: bit 5 of the list type byte became a 2-bit font-weight (bits 5 and 6), so normal is kept too. A
+  //     full table keeps other rules before those that only set font-weight.
+  static constexpr uint8_t VSTYLES_CACHE_VERSION = 6;
   static constexpr uint8_t VSTYLES_MAX_ENTRIES = 4;
   // Reads the entry for `key` into `out` (reserved for key.maxOut). False on a miss.
   bool loadVerticalStyles(const VerticalStylesKey& key, size_t rulesSize, std::vector<VerticalBlockRule>& out) const;

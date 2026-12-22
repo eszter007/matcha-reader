@@ -713,8 +713,28 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, BmpConvert
     return false;
   }
 
-  // Try to load existing cache first
-  if (bookMetadataCache->load()) {
+  // Try to load existing cache first. A cached EPUB with an empty table of contents is built again: the parser
+  // that built it may have missed the contents (see BookMetadataCache::tocNeedsReread()).
+  bool cacheLoaded = bookMetadataCache->load();
+  if (cacheLoaded && buildIfMissing && !Txt::isTxtOrMd(filepath) && bookMetadataCache->tocNeedsReread()) {
+    LOG_INF("EBP", "Empty table of contents in the cache, reading the book again");
+    // Only book.bin is built again; the CSS is checked below as for any cached book.
+    bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
+    if (bookMetadataCache) buildCache(/*skipLoadingCss=*/true, shouldCancel, cancelCtx);
+    // A build cancelled or failed before it writes book.bin leaves the old one. One that failed while writing it
+    // removed it: the book is then built as a new one.
+    if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
+      bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
+      if (!bookMetadataCache) {
+        LOG_ERR("EBP", "OOM: metadata cache");
+        return false;
+      }
+      cacheLoaded = bookMetadataCache->load();
+      // A failed read counts towards the limit; a cancelled one does not.
+      if (cacheLoaded && !(shouldCancel && shouldCancel(cancelCtx))) bookMetadataCache->recordTocRead(false);
+    }
+  }
+  if (cacheLoaded) {
     if (Txt::isTxtOrMd(filepath)) {
       if (!Txt::validateCache(filepath, cachePath, bookMetadataCache->getCumulativeSize(0))) {
         LOG_DBG("EBP", "TXT/MD cache invalid or outdated: %s", filepath.c_str());
@@ -786,7 +806,12 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, BmpConvert
   if (Txt::isTxtOrMd(filepath)) {
     return Txt::buildTxtCache(filepath, cachePath, bookMetadataCache);
   }
+  // A new book.bin starts counting its reads of the table of contents again.
+  bookMetadataCache->clearTocReads();
+  return buildCache(skipLoadingCss, shouldCancel, cancelCtx);
+}
 
+bool Epub::buildCache(const bool skipLoadingCss, BmpConvertCancelFn shouldCancel, void* cancelCtx) {
   // Cache doesn't exist or is invalid, build it
   LOG_DBG("EBP", "Cache not found, building spine/TOC cache");
   setupCacheDir();
@@ -889,6 +914,11 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, BmpConvert
   if (!bookMetadataCache || !bookMetadataCache->load()) {
     LOG_ERR("EBP", "Failed to reload cache after writing");
     return false;
+  }
+  // An empty table of contents is complete when the book has no nav or NCX or one was read; a parse that failed
+  // (heap, card, parse error) is tried again at a later open, up to BookMetadataCache::TOC_READ_TRIES times.
+  if (bookMetadataCache->getTocCount() == 0) {
+    bookMetadataCache->recordTocRead(tocParsed || (tocNavItem.empty() && tocNcxItem.empty()));
   }
 
   LOG_DBG("EBP", "Loaded ePub: %s", filepath.c_str());

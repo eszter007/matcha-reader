@@ -491,6 +491,37 @@ void BookMetadataCache::createTocEntry(const std::string& title, const std::stri
 
 /* ============= READING / LOADING FUNCTIONS ================ */
 
+namespace {
+// One byte: the failed reads of an empty table of contents, or TOC_READ_TRIES once no more are made.
+constexpr char TOC_READ_MARKER[] = "/toc_read";
+}  // namespace
+
+uint8_t BookMetadataCache::tocReadTries() const {
+  const std::string path = cachePath + TOC_READ_MARKER;
+  if (!Storage.exists(path.c_str())) return 0;
+  HalFile file;
+  // A marker that cannot be read leaves the question open, like a missing one.
+  const int tries = Storage.openFileForRead("BMC", path, file) ? file.read() : -1;
+  return tries > 0 ? static_cast<uint8_t>(std::min<int>(tries, TOC_READ_TRIES)) : 0;
+}
+
+bool BookMetadataCache::tocNeedsReread() const { return loaded && tocCount == 0 && tocReadTries() < TOC_READ_TRIES; }
+
+void BookMetadataCache::clearTocReads() const {
+  const std::string path = cachePath + TOC_READ_MARKER;
+  if (Storage.exists(path.c_str())) Storage.remove(path.c_str());
+}
+
+void BookMetadataCache::recordTocRead(const bool complete) const {
+  const uint8_t tries = complete ? TOC_READ_TRIES : static_cast<uint8_t>(std::min(tocReadTries() + 1, +TOC_READ_TRIES));
+  HalFile file;
+  // A write that fails after the truncate leaves an empty file, read as no tries: the card failing here also
+  // fails to write book.bin.
+  if (!Storage.openFileForWrite("BMC", cachePath + TOC_READ_MARKER, file) || file.write(tries) != 1) {
+    LOG_ERR("BMC", "Could not write %s", TOC_READ_MARKER);
+  }
+}
+
 bool BookMetadataCache::load() {
   loaded = false;
   if (!Storage.openFileForRead("BMC", cachePath + bookBinFile, bookFile)) {

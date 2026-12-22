@@ -321,12 +321,11 @@ TEST(CssParserListStyle, LettersAndRomanNumerals) {
   EXPECT_EQ(typeOf("list-style-type: upper-latin"), CssListStyleType::UpperAlpha);
   EXPECT_EQ(typeOf("list-style: lower-roman inside"), CssListStyleType::LowerRoman);
   EXPECT_EQ(typeOf("list-style-type: upper-roman"), CssListStyleType::UpperRoman);
-  // The built-in fonts have no Greek letters.
-  EXPECT_EQ(typeOf("list-style-type: lower-greek"), CssListStyleType::Decimal);
+  EXPECT_EQ(typeOf("list-style-type: lower-greek"), CssListStyleType::LowerGreek);
   // The last type fits the vertical rule table.
   CssParser::VerticalBlockStyle vs =
-      CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle("list-style-type: upper-roman"));
-  EXPECT_EQ(vs.listType(), CssListStyleType::UpperRoman);
+      CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle("list-style-type: lower-greek"));
+  EXPECT_EQ(vs.listType(), CssListStyleType::LowerGreek);
 }
 
 // A reopened book (a new parser) reads the collected table back instead of scanning the rules.
@@ -672,6 +671,36 @@ TEST_F(CssParserTest, ScopedFirstLetterRuleDoesNotLeakIntoTheElementCascade) {
   CssLength size;
   ASSERT_TRUE(parser.resolveFirstLetterFontSize("p", "", nullptr, size));
   EXPECT_FLOAT_EQ(size.value, 300.0f);
+}
+
+// A full vertical rule table gives up rules that only set font-weight before any other rule.
+TEST_F(CssParserTest, WeightOnlyRulesMakeRoomInAFullVerticalTable) {
+  {
+    CssParser writer(cachePath());
+    std::string css = ".first { border: 1px solid; }\n";
+    for (int i = 0; i < 4; i++) css += ".b" + std::to_string(i) + " { font-weight: bold; }\n";
+    css +=
+        ".frame { border: 1px solid; }\n.mixed { font-weight: bold; margin-top: 1em; }\n.late { font-weight: bold; }\n";
+    ASSERT_TRUE(loadCss(writer, css));
+    ASSERT_TRUE(writer.saveToCache());
+  }
+  CssParser reader(cachePath());
+  std::vector<CssParser::VerticalBlockRule> vertical;
+  ASSERT_EQ(reader.collectVerticalStyles(vertical, 4), 4u);
+  const auto has = [&](const char* cls) {
+    const uint32_t hash = CssParser::blockSelectorHash(cls, strlen(cls));
+    return std::any_of(vertical.begin(), vertical.end(),
+                       [hash](const CssParser::VerticalBlockRule& rule) { return rule.classHash == hash; });
+  };
+  EXPECT_TRUE(has("first"));
+  EXPECT_TRUE(has("frame"));
+  EXPECT_TRUE(has("mixed"));
+  EXPECT_FALSE(has("late"));
+  // The rules keep their order: those that stayed are the earliest bold ones.
+  EXPECT_TRUE(has("b0"));
+  EXPECT_EQ(vertical[0].classHash, CssParser::blockSelectorHash("first", 5));
+  EXPECT_EQ(vertical[2].classHash, CssParser::blockSelectorHash("frame", 5));
+  EXPECT_EQ(vertical[3].classHash, CssParser::blockSelectorHash("mixed", 5));
 }
 
 TEST_F(CssParserTest, PreservedWhitespaceSurvivesCacheAndNormalOverridesIt) {

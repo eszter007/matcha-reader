@@ -38,6 +38,11 @@ class GfxRenderer {
     bool identity() const { return true; }
   };
   bool isVectorFont(int) const { return false; }
+  // Whether the font draws Greek letters; every other codepoint is covered.
+  bool greekFont = true;
+  bool ownFaceHasCodepoint(int, uint32_t cp, EpdFontFamily::Style = EpdFontFamily::REGULAR) const {
+    return greekFont || cp < 0x370 || cp > 0x3FF;
+  }
   FaceScale faceScaleFor(int) const { return {}; }
   uint16_t rubyScale() const { return 128; }
   // Fixture metrics: every glyph is 8 px wide, a space is 4 px, kerning is zero.

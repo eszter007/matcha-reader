@@ -15,6 +15,19 @@ The current firmware writes this version from `BookMetadataCache`.
 Version 12 stores TOC titles without soft hyphens (U+00AD). The layout is
 unchanged from version 11.
 
+`toc_read`, a one-byte file beside `book.bin`, records reads of a table of contents that left `book.bin` without
+one. The byte is the number of failed reads, or 3 once no more reads are made. When a book is opened, a
+`book.bin` with no table of contents is built again while `toc_read` is missing or holds less than 3: older
+firmware missed a nav document written in capitals (`<NAV EPUB:TYPE="toc">`). Only `book.bin` is built again;
+the CSS cache and cached pages stay.
+
+A build that finishes with an empty table of contents writes 3 when the read completed: the book has no nav or
+NCX, or one of them was parsed. When the nav and NCX both failed to parse (heap, card or parse error), the count
+goes up by one. A reread that fails before it writes `book.bin` also adds one; one that fails while writing it
+removes `book.bin`, and the book is built as a new one. A cancelled build changes nothing. Building a new
+`book.bin` (a new book, or a `book.bin` that could not be used) removes `toc_read` first. So a book that really
+has no table of contents is read once, and a failing one at most 3 times.
+
 Version 11 appends one byte to the metadata block: `pageProgressionRtl`, 1 when
 the OPF spine declares `page-progression-direction="rtl"`. The reader opens a
 Chinese book vertically when it is set; Japanese books are vertical regardless.
@@ -103,6 +116,13 @@ Lives beside `css_rules.cache` in the book's cache directory. It holds the verti
 table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
 scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
 
+### Version 6
+
+Layout unchanged. Bits 5 and 6 of the list type byte hold `font-weight` + 1: 1 for normal, 2 for bold (`bold`,
+`bolder` or 700 and up), 0 when the rule does not set it. Bit 5 alone held bold before, so `font-weight: normal`
+was lost. A table that reaches its cap (256 rules) gives up the rules that only set `font-weight` to make room
+for others, so a book with many bold classes keeps its borders and margins.
+
 ### Version 5
 
 Layout unchanged. The block alignment byte keeps the alignment in bits 0 and 1 and `white-space` in bits 2 and 3,
@@ -159,6 +179,14 @@ A section whose font is not loaded, or whose content key, size or bit depth diff
 version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
+
+### Version 133 (fork numbering)
+
+Binary layout unchanged. Under `white-space: pre` or `pre-wrap` a line end in a table is a space, as under
+`pre-line`: it started a new line, which split the cell's text out of its row. A `lower-greek` list shows Greek
+letters (β.) when the face of the block's font has every letter of the marker, and numbers when it does not: the
+page is laid out with what its font, which keys the cache, can draw. CSS cache version 32 keeps the type. Cached
+pages are rebuilt.
 
 ### Version 132 (fork numbering)
 
@@ -828,6 +856,13 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 174
+
+No change to the records. `font-weight: normal` clears bold set by CSS: from a later or more specific rule, a
+`style` attribute or an inner element, as in horizontal text. `<b>` and `<strong>` stay bold. A `lower-greek` list
+shows Greek letters when the reader font's own face has them, else numbers. Text offsets are the same as before.
+Cached chapters are laid out again.
 
 ### Version 173
 

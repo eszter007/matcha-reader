@@ -3,7 +3,10 @@
 #include <Utf8.h>
 
 const EpdFont* EpdFontFamily::getFont(const Style style) const {
-  if (useFallbackOnly()) return fallbackFont(style);
+  return useFallbackOnly() ? fallbackFont(style) : ownFace(style);
+}
+
+const EpdFont* EpdFontFamily::ownFace(const Style style) const {
   // Extract font style bits; render-time overlay bits do not affect font selection.
   const bool hasBold = (style & BOLD) != 0;
   const bool hasItalic = (style & ITALIC) != 0;
@@ -62,10 +65,10 @@ const EpdFont* EpdFontFamily::nonCjkFallbackFont(const uint32_t cp, const Style 
   return fbFont->hasGlyph(cp) ? fbFont : nullptr;
 }
 
-// The last stops, after the global fallback: the variant cut (Chinese forms, loaded only for a
-// Chinese dictionary session), then the built-in Japanese subset, then the built-in symbols. The variant loads a glyph
-// it covers but has not got resident, even for getGlyphResident(): it exists only during a lookup, for a few
-// characters, and pricing them at zero width would overlap the entry's text.
+// The last stops, after the global fallback (needsSyntheticBold() lists the same families): the variant cut (Chinese
+// forms, loaded only for a Chinese dictionary session), then the built-in Japanese subset, then the built-in symbols.
+// The variant loads a glyph it covers but has not got resident, even for getGlyphResident(): it exists only during a
+// lookup, for a few characters, and pricing them at zero width would overlap the entry's text.
 const EpdGlyph* EpdFontFamily::lastResortGlyph(const uint32_t cp, const Style style, EpdGlyph& scratch,
                                                GlyphBitmapSource* source) const {
   for (const EpdFontFamily* b : {variantFallback_, builtinFallback_, symbolFallback_}) {
@@ -194,6 +197,18 @@ bool EpdFontFamily::hasCodepoint(const uint32_t cp, const Style style) const {
 int8_t EpdFontFamily::getKerning(const uint32_t leftCp, const uint32_t rightCp, const Style style) const {
   const auto* font = glyphFont(leftCp, style);
   return font && font == glyphFont(rightCp, style) ? font->getKerning(leftCp, rightCp) : 0;
+}
+
+bool EpdFontFamily::needsSyntheticBold(const EpdFontData* data, const Style style) const {
+  if ((style & BOLD) == 0 || data == nullptr) return false;
+  // The families getGlyph() and lastResortGlyph() read from: keep the two lists in step.
+  for (const EpdFontFamily* family :
+       {this, fallbackFamily, globalFallback_, variantFallback_, builtinFallback_, symbolFallback_}) {
+    if (family == nullptr) continue;
+    const EpdFont* face = family->ownFace(style);
+    if (face->data == data) return face != family->bold && face != family->boldItalic;
+  }
+  return false;
 }
 
 uint32_t EpdFontFamily::applyLigatures(const uint32_t cp, const char*& text, const Style style) const {

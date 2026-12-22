@@ -1939,6 +1939,60 @@ TEST_F(ChapterWhitespaceTest, PreLineInATableCellStaysInTheRow) {
   EXPECT_EQ(firsts[0].second, firsts[1].second);
 }
 
+// pre and pre-wrap in a table cell: a line end is a space too, so the text stays in its cell and row.
+TEST_F(ChapterWhitespaceTest, PreInATableCellStaysInTheRow) {
+  for (const char* mode : {"pre", "pre-wrap"}) {
+    pageObjects.clear();
+    pages.clear();
+    makeParser(std::string("td { white-space: ") + mode + "; }\n");
+    open("table");
+    open("tr");
+    open("td");
+    text("left\nmore");
+    close("td");
+    open("td");
+    text("right");
+    close("td");
+    close("tr");
+    close("table");
+    finish();
+    std::vector<std::pair<std::string, int>> firsts;
+    for (const auto& page : pageObjects) {
+      for (const auto& element : page->elements) {
+        if (element->getTag() != TAG_PageLine) continue;
+        firsts.emplace_back(static_cast<const PageLine&>(*element).getBlock()->wordText(0), element->yPos);
+      }
+    }
+    ASSERT_EQ(firsts.size(), 2u) << mode;
+    EXPECT_EQ(firsts[0].first, "left") << mode;
+    EXPECT_EQ(firsts[1].first, "right") << mode;
+    EXPECT_EQ(firsts[0].second, firsts[1].second) << mode;
+  }
+}
+
+// Greek list markers when the reader font has Greek letters, numbers when it does not.
+TEST_F(ChapterWhitespaceTest, GreekMarkersFollowTheFont) {
+  for (const bool greek : {true, false}) {
+    pageObjects.clear();
+    pages.clear();
+    renderer.greekFont = greek;
+    makeParser("ol { list-style-type: lower-greek; }\n");
+    open("ol");
+    open("li");
+    text("one");
+    close("li");
+    open("li");
+    text("two");
+    close("li");
+    close("ol");
+    finish();
+    const auto lines = allLines();
+    ASSERT_EQ(lines.size(), 2u) << greek;
+    EXPECT_EQ(lines[0][0], greek ? "α." : "1.");
+    EXPECT_EQ(lines[1][0], greek ? "β." : "2.");
+  }
+}
+
 TEST_F(ChapterWhitespaceTest, NormalOverridesInheritedPre) {
   makeParser(".plain { white-space: normal; }\n");
   open("pre");
@@ -2182,6 +2236,7 @@ class ChapterPictureMemoryTest : public ChapterPagingTest {
     });
     EXPECT_TRUE(!saved || pictures == 1) << "allocation " << allocation;
     pageObjects.clear();
+    pages.clear();
     return failed;
   }
   void TearDown() override {
@@ -2228,6 +2283,7 @@ class ChapterMemoryTest : public ChapterPagingTest {
     Build result;
     pages.clear();
     pageObjects.clear();
+    pages.clear();
     makeParser(css, 100);
     EXPECT_TRUE(parser->beginParse());
     failingAllocation = allocation;
@@ -2390,6 +2446,7 @@ TEST_F(ChapterMemoryTest, CharacterSpacingIsAddedOnce) {
                "</p><div class=\"box\">one</div>two<hr/>three</div></body></html>");
   for (const int spacing : {-2, 1, 2}) {
     pageObjects.clear();
+    pages.clear();
     makeParser(".wide { letter-spacing: 3px; }\n.box { border: 1px solid black; }\n");
     parser->setTextSpacing(static_cast<int8_t>(spacing), 100);
     ASSERT_TRUE(parser->parseAndBuildPages());

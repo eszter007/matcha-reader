@@ -738,6 +738,12 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
   const uint8_t height = glyph->height;
   const int left = glyph->left;
   const int top = glyph->top;
+  // Bold text from a face without bold is drawn twice, the second copy one pixel along the glyph's x axis.
+  // The advance stays as measured, so layout does not change. It is drawn solid: the gray passes would mark
+  // the original's antialiased edge, which the copy covers with black, and light it up again.
+  const bool syntheticBold = fontFamily.needsSyntheticBold(fontData, style);
+  if (syntheticBold && renderMode != GfxRenderer::BW) return;
+  const int inkWidth = width + (syntheticBold ? 1 : 0);
 
   // Tiled-grayscale band culling: if this glyph's physical y-extent is entirely
   // outside the active strip, skip it before the expensive bitmap decode. This
@@ -745,7 +751,7 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
   if constexpr (rotation == TextRotation::Rotated90CW) {
     const int ob = cursorX + fontData->ascender - top;
     const int ib = cursorY - left;
-    if (!renderer.glyphIntersectsStrip(ob, ib - (width - 1), ob + height - 1, ib)) {
+    if (!renderer.glyphIntersectsStrip(ob, ib - (inkWidth - 1), ob + height - 1, ib)) {
       return;
     }
   } else if constexpr (rotation == TextRotation::Rotated90CCW) {
@@ -753,13 +759,13 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
     // toward larger screenX, descent toward smaller.
     const int ob = cursorX + top;
     const int ib = cursorY + left;
-    if (!renderer.glyphIntersectsStrip(ob - (height - 1), ib, ob, ib + (width - 1))) {
+    if (!renderer.glyphIntersectsStrip(ob - (height - 1), ib, ob, ib + (inkWidth - 1))) {
       return;
     }
   } else {
     const int gx0 = cursorX + left;
     const int gy0 = cursorY - top;
-    if (!renderer.glyphIntersectsStrip(gx0, gy0, gx0 + width - 1, gy0 + height - 1)) {
+    if (!renderer.glyphIntersectsStrip(gx0, gy0, gx0 + inkWidth - 1, gy0 + height - 1)) {
       return;
     }
   }
@@ -787,6 +793,11 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
     frame = {cursorX + left, cursorY - top, 1, 0, 0, 1};
   }
   renderer.drawGlyphBitmap(bitmap, width, height, frame, is2Bit, renderMode, pixelState);
+  if (syntheticBold) {
+    frame.x += frame.dxX;
+    frame.y += frame.dxY;
+    renderer.drawGlyphBitmap(bitmap, width, height, frame, is2Bit, renderMode, pixelState);
+  }
 }
 
 // Draw an unscaled glyph placed by a logical frame. Equivalent to calling
@@ -919,6 +930,11 @@ static void renderCharAtScale(const GfxRenderer& renderer, const GfxRenderer::Re
   const int height = scalePositive(glyph->height, scale);
   const int left = scaleSigned(glyph->left, scale);
   const int top = scaleSigned(glyph->top, scale);
+  // Bold from a face without bold: each pixel is drawn boldPx more times along the glyph's x axis, one pixel
+  // for each full step of size, and solid only, as in renderCharImpl.
+  const int boldPx = fontFamily.needsSyntheticBold(fontData, style) ? std::max(1, scale >> 8) : 0;
+  if (boldPx > 0 && renderMode != GfxRenderer::BW) return;
+  const int inkWidth = width + boldPx;
   // dstX/dstY index the scaled glyph grid; plot() maps them to the screen for the rotation.
   int outerBase;
   int innerBase;
@@ -926,23 +942,27 @@ static void renderCharAtScale(const GfxRenderer& renderer, const GfxRenderer::Re
     // cursorX is the line's top: the glyph's own font places it, as in renderCharImpl.
     outerBase = cursorX + scaleSigned(fontData->ascender, scale) - top;  // screenX = outerBase + dstY
     innerBase = cursorY - left;                                          // screenY = innerBase - dstX
-    if (!renderer.glyphIntersectsStrip(outerBase, innerBase - (width - 1), outerBase + height - 1, innerBase)) return;
+    if (!renderer.glyphIntersectsStrip(outerBase, innerBase - (inkWidth - 1), outerBase + height - 1, innerBase))
+      return;
   } else if constexpr (Rotation == TextRotation::Rotated90CCW) {
     outerBase = cursorX + top;   // screenX = outerBase - dstY
     innerBase = cursorY + left;  // screenY = innerBase + dstX
-    if (!renderer.glyphIntersectsStrip(outerBase - (height - 1), innerBase, outerBase, innerBase + width - 1)) return;
+    if (!renderer.glyphIntersectsStrip(outerBase - (height - 1), innerBase, outerBase, innerBase + inkWidth - 1))
+      return;
   } else {
     outerBase = cursorY - top;   // screenY = outerBase + dstY
     innerBase = cursorX + left;  // screenX = innerBase + dstX
-    if (!renderer.glyphIntersectsStrip(innerBase, outerBase, innerBase + width - 1, outerBase + height - 1)) return;
+    if (!renderer.glyphIntersectsStrip(innerBase, outerBase, innerBase + inkWidth - 1, outerBase + height - 1)) return;
   }
   const auto plot = [&](const int dstX, const int dstY, const bool state) {
-    if constexpr (Rotation == TextRotation::Rotated90CW) {
-      renderer.drawPixel(outerBase + dstY, innerBase - dstX, state);
-    } else if constexpr (Rotation == TextRotation::Rotated90CCW) {
-      renderer.drawPixel(outerBase - dstY, innerBase + dstX, state);
-    } else {
-      renderer.drawPixel(innerBase + dstX, outerBase + dstY, state);
+    for (int x = dstX; x <= dstX + boldPx; ++x) {
+      if constexpr (Rotation == TextRotation::Rotated90CW) {
+        renderer.drawPixel(outerBase + dstY, innerBase - x, state);
+      } else if constexpr (Rotation == TextRotation::Rotated90CCW) {
+        renderer.drawPixel(outerBase - dstY, innerBase + x, state);
+      } else {
+        renderer.drawPixel(innerBase + x, outerBase + dstY, state);
+      }
     }
   };
 
@@ -3456,6 +3476,12 @@ bool GfxRenderer::rawGlyphMetrics(const int fontId, const uint32_t cp, const Epd
   *top = glyph->top;
   *height = glyph->height;
   return true;
+}
+
+bool GfxRenderer::ownFaceHasCodepoint(const int fontId, const uint32_t cp, const EpdFontFamily::Style style) const {
+  const auto fontIt = fontMap.find(fontId);
+  if (fontIt == fontMap.end()) return false;
+  return fontIt->second.ownFaceHasCodepoint(cp, style);
 }
 
 int GfxRenderer::rawFontAscender(const int fontId) const {
