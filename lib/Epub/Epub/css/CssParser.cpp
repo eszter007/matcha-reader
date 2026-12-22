@@ -13,6 +13,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <string_view>
 #include <type_traits>
 
@@ -81,10 +82,7 @@ constexpr size_t MIN_MAX_ALLOC_FOR_CSS_RULE = 4 * 1024;
 // Prevents parsing of extremely long or malformed selectors
 constexpr size_t MAX_SELECTOR_LENGTH = 256;
 
-// Serialized rule-record framing. ONE definition, shared by the writer and all three readers
-// (validateCache skips records, loadFromCache bounds-checks them, collectVerticalStyles
-// streams them): the counts drifting apart is how a cache format silently mis-parses.
-// Bump CSS_CACHE_VERSION whenever any of these change. See writeRuleRecord.
+// The style body of a rule record (encodeStyleWire). Bump CSS_CACHE_VERSION whenever any of these change.
 constexpr size_t CSS_LEADING_ENUM_BYTES = 5;   // textAlign, fontStyle, fontWeight, decoration, direction
 constexpr size_t CSS_LENGTH_FIELD_COUNT = 14;  // CssLength members written, in order
 // display, verticalAlign, border, emphasis, variant, listType, inkMode, pageBreaks, textFlags,
@@ -93,7 +91,7 @@ constexpr size_t CSS_TRAILING_ENUM_BYTES = 15;  // + font-family key (2)
 constexpr size_t RULE_FIXED_BYTES = CSS_LEADING_ENUM_BYTES +
                                     CSS_LENGTH_FIELD_COUNT * (sizeof(float) + sizeof(uint8_t)) +
                                     CSS_TRAILING_ENUM_BYTES + sizeof(uint32_t);
-static_assert(RULE_FIXED_BYTES == 94, "CSS v29 rule framing must stay in sync with writeRuleRecord");
+static_assert(RULE_FIXED_BYTES == 94, "the rule record changed: bump CSS_CACHE_VERSION");
 
 constexpr char asciiToLower(const char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c; }
 
@@ -1816,49 +1814,45 @@ bool CssParser::saveToCache() const {
   return true;
 }
 
-// One serialized rule record: selectorLen(2) + selector + 5 enum bytes + 14 CssLength
-// (float value + unit byte) + display + verticalAlign + borderEdges + textEmphasis +
-// fontVariant + listStyleType + inkMode + pageBreaks + textFlags + 4 border sides + definedBits(4)
-// = selectorLen + 92 bytes.
-// The framing constants (CSS_LEADING_ENUM_BYTES / CSS_LENGTH_FIELD_COUNT /
-// CSS_TRAILING_ENUM_BYTES, file scope) must describe exactly what this function writes --
-// every reader below is derived from them.
-// Fixed-size style body, in the cache record's byte order. ONE definition, shared by the
-// cache writer and internStyle()'s deduplication -- comparing encoded bodies sidesteps the
-// struct padding that makes a raw memcmp of two CssStyle unreliable.
+// One rule record: source(1) + selectorLen(2) + selector + the style body of RULE_FIXED_BYTES. encodeStyleWire() and
+// decodeStyleWire() are the only code that knows the body's order. internStyle() also compares encoded bodies: the
+// padding in CssStyle makes a raw memcmp unreliable.
+namespace {
+// The record's CssLength fields and defined bits, in record order, for encodeStyleWire() and decodeStyleWire().
+constexpr CssLength CssStyle::* WIRE_LENGTHS[] = {
+    &CssStyle::textIndent,   &CssStyle::marginTop,     &CssStyle::marginBottom,  &CssStyle::marginLeft,
+    &CssStyle::marginRight,  &CssStyle::paddingTop,    &CssStyle::paddingBottom, &CssStyle::paddingLeft,
+    &CssStyle::paddingRight, &CssStyle::imageHeight,   &CssStyle::imageWidth,    &CssStyle::fontSize,
+    &CssStyle::lineHeight,   &CssStyle::letterSpacing,
+};
+static_assert(std::size(WIRE_LENGTHS) == CSS_LENGTH_FIELD_COUNT);
+
+// The bits of the record's defined word, from bit 0. A list of names, since a bit-field has no address.
+// clang-format off
+#define CSS_DEFINED_FLAGS(X)                                                                                \
+  X(textAlign) X(fontStyle) X(fontWeight) X(textDecoration) X(textIndent) X(marginTop) X(marginBottom)      \
+  X(marginLeft) X(marginRight) X(paddingTop) X(paddingBottom) X(paddingLeft) X(paddingRight) X(imageHeight) \
+  X(imageWidth) X(display) X(direction) X(verticalAlign) X(border) X(textEmphasis) X(fontVariant)           \
+  X(listStyleType) X(fontSize) X(inkMode) X(pageBreak) X(lineHeight) X(textTransform) X(hyphens)            \
+  X(letterSpacing) X(whiteSpace) X(fontFamily)
+// clang-format on
+}  // namespace
+
 void CssParser::encodeStyleWire(const CssStyle& style, uint8_t* out) {
   size_t at = 0;
   const auto putByte = [&](const uint8_t value) { out[at++] = value; };
-  const auto putFloat = [&](const float value) {
-    memcpy(out + at, &value, sizeof(value));  // unaligned-safe on RISC-V
-    at += sizeof(value);
-  };
 
   putByte(static_cast<uint8_t>(style.textAlign));
   putByte(static_cast<uint8_t>(style.fontStyle));
   putByte(static_cast<uint8_t>(style.fontWeight));
   putByte(static_cast<uint8_t>(style.textDecoration));
   putByte(static_cast<uint8_t>(style.direction));
-
-  const auto putLength = [&](const CssLength& len) {
-    putFloat(len.value);
-    putByte(static_cast<uint8_t>(len.unit));
-  };
-
-  putLength(style.textIndent);
-  putLength(style.marginTop);
-  putLength(style.marginBottom);
-  putLength(style.marginLeft);
-  putLength(style.marginRight);
-  putLength(style.paddingTop);
-  putLength(style.paddingBottom);
-  putLength(style.paddingLeft);
-  putLength(style.paddingRight);
-  putLength(style.imageHeight);
-  putLength(style.imageWidth);
-  putLength(style.fontSize);
-  putLength(style.lineHeight);
-  putLength(style.letterSpacing);
+  for (const auto field : WIRE_LENGTHS) {
+    const CssLength& length = style.*field;
+    memcpy(out + at, &length.value, sizeof(length.value));  // unaligned-safe on RISC-V
+    at += sizeof(length.value);
+    putByte(static_cast<uint8_t>(length.unit));
+  }
   putByte(static_cast<uint8_t>(style.display));
   putByte(static_cast<uint8_t>(style.verticalAlign));
   putByte(style.borderEdges);
@@ -1873,39 +1867,72 @@ void CssParser::encodeStyleWire(const CssStyle& style, uint8_t* out) {
   putByte(static_cast<uint8_t>(style.fontFamilyKey >> 8));
 
   uint32_t definedBits = 0;
-  if (style.defined.textAlign) definedBits |= 1 << 0;
-  if (style.defined.fontStyle) definedBits |= 1 << 1;
-  if (style.defined.fontWeight) definedBits |= 1 << 2;
-  if (style.defined.textDecoration) definedBits |= 1 << 3;
-  if (style.defined.textIndent) definedBits |= 1 << 4;
-  if (style.defined.marginTop) definedBits |= 1 << 5;
-  if (style.defined.marginBottom) definedBits |= 1 << 6;
-  if (style.defined.marginLeft) definedBits |= 1 << 7;
-  if (style.defined.marginRight) definedBits |= 1 << 8;
-  if (style.defined.paddingTop) definedBits |= 1 << 9;
-  if (style.defined.paddingBottom) definedBits |= 1 << 10;
-  if (style.defined.paddingLeft) definedBits |= 1 << 11;
-  if (style.defined.paddingRight) definedBits |= 1 << 12;
-  if (style.defined.imageHeight) definedBits |= 1 << 13;
-  if (style.defined.imageWidth) definedBits |= 1 << 14;
-  if (style.defined.display) definedBits |= 1 << 15;
-  if (style.defined.direction) definedBits |= 1 << 16;
-  if (style.defined.verticalAlign) definedBits |= 1 << 17;
-  if (style.defined.border) definedBits |= 1 << 18;
-  if (style.defined.textEmphasis) definedBits |= 1 << 19;
-  if (style.defined.fontVariant) definedBits |= 1 << 20;
-  if (style.defined.listStyleType) definedBits |= 1 << 21;
-  if (style.defined.fontSize) definedBits |= 1 << 22;
-  if (style.defined.inkMode) definedBits |= 1 << 23;
-  if (style.defined.pageBreak) definedBits |= 1 << 24;
-  if (style.defined.lineHeight) definedBits |= 1 << 25;
-  if (style.defined.textTransform) definedBits |= 1 << 26;
-  if (style.defined.hyphens) definedBits |= 1 << 27;
-  if (style.defined.letterSpacing) definedBits |= 1 << 28;
-  if (style.defined.whiteSpace) definedBits |= 1 << 29;
-  if (style.defined.fontFamily) definedBits |= 1 << 30;
+  int bit = 0;
+#define PUT_FLAG(name) definedBits |= static_cast<uint32_t>(style.defined.name) << bit++;
+  CSS_DEFINED_FLAGS(PUT_FLAG)
+#undef PUT_FLAG
   memcpy(out + at, &definedBits, sizeof(definedBits));
   at += sizeof(definedBits);
+
+  assert(at == RULE_FIXED_BYTES);
+  (void)at;
+}
+
+void CssParser::decodeStyleWire(const uint8_t* in, CssStyle& style) {
+  size_t at = 0;
+  const auto takeByte = [&] { return in[at++]; };
+
+  style.textAlign = static_cast<CssTextAlign>(takeByte());
+  style.fontStyle = static_cast<CssFontStyle>(takeByte());
+  style.fontWeight = static_cast<CssFontWeight>(takeByte());
+  style.textDecoration = static_cast<CssTextDecoration>(takeByte() & CSS_TEXT_DECORATION_MASK);
+  style.direction = static_cast<CssTextDirection>(takeByte());
+  for (const auto field : WIRE_LENGTHS) {
+    CssLength& length = style.*field;
+    memcpy(&length.value, in + at, sizeof(length.value));
+    at += sizeof(length.value);
+    length.unit = static_cast<CssUnit>(takeByte());
+  }
+  style.display = static_cast<CssDisplay>(takeByte());
+  style.verticalAlign = static_cast<CssVerticalAlign>(takeByte());
+  style.borderEdges = takeByte();
+  style.textEmphasis = static_cast<CssTextEmphasis>(takeByte());
+  style.fontVariant = static_cast<CssFontVariant>(takeByte());
+  style.listStyleType = static_cast<CssListStyleType>(takeByte());
+
+  // An unrecognised value must never turn into a black panel.
+  const auto ink = static_cast<CssInkMode>(takeByte());
+  style.inkMode = ink == CssInkMode::Inverted || ink == CssInkMode::Shaded ? ink : CssInkMode::Normal;
+
+  // Each 2-bit slot has one undefined value (3): it must degrade to `auto`, never to a forced break.
+  const uint8_t pageBreaks = takeByte();
+  style.pageBreaks = 0;
+  for (const CssPageBreakSlot slot : {CssPageBreakSlot::Before, CssPageBreakSlot::After, CssPageBreakSlot::Inside}) {
+    const CssPageBreak v = cssPageBreakGet(pageBreaks, slot);
+    if (v == CssPageBreak::Always || v == CssPageBreak::Avoid) style.setPageBreak(slot, v);
+  }
+
+  // Only the bits this build defines.
+  style.textFlags =
+      static_cast<uint8_t>(takeByte() & (CSS_TEXT_TRANSFORM_MASK | CSS_HYPHENS_NONE_BIT | CSS_WHITE_SPACE_MASK));
+
+  // A side keeps only its own edge bit, so a corrupt byte cannot draw a line on another edge.
+  for (size_t side = 0; side < std::size(style.borderSides); ++side) {
+    const uint8_t spec = takeByte();
+    const uint8_t bit = CssStyle::BORDER_SIDE_BITS[side];
+    style.borderSides[side] =
+        (spec & bit) ? static_cast<uint8_t>(spec & ~(CssStyle::BORDER_EDGE_MASK & ~bit)) : uint8_t{0};
+  }
+  style.fontFamilyKey = takeByte();
+  style.fontFamilyKey = static_cast<uint16_t>(style.fontFamilyKey | takeByte() << 8);
+
+  uint32_t definedBits = 0;
+  memcpy(&definedBits, in + at, sizeof(definedBits));
+  at += sizeof(definedBits);
+  int bit = 0;
+#define TAKE_FLAG(name) style.defined.name = (definedBits >> bit++) & 1u;
+  CSS_DEFINED_FLAGS(TAKE_FLAG)
+#undef TAKE_FLAG
 
   assert(at == RULE_FIXED_BYTES);
   (void)at;
@@ -2284,77 +2311,12 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     selector.resize(selectorLen);
     if (file.read(selector.data(), selectorLen) != selectorLen) break;
 
-    uint8_t enums[CSS_LEADING_ENUM_BYTES];  // textAlign, fontStyle, fontWeight, textDecoration, direction
-    if (file.read(enums, CSS_LEADING_ENUM_BYTES) != CSS_LEADING_ENUM_BYTES) break;
-    struct RawLen {
-      float v;
-      uint8_t u;
-    } lens[CSS_LENGTH_FIELD_COUNT];  // textIndent, mT..mR, pT..pR, imgH, imgW, fontSize, lineHeight, letterSpacing
-    bool lenOk = true;
-    for (auto& l : lens) {
-      if (file.read(&l.v, sizeof(float)) != sizeof(float) || file.read(&l.u, 1) != 1) {
-        lenOk = false;
-        break;
-      }
-    }
-    if (!lenOk) break;
-    uint8_t displayVal, verticalAlignVal, borderVal;
-    uint8_t emphasisVal, variantVal, listTypeVal;  // v11 record tail; the vertical engine takes the list type only
-    // inkMode (v14) is read only to keep the stream aligned -- the vertical engine paints no
-    // block backgrounds, so a panel there would be a new feature, not a regression to avoid.
-    // (font-size is lens[11]. line-height is lens[12] and is skipped: a column's advance is the
-    // text's own cell, not a leading.)
-    // pageBreaks (v15) is likewise read for alignment only: the vertical engine paginates
-    // columns through its own layout path, so honouring breaks there is new work, not a
-    // regression this has to avoid.
-    // Of textFlags (v18) only white-space: text-transform is applied to the horizontal parser's word buffer
-    // long before this cache is streamed, and hyphenation never runs on Japanese text at all.
-    // (letter-spacing is lens[13], skipped like the two lengths above: a column advances by a
-    // cell grid, so a per-glyph tracking delta has no meaning there.)
-    uint8_t inkModeVal, pageBreaksVal, textFlagsVal;
-    uint8_t sidesVal[4];  // per-side border specs (v26): the vertical engine draws the summary only
-    uint8_t familyVal[2];
-    uint32_t definedBits = 0;
-    if (file.read(&displayVal, 1) != 1 || file.read(&verticalAlignVal, 1) != 1 || file.read(&borderVal, 1) != 1 ||
-        file.read(&emphasisVal, 1) != 1 || file.read(&variantVal, 1) != 1 || file.read(&listTypeVal, 1) != 1 ||
-        file.read(&inkModeVal, 1) != 1 || file.read(&pageBreaksVal, 1) != 1 || file.read(&textFlagsVal, 1) != 1 ||
-        file.read(sidesVal, sizeof(sidesVal)) != sizeof(sidesVal) ||
-        file.read(familyVal, sizeof(familyVal)) != sizeof(familyVal) ||
-        file.read(&definedBits, sizeof(definedBits)) != sizeof(definedBits)) {
-      break;
-    }
     // Read in full first: skipping must leave the stream at the next record.
+    uint8_t wire[RULE_FIXED_BYTES];
+    if (file.read(wire, sizeof(wire)) != static_cast<int>(sizeof(wire))) break;
     if (!applied.allows(source)) continue;
-
-    // Only what the vertical engine reads, as a style: see verticalBlockStyleOf().
     CssStyle css;
-    const auto lengthOf = [](const RawLen& l) { return CssLength{l.v, static_cast<CssUnit>(l.u)}; };
-    css.textAlign = static_cast<CssTextAlign>(enums[0]);
-    css.defined.textAlign = (definedBits & (1u << 0)) != 0;
-    css.fontWeight = static_cast<CssFontWeight>(enums[2]);
-    css.defined.fontWeight = (definedBits & (1u << 2)) != 0;
-    css.textIndent = lengthOf(lens[0]);
-    css.defined.textIndent = (definedBits & (1u << 4)) != 0;
-    css.marginTop = lengthOf(lens[1]);
-    css.defined.marginTop = (definedBits & (1u << 5)) != 0;
-    css.marginBottom = lengthOf(lens[2]);
-    css.defined.marginBottom = (definedBits & (1u << 6)) != 0;
-    css.marginLeft = lengthOf(lens[3]);
-    css.defined.marginLeft = (definedBits & (1u << 7)) != 0;
-    css.marginRight = lengthOf(lens[4]);
-    css.defined.marginRight = (definedBits & (1u << 8)) != 0;
-    css.paddingTop = lengthOf(lens[5]);
-    css.defined.paddingTop = (definedBits & (1u << 9)) != 0;
-    css.borderEdges = borderVal;
-    css.defined.border = (definedBits & (1u << 18)) != 0;
-    css.listStyleType = static_cast<CssListStyleType>(listTypeVal);
-    css.defined.listStyleType = (definedBits & (1u << 21)) != 0;
-    css.fontSize = lengthOf(lens[11]);
-    css.defined.fontSize = (definedBits & (1u << 22)) != 0;
-    css.fontFamilyKey = static_cast<uint16_t>(familyVal[0] | familyVal[1] << 8);
-    css.defined.fontFamily = (definedBits & (1u << 30)) != 0;
-    css.textFlags = static_cast<uint8_t>(textFlagsVal & CSS_WHITE_SPACE_MASK);
-    css.defined.whiteSpace = (definedBits & (1u << 29)) != 0;
+    decodeStyleWire(wire, css);
     addVerticalRule(out, selector, css, maxOut);
   }
   if (out.size() >= maxOut) {
@@ -2924,10 +2886,6 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
     return static_cast<size_t>(file.available()) >= neededBytes;
   };
 
-  // The style payload after the selector is RULE_FIXED_BYTES (file-scope, shared with
-  // validateCache). It previously counted the six trailing enum bytes as one, which only
-  // ever made this bounds check laxer than the record it guards.
-
   // Retained rules go through insertOrMerge, whose every allocation is nothrow: a failure to
   // grow returns a result instead of aborting the process the way the old map's internal
   // operator new did under -fno-exceptions. The load stays streamed and chapter-filtered.
@@ -2984,194 +2942,12 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
     }
     std::string selector(selectorBuf.get(), selectorLen);
 
-    if (!hasRemainingBytes(RULE_FIXED_BYTES)) {
+    uint8_t wire[RULE_FIXED_BYTES];
+    if (file.read(wire, sizeof(wire)) != static_cast<int>(sizeof(wire))) {
       LOG_DBG("CSS", "Truncated CSS cache while reading style payload");
       clear();
       return false;
     }
-
-    // Read CssStyle fields
-    CssStyle style;
-    uint8_t enumVal;
-
-    if (file.read(&enumVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.textAlign = static_cast<CssTextAlign>(enumVal);
-
-    if (file.read(&enumVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.fontStyle = static_cast<CssFontStyle>(enumVal);
-
-    if (file.read(&enumVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.fontWeight = static_cast<CssFontWeight>(enumVal);
-
-    if (file.read(&enumVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.textDecoration = static_cast<CssTextDecoration>(enumVal & CSS_TEXT_DECORATION_MASK);
-
-    if (file.read(&enumVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.direction = static_cast<CssTextDirection>(enumVal);
-
-    // Read CssLength fields
-    auto readLength = [&file](CssLength& len) -> bool {
-      if (file.read(&len.value, sizeof(len.value)) != sizeof(len.value)) {
-        return false;
-      }
-      uint8_t unitVal;
-      if (file.read(&unitVal, 1) != 1) {
-        return false;
-      }
-      len.unit = static_cast<CssUnit>(unitVal);
-      return true;
-    };
-
-    if (!readLength(style.textIndent) || !readLength(style.marginTop) || !readLength(style.marginBottom) ||
-        !readLength(style.marginLeft) || !readLength(style.marginRight) || !readLength(style.paddingTop) ||
-        !readLength(style.paddingBottom) || !readLength(style.paddingLeft) || !readLength(style.paddingRight) ||
-        !readLength(style.imageHeight) || !readLength(style.imageWidth) || !readLength(style.fontSize) ||
-        !readLength(style.lineHeight) || !readLength(style.letterSpacing)) {
-      clear();
-      return false;
-    }
-
-    // Read display value
-    uint8_t displayVal;
-    if (file.read(&displayVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.display = static_cast<CssDisplay>(displayVal);
-
-    // Read verticalAlign value
-    uint8_t verticalAlignVal;
-    if (file.read(&verticalAlignVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.verticalAlign = static_cast<CssVerticalAlign>(verticalAlignVal);
-
-    // Read border edge mask (v9+)
-    uint8_t borderVal;
-    if (file.read(&borderVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.borderEdges = borderVal;
-
-    // Read textEmphasis + fontVariant + listStyleType (v11+)
-    uint8_t emphasisVal, variantVal, listTypeVal;
-    if (file.read(&emphasisVal, 1) != 1 || file.read(&variantVal, 1) != 1 || file.read(&listTypeVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.textEmphasis = static_cast<CssTextEmphasis>(emphasisVal);
-    style.fontVariant = static_cast<CssFontVariant>(variantVal);
-    style.listStyleType = static_cast<CssListStyleType>(listTypeVal);
-
-    // Read inkMode (v14+). Anything outside the enum is coerced to Normal: an unrecognised value
-    // must never turn into a black panel.
-    uint8_t inkModeVal;
-    if (file.read(&inkModeVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.inkMode = inkModeVal == static_cast<uint8_t>(CssInkMode::Inverted) ? CssInkMode::Inverted
-                    : inkModeVal == static_cast<uint8_t>(CssInkMode::Shaded) ? CssInkMode::Shaded
-                                                                             : CssInkMode::Normal;
-
-    // Read the packed page-break byte (v15+). Bits 6-7 are unused and each 2-bit slot has one
-    // undefined value (3), so the byte is masked down to slots the paginator understands rather
-    // than trusted: a stray value must degrade to `auto`, never to a spurious forced break.
-    uint8_t pageBreaksVal;
-    if (file.read(&pageBreaksVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.pageBreaks = 0;
-    for (const CssPageBreakSlot slot : {CssPageBreakSlot::Before, CssPageBreakSlot::After, CssPageBreakSlot::Inside}) {
-      const CssPageBreak v = cssPageBreakGet(pageBreaksVal, slot);
-      if (v == CssPageBreak::Always || v == CssPageBreak::Avoid) style.setPageBreak(slot, v);
-    }
-
-    // Read the packed text-transform/hyphens byte (v18+). Masked down to the bits this build
-    // defines: an unknown bit must not survive into a style, and the 2-bit transform slot has no
-    // undefined value, so the mask is the whole validation needed.
-    uint8_t textFlagsVal;
-    if (file.read(&textFlagsVal, 1) != 1) {
-      clear();
-      return false;
-    }
-    style.textFlags =
-        static_cast<uint8_t>(textFlagsVal & (CSS_TEXT_TRANSFORM_MASK | CSS_HYPHENS_NONE_BIT | CSS_WHITE_SPACE_MASK));
-
-    // Per-side border specs (v26+). A side keeps only its own edge bit, so a corrupt byte cannot
-    // draw a line on another edge.
-    uint8_t sidesVal[4];
-    if (file.read(sidesVal, sizeof(sidesVal)) != sizeof(sidesVal)) {
-      clear();
-      return false;
-    }
-    for (size_t side = 0; side < 4; ++side) {
-      const uint8_t bit = CssStyle::BORDER_SIDE_BITS[side];
-      style.borderSides[side] =
-          (sidesVal[side] & bit) ? static_cast<uint8_t>(sidesVal[side] & ~(CssStyle::BORDER_EDGE_MASK & ~bit)) : 0;
-    }
-    uint8_t familyVal[2];
-    if (file.read(familyVal, sizeof(familyVal)) != sizeof(familyVal)) {
-      clear();
-      return false;
-    }
-    style.fontFamilyKey = static_cast<uint16_t>(familyVal[0] | familyVal[1] << 8);
-
-    // Read defined flags
-    uint32_t definedBits = 0;
-    if (file.read(&definedBits, sizeof(definedBits)) != sizeof(definedBits)) {
-      clear();
-      return false;
-    }
-    style.defined.textAlign = (definedBits & 1 << 0) != 0;
-    style.defined.fontStyle = (definedBits & 1 << 1) != 0;
-    style.defined.fontWeight = (definedBits & 1 << 2) != 0;
-    style.defined.textDecoration = (definedBits & 1 << 3) != 0;
-    style.defined.textIndent = (definedBits & 1 << 4) != 0;
-    style.defined.marginTop = (definedBits & 1 << 5) != 0;
-    style.defined.marginBottom = (definedBits & 1 << 6) != 0;
-    style.defined.marginLeft = (definedBits & 1 << 7) != 0;
-    style.defined.marginRight = (definedBits & 1 << 8) != 0;
-    style.defined.paddingTop = (definedBits & 1 << 9) != 0;
-    style.defined.paddingBottom = (definedBits & 1 << 10) != 0;
-    style.defined.paddingLeft = (definedBits & 1 << 11) != 0;
-    style.defined.paddingRight = (definedBits & 1 << 12) != 0;
-    style.defined.imageHeight = (definedBits & 1 << 13) != 0;
-    style.defined.imageWidth = (definedBits & 1 << 14) != 0;
-    style.defined.display = (definedBits & 1 << 15) != 0;
-    style.defined.direction = (definedBits & 1 << 16) != 0;
-    style.defined.verticalAlign = (definedBits & 1 << 17) != 0;
-    style.defined.border = (definedBits & 1 << 18) != 0;
-    style.defined.textEmphasis = (definedBits & 1 << 19) != 0;
-    style.defined.fontVariant = (definedBits & 1 << 20) != 0;
-    style.defined.listStyleType = (definedBits & 1 << 21) != 0;
-    style.defined.fontSize = (definedBits & 1 << 22) != 0;
-    style.defined.inkMode = (definedBits & 1 << 23) != 0;
-    style.defined.pageBreak = (definedBits & 1 << 24) != 0;
-    style.defined.lineHeight = (definedBits & 1 << 25) != 0;
-    style.defined.textTransform = (definedBits & 1 << 26) != 0;
-    style.defined.hyphens = (definedBits & 1 << 27) != 0;
-    style.defined.letterSpacing = (definedBits & 1 << 28) != 0;
-    style.defined.whiteSpace = (definedBits & 1 << 29) != 0;
-    style.defined.fontFamily = (definedBits & 1 << 30) != 0;
 
     // Vertical-scoped rules ("v|...") are consumed exclusively through the streaming
     // collectVerticalStyles() -- loadFromCache feeds the HORIZONTAL layout engine only.
@@ -3231,6 +3007,8 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
     // The incremental (per-file) cache writer can emit the same selector once per CSS file, so
     // replicate the parser's semantics here: later occurrences MERGE onto the earlier entry
     // (applyOver), exactly like a later file's rule block does during a live parse.
+    CssStyle style;
+    decodeStyleWire(wire, style);
     const RuleInsertResult inserted = insertOrMerge(selector, style);
     if (inserted == RuleInsertResult::Limit || inserted == RuleInsertResult::OutOfMemory) {
       LOG_ERR("CSS", "Could not grow CSS rule store at rule %u/%u; aborting cache load", i, ruleCount);

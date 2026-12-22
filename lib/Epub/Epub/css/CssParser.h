@@ -510,6 +510,8 @@ class CssParser {
                                   bool* heapShort = nullptr);
   // Fixed-size style body in the cache record's byte order; `out` must hold RULE_FIXED_BYTES.
   static void encodeStyleWire(const CssStyle& style, uint8_t* out);
+  // The style of a body encodeStyleWire() made. Values this build does not know become harmless ones.
+  static void decodeStyleWire(const uint8_t* in, CssStyle& style);
 
   std::string cachePath;
 

@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -126,6 +128,55 @@ TEST_F(CssParserTest, CacheRoundTripPreservesRules) {
   EXPECT_EQ(style.textAlign, CssTextAlign::Center);
   EXPECT_TRUE(style.defined.marginTop);
   EXPECT_FLOAT_EQ(style.marginTop.value, 2.0f);
+}
+
+// Every property of a record comes back in its own field: a second write of the loaded rules gives the same file, and
+// the vertical reader takes the same values from it.
+TEST_F(CssParserTest, ARecordKeepsEveryField) {
+  constexpr const char* CSS =
+      ".all { text-align: center; font-style: italic; font-weight: bold; text-decoration: underline;"
+      " direction: rtl; text-indent: 1.25em; margin: 2em 3px 4pt 5%; padding: 6em 7em 8em 9em; height: 10em;"
+      " width: 11em; font-size: 150%; line-height: 1.5; letter-spacing: 0.5em; display: inline-block;"
+      " vertical-align: super; border-top: 1px solid; border-left: 3px dashed; text-emphasis: open dot;"
+      " font-variant: small-caps; list-style-type: lower-greek; color: white; background-color: black;"
+      " page-break-before: always; page-break-inside: avoid; text-transform: uppercase; hyphens: none;"
+      " white-space: pre-line; font-family: Mincho; }\n"
+      ".one { margin-left: 0.75em; }\n";
+  const auto bytes = [this] {
+    std::ifstream in(cachePath() + "/css_rules.cache", std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  CssParser writer(cachePath());
+  ASSERT_TRUE(loadCss(writer, CSS));
+  const CssPropertyFlags defined = writer.resolveStyle("p", "all").defined;
+  uint32_t set = 0;
+  std::memcpy(&set, &defined, sizeof(defined));
+  // Bit 31 is padding.
+  EXPECT_EQ(set & 0x7FFFFFFFu, 0x7FFFFFFFu) << "a property has no value in this test";
+  ASSERT_TRUE(writer.saveToCache());
+  const std::string written = bytes();
+
+  CssParser reader(cachePath());
+  ASSERT_TRUE(reader.loadFromCache());
+  const CssStyle style = reader.resolveStyle("p", "all");
+  EXPECT_EQ(style.textIndent.value, 1.25f);
+  EXPECT_EQ(style.marginLeft.unit, CssUnit::Percent);
+  EXPECT_EQ(style.letterSpacing.value, 0.5f);
+  EXPECT_EQ(style.listStyleType, CssListStyleType::LowerGreek);
+  EXPECT_EQ(style.whiteSpace(), CssWhiteSpace::PreLine);
+  ASSERT_TRUE(reader.saveToCache());
+  EXPECT_EQ(bytes(), written);
+
+  std::vector<CssParser::VerticalBlockRule> vertical;
+  ASSERT_EQ(reader.collectVerticalStyles(vertical), 2u);
+  EXPECT_EQ(vertical[0].style.startEm, 2.0f);
+  EXPECT_EQ(vertical[0].style.indentEm, 1.25f);
+  EXPECT_EQ(vertical[0].style.fontScale(), 1.5f);
+  EXPECT_EQ(vertical[0].style.borderEdges, CssStyle::BORDER_TOP | CssStyle::BORDER_LEFT);
+  EXPECT_EQ(vertical[0].style.listType(), CssListStyleType::LowerGreek);
+  EXPECT_EQ(vertical[0].style.whiteSpace(), CssWhiteSpace::PreLine);
+  EXPECT_EQ(vertical[0].style.bold(), true);
+  EXPECT_EQ(vertical[1].style.afterEm, 0.75f);
 }
 
 TEST_F(CssParserTest, IncrementalAppendRoundTripsAndMergesAcrossFlushes) {
