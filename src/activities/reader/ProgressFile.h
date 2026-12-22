@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <string>
 
+#include "util/StagedFile.h"
+
 namespace ProgressFile {
 
 // Opens a book's progress.bin. When it is missing, a save a power cut interrupted may have left
@@ -94,51 +96,19 @@ inline SavedSpot readSavedSpot(const std::string& cachePath) {
   return s;
 }
 
-// Writes `len` bytes of reader progress to `<cachePath>/progress.bin` without
-// ever leaving the canonical file half-written.
-//
-// The bytes go to a temporary `progress.bin.tmp` first; only once that is fully
-// written and closed is it renamed over progress.bin. An interrupted write
-// (power loss or a crash mid-SPI) therefore damages only the throwaway temp file.
-// Previously a truncate-in-place write that was cut short left progress.bin with
-// a broken FAT cluster chain that the firmware could neither rewrite nor clear,
-// stranding the book on an old page (issue #2275).
-//
-// The replace keeps the old progress.bin as progress.bin.bak until the new one is in place
-// (Storage.replaceFile), so a crash between the steps leaves the previous position, which
-// openForRead() puts back. progress.bin is never torn and never lost.
-//
-// Note: this prevents corruption on a healthy card going forward. It cannot
-// repair an already-corrupted progress.bin -- removing the stale file may itself
-// fail at the FAT level, in which case recovery still requires fsck on a host.
-//
-// Returns true only if the new progress.bin is fully in place.
-inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, size_t len) {
-  const std::string finalPath = cachePath + "/progress.bin";
-  const std::string tmpPath = cachePath + "/progress.bin.tmp";
-
-  {
-    HalFile f;
-    if (!Storage.openFileForWrite("PRG", tmpPath, f)) {
-      LOG_ERR("PRG", "Could not open temp progress file for write: %s", tmpPath.c_str());
-      return false;
-    }
-    const size_t written = f.write(data, len);
-    if (written != len) {
-      LOG_ERR("PRG", "Short write saving progress to %s: %u/%u bytes", tmpPath.c_str(), (unsigned)written,
-              (unsigned)len);
-      return false;
-    }
-    f.flush();
-    // f (the temp file) is closed at scope exit (DESTRUCTOR_CLOSES_FILE=1) before
-    // the rename below -- SdFat must not rename a path that still has an open FsFile.
-  }
-
-  if (!Storage.replaceFile(tmpPath.c_str(), finalPath.c_str())) {
-    LOG_ERR("PRG", "Failed to rename temp progress into place: %s", finalPath.c_str());
+// Writes the reader's position to `<cachePath>/progress.bin` through progress.bin.tmp, so a power cut or a card error
+// damages only that file. Losing power while progress.bin itself was written left a broken FAT chain that the firmware
+// could neither rewrite nor clear (issue #2275). A cut during the swap leaves progress.bin.bak, which openForRead()
+// puts back. True only when the new progress.bin is in place.
+inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, const size_t len) {
+  const std::string path = cachePath + "/progress.bin";
+  StagedFile file;
+  if (!file.open("PRG", path, path + ".tmp")) {
+    LOG_ERR("PRG", "Could not open temp progress file for write: %s", path.c_str());
     return false;
   }
-  return true;
+  file.put(data, len);
+  return file.commit();
 }
 
 }  // namespace ProgressFile
