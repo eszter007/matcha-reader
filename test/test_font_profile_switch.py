@@ -115,7 +115,7 @@ struct SdCardFontFamilyInfo {
 std::vector<SdCardFontFamilyInfo> card = {
     {"LatinTtf", true, true, false, false},     {"KanaTtf", true, false, false, true},
     {"LatinCp", false, true, false, false},     {"GreekCp", false, true, true, false, {{8}, {10}, {12}, {14}}},
-    {"KanaCp", false, false, false, true},      {"CompanionTtf", true, true, false, true},
+    {"GreekBigCp", false, true, true, false},   {"KanaCp", false, false, false, true},      {"CompanionTtf", true, true, false, true},
     {"CompanionCp", false, true, false, true}};
 const SdCardFontFamilyInfo* family(const std::string& name) {
   for (const auto& f : card) if (f.name == name) return &f;
@@ -141,6 +141,7 @@ struct SdCardFontManager {
   std::string name{};
   int loads = 0;
   int extraRequests = 0;
+  bool lowHeap = false;  // no size loads beside the reader's
   std::vector<Loaded> loaded{};
   SdCardFont font{};
   const std::string& currentFamilyName() const { return name; }
@@ -167,7 +168,8 @@ struct SdCardFontManager {
   int loadFamilyExtraSize(const SdCardFontFamilyInfo& f, GfxRenderer& r, uint8_t pt) {
     extraRequests++;
     if (!f.findFile(pt)) return 0;
-    return fontIdForSize(pt) ? base + pt : loadFile(f, r, pt);
+    if (fontIdForSize(pt)) return base + pt;
+    return lowHeap ? 0 : loadFile(f, r, pt);
   }
   void unloadExtra(int id, GfxRenderer& r) {
     for (size_t i = 1; i < loaded.size(); i++) {
@@ -570,6 +572,20 @@ void uiSizesAreLoadedOnce() {
   }
 }
 
+// A UI size that did not load, or that the font does not ship, is drawn from the reader's size.
+void aMissingUiSizeIsDrawnFromTheReaderSize() {
+  SdCardFontSystem s;
+  GfxRenderer r;
+  s.manager_.lowHeap = true;
+  s.use(r, "GreekCp", CjkScript::None);
+  assert(uiFromScaled(r, s.readerId(), 14));
+  SdCardFontSystem t;
+  GfxRenderer q;
+  t.use(q, "GreekBigCp", CjkScript::None);
+  assert(q.fallbackScaleFor(100) == (Mapping{t.readerId(), 8 * 256 / 14, 8 * 256 / 14}));
+  assert(q.fallbackScaleFor(102) == Mapping{CPFONT + 12});
+}
+
 // Font checks and releases during a lookup leave the panel's fonts to it.
 void aLookupKeepsItsUiFont() {
   for (const char* font : {"", "LatinCp", "GreekCp"}) {
@@ -600,6 +616,7 @@ int main() {
   uiMappingFollowsWhatIsLoaded();
   uiSizesComeBackAfterTheCompanion();
   uiSizesAreLoadedOnce();
+  aMissingUiSizeIsDrawnFromTheReaderSize();
   aLookupKeepsItsUiFont();
   constexpr auto LATIN = CjkScript::None, JAPANESE = CjkScript::Japanese;
   for (const char* companion : {"CompanionTtf", "CompanionCp"}) {

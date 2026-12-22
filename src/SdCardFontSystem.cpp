@@ -588,7 +588,7 @@ void SdCardFontSystem::updateUiFallbacks(GfxRenderer& renderer) {
 #if CROSSPOINT_VECTOR_FONTS
   if (selected->empty() && ttf_) selected = &ttfFamily_;
 #endif
-  // One resident font for every UI size, or else the selected font's own UI sizes.
+  // The selected font's own UI sizes, or else one resident font for every UI size.
   SharedUiFont shared;
   bool ownSizes = false;
   if (lookupUi_.fontId != 0 && renderer.getFontMap().count(lookupUi_.fontId) != 0) {
@@ -600,22 +600,23 @@ void SdCardFontSystem::updateUiFallbacks(GfxRenderer& renderer) {
   } else if (!manager_.currentFamilyName().empty()) {
     const UiGlyphs glyphs = selectedUiGlyphs(renderer);
     ownSizes = glyphs == UiGlyphs::OwnSizes;
-    if (glyphs == UiGlyphs::ReaderSize) {
+    // Also for an own size that is not on the card or did not load on a low heap.
+    if (glyphs != UiGlyphs::None) {
       shared = {manager_.getFontId(*selected), manager_.currentPointSize(), manager_.currentPointSize()};
     }
   }
 
   for (const auto& ui : kUiFontSizes) {
+    int id = ownSizes ? manager_.fontIdForSize(ui.pointSize) : 0;
     // The shared font has the reader's size in a book, 12 pt for the UI alone, and the CJK cuts ship
     // nothing below 12 pt: draw it scaled to the UI font's size. Unmapped, an 8 or 10 pt UI font takes
     // each glyph the built-in subset lacks from the global fallback at that size: a Chinese title, a
     // menu row or a rare kanji in a chapter name draws half its characters larger than the rest.
-    if (shared.fontId != 0 && shared.pointSize != 0) {
+    if (id == 0 && shared.fontId != 0 && shared.pointSize != 0) {
       renderer.setFallbackFont(ui.fontId, shared.fontId, static_cast<uint16_t>(ui.pointSize * 256u / shared.pointSize),
                                static_cast<uint16_t>(ui.pointSize * 256u / shared.latinPointSize));
       continue;
     }
-    int id = ownSizes ? manager_.fontIdForSize(ui.pointSize) : 0;
 #if CROSSPOINT_VECTOR_FONTS
     for (size_t i = 0; i < ttfUi_.size(); ++i) {
       if (ttfUi_[i]->pointSize() == ui.pointSize) id = ttfUiIds_[i];
