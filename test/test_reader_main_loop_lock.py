@@ -47,6 +47,7 @@ methods = "".join(
         "PageRest EpubReaderActivity::pageRest() const",
         "void EpubReaderActivity::playQueuedTurns(",
         "bool EpubReaderActivity::skipPages(",
+        "void EpubReaderActivity::placeFinishedChapter()",
         "bool EpubReaderActivity::turnWhileLoading(",
         "bool EpubReaderActivity::pageTurn(",
         "void EpubReaderActivity::handleVerticalPageReadFailure()",
@@ -293,7 +294,9 @@ struct VerticalLoad {
   int shown = 0;
   int asked = -1;  // the page a turn asked the layout for
   bool loading() const { return isLoading; }
-  bool finished() const { return false; }
+  bool isFinished = false;
+  bool finished() const { return isFinished; }
+  bool takeFinished() { return std::exchange(isFinished, false); }
   bool dropped() const { return false; }
   int page() const { return shown; }
   template <typename F>
@@ -308,7 +311,9 @@ struct PlaceToOpen {
   static PlaceToOpen atLink(std::string) { return {}; }
   static PlaceToOpen atPage(int) { return {}; }
   static PlaceToOpen atText(uint32_t, int, int) { return {}; }
-  int page() const { return 0; }
+  int page_ = 0;
+  int page() const { return page_; }
+  int buildTarget() const { return page_; }
   int total() const { return 0; }
   void forgetLayout() { needLock(); }
   void setPage(int) {}
@@ -712,6 +717,13 @@ struct EpubReaderActivity : Activity {
     assert(locks == 0);
     percentStart = activity->initialPercent;
   }
+  int failedVerticalSpineIndex = -1;
+  int failedSectionSpineIndex = -1;
+  void placeFinishedChapter();
+  void placeVerticalPage() {
+    needLock();
+    chapter()->currentPage = placeToOpen.page();
+  }
   void moveTo(int spine, PlaceToOpen = {}) {
     needLock();
     movedTo = spine;
@@ -854,6 +866,36 @@ int main() {
     EpubReaderActivity on;
     renderBeforeLock = [&on] { on.section.reset(); };
     assert(on.skipPages(1) && on.movedTo == 2 && locks == 0);
+  }
+  {
+    // A dropped chapter opens again at its place: a skip back goes to its start, a second one to the chapter before.
+    EpubReaderActivity a;
+    a.section.reset();
+    a.placeToOpen.page_ = 3;
+    assert(a.skipPages(-1) && a.movedTo == 1 && locks == 0);
+    a.placeToOpen.page_ = 0;
+    assert(a.skipPages(-1) && a.movedTo == 0 && locks == 0);
+    // One that cannot be loaded is left.
+    a.placeToOpen.page_ = 3;
+    a.failedVerticalSpineIndex = 1;
+    assert(a.skipPages(-1) && a.movedTo == 0 && locks == 0);
+  }
+  {
+    // A chapter finished between frames, before render() put it on its page: the input counts from that page.
+    const auto finishedOnPage2 = [](EpubReaderActivity& a) {
+      a.section->currentPage = 0;
+      a.verticalLoad_.isFinished = true;
+      a.placeToOpen.page_ = 2;
+    };
+    EpubReaderActivity on;
+    finishedOnPage2(on);
+    assert(on.pageTurn(true) && on.section->currentPage == 3 && !on.verticalLoad_.finished() && locks == 0);
+    EpubReaderActivity back;
+    finishedOnPage2(back);
+    assert(back.pageTurn(false) && back.movedTo == -1 && back.section->currentPage == 1 && locks == 0);
+    EpubReaderActivity skip;
+    finishedOnPage2(skip);
+    assert(skip.skipPages(-1) && skip.movedTo == -1 && skip.section->currentPage == 0 && locks == 0);
   }
   {
     EpubReaderActivity a;

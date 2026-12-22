@@ -941,6 +941,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // -1 to lay out the whole chapter.
   VerticalSection::BuildStep layOutUntilPageShown(uint16_t viewportWidth, uint16_t viewportHeight, int earlyTarget);
   void placeVerticalPage();
+  // Places a chapter that finished between frames ahead of the render that would, so a turn counts from its page.
+  // The caller holds the RenderLock.
+  void placeFinishedChapter();
   // Loads the current horizontal chapter, or builds it up to the page to open, and puts it on
   // placeToOpen. False when the load failed and the error is already on screen.
   bool loadHorizontalChapter(const ReaderRenderSpec& renderSpec);

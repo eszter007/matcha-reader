@@ -2346,15 +2346,12 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
 
   lastTurnForward_.store(isForwardTurn, std::memory_order_relaxed);
 
-  // A vertical chapter is still building on the render task: pageCount is 0 until the build
-  // ends, so the normal path below would misread every press as "past the last page", block
-  // on the RenderLock for the rest of the build, and then jump to the NEXT SPINE (observed on
-  // device: one press during the build teleported the reader to the end of the book). Route
-  // the turn to the build's page-request hook instead -- the page shows as soon as it exists.
+  // A vertical chapter is still being laid out: pageCount counts only the pages so far, so the normal path
+  // below would take the last of them for the end of the chapter. The turn goes to the build's page request
+  // instead, and the page shows as soon as it exists.
   //
-  // FIRST, ahead of the RenderLock below: the render task holds that lock for the whole build,
-  // so taking it here would freeze the loop task until the chapter finishes -- exactly the wait
-  // this branch exists to avoid. The branch only leaves requests the build polls.
+  // Ahead of the RenderLock below: the render task holds it until the reader's page is up, which can take
+  // seconds, and this only leaves a request that the build polls.
   if (verticalLoad_.loading()) return turnWhileLoading(isForwardTurn);
   // The chapter was dropped while it loaded and is not drawn again yet. A remote's turn still arrives
   // here and would skip a chapter.
@@ -2380,6 +2377,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   // A page turn is authoritative: do not let a resume/reflow position captured
   // at session start snap the reader back after the incremental build completes.
   placeToOpen.forgetLayout();
+  placeFinishedChapter();
 
   const int curPage = shownPage(0);
   const int pgCount = builtPageCount(0);
@@ -2578,13 +2576,22 @@ bool EpubReaderActivity::skipPages(const int amount) {
     requestUpdate();
     return false;
   }
-  const bool insideChapter = chapter() && shownPage(0) > 0;
+  placeFinishedChapter();
+  // A chapter that was dropped, but not one that failed, opens again at placeToOpen.
+  const bool insideChapter = chapter()
+                                 ? shownPage(0) > 0
+                                 : failedVerticalSpineIndex != currentSpineIndex &&
+                                       failedSectionSpineIndex != currentSpineIndex && placeToOpen.buildTarget() > 0;
   // Back on the book's first page goes nowhere and must not replace a useful origin.
   if (!forward && !insideChapter && currentSpineIndex == 0) return false;
   rememberJumpOrigin();
   autoTurn.noteTurn();
   if (!forward && insideChapter) {
-    chapter()->currentPage = 0;
+    if (chapter()) {
+      chapter()->currentPage = 0;
+    } else {
+      moveTo(currentSpineIndex);
+    }
   } else {
     moveTo(currentSpineIndex + (forward ? 1 : -1));
   }
@@ -3073,8 +3080,6 @@ bool EpubReaderActivity::loadVerticalChapter(const uint16_t viewportWidth, const
   }
 
   placeVerticalPage();
-  placeToOpen.targetReached();
-  placeToOpen.forgetLayout();
   return true;
 }
 
@@ -3240,6 +3245,12 @@ void EpubReaderActivity::placeVerticalPage() {
       LOG_DBG("ERS", "Anchor '%s' not found in vertical section %d", link, currentSpineIndex);
     }
   }
+  placeToOpen.targetReached();
+  placeToOpen.forgetLayout();
+}
+
+void EpubReaderActivity::placeFinishedChapter() {
+  if (verticalLoad_.takeFinished()) placeVerticalPage();
 }
 
 bool EpubReaderActivity::paintOwedOverlay() {
