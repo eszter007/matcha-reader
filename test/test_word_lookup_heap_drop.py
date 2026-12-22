@@ -71,11 +71,11 @@ struct EpubReaderWordLookupActivity {
   GfxRenderer renderer;
   bool paged = false;
   bool pagedDefinition() const { return paged; }
-  bool hasResult = false, lowMemoryResult = false, lastLookupHeapLimited = false, lookupInFlight = false;
+  bool hasResult = false, lowMemoryResult = false, lookupInFlight = false;
   SelectionWalk selectionWalk = SelectionWalk::NotStarted;
   std::vector<int> selectionSpans;
   std::string resultHeadword, resultDefinition;
-  std::vector<std::string> sectionText;
+  std::vector<std::string> sections;
   LookupCounter lookupCounter;
   std::vector<Outcome> outcomes;
   size_t lookups = 0;
@@ -83,11 +83,11 @@ struct EpubReaderWordLookupActivity {
     const Outcome& o = outcomes[lookups++];
     hasResult = o.found;
     resultDefinition = o.definition;
-    sectionText.clear();
+    sections.clear();
     DictIndex::heapLimited = o.heapShort;
     // Paged, the split moves the text into pages and frees it.
     if (paged && !resultDefinition.empty()) {
-      sectionText.push_back(resultDefinition);
+      sections.push_back(resultDefinition);
       resultDefinition.clear();
     }
   }
@@ -107,7 +107,7 @@ int main() {
       fontReleases = 0;
       a.performLookup();
       assert(a.lookups == 1 && fontReleases == 0);
-      assert(a.hasResult && !a.lowMemoryResult && !a.lastLookupHeapLimited);
+      assert(a.hasResult && !a.lowMemoryResult);
     }
     // An entry dropped for heap is looked up again after the fonts are freed.
     {

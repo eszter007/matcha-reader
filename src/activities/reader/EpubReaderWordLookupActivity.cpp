@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <CounterReading.h>
+#include <DefinitionParts.h>
 #include <DictIndex.h>
 #include <Epub/RubyGlossary.h>
 #include <FontCacheManager.h>
@@ -19,7 +20,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -740,7 +740,6 @@ void EpubReaderWordLookupActivity::enterDefinition() {
   // of what is drawn is left to the render task, which owns it: selectPageDrawn = false already
   // routes the next select render through the repaint branch, and that resets it there.
   selectPageDrawn = false;
-  initialRenderDone = false;
   // Set BEFORE the mode switch and left alone until performLookup() clears it: render() runs on
   // another task, and a frame landing in the gap would show "No match found" for a word whose
   // lookup has not started yet.
@@ -790,7 +789,6 @@ void EpubReaderWordLookupActivity::returnToSelect() {
   refreshCursorBoxes();
   refreshMarks();
   marksRequested = marksBuilt;  // the repaint draws them
-  initialRenderDone = false;
   fastRefreshCount = 0;
   requestUpdate();
 }
@@ -1347,7 +1345,6 @@ void EpubReaderWordLookupActivity::readAsCounter(const std::string& digits, cons
   // After a number the counter sense is meant (月 がつ, not the noun つき): move the best entry to
   // the front -- one read as the counter (本 ほん, not もと; 年 ねん, not the poetic とせ), else
   // one tagged as a counter, else one tagged as a suffix.
-  static constexpr char kEntrySep[] = "\n\n---\n";
   static constexpr char kOpenBracket[] = "\xe3\x80\x90";  // 【
   const char* plain = CounterReading::plainReading(counter);
   const auto rank = [&](const size_t start, const size_t stop) {
@@ -1364,29 +1361,17 @@ void EpubReaderWordLookupActivity::readAsCounter(const std::string& digits, cons
     if (tags.find("[suffix]") != std::string_view::npos) return 1;
     return 0;
   };
-  size_t bestAt = std::string::npos, bestStart = 0, bestStop = 0;
-  int bestRank = rank(0, std::min(resultDefinition.find(kEntrySep), resultDefinition.size()));
-  for (size_t at = resultDefinition.find(kEntrySep); at != std::string::npos;) {
-    const size_t start = at + sizeof(kEntrySep) - 1;
-    const size_t end = resultDefinition.find(kEntrySep, start);
-    const size_t stop = end == std::string::npos ? resultDefinition.size() : end;
-    const int r = rank(start, stop);
+  lookupsections::EntryRange entry = lookupsections::firstEntry(resultDefinition);
+  lookupsections::EntryRange best = entry;
+  int bestRank = rank(entry.start, entry.end);
+  while (lookupsections::nextEntry(resultDefinition, entry)) {
+    const int r = rank(entry.start, entry.end);
     if (r > bestRank) {
       bestRank = r;
-      bestAt = at;
-      bestStart = start;
-      bestStop = stop;
+      best = entry;
     }
-    at = end;
   }
-  if (bestAt != std::string::npos) {
-    // Rotated in place: an entry can run to 16 KB, and a copy is an unguarded allocation.
-    // [0, at) sep entry -> entry [0, at) sep -> entry sep [0, at).
-    const size_t entryLen = bestStop - bestStart;
-    const auto begin = resultDefinition.begin();
-    std::rotate(begin, begin + bestStart, begin + bestStop);
-    std::rotate(begin + entryLen, begin + entryLen + bestAt, begin + bestStop);
-  }
+  lookupsections::moveToFront(resultDefinition, best);
 
   // A counter outside CounterReading's table keeps the dictionary's reading.
   uint64_t number = 0;
@@ -1446,9 +1431,7 @@ void EpubReaderWordLookupActivity::prependBookReading(const std::string& surface
 }
 
 void EpubReaderWordLookupActivity::promoteBookReading(const std::string& surface, const bool name) {
-  static constexpr char kEntrySep[] = "\n\n---\n";
-  static constexpr char kOpen[] = "\xe3\x80\x90";  // 【
-  if (bookCachePath.empty() || resultDefinition.find(kEntrySep) == std::string::npos) return;
+  if (bookCachePath.empty() || resultDefinition.find(DEFINITION_ENTRY_SEPARATOR) == std::string::npos) return;
   std::string reading;
   if ((!name && !isGlossaryWord(surface)) || !RubyGlossary::lookup(bookCachePath, surface, reading)) {
     // Verbs and adjectives carry ruby on the kanji only (見舞 of 見舞う): try the leading kanji.
@@ -1540,7 +1523,6 @@ struct PageReading {
 }  // namespace
 
 bool EpubReaderWordLookupActivity::promoteEntryReading(const std::string_view reading) {
-  static constexpr char kEntrySep[] = "\n\n---\n";
   static constexpr char kOpen[] = "\xe3\x80\x90";  // 【
   if (reading.empty()) return false;
   // Exact kana first, so ねっき on the page is not taken by ねつき; folded second, for books that
@@ -1550,22 +1532,12 @@ bool EpubReaderWordLookupActivity::promoteEntryReading(const std::string_view re
       return resultDefinition.compare(at, sizeof(kOpen) - 1, kOpen) == 0 &&
              startsWithKana(resultDefinition, at + sizeof(kOpen) - 1, reading, fold);
     };
-    if (readsAs(0)) return true;
-    for (size_t at = resultDefinition.find(kEntrySep); at != std::string::npos;) {
-      const size_t start = at + sizeof(kEntrySep) - 1;
-      const size_t end = resultDefinition.find(kEntrySep, start);
-      if (readsAs(start)) {
-        // Rotated in place: a definition can run to 16 KB, and a copy of it is an unguarded
-        // allocation on a fragmented heap. [0, at) sep entry -> entry [0, at) sep -> entry sep [0, at).
-        const size_t stop = end == std::string::npos ? resultDefinition.size() : end;
-        const size_t entryLen = stop - start;
-        const auto begin = resultDefinition.begin();
-        std::rotate(begin, begin + start, begin + stop);
-        std::rotate(begin + entryLen, begin + entryLen + at, begin + stop);
-        return true;
-      }
-      at = end;
-    }
+    lookupsections::EntryRange entry = lookupsections::firstEntry(resultDefinition);
+    do {
+      if (!readsAs(entry.start)) continue;
+      lookupsections::moveToFront(resultDefinition, entry);
+      return true;
+    } while (lookupsections::nextEntry(resultDefinition, entry));
   }
   return false;
 }
@@ -1640,15 +1612,14 @@ void EpubReaderWordLookupActivity::performLookup() {
   }
   DictIndex::consumeHeapLimited();  // drop any stale flag from an earlier lookup
   performLookupImpl();
-  // In paged mode the definition text is in sectionText.
-  const auto hasText = [this] { return !resultDefinition.empty() || !sectionText.empty(); };
+  // In paged mode the definition text is in the sections.
+  const auto hasText = [this] { return !resultDefinition.empty() || !sections.empty(); };
   // A definition found and then dropped for want of heap is not an answer: free the fonts and ask
   // once more. Only a second failure is reported, and then as low memory rather than no match.
   if (japanese_lookup::HeapCare::entryDropped(hasResult, hasText())) {
     japanese_lookup::HeapCare::releaseAfterDrop(renderer, "WLA");
     performLookupImpl();
     lowMemoryResult = japanese_lookup::HeapCare::entryDropped(hasResult, hasText());
-    lastLookupHeapLimited = true;
     if (lowMemoryResult) {
       LOG_ERR("WLA", "Definition still unloadable after reclaim (maxAlloc=%u)", ESP.getMaxAllocHeap());
       // One text is shown as low memory, not as an empty entry.
@@ -1656,7 +1627,6 @@ void EpubReaderWordLookupActivity::performLookup() {
     }
   } else {
     lowMemoryResult = false;
-    lastLookupHeapLimited = false;
   }
   if (hasResult) lookupCounter.count(resultHeadword);
   lookupInFlight = false;
@@ -1678,17 +1648,10 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   resultSource = nullptr;
   resultDict = 0;
   resultDictionaryLabel.clear();
-  sectionText.clear();
-  sectionLabel.clear();
-  sectionReading.clear();
-  sectionFurigana.clear();
-  sectionGrammar.clear();
-  sectionKind.clear();
-  sectionHead.clear();
+  sections.clear();
   retainedPrefixHead.clear();
   currentSection = 0;
   resultMatchLen = 0;
-  scrollOffset = 0;
 
   std::string text = buildLookupText();
   if (text.empty()) return;
@@ -1697,19 +1660,15 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   std::string digitPrefix = japanese_lookup::splitDigitPrefix(text);
   // Japanese only: Chinese and Cantonese read 3名 by their own dictionaries.
   const bool japanese = std::strcmp(DictIndex::languageFolder(), "jp") == 0;
-  if (digitPrefix.empty() && japanese) {
-    // A kanji number (八歳) the same way, as the scan selected it: only where the dictionary lacks
-    // the whole word (十分, 一人).
-    const size_t numberBytes = CounterReading::kanjiNumberLength(text);
-    const size_t counterBytes =
-        numberBytes > 0 ? CounterReading::matchCounter(std::string_view(text).substr(numberBytes)) : 0;
-    uint64_t number = 0;
+  CounterReading::CounterSpan counter;
+  if (japanese) counter = CounterReading::counterSpan(text, !digitPrefix.empty());
+  if (counter.numberBytes > 0) {
+    // A kanji number (八歳) the same way, as the scan selected it.
     WordLookupResult whole;
-    if (counterBytes > 0 && CounterReading::parseNumber(std::string_view(text).substr(0, numberBytes), number) &&
-        !(WordLookup::lookup(text, 0, whole, /*needDefinition=*/false) &&
-          whole.matchLength >= numberBytes + counterBytes)) {
-      digitPrefix = text.substr(0, numberBytes);
-      text.erase(0, numberBytes);
+    const bool known = WordLookup::lookup(text, 0, whole, /*needDefinition=*/false);
+    if (counter.winsOver(known ? whole.matchLength : 0)) {
+      digitPrefix = text.substr(0, counter.numberBytes);
+      text.erase(0, counter.numberBytes);
     }
   }
 
@@ -1757,7 +1716,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     for (const char c : s) n += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
     return n;
   };
-  size_t counterBytes = digitPrefix.empty() || !japanese ? 0 : CounterReading::matchCounter(text);
+  size_t counterBytes = digitPrefix.empty() ? 0 : counter.counterBytes;
   // The cells the number and counter cover on the page, taken before km becomes キロメートル:
   // the saved card bolds these.
   const int sourceSpan = charCount(digitPrefix) + charCount(text.substr(0, counterBytes));
@@ -1884,9 +1843,8 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
                               HalMemory::largestBlockFor(definition.size() + resultDefinition.size()) >
                                   definition.size() + resultDefinition.size() + 8 * 1024;
       if (keepPrefix) {
-        static constexpr char kEntrySep[] = "\n\n---\n";
-        definition.reserve(definition.size() + sizeof(kEntrySep) - 1 + resultDefinition.size());
-        definition += kEntrySep;
+        definition.reserve(definition.size() + sizeof(DEFINITION_ENTRY_SEPARATOR) - 1 + resultDefinition.size());
+        definition += DEFINITION_ENTRY_SEPARATOR;
         definition += resultDefinition;
         retainedPrefixHead = std::move(resultHeadword);
       } else {
@@ -1926,10 +1884,12 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
 
   splitDefinitionIntoSections();
   if (grammarFirst) {
-    const auto grammar = std::find(sectionKind.begin(), sectionKind.end(), StrId::STR_DICT_KIND_GRAMMAR);
-    if (grammar != sectionKind.end()) currentSection = static_cast<int>(grammar - sectionKind.begin());
+    const auto grammar = std::find_if(sections.begin(), sections.end(), [](const LookupSection& section) {
+      return section.kind == StrId::STR_DICT_KIND_GRAMMAR;
+    });
+    if (grammar != sections.end()) currentSection = static_cast<int>(grammar - sections.begin());
   }
-  if (sectionText.empty())
+  if (sections.empty())
     DefinitionText::formatEntryBody(resultDefinition,
                                     resultDict == DictIndex::DICT_GRAMMAR ? resultHeadword : std::string(),
                                     resultGrammar, resultDict == DictIndex::DICT_NAMES);
@@ -1995,13 +1955,8 @@ void EpubReaderWordLookupActivity::stepSelectionWalk() {
   }
   const bool done = selectionPos >= end || selectionFull();
   if (done) {
-    RenderLock lock;  // render() must not see Done before the clamp below
+    RenderLock lock;
     selectionWalk = SelectionWalk::Done;
-    // A reader on the Loading page lands on the last entry.
-    if (!sectionText.empty() && currentSection >= static_cast<int>(sectionText.size())) {
-      currentSection = static_cast<int>(sectionText.size()) - 1;
-      scrollOffset = 0;
-    }
   }
   if (changed || done) requestUpdate();
 }
@@ -2024,7 +1979,7 @@ void EpubReaderWordLookupActivity::appendSelectionEntry(DictEntry&& entry, const
     resultDict = entry.sourceDict;
     hasResult = true;
     splitDefinitionIntoSections();
-    if (sectionText.empty()) {
+    if (sections.empty()) {
       DefinitionText::formatEntryBody(resultDefinition, std::string(), std::string(),
                                       resultDict == DictIndex::DICT_NAMES);
       selectionWords = MAX_SELECTION_WORDS;  // a single scrolling text cannot take further pages
@@ -2035,50 +1990,43 @@ void EpubReaderWordLookupActivity::appendSelectionEntry(DictEntry&& entry, const
     return;
   }
   // An opening result that returned before it was split (a fictional name, ヘムレンさん).
-  if (sectionText.empty()) splitDefinitionIntoSections();
-  if (sectionText.empty()) {  // the opened word is one scrolling text: no pages to add to
+  if (sections.empty()) splitDefinitionIntoSections();
+  if (sections.empty()) {  // the opened word is one scrolling text: no pages to add to
     selectionWords = MAX_SELECTION_WORDS;
     return;
   }
   // Split as an alternative headword's entry: the arrow line names its pages. The split copies
   // the text into pages before freeing it, so twice its size must fit.
-  static constexpr char kArrow[] = "\xe2\x86\x92 ";
+  static constexpr char kArrow[] = DEFINITION_ALTERNATIVE_ARROW;
   const size_t length = sizeof(kArrow) - 1 + entry.headword.size() + 1 + entry.definition.size();
   if (!DictIndex::fitsInHeap(2 * length)) {
     LOG_ERR("WLA", "Selection walk stopped: no heap for %u bytes", static_cast<unsigned>(2 * length));
     selectionWords = MAX_SELECTION_WORDS;
     return;
   }
-  if (onLoadingPage()) scrollOffset = 0;  // the new entry takes the Loading page's place
-  const size_t before = sectionText.size();
+  const size_t before = sections.size();
   span.firstSection = static_cast<uint16_t>(before);
   entry.headword.insert(0, kArrow);
   entry.headword += '\n';
   entry.definition.insert(0, entry.headword);
-  resultDefinition = std::move(entry.definition);
-  splitDefinitionIntoSections(entry.sourceDict);
+  lookupsections::append(entry.definition,
+                         {resultHeadword, entry.sourceDict, nullptr, nullptr, nullptr, retainedPrefixHead}, sections);
   // Past the text budget the word's pages go again, before the render task can show them.
   size_t added = 0;
-  for (size_t i = before; i < sectionText.size(); i++) added += sectionText[i].size();
+  for (size_t i = before; i < sections.size(); i++) added += sections[i].text.size();
   if (selectionHeldBytes + added > MAX_SELECTION_BYTES) {
-    sectionText.resize(before);
-    sectionLabel.resize(before);
-    sectionReading.resize(before);
-    sectionFurigana.resize(before);
-    sectionGrammar.resize(before);
-    sectionKind.resize(before);
-    sectionHead.resize(before);
+    sections.erase(sections.begin() + static_cast<std::ptrdiff_t>(before), sections.end());
     selectionWords = MAX_SELECTION_WORDS;
     return;
   }
-  if (sectionText.size() > before) selectionSpans.push_back(span);
+  if (sections.size() > before) selectionSpans.push_back(span);
   countSelectionWord(before);
 }
 
 // One more word of the selection, and the definition text its pages from `firstNew` on hold.
 void EpubReaderWordLookupActivity::countSelectionWord(const size_t firstNew) {
   selectionWords++;
-  for (size_t i = firstNew; i < sectionText.size(); i++) selectionHeldBytes += sectionText[i].size();
+  for (size_t i = firstNew; i < sections.size(); i++) selectionHeldBytes += sections[i].text.size();
 }
 
 // The selection's text around the word on the current page when the walk added that page, as card
@@ -2183,241 +2131,15 @@ bool EpubReaderWordLookupActivity::handleWaitingInput() {
   return true;
 }
 
-// The neighbouring entry page: the next source in the paged view, the next word otherwise.
-
-// Split the merged definition into one piece per source. DictIndex joins the entries it merges
-// with "\n\n---\n", and the grammar entry is appended under its own "— Grammar: … —" heading;
-// each piece ends with the attribution line its converter wrote ("JMdict | Tatoeba"), which is
-// lifted out of the body and shown in the panel footer instead. Only where the panel opened on
-// the page with a word cursor (a book, vertical or horizontal) -- manga keeps the single
-// scrolling blob, where Left/Right move the word cursor.
-void EpubReaderWordLookupActivity::splitDefinitionIntoSections(const uint8_t appendDict) {
-  if (appendDict == 0) {
-    sectionText.clear();
-    sectionLabel.clear();
-    sectionReading.clear();
-    sectionFurigana.clear();
-    sectionGrammar.clear();
-    sectionKind.clear();
-    sectionHead.clear();
-    currentSection = 0;
-  }
-  if (!pagedDefinition() || resultDefinition.empty()) return;
-  const size_t firstSection = sectionText.size();
-
-  static constexpr char kEntrySep[] = "\n\n---\n";
-  static constexpr char kGrammarSep[] = "\n\n— Grammar: ";
-
-  // Upper bound on the pieces: one per separator, plus the first. Duplicates are dropped later,
-  // so this over-reserves slightly rather than letting six vectors realloc in lockstep.
-  size_t pieceCount = firstSection + 1;
-  for (size_t at = resultDefinition.find(kEntrySep); at != std::string::npos;
-       at = resultDefinition.find(kEntrySep, at + sizeof(kEntrySep) - 1)) {
-    pieceCount++;
-  }
-  for (size_t at = resultDefinition.find(kGrammarSep); at != std::string::npos;
-       at = resultDefinition.find(kGrammarSep, at + sizeof(kGrammarSep) - 1)) {
-    pieceCount++;
-  }
-  static const std::string kKanjiSep = std::string("\n\n") + kanjipages::kMarker;
-  for (size_t at = resultDefinition.find(kKanjiSep); at != std::string::npos;
-       at = resultDefinition.find(kKanjiSep, at + kKanjiSep.size())) {
-    pieceCount++;
-  }
-  sectionText.reserve(pieceCount);
-  sectionLabel.reserve(pieceCount);
-  sectionReading.reserve(pieceCount);
-  sectionFurigana.reserve(pieceCount);
-  sectionGrammar.reserve(pieceCount);
-  sectionKind.reserve(pieceCount);
-  sectionHead.reserve(pieceCount);
-
-  const auto coveredBy = [](const std::string& subset, const std::string& superset) {
-    size_t lineStart = 0;
-    while (lineStart <= subset.size()) {
-      const size_t lineEnd = subset.find('\n', lineStart);
-      const size_t length = lineEnd == std::string::npos ? subset.size() - lineStart : lineEnd - lineStart;
-      if (length > 0) {
-        size_t found = superset.find(subset.data() + lineStart, 0, length);
-        while (found != std::string::npos && ((found > 0 && superset[found - 1] != '\n') ||
-                                              (found + length < superset.size() && superset[found + length] != '\n'))) {
-          found = superset.find(subset.data() + lineStart, found + 1, length);
-        }
-        if (found == std::string::npos) return false;
-      }
-      if (lineEnd == std::string::npos) break;
-      lineStart = lineEnd + 1;
-    }
-    return true;
-  };
-#ifndef NDEBUG
-  assert(coveredBy("1. alpha", "1. alpha\n2. beta"));
-  assert(!coveredBy("1. alpha\n3. gamma", "1. alpha\n2. beta"));
-#endif
-
-  // Vocab until the grammar separator is crossed; a name lookup has no separators at all, so its
-  // single piece takes the kind the lookup itself resolved.
-  const uint8_t dict = appendDict != 0 ? appendDict : resultDict;
-  StrId kind = dict == DictIndex::DICT_NAMES ? StrId::STR_DICT_KIND_NAME : StrId::STR_DICT_KIND_VOCAB;
-  std::string grammarHead;      // the pattern named by the grammar heading, once it is seen
-  std::string alternativeHead;  // another headword the text can be, from its arrow line on
-  std::string kanjiHead;        // the character of the kanji page being cut
-  const StrId kanjiKind = dictsource::kind(DictIndex::DICT_KANJI);  // Kanji, or Hanzi for Chinese
-  // Cut at whichever separator comes first, repeatedly.
-  size_t pos = 0;
-  while (pos <= resultDefinition.size()) {
-    const size_t entryAt = resultDefinition.find(kEntrySep, pos);
-    const size_t grammarAt = resultDefinition.find(kGrammarSep, pos);
-    const size_t kanjiAt = resultDefinition.find(kKanjiSep, pos);
-    const size_t cut = std::min({entryAt, grammarAt, kanjiAt});
-    const size_t end = cut == std::string::npos ? resultDefinition.size() : cut;
-    std::string piece = resultDefinition.substr(pos, end - pos);
-
-    // The grammar entry opens with its own "— Grammar: <pattern> —" heading. That pattern is
-    // what the page is about, so it becomes the panel's headword and leaves the body.
-    std::string head;
-    static constexpr char kGrammarHead[] = "\xe2\x80\x94 Grammar: ";
-    static constexpr char kArrow[] = "\xe2\x86\x92 ";  // opens an alternative headword's entry
-    // A merged dictionary opens each entry with its source line (U+E001); the arrow follows it.
-    static constexpr char kSourceMarker[] = "\xee\x80\x81";
-    size_t arrowAt = 0;
-    if (piece.compare(0, sizeof(kSourceMarker) - 1, kSourceMarker) == 0) {
-      const size_t sourceEnd = piece.find('\n');
-      arrowAt = sourceEnd == std::string::npos ? piece.size() : sourceEnd + 1;
-    }
-    if (kanjipages::takeHeading(piece, head)) {
-      // "— Kanji: 学 —": the character is the page's headword, also for its further records.
-      kanjiHead = head;
-    } else if (kind == kanjiKind) {
-      head = kanjiHead;
-    } else if (piece.compare(0, sizeof(kGrammarHead) - 1, kGrammarHead) == 0) {
-      const size_t lineEnd = piece.find('\n');
-      const size_t headEnd = lineEnd == std::string::npos ? piece.size() : lineEnd;
-      head = piece.substr(sizeof(kGrammarHead) - 1, headEnd - (sizeof(kGrammarHead) - 1));
-      // Trim the closing em dash and the space before it.
-      const size_t dash = head.rfind("\xe2\x80\x94");
-      if (dash != std::string::npos) head.erase(dash);
-      const size_t tailSpace = head.find_last_not_of(" \t");
-      head.erase(tailSpace == std::string::npos ? 0 : tailSpace + 1);
-      piece.erase(0, lineEnd == std::string::npos ? piece.size() : lineEnd + 1);
-      grammarHead = head;
-      alternativeHead.clear();
-    } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && piece.compare(arrowAt, sizeof(kArrow) - 1, kArrow) == 0) {
-      // Another headword the same text can be (see kAlternativeSeparator): it names its own page.
-      const size_t headAt = arrowAt + sizeof(kArrow) - 1;
-      const size_t lineEnd = piece.find('\n', headAt);
-      const size_t headEnd = lineEnd == std::string::npos ? piece.size() : lineEnd;
-      head = piece.substr(headAt, headEnd - headAt);
-      piece.erase(arrowAt, (lineEnd == std::string::npos ? piece.size() : lineEnd + 1) - arrowAt);
-      alternativeHead = head;
-    } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && !alternativeHead.empty()) {
-      // A further record of that headword: it keeps the name until the next one or the grammar.
-      head = alternativeHead;
-    } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && sectionText.size() > firstSection &&
-               !retainedPrefixHead.empty()) {
-      // Every page after the book's reading is a dictionary entry for the retained prefix.
-      head = retainedPrefixHead;
-    } else if (kind == StrId::STR_DICT_KIND_GRAMMAR) {
-      // The heading is written once, but the grammar index can return several entries for that
-      // one pattern, separated like any others. They are all about the pattern, so they keep its
-      // name in the header rather than falling back to the surface word that was looked up.
-      head = grammarHead;
-    }
-
-    // The attribution is the last non-empty line; it names the source, so it belongs in the
-    // footer rather than dangling under the text.
-    std::string label;
-    size_t tail = piece.find_last_not_of("\n \t");
-    if (tail != std::string::npos) {
-      const size_t lineStart = piece.find_last_of('\n', tail);
-      const size_t from = lineStart == std::string::npos ? 0 : lineStart + 1;
-      const std::string lastLine = piece.substr(from, tail - from + 1);
-      if (lastLine.find("JMdict") != std::string::npos || lastLine.find("JMnedict") != std::string::npos ||
-          lastLine.find("Tatoeba") != std::string::npos) {
-        label = lastLine;
-        piece.erase(from);
-      }
-    }
-    if (kind == kanjiKind && label.empty()) label = dictsource::name(DictIndex::DICT_KANJI);
-    if (kind == StrId::STR_DICT_KIND_GRAMMAR && label.empty()) label = dictsource::name(DictIndex::DICT_GRAMMAR);
-    // Trim the blank lines the cut leaves behind so a page never opens on empty space.
-    const size_t last = piece.find_last_not_of("\n \t");
-    piece.erase(last == std::string::npos ? 0 : last + 1);
-    if (!piece.empty()) {
-      DefinitionText::EntryMetadata metadata;
-      DefinitionText::extractEntryMetadata(piece, head.empty() ? resultHeadword : head, metadata);
-      if (!metadata.source.empty()) label = std::move(metadata.source);
-      if (sectionText.size() == firstSection && appendDict == 0) {
-        if (metadata.reading.empty()) metadata.reading = resultReading;
-        if (metadata.furigana.empty()) metadata.furigana = resultFurigana;
-        if (metadata.grammar.empty()) metadata.grammar = resultGrammar;
-      }
-      DefinitionText::formatEntryBody(piece, kind == StrId::STR_DICT_KIND_GRAMMAR ? head : std::string(),
-                                      metadata.grammar, kind == StrId::STR_DICT_KIND_NAME);
-
-      bool duplicate = false;
-      size_t replaceAt = sectionText.size();
-      // Only this entry's own pages: an appended word never merges into the ones before it.
-      for (size_t i = firstSection; i < sectionText.size(); i++) {
-        // The header grammar left the body, so siblings that differ only in their tags differ here.
-        // The same senses under another headword (足りる, 足る) are a page of their own.
-        if ((sectionText[i] == piece && sectionGrammar[i] == metadata.grammar && sectionHead[i] == head &&
-             sectionReading[i] == metadata.reading) ||
-            (kind == StrId::STR_DICT_KIND_NAME && sectionKind[i] == kind && coveredBy(piece, sectionText[i]))) {
-          duplicate = true;
-          break;
-        }
-        if (kind == StrId::STR_DICT_KIND_NAME && sectionKind[i] == kind && coveredBy(sectionText[i], piece)) {
-          replaceAt = i;
-          break;
-        }
-      }
-
-      if (replaceAt < sectionText.size()) {
-        if (label.empty()) label = std::move(sectionLabel[replaceAt]);
-        if (metadata.reading.empty()) metadata.reading = std::move(sectionReading[replaceAt]);
-        if (metadata.furigana.empty()) metadata.furigana = std::move(sectionFurigana[replaceAt]);
-        if (metadata.grammar.empty()) metadata.grammar = std::move(sectionGrammar[replaceAt]);
-        if (head.empty()) head = std::move(sectionHead[replaceAt]);
-        sectionText[replaceAt] = std::move(piece);
-        sectionLabel[replaceAt] = std::move(label);
-        sectionReading[replaceAt] = std::move(metadata.reading);
-        sectionFurigana[replaceAt] = std::move(metadata.furigana);
-        sectionGrammar[replaceAt] = std::move(metadata.grammar);
-        sectionKind[replaceAt] = kind;
-        sectionHead[replaceAt] = std::move(head);
-      } else if (!duplicate) {
-        sectionText.push_back(std::move(piece));
-        sectionLabel.push_back(std::move(label));
-        sectionReading.push_back(std::move(metadata.reading));
-        sectionFurigana.push_back(std::move(metadata.furigana));
-        sectionGrammar.push_back(std::move(metadata.grammar));
-        sectionKind.push_back(kind);
-        sectionHead.push_back(std::move(head));
-      }
-    }
-
-    if (cut == std::string::npos) break;
-    if (cut == kanjiAt) {
-      kind = kanjiKind;  // kanji pages come last, each under its own heading
-      alternativeHead.clear();
-      pos = cut + 2;
-      if (resultDefinition.find('\n', pos) == std::string::npos) break;
-    } else if (cut == grammarAt) {
-      kind = StrId::STR_DICT_KIND_GRAMMAR;  // everything from here on is the grammar entry
-      // Keep the "— Grammar: <headword> —" heading with the grammar text it introduces.
-      pos = cut + 2;  // step over the blank line, not the heading
-      const size_t headingEnd = resultDefinition.find('\n', pos);
-      if (headingEnd == std::string::npos) break;
-    } else {
-      pos = cut + sizeof(kEntrySep) - 1;
-    }
-  }
-  // Free the merged copy: the pieces own the text now.
-  if (sectionText.size() > firstSection) {
-    resultDefinition.clear();
-    resultDefinition.shrink_to_fit();
-  }
+// One page per source, only where the panel opened on the page with a word cursor (a book, vertical
+// or horizontal) -- manga keeps the single scrolling text, where Left/Right move the word cursor.
+void EpubReaderWordLookupActivity::splitDefinitionIntoSections() {
+  sections.clear();
+  currentSection = 0;
+  if (!pagedDefinition()) return;
+  lookupsections::append(
+      resultDefinition,
+      {resultHeadword, resultDict, &resultReading, &resultFurigana, &resultGrammar, retainedPrefixHead}, sections);
 }
 
 void EpubReaderWordLookupActivity::render(RenderLock&&) {
@@ -2520,17 +2242,16 @@ void EpubReaderWordLookupActivity::appendEntries(const size_t first,
     entry.grammar = std::move(grammar);
     out.push_back(std::move(entry));
   };
-  if (sectionText.empty()) {
+  if (sections.empty()) {
     if (first > 0 || !hasResult) return;
     // One scrolling text: the opened word without per-source pages, then its kanji pages, cut off
     // its end (see performLookupImpl).
-    static const std::string kKanjiSep = std::string("\n\n") + kanjipages::kMarker;
     std::array<std::string, kanjipages::kMaxPages> kanji;
-    const size_t kanjiAt = resultDefinition.find(kKanjiSep);
+    const size_t kanjiAt = resultDefinition.find(kanjipages::kSeparator);
     if (kanjiAt != std::string::npos) {
       size_t count = 0;
       for (size_t at = kanjiAt; at != std::string::npos && count < kanji.size();) {
-        const size_t next = resultDefinition.find(kKanjiSep, at + kKanjiSep.size());
+        const size_t next = resultDefinition.find(kanjipages::kSeparator, at + sizeof(kanjipages::kSeparator) - 1);
         kanji[count++] = resultDefinition.substr(at + 2, next == std::string::npos ? std::string::npos : next - at - 2);
         at = next;
       }
@@ -2551,11 +2272,12 @@ void EpubReaderWordLookupActivity::appendEntries(const size_t first,
     }
     return;
   }
-  out.reserve(out.size() + (sectionText.size() - std::min(first, sectionText.size())));
-  for (size_t i = first; i < sectionText.size(); i++) {
-    const std::string_view label = !sectionLabel[i].empty() ? std::string_view(sectionLabel[i]) : resultLabel;
-    add(!sectionHead[i].empty() ? sectionHead[i] : resultHeadword, std::move(sectionText[i]), sectionReading[i],
-        sectionGrammar[i], sectionKind[i], label, selectionMiningSentence(i), sectionFurigana[i]);
+  out.reserve(out.size() + (sections.size() - std::min(first, sections.size())));
+  for (size_t i = first; i < sections.size(); i++) {
+    LookupSection& section = sections[i];
+    const std::string_view label = !section.label.empty() ? std::string_view(section.label) : resultLabel;
+    add(!section.head.empty() ? section.head : resultHeadword, std::move(section.text), section.reading,
+        section.grammar, section.kind, label, selectionMiningSentence(i), section.furigana);
   }
 }
 
@@ -2586,7 +2308,7 @@ bool EpubReaderWordLookupActivity::nextSelectionEntries(void* ctx,
   auto* self = static_cast<EpubReaderWordLookupActivity*>(ctx);
   if (self->selectionWalk != SelectionWalk::Running) return false;
   const bool hadResult = self->hasResult;
-  const size_t before = self->sectionText.size();
+  const size_t before = self->sections.size();
   self->stepSelectionWalk();
   self->appendEntries(hadResult ? before : 0, fresh);
   return self->selectionWalk == SelectionWalk::Running;
@@ -2617,7 +2339,7 @@ void EpubReaderWordLookupActivity::openPanel() {
   }
   panelOpen = true;
   panel->setHostTick({this, &EpubReaderWordLookupActivity::scanTick});
-  if (!sectionText.empty()) panel->setStartEntry(static_cast<size_t>(std::max(0, currentSection)));
+  if (!sections.empty()) panel->setStartEntry(static_cast<size_t>(std::max(0, currentSection)));
   if (selectionRunning) {
     panel->setMoreEntries(
         {this, &EpubReaderWordLookupActivity::nextSelectionEntries, &EpubReaderWordLookupActivity::selectionFailure});

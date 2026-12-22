@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <Bitmap.h>
+#include <DefinitionParts.h>
 #include <DictIndex.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
@@ -589,7 +590,7 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
     return;
   }
 
-  static constexpr char kGrammarSeparator[] = "\n\n— Grammar: ";
+  static constexpr char kGrammarSeparator[] = "\n\n" DEFINITION_GRAMMAR_HEADING;
   const size_t grammarAt = text.find(kGrammarSeparator);
   if (grammarAt != std::string::npos) {
     std::string grammar = text.substr(grammarAt + 2);
@@ -636,7 +637,6 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
   };
 
   size_t pos = 0;
-  bool firstContentLine = true;
   while (pos <= text.size()) {
     const size_t end = text.find('\n', pos);
     std::string line = text.substr(pos, end == std::string::npos ? text.size() - pos : end - pos);
@@ -659,12 +659,6 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
       }
       continue;
     }
-
-    if (firstContentLine && !omitLeading.empty() && line == omitLeading) {
-      firstContentLine = false;
-      continue;
-    }
-    firstContentLine = false;
 
     // A picture keeps its own line, unnumbered: drawWrapped() reads the marker at line start.
     if (line.compare(0, sizeof(kPictureMarker) - 1, kPictureMarker) == 0) {
@@ -772,18 +766,7 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
         appendLine("  \xe2\x94\x82 " + line);
         continue;
       }
-      if (isNumberedSense(line, 0, line.size())) {
-        appendLine(line);
-        size_t numberEnd = 0;
-        int existingNumber = 0;
-        while (numberEnd < line.size() && line[numberEnd] >= '0' && line[numberEnd] <= '9') {
-          existingNumber = existingNumber * 10 + (line[numberEnd] - '0');
-          numberEnd++;
-        }
-        if (numberEnd > 0) nameNumber = std::max(nameNumber, existingNumber + 1);
-      } else {
-        appendLine(std::to_string(nameNumber++) + ". " + line);
-      }
+      appendLine(std::to_string(nameNumber++) + ". " + line);
       continue;
     }
     // A sense's own tag line: show only the tags its predecessor did not have, plus any

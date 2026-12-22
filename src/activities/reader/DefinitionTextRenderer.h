@@ -65,12 +65,10 @@ int drawEntryMetadata(const GfxRenderer& renderer, const Rect& body, int fontId,
 int entryMetadataLineCount(const GfxRenderer& renderer, const Rect& body, int fontId, uint16_t scale,
                            const EntryMetadata& metadata);
 
-// Tiny keeps the compact, readable 8pt font. Larger options use native built-in fonts so their
-// glyphs stay sharp; CJK characters can be routed to a matching SD-card size by the activity.
-// Serif, matching the English definition panel: a dictionary entry reads as the same kind of
-// thing whatever the book's language. Japanese glyphs come from the SD-card fallback either way
-// (see SdCardFontSystem::ensureWordLookupFallback), so the face chosen here governs the Latin
-// text -- the readings, the glosses and the grammar notes.
+// The definition font of every dictionary panel, at the Word Lookup Font Size setting. There is no
+// 8pt serif, so Tiny lands on the 12pt face. Serif whatever the book's language. Japanese glyphs come from the SD-card
+// fallback either way (see SdCardFontSystem::ensureWordLookupFallback), so the face chosen here governs the Latin text
+// -- the readings, the glosses and the grammar notes.
 inline int wordLookupFontId() {
   switch (SETTINGS.wordLookupFontSize) {
     case CrossPointSettings::WORD_LOOKUP_FONT_MEDIUM:

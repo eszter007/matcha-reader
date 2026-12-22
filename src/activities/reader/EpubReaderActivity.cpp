@@ -78,6 +78,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
+#include "util/BookDictionary.h"
 #include "util/BookmarkUtil.h"
 #include "util/CjkScript.h"
 #include "util/FinishedBookFolder.h"
@@ -1780,8 +1781,8 @@ void EpubReaderActivity::applyLanguageState() {
   // Word lookup reads the converted dictionary of the book's language, and traditional Chinese
   // sets its vertical punctuation differently from Japanese. Both are process-wide and decided
   // here, before any layout or lookup runs.
-  DictIndex::setLanguageFolder(
-      DictIndex::installedFolderFor(cjk::dictFolderFor(bookSettings_.language(), bookSettings_.fontScript())));
+  selectBookDictionary(cjk::dictFolderFor(bookSettings_.language(), bookSettings_.fontScript()),
+                       /*recover=*/bookSettings_.isJapanese() || bookSettings_.isChinese());
   Kinsoku::setCentredPunctuation(bookSettings_.script() == CjkScript::TraditionalChinese);
 }
 

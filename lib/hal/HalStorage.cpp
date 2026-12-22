@@ -188,7 +188,8 @@ class HalFile::Impl {
   FsFile file;
   // Set for an entry of a .matcha container: the file is the container, read through a window.
   bool windowed = false;
-  bool listingFailed = false;  // see HalFile::listingFailed()
+  bool listingFailed = false;     // see HalFile::listingFailed()
+  bool listingReadError = false;  // see HalFile::listingReadError()
   uint32_t windowStart = 0;
   uint32_t windowLength = 0;
 };
@@ -413,6 +414,7 @@ void HalFile::rewindDirectory() {
   HalStorage::StorageLock lock;
   assert(impl != nullptr);
   impl->listingFailed = false;
+  impl->listingReadError = false;
   impl->file.rewindDirectory();
 }
 bool HalFile::close() { HAL_FILE_WRAPPED_CALL(close, ); }
@@ -425,8 +427,14 @@ HalFile HalFile::openNextFile() {
     impl->listingFailed = true;
     return HalFile();
   }
+  // SdFat returns no entry both at the end and on a card read error; only the error marks the folder.
+  if (!next->file.isOpen() && impl->file.isOpen() && impl->file.getError() != 0) {
+    LOG_ERR("HAL", "Card read error in a directory listing");
+    impl->listingReadError = true;
+  }
   return HalFile(std::move(next));
 }
 bool HalFile::listingFailed() const { return impl != nullptr && impl->listingFailed; }
+bool HalFile::listingReadError() const { return impl != nullptr && impl->listingReadError; }
 bool HalFile::isOpen() const { return impl != nullptr && impl->file.isOpen(); }  // already thread-safe, no need to wrap
 HalFile::operator bool() const { return isOpen(); }

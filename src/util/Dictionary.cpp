@@ -16,6 +16,7 @@
 #include "../../lib/Epub/Epub/CjkBreaks.h"
 #include "DictZip.h"
 #include "DictionaryRegistry.h"
+#include "IfoFacts.h"
 #include "StringUtils.h"
 #include "TxtToHtml.h"
 
@@ -114,44 +115,6 @@ bool isWordByte(unsigned char c) { return c >= 0x80 || std::isalnum(c) != 0; }
 void normalizeIndexHeadword(char* word) {
   const size_t len = strlen(word);
   if (len > 0 && word[len - 1] == ',') word[len - 1] = '\0';
-}
-
-// Facts read from the .ifo at open time. Only the first 2KB is scanned — .ifo
-// headers are tiny and both keys always appear early when present.
-struct IfoFacts {
-  bool offsets64 = false;        // idxoffsetbits=64 (unsupported)
-  bool htmlDefinitions = false;  // sametypesequence=h or x (HTML or XDXF)
-  std::string bookName;          // bookname=, shown in the definition panel's footer
-  bool inlineTypes = false;      // no sametypesequence: each field carries its own type byte
-};
-
-IfoFacts readIfoFacts(const std::string& ifoPath) {
-  IfoFacts facts;
-  HalFile ifo;
-  if (!Storage.openFileForRead("DICT", ifoPath, ifo)) return facts;
-  char buf[2048];
-  const int n = ifo.read(buf, sizeof(buf) - 1);
-  if (n <= 0) return facts;
-  buf[n] = '\0';
-  const char* line = strstr(buf, "idxoffsetbits");
-  const char* eq = line ? strchr(line, '=') : nullptr;
-  facts.offsets64 = eq && strtol(eq + 1, nullptr, 10) == 64;
-  line = strstr(buf, "sametypesequence");
-  eq = line ? strchr(line, '=') : nullptr;
-  facts.inlineTypes = !eq;
-  if (eq) {
-    // HTML and XDXF share the styled renderer; multi-type entries stay plain text.
-    facts.htmlDefinitions = (eq[1] == 'h' || eq[1] == 'x') && (eq[2] == '\0' || eq[2] == '\r' || eq[2] == '\n');
-  }
-  // bookname= is the dictionary's own title; the folder name is the fallback at the call site.
-  line = strstr(buf, "bookname");
-  eq = line ? strchr(line, '=') : nullptr;
-  if (eq) {
-    const char* end = eq + 1;
-    while (*end != '\0' && *end != '\r' && *end != '\n') end++;
-    facts.bookName.assign(eq + 1, static_cast<size_t>(end - (eq + 1)));
-  }
-  return facts;
 }
 
 bool readInlineField(std::string_view& input, char& type, std::string_view& field, bool truncated) {
@@ -260,7 +223,8 @@ bool Dictionary::open(const char* folderName, const char* languageTag) {
     LOG_ERR("DICT", "%s has no .dict or .dict.dz", resolved.c_str());
     return false;
   }
-  const IfoFacts ifo = readIfoFacts(resolved + ".ifo");
+  IfoFacts ifo;
+  if (HalFile file; Storage.openFileForRead("DICT", resolved + ".ifo", file)) ifo = readIfoFacts(file);
   if (ifo.offsets64) {
     LOG_ERR("DICT", "%s uses 64-bit index offsets (unsupported)", resolved.c_str());
     return false;

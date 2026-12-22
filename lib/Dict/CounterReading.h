@@ -22,6 +22,23 @@ size_t kanjiNumberLength(std::string_view text);
 // trailing 目 included), or 0.
 size_t matchCounter(std::string_view text);
 
+// A number and the counter after it, as one word. Empty (counterBytes 0) when there is none.
+struct CounterSpan {
+  size_t numberBytes = 0;  // the kanji number at the start of the text; 0 for one in digits before it
+  size_t counterBytes = 0;
+  size_t bytes() const { return numberBytes + counterBytes; }
+  // Whether the counter is the word where the dictionary matches `dictionaryBytes`. After digits
+  // always: 1日中 is 1日, not 日中. After a kanji number only where the dictionary lacks the whole
+  // word (十分, 一人).
+  bool winsOver(size_t dictionaryBytes) const {
+    return counterBytes > 0 && (numberBytes == 0 || bytes() > dictionaryBytes);
+  }
+};
+
+// The counter at the start of `text` when digits come before it, else a kanji number with its
+// counter (八歳) at the start of `text`.
+CounterSpan counterSpan(std::string_view text, bool afterDigits);
+
 // Byte length of a leading 万/億/兆/千 multiplier, or 0.
 size_t multiplierLength(std::string_view text);
 

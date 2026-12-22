@@ -21,6 +21,7 @@ target_include_directories(DictionaryInstallerTest BEFORE PRIVATE
   ${REPO_ROOT}/test/common/esp_heap_caps
   ${REPO_ROOT}/lib/ZipFile
   ${REPO_ROOT}/lib/Dict
+  ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/lib/hal
   ${REPO_ROOT}/lib/miniz/src

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include "DefinitionParts.h"
 #include "DictIndex.h"
 
 struct WordLookupResult {
@@ -11,9 +12,9 @@ struct WordLookupResult {
   bool deinflected = false;  // true if the hit came from a deinflection candidate, not the raw window
 };
 
-// Opens a further entry in a definition: another headword the same text can be (分かつ after 分かる),
-// followed by that headword on the rest of the line. The panel shows each as a page of its own.
-inline constexpr char kAlternativeSeparator[] = "\n\n---\n\xe2\x86\x92 ";  // →
+// Opens a further entry in a definition for another headword the same text can be. The panel shows
+// each as a page of its own.
+inline constexpr char kAlternativeSeparator[] = DEFINITION_ENTRY_SEPARATOR DEFINITION_ALTERNATIVE_ARROW;  // →
 
 // Given a paragraph's source text and a byte offset into it, tries
 // decreasing-length windows (8 characters down to 1) at that position,

@@ -62,37 +62,9 @@ std::string trimToken(const char* text, const size_t len) {
 
 }  // namespace
 
-// Serif at the Word Lookup Font Size. The Japanese panels stay on the sans faces -- their text
-// is CJK, which the Latin serif does not carry -- so only this path is remapped. There is no 8pt
-// serif, so Tiny lands on the 12pt face.
-int DictionaryDefinitionActivity::definitionFontId() {
-  switch (SETTINGS.wordLookupFontSize) {
-    case CrossPointSettings::WORD_LOOKUP_FONT_MEDIUM:
-      return NOTOSERIF_14_FONT_ID;
-    case CrossPointSettings::WORD_LOOKUP_FONT_LARGE:
-      return NOTOSERIF_16_FONT_ID;
-    case CrossPointSettings::WORD_LOOKUP_FONT_TINY:
-    case CrossPointSettings::WORD_LOOKUP_FONT_SMALL:
-    default:
-      return NOTOSERIF_12_FONT_ID;
-  }
-}
-
-uint8_t DictionaryDefinitionActivity::definitionPointSize() {
-  switch (SETTINGS.wordLookupFontSize) {
-    case CrossPointSettings::WORD_LOOKUP_FONT_MEDIUM:
-      return 14;
-    case CrossPointSettings::WORD_LOOKUP_FONT_LARGE:
-      return 16;
-    case CrossPointSettings::WORD_LOOKUP_FONT_TINY:
-    case CrossPointSettings::WORD_LOOKUP_FONT_SMALL:
-    default:
-      return 12;
-  }
-}
-
 void DictionaryDefinitionActivity::ensureGlyphFallback() const {
-  sdFontSystem.ensureWordLookupFallback(renderer, definitionFontId(), definitionPointSize());
+  sdFontSystem.ensureWordLookupFallback(renderer, DefinitionText::wordLookupFontId(),
+                                        DefinitionText::wordLookupFontPointSize());
 }
 
 DictionaryDefinitionActivity::DictionaryDefinitionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -197,14 +169,14 @@ int DictionaryDefinitionActivity::measureEntryPages(const Entry& entry) {
   }
   if (entry.html && text.size() <= MAX_STYLED_HTML_BYTES) {
     std::vector<std::unique_ptr<Page>> scratch;
-    renderer.ensureSdCardFontReady(definitionFontId(), text.c_str(), 0x07);
+    renderer.ensureSdCardFontReady(DefinitionText::wordLookupFontId(), text.c_str(), 0x07);
     if (buildDictionaryHtmlPages(renderer, text, static_cast<uint16_t>(body.width), static_cast<uint16_t>(body.height),
-                                 definitionFontId(), scratch)) {
+                                 DefinitionText::wordLookupFontId(), scratch)) {
       return static_cast<int>(scratch.size());
     }
   }
   PanelTextPages scratch;
-  scratch.layout(renderer, definitionFontId(), htmlToPlainText(text), body.width, body.height);
+  scratch.layout(renderer, DefinitionText::wordLookupFontId(), htmlToPlainText(text), body.width, body.height);
   return scratch.pageCount();
 }
 
@@ -288,7 +260,7 @@ void DictionaryDefinitionActivity::showEntry(const size_t index, const bool atLa
   if (!(entry.html && definition.size() <= MAX_STYLED_HTML_BYTES && layoutHtmlPages())) {
     definition = htmlToPlainText(definition);
     const BodyArea body = bodyArea();
-    textPages.layout(renderer, definitionFontId(), definition, body.width, body.height);
+    textPages.layout(renderer, DefinitionText::wordLookupFontId(), definition, body.width, body.height);
     totalPages = textPages.pageCount();
   }
   currentPage = atLastPage ? totalPages - 1 : 0;
@@ -400,9 +372,9 @@ bool DictionaryDefinitionActivity::layoutHtmlPages() {
   // outside the resident set, such as the IPA in a pronunciation, measured as almost nothing,
   // never wrapped, and drew its characters on top of each other. REGULAR|BOLD|ITALIC: the
   // normalizer emits all three.
-  renderer.ensureSdCardFontReady(definitionFontId(), definition.c_str(), 0x07);
+  renderer.ensureSdCardFontReady(DefinitionText::wordLookupFontId(), definition.c_str(), 0x07);
   if (!buildDictionaryHtmlPages(renderer, definition, static_cast<uint16_t>(body.width),
-                                static_cast<uint16_t>(body.height), definitionFontId(), pages)) {
+                                static_cast<uint16_t>(body.height), DefinitionText::wordLookupFontId(), pages)) {
     return false;
   }
   definition.clear();
@@ -565,7 +537,7 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   // Body: two-pass draw inside a prewarm scope (same pattern as the reader's
   // renderContents) so SD-card font glyphs load from SD in one batch instead
   // of one on-demand overflow read per character on every page turn.
-  const int fontId = definitionFontId();
+  const int fontId = DefinitionText::wordLookupFontId();
   auto* fcm = renderer.getFontCacheManager();
   if (showingEntry() && entries[currentEntry].definitionText && fcm) {
     // Japanese/Chinese entries span many compressed glyph groups: load them in one pass first, or
@@ -616,7 +588,7 @@ void DictionaryDefinitionActivity::collectPageWords(std::vector<PanelWord>& out)
   out.clear();
   if (!showingEntry() || entries[currentEntry].definitionText) return;
   const BodyArea body = bodyArea();
-  const int fontId = definitionFontId();
+  const int fontId = DefinitionText::wordLookupFontId();
   if (!pages.empty()) {
     out.reserve(64);
     for (const auto& element : pages[currentPage]->elements) {

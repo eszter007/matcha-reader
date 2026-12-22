@@ -51,6 +51,11 @@ bool parseManifest(const char* json, size_t length, std::vector<Pack>& out);
 // The marker of dictLanguageDir(<folder>), false when there is none.
 bool readMarker(const char* folder, Marker& out);
 
+// Finishes or undoes a swap that a power loss cut short, so that the folder holds files of one
+// version. Files the user copied over it since are kept. Changes nothing when the leftovers do not
+// tell what happened, or when the card cannot be read. True when it changed something.
+bool recoverInterrupted(const char* folder);
+
 // Bytes done so far and in total; called between chunks.
 using ProgressFn = void (*)(void* ctx, uint64_t done, uint64_t total);
 

@@ -209,3 +209,24 @@ TEST(CounterReading, LatinUnitMustEndTheWord) {
   EXPECT_EQ(counterChars("km"), 2u);
   EXPECT_EQ(counterChars("mを走った"), 1u);
 }
+
+TEST(CounterReading, AfterDigitsTheCounterWins) {
+  const auto counterAfterDigits = [](const char* text) { return CounterReading::counterSpan(text, true); };
+  EXPECT_EQ(counterAfterDigits("日中").bytes(), 3u);
+  EXPECT_TRUE(counterAfterDigits("日中").winsOver(6));  // 日中
+  EXPECT_TRUE(counterAfterDigits("日後").winsOver(6));  // the name 日後
+  EXPECT_EQ(counterAfterDigits("日目").bytes(), 6u);
+  EXPECT_TRUE(counterAfterDigits("日目").winsOver(3));
+  EXPECT_FALSE(counterAfterDigits("猫").winsOver(0));
+}
+
+TEST(CounterReading, AKanjiNumberGivesWayToTheWholeWord) {
+  const auto span = CounterReading::counterSpan("八歳の", false);
+  EXPECT_EQ(span.numberBytes, 3u);
+  EXPECT_EQ(span.bytes(), 6u);
+  EXPECT_TRUE(span.winsOver(3));                                           // 八
+  EXPECT_FALSE(CounterReading::counterSpan("十分", false).winsOver(6));    // 十分
+  EXPECT_FALSE(CounterReading::counterSpan("一日中", false).winsOver(9));  // 一日中
+  EXPECT_FALSE(CounterReading::counterSpan("八", false).winsOver(0));      // no counter
+  EXPECT_FALSE(CounterReading::counterSpan("日中", false).winsOver(0));    // no number
+}
