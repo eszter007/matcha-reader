@@ -1907,9 +1907,13 @@ struct VerticalParsedText::LayoutCursor {
       // has a row spare; otherwise 3.8 line adjustment can recover one by tightening the
       // punctuation already in it, which keeps 一 with しょ instead of splitting them.
       const int nextTop = lastCellTop + geomOf(prev).rowPitchPx;  // the cell after it, before the slide
+      // Below a word the place is measured from its ink, so the column's slide counts too.
+      const bool afterRun = prev.renderKind == VerticalGlyph::RotatedRun;
+      const int slide = afterRun && prev.column == shiftColumn ? columnYShift : 0;
+      const int cellsFit = cellsFitFrom(nextTop - slide);
       // The column ends with a word that is longer than it: there is nothing to go back to.
-      if (cellsFitFrom(nextTop) < 0) return false;
-      if (cellsFitFrom(nextTop) >= 1) {
+      if (afterRun && cellsFit < 0) return false;
+      if (cellsFit >= 1) {
         placeUprightAt(pc, prev.column, static_cast<uint16_t>(prev.row + 1), nextTop);
         idx++;
         return true;
@@ -1930,7 +1934,7 @@ struct VerticalParsedText::LayoutCursor {
       // overhang is small and falls in the bottom margin -- the same margin ruby uses beside the
       // text (JLREQ Fig 2.37). Without this, oidashi pulled the preceding character along and left
       // a column holding just those two.
-      if (Kinsoku::verticalShiftType(pc.codepoint) == 1 && cellsFitFrom(nextTop) == 0) {
+      if (Kinsoku::verticalShiftType(pc.codepoint) == 1 && cellsFit == 0) {
         placeUprightAt(pc, prev.column, static_cast<uint16_t>(prev.row + 1), nextTop);
         idx++;
         return true;

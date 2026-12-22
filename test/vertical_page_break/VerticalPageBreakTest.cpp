@@ -663,7 +663,8 @@ TEST(VerticalPageBreakDeathTest, ABreakAtTheEndOfAPageEndsTheLayout) {
 TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
   for (const char* word : {"abc", "abcdef", "of", "two words", "1234"}) {
     for (const char* mark : {"。", "」", "ー", "っ", "？"}) {
-      for (const char* before : {"あ", "、"}) {
+      // Marks and words above it slide the column up.
+      for (const char* before : {"あ", "、", "ab", "。「"}) {
         for (int count = 1; count <= 41; count++) {
           for (const uint8_t scale8 : {8, 12}) {
             std::string kana;
@@ -681,7 +682,12 @@ TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
                 if (g.codepoint != 0) {
                   utf8AppendCodepoint(g.codepoint, shown);
                 } else {
-                  shown += std::string(page.glyphText(g)) + (std::string(page.glyphText(g)) == "two" ? " " : "");
+                  for (const char* c = page.glyphText(g); *c != 0; c++) {
+                    if (*c != ' ') shown += *c;
+                  }
+                }
+                if (g.codepoint == U'。' && shown.size() > kana.size()) {
+                  EXPECT_TRUE(i > 0 && ink[i].column == ink[i - 1].column) << "。 starts a column";
                 }
                 const bool afterRun = i > 0 && page.glyphs[i - 1].renderKind == VerticalGlyph::RotatedRun;
                 if (afterRun && ink[i].column == ink[i - 1].column) {
@@ -690,7 +696,9 @@ TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
                 }
               }
             }
-            EXPECT_EQ(shown, kana + word + mark + "いう");
+            std::string expected = kana + word + mark + "いう";
+            std::erase(expected, ' ');
+            EXPECT_EQ(shown, expected);
           }
         }
       }
@@ -793,6 +801,27 @@ TEST(VerticalSizedRuns, AMarkAfterAWordLongerThanTheColumnStaysOffIt) {
         }
       }
       EXPECT_EQ(shown, std::string(mark) + "いう");
+    }
+  }
+}
+
+// A 。 after a group with long furigana stays in its column, also when words above it have slid the column up.
+TEST(VerticalPageBreak, AStopAfterARubyGroupStaysInItsColumn) {
+  for (int before = 0; before <= 12; before++) {
+    std::string start = "あ ab い cd う";
+    for (int i = 0; i < before; i++) start += "え";
+    auto ruby = sizedRun("漢字", 8);
+    ruby.rubyText = "かんじよみ";
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, 400, 400);
+    text.setRubyShown(true);
+    text.addAnnotatedParagraph({sizedRun(start.c_str(), 8), ruby, sizedRun("。おか", 8)});
+    for (const auto& page : text.layoutPages()) {
+      for (size_t i = 0; i < page.glyphs.size(); i++) {
+        if (page.glyphs[i].codepoint != U'。') continue;
+        ASSERT_GT(i, 0u) << before;
+        EXPECT_EQ(page.glyphs[i].column, page.glyphs[i - 1].column) << before;
+      }
     }
   }
 }
