@@ -292,6 +292,8 @@ TEST_F(WebDAVFilesTest, AFailedCopyKeepsTheOldFile) {
   expectOldKept("read");
   fake::failClosePath = "/b/book.epub.davtmp";
   expectOldKept("close");
+  fake::failAlloc = 0;
+  expectOldKept("memory");
   for (int step = 0; step < 2; step++) {
     fake::failRename = step;
     expectOldKept("rename");

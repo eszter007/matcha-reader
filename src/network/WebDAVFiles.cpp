@@ -11,6 +11,7 @@
 namespace davfiles {
 namespace {
 
+constexpr size_t COPY_BUFFER_SIZE = 4096;
 constexpr size_t NAME_BUFFER_SIZE = 768;  // a long name of 255 UTF-16 units as UTF-8
 
 std::string parentOf(const std::string& path) { return path.substr(0, path.rfind('/')); }  // empty for the root
@@ -82,14 +83,18 @@ Target findTarget(const std::string& src, const std::string& dst) {
 constexpr Reply OVERWRITE_REFUSED{412, "Destination exists and Overwrite is F"};
 
 bool copyBytes(const std::string& src, const std::string& dst) {
-  uint8_t buffer[4096];
+  const auto buffer = makeUniqueNoThrow<uint8_t[]>(COPY_BUFFER_SIZE);
+  if (!buffer) {
+    LOG_ERR("DAV", "OOM: copy buffer");
+    return false;
+  }
   HalFile in;
   HalFile out;
   if (!Storage.openFileForRead("DAV", src, in) || !Storage.openFileForWrite("DAV", dst, out)) return false;
   while (in.available()) {
     resetTaskWatchdogIfSubscribed();
-    const int count = in.read(buffer, sizeof(buffer));
-    if (count <= 0 || out.write(buffer, count) != static_cast<size_t>(count)) return false;
+    const int count = in.read(buffer.get(), COPY_BUFFER_SIZE);
+    if (count <= 0 || out.write(buffer.get(), count) != static_cast<size_t>(count)) return false;
   }
   return out.close();  // writes the final size
 }
