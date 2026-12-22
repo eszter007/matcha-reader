@@ -967,13 +967,18 @@ struct TextExtractor {
     const CssParser::VerticalBlockStyle style = self->resolveStyle(name, atts);
     if (self->boxOpenedAtDepth >= 0 && !self->boxHasText) {
       const VerticalBlockParams params = blockParamsOf(style);
-      if (params.any()) {
+      // text-align: left clears the centring of the block around it. The block goes on after this element in a new
+      // part, so not where that would cut a frame in two or repeat a gap.
+      const bool clearsAlign = style.alignSet && (self->openParams.alignCenter || self->openParams.alignEnd) &&
+                               self->openParams.borderEdges == 0 && self->openParams.afterEm == 0;
+      if (params.any() || clearsAlign) {
         LOG_DBG("VSC", "styled block merge: <%s> start=%.1f hang=%.1f edges=0x%X", name, params.startEm, params.hangEm,
                 params.borderEdges);
         if (self->mergedAtDepth < 0) {
           self->preMergeParams = self->openParams;
           self->mergedAtDepth = self->elementDepth;
         }
+        if (clearsAlign) self->openParams.alignCenter = self->openParams.alignEnd = false;
         mergeBlockParams(self->openParams, params);
         if (self->sink && !self->table.isOpen()) self->sink->onBlockStyleSet(self->openParams);
       }

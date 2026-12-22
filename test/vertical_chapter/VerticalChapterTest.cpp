@@ -1430,6 +1430,26 @@ TEST_F(VerticalChapter, TextAlignLeftClearsCentring) {
   for (int i = 1; i < 4; i++) EXPECT_EQ(section->getPage(0)->glyphs[i].y, 0) << got[i];
 }
 
+// text-align: left on the first element in a centred block, and on each one after such an element.
+TEST_F(VerticalChapter, TextAlignLeftClearsTheCentringOfTheBlockAroundIt) {
+  build("<div class=\"c\"><p class=\"l\">一</p><p class=\"l\">二</p><p>三</p></div><p>四</p>",
+        ".c{text-align:center} .l{text-align:left}");
+  const VerticalPage* page = section->getPage(0);
+  ASSERT_EQ(page->glyphs.size(), 4u);
+  EXPECT_EQ(page->glyphs[0].y, 0);
+  EXPECT_EQ(page->glyphs[1].y, 0);
+  EXPECT_GT(page->glyphs[2].y, 0);
+  EXPECT_EQ(page->glyphs[3].y, 0);
+  for (int i = 0; i < 4; i++) EXPECT_EQ(page->glyphs[i].column, i);
+}
+
+// A frame stays in one piece.
+TEST_F(VerticalChapter, TextAlignLeftInAFrameKeepsTheFrame) {
+  build("<div class=\"c\"><p class=\"l\">一</p><p class=\"l\">二</p></div>",
+        ".c{text-align:center;border:1px solid} .l{text-align:left}");
+  EXPECT_EQ(section->getPage(0)->boxes.size(), 1u);
+}
+
 // A margin of 0 takes away the margin of a weaker rule. So does one in a unit the vertical layout does not use.
 TEST_F(VerticalChapter, AMarginOfZeroClearsAWeakerOne) {
   build("<p>一</p><p class=\"n\">二</p><p class=\"x\">三</p><p style=\"margin:0\">四</p>",
