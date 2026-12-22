@@ -892,6 +892,12 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 179
+
+No change to the records. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then the
+later one, for every property. Only `font-weight` followed that before; the others took the later rule. Cached chapters
+are laid out again.
+
 ### Version 178
 
 No change to the records. On a page before an image page, a column that a mark or a bracket made shorter is spread to

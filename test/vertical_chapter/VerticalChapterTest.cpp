@@ -1405,6 +1405,13 @@ TEST_F(VerticalChapter, FontWeightNormalClearsBold) {
   EXPECT_TRUE(boldOf(U'九'));
 }
 
+// Of the rules for an element the most specific wins, wherever it is in the stylesheet, as in horizontal text.
+TEST_F(VerticalChapter, TheMostSpecificRuleWins) {
+  build("<p class=\"a\">一</p><p class=\"b\">二</p><p>三</p>",
+        "p.a{margin-top:3em} .a{margin-top:2em} .b{margin-top:2em} p{margin-top:1em}");
+  EXPECT_EQ(columns(), (Columns{"3:一", "2:二", "1:三"}));
+}
+
 // A marker longer than a column goes on at the head of the next one, and the text after it.
 TEST_F(VerticalChapter, AMarkerLongerThanTheColumnWraps) {
   viewportHeight = 100;  // 5 cells

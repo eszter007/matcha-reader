@@ -180,7 +180,8 @@ namespace {
 // A mark at the foot stays clear of the sideways word before it, and a long Latin phrase is cut at a space.
 // v178: no format change. The columns of a page before an image are spread to the foot like those of any other page.
 // A character pulled back over a page break keeps its style, and a gap is measured in the next character's font.
-constexpr uint8_t VSECTION_FILE_VERSION = 178;
+// v179: no format change. Of the CSS rules for an element the most specific wins for every property.
+constexpr uint8_t VSECTION_FILE_VERSION = 179;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -888,8 +889,8 @@ struct TextExtractor {
     return embeddedStyle ? style : style.fontSlotOnly();
   }
 
-  // What the book's CSS sets on this element itself: its rules in their order, then its style="" over them. Of the
-  // rules that set font-weight the most specific wins (tag.class over class over tag).
+  // What the book's CSS sets on this element itself, as horizontal text resolves it: for each property the most
+  // specific of its rules wins (tag.class over class over tag), then the later one. Its style="" goes over them.
   CssParser::VerticalBlockStyle resolveStyle(const char* name, const char** atts) const {
     CssParser::VerticalBlockStyle style;
     if (blockStyles && !blockStyles->empty()) {
@@ -901,23 +902,16 @@ struct TextExtractor {
       parser_rules::forEachClass(atts, [&](const std::string_view cls) {
         if (classCount < MAX_CLASSES) classHashes[classCount++] = CssParser::blockSelectorHash(cls.data(), cls.size());
       });
-      int weightSpecificity = 0;
+      CssParser::VerticalBlockStyle bySpecificity[3];  // tag, .class, tag.class
       for (const auto& rule : *blockStyles) {
         if (rule.tagHash != 0 && rule.tagHash != tagHash) continue;
         if (rule.classHash != 0 &&
             std::find(classHashes, classHashes + classCount, rule.classHash) == classHashes + classCount) {
           continue;
         }
-        const uint8_t weight = style.weightPlus1;
-        style.apply(rule.style);
-        if (rule.style.weightPlus1 == 0) continue;
-        const int specificity = (rule.tagHash != 0 ? 1 : 0) + (rule.classHash != 0 ? 2 : 0);
-        if (specificity < weightSpecificity) {
-          style.weightPlus1 = weight;
-        } else {
-          weightSpecificity = specificity;
-        }
+        bySpecificity[rule.classHash == 0 ? 0 : rule.tagHash == 0 ? 1 : 2].apply(rule.style);
       }
+      for (const auto& rules : bySpecificity) style.apply(rules);
     }
     if (const char* own = parser_rules::attribute(atts, "style"); own && *own) style.apply(inlineStyle(own));
     return style;
