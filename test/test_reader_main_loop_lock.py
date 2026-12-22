@@ -566,6 +566,10 @@ struct SavedText {
   }
 };
 
+namespace EpubReaderUtils {
+int shownBookPercent(float percent) { return static_cast<int>(percent); }
+}  // namespace EpubReaderUtils
+
 struct EpubReaderActivity : Activity {
   Renderer renderer;
   MappedInput mappedInput;
@@ -686,7 +690,6 @@ struct EpubReaderActivity : Activity {
   }
   int bookPercentFor(const ChapterPosition&) const { return 25; }
   bool isAtEndOfBook() const { return false; }
-  int shownBookPercent(float percent) const { return static_cast<int>(percent); }
   std::string horizontalPageText() { return "text"; }  // takes the lock itself
   void requestVerticalBuildNotice() {}
   bool usesToolbarMenu() const { return false; }
