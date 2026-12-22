@@ -865,3 +865,15 @@ TEST(VerticalSizedRuns, AMarkNeverTakesAWordsPlace) {
     }
   }
 }
+
+// A long number at the start of an indented block stays in the block's first column: the next one has no more room.
+TEST(VerticalPageBreak, ALongNumberLeavesNoBlankColumnInABlock) {
+  VerticalBlockParams params;
+  params.startEm = 3;
+  for (const char* number : {"1234567」", "12345678", "123456789012"}) {
+    const auto pages = layoutOneBlock(params, number);
+    ASSERT_EQ(pages.size(), 1u);
+    ASSERT_FALSE(pages[0].glyphs.empty());
+    EXPECT_EQ(pages[0].glyphs[0].column, 0) << number;
+  }
+}

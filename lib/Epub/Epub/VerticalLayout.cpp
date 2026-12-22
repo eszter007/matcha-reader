@@ -1538,7 +1538,7 @@ struct VerticalParsedText::LayoutCursor {
       const int markRows = unitRows != 0 ? unitRows : rowsForMark(digitEnd, pc.paragraphIndex);
       int startY = rotatedRunStartY(column, rowY);
       uint16_t rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, rowY, intrusion);
-      if (row != 0 && rowsNeeded + markRows > rowsLeft()) {
+      if (row > columnStartRow(false) && rowsNeeded + markRows > rowsLeft()) {
         nextColumn();
         startY = rotatedRunStartY(column, rowY);
         rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, rowY, intrusion);
