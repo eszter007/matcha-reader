@@ -213,6 +213,10 @@ class SdCardFontSystem {
   /// Mark the registry as needing re-discovery.
   /// Thread-safe: can be called from the web server task.
   void markRegistryDirty() { registryDirty_.store(true, std::memory_order_release); }
+  // The same, if the file or folder just written, moved or deleted at `path` can be part of a font.
+  void noteFileChange(const char* path) {
+    if (SdCardFontRegistry::touchesFonts(path)) markRegistryDirty();
+  }
 
   /// If the registry is dirty, re-scan the SD card now and clear the flag.
   /// Used by the web UI so uploaded/deleted fonts appear in the list

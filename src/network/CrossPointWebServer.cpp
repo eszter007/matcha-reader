@@ -7,7 +7,6 @@
 #include <FsHelpers.h>
 #include <HalGPIO.h>
 #include <HalStorage.h>
-#include <HiddenItems.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
@@ -36,6 +35,7 @@
 #include "SdCardFontSystem.h"
 #include "SettingsList.h"
 #include "WebDAVHandler.h"
+#include "WebPath.h"
 #include "WifiCredentialStore.h"
 #include "activities/RenderLock.h"
 #include "components/UITheme.h"
@@ -174,23 +174,7 @@ void closeIdleWsClients(WebSocketsServer& ws) {
   }
 }
 
-String normalizeWebPath(const String& inputPath) {
-  if (inputPath.isEmpty() || inputPath == "/") {
-    return "/";
-  }
-  std::string normalized = FsHelpers::normalisePath(inputPath.c_str());
-  String result = normalized.c_str();
-  if (result.isEmpty()) {
-    return "/";
-  }
-  if (!result.startsWith("/")) {
-    result = "/" + result;
-  }
-  if (result.length() > 1 && result.endsWith("/")) {
-    result = result.substring(0, result.length() - 1);
-  }
-  return result;
-}
+String normalizeWebPath(const String& inputPath) { return webpath::absolute(inputPath.c_str()).c_str(); }
 
 // Only the filesystem's own bookkeeping is off-limits. A dot prefix is not a
 // protection marker: macOS strews `.Spotlight-V100`, `.Trashes` and `.fseventsd`
@@ -198,28 +182,12 @@ String normalizeWebPath(const String& inputPath) {
 // and treating every dot entry as protected is what made them undeletable.
 // Matches the on-device browser, which only ever special-cases
 // "System Volume Information".
-bool isProtectedItemName(const String& name) {
-  for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-    if (name.equals(item)) {
-      return true;
-    }
-  }
-  return false;
-}
+//
+// Every part of the path counts: a protected folder's contents are just as off-limits.
+bool pathHasProtectedComponent(const String& path) { return webpath::isProtected(path.c_str(), /*dotNames=*/false); }
 
-// The handlers below check the item they act on, but a protected directory's *contents* are just
-// as off-limits: without this, "/System Volume Information/<file>" reaches the filesystem because
-// only the last component is a plain name.
-bool pathHasProtectedComponent(const String& path) {
-  int start = 0;
-  while (start < static_cast<int>(path.length())) {
-    int end = path.indexOf('/', start);
-    if (end < 0) end = static_cast<int>(path.length());
-    if (end > start && isProtectedItemName(path.substring(start, end))) return true;
-    start = end + 1;
-  }
-  return false;
-}
+// The change is in memory, but writing it to the card failed.
+constexpr const char* NOT_SAVED = "Could not save to the SD card. The change is lost when the reader restarts.";
 
 // True if key is one of the comma-separated names in list.
 bool listContainsKey(const String& list, const char* key) {
@@ -461,7 +429,7 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
                                     "Lock-Token",     "Timeout",          "If-None-Match", "Host",
                                     "Content-Length", "Transfer-Encoding"};
   server->collectHeaders(collectedHeaders, std::size(collectedHeaders));
-  if (auto* davHandler = new (std::nothrow) WebDAVHandler()) {
+  if (auto* davHandler = new (std::nothrow) WebDAVHandler(uploadCancelCheck)) {
     server->addHandler(davHandler);  // WebServer owns the handler after registration.
     LOG_DBG("WEB", "WebDAV handler initialized");
   } else {
@@ -878,15 +846,8 @@ bool CrossPointWebServer::scanFiles(const char* path, const std::function<void(F
     // Dot entries are a display preference and come back with "Show hidden
     // files"; the filesystem's own bookkeeping folders stay out of the listing
     // either way.
-    bool shouldHide = !SETTINGS.showHiddenFiles && fileName.startsWith(".");
-    if (!shouldHide) {
-      for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-        if (fileName.equals(item)) {
-          shouldHide = true;
-          break;
-        }
-      }
-    }
+    const bool shouldHide =
+        (!SETTINGS.showHiddenFiles && fileName.startsWith(".")) || pathHasProtectedComponent(fileName);
 
     if (!shouldHide) {
       FileInfo info;
@@ -1015,13 +976,6 @@ void CrossPointWebServer::handleDownload() const {
     server->send(403, "text/plain", "Cannot access system files");
     return;
   }
-  for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-    if (itemName.equals(item)) {
-      server->send(403, "text/plain", "Cannot access protected items");
-      return;
-    }
-  }
-
   if (!Storage.exists(itemPath.c_str())) {
     server->send(404, "text/plain", "Item not found");
     return;
@@ -1185,6 +1139,7 @@ static void finishUpload(CrossPointWebServer::UploadState& state) {
 
   // Drop what was built from an older copy of the file; the reading position stays.
   const String filePath = uploadDestPath(state);
+  sdFontSystem.noteFileChange(filePath.c_str());
   clearBookContentCache(filePath.c_str());
   sleepImageChanged(filePath.c_str());
   if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
@@ -1344,7 +1299,7 @@ void CrossPointWebServer::handleCreateFolder() const {
     server->send(400, "text/plain", "Invalid folder name");
     return;
   }
-  if (isProtectedItemName(folderName)) {
+  if (pathHasProtectedComponent(folderName)) {
     LOG_DBG("WEB", "Rejected protected folder name: %s", folderName.c_str());
     server->send(403, "text/plain", "Cannot create protected item");
     return;
@@ -1412,16 +1367,12 @@ void CrossPointWebServer::handleRename() const {
     server->send(400, "text/plain", "Invalid file name");
     return;
   }
-  if (isProtectedItemName(newName)) {
+  if (pathHasProtectedComponent(newName)) {
     server->send(403, "text/plain", "Cannot rename to protected name");
     return;
   }
 
   const String itemName = itemPath.substring(itemPath.lastIndexOf('/') + 1);
-  if (isProtectedItemName(itemName)) {
-    server->send(403, "text/plain", "Cannot rename protected item");
-    return;
-  }
   if (newName == itemName) {
     server->send(200, "text/plain", "Name unchanged");
     return;
@@ -1470,6 +1421,8 @@ void CrossPointWebServer::handleRename() const {
   const bool success = renamestate::renamePathWithState(itemPath.c_str(), newPath.c_str(), "WEB");
 
   if (success) {
+    sdFontSystem.noteFileChange(itemPath.c_str());
+    sdFontSystem.noteFileChange(newPath.c_str());
     sleepImageChanged(newPath.c_str());
     LOG_DBG("WEB", "Renamed file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Renamed successfully");
@@ -1501,13 +1454,6 @@ void CrossPointWebServer::handleMove() const {
   if (pathHasProtectedComponent(itemPath) || pathHasProtectedComponent(destPath)) {
     server->send(403, "text/plain", "Cannot move protected item");
     return;
-  }
-  if (destPath != "/") {
-    const String destName = destPath.substring(destPath.lastIndexOf('/') + 1);
-    if (isProtectedItemName(destName)) {
-      server->send(403, "text/plain", "Cannot move into protected folder");
-      return;
-    }
   }
 
   if (!Storage.exists(itemPath.c_str())) {
@@ -1571,6 +1517,8 @@ void CrossPointWebServer::handleMove() const {
   const bool success = renamestate::movePathWithState(itemPath.c_str(), newPath.c_str(), "WEB");
 
   if (success) {
+    sdFontSystem.noteFileChange(itemPath.c_str());
+    sdFontSystem.noteFileChange(newPath.c_str());
     sleepImageChanged(newPath.c_str());
     LOG_DBG("WEB", "Moved file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Moved successfully");
@@ -1662,6 +1610,7 @@ void CrossPointWebServer::handleDelete() const {
     // Folders are removed with their contents, the same walk the on-device
     // browser uses -- it clears each book's reading cache as it goes.
     const bool success = deletePathRecursive(std::string(itemPath.c_str()));
+    sdFontSystem.noteFileChange(itemPath.c_str());  // a delete that fails has still removed some files
 
     if (!success) {
       failedItems += itemPath + " (deletion failed); ";
@@ -1998,7 +1947,10 @@ void CrossPointWebServer::handlePostSettings() {
     }
   }
 
-  SETTINGS.saveToFile();
+  if (!SETTINGS.saveToFile()) {
+    server->send(500, "text/plain", NOT_SAVED);
+    return;
+  }
 
   LOG_DBG("WEB", "Applied %d setting(s)", applied);
   server->send(200, "text/plain", String("Applied ") + String(applied) + " setting(s)");
@@ -2012,12 +1964,9 @@ void CrossPointWebServer::handleGetOpdsServers() const {
   // Stream JSON array incrementally to avoid allocating the full response in memory
   server->setContentLength(CONTENT_LENGTH_UNKNOWN);
   server->send(200, "application/json", "");
-  server->sendContent("[");
-
-  char output[512];
-  constexpr size_t outputSize = sizeof(output);
+  ChunkedReply reply(*server);
+  reply.write("[");
   JsonDocument doc;
-  bool seenFirst = false;  // an oversize entry is skipped, so the index cannot place the commas
 
   for (size_t i = 0; i < servers.size(); i++) {
     doc.clear();
@@ -2035,18 +1984,20 @@ void CrossPointWebServer::handleGetOpdsServers() const {
       h["hasValue"] = !header.value.empty();
     }
 
-    const size_t written = serializeJson(doc, output, outputSize);
-    if (written >= outputSize) continue;
-
-    if (seenFirst) server->sendContent(",");
-    seenFirst = true;
-    server->sendContent(output);
+    if (doc.overflowed()) {
+      // Leave the JSON unterminated so the page reports a failed load, not a short list.
+      LOG_ERR("WEB", "OOM: OPDS server entry");
+      reply.end();
+      return;
+    }
+    if (i > 0) reply.write(',');
+    serializeJson(doc, reply);
     yield();                          // Yield to allow WiFi and other tasks to process during a slow send
-    resetTaskWatchdogIfSubscribed();  // Reset watchdog: each sendContent() is a blocking network write
+    resetTaskWatchdogIfSubscribed();  // Reset watchdog: writing a full chunk blocks on the network
   }
 
-  server->sendContent("]");
-  server->sendContent("");
+  reply.write("]");
+  reply.end();
   LOG_DBG("WEB", "Served OPDS servers API (%zu servers)", servers.size());
 }
 
@@ -2119,7 +2070,10 @@ void CrossPointWebServer::handlePostOpdsServer() {
       }
     }
 
-    OPDS_STORE.updateServer(static_cast<size_t>(idx), opdsServer);
+    if (!OPDS_STORE.updateServer(static_cast<size_t>(idx), opdsServer)) {
+      server->send(500, "text/plain", NOT_SAVED);
+      return;
+    }
     LOG_DBG("WEB", "Updated OPDS server at index %d", idx);
   } else {
     opdsServer.password = password;
@@ -2131,8 +2085,12 @@ void CrossPointWebServer::handlePostOpdsServer() {
       }
     }
 
-    if (!OPDS_STORE.addServer(opdsServer)) {
+    if (OPDS_STORE.getCount() >= OpdsServerStore::MAX_SERVERS) {
       server->send(400, "text/plain", "Cannot add server (limit reached)");
+      return;
+    }
+    if (!OPDS_STORE.addServer(opdsServer)) {
+      server->send(500, "text/plain", NOT_SAVED);
       return;
     }
     LOG_DBG("WEB", "Added new OPDS server: %s", opdsServer.name.c_str());
@@ -2167,7 +2125,10 @@ void CrossPointWebServer::handleDeleteOpdsServer() {
     return;
   }
 
-  OPDS_STORE.removeServer(static_cast<size_t>(idx));
+  if (!OPDS_STORE.removeServer(static_cast<size_t>(idx))) {
+    server->send(500, "text/plain", NOT_SAVED);
+    return;
+  }
   LOG_DBG("WEB", "Deleted OPDS server at index %d", idx);
   server->send(200, "text/plain", "OK");
 }
@@ -2400,17 +2361,7 @@ void CrossPointWebServer::startWsUpload(const uint8_t num, const String& msg) {
 
   // Zero-byte upload: complete immediately without waiting for BIN frames
   if (wsUploadSize == 0) {
-    // Explicit close() required: file-scope global persists beyond function scope
-    wsUploadFile.close();
-    wsLastCompleteName = wsUploadFileName;
-    wsLastCompleteSize = 0;
-    wsLastCompleteAt = millis();
-    LOG_DBG("WS", "Zero-byte upload complete: %s", filePath.c_str());
-    clearBookContentCache(filePath.c_str());
-    sleepImageChanged(filePath.c_str());
-    if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
-    wsServer->sendTXT(num, "DONE");
-    wsLastProgressSent = 0;
+    finishWsUpload(num);
     return;
   }
 
@@ -2420,8 +2371,12 @@ void CrossPointWebServer::startWsUpload(const uint8_t num, const String& msg) {
 }
 
 void CrossPointWebServer::finishWsUpload(const uint8_t num) {
-  // Explicit close() required: file-scope global persists beyond function scope
-  wsUploadFile.close();
+  // close() writes the final size. Called explicitly since the file is a file-scope global.
+  if (!wsUploadFile.close()) {
+    abortWsUpload("WS");
+    wsServer->sendTXT(num, "ERROR:Write failed - disk full?");
+    return;
+  }
   wsUploadInProgress = false;
   wsUploadClientNum = 255;
 
@@ -2437,6 +2392,7 @@ void CrossPointWebServer::finishWsUpload(const uint8_t num) {
 
   // Drop what was built from an older copy of the file; the reading position stays.
   const String filePath = wsUploadFilePath();
+  sdFontSystem.noteFileChange(filePath.c_str());
   clearBookContentCache(filePath.c_str());
   sleepImageChanged(filePath.c_str());
   if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();

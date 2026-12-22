@@ -80,6 +80,8 @@ class SdCardFontRegistry {
 
   // True for a file the font scan reads: directly in /fonts or /.fonts, or in a folder there.
   static bool isInFontRoot(const char* path);
+  // True for isInFontRoot() and for the folders /fonts and /.fonts.
+  static bool touchesFonts(const char* path);
 
   // True if power was lost while Storage.replaceFile() moved "<font>.part" over an installed font:
   // the old font is only left as "<font>.bak". Storage.recoverWrittenFile() puts it back.

@@ -100,7 +100,7 @@ request, not as an empty folder.
 
 Hidden dotfiles are omitted unless the device setting `showHiddenFiles` is
 enabled. `System Volume Information` and `XTCache` are always hidden and
-protected. Everything else the listing shows can be deleted.
+protected, in any letter case. Everything else the listing shows can be deleted.
 
 The saved-credential stores (`/.crosspoint/wifi.json`, `opds.json`,
 `koreader.json`) can never be downloaded, uploaded, renamed, moved, deleted or
@@ -305,6 +305,10 @@ Successful response:
 ```text
 Applied 2 setting(s)
 ```
+
+If the settings cannot be written to the SD card, the request fails with `500`.
+The change is in use, but it is lost when the device restarts. The OPDS requests
+below answer the same way.
 
 ## Font Management API
 
@@ -543,7 +547,7 @@ OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL, MOVE, COPY, LOCK, UNLOCK
 Notes:
 
 - `PUT` writes to a temporary `.davtmp` file first, then renames it into place.
-  A font in `/fonts` or `/.fonts` goes to `<name>.part` instead, as in the web
+  A font in `/fonts` goes to `<name>.part` instead, as in the web
   font upload, so the font scan can restore the old font after a power loss.
 - `PUT` accepts a body with `Content-Length` or `Transfer-Encoding: chunked`.
   It answers `411` when both headers are missing, `400` when both are sent or
@@ -562,7 +566,11 @@ Notes:
   case and both names mean the same file.
 - A `MOVE` or `COPY` onto an existing folder answers `409`, and a `MOVE` of a
   folder into itself `403`.
-- Protected paths are rejected.
+- **Back** on the device ends a running `PUT` and leaves File Transfer. The
+  connection closes and the file on the card does not change.
+- Names that start with a dot, `System Volume Information`, `XTCache` and the
+  credential stores are rejected with `403`.
+- A `+` in a path is a plus sign. Links in a `PROPFIND` reply encode it as `%2B`.
 - A `PROPFIND` listing the device cannot finish (low memory) ends without
   `</D:multistatus>`. If the root does not open, `PROPFIND /` with depth 1
   returns `500`.
