@@ -29,7 +29,6 @@
 
 #include "BookStats.h"
 #include "ChunkedReply.h"
-#include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "OpdsServerStore.h"
 #include "ProtectedPaths.h"
@@ -52,7 +51,6 @@
 #include "html/js/plugin_hostJs.generated.h"
 #include "stats/StatsEditor.h"
 #include "util/BookCacheUtils.h"
-#include "util/BookInsights.h"
 #include "util/DeleteUtils.h"
 #include "util/DictionaryRegistry.h"
 #include "util/FirmwareIdentity.h"
@@ -459,9 +457,10 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
   // Collect WebDAV headers and register handler
   // If-None-Match is collected so static pages and plugin files can answer conditional GETs with 304,
   // and Host for the captive-portal check
-  const char* collectedHeaders[] = {"Depth",      "Destination", "Overwrite",     "If",
-                                    "Lock-Token", "Timeout",     "If-None-Match", "Host"};
-  server->collectHeaders(collectedHeaders, 8);
+  const char* collectedHeaders[] = {"Depth",          "Destination",      "Overwrite",     "If",
+                                    "Lock-Token",     "Timeout",          "If-None-Match", "Host",
+                                    "Content-Length", "Transfer-Encoding"};
+  server->collectHeaders(collectedHeaders, std::size(collectedHeaders));
   if (auto* davHandler = new (std::nothrow) WebDAVHandler()) {
     server->addHandler(davHandler);  // WebServer owns the handler after registration.
     LOG_DBG("WEB", "WebDAV handler initialized");
@@ -1568,12 +1567,10 @@ void CrossPointWebServer::handleMove() const {
     return;
   }
 
-  clearBookCache(itemPath.c_str());
   file.close();
-  const bool success = ClippingStore::moveBook(itemPath.c_str(), newPath.c_str());
+  const bool success = renamestate::movePathWithState(itemPath.c_str(), newPath.c_str(), "WEB");
 
   if (success) {
-    bookinsights::followMove(itemPath.c_str(), newPath.c_str());
     sleepImageChanged(newPath.c_str());
     LOG_DBG("WEB", "Moved file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Moved successfully");

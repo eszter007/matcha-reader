@@ -178,7 +178,7 @@ Form parameters:
 
 ### `POST /rename`
 
-Renames a file.
+Renames a file or folder.
 
 ```bash
 curl -X POST -d "path=/Books/old.epub&name=new.epub" http://matcha.local/rename
@@ -188,11 +188,11 @@ Form parameters:
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
-| `path` | Yes | Existing file path |
-| `name` | Yes | New file name, not a path |
+| `path` | Yes | Existing file or folder path |
+| `name` | Yes | New name, not a path |
 
-Only files can be renamed through this endpoint. The old EPUB cache path is
-cleared before the rename.
+The reading position, bookmarks and clippings of a book, or of every book in a
+renamed folder, stay with it.
 
 ### `POST /move`
 
@@ -209,8 +209,9 @@ Form parameters:
 | `path` | Yes | Existing file path |
 | `dest` | Yes | Existing destination folder |
 
-Only files can be moved through this endpoint. The old EPUB cache path is
-cleared before the move.
+Only files can be moved through this endpoint. The reading position, bookmarks
+and clippings of a book stay with it. If the folder already has an item with
+that name, the request fails with `409`.
 
 ### `POST /delete`
 
@@ -544,6 +545,23 @@ Notes:
 - `PUT` writes to a temporary `.davtmp` file first, then renames it into place.
   A font in `/fonts` or `/.fonts` goes to `<name>.part` instead, as in the web
   font upload, so the font scan can restore the old font after a power loss.
+- `PUT` accepts a body with `Content-Length` or `Transfer-Encoding: chunked`.
+  It answers `411` when both headers are missing, `400` when both are sent or
+  the chunked body is incomplete, and `501` for another transfer encoding. The
+  file on the card does not change then.
+- `MOVE` keeps the reading position, bookmarks and clippings of a book, or of
+  every book in a moved folder.
+- `COPY` writes to the same temporary file as `PUT`. It copies files, not
+  folders.
+- A file that a `PUT`, `MOVE` or `COPY` replaces waits next to the new one as
+  `<name>.replaced.<ext>` until the new file is in place. If the request fails,
+  the old file stays. The card needs free space for both copies while a `PUT` or
+  `COPY` runs.
+- A `MOVE` that changes only the letter case of a name renames the file or
+  folder. A `COPY` that does so answers `403`, because the card ignores letter
+  case and both names mean the same file.
+- A `MOVE` or `COPY` onto an existing folder answers `409`, and a `MOVE` of a
+  folder into itself `403`.
 - Protected paths are rejected.
 - A `PROPFIND` listing the device cannot finish (low memory) ends without
   `</D:multistatus>`. If the root does not open, `PROPFIND /` with depth 1

@@ -3,6 +3,10 @@
 #include <HalStorage.h>
 #include <WebServer.h>
 
+#include <string>
+
+#include "WebDAVFiles.h"
+
 class WebDAVHandler : public RequestHandler {
  public:
   // RequestHandler interface
@@ -13,11 +17,16 @@ class WebDAVHandler : public RequestHandler {
 
  private:
   // PUT streaming state (raw() is called in chunks)
+  static constexpr davfiles::Reply NO_PUT{500, "Write failed - incomplete upload or disk full"};
   HalFile _putFile;
-  String _putPath;
-  bool _putOk = false;
+  std::string _putPath;
+  davfiles::Reply _putError = NO_PUT;  // status 0 while the upload is fine
   bool _putExisted = false;
-  bool _putIsFont = false;
+  bool _putHasTemp = false;
+  davfiles::Reply startPut(WebServer& s);
+  void writePut(const uint8_t* data, size_t length);
+  bool receiveChunkedPut(WebServer& s, HTTPRaw& raw);
+  void finishPut();
 
   // WebDAV method handlers
   void handleOptions(WebServer& s);
@@ -31,11 +40,6 @@ class WebDAVHandler : public RequestHandler {
   void handleCopy(WebServer& s);
   void handleLock(WebServer& s);
   void handleUnlock(WebServer& s);
-
-  // The upload goes to this file first. A font uses "<font>.part", as a web upload does, so the font
-  // scan can finish an interrupted replace.
-  String putTempPath(const String& path) const { return path + (_putIsFont ? ".part" : ".davtmp"); }
-  void removePutTemp(const String& path) const;
 
   // Utilities
   String getRequestPath(WebServer& s) const;

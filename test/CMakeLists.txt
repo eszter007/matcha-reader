@@ -167,6 +167,7 @@ add_subdirectory(footnote_table)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
+add_subdirectory(webdav_files)
 add_subdirectory(ota_version)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

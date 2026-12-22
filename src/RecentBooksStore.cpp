@@ -174,6 +174,12 @@ void RecentBooksStore::updatePath(const std::string& oldPath, const std::string&
   if (it == recentBooks.end()) {
     return;
   }
+  // A moved book can replace another recent book: one entry per path.
+  if (oldPath != newPath) {
+    std::erase_if(recentBooks, [&](const RecentBook& book) { return book.path == newPath; });
+    it = std::find_if(recentBooks.begin(), recentBooks.end(),
+                      [&](const RecentBook& book) { return book.path == oldPath; });
+  }
   it->path = newPath;
   if (!oldCachePath.empty() && !it->coverBmpPath.empty() && it->coverBmpPath.rfind(oldCachePath, 0) == 0) {
     it->coverBmpPath = newCachePath + it->coverBmpPath.substr(oldCachePath.size());

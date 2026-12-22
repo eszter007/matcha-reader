@@ -1,11 +1,14 @@
 #pragma once
 
+#include <strings.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 inline constexpr int O_WRONLY = 1, O_CREAT = 2, O_TRUNC = 4, O_APPEND = 8, O_RDWR = 16, O_AT_END = 32;
@@ -37,7 +40,9 @@ inline std::map<std::string, unsigned> directoryEntriesByPath;
 inline std::map<std::string, unsigned> directoryOpensByPath;
 inline std::map<std::string, std::string> openPathAliases;
 inline std::string cutListingPath;  // this folder's listing ends after its first entry, as when the heap runs out
+inline std::string failRenameFrom;  // a rename of this path fails
 inline std::string failOpenPath;    // this path is there but does not open, as when the heap runs out
+inline bool ignoreCase = false;     // as FAT: a name matches in any letter case and keeps its own
 inline bool failureTriggered = false;
 inline std::map<std::string, std::vector<std::string>> extraDirectoryEntries;
 // What sdTotalBytes()/sdUsedBytes() answer; usedBytesKnown false is a failed FAT scan.
@@ -78,7 +83,9 @@ inline void reset() {
   directoryOpensByPath.clear();
   openPathAliases.clear();
   cutListingPath.clear();
+  failRenameFrom.clear();
   failOpenPath.clear();
+  ignoreCase = false;
   failureTriggered = false;
   extraDirectoryEntries.clear();
   totalBytes = 0;
@@ -91,6 +98,18 @@ inline void resetIoCounters() {
   reads = 0;
   seeks = 0;
   delays = 0;
+}
+
+// The spelling `path` is stored under; unknown parts stay as given.
+inline std::string storedName(const std::string& path) {
+  if (!ignoreCase || path.empty() || files.count(path)) return path;
+  const size_t slash = path.find_last_of('/');
+  if (slash == std::string::npos) return path;
+  const std::string wanted = storedName(path.substr(0, slash)) + path.substr(slash);
+  for (const auto& [name, node] : files) {
+    if (strcasecmp(name.c_str(), wanted.c_str()) == 0) return name;
+  }
+  return wanted;
 }
 
 inline void add(const std::string& path, const std::string& bytes = "book", const uint32_t time = 1) {
@@ -231,7 +250,7 @@ class HalStorage {
     return storage;
   }
 
-  bool exists(const char* path) const { return fake::files.count(path) != 0; }
+  bool exists(const char* path) const { return fake::files.count(fake::storedName(path)) != 0; }
   uint64_t sdTotalBytes() const { return fake::totalBytes; }
   bool sdUsedBytes(uint64_t& used) const {
     used = fake::usedBytesKnown ? fake::usedBytes : 0;
@@ -239,15 +258,15 @@ class HalStorage {
   }
   void noteWritten(const uint64_t bytes) { fake::notedWrites += bytes; }
   bool mkdir(const char* path) {
-    if (!exists(path)) fake::add(path, "");
-    fake::files[path]->directory = true;
+    if (!exists(path)) fake::add(fake::storedName(path), "");
+    fake::files[fake::storedName(path)]->directory = true;
     return true;
   }
   HalFile open(const char* path) {
     HalFile file;
     if (path == fake::failOpenPath) return file;
     const auto alias = fake::openPathAliases.find(path);
-    const auto found = fake::files.find(alias == fake::openPathAliases.end() ? path : alias->second);
+    const auto found = fake::files.find(alias == fake::openPathAliases.end() ? fake::storedName(path) : alias->second);
     if (found != fake::files.end()) {
       file.node = found->second;
       file.path = found->first;
@@ -270,14 +289,14 @@ class HalStorage {
     return bool(file);
   }
   bool openFileForWrite(const char*, const char* path, HalFile& file) {
-    fake::add(path, "");
+    fake::add(fake::storedName(path), "");
     file = open(path);
     return true;
   }
   bool openFileForWrite(const char* module, const std::string& path, HalFile& file) {
     return openFileForWrite(module, path.c_str(), file);
   }
-  bool remove(const char* path) { return fake::files.erase(path) != 0; }
+  bool remove(const char* path) { return fake::files.erase(fake::storedName(path)) != 0; }
   bool removeDir(const char* path) {
     const std::string prefix = std::string(path) + "/";
     std::erase_if(fake::files, [&](const auto& file) { return file.first.starts_with(prefix); });
@@ -288,14 +307,17 @@ class HalStorage {
     if (next != fake::files.end() && next->first.starts_with(std::string(path) + "/")) return false;
     return remove(path);
   }
-  bool rename(const char* from, const char* to) {
-    if (fake::fail(fake::failRename) || !exists(from) || exists(to)) return false;
+  bool rename(const char* fromPath, const char* toPath) {
+    if (fromPath == fake::failRenameFrom || fake::fail(fake::failRename) || !exists(fromPath) || exists(toPath))
+      return false;
+    const std::string from = fake::storedName(fromPath);
+    const std::string to = fake::storedName(toPath);
     std::vector<std::pair<std::string, std::shared_ptr<fake::Node>>> moved;
     moved.reserve(fake::files.size());
-    const std::string prefix = std::string(from) + "/";
+    const std::string prefix = from + "/";
     for (auto it = fake::files.begin(); it != fake::files.end();) {
       if (it->first == from || it->first.starts_with(prefix)) {
-        moved.emplace_back(std::string(to) + it->first.substr(std::strlen(from)), it->second);
+        moved.emplace_back(to + it->first.substr(from.size()), it->second);
         it = fake::files.erase(it);
       } else
         ++it;
