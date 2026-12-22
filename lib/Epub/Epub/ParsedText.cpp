@@ -983,6 +983,7 @@ bool ParsedText::prepareDropCap(const GfxRenderer& renderer, const int fontId, c
   // obligation (see WordStore::suffix), so exactly one of the two is ever released.
   words[0] = WordStore::suffix(words[0], letterBytes);
   if (words[0].len == 0) {
+    dropCap.opensWord = words.size() > 1 && (wordContinues[1] || wordNoSpaceBefore[1]);
     // The whole token was the letter (a one-character word, which is what a drop cap span holds).
     // Drop the now-empty token, keeping every parallel array in lockstep exactly as
     // layoutAndExtractLines does.
@@ -995,10 +996,14 @@ bool ParsedText::prepareDropCap(const GfxRenderer& renderer, const int fontId, c
     wordLinkIds.erase(wordLinkIds.begin());
     eraseVisibleOffsetPrefix(1);
     if (!rubyTexts.empty()) rubyTexts.erase(rubyTexts.begin());
-  } else if (!wordFocusBoundary.empty() && wordFocusBoundary[0] != 0) {
-    // The focus-reading bold prefix is a BYTE count into the word that just got shorter.
-    wordFocusBoundary[0] =
-        static_cast<uint8_t>(wordFocusBoundary[0] > letterBytes ? wordFocusBoundary[0] - letterBytes : 0);
+  } else {
+    dropCap.opensWord = true;
+    firstWordOffsetAtDropCap = true;
+    if (!wordFocusBoundary.empty() && wordFocusBoundary[0] != 0) {
+      // The focus-reading bold prefix is a BYTE count into the word that just got shorter.
+      wordFocusBoundary[0] =
+          static_cast<uint8_t>(wordFocusBoundary[0] > letterBytes ? wordFocusBoundary[0] - letterBytes : 0);
+    }
   }
   return true;
 }
@@ -1180,6 +1185,7 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int ba
     blockStyle.dropCapLines = 0;
     blockStyle.dropCapIndent = 0;
     dropCap = TextBlock::DropCap{};
+    firstWordOffsetAtDropCap = false;
     dropCapLinesEmitted = true;
     if (words.empty()) return;
   }
@@ -2356,7 +2362,8 @@ void ParsedText::collectSourceRanges(LineLayout& line) const {
     if (!firstLineConsumed && logical == 0) line.paragraphStartWord = static_cast<uint16_t>(i);
     const uint32_t start = visibleOffsetAt(logical);
     const bool discretionaryHyphen = (wordStyles[logical] & TextBlock::DISCRETIONARY_HYPHEN_FLAG) != 0;
-    uint32_t end = sourceOffsetAfter(start, countCodepoints(wordAt(logical)) - discretionaryHyphen);
+    const bool dropCapLetter = firstWordOffsetAtDropCap && logical == 0;
+    uint32_t end = sourceOffsetAfter(start, countCodepoints(wordAt(logical)) - discretionaryHyphen + dropCapLetter);
     if (discretionaryHyphen) {
       line.styles[i] = static_cast<EpdFontFamily::Style>(line.styles[i] | TextBlock::DISCRETIONARY_HYPHEN_FLAG);
     }

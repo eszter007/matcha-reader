@@ -121,7 +121,6 @@ void DictionaryWordSelectActivity::onEnter() {
 
 void DictionaryWordSelectActivity::extractWords() {
   words.clear();
-  dropCapWord_ = -1;
   words.reserve(128);
   rowCount = 0;
 
@@ -152,8 +151,6 @@ void DictionaryWordSelectActivity::extractWords() {
     }
 
     bool rowHasWords = false;
-    const size_t lineFirstWord = words.size();
-    const bool lineHasDropCap = dropCapWord_ < 0 && block->getDropCap().present();
     const uint16_t lastWordIndex = block->wordCount() > 0 ? static_cast<uint16_t>(block->wordCount() - 1) : 0;
     for (uint16_t i = 0; i < block->wordCount(); i++) {
       const char* text = block->wordText(i);
@@ -164,6 +161,7 @@ void DictionaryWordSelectActivity::extractWords() {
       box.index = i;
       box.line = line;
       box.text = text;
+      box.afterDropCap = !rowHasWords && block->getDropCap().present();
       // Link a hyphenated pair as it is discovered: the prefix was remembered when its line ended,
       // and this is the first selectable word of the next line -- the remainder.
       if (pendingHyphen >= 0) {
@@ -183,12 +181,6 @@ void DictionaryWordSelectActivity::extractWords() {
       pageText.append(text);
       pageText.push_back(' ');
       styleMask |= drawnStyles(*block, i);
-    }
-    // Only when the line put a word down: its first word is the one missing the letter.
-    if (lineHasDropCap && words.size() > lineFirstWord) {
-      dropCapWord_ = static_cast<int16_t>(lineFirstWord);
-      dropCapCp_ = block->getDropCap().cp;
-      dropCapPrefixCp_ = block->getDropCap().prefixCp;
     }
     if (rowHasWords) {
       rowCount++;
@@ -212,24 +204,27 @@ void DictionaryWordSelectActivity::extractWords() {
 
 // Either half of a hyphenated pair looks up the whole word: "any-" joins the remainder that
 // follows it, "one" joins the prefix before it. The hyphen itself is dropped -- layout put it
-// there, the author did not. Words that are not part of a split are returned untouched, with no
-// allocation.
+// there, the author did not. "HE" after a drop cap T looks up "THE". Any other word is returned
+// untouched, with no allocation.
 const char* DictionaryWordSelectActivity::lookupTextFor(const size_t index, std::string& scratch) const {
-  const WordBox& box = words[index];
-  const WordBox* prefix = nullptr;
+  const WordBox* first = &words[index];
   const WordBox* remainder = nullptr;
-  if (box.joinNext >= 0 && static_cast<size_t>(box.joinNext) < words.size()) {
-    prefix = &box;
-    remainder = &words[static_cast<size_t>(box.joinNext)];
-  } else if (box.joinPrev >= 0 && static_cast<size_t>(box.joinPrev) < words.size()) {
-    prefix = &words[static_cast<size_t>(box.joinPrev)];
-    remainder = &box;
-  } else {
-    return box.text;
+  if (first->joinNext >= 0 && static_cast<size_t>(first->joinNext) < words.size()) {
+    remainder = &words[static_cast<size_t>(first->joinNext)];
+  } else if (first->joinPrev >= 0 && static_cast<size_t>(first->joinPrev) < words.size()) {
+    remainder = first;
+    first = &words[static_cast<size_t>(first->joinPrev)];
   }
-  scratch.assign(prefix->text);
-  if (!scratch.empty() && scratch.back() == '-') scratch.pop_back();
-  scratch.append(remainder->text);
+  const TextBlock& block = *first->line->getBlock();
+  const bool dropCap = first->afterDropCap && block.dropCapOpensWord(first->index);
+  if (!remainder && !dropCap) return first->text;
+  scratch.clear();
+  if (dropCap) WordSelectionScan::encodeUtf8(block.getDropCap().cp, scratch);
+  scratch.append(first->text);
+  if (remainder) {
+    if (!scratch.empty() && scratch.back() == '-') scratch.pop_back();
+    scratch.append(remainder->text);
+  }
   return scratch.c_str();
 }
 
@@ -331,13 +326,11 @@ std::string DictionaryWordSelectActivity::miningSentence(const std::string_view 
     if (minAdvance == 0 || words[a].row == words[b].row) return false;
     return words[b].line->yPos - words[a].line->yPos > minAdvance * 13 / 10;
   };
-  // A drop cap's letter belongs in front of the first word of its line ("I" + "T" = "IT").
+  // A drop cap goes in front of the first word of its line ("I" + "T" = "IT", "A" + "man" = "A man").
   const auto appendWord = [this](std::string& out, const size_t index) {
-    if (static_cast<int>(index) == dropCapWord_) {
-      if (dropCapPrefixCp_ != 0) WordSelectionScan::encodeUtf8(dropCapPrefixCp_, out);
-      WordSelectionScan::encodeUtf8(dropCapCp_, out);
-    }
-    out += words[index].text;
+    const WordBox& word = words[index];
+    if (word.afterDropCap) out += word.line->getBlock()->dropCapTextBefore(word.index);
+    out += word.text;
   };
 
   size_t from = first;
@@ -346,6 +339,14 @@ std::string DictionaryWordSelectActivity::miningSentence(const std::string_view 
   for (size_t i = from; i < first; ++i) {
     appendWord(before, i);
     before += ' ';
+  }
+  if (words[first].afterDropCap) {
+    const TextBlock& block = *words[first].line->getBlock();
+    if (!block.dropCapOpensWord(words[first].index)) {
+      before += block.dropCapTextBefore(words[first].index);
+    } else if (block.getDropCap().prefixCp != 0) {
+      WordSelectionScan::encodeUtf8(block.getDropCap().prefixCp, before);  // the letter is in `surface`
+    }
   }
   std::string after;
   size_t i = last + 1;

@@ -75,7 +75,7 @@ class TextBlock final : public Block {
   // what to draw and where: the block font's own glyph enlarged by a whole factor, its ink
   // box top at inkTop relative to the line's y.
   //
-  // Ten bytes on every TextBlock, drop cap or not (~300 B across a resident page's ~30 lines).
+  // Sixteen bytes on every TextBlock, drop cap or not (~500 B across a resident page's ~30 lines).
   // A side table keyed by block would cost more than that in nodes and lookups, and the arena
   // is per-WORD -- this is per-line data with no word to hang it on.
   //
@@ -97,6 +97,8 @@ class TextBlock final : public Block {
     int16_t inkTop = 0;
     uint8_t scale = 0;
     uint8_t style = 0;
+    // The letter and the paragraph's first word are one word ("T" + "HE"). Not so in "A man".
+    bool opensWord = false;
     [[nodiscard]] bool present() const { return cp != 0 && scale > 0; }
   };
 
@@ -291,6 +293,12 @@ class TextBlock final : public Block {
   std::vector<LinkSpan> takeLinkSpans() { return std::move(linkSpans); }
   void setDropCap(const DropCap& value) { dropCap = value; }
   const DropCap& getDropCap() const { return dropCap; }
+  // Whether the drop cap letter is the start of word i, which wordText(i) lacks.
+  bool dropCapOpensWord(const uint16_t i) const {
+    return dropCap.present() && dropCap.opensWord && wordStartsParagraph(i);
+  }
+  // The drop cap with its opening mark, as it goes in front of word i, the first word of the line.
+  std::string dropCapTextBefore(uint16_t i) const;
 
   // suppressRuby: the per-book Furigana toggle. Kept as a render-time flag (not a layout one)
   // so flipping it needs no section rebuild -- the ruby strings stay in the block either way.

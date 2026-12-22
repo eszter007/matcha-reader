@@ -77,6 +77,17 @@ struct Block {
   }
   bool wordStartsParagraph(uint16_t i) const { return paragraphStart && i == 0; }
   bool wordHasDiscretionaryHyphen(uint16_t) const { return false; }
+  // A drop cap letter in front of the first word; opensWord: "T" + "HE", not "A" + "man".
+  struct DropCap {
+    char letter = 0;
+    bool opensWord = false;
+    bool present() const { return letter != 0; }
+  } dropCap;
+  const DropCap& getDropCap() const { return dropCap; }
+  bool dropCapOpensWord(uint16_t i) const { return dropCap.present() && dropCap.opensWord && wordStartsParagraph(i); }
+  std::string dropCapTextBefore(uint16_t i) const {
+    return std::string(1, dropCap.letter) + (dropCapOpensWord(i) ? "" : " ");
+  }
 };
 struct PageLine {
   int xPos = 0, yPos = 0;
@@ -286,6 +297,25 @@ int main() {
     for (size_t i = 0; i < 2; ++i) {
       assert(activity.words[i].width == 24 + 2 * tracking);
     }
+  }
+  for (const bool opensWord : {true, false}) {
+    ClipSelectionActivity capped;
+    auto page = std::make_unique<Page>();
+    for (int i = 0; i < 2; ++i) {
+      auto line = std::make_unique<PageLine>();
+      line->yPos = i * 16;
+      line->block.range = {uint32_t(2 + i * 4), uint32_t(5 + i * 4)};
+      line->block.text = i == 0 ? "he" : "cat";
+      line->block.paragraphStart = i == 0;
+      if (i == 0) line->block.dropCap = {'T', opensWord};
+      page->elements.push_back(std::move(line));
+    }
+    capped.pages.push_back(std::move(page));
+    assert(capped.extractWords());
+    assert(capped.wordCount == 2);
+    expect(capped, 0, 1, opensWord ? "The cat" : "T he cat");
+    expect(capped, 0, 0, opensWord ? "The" : "he");
+    expect(capped, 1, 1, "cat");
   }
   for (const auto& logical : {std::vector<std::string>{"אחד", "alpha", "beta", "שני"},
                               std::vector<std::string>{"واحد", "alpha", "beta", "اثنان"}}) {

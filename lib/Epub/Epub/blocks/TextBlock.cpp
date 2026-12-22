@@ -202,6 +202,15 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
   }
 }
 
+std::string TextBlock::dropCapTextBefore(const uint16_t i) const {
+  std::string text;
+  if (!dropCap.present()) return text;
+  if (dropCap.prefixCp != 0) utf8AppendCodepoint(dropCap.prefixCp, text);
+  utf8AppendCodepoint(dropCap.cp, text);
+  if (!dropCapOpensWord(i)) text += ' ';
+  return text;
+}
+
 bool TextBlock::hasRuby() const {
   for (const auto& rt : rubyTexts) {
     if (!rt.empty()) return true;
@@ -666,6 +675,7 @@ bool TextBlock::serialize(HalFile& file) const {
   serialization::writePod(file, dropCap.inkTop);
   serialization::writePod(file, dropCap.scale);
   serialization::writePod(file, dropCap.style);
+  serialization::writePod(file, static_cast<uint8_t>(dropCap.opensWord));
 
   return true;
 }
@@ -798,6 +808,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
   // Style (alignment + margins/padding/indent)
   BlockStyle& blockStyle = block->blockStyle;
   DropCap& dropCap = block->dropCap;
+  uint8_t dropCapOpensWord = 0;
   if (!serialization::readPods(file, blockStyle.alignment, blockStyle.textAlignDefined, blockStyle.marginTop,
                                blockStyle.marginBottom, blockStyle.marginLeft, blockStyle.marginRight,
                                blockStyle.paddingTop, blockStyle.paddingBottom, blockStyle.paddingLeft,
@@ -805,7 +816,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
                                blockStyle.isRtl, blockStyle.directionDefined, blockStyle.fontId,
                                blockStyle.letterSpacing, blockStyle.inkMode, blockStyle.inkModeDefined) ||
       !serialization::readPods(file, dropCap.cp, dropCap.prefixCp, dropCap.inkLeft, dropCap.inkTop, dropCap.scale,
-                               dropCap.style)) {
+                               dropCap.style, dropCapOpensWord)) {
     LOG_ERR("TXB", "Failed to read line style");
     return nullptr;
   }
@@ -814,6 +825,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
   if (blockStyle.inkMode != CssInkMode::Inverted) blockStyle.inkMode = CssInkMode::Normal;
 
   dropCap.style &= DROP_CAP_STYLE_MASK;
+  dropCap.opensWord = dropCapOpensWord != 0;
   // Bound what a corrupt record can ask the glyph scaler for: an absurd scale would
   // paint over the page. The cap matches the
   // ceiling ParsedText applies when it chooses the scale.

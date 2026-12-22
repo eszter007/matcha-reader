@@ -180,6 +180,13 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 136 (fork numbering)
+
+The drop cap trailer of every text block ends with a `u8`: 1 when the letter starts the first word of the text ("T" of
+"THE"), 0 when it is a word of its own ("A man") or the line has no drop cap. Dictionary lookup and clippings use it to
+put the letter back. The source range of a first word that was cut after its letter now ends at the end of the word;
+it was one character short. Cached pages are rebuilt.
+
 ### Version 135 (fork numbering)
 
 Binary layout unchanged. A character that the reader font lacks is laid out with its width in the font that draws it.

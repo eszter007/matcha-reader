@@ -78,10 +78,13 @@ class ClipSelectionActivity final : public Activity {
     int16_t height = 0;
     uint16_t row = 0;
     uint8_t pageOffset = 0;
+    uint16_t lineWordIndex = 0;  // in dropCapLine
     uint16_t pageWordIndex = 0;
     uint32_t startOffset = UINT32_MAX;
     uint32_t endOffset = UINT32_MAX;
     const char* text = nullptr;
+    // Set on the first word after a drop cap, whose letter is in no word.
+    const TextBlock* dropCapLine = nullptr;
     bool paragraphStart = false;
     bool isRtl = false;
     bool discretionaryHyphen = false;

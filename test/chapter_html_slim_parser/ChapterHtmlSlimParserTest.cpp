@@ -836,6 +836,42 @@ TEST_F(DropCapTest, TheLetterLeavesTheTextFlow) {
   EXPECT_EQ(stubLineWords[0][0], "e");
 }
 
+// The letter of "The" belongs to the first word left in the text; "A" is a word of its own.
+TEST_F(DropCapTest, KnowsWhetherTheLetterStartsTheFirstWord) {
+  struct Case {
+    const char* css;
+    const char* span;  // text of an enlarged span that opens the paragraph
+    const char* text;
+    const char* firstWord;
+    bool opensWord;
+    TextBlock::SourceRange range;
+  };
+  const Case cases[] = {
+      {"p::first-letter { font-size: 300%; }\n", nullptr, "The cat ", "he", true, {0, 3}},
+      {"p::first-letter { font-size: 300%; }\n", nullptr, "A man ", "man", false, {2, 5}},
+      {".let { font-size: 300%; }\n", "T", "he cat ", "he", true, {1, 3}},
+      {".let { font-size: 300%; }\n", "A", " man ", "man", false, {2, 5}},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.text);
+    lines.clear();
+    makeParser(c.css);
+    parser->insideBody = true;
+    openParagraph();
+    if (c.span) feedSpan("let", c.span);
+    ChapterHtmlSlimParser::characterData(parser.get(), c.text, static_cast<int>(strlen(c.text)));
+    layout();
+    ASSERT_FALSE(lines.empty());
+    const TextBlock& line = *lines[0];
+    ASSERT_TRUE(line.getDropCap().present());
+    ASSERT_STREQ(line.wordText(0), c.firstWord);
+    EXPECT_EQ(line.dropCapOpensWord(0), c.opensWord);
+    EXPECT_FALSE(line.dropCapOpensWord(1));
+    EXPECT_EQ(line.wordSourceRange(0).start, c.range.start);
+    EXPECT_EQ(line.wordSourceRange(0).end, c.range.end);
+  }
+}
+
 TEST_F(DropCapTest, KeepsTheFaceOfTheWordTheLetterCameFrom) {
   // An italic chapter opening must not get a regular initial: the glyph is measured and drawn
   // with the first word's own face, or the reserved column does not match what lands in it.

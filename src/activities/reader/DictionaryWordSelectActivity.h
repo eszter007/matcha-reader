@@ -74,6 +74,8 @@ class DictionaryWordSelectActivity final : public Activity {
     int16_t height = 0;
     uint16_t row = 0;
     uint16_t index = 0;  // in the line's TextBlock
+    // First word of a line with a drop cap, whose letter is drawn outside the text and is in no word.
+    bool afterDropCap = false;
     const PageLine* line = nullptr;
     const char* text = nullptr;
     // Layout hyphenation splits a word across a line break ("any-" / "one"), and each half reaches
@@ -82,8 +84,8 @@ class DictionaryWordSelectActivity final : public Activity {
     int16_t joinNext = -1;  // set on the "any-" half: index of the remainder
     int16_t joinPrev = -1;  // set on the "one" half: index of the hyphenated prefix
   };
-  // The word to look up for a box, joining a hyphenated pair back together. Returns a reference
-  // into `scratch` when a join happened, so the caller owns the storage.
+  // The word to look up for a box, with a hyphenated pair joined and the letter of a drop cap put back. Returns a
+  // reference into `scratch` when the text is not the box's own, so the caller owns the storage.
   const char* lookupTextFor(size_t index, std::string& scratch) const;
   // The other half of a hyphenated pair, or nullptr. Both halves are highlighted together: the
   // reader selected one word, and showing only the half they pointed at makes the selection look
@@ -122,12 +124,6 @@ class DictionaryWordSelectActivity final : public Activity {
   std::vector<WordBox> words;
   int selected = 0;
   sentencemining::BookContext mining_;
-  // A paragraph's drop cap is drawn outside the text flow, so its letter is in no word: the
-  // first word of that line reads "T" for "IT". Kept here (one per page is the norm) so the
-  // saved sentence gets the letter back. -1 when the page has none.
-  int16_t dropCapWord_ = -1;
-  uint32_t dropCapCp_ = 0;
-  uint32_t dropCapPrefixCp_ = 0;
   // The sentence around the selected word (and its hyphen-split half, if any), as card HTML.
   std::string miningSentence(std::string_view surface) const;
   uint16_t rowCount = 0;

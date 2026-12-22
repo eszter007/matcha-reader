@@ -183,7 +183,7 @@ page 2 paragraph=14 item=0 text=769
     ¶240:English@819+7/focus3>64  366:in@827+2/focus1>15  405:it@830+2/focus1>15  430:.@832+1
   style reader right? letter-spacing=1 character-spacing=1
   line 0,156 drop-cap U+0044 prefix U+0000 at 0,8 scale=6 face=0
-    ¶162:rop@834+3
+    ¶162:rop@834+4
     215:cap@839+3/focus1>20
     269:with@843+4/focus1>20
     331:عربي@851+4/focus2>49
@@ -203,7 +203,7 @@ page 2 paragraph=14 item=0 text=769
     212:around@933+6/focus2>34  311:the@940+3/focus1>11  354:letter@944+6/focus2>28  430:.@950+1
   style reader right letter-spacing=1 character-spacing=1
   line 0,351 drop-cap U+0052 prefix U+0000 at 0,8 scale=6 face=0
-    ¶164:ight@952+4/focus1>13
+    ¶164:ight@952+5/focus1>13
     224:drop@958+4/focus1>12
     289:cap@963+3/focus1>20
     343:with@967+4/focus1>20

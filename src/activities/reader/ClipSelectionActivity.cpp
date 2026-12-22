@@ -203,6 +203,8 @@ bool ClipSelectionActivity::extractWords() {
         word.startOffset = block->wordSourceRange(i).start;
         word.endOffset = block->wordSourceRange(i).end;
         word.text = text;
+        word.lineWordIndex = i;
+        word.dropCapLine = nullptr;
         word.paragraphStart = false;
         word.isRtl = isRtl;
         word.discretionaryHyphen = block->wordHasDiscretionaryHyphen(i);
@@ -217,12 +219,13 @@ bool ClipSelectionActivity::extractWords() {
         }
         std::reverse(words.get() + lineStart, words.get() + wordCount);
       }
-      if (wordCount > lineStart && paragraphStartPending) {
+      if (wordCount > lineStart && (paragraphStartPending || block->getDropCap().present())) {
         // Whitespace-only tokens are skipped; keep their boundary on the first selectable logical word.
         const auto first =
             std::min_element(words.get() + lineStart, words.get() + wordCount,
                              [](const WordBox& a, const WordBox& b) { return a.startOffset < b.startOffset; });
-        first->paragraphStart = true;
+        first->paragraphStart = paragraphStartPending;
+        if (block->getDropCap().present()) first->dropCapLine = block;
         paragraphStartPending = false;
       }
       if (wordCount != lineStart) ++rowCount;
@@ -503,6 +506,14 @@ bool ClipSelectionActivity::buildSelectedText(const int first, const int last, s
       } else if (separated) {
         separator = ' ';
       }
+    }
+    // "THE" for a "HE" after its drop cap. A drop cap that is a word of its own comes with a longer selection only.
+    if (current.dropCapLine && (count > 1 || current.dropCapLine->dropCapOpensWord(current.lineWordIndex))) {
+      if (!clippingText::append(text, current.dropCapLine->dropCapTextBefore(current.lineWordIndex), separator,
+                                CLIPPING_TEXT_MAX)) {
+        return false;
+      }
+      separator = '\0';
     }
     if (!clippingText::append(text, word, separator, CLIPPING_TEXT_MAX, current.discretionaryHyphen)) {
       return false;
