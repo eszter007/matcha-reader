@@ -9,10 +9,11 @@
 class VerticalSection;
 
 // Saved highlights and bookmarks whose text offsets come from older firmware or from a sync. Older firmware
-// counted each <br> and gaiji replacement in a vertical book and left out entities, so such an offset can lie
-// before or after its text. Once a vertical chapter is laid out, each one of the chapter is checked against the
-// text it saved. It stays when the text is at its offset. It moves when the text is found nearby and only one
-// place is nearest. Otherwise it stays as it is. Either way it is marked checked, so this runs once.
+// counted each <br> and gaiji replacement in a vertical book and left out entities, and gave each part of a split
+// Latin phrase the offset of the phrase, so such an offset can lie before or after its text. Once a vertical chapter is
+// laid out, each one of the chapter is checked against the text it saved. It stays when the text is at its offset. It
+// moves when the text is found nearby and only one place is nearest, and a highlight's end can move with its start or
+// by itself. Otherwise it stays as it is. Either way it is marked checked, so this runs once.
 class SavedVerticalTextCheck {
  public:
   // How long the page must have been shown before a step runs.

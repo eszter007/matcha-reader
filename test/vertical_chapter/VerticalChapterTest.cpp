@@ -939,6 +939,63 @@ TEST_F(VerticalChapter, AGaijiAtTheEndOfAPageTakesNoTextPosition) {
   EXPECT_EQ(codepoints, 0u);
 }
 
+// A Latin phrase split over two columns or pages: each part has the offset of its own first letter, and a space
+// before the phrase is not its first letter.
+TEST_F(VerticalChapter, APartOfASplitPhraseHasItsOwnTextPosition) {
+  using verticalTextSearch::Found;
+  // Two columns on a page, and a page for each column.
+  for (const uint16_t width : {60, 20}) {
+    SCOPED_TRACE(width);
+    cacheName = std::to_string(width);
+    build("<p>あいうえお one two three four five。かき</p>", {}, width);
+    const std::u32string source = U"あいうえお one two three four five。かき";
+    int runs = 0;
+    for (int p = 0; p < section->pageCount; p++) {
+      const VerticalPage* page = section->getPage(p);
+      ASSERT_NE(page, nullptr);
+      if (p > 0 && page->glyphs.front().codepoint == 0) {
+        EXPECT_EQ(page->visibleTextOffset, page->glyphs.front().textOffsetLow);
+      }
+      VerticalCellOffsets offsets(*page);
+      for (size_t i = 0; i < page->glyphs.size(); i++) {
+        uint32_t start = 0;
+        uint32_t codepoints = 0;
+        ASSERT_TRUE(offsets.next(i, start, codepoints));
+        if (page->glyphs[i].codepoint != 0) continue;
+        runs++;
+        const std::string run = page->glyphText(page->glyphs[i]);
+        std::string expected;
+        for (uint32_t c = 0; c < codepoints; c++) utf8AppendCodepoint(source[start + c], expected);
+        EXPECT_EQ(run, expected);
+      }
+    }
+    EXPECT_GE(runs, 3);
+
+    // A highlight that older firmware saved for a later part had the offset of the phrase, or an end too early.
+    verticalTextSearch::Range range{5, 14};
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "four five", false, range), Found::Yes);
+    EXPECT_EQ(range.start, 20u);
+    EXPECT_EQ(range.end, 29u);
+    range = {6, 9};
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "one two three", false, range), Found::Yes);
+    EXPECT_EQ(range.start, 6u);
+    EXPECT_EQ(range.end, 19u);
+    // The saved text of a long highlight is cut short: its end stays.
+    range = {0, 40};
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "あいう", false, range), Found::Yes);
+    EXPECT_EQ(range.end, 40u);
+    // So does it when the start moves: forward to a later part, or back from an offset that also counted a <br>.
+    range = {6, 34};
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "four", true, range), Found::Yes);
+    EXPECT_EQ(range.start, 20u);
+    EXPECT_EQ(range.end, 34u);
+    range = {22, 34};
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "four", true, range), Found::Yes);
+    EXPECT_EQ(range.start, 20u);
+    EXPECT_EQ(range.end, 32u);
+  }
+}
+
 // The same text as far on the other side is just as likely, even past the places compared first.
 TEST_F(VerticalChapter, AFarTieIsNoClearPlace) {
   const std::string start = "一二三四五六七八九十百千";  // the 12 codepoints compared first
@@ -1102,5 +1159,45 @@ TEST_F(VerticalChapter, AMarkerLongerThanTheColumnWraps) {
   EXPECT_EQ(columns(), (Columns{"[0:九][1:千][2:九][3:百][4:九]", "[0:十][1:九]3:本文", "2:です", "0:後"}));
   for (int i = 0; i < section->pageCount; i++) {
     for (const VerticalGlyph& g : section->getPage(i)->glyphs) EXPECT_LT(g.row, 5);
+  }
+}
+
+// The markers and texts of every page follow each other down the column. The number of markers.
+int expectNoOverlap(const VerticalSection& section, const int height) {
+  int markers = 0;
+  for (int p = 0; p < section.pageCount; p++) {
+    const VerticalPage& page = *section.getPage(p);
+    for (size_t i = 0; i < page.glyphs.size(); i++) {
+      const VerticalGlyph& g = page.glyphs[i];
+      markers += g.renderKind == VerticalGlyph::ListMarker;
+      EXPECT_LE(g.y + glyphCellPx(g, 20), height);
+      if (i == 0 || page.glyphs[i - 1].column != g.column) continue;
+      const VerticalGlyph& above = page.glyphs[i - 1];
+      EXPECT_GE(g.y, above.y + glyphCellPx(above, 20)) << "glyph " << i;
+    }
+  }
+  return markers;
+}
+
+// A list in a table cell goes on below the text of the cell before it, also when that text has another size.
+TEST_F(VerticalChapter, AListMarkerStaysBelowLargerText) {
+  viewportHeight = 400;
+  const std::pair<const char*, int> lists[] = {
+      {"<ul><li>梨</li></ul>", 1},
+      {"<ol><li>梨<ol><li>桃</li></ol></li></ol>", 2},
+      {"<ul><li><ol style=\"list-style-type:japanese-informal\" start=\"11\"><li>桃</li></ol></li></ul>", 3}};
+  int books = 0;
+  for (const char* size : {"0.5em", "1em", "1.5em", "2em", "3em"}) {
+    for (const auto& [list, markers] : lists) {
+      std::string text;
+      for (int count = 1; count <= 6; count++) {
+        SCOPED_TRACE(std::string(size) + " x" + std::to_string(count) + " " + list);
+        cacheName = std::to_string(books++);
+        text += "大";
+        build("<table><tr><td><span class=\"z\">" + text + "</span></td><td>" + list + "</td></tr></table>",
+              std::string(".z{font-size:") + size + "}");
+        EXPECT_EQ(expectNoOverlap(*section, viewportHeight), markers);
+      }
+    }
   }
 }

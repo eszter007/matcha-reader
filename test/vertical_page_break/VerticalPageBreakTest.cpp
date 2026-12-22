@@ -1,7 +1,10 @@
+#include <Epub/Kinsoku.h>
 #include <Epub/RubySize.h>
 #include <Epub/VerticalParsedText.h>
 #include <GfxRenderer.h>
+#include <Utf8.h>
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <string>
@@ -473,11 +476,11 @@ struct InkSpan {
 std::vector<InkSpan> inkSpans(const VerticalPage& page) {
   std::vector<InkSpan> spans;
   for (const auto& g : page.glyphs) {
-    int cells = 1;
+    int length = GfxRenderer::EM;
     if (g.renderKind == VerticalGlyph::RotatedRun) {
-      cells = GfxRenderer().getRenderAdvanceX(0, page.glyphText(g), EpdFontFamily::REGULAR) / GfxRenderer::EM;
+      length = GfxRenderer().getRenderAdvanceX(0, page.glyphText(g), EpdFontFamily::REGULAR);
     }
-    spans.push_back({g.column, g.y + 2 * g.scale8 / 8, g.y + (cells * 20 - 2) * g.scale8 / 8, g.scale8});
+    spans.push_back({g.column, g.y + 2 * g.scale8 / 8, g.y + (length - 2) * g.scale8 / 8, g.scale8});
   }
   return spans;
 }
@@ -554,5 +557,384 @@ TEST(VerticalSizedRuns, SizedEllipsisKeepsTheTextAfterItClose) {
     ASSERT_EQ(glyphs.size(), 9u);
     const int cell = 20 * scale8 / 8;
     EXPECT_NEAR(glyphs[7].y, glyphs[6].y + cell, 8) << int(scale8);
+  }
+}
+
+// Larger text that does not fit the rest of its column starts the next one, with an opening bracket before it. Only
+// 。 and 、 may hang below the foot. No character is lost, changes its size or is drawn over another.
+TEST(VerticalSizedRuns, LargerTextStaysAboveTheFoot) {
+  constexpr int HEIGHT = 400;
+  // `larger` after `before` characters and `last`, on pages of four columns of 20.
+  const auto check = [](const int before, const std::string& last, const std::string& larger, const uint8_t scale8) {
+    std::string kana;
+    for (int i = 0; i < before; i++) kana += "あ";
+    kana += last;
+    SCOPED_TRACE(std::to_string(before) + last + larger + " at " + std::to_string(scale8));
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, 80, HEIGHT);
+    text.addAnnotatedParagraph({sizedRun(kana.c_str(), 8), sizedRun(larger.c_str(), scale8), sizedRun("いう", 8)});
+    std::string shown;
+    for (const auto& page : text.layoutPages()) {
+      for (size_t i = 0; i < page.glyphs.size(); i++) {
+        const VerticalGlyph& g = page.glyphs[i];
+        if (g.codepoint != 0) {
+          utf8AppendCodepoint(g.codepoint, shown);
+        } else {
+          shown += page.glyphText(g);
+        }
+        const bool isLarger = shown.size() > kana.size() && shown.size() <= kana.size() + larger.size();
+        EXPECT_EQ(g.scale8, isLarger ? scale8 : 8);
+        const int cell = 20 * g.scale8 / 8;
+        const int mark = Kinsoku::verticalShiftType(g.codepoint);
+        // The ink of a closing bracket is in the first half of its cell.
+        if (mark != 1) EXPECT_LE(g.y + (mark == 2 ? cell / 2 : cell), HEIGHT + 1);
+        if (g.codepoint == U'「') {
+          ASSERT_LT(i + 1, page.glyphs.size());
+          EXPECT_EQ(page.glyphs[i + 1].column, g.column);
+        }
+        if (i == 0 || page.glyphs[i - 1].column != g.column) continue;
+        // Two marks close up: MarksOfTwoSizesDoNotOverlap checks them.
+        if (mark == 0 || Kinsoku::verticalShiftType(page.glyphs[i - 1].codepoint) == 0) {
+          EXPECT_GT(g.y, page.glyphs[i - 1].y);
+        }
+      }
+    }
+    EXPECT_EQ(shown, kana + larger + "いう");
+  };
+  for (const char* larger : {"大", "大きい", "1", "12", "!?", "ー", "っ", "。", "」"}) {
+    for (const char* last : {"あ", "「", "。"}) {
+      // An empty pair of brackets is no text.
+      if (std::string(last) == "「" && (std::string(larger) == "」" || std::string(larger) == "。")) continue;
+      for (uint8_t scale8 = 9; scale8 <= 24; scale8++) {
+        for (int before = 0; before <= 81; before++) check(before, last, larger, scale8);
+      }
+    }
+  }
+}
+
+// Smaller text that may not start a column follows the larger character that ends the one before, below its cell.
+TEST(VerticalSizedRuns, ASmallStopHangsBelowALargerCharacter) {
+  const auto pages = layoutSized({sizedRun("あいうえおかきく", 8), sizedRun("大", 16), sizedRun("。さし", 8)}, 200);
+  ASSERT_EQ(pages.size(), 1u);
+  const VerticalGlyph* large = firstGlyphOf(pages[0], U'大');
+  const VerticalGlyph* stop = firstGlyphOf(pages[0], U'。');
+  ASSERT_NE(large, nullptr);
+  ASSERT_NE(stop, nullptr);
+  EXPECT_EQ(stop->column, large->column);
+  EXPECT_GE(stop->y, large->y + 36);  // the ink of 大 ends 4px above its cell's end
+}
+
+// A <br> after the last character that fits a page, before one that may not start a column, and a Latin word or a
+// number later on. The layout ran forever: it runs in a process of its own that an alarm ends.
+TEST(VerticalPageBreakDeathTest, ABreakAtTheEndOfAPageEndsTheLayout) {
+  const auto layoutAll = [] {
+    alarm(10);
+    for (const char* mark : {"。", "」", "ー", "っ", "？"}) {
+      for (const char* later : {"word", "1234", "12", "!?"}) {
+        for (int before = 1; before <= 51; before++) {
+          std::string kana;
+          for (int i = 0; i < before; i++) kana += "あ";
+          const std::string text = kana + "\v" + mark + "い\v" + later + "う";
+          std::string shown;
+          size_t headColumns = 0;
+          for (const auto& page : layoutRuns({linkRun(text.c_str(), 0)})) {
+            for (size_t i = 0; i < page.glyphs.size(); i++) {
+              const VerticalGlyph& g = page.glyphs[i];
+              const bool opensColumn = i == 0 || page.glyphs[i - 1].column != g.column;
+              if (opensColumn && shown == kana) headColumns++;
+              if (g.codepoint != 0) {
+                utf8AppendCodepoint(g.codepoint, shown);
+              } else {
+                shown += page.glyphText(g);
+              }
+            }
+          }
+          if (shown != kana + mark + "い" + later + "う" || headColumns != 1) _exit(1);
+        }
+      }
+    }
+    _exit(0);
+  };
+  EXPECT_EXIT(layoutAll(), testing::ExitedWithCode(0), "");
+}
+
+// A mark after a sideways word or number that ends at the foot: 。 hangs right below the word, any other goes to the
+// next column with it. Neither is drawn over the word.
+void expectMarksClearOfWords() {
+  for (const char* word : {"abc", "abcdef", "of", "a", "two words", "1234"}) {
+    for (const char* mark : {"。", "」", "ー", "っ", "？"}) {
+      // Marks and words above it slide the column up.
+      for (const char* before : {"あ", "、", "ab", "。「"}) {
+        for (int count = 1; count <= 41; count++) {
+          for (const uint8_t scale8 : {8, 12}) {
+            std::string kana;
+            for (int i = 0; i < count; i++) kana += i % 4 == 3 ? before : "あ";
+            SCOPED_TRACE(kana + word + mark + std::to_string(scale8));
+            GfxRenderer renderer;
+            VerticalParsedText text(renderer, 0, 60, VIEWPORT_H);
+            text.addAnnotatedParagraph(
+                {sizedRun(kana.c_str(), 8), sizedRun(word, scale8), sizedRun(mark, 8), sizedRun("いう", 8)});
+            std::string shown;
+            for (const auto& page : text.layoutPages()) {
+              const auto ink = inkSpans(page);
+              for (size_t i = 0; i < ink.size(); i++) {
+                const VerticalGlyph& g = page.glyphs[i];
+                if (g.codepoint != 0) {
+                  utf8AppendCodepoint(g.codepoint, shown);
+                } else {
+                  for (const char* c = page.glyphText(g); *c != 0; c++) {
+                    if (*c != ' ') shown += *c;
+                  }
+                }
+                if ((g.codepoint == U'。' || g.codepoint == U'」') && shown.size() > kana.size()) {
+                  EXPECT_TRUE(i > 0 && ink[i].column == ink[i - 1].column) << mark << " starts a column";
+                }
+                const bool afterRun = i > 0 && page.glyphs[i - 1].renderKind == VerticalGlyph::RotatedRun;
+                if (afterRun && ink[i].column == ink[i - 1].column) {
+                  EXPECT_GE(ink[i].top, ink[i - 1].bottom - 1);
+                  if (g.codepoint == U'。') EXPECT_LE(ink[i].top, VIEWPORT_H + 2);
+                }
+              }
+            }
+            std::string expected = kana + word + mark + "いう";
+            std::erase(expected, ' ');
+            EXPECT_EQ(shown, expected);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
+  // With narrow letters a short word takes one row only.
+  for (const int advance : {20, 10, 7}) {
+    GfxRenderer::latinAdvance = advance;
+    SCOPED_TRACE("letters of " + std::to_string(advance));
+    expectMarksClearOfWords();
+  }
+  GfxRenderer::latinAdvance = GfxRenderer::EM;
+}
+
+// A phrase longer than one run is cut at a space, whatever the column's length. A link in its second part marks no
+// text before it.
+TEST(VerticalSizedRuns, ALongPhraseIsCutBetweenWords) {
+  const std::string phrase = "the quick brown fox jumps over the lazy dog and runs away from here to there again";
+  for (size_t skip = 0; skip < 20; skip++) {
+    for (const uint16_t height : {400, 2400}) {
+      SCOPED_TRACE(std::to_string(skip) + " " + std::to_string(height));
+      const std::string text = phrase.substr(skip);
+      auto link = linkRun("next", 5);
+      const auto pages = [&] {
+        GfxRenderer renderer;
+        VerticalParsedText layoutText(renderer, 0, 400, height);
+        layoutText.addAnnotatedParagraph({linkRun("あ", 0), linkRun((text + " ").c_str(), 0), link, linkRun("い", 0)});
+        return layoutText.layoutPages();
+      }();
+      std::string shown;
+      for (const auto& page : pages) {
+        for (const auto& g : page.glyphs) {
+          if (g.codepoint != 0) continue;
+          const std::string part = page.glyphText(g);
+          EXPECT_LE(part.size(), 65u);
+          shown += (shown.empty() ? "" : " ") + part;
+          if (part.find("next") == std::string::npos) EXPECT_TRUE(g.linkId == 0 || height == 400) << part;
+        }
+      }
+      EXPECT_EQ(shown, (text[0] == ' ' ? text.substr(1) : text) + " next");
+    }
+  }
+}
+
+// Two marks of different sizes close up by the white half of the one that has it. The ink of a closing mark is in the
+// first half of its cell, that of an opening bracket in the second.
+TEST(VerticalSizedRuns, MarksOfTwoSizesDoNotOverlap) {
+  constexpr char32_t OPENING = U'「';
+  for (const char* first : {"。", "」", "「"}) {
+    for (const char* second : {"。", "」", "「"}) {
+      for (const auto& [firstScale, secondScale] : {std::pair<uint8_t, uint8_t>{8, 16}, {16, 8}, {8, 12}, {8, 8}}) {
+        SCOPED_TRACE(std::string(first) + second + std::to_string(firstScale) + "/" + std::to_string(secondScale));
+        const auto pages =
+            layoutSized({sizedRun("あ", 8), sizedRun(first, firstScale), sizedRun(second, secondScale)}, 400);
+        ASSERT_EQ(pages.size(), 1u);
+        ASSERT_EQ(pages[0].glyphs.size(), 3u);
+        const VerticalGlyph& a = pages[0].glyphs[1];
+        const VerticalGlyph& b = pages[0].glyphs[2];
+        // The fixture's 。 is 16px high and starts up to 2px above its cell.
+        const int aEnd = a.y + (a.codepoint == OPENING ? 20 : 10) * a.scale8 / 8;
+        const int bStart = b.y + (b.codepoint == OPENING ? 10 : 0) * b.scale8 / 8;
+        EXPECT_GE(bStart, aEnd - 5);
+      }
+    }
+  }
+}
+
+// The space that marks give up moves the rest of their own column only, not the next page's on a page of one column.
+TEST(VerticalPageBreak, AColumnsSlideEndsWithItsPage) {
+  int secondPages = 0;
+  for (int before = 0; before <= 8; before++) {
+    std::string paragraph;
+    for (int i = 0; i < before; i++) paragraph += "あ";
+    paragraph += "。「い」。「";
+    for (int i = 0; i < 25; i++) paragraph += "う";
+    SCOPED_TRACE(before);
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, 20, VIEWPORT_H);
+    text.addParagraph(paragraph);
+    for (const auto& page : text.layoutPages()) {
+      if (std::any_of(page.glyphs.begin(), page.glyphs.end(), [](const auto& g) { return g.codepoint != U'う'; })) {
+        continue;
+      }
+      secondPages++;
+      for (size_t i = 0; i < page.glyphs.size(); i++) EXPECT_EQ(page.glyphs[i].y, 20 * i) << "glyph " << i;
+    }
+  }
+  EXPECT_GE(secondPages, 9);
+}
+
+// A word or number longer than its column runs past the foot. The mark after it starts the next column or page, not on
+// the word and not below it.
+TEST(VerticalSizedRuns, AMarkAfterAWordLongerThanTheColumnStaysOffIt) {
+  for (const char* word : {"incomprehensible", "abcdefghijk", "1234567890123456", "12345678901"}) {
+    for (const char* mark : {"。", "、", "」", "ー"}) {
+      for (const uint16_t width : {400, 20}) {
+        SCOPED_TRACE(std::string(word) + mark + std::to_string(width));
+        GfxRenderer renderer;
+        VerticalParsedText text(renderer, 0, width, VIEWPORT_H);
+        text.addAnnotatedParagraph({sizedRun(word, 8), sizedRun(mark, 8), sizedRun("いう", 8)});
+        std::string shown;
+        for (const auto& page : text.layoutPages()) {
+          for (size_t i = 0; i < page.glyphs.size(); i++) {
+            const VerticalGlyph& g = page.glyphs[i];
+            if (g.codepoint == 0) {
+              if (i + 1 < page.glyphs.size()) EXPECT_NE(page.glyphs[i + 1].column, g.column);
+            } else {
+              EXPECT_LT(g.y, VIEWPORT_H);
+              utf8AppendCodepoint(g.codepoint, shown);
+            }
+          }
+        }
+        EXPECT_EQ(shown, std::string(mark) + "いう");
+      }
+    }
+  }
+}
+
+// A 。 after a group with long furigana stays in its column, below the last character of the group, also when words
+// above it have slid the column up and at the end of a page.
+TEST(VerticalPageBreak, AStopAfterARubyGroupStaysInItsColumn) {
+  for (const char* reading : {"かんじ", "かんじよ", "かんじよみ", "かんじよみかた", "かんじよみかたな"}) {
+    for (const char* head : {"", "あ、い、う", "あ ab い cd う"}) {
+      for (int before = 0; before <= 62; before++) {
+        std::string start = head;
+        for (int i = 0; i < before; i++) start += "え";
+        SCOPED_TRACE(start + reading);
+        auto ruby = sizedRun("漢字", 8);
+        ruby.rubyText = reading;
+        GfxRenderer renderer;
+        VerticalParsedText text(renderer, 0, 60, VIEWPORT_H);
+        text.setRubyShown(true);
+        text.addAnnotatedParagraph({sizedRun(start.c_str(), 8), ruby, sizedRun("。おか", 8)});
+        for (const auto& page : text.layoutPages()) {
+          const auto ink = inkSpans(page);
+          for (size_t i = 0; i < ink.size(); i++) {
+            if (page.glyphs[i].codepoint != U'。') continue;
+            ASSERT_GT(i, 0u);
+            EXPECT_EQ(ink[i].column, ink[i - 1].column);
+            // The ink of 。 may start up to 2px above its cell, that of 字 ends 2px before its own.
+            EXPECT_GE(ink[i].top, ink[i - 1].bottom);
+          }
+        }
+      }
+    }
+  }
+}
+
+// A word whose last letter is in a piece of its own (<b>s</b>) stays whole when a mark after it goes to the next
+// column.
+TEST(VerticalSizedRuns, AMarkNeverTakesAWordsPlace) {
+  for (const char* mark : {"」", "ー", "っ", "。"}) {
+    for (int before = 0; before <= 22; before++) {
+      for (const char* word : {"abc", "o", "wonderful", "incomprehensible"}) {
+        std::string kana;
+        for (int i = 0; i < before; i++) kana += "あ";
+        for (const uint16_t width : {400, 20}) {
+          GfxRenderer renderer;
+          VerticalParsedText text(renderer, 0, width, VIEWPORT_H);
+          text.addAnnotatedParagraph(
+              {sizedRun(kana.c_str(), 8), sizedRun(word, 8), sizedRun("s", 8), sizedRun(mark, 8), sizedRun("い", 8)});
+          std::string shown;
+          for (const auto& page : text.layoutPages()) {
+            for (const auto& g : page.glyphs) {
+              if (g.codepoint != 0) {
+                utf8AppendCodepoint(g.codepoint, shown);
+              } else {
+                shown += page.glyphText(g);
+              }
+            }
+          }
+          EXPECT_EQ(shown, kana + word + "s" + mark + "い");
+        }
+      }
+    }
+  }
+}
+
+// A long number at the start of an indented block stays in the block's first column: the next one has no more room.
+TEST(VerticalPageBreak, ALongNumberLeavesNoBlankColumnInABlock) {
+  VerticalBlockParams params;
+  params.startEm = 3;
+  for (const char* number : {"1234567」", "12345678", "123456789012"}) {
+    const auto pages = layoutOneBlock(params, number);
+    ASSERT_EQ(pages.size(), 1u);
+    ASSERT_FALSE(pages[0].glyphs.empty());
+    EXPECT_EQ(pages[0].glyphs[0].column, 0) << number;
+  }
+}
+
+// A 。 after an upright digit or pair that fills the page hangs below it, as after any other character.
+TEST(VerticalPageBreak, AStopAfterAnUprightNumberStaysOnItsPage) {
+  for (const char* last : {"1", "12", "!?", "あ", "漢"}) {
+    for (int before = 0; before <= 52; before++) {
+      std::string kana;
+      for (int i = 0; i < before; i++) kana += "あ";
+      SCOPED_TRACE(kana + last);
+      std::string shown;
+      for (const auto& page : layout({kana + last + "。いう"})) {
+        ASSERT_FALSE(page.glyphs.empty());
+        EXPECT_NE(page.glyphs[0].codepoint, U'。');
+        for (const auto& g : page.glyphs) {
+          if (g.codepoint != 0) {
+            utf8AppendCodepoint(g.codepoint, shown);
+          } else {
+            shown += page.glyphText(g);
+          }
+        }
+      }
+      EXPECT_EQ(shown, kana + last + "。いう");
+    }
+  }
+}
+
+// Only a word longer than the column runs past the foot. The words after it are all on the page.
+TEST(VerticalSizedRuns, WordsAfterAWordLongerThanTheColumnGoOn) {
+  for (const uint16_t width : {400, 20}) {
+    const auto pages = [&] {
+      GfxRenderer renderer;
+      VerticalParsedText text(renderer, 0, width, VIEWPORT_H);
+      text.addAnnotatedParagraph({sizedRun("あ incomprehensible words incomprehensible to all。い", 8)});
+      return text.layoutPages();
+    }();
+    std::string shown;
+    for (const auto& page : pages) {
+      const auto ink = inkSpans(page);
+      for (size_t i = 0; i < ink.size(); i++) {
+        const VerticalGlyph& g = page.glyphs[i];
+        if (g.codepoint != 0) continue;
+        shown += std::string(page.glyphText(g)) + "|";
+        if (std::string(page.glyphText(g)) != "incomprehensible") EXPECT_LE(ink[i].bottom, VIEWPORT_H);
+      }
+    }
+    EXPECT_EQ(shown, "incomprehensible|words|incomprehensible|to all|");
   }
 }

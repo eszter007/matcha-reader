@@ -250,7 +250,7 @@ struct VerticalParsedText::LayoutCursor {
   uint16_t& column;
   uint16_t& row;
   int& rowY;         // top of the next cell in this column, before this column's slide
-  int& lastCellTop;  // the last placed glyph's cell top, before its column's slide
+  int& lastCellTop;  // cell top of the last glyph placed, of a sideways run its last cell's, before its column's slide
   int& columnYShift;
   uint16_t& shiftColumn;
   const size_t glyphsPerPage;
@@ -356,12 +356,14 @@ struct VerticalParsedText::LayoutCursor {
     // Every other pair in the figures closes up by a half em: 、「 and 」「 from a full em to a half
     // (figures 3, 4); 。」, ）。, 「『, ）」 from a half em to solid (1, 2, 5, 6); 」・「 from three
     // quarters to a quarter each side of the dot (7).
-    int reduction = geom.cellPx / 2;
+    // The half em comes from the mark that has it white: the one before, or an opening bracket after another mark.
+    const int whiteCellPx = thisHalf == 2 && prevHalf != 1 ? geom.cellPx : geomOf(prev).cellPx;
+    int reduction = whiteCellPx / 2;
 
     // 。and 、 carry their own trailing half em inside their em, so a following mark closes onto
     // it: an opening bracket keeps half an em between them (figure 3), a closing bracket or
     // another 。/、 is set solid (1, 2), a middle dot keeps a quarter.
-    if (Kinsoku::verticalShiftType(prev.codepoint) == 1 && thisHalf == 3) reduction = geom.cellPx / 4;
+    if (Kinsoku::verticalShiftType(prev.codepoint) == 1 && thisHalf == 3) reduction = whiteCellPx / 4;
     columnYShift += reduction;
     shiftColumn = columnArg;
   }
@@ -709,12 +711,14 @@ struct VerticalParsedText::LayoutCursor {
   void placeAfterSqueeze(const PendingChar& pc, const uint16_t col, const uint16_t rowIdx, const int rawTopY,
                          const int applied) {
     if (page.glyphs.empty()) return;
-    const int cellTop = cellTopOf(page.glyphs.back()) + geom.rowPitchPx;
+    const bool afterRun = page.glyphs.back().renderKind == VerticalGlyph::RotatedRun;
+    const int cellTop = cellTopOf(page.glyphs.back()) + geomOf(page.glyphs.back()).rowPitchPx;
     const size_t before = page.glyphs.size();
     placeUprightAt(pc, col, rowIdx, rawTopY);
     if (page.glyphs.size() == before) return;
     VerticalGlyph& placed = page.glyphs.back();
-    const int lift = applied > 0 ? cellTopOf(placed) - cellTop : 0;
+    // A run is longer than a cell, but rawTopY is below it and only this squeeze has moved it.
+    const int lift = applied > 0 ? (afterRun ? applied : cellTopOf(placed) - cellTop) : 0;
     placed.y = static_cast<uint16_t>(std::max(0, static_cast<int>(placed.y) - lift));
   }
 
@@ -732,13 +736,15 @@ struct VerticalParsedText::LayoutCursor {
         !Kinsoku::needsVerticalRotation(pc.codepoint)) {
       return false;
     }
+    const int prevCellPx = geomOf(prev).cellPx;
+    if (geom.cellPx > prevCellPx) return false;  // larger than the half em left free
     VerticalGlyph g;
     g.codepoint = pc.codepoint;
     g.column = prev.column;
     g.row = prev.row;
     g.x = static_cast<uint16_t>(base.columnLeftX(prev.column));
     // Raw grid position: pushGlyph applies this column's slide, as every other path expects.
-    g.y = static_cast<uint16_t>(lastCellTop + geom.cellPx / 2);
+    g.y = static_cast<uint16_t>(lastCellTop + prevCellPx / 2);
     g.renderKind = VerticalGlyph::RotatedPunct;
     g.paragraphIndex = pc.paragraphIndex;
     g.fontSlot = pc.fontSlot;
@@ -755,12 +761,15 @@ struct VerticalParsedText::LayoutCursor {
   // the next character follows at normal spacing instead of after a partly empty cell.
   void takeUpRunSlack(const int startY, const int inkWidthPx, const uint16_t rowAfter, const uint16_t columnArg,
                       const int nextInkOffset, const int trailSpacePx) {
-    (void)rowAfter;  // == row: the run has just been advanced past
-    if (nextInkOffset < 0 || rowsLeft() <= 0) return;
+    (void)rowAfter;                        // == row: the run has just been advanced past
+    lastCellTop = rowY - geom.rowPitchPx;  // what is added to this column later goes below the whole run
+    if (nextInkOffset < 0) return;
     const int nextGridInkTop = rowY + nextInkOffset;
     // Leave the run's trailing space (3.2.6), never less than the gap a normal pair leaves.
     const int slack = nextGridInkTop - (startY + inkWidthPx) - std::max(geom.inkGapPx, trailSpacePx);
-    if (slack > 0) {
+    if (slack > 0 && rowsLeft() <= 0) {
+      lastCellTop -= slack;  // the column is full: only a hanging mark can follow
+    } else if (slack > 0) {
       columnYShift += slack;
       shiftColumn = columnArg;
     }
@@ -784,6 +793,10 @@ struct VerticalParsedText::LayoutCursor {
         o.boxStartCol_ = 0;
         o.boxContinuedFromPrevPage_ = !blockDone;
       }
+      // The slide belongs to a column of this page: the new page's first column has the same number on a page of one.
+      closedPageSlide = !page.glyphs.empty() && page.glyphs.back().column == shiftColumn ? columnYShift : 0;
+      columnYShift = 0;
+      shiftColumn = UINT16_MAX;
       spreadPageToFoot(page, column);
       o.oidashiColumns_ = 0;
       o.resolveColumnX(page);
@@ -833,23 +846,43 @@ struct VerticalParsedText::LayoutCursor {
   // glyph. Returns true when the character was absorbed, and advances `idx` past it.
   bool absorbIntoClosingColumn(size_t& idx) {
     if (idx >= o.stream_.size() || page.glyphs.empty() || column == 0) return false;
+    // A break before it (a <br>, the edge of a block) starts a column of its own, and the layout must reach that index.
+    if (boundaryAt(idx)) return false;
     const PendingChar& next = o.stream_[idx];
     if (next.paragraphIndex != page.glyphs.back().paragraphIndex) return false;
     if (!Kinsoku::isLineStartProhibited(next.codepoint)) return false;
     const uint16_t prevColumn = static_cast<uint16_t>(column - 1);
+    const int lastScale8 = scale8;
+    const bool afterRun = page.glyphs.back().renderKind == VerticalGlyph::RotatedRun;
+    const int top = afterRun ? lastCellTop + geom.rowPitchPx : rowY;
+    // A number longer than its column: below it is outside the page.
+    if (afterRun && pastFoot(top - (prevColumn == shiftColumn ? columnYShift : 0))) return false;
+    useScale(next.scale8);
+    bool absorbed = true;
     if (Kinsoku::verticalShiftType(next.codepoint) == 1) {
       // 。/、 hang past the column end (JLREQ 3.1.9). Only these may.
-      placeUprightAt(next, prevColumn, row, rowY);
+      placeUprightAt(next, prevColumn, row, top);
     } else if (placeHalfEmPair(next)) {
       // A closing bracket after a half-em mark shares its cell -- no room needed at all.
     } else if (const int applied = squeezeColumnForOneMore(prevColumn, spaceNeededFor(next.codepoint))) {
       // 3.8 line adjustment freed room in the closing column.
-      placeAfterSqueeze(next, prevColumn, row, rowY, applied);
+      placeAfterSqueeze(next, prevColumn, row, top, applied);
     } else {
-      return false;
+      absorbed = false;
     }
-    idx++;
-    return true;
+    useScale(lastScale8);
+    if (absorbed) idx++;
+    return absorbed;
+  }
+
+  // Opens the next column when this one is full. On a page's last column the character at idx may still join it.
+  void endFullColumn(size_t& idx) {
+    if (rowsLeft() > 0) return;
+    column++;
+    if (pageFull()) absorbIntoClosingColumn(idx);
+    startColumnAt(0);
+    finalizePageIfNeeded();
+    startColumnAt(columnStartRow(false));
   }
 
   // Place one upright character in a given cell, applying the JLREQ quadrant/half-em rules.
@@ -956,7 +989,9 @@ struct VerticalParsedText::LayoutCursor {
 
   // Place a two-character tate-chu-yoko run (a 2-digit number, or a !?/!! pair) upright in one
   // cell, ink-centred on the column, and advance row/column past it.
-  void placeTcyPairAt(size_t i0) {
+  void placeTcyPairAt(size_t& idx) {
+    const size_t i0 = idx;
+    makeRoomForHeight(i0);
     const int tcyFont = o.fontOf(o.stream_[i0].fontSlot);
     std::string runUtf8;
     utf8AppendCodepoint(o.stream_[i0].codepoint, runUtf8);
@@ -1028,12 +1063,8 @@ struct VerticalParsedText::LayoutCursor {
     pushGlyph(page, g, runUtf8);
 
     advanceRows(1);
-    if (rowsLeft() <= 0) {
-      column++;
-      startColumnAt(0);
-      finalizePageIfNeeded();
-      startColumnAt(columnStartRow(false));
-    }
+    idx += 2;
+    endFullColumn(idx);
   }
 
   void placeUpright(const PendingChar& pc) { placeUprightAt(pc, column, row, rowY); }
@@ -1061,6 +1092,9 @@ struct VerticalParsedText::LayoutCursor {
     return (static_cast<int>(o.viewportHeight_) - reserve - (rawTopY - shift) + geom.rowPitchPx - geom.cellPx) /
            geom.rowPitchPx;
   }
+  // A cell that starts here is below the foot by more than the white between two glyphs: the run above it is longer
+  // than its column.
+  bool pastFoot(const int top) const { return top > static_cast<int>(o.viewportHeight_) + base.cellPx / 4; }
   void setRow(const uint16_t r) {
     row = r;
     rowY = static_cast<int>(r) * geom.rowPitchPx;
@@ -1116,6 +1150,7 @@ struct VerticalParsedText::LayoutCursor {
     }
     return widthBeforePx;
   }
+  int closedPageSlide = 0;      // the slide of the last column of the page before, for a character pulled back onto it
   bool forcePageBreak = false;  // close the page at the next finalizePageIfNeeded(), however full
   // True when not even a body-width column fits left of the ones already set.
   bool pageFull() const { return forcePageBreak || widthBefore(column) + base.cellPx > base.usableWidthPx; }
@@ -1177,6 +1212,13 @@ struct VerticalParsedText::LayoutCursor {
                : o.stream_.size();
   }
 
+  // A paragraph or a block starts or ends before the character at idx.
+  bool boundaryAt(const size_t idx) const {
+    return idx == boundaryLimit() ||
+           (nextBoxEndIdx < o.boxEndsBeforeIndex_.size() && idx == o.boxEndsBeforeIndex_[nextBoxEndIdx]) ||
+           (nextBoxStartIdx < o.boxStartsBeforeIndex_.size() && idx == o.boxStartsBeforeIndex_[nextBoxStartIdx]);
+  }
+
   // The open block's end marker comes right after the last glyph placed.
   bool blockEndsWithLastGlyph() const {
     if (nextBoxEndIdx >= o.boxEndsBeforeIndex_.size() || page.glyphs.empty()) return false;
@@ -1192,15 +1234,11 @@ struct VerticalParsedText::LayoutCursor {
     } else if (g.codepoint != o.stream_[end - 1].codepoint) {
       return false;
     }
-    // A run keeps the position of a space before it that it does not show.
-    for (size_t start = end - characters;; start--) {
-      const PendingChar& first = o.stream_[start];
-      VerticalGlyph at;
-      at.paragraphIndex = first.paragraphIndex;
-      at.byteOffset = first.byteOffset;
-      if (g.paragraphIndex == at.paragraphIndex && g.byteOffset == at.byteOffset) return true;
-      if (g.codepoint != 0 || start == 0 || o.stream_[start - 1].codepoint != ' ') return false;
-    }
+    const PendingChar& first = o.stream_[end - characters];
+    VerticalGlyph at;  // cuts the position to what a glyph keeps of it
+    at.paragraphIndex = first.paragraphIndex;
+    at.byteOffset = first.byteOffset;
+    return g.paragraphIndex == at.paragraphIndex && g.byteOffset == at.byteOffset;
   }
 
   // Box END before the paragraph break: the box's content ended with the previous glyph, so its
@@ -1357,9 +1395,9 @@ struct VerticalParsedText::LayoutCursor {
     // A list in a table cell goes on below the cell before it.
     const bool afterMarker = !page.glyphs.empty() && page.glyphs.back().column == column &&
                              page.glyphs.back().renderKind == VerticalGlyph::ListMarker;
-    if (!afterMarker && columnUsed() && row > markerRow) {
-      if (rowsLeft() > listMarkerRows(marker)) {
-        markerRow = row;
+    if (!afterMarker && columnUsed()) {
+      markerRow = std::max<int>(markerRow, row);
+      if (rowsLeft() - (markerRow - row) > listMarkerRows(marker)) {
         textRow = std::max(textRow, markerRow + listMarkerRows(marker));
       } else {
         nextColumn();
@@ -1367,7 +1405,12 @@ struct VerticalParsedText::LayoutCursor {
         markerRow = std::max(0, textRow - listMarkerRows(marker));
       }
     }
-    setRow(static_cast<uint16_t>(markerRow));
+    if (!page.glyphs.empty() && page.glyphs.back().column == column) {
+      // Counted from the cell after that text, which can be of another size. May go back a row.
+      advanceRows(markerRow - row);
+    } else {
+      setRow(static_cast<uint16_t>(markerRow));
+    }
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
     // Digits, letters, a roman numeral or a bullet take one cell, a CJK marker a cell for each character. One longer
@@ -1376,7 +1419,7 @@ struct VerticalParsedText::LayoutCursor {
     bool wrapped = false;
     for (size_t at = 0, step = 0; at < length; at += step) {
       step = marker.isCjk() ? utf8CharLength(static_cast<unsigned char>(text[at])) : length - at;
-      if (at > 0) setRow(static_cast<uint16_t>(row + 1));
+      if (at > 0) advanceRows(1);
       if (at > 0 && rowsLeft() <= 0) {
         breakColumn();
         wrapped = true;
@@ -1394,7 +1437,7 @@ struct VerticalParsedText::LayoutCursor {
       pushGlyph(page, g, std::string(text + at, step));
     }
     if (wrapped) textRow = std::max<int>(row + 2, columnStartRow(true));
-    setRow(static_cast<uint16_t>(textRow));
+    advanceRows(textRow - row);
     idx++;
     return true;
   }
@@ -1411,7 +1454,6 @@ struct VerticalParsedText::LayoutCursor {
     const bool nextAlnum = markEnd < o.stream_.size() && isAsciiAlnum(o.stream_[markEnd].codepoint);
     if (markEnd - idx != 2 || prevAlnum || nextAlnum) return false;
     placeTcyPairAt(idx);
-    idx = markEnd;
     return true;
   }
 
@@ -1426,8 +1468,10 @@ struct VerticalParsedText::LayoutCursor {
     return true;
   }
 
-  // Places a sideways run glyph at the current column and row, starting at startY.
-  void pushRotatedRun(const PendingChar& pc, const uint8_t linkId, const int startY, const std::string& text) {
+  // Places a sideways run glyph at the current column and row, starting at startY. `first` is the first
+  // character of `text`: pc for a whole run, a later one for the rest of a run that was split.
+  void pushRotatedRun(const PendingChar& pc, const PendingChar& first, const uint8_t linkId, const int startY,
+                      const std::string& text) {
     lastCellTop = rowY;
     VerticalGlyph g;
     g.codepoint = 0;
@@ -1438,8 +1482,8 @@ struct VerticalParsedText::LayoutCursor {
     g.paragraphIndex = pc.paragraphIndex;
     g.fontSlot = pc.fontSlot;
     g.linkId = linkId;
-    g.byteOffset = pc.byteOffset;
-    g.textOffsetLow = pc.visibleTextOffset;
+    g.byteOffset = first.byteOffset;
+    g.textOffsetLow = first.visibleTextOffset;
     g.style = pc.style;
     g.renderKind = VerticalGlyph::RotatedRun;
     pushGlyph(page, g, text);
@@ -1472,7 +1516,6 @@ struct VerticalParsedText::LayoutCursor {
 
     if (digitCount == 2) {
       placeTcyPairAt(idx);
-      idx = digitEnd;
       return true;
     }
 
@@ -1493,31 +1536,42 @@ struct VerticalParsedText::LayoutCursor {
       const int digitInkWidth = runInkWidth(face, o.fontOf(pc.fontSlot), runUtf8, runWidthPx, runStyle);
       const int nextInkOffset = nextGlyphInkOffset(digitEnd, pc.paragraphIndex);
       const int intrusion = runIntrusion(digitEnd, nextInkOffset);
+      const int markRows = unitRows != 0 ? unitRows : rowsForMark(digitEnd, pc.paragraphIndex);
       int startY = rotatedRunStartY(column, rowY);
       uint16_t rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, rowY, intrusion);
-      if (row != 0 && rowsNeeded + unitRows > rowsLeft()) {
+      if (row > columnStartRow(false) && rowsNeeded + markRows > rowsLeft()) {
         nextColumn();
         startY = rotatedRunStartY(column, rowY);
         rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, rowY, intrusion);
       }
-      pushRotatedRun(pc, runLink, startY, runUtf8);
+      pushRotatedRun(pc, pc, runLink, startY, runUtf8);
       const uint16_t digitColumn = column;
       advanceRows(rowsNeeded);
       takeUpRunSlack(startY, digitInkWidth, row, digitColumn, nextInkOffset,
                      latinTrailSpacePx(digitEnd, pc.paragraphIndex));
-      if (rowsLeft() <= 0) nextColumn();
       idx = digitEnd;
+      endFullColumn(idx);
       return true;
     }
 
     // A single digit stands upright, centred in its cell.
+    makeRoomForHeight(idx);
     placeUprightAt(pc, column, row, rowY);
     advanceRows(1);
-    if (rowsLeft() <= 0) nextColumn();
     idx++;
+    endFullColumn(idx);
     return true;
   }
 
+  // Rows a sideways run leaves for the character after it: one that may not start a column stays with the run. 。 and
+  // 、 hang below the foot instead.
+  int rowsForMark(const size_t nextIdx, const uint32_t paragraphIndex) const {
+    if (nextIdx >= boundaryLimit() || o.stream_[nextIdx].paragraphIndex != paragraphIndex) return 0;
+    const uint32_t cp = o.stream_[nextIdx].codepoint;
+    return Kinsoku::isLineStartProhibited(cp) && Kinsoku::verticalShiftType(cp) != 1 ? 1 : 0;
+  }
+
+  static constexpr size_t MAX_RUN_CHARACTERS = 65;
   // An embedded Latin word or phrase (with any numbers in it), set sideways as one block and split
   // at spaces where it does not fit the column.
   bool placeRotatedRun(size_t& idx, const size_t limit) {
@@ -1526,14 +1580,34 @@ struct VerticalParsedText::LayoutCursor {
     size_t runEnd = idx;
     uint8_t runLink = 0;
     std::string runUtf8;
+    // The last space, for a phrase longer than one run: it is cut there and not inside a word.
+    size_t spaceEnd = idx;
+    size_t spaceBytes = 0;
+    uint8_t spaceLink = 0;
+    uint8_t lastLink = 0;  // the run's link up to runEnd
     while (runEnd < limit &&
            (Kinsoku::isRotatedRunCharacter(o.stream_[runEnd].codepoint) || isAsciiDigit(o.stream_[runEnd].codepoint)) &&
            o.stream_[runEnd].paragraphIndex == pc.paragraphIndex && o.stream_[runEnd].fontSlot == pc.fontSlot &&
            joinsRunLink(runEnd, runLink)) {
+      if (runEnd - idx >= MAX_RUN_CHARACTERS) {
+        runLink = lastLink;
+        if (spaceEnd > idx && o.stream_[runEnd].codepoint != ' ') {
+          runEnd = spaceEnd;
+          runUtf8.resize(spaceBytes);
+          runLink = spaceLink;
+        }
+        break;
+      }
       utf8AppendCodepoint(o.stream_[runEnd].codepoint, runUtf8);
       runEnd++;
-      if (runEnd - idx > 64) break;
+      lastLink = runLink;
+      if (o.stream_[runEnd - 1].codepoint == ' ') {
+        spaceEnd = runEnd;
+        spaceBytes = runUtf8.size();
+        spaceLink = runLink;
+      }
     }
+    if (runEnd == idx) return false;  // always step on: the caller places the character by itself
 
     // A run that reaches the END of a non-final batch is not this batch's to place: the rest of
     // the word is in the next one, and the gatherer only ever looks within one batch, so placing
@@ -1576,6 +1650,12 @@ struct VerticalParsedText::LayoutCursor {
       idx = runEnd;
       return true;
     }
+    size_t textEnd = runEnd;
+    while (o.stream_[textEnd - 1].codepoint == ' ') textEnd--;
+    // The first character of what is still to be placed: `remaining` always reaches to textEnd.
+    const auto firstRemaining = [&]() -> const PendingChar& {
+      return o.stream_[textEnd - countUtf8Codepoints(remaining)];
+    };
     const auto inkOf = [&](const std::string& s) {
       return runInkWidth(face, o.fontOf(pc.fontSlot), s,
                          face.getRenderAdvanceX(o.fontOf(pc.fontSlot), s.c_str(), runStyle), runStyle);
@@ -1592,15 +1672,18 @@ struct VerticalParsedText::LayoutCursor {
       const uint16_t remRows = rotatedRunRows(geom.rowPitchPx, startY, inkOf(remaining), rowY, intrusion);
       const uint16_t availRows = static_cast<uint16_t>(std::max(0, rowsLeft()));
 
-      if (remRows <= availRows) {
+      // A mark that may not start a column needs a row after the last word, or that word goes on with it.
+      const int markRows = row > columnStartRow(false) ? rowsForMark(runEnd, pc.paragraphIndex) : 0;
+      if (remRows + markRows <= availRows) {
         // Fits in the current column.
-        pushRotatedRun(pc, runLink, startY, remaining);
+        pushRotatedRun(pc, firstRemaining(), runLink, startY, remaining);
         const uint16_t runColumn = column;
         advanceRows(remRows);
         takeUpRunSlack(startY, inkOf(remaining), row, runColumn, nextInkOffset,
                        latinTrailSpacePx(runEnd, pc.paragraphIndex));
-        if (rowsLeft() <= 0) nextColumn();
-        break;
+        idx = runEnd;
+        endFullColumn(idx);
+        return true;
       }
 
       // Doesn't fit -- find the longest prefix ending at a space that fits within availRows.
@@ -1628,10 +1711,14 @@ struct VerticalParsedText::LayoutCursor {
           continueY = -1;
           continue;
         }
-        // At (or above) a fresh column's start row and still doesn't fit -- force-place the whole
-        // thing at the CURRENT row to guarantee progress. It may overrun the column bottom (the
-        // renderer clips); an unbreakable over-long run has no better placement.
-        pushRotatedRun(pc, runLink, startY, remaining);
+        // At (or above) a fresh column's start row and still doesn't fit: the first word is longer than the
+        // column. Force-place it at the CURRENT row to guarantee progress. It overruns the column bottom (the
+        // renderer clips) and has no better placement. The words after it go on in the next column.
+        breakAt = remaining.find(' ');
+      }
+      if (breakAt == std::string::npos) {
+        pushRotatedRun(pc, firstRemaining(), runLink, startY, remaining);
+        lastCellTop = startY + inkOf(remaining) - geom.rowPitchPx;  // what follows does not go over it
         advanceRows(std::min<int>(remRows, std::max(0, rowsLeft())));
         if (rowsLeft() <= 0) nextColumn();
         break;
@@ -1649,20 +1736,52 @@ struct VerticalParsedText::LayoutCursor {
       }
       const int chunkInk = inkOf(chunk);
       const uint16_t chunkRows = rotatedRunRows(geom.rowPitchPx, startY, chunkInk, rowY, intrusion);
-      pushRotatedRun(pc, runLink, startY, chunk);
-      advanceRows(chunkRows);
+      pushRotatedRun(pc, firstRemaining(), runLink, startY, chunk);
+      advanceRows(std::min<int>(chunkRows, availRows));
+      // Skip the space and continue with the rest. A page that opens from here on starts with it.
+      remaining = remaining.substr(breakAt + 1);
+      trimSpaces(remaining);
+      o.lastCharOffset_ = firstRemaining().visibleTextOffset;
       if (rowsLeft() <= 0) {
         nextColumn();
         continueY = -1;
       } else {
         continueY = startY + chunkInk + wordSpacePx;
       }
-      // Skip the space and continue with the rest.
-      remaining = remaining.substr(breakAt + 1);
-      trimSpaces(remaining);
     }
     idx = runEnd;
     return true;
+  }
+
+  // Ends this column before the character at idx, which does not fit it, and spreads the column to its foot. An
+  // opening bracket just before that character may not end the column: it moves too. Only this batch's own stream
+  // entries, as for the oidashi below. True when a bracket moved.
+  bool continueInNextColumn(const size_t idx) {
+    static constexpr size_t MAX_CARRIED = 2;
+    size_t carried = 0;
+    while (carried < MAX_CARRIED && idx > carried && page.glyphs.size() > carried) {
+      const VerticalGlyph& g = page.glyphs[page.glyphs.size() - 1 - carried];
+      if (g.column != column || !Kinsoku::isLineEndProhibited(g.codepoint) ||
+          !isStreamEntry(page, g, idx - 1 - carried)) {
+        break;
+      }
+      carried++;
+    }
+    if (carried > 0 && page.glyphs.size() > carried && page.glyphs[page.glyphs.size() - 1 - carried].column != column) {
+      carried = 0;  // the brackets open the column: moving them would leave it empty
+    }
+    page.glyphs.resize(page.glyphs.size() - carried);
+    if (column < 64) o.oidashiColumns_ |= uint64_t{1} << column;
+    nextColumn();
+    if (geom.cellPx > base.cellPx) makeRoomForWidth();
+    if (carried > 0 && page.glyphs.empty()) page.visibleTextOffset = o.stream_[idx - carried].visibleTextOffset;
+    for (size_t k = carried; k > 0; k--) placeMoved(o.stream_[idx - k]);
+    return carried > 0;
+  }
+
+  // A column is ended when no more text of the size placed last fits it. Larger text may not fit before that.
+  void makeRoomForHeight(const size_t idx) {
+    if (rowsLeft() <= 0 && columnUsed()) continueInNextColumn(idx);
   }
 
   // Ruby (JLREQ 3.3): a group stays in one column, and a reading longer than its base plus what its
@@ -1718,32 +1837,7 @@ struct VerticalParsedText::LayoutCursor {
     if (rows >= rowsLeft()) rows = fit(atHead, true, spanPx);  // ends at the foot
     int freshSpan = basePx;
     if (!atHead && row > startRow && rows > rowsLeft() && startRow + fit(true, false, freshSpan) <= rowsAvailable()) {
-      // An opening bracket just before the group may not end the column it leaves: it moves too.
-      // Only this batch's own stream entries, as for the oidashi below.
-      static constexpr size_t MAX_CARRIED = 2;
-      size_t carried = 0;
-      while (carried < MAX_CARRIED && idx > carried && page.glyphs.size() > carried) {
-        const VerticalGlyph& g = page.glyphs[page.glyphs.size() - 1 - carried];
-        const PendingChar& entry = o.stream_[idx - 1 - carried];
-        if (g.column != column || !Kinsoku::isLineEndProhibited(g.codepoint) || g.byteOffset != entry.byteOffset ||
-            g.paragraphIndex != entry.paragraphIndex) {
-          break;
-        }
-        carried++;
-      }
-      if (carried > 0 && page.glyphs.size() > carried &&
-          page.glyphs[page.glyphs.size() - 1 - carried].column != column) {
-        carried = 0;  // the brackets open the column: moving them would leave it empty
-      }
-      page.glyphs.resize(page.glyphs.size() - carried);
-      if (column < 64) o.oidashiColumns_ |= uint64_t{1} << column;
-      nextColumn();
-      if (carried > 0 && page.glyphs.empty()) page.visibleTextOffset = o.stream_[idx - carried].visibleTextOffset;
-      for (size_t k = carried; k > 0; k--) {
-        placeUprightAt(o.stream_[idx - k], column, row, rowY);
-        advanceRows(1);
-      }
-      atHead = carried == 0;
+      atHead = !continueInNextColumn(idx);
       rows = fit(atHead, false, spanPx);
       if (rows >= rowsLeft()) rows = fit(atHead, true, spanPx);
     }
@@ -1776,9 +1870,10 @@ struct VerticalParsedText::LayoutCursor {
         shiftColumn = column;
       }
       columnYShift += slack;
+      lastCellTop += slack;  // the group itself was placed before this slide
     }
-    if (rowsLeft() <= 0) nextColumn();
     idx = groupEnd;
+    endFullColumn(idx);
     return true;
   }
 
@@ -1815,8 +1910,16 @@ struct VerticalParsedText::LayoutCursor {
       // Oikomi (追い込み): put the character on the previous column after all. Free when that column
       // has a row spare; otherwise 3.8 line adjustment can recover one by tightening the
       // punctuation already in it, which keeps 一 with しょ instead of splitting them.
-      const int nextTop = lastCellTop + geom.rowPitchPx;  // the cell after it, before the slide
-      if (cellsFitFrom(nextTop) >= 1) {
+      const int nextTop = lastCellTop + geomOf(prev).rowPitchPx;  // the cell after it, before the slide
+      // Below a word or a ruby group the place does not follow the rows, so the column's slide counts too.
+      const bool afterRun = prev.renderKind == VerticalGlyph::RotatedRun;
+      const bool afterRuby = prev.codepoint != 0 && ((prev.style & EpdFontFamily::RUBY_CONTINUE) != 0 ||
+                                                     prev.textId != VerticalGlyph::NO_TEXT);
+      const int slide = (afterRun || afterRuby) && prev.column == shiftColumn ? columnYShift : 0;
+      const int cellsFit = cellsFitFrom(nextTop - slide);
+      // The column ends with a word that is longer than it: there is nothing to go back to.
+      if (afterRun && pastFoot(nextTop - slide)) return false;
+      if (cellsFit >= 1) {
         placeUprightAt(pc, prev.column, static_cast<uint16_t>(prev.row + 1), nextTop);
         idx++;
         return true;
@@ -1837,7 +1940,7 @@ struct VerticalParsedText::LayoutCursor {
       // overhang is small and falls in the bottom margin -- the same margin ruby uses beside the
       // text (JLREQ Fig 2.37). Without this, oidashi pulled the preceding character along and left
       // a column holding just those two.
-      if (Kinsoku::verticalShiftType(pc.codepoint) == 1 && cellsFitFrom(nextTop) == 0) {
+      if (Kinsoku::verticalShiftType(pc.codepoint) == 1 && cellsFit == 0) {
         placeUprightAt(pc, prev.column, static_cast<uint16_t>(prev.row + 1), nextTop);
         idx++;
         return true;
@@ -1846,6 +1949,33 @@ struct VerticalParsedText::LayoutCursor {
     }
     if (page.glyphs.empty() && !pages.empty()) return keepOffPageHead(idx);
     return false;
+  }
+
+  // The glyph shows the stream's character at `at` and nothing else, so it can be taken off its page and placed again.
+  // The byte offset alone does not tell: it starts again with every run of the source.
+  bool isStreamEntry(const VerticalPage& pg, const VerticalGlyph& g, const size_t at) const {
+    const PendingChar& entry = o.stream_[at];
+    if (g.byteOffset != entry.byteOffset || g.paragraphIndex != entry.paragraphIndex) return false;
+    if (g.codepoint != 0) return g.codepoint == entry.codepoint;
+    std::string text;
+    utf8AppendCodepoint(entry.codepoint, text);
+    return g.renderKind == VerticalGlyph::RotatedRun && pg.glyphTextStr(g) == text;
+  }
+
+  // Places a character taken off the end of the column before, at its own size. A one-letter word is a sideways run
+  // there too.
+  void placeMoved(const PendingChar& moved) {
+    const int nextScale8 = scale8;
+    useScale(moved.scale8);
+    if (Kinsoku::isRotatedRunCharacter(moved.codepoint)) {
+      std::string text;
+      utf8AppendCodepoint(moved.codepoint, text);
+      pushRotatedRun(moved, moved, static_cast<uint8_t>(moved.linkId), rowY, text);
+    } else {
+      placeUprightAt(moved, column, row, rowY);
+    }
+    advanceRows(1);
+    useScale(nextScale8);
   }
 
   // Oidashi (追い出し): move the character BEFORE this one forward, so the pair starts this column
@@ -1867,9 +1997,6 @@ struct VerticalParsedText::LayoutCursor {
   // head a column -- た。…… moves as one.
   void pushOutWithPartner(const size_t idx, const VerticalGlyph& prev) {
     const PendingChar& pc = o.stream_[idx];
-    const auto isStreamEntry = [&](const VerticalGlyph& g, const size_t at) {
-      return g.byteOffset == o.stream_[at].byteOffset && g.paragraphIndex == o.stream_[at].paragraphIndex;
-    };
     static constexpr size_t MAX_MOVING = 4;
     size_t moving = 1;
     while (moving < MAX_MOVING && idx > moving && page.glyphs.size() > moving) {
@@ -1877,16 +2004,13 @@ struct VerticalParsedText::LayoutCursor {
       const VerticalGlyph& before = page.glyphs[page.glyphs.size() - moving - 1];
       const bool samePair = isInseparableMark(head.codepoint) && before.codepoint == head.codepoint;
       if (!samePair && !Kinsoku::isLineStartProhibited(head.codepoint)) break;
-      if (before.column != prev.column || !isStreamEntry(before, idx - moving - 1)) break;
+      if (before.column != prev.column || !isStreamEntry(page, before, idx - moving - 1)) break;
       moving++;
     }
-    if (idx < moving || static_cast<int>(moving) >= rowsLeft() || !isStreamEntry(prev, idx - 1)) return;
+    if (idx < moving || static_cast<int>(moving) >= rowsLeft() || !isStreamEntry(page, prev, idx - 1)) return;
     if (prev.column < 64) o.oidashiColumns_ |= uint64_t{1} << prev.column;
     page.glyphs.resize(page.glyphs.size() - moving);
-    for (size_t k = moving; k > 0; k--) {
-      placeUprightAt(o.stream_[idx - k], column, row, rowY);
-      advanceRows(1);
-    }
+    for (size_t k = moving; k > 0; k--) placeMoved(o.stream_[idx - k]);
     // A moved ellipsis needs the same clearance the normal path gives one: its dots sit low in
     // their cell, and this character would otherwise print into them.
     const PendingChar& moved = o.stream_[idx - 1];
@@ -1909,7 +2033,7 @@ struct VerticalParsedText::LayoutCursor {
     const bool hasHeadroom = prevPage.glyphs.size() < prevPage.glyphs.capacity();
     // Same bound as the in-page pull-back: only while that column has a row spare.
     // The previous page's last glyph is still the last one placed.
-    const int nextTop = lastCellTop + geom.rowPitchPx;
+    const int nextTop = prevPage.glyphs.empty() ? 0 : lastCellTop + geomOf(prevPage.glyphs.back()).rowPitchPx;
     const bool prevColumnHasRoom = !prevPage.glyphs.empty() && cellsFitFrom(nextTop) >= 1;
     if (prevColumnHasRoom && (hasHeadroom || ESP.getMaxAllocHeap() >= MIN_FREE_HEAP_FOR_RESERVE)) {
       const VerticalGlyph& prev = prevPage.glyphs.back();
@@ -1947,7 +2071,11 @@ struct VerticalParsedText::LayoutCursor {
       g.scale8 = static_cast<uint8_t>(scale8);
       if (o.prevPageColWidened_) g.x = static_cast<uint16_t>(std::max(0, g.x + o.columnXDelta(o.prevPageColW_, g)));
       lastCellTop = nextTop;
+      columnYShift = closedPageSlide;
+      shiftColumn = prev.column;
       pushGlyph(prevPage, g, o.rubyOf(pc));
+      columnYShift = 0;
+      shiftColumn = UINT16_MAX;
       idx++;
       return true;
     }
@@ -1958,8 +2086,7 @@ struct VerticalParsedText::LayoutCursor {
     if (!prevColumnHasRoom && last && idx > 0 && last->codepoint != 0 &&
         last->renderKind != VerticalGlyph::RotatedRun && last->renderKind != VerticalGlyph::UprightRun &&
         !isImageMarker(last->codepoint) && !Kinsoku::isLineStartProhibited(last->codepoint) &&
-        last->byteOffset == o.stream_[idx - 1].byteOffset &&
-        last->paragraphIndex == o.stream_[idx - 1].paragraphIndex && 1 < rowsLeft()) {
+        isStreamEntry(prevPage, *last, idx - 1) && 1 < rowsLeft()) {
       const uint16_t lastColumn = last->column;
       prevPage.glyphs.pop_back();
       // The column it leaves ends short of the foot: spread like any column oidashi shortened.
@@ -1967,8 +2094,7 @@ struct VerticalParsedText::LayoutCursor {
       spreadColumnToFoot(prevPage, lastColumn);
       o.oidashiColumns_ = 0;
       page.visibleTextOffset = o.stream_[idx - 1].visibleTextOffset;
-      placeUprightAt(o.stream_[idx - 1], column, row, rowY);
-      advanceRows(1);
+      placeMoved(o.stream_[idx - 1]);
       // Fall through: this character is placed normally, now one row below its partner.
     }
     return false;
@@ -1977,6 +2103,7 @@ struct VerticalParsedText::LayoutCursor {
   // One upright character, with the kinsoku rules that decide which column it belongs to.
   void placeCharacter(size_t& idx, const bool paragraphJustStarted) {
     const PendingChar& pc = o.stream_[idx];
+    makeRoomForHeight(idx);
     // A column start is NOT always row 0: styled blocks (start-Xem, hanging indents) open their
     // columns further down, which used to dodge this check and let 。/、 head an indented column.
     // "Nothing placed in this column yet" is the real condition -- glyphs are appended in layout
@@ -2009,17 +2136,8 @@ struct VerticalParsedText::LayoutCursor {
     if (endsEllipsisGroup && rowsLeft() > 0) {
       clearEllipsisDots(pc, rowY - geom.rowPitchPx, idx + 1, pc.paragraphIndex);
     }
-    if (rowsLeft() <= 0) {
-      column++;
-      if (pageFull()) {
-        size_t nextIdx = idx + 1;
-        if (absorbIntoClosingColumn(nextIdx)) idx = nextIdx - 1;  // the idx++ below steps past it
-      }
-      startColumnAt(0);
-      finalizePageIfNeeded();
-      startColumnAt(columnStartRow(false));
-    }
     idx++;
+    endFullColumn(idx);
   }
 };
 

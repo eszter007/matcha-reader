@@ -171,7 +171,11 @@ namespace {
 // margin-top. Under white-space: pre-line a source line end is a column end. Reads a plain SVG image href.
 // v174: no format change. font-weight: normal clears bold from CSS, as in horizontal text.
 // v175: no format change. A sideways word or number after text of another size takes the room it is drawn in.
-constexpr uint8_t VSECTION_FILE_VERSION = 175;
+// v176: no format change. A part of a sideways phrase split over two columns or pages has its own text offset, and a
+// page that starts with one starts there. Text larger than the rest of its column starts the next one.
+// A list marker in a table cell starts below text of another size.
+// A mark at the foot stays clear of the sideways word before it, and a long Latin phrase is cut at a space.
+constexpr uint8_t VSECTION_FILE_VERSION = 176;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.

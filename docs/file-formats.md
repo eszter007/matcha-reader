@@ -872,6 +872,21 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 176
+
+No change to the records. A Latin phrase that is split over two columns or pages gives each part the text offset of
+its own first letter. Every part had the offset of the phrase, so a highlight of the second part moved to the first
+words of the phrase when the font size changed. A page that starts with such a part starts at that offset. A space
+before a sideways word is not counted as its first letter. A character in a larger CSS size that does not fit the
+rest of its column starts the next one, and an opening bracket before it moves with it: it stuck out below the
+column. The marker of a list in a table cell starts below the text of the cell before it when that text has another
+size: it was drawn over larger text. A mark after a sideways word at the foot of a column hangs below the word or
+takes it along to the next column: it was drawn over the word. A Latin phrase of more than 65 characters is cut at a
+space. A word longer than its column is placed alone, and the rest of its phrase goes on in the next column. Two
+marks of different sizes close up by the white half of the mark that has it. A `<br>` at the end of a page is kept
+before a mark that may not start a column. On a page of one column, the space that marks give up no longer moves the
+first characters of the next page over each other. Cached chapters are laid out again.
+
 ### Version 175
 
 No change to the records. A sideways word or number takes the length it is drawn with when its size differs from the
@@ -1355,13 +1370,14 @@ and read it memory-mapped; other boards read it into PSRAM.
 
 ## Saved text offsets in vertical books
 
-Vertical section version 170 changed how text offsets are counted in vertical books. Saved places mark offsets
-counted this way, so older ones are corrected once:
+Vertical section version 170 changed how text offsets are counted in vertical books, and version 176 the offsets in a
+split Latin phrase. Saved places mark offsets counted this way, so older ones are corrected once:
 
 - Clippings file version 5: `offsetsChecked` (see the clipping store below). When a vertical chapter is laid out
   with all its text, each unchecked clipping of it is looked for by its text within 2048 codepoints of its
-  offset. Spaces are not compared. It moves to the nearest place when only one place is nearest, and keeps its
-  end when its start is right. It is then checked either way. A clipping that moved is uploaded again.
+  offset. Spaces are not compared. It moves to the nearest place when only one place is nearest. When its start is
+  right, or its text is as long as a clipping's text can be, it keeps its end unless the text ends later. It is then
+  checked either way. A clipping whose start or end changed is uploaded again.
 - Bookmarks JSON: `"oc": true` beside `"vo"` marks a checked offset. Bookmarks from older files and bookmarks
   received by sync have no `"oc"`, so they are unchecked. An unchecked one is looked for by its `summary` in
   the same way. One without a summary keeps its offset.
@@ -1369,6 +1385,9 @@ counted this way, so older ones are corrected once:
   offset is ignored and the saved page number opens the book.
 - `jump.bin` and `recent.bin` version 2. In a book read vertically, version 1 offsets are ignored in the same
   way.
+
+`progress.bin`, `jump.bin` and `recent.bin` did not change with version 176: a place saved on a page that started in the
+middle of a phrase opens the page the phrase starts on.
 
 Records saved by older firmware in horizontal layout are found at their own offset and stay as they are. A
 record without text in a book that is now read vertically is treated as made in vertical layout.
