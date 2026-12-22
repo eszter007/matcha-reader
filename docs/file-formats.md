@@ -943,13 +943,19 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 180
+
+No change to the records. Text that `display: none` hides is not counted in text offsets, as in horizontal text. Before,
+it was counted in vertical text only. Bookmarks, highlights and reading positions saved in a vertical chapter move by
+the length of the hidden text before them. Cached chapters are laid out again.
+
 ### Version 179
 
 A glyph record's `byteOffset` field (u32) holds the byte offset in bits 0 to 15 and the low 16 bits of the glyph's text
 offset in bits 16 to 31 (20 and 12 bits before). A glyph now starts less than 65280 codepoints after the one before it.
 
 `display: none` hides an element, also from `style=""`. It was shown before. Its text is not on the page but still counts
-in text offsets, so saved places and KOReader positions do not move and do not depend on **Embedded Style**. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then
+in text offsets (until version 180). Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then
 one written for vertical text (`.vrtl`), then the later one, for every property. Only `font-weight` followed that before; the others took the later rule. `text-align: left`,
 `start` or `justify` clears a centring rule, `border: none` a frame and `margin: 0` a margin. A `font-size` on `<body>` or `<html>` is ignored, as in horizontal
 text: the reader's font size is the size of the body text. Cached chapters are laid out again.

@@ -314,9 +314,6 @@ class VerticalParsedText {
     // False for a gaiji's replacement, which is not the book's text: its characters all take the offset of
     // the text after it.
     bool textCounted = true;
-    // Text that the book's CSS hides lies before this run. A sideways word or a number ends there: its glyph holds
-    // the offset of its first character only.
-    bool afterHidden = false;
   };
   // Cells a marker takes along the column: a number or letter keeps an empty one after it, or it would read
   // as one with a letter or digit that starts the text.
@@ -550,9 +547,8 @@ class VerticalParsedText {
     uint32_t codepoint : 24 = 0;  // a character, or an image or list marker
     uint32_t listRows : 8 = 0;    // see RubyRun::listRows
     uint32_t paragraphIndex : 18 = 0;
-    uint32_t fontSlot : 5 = 0;     // see VerticalGlyph::fontSlot
-    uint32_t linkId : 8 = 0;       // see VerticalGlyph::linkId
-    uint32_t afterHidden : 1 = 0;  // see RubyRun::afterHidden
+    uint32_t fontSlot : 5 = 0;  // see VerticalGlyph::fontSlot
+    uint32_t linkId : 8 = 0;    // see VerticalGlyph::linkId
     uint32_t byteOffset{};
     uint8_t style{};
     uint8_t emphasis : 1 = 0;
@@ -574,13 +570,6 @@ class VerticalParsedText {
   // carriedRunTail_ across the reset between batches.
   std::string rubyPool_;
   std::string carriedRubyPool_;
-  // A run after hidden text was added: the next character pushed is PendingChar::afterHidden.
-  bool afterHidden_ = false;
-  bool takeAfterHidden() {
-    const bool after = afterHidden_;
-    afterHidden_ = false;
-    return after;
-  }
   std::string rubyOf(const PendingChar& pc) const {
     return pc.rubyLen ? rubyPool_.substr(pc.rubyOffset, pc.rubyLen) : std::string();
   }

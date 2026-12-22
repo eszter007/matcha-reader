@@ -184,7 +184,8 @@ namespace {
 // offset above them. display: none leaves out text and pictures; text offsets still count the text. Of the CSS rules
 // for an element the most specific wins for every property, and text-align: left and border: none clear what a weaker
 // rule set. font-size on <body> and <html> is ignored.
-constexpr uint8_t VSECTION_FILE_VERSION = 179;
+// v180: no format change. Text hidden by display: none is not counted in text offsets.
+constexpr uint8_t VSECTION_FILE_VERSION = 180;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -256,13 +257,8 @@ struct TextExtractor {
   std::vector<RubyRun> currentRuns;
   std::string currentText;
   int skipDepth = -1;
-  // The skipped element is hidden by the book's CSS (display: none). Its text is left out but counted in text offsets,
-  // so saved places do not depend on the CSS, and KOReader positions, which know none, stay right. uncountedDepth is
-  // the skipDepth of a part that no text offset counts, while inside one.
+  // The skipped element is hidden by the book's CSS (display: none): a link into it still leads somewhere.
   bool cssHidden = false;
-  int uncountedDepth = 0;
-  int hiddenRtDepth = 0;     // the same for an <rt>, whose text the character count leaves out
-  bool afterHidden = false;  // see RubyRun::afterHidden
 
   // Pathological books put an entire chapter in one <p>/<div>. currentText/currentRuns are the
   // only unbounded-by-markup buffers left in extraction, so force a paragraph split once the
@@ -726,8 +722,6 @@ struct TextExtractor {
     run.scale8 = currentScale8();
     run.fontSlot = currentFontSlot();
     run.linkId = inRuby ? rubyLinkId : linkId;
-    run.afterHidden = afterHidden;
-    afterHidden = false;
     run.listRows = currentListRows();
     appendRun(std::move(run));
   }
@@ -977,55 +971,19 @@ struct TextExtractor {
   // An element hidden by CSS starts, or one inside it. A link to either leads to the text after it.
   void startHidden(const char* name, const char** atts) {
     if (!cssHidden) {
-      // The text goes on after the element, in a run with its own offset.
-      flushCurrentTextAtLink();
       if (inRuby && strcasecmp(name, "rt") == 0) pushBareRubyBase();
       cssHidden = true;
       skipDepth = 1;
-      uncountedDepth = inRp ? 1 : 0;
     }
-    noteBodyStart(name);
     noteAnchor(name, atts);
-    if (uncountedDepth == 0 && (VisibleTextUtils::isNonVisibleElement(name) || VisibleTextUtils::skipsSubtree(atts))) {
-      uncountedDepth = skipDepth;
-    }
-    if (hiddenRtDepth == 0 && strcasecmp(name, "rt") == 0) hiddenRtDepth = skipDepth;
-  }
-  void endHidden(const char* name) {
-    if (uncountedDepth == skipDepth) uncountedDepth = 0;
-    if (hiddenRtDepth == skipDepth) hiddenRtDepth = 0;
-    if (skipDepth == 1) {
-      cssHidden = false;
-      // Links to what has no text of its own on the page yet lead to the text after the element, also when that opens
-      // the next page.
-      for (size_t i = 0; anchors && i < std::min(anchorsPending, anchors->size()); i++) {
-        (*anchors)[anchors->size() - 1 - i].second = visibleTextOffset;
-      }
-    }
-    if (strcasecmp(name, "body") == 0) insideBody = false;
   }
 
-  // Hidden text inside a ruby base. The base stays one group, and the characters after the gap have their own offsets:
-  // a tab is counted but not laid out. More hidden text than a base holds ends it without a reading.
-  void addGapToRubyBase(const uint32_t codepoints) {
-    static constexpr char GAP[] = "\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t";
-    if (codepoints < sizeof(GAP) && appendChecked(rubyBase, GAP, codepoints)) return;
-    pushBareRubyBase();
-    afterHidden = true;
-  }
-
-  // Counts text of the document for text offsets, hidden or not.
+  // Counts the document's text for text offsets. Text that is left out is not counted, as in horizontal text.
   void countText(const std::string_view text) {
-    if (!insideBody || inRp || (skipDepth >= 0 && (!cssHidden || uncountedDepth != 0))) return;
+    if (!insideBody || inRp || skipDepth >= 0) return;
     const parser_rules::TextCount count = parser_rules::countText(text.data(), text.size());
     visibleTextOffset += count.codepoints;
-    if (!inRt && hiddenRtDepth == 0) readableTextChars += count.readable;
-    if (!cssHidden) return;
-    if (inRuby && !inRt && !rubyBase.empty()) {
-      addGapToRubyBase(count.codepoints);
-    } else {
-      afterHidden = true;
-    }
+    if (!inRt) readableTextChars += count.readable;
   }
 
   static void XMLCALL startElement(void* userData, const char* name, const char** atts) {
@@ -1260,9 +1218,11 @@ struct TextExtractor {
     self->elementDepth--;
     if (self->elementDepth == 0) self->rootEnded = true;
     if (self->skipDepth > 0) {
-      if (self->cssHidden) self->endHidden(name);
       self->skipDepth--;
-      if (self->skipDepth == 0) self->skipDepth = -1;
+      if (self->skipDepth == 0) {
+        self->skipDepth = -1;
+        self->cssHidden = false;
+      }
       return;
     }
     // Mirrors the set in startElement, and ChapterHtmlSlimParser's own reset. Anything after
@@ -1314,10 +1274,8 @@ struct TextExtractor {
       if (!self->rubyBase.empty()) {
         if (self->rubyHarvest) {
           // Glossary harvest BEFORE the moves below consume the strings.
-          std::string word = self->rubyBase;
-          std::erase(word, '\t');  // see addGapToRubyBase()
-          RubyGlossary::collect(*self->rubyHarvest, word, self->rubyAnnotation);
-          self->rubyElemBase += word;
+          RubyGlossary::collect(*self->rubyHarvest, self->rubyBase, self->rubyAnnotation);
+          self->rubyElemBase += self->rubyBase;
           self->rubyElemRuby += self->rubyAnnotation;
           self->rubyElemRunCount++;
         }
@@ -1470,7 +1428,6 @@ struct TextExtractor {
     auto* self = static_cast<TextExtractor*>(userData);
     // A no-break space sets as an ordinary space in a column.
     const std::string_view resolved = source == "\xc2\xa0" ? std::string_view(" ") : source;
-    if (self->skipDepth >= 0) self->countText(source);
     if (self->skipDepth >= 0 || self->inRp) return;
     if (!self->inRt) self->addLinkText(resolved.data(), static_cast<int>(resolved.size()));
     self->anchorsPending = 0;
@@ -2208,7 +2165,6 @@ struct LayoutPageSink final : ParagraphSink {
           slice.visibleTextOffset = run.visibleTextOffset + cpConsumed;
           cpConsumed += VerticalParsedText::countedChars(slice);
           if (slice.baseText.find(VerticalParsedText::LINE_BREAK) != std::string::npos) run.indentQuarters = 0;
-          run.afterHidden = false;  // the first slice has it
           pushRun(std::move(slice));
           pos = end;
         }
