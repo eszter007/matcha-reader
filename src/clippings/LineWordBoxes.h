@@ -21,6 +21,8 @@ class LineWordBoxes {
   Rect box(uint16_t i, int wordWidth) const;
   // The same without a leading em space.
   Rect textBox(uint16_t i, int wordWidth) const;
+  int fontId(uint16_t i) const { return block.wordPlacement(renderer, line, i).fontId; }
+  void draw(uint16_t i, bool black) const;
 
  private:
   const GfxRenderer& renderer;

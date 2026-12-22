@@ -359,17 +359,23 @@ void TextBlock::wordPlacements(const GfxRenderer& renderer, const int baseFontId
 
 int TextBlock::wordWidth(const GfxRenderer& renderer, const WordPlacement& at, const uint16_t i) const {
   const auto style = static_cast<EpdFontFamily::Style>(wordStyle(i) & ~EpdFontFamily::UNDERLINE);
+  const char* word = wordText(i);
+  int prefixWidth = 0;
+  if (const uint8_t boundary = focusBoundary(i); boundary > 0 && !BidiUtils::startsWithRtl(word)) {
+    // The bold prefix ends where the rest of the word is drawn.
+    prefixWidth = focusSplitXArr[i];
+    word += std::min<uint16_t>(boundary, wordTextLen(i));
+  }
   if (at.scale != WORD_SCALE_ONE) {
-    return renderer.getTextWidthScaled(at.fontId, wordText(i), at.scale, style, BidiUtils::BidiBaseDir::AUTO,
-                                       blockStyle.letterSpacing);
+    return prefixWidth + renderer.getTextWidthScaled(at.fontId, word, at.scale, style, BidiUtils::BidiBaseDir::AUTO,
+                                                     blockStyle.letterSpacing);
   }
   // A stored display form (a shaped complex-script word) is measured as is, any other word as
   // plain text, which includes the face's own scale.
-  const GfxRenderer::LaidOutText text = laidOutWord(i);
-  if (text.display != nullptr) {
+  if (const GfxRenderer::LaidOutText text = laidOutWord(i); text.display != nullptr) {
     return renderer.getTextAdvanceX(at.fontId, text, style, blockStyle.letterSpacing);
   }
-  return renderer.getTextAdvanceX(at.fontId, text.text, style, blockStyle.letterSpacing);
+  return prefixWidth + renderer.getTextAdvanceX(at.fontId, word, style, blockStyle.letterSpacing);
 }
 
 namespace {

@@ -16,6 +16,7 @@ add_custom_command(
 
 add_executable(ReaderClippingsTest
   ReaderClippingsTest.cpp
+  LineWordBoxesTest.cpp
   LookupTailTest.cpp
   PageTapTextTest.cpp
   ReaderPageLinksTest.cpp

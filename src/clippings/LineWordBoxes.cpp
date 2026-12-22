@@ -43,3 +43,7 @@ Rect LineWordBoxes::textBox(const uint16_t i, const int wordWidth) const {
   rect.width -= indent;
   return rect;
 }
+
+void LineWordBoxes::draw(const uint16_t i, const bool black) const {
+  block.drawWord(renderer, line, block.wordPlacement(renderer, line, i), i, black);
+}

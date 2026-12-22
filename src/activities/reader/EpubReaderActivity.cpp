@@ -590,8 +590,8 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
   // A lookup ends back on the page no matter how it was opened (menu or
   // long-press): the user is mid-reading, not mid-menu.
   auto wordSelect = makeUniqueNoThrow<DictionaryWordSelectActivity>(
-      renderer, mappedInput, std::move(page), orientedMarginLeft, orientedMarginTop, std::move(dictionaryFolders),
-      bookSettings_.language(), effectiveReaderFontId(), lookupAtX, lookupAtY);
+      renderer, mappedInput, std::move(page), !useFurigana(), orientedMarginLeft, orientedMarginTop,
+      std::move(dictionaryFolders), bookSettings_.language(), effectiveReaderFontId(), lookupAtX, lookupAtY);
   if (!wordSelect) {
     LOG_ERR("ERS", "OOM: word select");
     return;
