@@ -91,17 +91,12 @@ VisualText resolveLaidOutText(const GfxRenderer::LaidOutText& text, std::string&
                               BidiUtils::BidiBaseDir baseDir, const std::map<int, EpdFontFamily>& fonts, int fontId,
                               EpdFontFamily::Style style);
 
-// The shaper already applied the font's kerning; letter spacing inside a
-// shaped run would pull marks off their bases. Only a `shaped` string
+// The shaper already applied the font's kerning. Only a `shaped` string
 // (VisualText) holds glyph tokens.
 int8_t kernUnlessShaped(const EpdFontFamily& font, const uint32_t leftCp, const uint32_t rightCp,
                         const EpdFontFamily::Style style, const bool shaped) {
   if (shaped && (shaping::isGlyphToken(leftCp) || shaping::isGlyphToken(rightCp))) return 0;
   return font.getKerning(leftCp, rightCp, style);
-}
-int trackingUnlessShaped(const uint32_t leftCp, const uint32_t rightCp, const int8_t tracking, const bool shaped) {
-  if (shaped && shaping::isGlyphToken(leftCp) && shaping::isGlyphToken(rightCp)) return 0;
-  return trackingBetween(leftCp, rightCp, tracking);
 }
 
 // Appends the shaped visual form of every RTL token in `text` to `shapedOut`.
@@ -3405,7 +3400,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     // matching drawText so measurement and rendering agree exactly.
     if (prevCp != 0) {
       const auto kernFP = kernUnlessShaped(font, prevCp, cp, style, shapedText);  // 4.4 fixed-point kern
-      widthPx += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
+      widthPx += fp4::toPixel(prevAdvanceFP + kernFP);
     }
 
     // A vector (TTF/OTF) face has no resident glyph table: FreeType rasterizes on demand, so

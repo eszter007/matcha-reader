@@ -121,6 +121,20 @@ TEST_F(GfxRendererTest, ScaledSmallCapsAreMeasuredAsDrawn) {
   EXPECT_NEAR(ink().width(), renderer.getTextAdvanceX(SCALED_FONT, "Abba", EpdFontFamily::SMALL_CAPS), 1);
 }
 
+// The width counts the spacing once per character, the last one's included.
+TEST_F(GfxRendererTest, LetterSpacingIsMeasuredAsDrawn) {
+  for (const int8_t spacing : {3, -1}) {
+    for (const char* text : {"b", "AbbaB", "Ab aB"}) {
+      renderer.clearScreen();
+      renderer.drawText(FONT, 50, 50, text, true, EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, spacing);
+      const int width = renderer.getTextAdvanceX(FONT, text, EpdFontFamily::REGULAR, spacing);
+      EXPECT_EQ(width, ink().right + 1 - 50 + spacing) << text << " " << int{spacing};
+      EXPECT_EQ(renderer.getTextWidth(FONT, text, EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, spacing), width)
+          << text << " " << int{spacing};
+    }
+  }
+}
+
 // U+05B8 (qamats) is in no font here. The replacement glyph must not be stamped over the letter.
 TEST_F(GfxRendererTest, MarkTheFontLacksIsLeftOut) {
   for (const int font : {FONT, SCALED_FONT}) {
