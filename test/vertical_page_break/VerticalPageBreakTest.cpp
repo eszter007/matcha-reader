@@ -697,3 +697,33 @@ TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
     }
   }
 }
+
+// A phrase longer than one run is cut at a space, whatever the column's length. A link in its second part marks no
+// text before it.
+TEST(VerticalSizedRuns, ALongPhraseIsCutBetweenWords) {
+  const std::string phrase = "the quick brown fox jumps over the lazy dog and runs away from here to there again";
+  for (size_t skip = 0; skip < 20; skip++) {
+    for (const uint16_t height : {400, 2400}) {
+      SCOPED_TRACE(std::to_string(skip) + " " + std::to_string(height));
+      const std::string text = phrase.substr(skip);
+      auto link = linkRun("next", 5);
+      const auto pages = [&] {
+        GfxRenderer renderer;
+        VerticalParsedText layoutText(renderer, 0, 400, height);
+        layoutText.addAnnotatedParagraph({linkRun("あ", 0), linkRun((text + " ").c_str(), 0), link, linkRun("い", 0)});
+        return layoutText.layoutPages();
+      }();
+      std::string shown;
+      for (const auto& page : pages) {
+        for (const auto& g : page.glyphs) {
+          if (g.codepoint != 0) continue;
+          const std::string part = page.glyphText(g);
+          EXPECT_LE(part.size(), 65u);
+          shown += (shown.empty() ? "" : " ") + part;
+          if (part.find("next") == std::string::npos) EXPECT_TRUE(g.linkId == 0 || height == 400) << part;
+        }
+      }
+      EXPECT_EQ(shown, (text[0] == ' ' ? text.substr(1) : text) + " next");
+    }
+  }
+}

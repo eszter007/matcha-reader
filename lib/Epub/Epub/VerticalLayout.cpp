@@ -1563,6 +1563,7 @@ struct VerticalParsedText::LayoutCursor {
     return Kinsoku::isLineStartProhibited(cp) && Kinsoku::verticalShiftType(cp) != 1 ? 1 : 0;
   }
 
+  static constexpr size_t MAX_RUN_CHARACTERS = 65;
   // An embedded Latin word or phrase (with any numbers in it), set sideways as one block and split
   // at spaces where it does not fit the column.
   bool placeRotatedRun(size_t& idx, const size_t limit) {
@@ -1571,13 +1572,32 @@ struct VerticalParsedText::LayoutCursor {
     size_t runEnd = idx;
     uint8_t runLink = 0;
     std::string runUtf8;
+    // The last space, for a phrase longer than one run: it is cut there and not inside a word.
+    size_t spaceEnd = idx;
+    size_t spaceBytes = 0;
+    uint8_t spaceLink = 0;
+    uint8_t lastLink = 0;  // the run's link up to runEnd
     while (runEnd < limit &&
            (Kinsoku::isRotatedRunCharacter(o.stream_[runEnd].codepoint) || isAsciiDigit(o.stream_[runEnd].codepoint)) &&
            o.stream_[runEnd].paragraphIndex == pc.paragraphIndex && o.stream_[runEnd].fontSlot == pc.fontSlot &&
            joinsRunLink(runEnd, runLink)) {
+      if (runEnd - idx >= MAX_RUN_CHARACTERS) {
+        runLink = lastLink;
+        if (spaceEnd > idx && o.stream_[runEnd].codepoint != ' ') {
+          runEnd = spaceEnd;
+          runUtf8.resize(spaceBytes);
+          runLink = spaceLink;
+        }
+        break;
+      }
       utf8AppendCodepoint(o.stream_[runEnd].codepoint, runUtf8);
       runEnd++;
-      if (runEnd - idx > 64) break;
+      lastLink = runLink;
+      if (o.stream_[runEnd - 1].codepoint == ' ') {
+        spaceEnd = runEnd;
+        spaceBytes = runUtf8.size();
+        spaceLink = runLink;
+      }
     }
     if (runEnd == idx) return false;  // always step on: the caller places the character by itself
 
