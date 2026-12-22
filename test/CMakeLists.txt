@@ -210,9 +210,9 @@ add_test(NAME clipping_selection_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURR
 # the paths and search texts in the scripts.
 add_test(NAME selection_buttons COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_selection_buttons.py)
 add_test(NAME clipping_highlight_planes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_clipping_highlight_planes.py)
-# Compiles methods cut out of EpubReaderActivity.cpp. When they move, change the search texts.
+# Compiles methods cut out of the EpubReaderActivity*.cpp files. When one is renamed, change the search texts.
 add_test(NAME reader_main_loop_lock COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_reader_main_loop_lock.py)
-# Compiles methods cut out of EpubReaderActivity.cpp. When they move, change the search texts.
+# Compiles methods cut out of the EpubReaderActivity*.cpp files. When one is renamed, change the search texts.
 add_test(NAME highlights_during_build COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_highlights_during_build.py)
 # Compiles methods cut out of EpubReaderWordLookupActivity.cpp. When they move, change the search texts.
 add_test(NAME word_lookup_text COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_word_lookup_text.py)
