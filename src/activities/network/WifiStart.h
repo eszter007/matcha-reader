@@ -31,16 +31,20 @@ inline constexpr uint32_t LARGEST_BLOCK_WITHOUT_TLS = 12 * 1024;
 bool makeRoom(GfxRenderer& renderer, const char* tag, HeapFloor floor = {}, Release release = Release::AllFonts,
               void (*beforeReload)() = nullptr);
 
+// Unloads the SD fonts and glyph caches, and remembers the CJK companion the UI had asked for. For a
+// screen that is about to allocate for its session; makeRoom() does it for the others.
+void releaseFonts(GfxRenderer& renderer);
+
 // makeRoom(), then the Wi-Fi screen for startActivityForResult(). Null when refused or out of
 // memory, with the fonts loaded again.
 std::unique_ptr<WifiSelectionActivity> makeScreen(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                   const char* tag, HeapFloor floor = {},
                                                   Release release = Release::AllFonts);
 
-// Loads the fonts again, with the CJK companion the list underneath had asked for. Call it at the
-// end of onExit(), after the screen's silent restart: a board that ends Wi-Fi in place returns from
-// that call, and nothing else brings the fonts back. Does nothing while Wi-Fi is on: a server that
-// is still running needs the heap.
+// Loads the reader's fonts and the UI font again, with the CJK companion the list underneath had
+// asked for. Call it at the end of onExit(), after the screen's silent restart: a board that ends
+// Wi-Fi in place returns from that call, and nothing else brings the fonts back. Does nothing while
+// Wi-Fi is on: a server that is still running needs the heap.
 void reloadFonts(GfxRenderer& renderer);
 
 }  // namespace wifistart

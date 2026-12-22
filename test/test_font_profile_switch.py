@@ -8,7 +8,8 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-source = (ROOT / "src/SdCardFontSystem.cpp").read_text()
+source = (ROOT / "src/SdCardFontSystem.cpp").read_text() + "".join(
+    (ROOT / "src/activities/network" / name).read_text() for name in ("CrossPointWebServerActivity.cpp", "WifiStart.cpp"))
 
 
 def body(signature):
@@ -28,6 +29,7 @@ FUNCTIONS = (
     "void SdCardFontSystem::setUiCjkNeeded(",
     "void SdCardFontSystem::releaseAllResidentFonts(",
     "void SdCardFontSystem::releaseForStorage(",
+    "void SdCardFontSystem::restoreAfterRelease(",
     "void SdCardFontSystem::restoreBuiltinUiFonts(",
     "void SdCardFontSystem::rememberLookupMapping(",
     "void SdCardFontSystem::lendUiFontsForLookup(",
@@ -128,6 +130,7 @@ struct Registry {
 struct Settings {
   std::string sdFontFamilyName;
   uint8_t fontPointSize = 14;
+  char uiFontFamilyName[16] = "";
   void clearSdFontFamily() { sdFontFamilyName.clear(); }
 } SETTINGS;
 void snapFontPointSizeTo(uint8_t) {}
@@ -279,10 +282,15 @@ struct SdCardFontSystem {
     companionTtfFamily_.clear();
     companionTtfFontId_ = 0;
   }
-  bool applyUiFont(GfxRenderer& r, const char*) {
+  std::string uiFont;
+  CjkScript uiCjkNeeded() const { return uiCjkScript_; }
+  const char* activeUiFontName() const { return uiFont.c_str(); }
+  bool applyUiFont(GfxRenderer& r, const char* name) {
     restoreBuiltinUiFonts(r);
+    uiFont = name;
     return true;
   }
+  void ensureLoaded(GfxRenderer& r) { refresh(r); }
   bool loadedFamilyCovers(const SdCardFontManager& m, const std::string& name, uint32_t cp) const {
     if (ttf_ && ttfFamily_ == name) return ttf_->coversCodepoint(cp);
     return m.name == name && Face{name}.coversCodepoint(cp);
@@ -328,6 +336,7 @@ struct SdCardFontSystem {
   void setUiCjkNeeded(GfxRenderer& renderer, CjkScript script);
   void releaseAllResidentFonts(GfxRenderer& renderer);
   void releaseForStorage(GfxRenderer& renderer);
+  void restoreAfterRelease(GfxRenderer& renderer);
   void restoreBuiltinUiFonts(GfxRenderer& renderer);
   void rememberLookupMapping(int primaryFontId, int sdFontId, bool companion, bool loaded);
   void lendUiFontsForLookup(GfxRenderer& renderer, int sdFontId, uint8_t pointSize, uint8_t latinPointSize);
@@ -372,6 +381,47 @@ struct SdCardFontSystem {
 };
 constexpr uint8_t UI_FALLBACK_POINT_SIZE = 12;
 """ + "".join(body(s) for s in FUNCTIONS) + r"""
+// The end of File Transfer on a board that does not restart.
+SdCardFontSystem sdFontSystem;
+bool sleeping = false;
+int locks = 0;
+enum { WIFI_MODE_NULL, WIFI_ON };
+struct {
+  int mode = WIFI_ON;
+  int getMode() const { return mode; }
+  void softAPdisconnect(bool) {}
+  void disconnect(bool) {}
+} WiFi;
+struct { void end() {} } MDNS;
+namespace pluginevents { void refreshSubscriptions() {} }
+struct RenderLock { RenderLock() { locks++; } };
+int tokenRefreshes = 0;
+int makeUiTarget(const GfxRenderer&) { return 0; }
+void refreshSharedUiThemeTokens(int) { tokenRefreshes++; }
+namespace wifistart {
+void releaseFonts(GfxRenderer& renderer);
+void reloadFonts(GfxRenderer& renderer);
+}  // namespace wifistart
+CjkScript releasedUiScript = CjkScript::None;
+bool isDeepSleepStarted() { return sleeping; }
+void silentRestart() { if (!sleeping) WiFi.mode = WIFI_MODE_NULL; }
+void delay(int) {}
+void stopDnsServer() {}
+enum class WebServerActivityState { SHUTTING_DOWN };
+struct Activity { void onExit() {} };
+struct CrossPointWebServerActivity : Activity {
+  GfxRenderer& renderer;
+  std::unique_ptr<int> webServer{};
+  WebServerActivityState state{};
+  bool mdnsActive = false, isApMode = false;
+  explicit CrossPointWebServerActivity(GfxRenderer& r) : renderer(r) {}
+  void onExit();
+};
+""" + "".join(body(s) for s in (
+    "void wifistart::releaseFonts(",
+    "void wifistart::reloadFonts(",
+    "void CrossPointWebServerActivity::onExit(",
+)) + r"""
 // The font each UI size is sent to: `base` + its own point size, or `base` alone for one shared font.
 bool uiFrom(const GfxRenderer& r, int base) {
   return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes),
@@ -487,6 +537,37 @@ void storageReleaseUnloadsEveryFont() {
       }
     }
   }
+}
+
+// A touch board goes on without a restart after a file transfer: the lists have their glyphs, the companion
+// they asked for and the UI font again. Nothing loads while Wi-Fi is on or when the device goes to sleep.
+void fontsComeBackAfterFileTransfer() {
+  for (const char* font : {"", "LatinTtf", "KanaTtf", "GreekCp", "KanaCp"}) {
+    for (const auto ui : {CjkScript::None, CjkScript::Japanese}) {
+      sdFontSystem = SdCardFontSystem();
+      GfxRenderer r;
+      strcpy(SETTINGS.uiFontFamilyName, "LatinTtf");
+      sdFontSystem.use(r, font, CjkScript::None);
+      sdFontSystem.setUiCjkNeeded(r, ui);
+      sdFontSystem.applyUiFont(r, SETTINGS.uiFontFamilyName);
+      const auto mapped = r.mapped;
+      wifistart::releaseFonts(r);
+      wifistart::releaseFonts(r);  // the server starts again after a lost connection
+      sdFontSystem.releaseForStorage(r);
+      assert(uiFromNothing(r) && sdFontSystem.uiFont.empty());
+      WiFi.mode = WIFI_ON;
+      locks = tokenRefreshes = 0;
+      wifistart::reloadFonts(r);
+      sleeping = true;
+      CrossPointWebServerActivity(r).onExit();
+      sleeping = false;
+      assert(locks == 0 && uiFromNothing(r));
+      CrossPointWebServerActivity(r).onExit();
+      assert(locks == 1 && tokenRefreshes == 1 && sdFontSystem.uiFont == "LatinTtf");
+      assert(r.mapped == mapped && sdFontSystem.uiCjkNeeded() == ui && releasedUiScript == CjkScript::None);
+    }
+  }
+  SETTINGS.uiFontFamilyName[0] = '\0';
 }
 
 // The UI fonts are sent to what draws the glyphs they lack, whatever was loaded before: every state is
@@ -613,6 +694,7 @@ int main() {
   lookupLeavesTheFontsAsTheyWere();
   theCompanionServesThePanel();
   storageReleaseUnloadsEveryFont();
+  fontsComeBackAfterFileTransfer();
   uiMappingFollowsWhatIsLoaded();
   uiSizesComeBackAfterTheCompanion();
   uiSizesAreLoadedOnce();

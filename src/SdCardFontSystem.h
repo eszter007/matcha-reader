@@ -63,6 +63,10 @@ class SdCardFontSystem {
   /// The caller holds RenderLock.
   void releaseForStorage(GfxRenderer& renderer);
 
+  /// Load what a release unloaded: the reader's fonts and the UI font. For a device that goes on
+  /// after a Wi-Fi session without a restart (wifistart::reloadFonts()). The caller holds RenderLock.
+  void restoreAfterRelease(GfxRenderer& renderer);
+
   /// The font ID of the resident reader font: the selected family, or what stands in for it
   /// (ensureSelectedLoaded()). The arguments are the saved selection, which that already resolved.
   /// Returns 0 when nothing is resident. Used by CrossPointSettings::getReaderFontId().

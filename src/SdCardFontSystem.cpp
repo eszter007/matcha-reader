@@ -641,6 +641,12 @@ void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
   applyUiFont(renderer, "");
 }
 
+void SdCardFontSystem::restoreAfterRelease(GfxRenderer& renderer) {
+  ensureLoaded(renderer);
+  // After the reader font, which has first claim on memory.
+  if (strcmp(activeUiFontName(), SETTINGS.uiFontFamilyName) != 0) applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+}
+
 const char* SdCardFontSystem::activeUiFontName() const {
 #if CROSSPOINT_VECTOR_FONTS
   if (uiTtfFailed()) return "";
