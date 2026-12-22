@@ -17,10 +17,13 @@
 namespace mangabookmarks {
 namespace {
 
-// True if there is a file at `path`, or what a stopped Storage.writeFile() left of it.
+// True if there is a file at `path`, or a complete one that a stopped Storage.writeFile() left beside it.
 bool hasFile(const std::string& path) {
-  return Storage.exists(path.c_str()) || Storage.exists((path + ".tmp").c_str()) ||
-         Storage.exists((path + ".bak").c_str());
+  if (Storage.exists(path.c_str()) || Storage.exists((path + ".bak").c_str())) return true;
+  HalFile file;
+  if (!Storage.exists((path + ".tmp").c_str()) || !Storage.openFileForRead("BKM", path + ".tmp", file)) return false;
+  char last = 0;
+  return file.size() > 0 && file.seek(file.size() - 1) && file.read(&last, 1) == 1 && last == '}';
 }
 
 bool beginsWithOwnKey(const std::string& path) {
@@ -33,9 +36,15 @@ bool beginsWithOwnKey(const std::string& path) {
 
 }  // namespace
 
+std::string sharedFile(const std::string& bookPath) {
+  std::string old = BookmarkUtil::getOldMangaBookmarkPath(bookPath);
+  if (!old.empty() && (!Storage.exists(old.c_str()) || beginsWithOwnKey(old))) old.clear();
+  return old;
+}
+
 bool takeOwnCopy(const std::string& bookPath, const char* tag) {
-  const std::string old = BookmarkUtil::getOldMangaBookmarkPath(bookPath);
-  if (old.empty() || !Storage.exists(old.c_str())) return true;
+  const std::string old = sharedFile(bookPath);
+  if (old.empty()) return true;
   const std::string own = BookmarkUtil::getBookmarkPath(bookPath);
   if (hasFile(own) || !manga::MangaBook::isMangaFolder(bookPath)) return true;
   // Under another name until it is complete: a cut copy would hide the old file.

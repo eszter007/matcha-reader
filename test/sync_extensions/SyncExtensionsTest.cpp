@@ -17,6 +17,7 @@
 #include "sync/SyncRequest.h"
 #include "util/BookmarkFile.h"
 #include "util/BookmarkUtil.h"
+#include "util/MangaBookmarks.h"
 
 // The KOSync progress client and document ids are replaced by fakes: the engine's sequencing is under test.
 std::vector<std::string> progressFetches;
@@ -263,6 +264,18 @@ void mangaVolumesHaveTheirOwnBookmarks() {
   fake::files.erase(BookmarkUtil::getBookmarkPath(one));
   assert(BookmarkFile::save(ten, {bookmark("/new", false)}));
   assert(!fake::files.contains(BookmarkUtil::getBookmarkPath(one)));
+  // Now the file is of that book alone: a volume added later does not read or copy it.
+  assert(BookmarkFile::loadChecked(one, bookmarks) == BookmarkFile::Loaded::None);
+  assert(mangabookmarks::takeOwnCopy(one, "TEST") && !fake::files.contains(BookmarkUtil::getBookmarkPath(one)));
+
+  // What a first save that was cut short left does not hide the old file.
+  fake::add(shared, "{\"bookmarks\":[{\"xpath\":\"/old\"}]}");
+  for (const char* cut : {"", "{\"own\":true,\"bookm"}) {
+    fake::files.erase(BookmarkUtil::getBookmarkPath(one));
+    fake::add(BookmarkUtil::getBookmarkPath(one) + ".tmp", cut);
+    assert(BookmarkFile::load(one, bookmarks) && bookmarks.size() == 1 && bookmarks[0].xpath == "/old");
+    assert(mangabookmarks::takeOwnCopy(one, "TEST") && fake::files.contains(BookmarkUtil::getBookmarkPath(one)));
+  }
 
   assert(BookmarkUtil::getBookmarkPath("/a/Vol. 1.epub") == "/.crosspoint/bookmarks/a_Vol. 1.json");
   assert(BookmarkUtil::getOldMangaBookmarkPath("/a/Vol. 1.epub").empty());

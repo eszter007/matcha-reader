@@ -9,6 +9,10 @@ namespace mangabookmarks {
 // The key a bookmark file begins with once no other book reads it.
 constexpr char OWN_KEY[] = "own";
 
+// The file the manga book shared in older firmware and may still read. Empty when there is none, or another book has
+// it to itself.
+std::string sharedFile(const std::string& bookPath);
+
 // Gives a manga book its own copy of the file it shared, if it has none yet. False if that failed; true for
 // anything that is not a manga book.
 bool takeOwnCopy(const std::string& bookPath, const char* tag);

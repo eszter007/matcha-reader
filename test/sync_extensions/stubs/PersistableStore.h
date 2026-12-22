@@ -15,7 +15,8 @@ struct PersistableStoreBase {
   static constexpr size_t READ_FILE_MAX_BYTES = 50000;
   static inline bool cardFails = false;  // a file that is there reads as Unreadable
   static ReadResult readDoc(const char* path, JsonDocument& doc) {
-    const auto found = fake::files.find(path);
+    auto found = fake::files.find(path);
+    if (found == fake::files.end()) found = fake::files.find(std::string(path) + ".tmp");
     if (found == fake::files.end()) return ReadResult::Missing;
     if (cardFails) return ReadResult::Unreadable;
     const bool bad =

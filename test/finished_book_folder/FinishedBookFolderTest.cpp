@@ -11,6 +11,7 @@
 #include "util/BookProgress.h"
 #include "util/BookmarkUtil.h"
 #include "util/FinishedBookFolder.h"
+#include "util/MangaBookmarks.h"
 
 namespace {
 
@@ -26,6 +27,8 @@ class FinishedBookFolderTest : public testing::Test {
   void SetUp() override {
     fake::reset();
     APP_STATE = {};
+    mangabookmarks::copiesFor.clear();
+    mangabookmarks::copied = true;
     RECENT_BOOKS = {};
     syncEngine::sleepBook.clear();
     bookinsights::insightsPath.clear();
@@ -62,6 +65,13 @@ TEST_F(FinishedBookFolderTest, FindsAFreeName) {
   EXPECT_EQ(finishedbooks::freePathFor(SRC), "/read/a (2).epub");
   fake::add("/read/a (2).epub");
   EXPECT_EQ(finishedbooks::freePathFor(SRC), "/read/a (3).epub");
+}
+
+TEST_F(FinishedBookFolderTest, KeepsBookmarksThatOtherVolumesStillRead) {
+  mangabookmarks::copied = false;
+  finishedbooks::move(SRC, DST, CACHE);
+  EXPECT_EQ(mangabookmarks::copiesFor, SRC);
+  EXPECT_TRUE(exists(DST) && exists(BookmarkUtil::getBookmarkPath(SRC)));
 }
 
 TEST_F(FinishedBookFolderTest, MovesTheBookWithItsStateAndRepointsTheStores) {

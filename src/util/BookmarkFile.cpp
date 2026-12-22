@@ -57,9 +57,12 @@ bool readSyncState(const JsonDocument& doc, BookmarkFile::SyncState& state, cons
 
 // Reads the book's own file or, for a manga volume that has none yet, the one it shared in older firmware.
 PersistableStoreBase::ReadResult readBookmarks(const std::string& bookPath, JsonDocument& doc) {
-  const auto read = PersistableStoreBase::readDoc(BookmarkUtil::getBookmarkPath(bookPath).c_str(), doc);
-  if (read != PersistableStoreBase::ReadResult::Missing) return read;
-  const std::string old = BookmarkUtil::getOldMangaBookmarkPath(bookPath);
+  using ReadResult = PersistableStoreBase::ReadResult;
+  const std::string own = BookmarkUtil::getBookmarkPath(bookPath);
+  const auto read = PersistableStoreBase::readDoc(own.c_str(), doc);
+  // Damaged without the file itself: the first save was cut short.
+  if (read != ReadResult::Missing && (read != ReadResult::Damaged || Storage.exists(own.c_str()))) return read;
+  const std::string old = mangabookmarks::sharedFile(bookPath);
   return old.empty() ? read : PersistableStoreBase::readDoc(old.c_str(), doc);
 }
 
