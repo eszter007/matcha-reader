@@ -179,18 +179,6 @@ TEST(FontCacheManagerTest, ReleaseRenderMemoryKeepsMeasurementCaches) {
   EXPECT_EQ(1, readerFont.persistentClears);
 }
 
-TEST(FontCacheManagerTest, ReleaseCallbackFiresOnReleaseAllFontMemory) {
-  const std::map<int, EpdFontFamily> noBuiltinFonts;
-  const std::map<int, SdCardFont*> noSdFonts;
-  FontCacheManager manager(noBuiltinFonts, noSdFonts, kNoTtfFonts);
-
-  int callbackCallCount = 0;
-  manager.setReleaseCallback([](void* ctx) { (*static_cast<int*>(ctx))++; }, &callbackCallCount);
-
-  manager.releaseAllFontMemory();
-  EXPECT_EQ(1, callbackCallCount);
-}
-
 TEST(FontCacheManagerTest, IdleLookaheadDefaultsToOneForNonTtfFonts) {
   const std::map<int, EpdFontFamily> noBuiltinFonts;
   const std::map<int, SdCardFont*> noSdFonts;

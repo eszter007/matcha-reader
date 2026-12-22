@@ -146,14 +146,9 @@ void SdCardFontManager::unloadExtra(const int fontId, GfxRenderer& renderer) {
 }
 
 void SdCardFontManager::unloadAll(GfxRenderer& renderer) {
-  // Remove ONLY this manager's fonts. Two managers share the renderer (the
-  // selected reader font and the JP companion, see SdCardFontSystem); the
-  // former renderer.clearSdCardFonts() here wiped the OTHER manager's
-  // streaming registration while its font-map entry and manager bookkeeping
-  // stayed intact -- observed as the selected SD font silently rendering as
-  // the built-in fallback after a JP book's companion was unloaded on entering
-  // a Latin book. removeFont() already erases both the font map and the
-  // sdCardFonts_ streaming entry for each id this manager owns.
+  // Remove ONLY this manager's fonts: others share the renderer (the selected reader font, the JP
+  // companion and the UI font, see SdCardFontSystem). removeFont() erases both the font map and the
+  // sdCardFonts_ streaming entry.
   for (auto& lf : loaded_) {
     renderer.removeFont(lf.fontId);
     // The companion slot (renderer and font cache) is re-pointed only by the caller's next
