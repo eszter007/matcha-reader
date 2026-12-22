@@ -237,6 +237,9 @@ uint16_t rotatedRunRows(const int rowPitchPx, const int startY, const int inkWid
   return static_cast<uint16_t>(std::max(1, (endPx + rowPitchPx - 1) / rowPitchPx));
 }
 
+// The most two characters of a column move apart when it is spread to its foot: an em over this.
+constexpr int MAX_SPREAD_PER_GAP_DIVISOR = 8;
+
 }  // namespace
 
 // Members are REFERENCES to layoutPages' own locals and share their names, so a rule moved in
@@ -516,44 +519,6 @@ struct VerticalParsedText::LayoutCursor {
   //     stretching it would space a two-character line down the whole page. A column oidashi
   //     pushed characters out of ends short mid-paragraph, so it is spread whatever the shortfall.
   //   - the last glyph HANGS past the foot (burasage), i.e. leftover is negative.
-  static constexpr int MAX_SPREAD_PER_GAP_DIVISOR = 8;  // em / 8
-  // Every column of a finished page at once (the per-column rule below): one pass finds each
-  // column's last glyph, a second moves only the columns that spread.
-  void spreadPageToFoot(VerticalPage& pg, const uint16_t columns) {
-    const uint16_t n = std::min<uint16_t>(columns, MAX_PAGE_COLUMNS);
-    if (n == 0) return;
-    int16_t* lastRow = o.spreadLastRow_;
-    uint16_t* lastY = o.spreadLastY_;
-    uint8_t* lastScale = o.spreadLastScale_;
-    int16_t* spread = o.spreadPx_;
-    std::fill(lastRow, lastRow + n, static_cast<int16_t>(-1));
-    for (const auto& g : pg.glyphs) {
-      if (g.column >= n || g.row <= lastRow[g.column]) continue;
-      lastRow[g.column] = g.row;
-      lastY[g.column] = g.y;
-      lastScale[g.column] = g.scale8 == 0 ? 8 : g.scale8;
-    }
-    bool any = false;
-    for (uint16_t col = 0; col < n; col++) {
-      spread[col] = 0;
-      if (lastRow[col] < 1) continue;  // nothing to spread across
-      const ColumnGeometry lastGeom =
-          lastScale[col] == 8 ? base : scaledGeometry(base, lastScale[col], o.characterSpacingPx_);
-      const int leftover = static_cast<int>(o.viewportHeight_) - (lastY[col] + lastGeom.cellPx);
-      const bool pushedOut = col < 64 && (o.oidashiColumns_ >> col) & 1u;
-      if (leftover <= 0 || (leftover >= lastGeom.rowPitchPx && !pushedOut)) continue;
-      spread[col] =
-          static_cast<int16_t>(std::min(leftover, lastRow[col] * lastGeom.cellPx / MAX_SPREAD_PER_GAP_DIVISOR));
-      any = any || spread[col] != 0;
-    }
-    if (!any) return;
-    for (auto& g : pg.glyphs) {
-      if (g.column >= n || spread[g.column] == 0) continue;
-      g.y =
-          static_cast<uint16_t>(static_cast<int>(g.y) + spread[g.column] * static_cast<int>(g.row) / lastRow[g.column]);
-    }
-  }
-
   void spreadColumnToFoot(VerticalPage& pg, const uint16_t col) {
     int lastRow = -1;
     int lastY = 0;
@@ -797,7 +762,7 @@ struct VerticalParsedText::LayoutCursor {
       closedPageSlide = !page.glyphs.empty() && page.glyphs.back().column == shiftColumn ? columnYShift : 0;
       columnYShift = 0;
       shiftColumn = UINT16_MAX;
-      spreadPageToFoot(page, column);
+      o.spreadPageToFoot(page, column);
       o.oidashiColumns_ = 0;
       o.resolveColumnX(page);
       pages.push_back(std::move(page));
@@ -2431,19 +2396,7 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
   }
 
   if (isFinalFlush) {
-    // A block still open here ends with the chapter: its end marker sits at the stream's end, which the
-    // loop never visits. Close it as finalizePendingPage() does, or it loses its rect and alignment.
-    if (inBox_) {
-      const uint16_t lastCol = lastBlockColumn(page, boxStartCol_);
-      appendBoxRectToPage(page, boxStartCol_, lastCol, /*openLeft=*/false, /*openRight=*/boxContinuedFromPrevPage_);
-      if (activeBlock_.aligns()) alignBlockColumns(page, boxStartCol_, lastCol);
-      inBox_ = false;
-      boxContinuedFromPrevPage_ = false;
-    }
-    cur.spreadPageToFoot(page, static_cast<uint16_t>(column + 1));
-    resolveColumnX(page);
-    clearColumnWidths();
-    oidashiColumns_ = 0;
+    closeLastPage(page);
     if (!page.glyphs.empty() || !anyPageEverProduced_) {
       pages.push_back(std::move(page));
       anyPageEverProduced_ = true;
@@ -2557,22 +2510,63 @@ uint16_t VerticalParsedText::lastBlockColumn(const VerticalPage& p, const uint16
   return last;
 }
 
+// Every column of a finished page at once: one pass finds each column's last glyph, a second moves only the
+// columns that spread. LayoutCursor::spreadColumnToFoot() has the rule for one column.
+void VerticalParsedText::spreadPageToFoot(VerticalPage& pg, const uint16_t columns) {
+  const uint16_t n = std::min<uint16_t>(columns, MAX_PAGE_COLUMNS);
+  if (n == 0) return;
+  int16_t* lastRow = spreadLastRow_;
+  uint16_t* lastY = spreadLastY_;
+  uint8_t* lastScale = spreadLastScale_;
+  int16_t* spread = spreadPx_;
+  std::fill(lastRow, lastRow + n, static_cast<int16_t>(-1));
+  for (const auto& g : pg.glyphs) {
+    if (g.column >= n || g.row <= lastRow[g.column]) continue;
+    lastRow[g.column] = g.row;
+    lastY[g.column] = g.y;
+    lastScale[g.column] = g.scale8 == 0 ? 8 : g.scale8;
+  }
+  const ColumnGeometry base{.cellPx = boxGeomCellPx_, .rowPitchPx = boxGeomRowPitchPx_};
+  bool any = false;
+  for (uint16_t col = 0; col < n; col++) {
+    spread[col] = 0;
+    if (lastRow[col] < 1) continue;  // nothing to spread across
+    const ColumnGeometry lastGeom =
+        lastScale[col] == 8 ? base : scaledGeometry(base, lastScale[col], characterSpacingPx_);
+    const int leftover = static_cast<int>(viewportHeight_) - (lastY[col] + lastGeom.cellPx);
+    const bool pushedOut = col < 64 && (oidashiColumns_ >> col) & 1u;
+    if (leftover <= 0 || (leftover >= lastGeom.rowPitchPx && !pushedOut)) continue;
+    spread[col] = static_cast<int16_t>(std::min(leftover, lastRow[col] * lastGeom.cellPx / MAX_SPREAD_PER_GAP_DIVISOR));
+    any = any || spread[col] != 0;
+  }
+  if (!any) return;
+  for (auto& g : pg.glyphs) {
+    if (g.column >= n || spread[g.column] == 0) continue;
+    g.y = static_cast<uint16_t>(static_cast<int>(g.y) + spread[g.column] * static_cast<int>(g.row) / lastRow[g.column]);
+  }
+}
+
+// A block still open here ends with the page: its end marker sits past the last character, which the layout
+// loop never visits, and it would lose its rect and alignment.
+void VerticalParsedText::closeLastPage(VerticalPage& page) {
+  if (inBox_) {
+    const uint16_t lastCol = lastBlockColumn(page, boxStartCol_);
+    appendBoxRectToPage(page, boxStartCol_, lastCol, /*openLeft=*/false, /*openRight=*/boxContinuedFromPrevPage_);
+    if (activeBlock_.aligns()) alignBlockColumns(page, boxStartCol_, lastCol);
+    inBox_ = false;
+    boxContinuedFromPrevPage_ = false;
+  }
+  spreadPageToFoot(page, static_cast<uint16_t>(pendingColumn_ + 1));
+  resolveColumnX(page);
+  clearColumnWidths();
+  oidashiColumns_ = 0;
+}
+
 bool VerticalParsedText::finalizePendingPage(VerticalPage& out) {
   if (!pendingPageValid_) return false;
   pendingPageValid_ = false;  // next layoutPages() call starts a fresh page either way
   if (pendingPage_.glyphs.empty()) return false;
-  // Chapter ended while inside a box (end marker carried past the last batch, or a truncated
-  // chapter): close the rect on this final page so the border isn't silently dropped.
-  if (inBox_) {
-    const uint16_t lastCol = lastBlockColumn(pendingPage_, boxStartCol_);
-    appendBoxRectToPage(pendingPage_, boxStartCol_, lastCol, /*openLeft=*/false,
-                        /*openRight=*/boxContinuedFromPrevPage_);
-    if (activeBlock_.aligns()) alignBlockColumns(pendingPage_, boxStartCol_, lastCol);
-    inBox_ = false;
-    boxContinuedFromPrevPage_ = false;
-  }
-  resolveColumnX(pendingPage_);
-  clearColumnWidths();
+  closeLastPage(pendingPage_);
   out = std::move(pendingPage_);
   anyPageEverProduced_ = true;  // set, NOT reset -- see the header doc comment
   return true;

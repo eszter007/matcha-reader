@@ -655,6 +655,9 @@ class VerticalParsedText {
   int columnXDelta(const uint16_t (&widths)[MAX_PAGE_COLUMNS], const VerticalGlyph& g) const;
   // Moves every glyph of a finished page to its column's real place.
   void resolveColumnX(VerticalPage& p) const;
+  void spreadPageToFoot(VerticalPage& pg, uint16_t columns);
+  // The end of the chapter's last page, or of one that something else follows (an image page).
+  void closeLastPage(VerticalPage& page);
   void clearColumnWidths();
   void alignBlockColumns(VerticalPage& p, uint16_t startCol, uint16_t endCol) const;
   static uint16_t lastBlockColumn(const VerticalPage& p, uint16_t startCol);

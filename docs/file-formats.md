@@ -872,6 +872,12 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 178
+
+No change to the records. On a page before an image page, a column that a mark or a bracket made shorter is spread to
+the foot, as on other pages. It could also loosen a short line at the top of the page after the image. Text offsets
+are the same as before. Cached chapters are laid out again.
+
 ### Version 176
 
 No change to the records. A Latin phrase that is split over two columns or pages gives each part the text offset of

@@ -175,7 +175,8 @@ namespace {
 // page that starts with one starts there. Text larger than the rest of its column starts the next one.
 // A list marker in a table cell starts below text of another size.
 // A mark at the foot stays clear of the sideways word before it, and a long Latin phrase is cut at a space.
-constexpr uint8_t VSECTION_FILE_VERSION = 176;
+// v178: no format change. The columns of a page before an image are spread to the foot like those of any other page.
+constexpr uint8_t VSECTION_FILE_VERSION = 178;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.

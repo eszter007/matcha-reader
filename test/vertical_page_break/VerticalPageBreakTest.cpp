@@ -87,6 +87,33 @@ TEST(VerticalPageBreak, ShortenedColumnSpreadsAtMostAnEighthEmPerGap) {
     EXPECT_LE(ys[i] - ys[i - 1], fullPitch + EM / 8 + 1) << "gap " << i;  // +1: rounding
 }
 
+TEST(VerticalPageBreak, APageBeforeAnImageSpreadsItsColumnsLikeTheLastPage) {
+  // た。…… moves to the second column as one and leaves the first three rows short.
+  const std::string paragraph = "あいうえおかきた。……と";
+  const auto lastPage = layout({paragraph});
+  ASSERT_EQ(lastPage.size(), 1u);
+
+  GfxRenderer renderer;
+  VerticalParsedText text(renderer, 0, VIEWPORT_W, VIEWPORT_H);
+  text.addParagraph(paragraph);
+  ASSERT_TRUE(text.layoutPages(nullptr, nullptr, /*isFinalFlush=*/false).empty());
+  text.reset();
+  VerticalPage beforeImage;
+  ASSERT_TRUE(text.finalizePendingPage(beforeImage));
+  const auto tops = [](const VerticalPage& page) {
+    std::vector<int> ys;
+    for (const auto& g : page.glyphs) ys.push_back(g.y);
+    return ys;
+  };
+  EXPECT_EQ(tops(beforeImage), tops(lastPage[0]));
+
+  // The page after the image starts on its own: its short line is not spread.
+  text.addParagraph("さしす");
+  const auto after = text.layoutPages();
+  ASSERT_EQ(after.size(), 1u);
+  EXPECT_EQ(tops(after[0]), tops(layout({"さしす"})[0]));
+}
+
 TEST(VerticalPageBreak, OpeningBracketNeverEndsAColumn) {
   // Each case puts 「 on the last row of the first column.
   for (const char* paragraph : {"あいうえおかきくけ「こ」", "あいうえおかきく。「こ」", "あいうえおかきく、「こ」",
