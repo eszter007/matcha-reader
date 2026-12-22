@@ -1280,6 +1280,17 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   int lastBaseWidth = 0;
   int lastBaseTop = 0;
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
+  // The size of the last letter, which its marks take too: half for SUP/SUB, 3/4 for a small cap.
+  const bool isSupSub = EpdFontFamily::isSupSub(style);
+  int scaleNum = isSupSub ? scaledGlyph::SUP_SUB_SCALE_NUM : 1;
+  int scaleDen = isSupSub ? scaledGlyph::SUP_SUB_SCALE_DEN : 1;
+  const auto drawGlyph = [&](const EpdFontFamily& font, const uint32_t cp, const int glyphX, const int glyphY) {
+    if (scaleDen != 1) {
+      renderCharScaled(*this, renderMode, font, cp, glyphX, glyphY, black, style, scaleNum, scaleDen);
+    } else {
+      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, glyphX, glyphY, black, style);
+    }
+  };
 
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
     fontCacheManager_->recordText(renderedText, resolvedFontId, style);
@@ -1315,11 +1326,14 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       const EpdGlyph* combiningGlyph = markGlyph(font, cp, style, markScratch);
       if (!combiningGlyph) continue;
       const auto anchor = combiningMark::anchorFor(cp);
-      const int raiseBy =
-          combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
-      const int combiningX = combiningMark::anchorOver(anchor, lastBaseX, lastBaseLeft, lastBaseWidth,
-                                                       combiningGlyph->left, combiningGlyph->width);
-      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, combiningX, yPos - raiseBy, black, style);
+      // Sizes and offsets as renderCharScaled() rounds them.
+      const auto offset = [&](const int value) { return value * scaleNum / scaleDen; };
+      const auto extent = [&](const int value) { return scaledGlyph::scaledExtent(value, scaleNum, scaleDen); };
+      const int raiseBy = combiningMark::raiseAboveBase(anchor, offset(combiningGlyph->top),
+                                                        extent(combiningGlyph->height), offset(lastBaseTop));
+      const int combiningX = combiningMark::anchorOver(anchor, lastBaseX, offset(lastBaseLeft), extent(lastBaseWidth),
+                                                       offset(combiningGlyph->left), extent(combiningGlyph->width));
+      drawGlyph(font, cp, combiningX, yPos - raiseBy);
       continue;
     }
 
@@ -1349,7 +1363,6 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     int dy = shaped.dy;
     shaped.reset();
 
-    const bool isSupSub = EpdFontFamily::isSupSub(style);
     if (isSupSub) {
       // Halve the advance so the cursor advances by the same amount the scaled glyph
       // actually occupies, keeping spacing correct without needing a separate smaller font.
@@ -1359,16 +1372,13 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     }
 
     if (smallCap) prevAdvanceFP = smallCapAdvanceFP(prevAdvanceFP);
-
-    if (isSupSub) {
-      // yPos already carries the vertical offset applied by TextBlock::render().
-      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style);
-    } else if (smallCap) {
-      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style,
-                       scaledGlyph::SMALL_CAPS_SCALE_NUM, scaledGlyph::SMALL_CAPS_SCALE_DEN);
-    } else {
-      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style);
+    if (!isSupSub) {
+      scaleNum = smallCap ? scaledGlyph::SMALL_CAPS_SCALE_NUM : 1;
+      scaleDen = smallCap ? scaledGlyph::SMALL_CAPS_SCALE_DEN : 1;
     }
+
+    // For SUP/SUB, yPos already carries the vertical offset applied by TextBlock::render().
+    drawGlyph(font, cp, lastBaseX + dx, yPos + dy);
     prevCp = cp;
   }
 }
