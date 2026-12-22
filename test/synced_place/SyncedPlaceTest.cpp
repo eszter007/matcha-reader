@@ -48,6 +48,24 @@ class SyncedPlaceTest : public testing::Test {
   int percent = -1;
 };
 
+TEST(ProgressFileTest, AFailedSaveKeepsTheOldPosition) {
+  const uint8_t first[] = {1, 0, 2, 0, 9, 0, 1, 0, 30};
+  const uint8_t second[] = {3, 0, 4, 0, 9, 0, 1, 0, 40};
+  for (const bool close : {false, true}) {
+    fake::reset();
+    ASSERT_TRUE(ProgressFile::writeAtomic("/cache", first, sizeof(first)));
+    (close ? fake::failClosePath : fake::failWritePath) = "/cache/progress.bin.tmp";
+    EXPECT_FALSE(ProgressFile::writeAtomic("/cache", second, sizeof(second)));
+    EXPECT_EQ(ProgressFile::readSavedSpot("/cache").spine, 1);
+    EXPECT_FALSE(Storage.exists("/cache/progress.bin.tmp"));
+    fake::failClosePath.clear();
+    fake::failWritePath.clear();
+    EXPECT_TRUE(ProgressFile::writeAtomic("/cache", second, sizeof(second)));
+    EXPECT_EQ(ProgressFile::readSavedSpot("/cache").spine, 3);
+  }
+  fake::reset();
+}
+
 TEST(SyncedPlaceAheadTest, ChapterThenOffsetThenShareOfThePages) {
   SavedSpot spot;
   spot.valid = true;
