@@ -227,6 +227,8 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
              ((isManga && bookmarkNameEndsInFolder(newBookPath)) || sharesBookmarks(newBookPath))) ||
             // Its bookmarks were set aside for another book of this rename.
             (oldMarksTaken && Storage.exists((oldMarks + ASIDE_SUFFIX).c_str())) ||
+            // Another book of this rename had its bookmarks under that name: the rollback needs it free.
+            (moved.contains(OLD_NAME + newMarks) && Storage.exists(oldMarks.c_str())) ||
             // Another book of this rename has brought its own bookmarks to that name.
             (moved.contains(newMarks) && !moved.contains(OLD_NAME + oldMarks) && Storage.exists(oldMarks.c_str()))) {
           LOG_ERR(logTag, "Another book uses the state of %s", newBookPath.c_str());

@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <CardFiles.h>
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -1407,7 +1408,7 @@ HttpDownloader::DownloadError PluginCatalogActivity::downloadBundle(const Item& 
   // ponytail: a failed swap mid-loop leaves a mixed old/new bundle; a
   // directory-level swap would close that, at the cost of copying the tree.
   for (size_t i = 0; i < staged.size(); i++) {
-    if (!Storage.replaceFile((staged[i] + ".new").c_str(), staged[i].c_str())) {
+    if (!cardfiles::replaceFile(staged[i] + ".new", staged[i])) {
       LOG_ERR("PCAT", "bundle swap failed: %s", staged[i].c_str());
       for (size_t j = i; j < staged.size(); j++) Storage.remove((staged[j] + ".new").c_str());
       complete = true;  // already-swapped files stay; the rollback must not touch them
