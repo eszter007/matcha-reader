@@ -99,9 +99,9 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
 
   s.valueSetter = [sdFamilyNames, bookFontIndex](uint8_t v) {
     if (CrossPointSettings::bookFontAvailable()) {
-      if (v > bookFontIndex) return;
+      if (v > bookFontIndex) return true;
       SETTINGS.publisherFonts = v == bookFontIndex ? 1 : 0;
-      if (v == bookFontIndex) return;
+      if (v == bookFontIndex) return true;
     }
     if (v < CrossPointSettings::BUILTIN_FONT_COUNT) {
       SETTINGS.fontFamily = v;
@@ -113,6 +113,7 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
         SETTINGS.sdFontFamilyName[sizeof(SETTINGS.sdFontFamilyName) - 1] = '\0';
       }
     }
+    return true;
   };
 
   return s;
@@ -158,6 +159,7 @@ inline SettingInfo buildFontSizeSetting(const SdCardFontRegistry* registry) {
 
   s.valueSetter = [sizes](uint8_t v) {
     if (v < sizes.size()) SETTINGS.fontPointSize = sizes[v];
+    return true;
   };
 
   return s;
@@ -212,10 +214,11 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
     s.valueSetter = [folderNames](uint8_t v) {
       if (v == 0 || v > folderNames.size()) {
         SETTINGS.dictionaryName[0] = '\0';
-        return;
+        return true;
       }
       strncpy(SETTINGS.dictionaryName, folderNames[v - 1].c_str(), sizeof(SETTINGS.dictionaryName) - 1);
       SETTINGS.dictionaryName[sizeof(SETTINGS.dictionaryName) - 1] = '\0';
+      return true;
     };
   }
 
@@ -341,8 +344,13 @@ inline void setLongPressMenuFromDisplayValue(const uint8_t displayValue) {
 }
 
 inline SettingInfo buildLongPressMenuSetting() {
-  return SettingInfo::DynamicEnum(StrId::STR_LONG_PRESS_MENU, buildLongPressMenuValues(), longPressMenuDisplayValue,
-                                  setLongPressMenuFromDisplayValue, "longPressMenuFunction", StrId::STR_CAT_SHORTCUTS);
+  return SettingInfo::DynamicEnum(
+      StrId::STR_LONG_PRESS_MENU, buildLongPressMenuValues(), longPressMenuDisplayValue,
+      [](const uint8_t v) {
+        setLongPressMenuFromDisplayValue(v);
+        return true;
+      },
+      "longPressMenuFunction", StrId::STR_CAT_SHORTCUTS);
 }
 
 // Side-button and Power + Up/Down actions, indexed by stored SIDE_BUTTON_ACTION value.

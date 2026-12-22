@@ -79,11 +79,13 @@ struct SettingInfo {
   size_t stringOffset = 0;
   size_t stringMaxLen = 0;
 
-  // Dynamic accessors (for settings stored outside CrossPointSettings, e.g. KOReaderCredentialStore)
+  // Dynamic accessors (for settings stored outside CrossPointSettings, e.g. KOReaderCredentialStore).
+  // A setter returns false when its own store could not be saved; one that changes SETTINGS leaves
+  // the save to the caller and returns true.
   std::function<uint8_t()> valueGetter;
-  std::function<void(uint8_t)> valueSetter;
+  std::function<bool(uint8_t)> valueSetter;
   std::function<std::string()> stringGetter;
-  std::function<void(const std::string&)> stringSetter;
+  std::function<bool(const std::string&)> stringSetter;
 
   SettingInfo& withObfuscated() {
     obfuscated = true;
@@ -210,7 +212,7 @@ struct SettingInfo {
   }
 
   static SettingInfo DynamicEnum(StrId nameId, std::vector<StrId> values, std::function<uint8_t()> getter,
-                                 std::function<void(uint8_t)> setter, const char* key = nullptr,
+                                 std::function<bool(uint8_t)> setter, const char* key = nullptr,
                                  StrId category = StrId::STR_NONE_OPT) {
     SettingInfo s;
     s.nameId = nameId;
@@ -224,7 +226,7 @@ struct SettingInfo {
   }
 
   static SettingInfo DynamicString(StrId nameId, std::function<std::string()> getter,
-                                   std::function<void(const std::string&)> setter, const char* key = nullptr,
+                                   std::function<bool(const std::string&)> setter, const char* key = nullptr,
                                    StrId category = StrId::STR_NONE_OPT) {
     SettingInfo s;
     s.nameId = nameId;

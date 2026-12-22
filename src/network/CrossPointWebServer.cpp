@@ -1898,6 +1898,7 @@ void CrossPointWebServer::handlePostSettings() {
   }
 
   int applied = 0;
+  bool saved = true;
   for (const auto& s : settings) {
     if (!s.key || s.webHidden) continue;
     if (!doc[s.key].is<JsonVariant>()) continue;
@@ -1920,7 +1921,7 @@ void CrossPointWebServer::handlePostSettings() {
           if (s.valuePtr) {
             SETTINGS.*(s.valuePtr) = stored;
           } else if (s.valueSetter) {
-            s.valueSetter(stored);
+            saved = s.valueSetter(stored) && saved;
           }
           applied++;
         }
@@ -1939,7 +1940,7 @@ void CrossPointWebServer::handlePostSettings() {
       case SettingType::STRING: {
         const std::string val = doc[s.key].as<std::string>();
         if (s.stringSetter) {
-          s.stringSetter(val);
+          saved = s.stringSetter(val) && saved;
         } else if (s.stringMaxLen > 0) {
           char* ptr = reinterpret_cast<char*>(&SETTINGS) + s.stringOffset;
           strncpy(ptr, val.c_str(), s.stringMaxLen - 1);
@@ -1953,7 +1954,8 @@ void CrossPointWebServer::handlePostSettings() {
     }
   }
 
-  if (!SETTINGS.saveToFile()) {
+  saved = SETTINGS.saveToFile() && saved;
+  if (!saved) {
     server->send(500, "text/plain", NOT_SAVED);
     return;
   }

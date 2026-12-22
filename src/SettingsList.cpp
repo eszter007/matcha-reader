@@ -339,7 +339,7 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
              gemini::readKey(key);
              return key;
            },
-           [](const std::string& v) { gemini::writeKey(v); }, "geminiApiKey", StrId::STR_TRANSLATION_SETTINGS)
+           [](const std::string& v) { return gemini::writeKey(v); }, "geminiApiKey", StrId::STR_TRANSLATION_SETTINGS)
            .withObfuscated());
   emit(SettingInfo::DynamicEnum(
       StrId::STR_GEMINI_MODEL,
@@ -347,17 +347,16 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
       [] { return static_cast<uint8_t>(gemini::modelChoice()); },
       [](const uint8_t v) {
         // Custom takes its name from the field below.
-        if (v == static_cast<uint8_t>(gemini::ModelChoice::Default)) gemini::writeModel("");
-        if (v == static_cast<uint8_t>(gemini::ModelChoice::Lite)) gemini::writeModel(gemini::LITE_MODEL);
+        if (v == static_cast<uint8_t>(gemini::ModelChoice::Default)) return gemini::writeModel("");
+        if (v == static_cast<uint8_t>(gemini::ModelChoice::Lite)) return gemini::writeModel(gemini::LITE_MODEL);
+        return true;
       },
       "geminiModelChoice", StrId::STR_TRANSLATION_SETTINGS));
   emit(SettingInfo::DynamicString(
       StrId::STR_GEMINI_CUSTOM_MODEL,
       [] { return gemini::modelChoice() == gemini::ModelChoice::Custom ? gemini::readModel() : std::string(); },
-      [](const std::string& v) {
-        if (!v.empty()) gemini::writeModel(v);
-      },
-      "geminiCustomModel", StrId::STR_TRANSLATION_SETTINGS));
+      [](const std::string& v) { return v.empty() || gemini::writeModel(v); }, "geminiCustomModel",
+      StrId::STR_TRANSLATION_SETTINGS));
   {
     std::vector<StrId> labels;
     labels.reserve(gemini::TARGET_LANGUAGE_COUNT + 1);
@@ -369,7 +368,7 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
   // Used when Translate To is Custom.
   emit(SettingInfo::DynamicString(
       StrId::STR_XLAT_CUSTOM_LANGUAGE, [] { return gemini::readCustomLanguage(); },
-      [](const std::string& v) { gemini::writeCustomLanguage(v); }, "translationCustomLanguage",
+      [](const std::string& v) { return gemini::writeCustomLanguage(v); }, "translationCustomLanguage",
       StrId::STR_TRANSLATION_SETTINGS));
 
   // --- KOReader Sync (web-only, uses KOReaderCredentialStore) ---
@@ -377,14 +376,14 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
       StrId::STR_KOREADER_USERNAME, [] { return KOREADER_STORE.getUsername(); },
       [](const std::string& v) {
         KOREADER_STORE.setCredentials(v, KOREADER_STORE.getPassword());
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koUsername", StrId::STR_KOREADER_SYNC));
   emit(SettingInfo::DynamicString(
            StrId::STR_KOREADER_PASSWORD, [] { return KOREADER_STORE.getPassword(); },
            [](const std::string& v) {
              KOREADER_STORE.setCredentials(KOREADER_STORE.getUsername(), v);
-             KOREADER_STORE.saveToFile();
+             return KOREADER_STORE.saveToFile();
            },
            "koPassword", StrId::STR_KOREADER_SYNC)
            .withObfuscated());
@@ -392,21 +391,21 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
       StrId::STR_SYNC_SERVER_URL, [] { return KOREADER_STORE.getServerUrl(); },
       [](const std::string& v) {
         KOREADER_STORE.setServerUrl(v);
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koServerUrl", StrId::STR_KOREADER_SYNC));
   emit(SettingInfo::DynamicString(
       StrId::STR_KOREADER_CUSTOM_HEADER_1_NAME, [] { return KOREADER_STORE.getCustomHeaders()[0].name; },
       [](const std::string& v) {
         KOREADER_STORE.setCustomHeader(0, v, KOREADER_STORE.getCustomHeaders()[0].value);
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koHeader1Name", StrId::STR_KOREADER_SYNC));
   emit(SettingInfo::DynamicString(
            StrId::STR_KOREADER_CUSTOM_HEADER_1_VALUE, [] { return KOREADER_STORE.getCustomHeaders()[0].value; },
            [](const std::string& v) {
              KOREADER_STORE.setCustomHeader(0, KOREADER_STORE.getCustomHeaders()[0].name, v);
-             KOREADER_STORE.saveToFile();
+             return KOREADER_STORE.saveToFile();
            },
            "koHeader1Value", StrId::STR_KOREADER_SYNC)
            .withObfuscated());
@@ -414,14 +413,14 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
       StrId::STR_KOREADER_CUSTOM_HEADER_2_NAME, [] { return KOREADER_STORE.getCustomHeaders()[1].name; },
       [](const std::string& v) {
         KOREADER_STORE.setCustomHeader(1, v, KOREADER_STORE.getCustomHeaders()[1].value);
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koHeader2Name", StrId::STR_KOREADER_SYNC));
   emit(SettingInfo::DynamicString(
            StrId::STR_KOREADER_CUSTOM_HEADER_2_VALUE, [] { return KOREADER_STORE.getCustomHeaders()[1].value; },
            [](const std::string& v) {
              KOREADER_STORE.setCustomHeader(1, KOREADER_STORE.getCustomHeaders()[1].name, v);
-             KOREADER_STORE.saveToFile();
+             return KOREADER_STORE.saveToFile();
            },
            "koHeader2Value", StrId::STR_KOREADER_SYNC)
            .withObfuscated());
@@ -430,7 +429,7 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
       [] { return static_cast<uint8_t>(KOREADER_STORE.getServerType()); },
       [](uint8_t v) {
         KOREADER_STORE.setServerType(static_cast<KOReaderServerType>(v));
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koServerType", StrId::STR_KOREADER_SYNC));
   emit(SettingInfo::DynamicEnum(
@@ -438,7 +437,7 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
       [] { return static_cast<uint8_t>(KOREADER_STORE.getMatchMethod()); },
       [](uint8_t v) {
         KOREADER_STORE.setMatchMethod(static_cast<DocumentMatchMethod>(v));
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koMatchMethod", StrId::STR_KOREADER_SYNC));
   emit(SettingInfo::DynamicEnum(
@@ -446,7 +445,7 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
       [] { return static_cast<uint8_t>(KOREADER_STORE.getSendMetadata()); },
       [](uint8_t v) {
         KOREADER_STORE.setSendMetadata(v != 0);
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koSendMetadata", StrId::STR_KOREADER_SYNC));
   emit(SettingInfo::DynamicEnum(
@@ -454,25 +453,25 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
       [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncBehavior()); },
       [](uint8_t v) {
         KOREADER_STORE.setSyncBehavior(static_cast<KOReaderSyncBehavior>(v));
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koSyncBehavior", StrId::STR_KOREADER_SYNC));
   emit(SettingInfo::DynamicEnum(
       StrId::STR_SYNC_CLIPPINGS, {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
       [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncClippings()); },
       [](uint8_t v) {
-        if (KOREADER_STORE.getSyncClippings() == (v != 0)) return;
+        if (KOREADER_STORE.getSyncClippings() == (v != 0)) return true;
         KOREADER_STORE.setSyncClippings(v != 0);
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koSyncClippings", StrId::STR_KOREADER_SYNC));
   emit(SettingInfo::DynamicEnum(
       StrId::STR_SYNC_ON_SLEEP, {StrId::STR_STATE_OFF, StrId::STR_STATE_ON},
       [] { return static_cast<uint8_t>(KOREADER_STORE.getSyncOnSleep()); },
       [](uint8_t v) {
-        if (KOREADER_STORE.getSyncOnSleep() == (v != 0)) return;
+        if (KOREADER_STORE.getSyncOnSleep() == (v != 0)) return true;
         KOREADER_STORE.setSyncOnSleep(v != 0);
-        KOREADER_STORE.saveToFile();
+        return KOREADER_STORE.saveToFile();
       },
       "koSyncOnSleep", StrId::STR_KOREADER_SYNC));
   // --- Status Bar Settings (web-only, uses StatusBarSettingsActivity) ---

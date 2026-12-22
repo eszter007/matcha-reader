@@ -220,15 +220,17 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
     // Book Language: for any text book, since its point is a book whose tag is wrong or missing
     // (a Chinese EPUB tagged en gets no lookup, no CJK font and no vertical text until re-tagged).
     if (!mangaMode && finishOnBack && languageState >= 0) {
-      readerSettings.insert(
-          readerSettings.begin() + 1,
-          SettingInfo::DynamicEnum(
-              StrId::STR_BOOK_LANGUAGE,
-              {StrId::STR_BOOK_LANG_AUTO, StrId::STR_BOOK_LANG_JA, StrId::STR_BOOK_LANG_ZH_HANS,
-               StrId::STR_BOOK_LANG_ZH_HANT, StrId::STR_BOOK_LANG_YUE},
-              [this] { return static_cast<uint8_t>(languageState); },
-              [this](const uint8_t v) { languageState = static_cast<int8_t>(v % cjk::LANGUAGE_CHOICE_COUNT); }, nullptr,
-              StrId::STR_CAT_READER));
+      readerSettings.insert(readerSettings.begin() + 1,
+                            SettingInfo::DynamicEnum(
+                                StrId::STR_BOOK_LANGUAGE,
+                                {StrId::STR_BOOK_LANG_AUTO, StrId::STR_BOOK_LANG_JA, StrId::STR_BOOK_LANG_ZH_HANS,
+                                 StrId::STR_BOOK_LANG_ZH_HANT, StrId::STR_BOOK_LANG_YUE},
+                                [this] { return static_cast<uint8_t>(languageState); },
+                                [this](const uint8_t v) {
+                                  languageState = static_cast<int8_t>(v % cjk::LANGUAGE_CHOICE_COUNT);
+                                  return true;
+                                },
+                                nullptr, StrId::STR_CAT_READER));
     }
     // Below Text Settings and Book Language, as Settings lists it below Text Settings.
     const int dictionaryAt = (mangaMode ? 0 : 1) + (!mangaMode && finishOnBack && languageState >= 0 ? 1 : 0);
