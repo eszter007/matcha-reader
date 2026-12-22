@@ -59,3 +59,23 @@ void StagedFile::recover(const std::string& path, const std::string& temp, bool 
   }
   if (!Storage.recoverWrittenFile(path.c_str())) LOG_ERR("STAGE", "Failed to recover %s", path.c_str());
 }
+
+bool StagedFile::save(const char* module, const std::string& path, const void* data, const size_t size) {
+  StagedFile file;
+  if (!file.open(module, path, path + ".tmp")) {
+    LOG_ERR(module, "Failed to open the temp file of %s", path.c_str());
+    return false;
+  }
+  file.put(data, size);
+  return file.commit();
+}
+
+bool StagedFile::putBack(const std::string& path) {
+  // A file that is there but does not open now is newer than its backup.
+  return Storage.exists((path + ".bak").c_str()) && !Storage.exists(path.c_str()) &&
+         Storage.recoverWrittenFile(path.c_str());
+}
+
+bool StagedFile::openForRead(const char* module, const std::string& path, HalFile& file) {
+  return Storage.openFileForRead(module, path, file) || (putBack(path) && Storage.openFileForRead(module, path, file));
+}

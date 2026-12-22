@@ -7,6 +7,7 @@
 #include <Memory.h>
 #include <Print.h>
 #include <Serialization.h>
+#include <StagedFile.h>
 
 #include <cstddef>
 #include <cstring>
@@ -93,7 +94,7 @@ void ReaderBookSettings::applyPrefs(const Prefs& prefs) {
 
 bool ReaderBookSettings::loadPrefs(const Epub& epub, Prefs& out) {
   const std::string path = epub.getCachePath() + PREFS_FILE;
-  if (!Storage.exists(path.c_str())) return false;
+  if (!Storage.exists(path.c_str()) && !StagedFile::putBack(path)) return false;
   HalFile f;
   if (!Storage.openFileForRead("ERS", path, f)) return false;
   uint8_t version = 0;
@@ -110,10 +111,14 @@ bool ReaderBookSettings::loadPrefs(const Epub& epub, Prefs& out) {
 
 void ReaderBookSettings::savePrefs(const Epub& epub, const Prefs& prefs) {
   const std::string path = epub.getCachePath() + PREFS_FILE;
-  HalFile f;
-  if (!Storage.openFileForWrite("ERS", path, f)) return;
-  serialization::writePod(f, PREFS_VERSION);
-  f.write(reinterpret_cast<const uint8_t*>(&prefs), sizeof(prefs));
+  StagedFile f;
+  if (!f.open("ERS", path, path + ".tmp")) {
+    LOG_ERR("ERS", "Cannot save book settings");
+    return;
+  }
+  f.put(&PREFS_VERSION, sizeof(PREFS_VERSION));
+  f.put(&prefs, sizeof(prefs));
+  f.commit();
 }
 
 void ReaderBookSettings::pinPrefs(const Epub& epub) {
@@ -229,7 +234,7 @@ void ReaderBookSettings::loadLanguage(const Epub& epub) {
   languageChoice = cjk::LANG_AUTO;
   sniffedLanguage = 0;
   HalFile f;
-  if (!Storage.openFileForRead("ERS", (epub.getCachePath() + LANGUAGE_FILE).c_str(), f)) return;
+  if (!StagedFile::openForRead("ERS", epub.getCachePath() + LANGUAGE_FILE, f)) return;
   uint8_t data[3] = {0, 0, 0};
   const int n = f.read(data, sizeof(data));
   if (n < 1) return;
@@ -239,13 +244,8 @@ void ReaderBookSettings::loadLanguage(const Epub& epub) {
 }
 
 void ReaderBookSettings::saveLanguage(const Epub& epub) const {
-  HalFile f;
-  if (!Storage.openFileForWrite("ERS", (epub.getCachePath() + LANGUAGE_FILE).c_str(), f)) {
-    LOG_ERR("ERS", "Cannot save language choice");
-    return;
-  }
   const uint8_t data[3] = {languageChoice, sniffedLanguage, LANGUAGE_SNIFF_VERSION};
-  f.write(data, sizeof(data));
+  StagedFile::save("ERS", epub.getCachePath() + LANGUAGE_FILE, data, sizeof(data));
 }
 
 void ReaderBookSettings::sniffLanguage(const Epub& epub, const int spine) {

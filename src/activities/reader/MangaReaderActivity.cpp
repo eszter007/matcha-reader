@@ -11,6 +11,7 @@
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <Logging.h>
 #include <Memory.h>
 #include <ResidentFiles.h>
 #include <Utf8.h>

@@ -1,7 +1,7 @@
 #include "ReadingPace.h"
 
 #include <HalStorage.h>
-#include <Logging.h>
+#include <StagedFile.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -84,11 +84,6 @@ void ReadingPace::load(const std::string& path) {
 
 void ReadingPace::save(const std::string& path) const {
   if (pages_ == 0) return;
-  HalFile f;
-  if (!Storage.openFileForWrite("PACE", path.c_str(), f)) {
-    LOG_ERR("PACE", "Cannot save reading pace");
-    return;
-  }
   uint8_t data[32];
   memcpy(data, MAGIC, sizeof(MAGIC));
   memcpy(data + 4, &pages_, 4);
@@ -98,5 +93,5 @@ void ReadingPace::save(const std::string& path) const {
   memcpy(data + 20, &charSeconds_, 4);
   memcpy(data + 24, &chars_, 4);
   memcpy(data + 28, &rawSeconds_, 4);
-  f.write(data, sizeof(data));
+  StagedFile::save("PACE", path, data, sizeof(data));
 }
