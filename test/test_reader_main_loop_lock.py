@@ -165,7 +165,6 @@ struct FootnoteEntry {
   std::string href = "notes.xhtml#a";
 };
 using SectionNotes = std::vector<std::pair<uint16_t, FootnoteEntry>>;
-bool inputHeld() { return false; }
 struct {
   int orientation = 0;
   bool touchReaderControls = true;
@@ -205,6 +204,7 @@ const PageLink* linkAtPoint(const std::vector<PageLink>& links, int, int, int, i
 }
 namespace ReaderUtils {
 bool isInTouchMenuZone(int, int, int) { return false; }
+bool inputHeld() { return false; }
 }  // namespace ReaderUtils
 
 struct Chapter {
