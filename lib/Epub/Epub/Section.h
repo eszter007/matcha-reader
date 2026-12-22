@@ -108,7 +108,7 @@ class Section final : public PagedChapter {
   // Returns false (empty out) for pre-table files or on any read error.
   bool loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const override;
   // Read a page straight from the committed file with a LOCAL handle -- no currentPage, no
-  // member file handle, no build state. That is what makes it safe from the render task's
+  // member file handle, and of a build only whether one runs. That is what makes it safe from the render task's
   // background image warm while the loop task owns the build. Returns nullptr if the
   // committed file doesn't have that page yet.
   std::unique_ptr<Page> loadPageAt(int page, bool* lowMemory = nullptr) const;

@@ -95,6 +95,51 @@ TEST_F(SectionCache, ACardErrorKeepsThePagesOfAStoppedBuild) {
   failEachCall();
 }
 
+// The file of an old layout stays after a card error. Its page numbers are not those of the build that follows.
+TEST_F(SectionCache, ABuildDoesNotUseAFileItCouldNotRead) {
+  build();
+  Section section(epub, 0, renderer);
+  ASSERT_TRUE(section.loadSectionFile(spec));
+  const uint32_t late = section.getVisibleTextOffsetForPage(section.pageCount - 1).value();
+  ASSERT_TRUE(section.getPageForVisibleTextOffset(late).has_value());
+
+  spec.viewportWidth = 200;
+  Section other(epub, 0, renderer);
+  HalFileTest::keepFailing = true;
+  HalFileTest::readsUntilFailure = 0;
+  ASSERT_FALSE(other.loadSectionFile(spec));
+  HalFileTest::reset();
+  ASSERT_TRUE(saved());
+  ASSERT_TRUE(other.startBuild(spec));
+  ASSERT_TRUE(other.buildSomeMore(2));
+  ASSERT_TRUE(other.isBuilding());
+  EXPECT_EQ(other.getPageForVisibleTextOffset(late), std::nullopt);
+  EXPECT_EQ(other.getVisibleTextOffsetForPage(other.pageCount), std::nullopt);
+  EXPECT_EQ(other.loadPageAt(other.pageCount), nullptr);
+  EXPECT_TRUE(other.getPageForVisibleTextOffset(0).has_value());
+
+  ASSERT_TRUE(other.buildSomeMore(0));
+  const auto page = other.getPageForVisibleTextOffset(late);
+  ASSERT_TRUE(page.has_value());
+  EXPECT_LE(other.getVisibleTextOffsetForPage(*page).value(), late);
+}
+
+TEST_F(SectionCache, ABuildUsesThePagesOfAStoppedOne) {
+  {
+    Section section(epub, 0, renderer);
+    ASSERT_TRUE(section.startBuild(spec));
+    ASSERT_TRUE(section.buildSomeMore(8));
+    ASSERT_TRUE(section.isBuilding());
+  }
+  Section section(epub, 0, renderer);
+  ASSERT_TRUE(section.loadSectionFile(spec));
+  const int lastPage = section.pageCount - 1;
+  const uint32_t late = section.getVisibleTextOffsetForPage(lastPage).value();
+  ASSERT_TRUE(section.startBuild(spec));
+  ASSERT_TRUE(section.buildSomeMore(1));
+  EXPECT_EQ(section.getPageForVisibleTextOffset(late), std::optional<uint16_t>(lastPage));
+}
+
 TEST_F(SectionCache, AFileCutShortIsLaidOutAgain) {
   for (const int bytes : {0, 1, 20, 50}) {
     build();

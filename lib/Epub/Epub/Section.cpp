@@ -1134,7 +1134,11 @@ std::unique_ptr<Page> Section::loadPageDuringBuild(const int page, bool* const l
 // openFileForRead prints unconditionally on failure (raw Serial, so it is not even filtered by
 // the log level), which turned every such probe into console noise. Check first and stay quiet,
 // exactly as loadSectionFile() already does for the same reason.
+//
+// During a build only a loaded partial has the layout being built. Any other file here is one that could not be read
+// and may be of other settings, so its page numbers mean nothing.
 bool Section::openCommittedFile(HalFile& f) const {
+  if (build_ && !partial_) return false;
   if (!Storage.exists(filePath.c_str())) return false;
   return Storage.openFileForRead("SCT", filePath, f);
 }
