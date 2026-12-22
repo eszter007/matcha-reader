@@ -325,6 +325,13 @@ class HalStorage {
     for (auto& [path, node] : moved) fake::files[path] = std::move(node);
     return true;
   }
+  // Reads "<path>.bak" when `path` is missing, as SDCardManager does.
+  size_t readFileToBuffer(const char* path, char* buffer, const size_t bufferSize) {
+    HalFile file = open(exists(path) ? path : (std::string(path) + ".bak").c_str());
+    const int size = file ? file.read(buffer, bufferSize - 1) : 0;
+    buffer[std::max(size, 0)] = '\0';
+    return static_cast<size_t>(std::max(size, 0));
+  }
   // The same steps as SDCardManager.
   bool recoverWrittenFile(const char* path) {
     const std::string backup = std::string(path) + ".bak";

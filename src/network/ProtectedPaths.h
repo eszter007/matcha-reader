@@ -18,6 +18,10 @@ inline constexpr const char* SENSITIVE_FILES[] = {"/.crosspoint/wifi.json",     
                                                   "/.crosspoint/koreader.json", "/.crosspoint/anki.json",
                                                   "/.crosspoint/migaku.json",   "/.crosspoint/flashcard_sync.json"};
 
+// What a stopped save of the Gemini key (GeminiConfig) leaves beside it, .tmp and .bak: it can hold a key the
+// user has since replaced. The key file itself stays reachable, so it can be put on the card over the network.
+inline constexpr const char* KEY_LEFTOVERS[] = {"/.system/gemini.key.", "/system/gemini.key."};
+
 // SdFat also opens a name by its generated 8.3 alias (".crosspoint" is
 // CROSSP~1), which no spelling check can map back to the long name.
 inline bool isShortAlias(const char* first, const char* last) {
@@ -71,6 +75,9 @@ inline bool isSensitivePath(const char* path) {
   for (const char* file : SENSITIVE_FILES) {
     // FAT names are case-insensitive.
     if (strncasecmp(canon.c_str(), file, strlen(file)) == 0) return true;
+  }
+  for (const char* leftover : KEY_LEFTOVERS) {
+    if (strncasecmp(canon.c_str(), leftover, strlen(leftover)) == 0) return true;
   }
   return false;
 }

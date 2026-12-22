@@ -104,7 +104,9 @@ protected, in any letter case. Everything else the listing shows can be deleted.
 
 The saved-credential stores (`/.crosspoint/wifi.json`, `opds.json`,
 `koreader.json`) can never be downloaded, uploaded, renamed, moved, deleted or
-written by a plugin over the network, however the path is spelled.
+written by a plugin over the network, however the path is spelled. The same goes for
+`gemini.key.tmp` and `gemini.key.bak` in `/.system` or `/system`, which an interrupted
+save of the Gemini key can leave.
 
 ### `GET /download`
 
