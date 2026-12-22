@@ -73,20 +73,26 @@ void append(const Page& next, std::string& lookup, std::string& mining) {
 }
 
 uint32_t append(const VerticalPage& next, std::string& lookup, std::string* const mining) {
+  const int limit = mining ? MINING_CHARS : WordSelectionScan::kLookupContextChars;
   uint32_t paragraph = 0;
   int taken = 0;
   for (const auto& g : next.glyphs) {
     if (g.renderKind == VerticalGlyph::RotatedRun) continue;
-    // Both run kinds keep their text in the page's pool and leave codepoint == 0; encoding that
-    // would put a NUL byte into the tail and be read back as a real character.
-    if (g.codepoint == 0) continue;
+    // An upright run (21, !?) keeps its characters in the page's text pool and has codepoint 0.
+    const std::string* run = g.renderKind == VerticalGlyph::UprightRun ? &next.glyphTextStr(g) : nullptr;
+    if (run ? run->empty() : g.codepoint == 0) continue;
     if (taken == 0) paragraph = g.paragraphIndex;
     // One paragraph only: a word cannot span a paragraph break, and the scan would discard the rest.
     if (g.paragraphIndex != paragraph) break;
-    if (taken < WordSelectionScan::kLookupContextChars) WordSelectionScan::encodeUtf8(g.codepoint, lookup);
-    if (!mining && taken + 1 >= WordSelectionScan::kLookupContextChars) break;
-    if (mining) WordSelectionScan::encodeUtf8(g.codepoint, *mining);
-    if (++taken >= MINING_CHARS) break;
+    size_t at = 0;
+    do {
+      const uint32_t cp = run ? utf8DecodeAt(*run, at) : g.codepoint;
+      if (cp == 0) break;
+      if (taken < WordSelectionScan::kLookupContextChars) WordSelectionScan::encodeUtf8(cp, lookup);
+      if (mining) WordSelectionScan::encodeUtf8(cp, *mining);
+      taken++;
+    } while (taken < limit && run && at < run->size());
+    if (taken >= limit) break;
   }
   return paragraph;
 }

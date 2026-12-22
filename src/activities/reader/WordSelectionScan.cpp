@@ -247,17 +247,20 @@ void WordSelectionScan::restartStepScan() {
 
 void WordSelectionScan::initFromVerticalPage(const VerticalPage& page, const int cellPx) {
   reset();
-  reserveGlyphsSafe(allGlyphs, page.glyphs.size());
+  // An upright run is a pair of characters (21, !?) in one cell.
+  const auto pairs = std::count_if(page.glyphs.begin(), page.glyphs.end(),
+                                   [](const VerticalGlyph& g) { return g.renderKind == VerticalGlyph::UprightRun; });
+  reserveGlyphsSafe(allGlyphs, page.glyphs.size() + static_cast<size_t>(pairs));
   std::vector<int> columnX;
   verticalColumnXs(page, columnX);
   for (size_t i = 0; i < page.glyphs.size(); i++) {
     const auto& g = page.glyphs[i];
     const bool run = g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun;
-    // A number set as one upright or sideways run (21, 1582, 5km) is split back into its characters,
-    // all in the run's cell, so it reads as digits plus counter. Other runs are not lookup text.
+    // An upright run (21, !?) and a sideways number (1582, 5km) are split back into their characters,
+    // all in the run's cell, so they read as in the book. Other sideways runs are not lookup text.
     const std::string& runText = page.glyphTextStr(g);
-    const bool numberRun = run && !runText.empty() && isDigitCp(decodeFirst(runText));
-    if (g.renderKind == VerticalGlyph::RotatedRun && !numberRun) continue;
+    if (run && runText.empty()) continue;
+    if (g.renderKind == VerticalGlyph::RotatedRun && !isDigitCp(decodeFirst(runText))) continue;
     if (VerticalParsedText::isImageMarker(g.codepoint)) continue;  // an inline image, not text
     if (g.renderKind == VerticalGlyph::ListMarker) continue;
     const int x = g.column < columnX.size() && columnX[g.column] >= 0 ? columnX[g.column] : g.x;
@@ -271,7 +274,7 @@ void WordSelectionScan::initFromVerticalPage(const VerticalPage& page, const int
       ref.ruby = kRubyCovered;  // a group glyph whose share of the reading is empty (百 of 百舌鳥/もず)
     }
     bool pushed = true;
-    if (numberRun) {
+    if (run) {
       // A sideways run spans down to the next cell in its column; its characters are spread over
       // that extent so the highlight and the touch targets cover the whole run. An upright run
       // stays in one cell.
@@ -996,11 +999,7 @@ void WordSelectionScan::scanOnePosition() {
   int charCount = 0;
   for (size_t j = scanStart; j < allGlyphs.size() && charCount < kMaxLookupChars; j++) {
     if (allGlyphs[j].paragraphIndex != paraIdx) break;
-    // A tate-chu-yoko run is ONE glyph carrying codepoint 0 (its text lives in the run string,
-    // see VerticalParsedText). Encoding it writes a NUL, which truncates the C string the
-    // dictionary is given while the window kept counting -- the match then claimed cells past
-    // the punctuation and swallowed the word after it (受験 behind a 「!?」 run). It is a word
-    // boundary in any case: no entry spans it.
+    // A NUL would cut the C string the dictionary is given while the window kept counting.
     if (allGlyphs[j].codepoint == 0) break;
     encodeUtf8(allGlyphs[j].codepoint, text);
     charCount++;
