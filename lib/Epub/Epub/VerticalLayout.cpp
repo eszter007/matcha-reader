@@ -835,6 +835,8 @@ struct VerticalParsedText::LayoutCursor {
   // glyph. Returns true when the character was absorbed, and advances `idx` past it.
   bool absorbIntoClosingColumn(size_t& idx) {
     if (idx >= o.stream_.size() || page.glyphs.empty() || column == 0) return false;
+    // A break before it (a <br>, the edge of a block) starts a column of its own, and the layout must reach that index.
+    if (boundaryAt(idx)) return false;
     const PendingChar& next = o.stream_[idx];
     if (next.paragraphIndex != page.glyphs.back().paragraphIndex) return false;
     if (!Kinsoku::isLineStartProhibited(next.codepoint)) return false;
@@ -1182,6 +1184,13 @@ struct VerticalParsedText::LayoutCursor {
     return nextParagraphBreakIdx < o.paragraphBreaksBeforeIndex_.size()
                ? o.paragraphBreaksBeforeIndex_[nextParagraphBreakIdx]
                : o.stream_.size();
+  }
+
+  // A paragraph or a block starts or ends before the character at idx.
+  bool boundaryAt(const size_t idx) const {
+    return idx == boundaryLimit() ||
+           (nextBoxEndIdx < o.boxEndsBeforeIndex_.size() && idx == o.boxEndsBeforeIndex_[nextBoxEndIdx]) ||
+           (nextBoxStartIdx < o.boxStartsBeforeIndex_.size() && idx == o.boxStartsBeforeIndex_[nextBoxStartIdx]);
   }
 
   // The open block's end marker comes right after the last glyph placed.
@@ -1545,6 +1554,7 @@ struct VerticalParsedText::LayoutCursor {
       runEnd++;
       if (runEnd - idx > 64) break;
     }
+    if (runEnd == idx) return false;  // always step on: the caller places the character by itself
 
     // A run that reaches the END of a non-final batch is not this batch's to place: the rest of
     // the word is in the next one, and the gatherer only ever looks within one batch, so placing

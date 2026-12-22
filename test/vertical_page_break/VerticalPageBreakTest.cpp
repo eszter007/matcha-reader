@@ -4,6 +4,7 @@
 #include <GfxRenderer.h>
 #include <Utf8.h>
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <string>
@@ -621,4 +622,38 @@ TEST(VerticalSizedRuns, ASmallStopHangsBelowALargerCharacter) {
   ASSERT_NE(stop, nullptr);
   EXPECT_EQ(stop->column, large->column);
   EXPECT_GE(stop->y, large->y + 36);  // the ink of 大 ends 4px above its cell's end
+}
+
+// A <br> after the last character that fits a page, before one that may not start a column, and a Latin word or a
+// number later on. The layout ran forever: it runs in a process of its own that an alarm ends.
+TEST(VerticalPageBreakDeathTest, ABreakAtTheEndOfAPageEndsTheLayout) {
+  const auto layoutAll = [] {
+    alarm(10);
+    for (const char* mark : {"。", "」", "ー", "っ", "？"}) {
+      for (const char* later : {"word", "1234", "12", "!?"}) {
+        for (int before = 1; before <= 51; before++) {
+          std::string kana;
+          for (int i = 0; i < before; i++) kana += "あ";
+          const std::string text = kana + "\v" + mark + "い\v" + later + "う";
+          std::string shown;
+          size_t headColumns = 0;
+          for (const auto& page : layoutRuns({linkRun(text.c_str(), 0)})) {
+            for (size_t i = 0; i < page.glyphs.size(); i++) {
+              const VerticalGlyph& g = page.glyphs[i];
+              const bool opensColumn = i == 0 || page.glyphs[i - 1].column != g.column;
+              if (opensColumn && shown == kana) headColumns++;
+              if (g.codepoint != 0) {
+                utf8AppendCodepoint(g.codepoint, shown);
+              } else {
+                shown += page.glyphText(g);
+              }
+            }
+          }
+          if (shown != kana + mark + "い" + later + "う" || headColumns != 1) _exit(1);
+        }
+      }
+    }
+    _exit(0);
+  };
+  EXPECT_EXIT(layoutAll(), testing::ExitedWithCode(0), "");
 }
