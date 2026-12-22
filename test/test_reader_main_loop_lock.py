@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
 LINKS = (ROOT / "src/activities/reader/ReaderPageLinks.cpp").read_text()
+HEADER = (ROOT / "src/activities/reader/EpubReaderActivity.h").read_text()
 QUEUED_TURNS = ROOT / "src/activities/reader/QueuedTurns.h"
 
 
@@ -48,6 +49,9 @@ methods = "".join(
         "bool EpubReaderActivity::skipPages(",
         "bool EpubReaderActivity::turnWhileLoading(",
         "bool EpubReaderActivity::pageTurn(",
+        "void EpubReaderActivity::handleVerticalPageReadFailure()",
+        "void EpubReaderActivity::handleHorizontalPageReadFailure(",
+        "bool EpubReaderActivity::suspendSectionBuild()",
         "bool EpubReaderActivity::refreshSectionFootnotesIfBuilt()",
         "void EpubReaderActivity::openFootnotesPanel()",
         "int EpubReaderActivity::currentTocIndex() const",
@@ -61,6 +65,9 @@ methods = "".join(
         "void EpubReaderActivity::updateBookmarkFlag()",
     )
 ) + menu_case("GO_TO_PERCENT")
+methods += HEADER[HEADER.index("  void requestChapterReload() {") : HEADER.index("  void dropVerticalSection() {")].replace(
+    "  void requestChapterReload()", "void EpubReaderActivity::requestChapterReload()"
+)
 methods += method("bool ReaderPageLinks::hrefAt(", LINKS) + method("int ReaderPageLinks::buildPanelList(", LINKS)
 
 harness = r"""
@@ -201,6 +208,10 @@ struct Chapter {
   uint32_t readableChars = 120;
   int currentPage = 2;
   mutable int footnoteReads = 0;
+  bool isPartial() const { return false; }
+  void abandonBuild(bool) {}
+  void clearCache() {}
+  bool suspendBuild() { return false; }  // the commit failed: no pages are left
   bool isBuilding() const {
     needLock();
     return false;
@@ -300,6 +311,7 @@ struct PlaceToOpen {
   int page() const { return 0; }
   int total() const { return 0; }
   void forgetLayout() { needLock(); }
+  void setPage(int) {}
 };
 struct BookPageTotals {
   struct Key {
@@ -569,6 +581,9 @@ struct EpubReaderActivity : Activity {
       needLock();
       return nullptr;
     }
+    bool lastReadHeapRefused() const { return false; }
+    bool buildBroken() const { return false; }
+    void clearCache() {}
     int notices = 0;
     void requestBuildNotice() { ++notices; }
     void requestPageDuringBuild(int) {}
@@ -721,6 +736,22 @@ struct EpubReaderActivity : Activity {
   void playQueuedTurns(bool buildServingTurns);
   bool skipPages(int amount);
   bool pageTurn(bool isForwardTurn);
+  void handleVerticalPageReadFailure();
+  void handleHorizontalPageReadFailure(bool lowHeap);
+  bool suspendSectionBuild();
+  void requestChapterReload();
+  // The page stays unreadable, so the chapter is laid out again.
+  bool keepChapterAfterFailedRead(bool, bool) { return false; }
+  void keepVerticalPage(int) {}
+  void dropVerticalSection() { verticalSection.reset(); }
+  void showPendingSyncSaveError() {}
+  struct {
+    void setBuildPaused(bool) {}
+  } glyphWarm_;
+  struct {
+    void suspended() {}
+  } buildPolicy_;
+  std::atomic<bool> chapterChanging{false};
   bool turnWhileLoading(bool isForwardTurn);
   bool refreshSectionFootnotesIfBuilt();
   void openFootnotesPanel();
@@ -839,6 +870,20 @@ int main() {
     EpubReaderActivity a;
     renderBeforeLock = [&a] { a.section.reset(); };
     assert(!a.pageTurn(true) && a.movedTo == -1 && locks == 0);
+  }
+  {
+    // A chapter dropped to be laid out again: ActivityManager keeps a remote's turn until it is there.
+    const RenderLock lock;
+    EpubReaderActivity h;
+    h.handleHorizontalPageReadFailure(false);
+    assert(!h.section && h.chapterChanging);
+    EpubReaderActivity suspended;
+    assert(!suspended.suspendSectionBuild() && !suspended.section && suspended.chapterChanging);
+    EpubReaderActivity v;
+    v.section.reset();
+    v.verticalSection = std::make_unique<EpubReaderActivity::VerticalSection>();
+    v.handleVerticalPageReadFailure();
+    assert(!v.verticalSection && v.chapterChanging);
   }
   {
     EpubReaderActivity a;  // presses made during a render, played together

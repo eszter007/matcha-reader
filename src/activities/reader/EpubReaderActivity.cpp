@@ -523,7 +523,7 @@ bool EpubReaderActivity::suspendSectionBuild() {
   LOG_ERR("ERS", "Suspended build kept no pages; laying the chapter out again");
   placeToOpen.setPage(section->currentPage);
   section.reset();
-  requestUpdate();
+  requestChapterReload();
   return false;
 }
 
@@ -961,7 +961,7 @@ void EpubReaderActivity::stepSectionBuild() {
         buildPolicy_.backgroundFailed(currentSpineIndex);
         placeToOpen.setPage(section->currentPage);
         section.reset();
-        requestUpdate();
+        requestChapterReload();
       } else if (section->isBuildComplete() && applyDeferredReposition()) {
         // The chapter re-paginated since the saved progress (settings changed): we now know the
         // real page count, so re-render at the remapped page. No-op for an unchanged resume.
@@ -3465,7 +3465,7 @@ void EpubReaderActivity::handleVerticalPageReadFailure() {
   keepVerticalPage(verticalSection->currentPage);
   verticalSection->clearCache();
   dropVerticalSection();
-  requestUpdate();
+  requestChapterReload();
   showPendingSyncSaveError();
 }
 
@@ -3749,7 +3749,7 @@ void EpubReaderActivity::handleHorizontalPageReadFailure(const bool lowHeap) {
   section->abandonBuild(/*keepPartial=*/false);
   section->clearCache();
   section.reset();
-  requestUpdate();
+  requestChapterReload();
   showPendingSyncSaveError();
 }
 

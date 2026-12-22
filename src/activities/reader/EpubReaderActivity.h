@@ -342,6 +342,12 @@ class EpubReaderActivity final : public ReaderActivity {
   void applyPendingOverlayClose();
   // The vertical chapter's layout: running, finished, and the page shown meanwhile.
   VerticalChapterLoad verticalLoad_;
+  // For a chapter just dropped to be loaded again, still under the render lock. Until that render starts a
+  // remote's turn waits: without a chapter it would skip to the next one.
+  void requestChapterReload() {
+    chapterChanging.store(true, std::memory_order_release);
+    requestUpdate();
+  }
   // Drops the vertical section with all its loading state. The only way the verticalSection member
   // may be dropped.
   void dropVerticalSection() {
