@@ -8,11 +8,10 @@
 #include <Logging.h>
 #include <MD5Builder.h>
 #include <SdSystemDir.h>
+#include <StagedFile.h>
 
 #include <algorithm>
 #include <cstring>
-
-#include "StagedFile.h"
 
 namespace remoteProgress {
 namespace {

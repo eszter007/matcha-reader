@@ -2,12 +2,11 @@
 
 #include <HalStorage.h>
 #include <Logging.h>
+#include <StagedFile.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
-
-#include "util/StagedFile.h"
 
 namespace ProgressFile {
 

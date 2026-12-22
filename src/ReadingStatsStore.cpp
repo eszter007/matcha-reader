@@ -5,6 +5,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <SdSystemDir.h>
+#include <StagedFile.h>
 
 #include <algorithm>
 #include <array>
@@ -14,7 +15,6 @@
 
 #include "BookStatsDownload.h"
 #include "stats/StatsRecords.h"
-#include "util/StagedFile.h"
 
 ReadingStatsStore ReadingStatsStore::instance;
 
