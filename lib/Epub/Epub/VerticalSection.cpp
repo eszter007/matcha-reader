@@ -29,6 +29,7 @@
 #include "Epub/converters/ImageDimsProbe.h"
 #include "Epub/parsers/XhtmlDoctype.h"
 #include "GfxRenderer.h"
+#include "HeapFit.h"
 #include "PageCountEstimate.h"
 #include "PageReadHeap.h"
 #include "ParserRules.h"
@@ -1719,7 +1720,7 @@ bool writePage(Sink& file, const VerticalPage& page) {
 enum class ReadResult { Ok, HeapRefused, Corrupt };
 
 // A page is read, drawn and freed, so its buffers may be anywhere malloc finds room for them.
-bool fitsPageRead(const size_t bytes) { return vertical_batch::fitsHeap(bytes, TextExtractor::GROWTH_MARGIN); }
+bool fitsPageRead(const size_t bytes) { return fitsHeap(bytes, TextExtractor::GROWTH_MARGIN); }
 
 ReadResult refuseRead(const char* what, const uint32_t bytes) {
   LOG_ERR("VSC", "Page %s need %u bytes, largest block %u; refusing read", what, bytes,

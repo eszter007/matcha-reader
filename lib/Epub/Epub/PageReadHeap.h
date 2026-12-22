@@ -7,6 +7,8 @@
 
 #include <string>
 
+#include "HeapFit.h"
+
 // Strings and vectors restart the device when they cannot get memory, so a page read asks first.
 
 // More than any field of a real page: a larger request means a damaged file.
@@ -16,10 +18,9 @@ constexpr size_t MAX_PAGE_READ_ALLOC = 16 * 1024;
 inline bool pageReadFits(const size_t bytes, bool* const lowMemory) {
   // For the allocator's own data and for other tasks. Small, as most requests are a few hundred bytes.
   constexpr size_t MARGIN = 256;
-  const size_t largest = HalMemory::largestBlockFor(bytes);
-  if (largest >= MARGIN && bytes <= largest - MARGIN) return true;
+  if (fitsHeap(bytes, MARGIN)) return true;
   LOG_ERR("PGE", "Page read needs %u bytes, largest block %u", static_cast<unsigned>(bytes),
-          static_cast<unsigned>(largest));
+          static_cast<unsigned>(HalMemory::largestBlockFor(bytes)));
   if (lowMemory) *lowMemory = bytes <= MAX_PAGE_READ_ALLOC;
   return false;
 }

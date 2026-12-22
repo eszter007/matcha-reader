@@ -68,6 +68,15 @@ TEST_F(FootnoteTableTest, LowMemoryForTheListReadsNothing) {
   EXPECT_EQ(links.capacity(), 0u);
 }
 
+// malloc puts a small block in PSRAM when internal RAM has no room for it.
+TEST_F(FootnoteTableTest, AFullInternalHeapReadsIntoPsram) {
+  fake::largestBlock = 100;
+  fake::psramBlock = size_t{1} << 20;
+  EXPECT_TRUE(read(links));
+  fake::psramBlock = 0;
+  EXPECT_EQ(links.size(), 2u);
+}
+
 TEST_F(FootnoteTableTest, LowMemoryForAnHrefReadsNothing) {
   // Room for the list of two links, not for an href.
   fake::largestBlock = 2 * sizeof(links[0]) + 300;
