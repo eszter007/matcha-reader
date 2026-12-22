@@ -29,6 +29,7 @@ bool FontUpload::begin(const char* path, const bool vector) {
   failure = CARD_ERROR;
   // Restore the old font before its .part file is overwritten: this upload can fail too.
   if (!SdCardFontRegistry::prepareReplace(fontPath)) return false;
+  replaces = Storage.exists(fontPath.c_str());
 
   buffer = makeUniqueNoThrow<uint8_t[]>(BUFFER_SIZE);
   if (!buffer) {
@@ -99,7 +100,10 @@ bool FontUpload::finish() {
     Storage.remove(part.c_str());
     return false;
   }
-  return SdCardFontRegistry::replaceFont(fontPath);
+  if (SdCardFontRegistry::replaceFont(fontPath)) return true;
+  // Without a font before, a .bak file is the user's own, and a .part file left here would make it the font.
+  if (!replaces) Storage.remove(part.c_str());
+  return false;
 }
 
 void FontUpload::abort() {

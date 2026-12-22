@@ -3,7 +3,6 @@
 #include <DirListing.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
-#include <LibraryBuilder.h>
 #include <Logging.h>
 
 #include <algorithm>
@@ -14,6 +13,7 @@
 #include "WebPath.h"
 #include "util/BookCacheUtils.h"
 #include "util/DeleteUtils.h"
+#include "util/FileChanges.h"
 #include "util/TaskWatchdog.h"
 
 namespace {
@@ -455,10 +455,7 @@ void WebDAVHandler::handlePut(WebServer& s) {
     return;
   }
 
-  sdFontSystem.noteFileChange(path.c_str());
-  clearBookContentCache(path.c_str());
-  sleepImageChanged(path.c_str());
-  if (library::isLibraryBookFile(path.c_str())) library::markLibraryIndexDirty();
+  filechanges::written(path.c_str());
   s.send(_putExisted ? 204 : 201);
   LOG_DBG("DAV", "PUT complete: %s", path.c_str());
 }
@@ -581,11 +578,7 @@ void WebDAVHandler::handleMove(WebServer& s) {
   }
 
   const davfiles::Reply reply = davfiles::move(srcPath.c_str(), dstPath.c_str(), overwrite);
-  if (reply.status < 300) {
-    sdFontSystem.noteFileChange(srcPath.c_str());
-    sdFontSystem.noteFileChange(dstPath.c_str());
-    sleepImageChanged(dstPath.c_str());
-  }
+  if (reply.status < 300) filechanges::moved(srcPath.c_str(), dstPath.c_str());
   s.send(reply.status, "text/plain", reply.text);
 }
 
@@ -615,10 +608,8 @@ void WebDAVHandler::handleCopy(WebServer& s) {
 
   const davfiles::Reply reply = davfiles::copy(srcPath.c_str(), dstPath.c_str(), overwrite);
   if (reply.status < 300) {
-    sdFontSystem.noteFileChange(dstPath.c_str());
-    sleepImageChanged(dstPath.c_str());
+    filechanges::written(dstPath.c_str());
     if (reply.status == 204) clearBookCache(dstPath.c_str());  // a copy of another file: a different book
-    if (library::isLibraryBookFile(dstPath.c_str())) library::markLibraryIndexDirty();
   }
   s.send(reply.status, "text/plain", reply.text);
 }

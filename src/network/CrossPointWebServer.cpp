@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <BoardConfig.h>
+#include <CardFiles.h>
 #include <DeviceSecret.h>
 #include <DirListing.h>
 #include <FsHelpers.h>
@@ -53,6 +54,7 @@
 #include "util/BookCacheUtils.h"
 #include "util/DeleteUtils.h"
 #include "util/DictionaryRegistry.h"
+#include "util/FileChanges.h"
 #include "util/FirmwareIdentity.h"
 #include "util/RenameWithState.h"
 #include "util/TaskWatchdog.h"
@@ -1097,13 +1099,18 @@ static void appendUpload(CrossPointWebServer::UploadState& state, const uint8_t*
 static bool installStagedUpload(CrossPointWebServer::UploadState& state) {
   resetTaskWatchdogIfSubscribed();  // removing a large original walks its cluster chain
   const String dest = uploadDestPath(state);
-  if (Storage.replaceFile(uploadWritePath(state).c_str(), dest.c_str())) return false;
+  if (SdCardFontRegistry::isInFontRoot(dest.c_str())
+          ? SdCardFontRegistry::replaceFont(dest.c_str())
+          : cardfiles::replaceFile(uploadWritePath(state).c_str(), dest.c_str())) {
+    return false;
+  }
   LOG_ERR("WEB", "[UPLOAD] Replace failed: %s", dest.c_str());
-  // replaceFile removes the original before the rename: if it is gone,
-  // the staged copy is the only one left, so keep it.
+  // The original is moved away before the rename. If it could not be put back, it is
+  // left under another name, and the staged copy is kept too.
   const bool keepStaged = !Storage.exists(dest.c_str());
-  state.error = keepStaged ? "Replace failed; the new file is kept as " + state.fileName + ".part"
-                           : "Failed to replace the existing file";
+  state.error =
+      keepStaged ? "Replace failed; the new file is kept as " + state.fileName + ".part, the old one under another name"
+                 : "Failed to replace the existing file";
   if (keepStaged) {
     // The original is gone: drop its cache and Library entry.
     clearBookCache(dest.c_str());
@@ -1139,10 +1146,7 @@ static void finishUpload(CrossPointWebServer::UploadState& state) {
 
   // Drop what was built from an older copy of the file; the reading position stays.
   const String filePath = uploadDestPath(state);
-  sdFontSystem.noteFileChange(filePath.c_str());
-  clearBookContentCache(filePath.c_str());
-  sleepImageChanged(filePath.c_str());
-  if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
+  filechanges::written(filePath.c_str());
 }
 
 static void abortUpload(CrossPointWebServer::UploadState& state) {
@@ -1199,6 +1203,12 @@ void CrossPointWebServer::startUpload(UploadState& state) const {
   const String filePath = uploadDestPath(state);
   if (protectedpaths::isSensitivePath(filePath.c_str())) {
     state.error = "Cannot write protected items";
+    return;
+  }
+
+  // Restore the old font before its .part file is overwritten: this upload can fail too.
+  if (SdCardFontRegistry::isInFontRoot(filePath.c_str()) && !SdCardFontRegistry::prepareReplace(filePath.c_str())) {
+    state.error = "Failed to restore the installed font";
     return;
   }
 
@@ -1421,9 +1431,7 @@ void CrossPointWebServer::handleRename() const {
   const bool success = renamestate::renamePathWithState(itemPath.c_str(), newPath.c_str(), "WEB");
 
   if (success) {
-    sdFontSystem.noteFileChange(itemPath.c_str());
-    sdFontSystem.noteFileChange(newPath.c_str());
-    sleepImageChanged(newPath.c_str());
+    filechanges::moved(itemPath.c_str(), newPath.c_str());
     LOG_DBG("WEB", "Renamed file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Renamed successfully");
   } else {
@@ -1517,9 +1525,7 @@ void CrossPointWebServer::handleMove() const {
   const bool success = renamestate::movePathWithState(itemPath.c_str(), newPath.c_str(), "WEB");
 
   if (success) {
-    sdFontSystem.noteFileChange(itemPath.c_str());
-    sdFontSystem.noteFileChange(newPath.c_str());
-    sleepImageChanged(newPath.c_str());
+    filechanges::moved(itemPath.c_str(), newPath.c_str());
     LOG_DBG("WEB", "Moved file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Moved successfully");
   } else {
@@ -2392,10 +2398,7 @@ void CrossPointWebServer::finishWsUpload(const uint8_t num) {
 
   // Drop what was built from an older copy of the file; the reading position stays.
   const String filePath = wsUploadFilePath();
-  sdFontSystem.noteFileChange(filePath.c_str());
-  clearBookContentCache(filePath.c_str());
-  sleepImageChanged(filePath.c_str());
-  if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
+  filechanges::written(filePath.c_str());
 
   wsServer->sendTXT(num, "DONE");
   wsLastProgressSent = 0;

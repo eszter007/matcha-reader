@@ -1,3 +1,4 @@
+#include <CardFiles.h>
 #include <HalStorage.h>
 #include <gtest/gtest.h>
 
@@ -375,4 +376,25 @@ TEST(ChunkedBodyTest, ABodyThatCannotBeReadIsRefused) {
   EXPECT_EQ(bodyRefusal("", ""), 411);
   EXPECT_EQ(bodyRefusal("chunked", "12"), 400);
   EXPECT_EQ(bodyRefusal("gzip, chunked", ""), 501);
+}
+
+TEST_F(WebDAVFilesTest, AFailedCopyOfANewFontLeavesTheUsersBackupAlone) {
+  fake::add("/a/new.ttf", "new");
+  fake::add("/fonts/Serif.ttf.bak", "mine");
+  fake::failClosePath = "/fonts/Serif.ttf.part";
+  EXPECT_EQ(davfiles::copy("/a/new.ttf", "/fonts/Serif.ttf", true).status, 500);
+  fake::failRenameFrom = "/fonts/Serif.ttf.part";
+  EXPECT_EQ(davfiles::copy("/a/new.ttf", "/fonts/Serif.ttf", true).status, 500);
+  EXPECT_EQ(content("/fonts/Serif.ttf.bak"), "mine");
+  EXPECT_EQ(fileCount(), 2u);
+}
+
+TEST_F(WebDAVFilesTest, AnUploadThatReplacesAFileKeepsTheUsersBackup) {
+  fake::add("/a/book.epub", "old");
+  fake::add("/a/book.epub.bak", "mine");
+  fake::add("/a/book.epub.part", "new");
+  EXPECT_TRUE(cardfiles::replaceFile("/a/book.epub.part", "/a/book.epub"));
+  EXPECT_EQ(content("/a/book.epub"), "new");
+  EXPECT_EQ(content("/a/book.epub.bak"), "mine");
+  EXPECT_EQ(fileCount(), 2u);
 }

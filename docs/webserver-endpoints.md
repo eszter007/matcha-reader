@@ -151,6 +151,8 @@ Notes:
   request fails with `400` "File already exists: <name>".
 - With `overwrite`, the upload is written to `<name>.part` and replaces the
   existing file only when it is complete, so a failed upload keeps the old file.
+  While it is replaced, the old file has another name, for example
+  `Book.replaced.epub`. A font in `/fonts` or `/.fonts` uses `<name>.bak`.
   The card needs free space for both copies while the upload runs. A file
   already named `<name>.part` is replaced. If a folder has the name, the
   request fails with `400` "A folder with this name already exists: <name>".

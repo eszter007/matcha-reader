@@ -172,4 +172,35 @@ TEST_F(FontUploadTest, VectorFontsHaveTheirOwnTypes) {
   EXPECT_FALSE(send(cpfont(20), 1436));
   EXPECT_EQ(contents("/.fonts/Vec/Vec.ttf"), ttf);
 }
+
+TEST_F(FontUploadTest, ABackupOfTheUserStays) {
+  // No installed font yet, so nothing to back up.
+  fake::files.erase(FONT);
+  fake::add(BACKUP, "mine");
+  ASSERT_TRUE(upload.begin(FONT, false));
+  ASSERT_TRUE(send(cpfont(50), 50));
+  fake::failRenameFrom = PART;
+  EXPECT_FALSE(upload.finish());
+  fake::failRenameFrom.clear();
+  EXPECT_EQ(fake::files.count(PART), 0u);
+  ASSERT_TRUE(upload.begin(FONT, false));
+  ASSERT_TRUE(send(cpfont(50), 50));
+  ASSERT_TRUE(upload.finish());
+  EXPECT_EQ(contents(FONT), cpfont(50));
+  EXPECT_EQ(contents(BACKUP), "mine");
+
+  fake::add(FONT, "old");
+  for (const bool fails : {true, false}) {
+    fake::add(BACKUP, "mine");
+    const std::string data = cpfont(100);
+    ASSERT_TRUE(upload.begin(FONT, false));
+    ASSERT_TRUE(send(data, 50));
+    if (fails) fake::failRenameFrom = PART;
+    EXPECT_EQ(upload.finish(), !fails);
+    fake::failRenameFrom.clear();
+    EXPECT_EQ(contents(FONT), fails ? "old" : data);
+    EXPECT_EQ(contents(BACKUP), "mine");
+    EXPECT_EQ(fake::files.count(PART), 0u);
+  }
+}
 }  // namespace
