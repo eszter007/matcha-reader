@@ -72,9 +72,10 @@ void DictionaryDownloadActivity::onExit() {
   if (wifiStarted_) {
     if (WiFi.getMode() != WIFI_MODE_NULL) WiFi.disconnect(false);
     delay(30);
-    if (bookPath_.empty()) {
+    if (activityManager.isGoingHome()) {
+      silentRestart();
+    } else if (bookPath_.empty()) {
       silentRestartToSettings(static_cast<int>(SettingsSection::Reader));
-      wifistart::reloadFonts(renderer);
     } else {
       if (APP_STATE.openEpubPath != bookPath_) {
         APP_STATE.openEpubPath = bookPath_;
@@ -82,6 +83,7 @@ void DictionaryDownloadActivity::onExit() {
       }
       silentRestartToReader();
     }
+    wifistart::reloadFonts(renderer);
   }
 }
 

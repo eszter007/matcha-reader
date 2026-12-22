@@ -29,7 +29,11 @@ void CatalogActivity::onExit() {
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
-    restartAfterWifi();
+    if (activityManager.isGoingHome()) {
+      silentRestart();
+    } else {
+      restartAfterWifi();
+    }
     wifistart::reloadFonts(renderer);
   }
 }
