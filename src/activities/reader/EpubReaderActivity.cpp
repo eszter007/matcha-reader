@@ -2308,6 +2308,26 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
   }
 }
 
+// The turn while a vertical chapter loads. With or without the render lock: it only leaves requests the
+// build polls.
+bool EpubReaderActivity::turnWhileLoading(const bool isForwardTurn) {
+  autoTurn.noteTurn();
+  if (!verticalSection) return false;
+  if (!isForwardTurn) {
+    // Backward needs a page already written, which means a cache read-back the build's own
+    // working set cannot fund. Say so instead of ignoring the press.
+    if (verticalLoad_.page() >= 0) verticalSection->requestBuildNotice();
+    return false;
+  }
+  // Served by the build itself, the moment the page is laid out (the next slice reads it back
+  // if it already is). Not drawn by render() between slices: a full page render's glyph and
+  // font working set next to the build's own ran the heap out mid-build (device log: OOM on
+  // the page index after three turns).
+  // verticalLoad_ keeps the page too: one behind the build's frontier is served by a read-back
+  // that a tight heap refuses. tickVerticalBuild() lands on it at the end.
+  return verticalLoad_.turnForward([this](const int page) { verticalSection->requestPageDuringBuild(page); });
+}
+
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   // A "Bluetooth failed" note has been read: the page this turn paints shows the title again.
   bleturner::acknowledgeLinkNote();
@@ -2323,23 +2343,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   // FIRST, ahead of the RenderLock below: the render task holds that lock for the whole build,
   // so taking it here would freeze the loop task until the chapter finishes -- exactly the wait
   // this branch exists to avoid. The branch only leaves requests the build polls.
-  if (verticalLoad_.loading()) {
-    autoTurn.noteTurn();
-    if (!verticalSection) return false;
-    if (!isForwardTurn) {
-      // Backward needs a page already written, which means a cache read-back the build's own
-      // working set cannot fund. Say so instead of ignoring the press.
-      if (verticalLoad_.page() >= 0) verticalSection->requestBuildNotice();
-      return false;
-    }
-    // Served by the build itself, the moment the page is laid out (the next slice reads it back
-    // if it already is). Not drawn by render() between slices: a full page render's glyph and
-    // font working set next to the build's own ran the heap out mid-build (device log: OOM on
-    // the page index after three turns).
-    // verticalLoad_ keeps the page too: one behind the build's frontier is served by a read-back
-    // that a tight heap refuses. tickVerticalBuild() lands on it at the end.
-    return verticalLoad_.turnForward([this](const int page) { verticalSection->requestPageDuringBuild(page); });
-  }
+  if (verticalLoad_.loading()) return turnWhileLoading(isForwardTurn);
   // The chapter was dropped while it loaded and is not drawn again yet. A remote's turn still arrives
   // here and would skip a chapter.
   if (verticalLoad_.dropped()) {
@@ -2352,7 +2356,15 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   yield_.inputArrived();
   imagePage_.cancel();
   // The render task draws, replaces and drops the chapter.
+  const bool hadChapter = section || verticalSection;
   RenderLock lock(*this);
+  // It may have done so while this waited: a chapter that loads now counts only the pages laid out so far,
+  // and one that is gone has no page to turn. The turn below would take either for the end of the chapter.
+  if (verticalLoad_.loading()) return turnWhileLoading(isForwardTurn);
+  if (hadChapter && !chapter()) {
+    requestUpdate();
+    return false;
+  }
   // A page turn is authoritative: do not let a resume/reflow position captured
   // at session start snap the reader back after the incremental build completes.
   placeToOpen.forgetLayout();
@@ -2367,7 +2379,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
     // more pages exist beyond the current watermark and layOutPageToShow() will lay them out. Only when
     // the section is fully built AND we're on its last page do we move to the next spine -- using
     // the live pageCount alone would mistake the build watermark for the end of a giant spine.
-    if (curPage < pgCount - 1 || (section && !verticalSection && section->mayHaveMorePages())) {
+    if (curPage < pgCount - 1 || (chapter() && chapter()->mayHaveMorePages())) {
       if (chapter()) chapter()->currentPage++;
     } else {
       moveTo(currentSpineIndex + 1);

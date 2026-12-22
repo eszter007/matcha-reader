@@ -44,6 +44,7 @@ methods = "".join(
         "bool EpubReaderActivity::handlePageTap(",
         "PageRest EpubReaderActivity::pageRest() const",
         "bool EpubReaderActivity::skipPages(",
+        "bool EpubReaderActivity::turnWhileLoading(",
         "bool EpubReaderActivity::pageTurn(",
         "bool EpubReaderActivity::refreshSectionFootnotesIfBuilt()",
         "void EpubReaderActivity::openFootnotesPanel()",
@@ -66,6 +67,7 @@ harness = r"""
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -82,6 +84,8 @@ void logArgs(const A&...) {}
 int locks = 0;          // render locks held by the test's only task
 bool renderBusy = false;  // a Try or TryFor lock fails while set
 int waits = 0;            // blocking locks taken while set
+// What the render task does while a blocking lock waits for it; runs once.
+std::function<void()> renderBeforeLock;
 struct Activity {};
 struct RenderLock {
   struct Try {};
@@ -91,6 +95,7 @@ struct RenderLock {
   bool nested = locks > 0;  // already held by this task: succeeds, and the outer lock releases it
   bool owned = false;
   RenderLock() : owned(!nested) {
+    if (owned && renderBeforeLock) std::exchange(renderBeforeLock, nullptr)();
     locks += owned;
     waits += owned && renderBusy;
   }
@@ -269,13 +274,18 @@ struct Epub {
   float calculateProgress(int, float f) const { return f; }
 };
 struct VerticalLoad {
-  bool loading() const { return false; }
+  bool isLoading = false;
+  int shown = 0;
+  int asked = -1;  // the page a turn asked the layout for
+  bool loading() const { return isLoading; }
   bool finished() const { return false; }
   bool dropped() const { return false; }
-  int page() const { return 0; }
+  int page() const { return shown; }
   template <typename F>
-  bool turnForward(F&&) {
-    return false;
+  bool turnForward(F&& request) {
+    asked = shown + 1;
+    request(asked);
+    return true;
   }
 };
 struct PlaceToOpen {
@@ -606,13 +616,15 @@ struct EpubReaderActivity : Activity {
     needLock();
     return section.get();
   }
-  int builtPageCount(int) const {
+  int builtPageCount(int fallback) const {
     needLock();
-    return 4;
+    if (verticalSection) return verticalSection->pageCount;
+    return section ? section->pageCount : fallback;
   }
-  int shownPage(int) const {
+  int shownPage(int fallback) const {
     needLock();
-    return section->currentPage;
+    if (verticalSection) return verticalSection->currentPage;
+    return section ? section->currentPage : fallback;
   }
   int chapterPageTotal(int) const {
     needLock();
@@ -700,6 +712,7 @@ struct EpubReaderActivity : Activity {
   PageRest pageRest() const;
   bool skipPages(int amount);
   bool pageTurn(bool isForwardTurn);
+  bool turnWhileLoading(bool isForwardTurn);
   bool refreshSectionFootnotesIfBuilt();
   void openFootnotesPanel();
   int currentTocIndex() const;
@@ -778,6 +791,25 @@ int main() {
     assert(a.pageTurn(true) && a.movedTo == 2 && locks == 0);
     a.section->currentPage = 0;
     assert(a.pageTurn(false) && a.movedTo == 0 && locks == 0);
+  }
+  {
+    // A vertical chapter starts to load while the turn waits for the lock: it counts only the pages laid out so far.
+    EpubReaderActivity a;
+    renderBeforeLock = [&a] {
+      a.section.reset();
+      a.verticalSection = std::make_unique<EpubReaderActivity::VerticalSection>();
+      a.verticalSection->currentPage = 2;
+      a.verticalSection->pageCount = 3;
+      a.verticalLoad_.isLoading = true;
+      a.verticalLoad_.shown = 2;
+    };
+    assert(a.pageTurn(true) && a.movedTo == -1 && a.verticalLoad_.asked == 3 && locks == 0);
+  }
+  {
+    // The render task drops a chapter it could not read while the turn waits.
+    EpubReaderActivity a;
+    renderBeforeLock = [&a] { a.section.reset(); };
+    assert(!a.pageTurn(true) && a.movedTo == -1 && locks == 0);
   }
   {
     EpubReaderActivity a;
