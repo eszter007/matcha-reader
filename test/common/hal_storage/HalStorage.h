@@ -97,6 +97,7 @@ class HalFile {
     return file_ && std::fseek(file_, static_cast<long>(offset), SEEK_SET) == 0;
   }
   bool seekSet(size_t offset) { return seek(offset); }
+  bool seek64(uint64_t offset) { return seek(static_cast<size_t>(offset)); }
   bool seekCur(int64_t offset) { return file_ && std::fseek(file_, static_cast<long>(offset), SEEK_CUR) == 0; }
   size_t position() const { return file_ ? static_cast<size_t>(std::ftell(file_)) : 0; }
   size_t size() const {
@@ -108,6 +109,7 @@ class HalFile {
     return end > 0 ? static_cast<size_t>(end) : 0;
   }
   size_t fileSize() const { return size(); }
+  uint64_t fileSize64() const { return size(); }
   int available() const {
     const size_t total = size();
     const size_t pos = position();
@@ -190,6 +192,10 @@ class HalStorage {
   }
   bool remove(const char* path) { return std::remove(testRootPath(path).c_str()) == 0; }
   bool remove(const std::string& path) { return remove(path.c_str()); }
+  bool removeDir(const char* path) {
+    std::error_code error;
+    return std::filesystem::remove_all(testRootPath(path), error) > 0 && !error;
+  }
   bool rename(const char* from, const char* to) {
     return std::rename(testRootPath(from).c_str(), testRootPath(to).c_str()) == 0;
   }
