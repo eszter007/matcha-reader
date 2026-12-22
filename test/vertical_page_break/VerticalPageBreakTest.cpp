@@ -476,11 +476,11 @@ struct InkSpan {
 std::vector<InkSpan> inkSpans(const VerticalPage& page) {
   std::vector<InkSpan> spans;
   for (const auto& g : page.glyphs) {
-    int cells = 1;
+    int length = GfxRenderer::EM;
     if (g.renderKind == VerticalGlyph::RotatedRun) {
-      cells = GfxRenderer().getRenderAdvanceX(0, page.glyphText(g), EpdFontFamily::REGULAR) / GfxRenderer::EM;
+      length = GfxRenderer().getRenderAdvanceX(0, page.glyphText(g), EpdFontFamily::REGULAR);
     }
-    spans.push_back({g.column, g.y + 2 * g.scale8 / 8, g.y + (cells * 20 - 2) * g.scale8 / 8, g.scale8});
+    spans.push_back({g.column, g.y + 2 * g.scale8 / 8, g.y + (length - 2) * g.scale8 / 8, g.scale8});
   }
   return spans;
 }
@@ -660,8 +660,8 @@ TEST(VerticalPageBreakDeathTest, ABreakAtTheEndOfAPageEndsTheLayout) {
 
 // A mark after a sideways word or number that ends at the foot: 。 hangs right below the word, any other goes to the
 // next column with it. Neither is drawn over the word.
-TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
-  for (const char* word : {"abc", "abcdef", "of", "two words", "1234"}) {
+void expectMarksClearOfWords() {
+  for (const char* word : {"abc", "abcdef", "of", "a", "two words", "1234"}) {
     for (const char* mark : {"。", "」", "ー", "っ", "？"}) {
       // Marks and words above it slide the column up.
       for (const char* before : {"あ", "、", "ab", "。「"}) {
@@ -686,8 +686,8 @@ TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
                     if (*c != ' ') shown += *c;
                   }
                 }
-                if (g.codepoint == U'。' && shown.size() > kana.size()) {
-                  EXPECT_TRUE(i > 0 && ink[i].column == ink[i - 1].column) << "。 starts a column";
+                if ((g.codepoint == U'。' || g.codepoint == U'」') && shown.size() > kana.size()) {
+                  EXPECT_TRUE(i > 0 && ink[i].column == ink[i - 1].column) << mark << " starts a column";
                 }
                 const bool afterRun = i > 0 && page.glyphs[i - 1].renderKind == VerticalGlyph::RotatedRun;
                 if (afterRun && ink[i].column == ink[i - 1].column) {
@@ -704,6 +704,16 @@ TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
       }
     }
   }
+}
+
+TEST(VerticalSizedRuns, AMarkAfterAWordAtTheFootStaysClearOfIt) {
+  // With narrow letters a short word takes one row only.
+  for (const int advance : {20, 10, 7}) {
+    GfxRenderer::latinAdvance = advance;
+    SCOPED_TRACE("letters of " + std::to_string(advance));
+    expectMarksClearOfWords();
+  }
+  GfxRenderer::latinAdvance = GfxRenderer::EM;
 }
 
 // A phrase longer than one run is cut at a space, whatever the column's length. A link in its second part marks no

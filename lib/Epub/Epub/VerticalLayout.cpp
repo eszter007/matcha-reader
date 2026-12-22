@@ -1672,7 +1672,7 @@ struct VerticalParsedText::LayoutCursor {
       const uint16_t availRows = static_cast<uint16_t>(std::max(0, rowsLeft()));
 
       // A mark that may not start a column needs a row after the last word, or that word goes on with it.
-      const int markRows = remRows > 1 && row > columnStartRow(false) ? rowsForMark(runEnd, pc.paragraphIndex) : 0;
+      const int markRows = row > columnStartRow(false) ? rowsForMark(runEnd, pc.paragraphIndex) : 0;
       if (remRows + markRows <= availRows) {
         // Fits in the current column.
         pushRotatedRun(pc, firstRemaining(), runLink, startY, remaining);
