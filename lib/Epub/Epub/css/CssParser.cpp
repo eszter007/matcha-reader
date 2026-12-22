@@ -1016,27 +1016,6 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
       style.setWhiteSpace(CssWhiteSpace::Normal);
       style.defined.whiteSpace = 1;
     }
-  } else if (iequalsAscii(name, "hyphenate-limit-chars") || iequalsAscii(name, "hyphenate-limit-lines") ||
-             iequalsAscii(name, "hyphenate-limit-zone") || iequalsAscii(name, "hyphenate-limit-last") ||
-             iequalsAscii(name, "hyphenate-limit-before") || iequalsAscii(name, "hyphenate-limit-after") ||
-             iequalsAscii(name, "-moz-hyphenate-limit-chars") || iequalsAscii(name, "-moz-hyphenate-limit-lines") ||
-             iequalsAscii(name, "-moz-hyphenate-limit-zone") || iequalsAscii(name, "-moz-hyphenate-limit-last") ||
-             iequalsAscii(name, "-moz-hyphenate-limit-before") || iequalsAscii(name, "-moz-hyphenate-limit-after") ||
-             iequalsAscii(name, "-webkit-hyphenate-limit-before") ||
-             iequalsAscii(name, "-webkit-hyphenate-limit-after") ||
-             iequalsAscii(name, "-webkit-hyphenate-limit-chars") ||
-             iequalsAscii(name, "-webkit-hyphenate-limit-lines") ||
-             iequalsAscii(name, "-webkit-hyphenate-limit-zone") || iequalsAscii(name, "-webkit-hyphenate-limit-last") ||
-             iequalsAscii(name, "-ms-hyphenate-limit-chars") || iequalsAscii(name, "-ms-hyphenate-limit-lines") ||
-             iequalsAscii(name, "-ms-hyphenate-limit-zone") || iequalsAscii(name, "-ms-hyphenate-limit-last") ||
-             iequalsAscii(name, "-ms-hyphenate-limit-before") || iequalsAscii(name, "-ms-hyphenate-limit-after") ||
-             iequalsAscii(name, "-epub-hyphenate-limit-chars") || iequalsAscii(name, "-epub-hyphenate-limit-lines") ||
-             iequalsAscii(name, "-epub-hyphenate-limit-zone") || iequalsAscii(name, "-epub-hyphenate-limit-last") ||
-             iequalsAscii(name, "-epub-hyphenate-limit-before") || iequalsAscii(name, "-epub-hyphenate-limit-after")) {
-    // Accepted and ignored, deliberately. The hyphenator's break points come from the pattern
-    // dictionary, not from a per-book budget, so there is nothing here to honour -- but naming
-    // the family keeps 18 declarations out of the "unknown property" bucket, where they would
-    // otherwise be counted as a gap that still needs closing.
   } else if (iequalsAscii(name, "page-break-before") || iequalsAscii(name, "break-before") ||
              iequalsAscii(name, "page-break-after") || iequalsAscii(name, "break-after") ||
              iequalsAscii(name, "page-break-inside") || iequalsAscii(name, "break-inside")) {

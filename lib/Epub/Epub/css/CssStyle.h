@@ -404,7 +404,6 @@ struct CssStyle {
   void setBorderEdgeMask(const uint8_t edges) {
     borderEdges = static_cast<uint8_t>((borderEdges & ~BORDER_EDGE_MASK) | (edges & BORDER_EDGE_MASK));
   }
-  [[nodiscard]] bool isFullBorderBox() const { return defined.border && borderEdgeMask() == BORDER_ALL; }
 
   // Each side's own style and width, as a spec whose edge mask is that side's bit alone (0 = no
   // line). borderEdges stays the summary the vertical engine and edge-mask callers read.
