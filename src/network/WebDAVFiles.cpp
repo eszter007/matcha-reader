@@ -65,7 +65,7 @@ Reply move(const std::string& src, const std::string& dst, const bool overwrite)
 
   bool moved = true;
   if (target.sameFile) {
-    if (target.src != target.dst) moved = renamestate::changeCaseWithState(target.src, target.dst, "DAV");
+    if (target.src != target.dst) moved = renamestate::renamePathWithState(target.src, target.dst, "DAV");
   } else {
     if (target.exists && !overwrite) return OVERWRITE_REFUSED;
     moved = renamestate::movePathWithState(target.src, target.dst, "DAV");

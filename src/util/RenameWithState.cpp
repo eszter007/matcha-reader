@@ -146,10 +146,38 @@ std::string rebase(const std::string& bookPath, const std::string& oldRoot, cons
   return newRoot + bookPath.substr(oldRoot.size());
 }
 
+// True if both paths name one file and differ in letter case only. FAT also finds a name with a dot or space
+// added at the end, which is no rename.
+bool isCaseChange(const std::string& oldPath, const std::string& newPath) {
+  if (oldPath.size() != newPath.size() || oldPath == newPath || !Storage.exists(newPath.c_str())) return false;
+  std::string storedOld;
+  std::string storedNew;
+  bool folder = false;
+  return cardfiles::storedPath(oldPath, storedOld, folder) && cardfiles::storedPath(newPath, storedNew, folder) &&
+         storedOld == storedNew;
+}
+
+// The rename of the file or folder. ClippingStore::moveBook carries every clipping store under it along.
+bool renameOnCard(const std::string& oldPath, const std::string& newPath, const bool caseChange, const char* logTag) {
+  if (!caseChange) return ClippingStore::moveBook(oldPath, newPath);
+  const std::string between = cardfiles::freeNameBeside(oldPath, "moving");
+  if (between.empty() || !ClippingStore::moveBook(oldPath, between)) return false;
+  if (ClippingStore::moveBook(between, newPath)) return true;
+  if (!ClippingStore::moveBook(between, oldPath)) {
+    LOG_ERR(logTag, "Failed to put back %s, kept as %s", oldPath.c_str(), between.c_str());
+  }
+  return false;
+}
+
 }  // namespace
 
+bool isTaken(const std::string& oldPath, const std::string& newPath) {
+  return Storage.exists(newPath.c_str()) && !isCaseChange(oldPath, newPath);
+}
+
 bool renamePathWithState(const std::string& oldPath, const std::string& newPath, const char* logTag) {
-  if (Storage.exists(newPath.c_str())) return false;
+  const bool caseChange = isCaseChange(oldPath, newPath);
+  if (!caseChange && Storage.exists(newPath.c_str())) return false;
 
   // Pass 1: move every book's cache and bookmarks to the names the new path implies. Stops at the
   // first failure, and pass 1b puts back everything pass 1 moved -- all-or-nothing, so the card is
@@ -168,7 +196,7 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
         const std::string oldMarks = BookmarkUtil::getBookmarkPath(bookPath);
         const std::string newMarks = BookmarkUtil::getBookmarkPath(newBookPath);
         const auto clash = [&](const std::string& from, const std::string& to) {
-          return !sameStateName(from, to) && !moved.contains(to) && Storage.exists(from.c_str()) &&
+          return !caseChange && !sameStateName(from, to) && !moved.contains(to) && Storage.exists(from.c_str()) &&
                  Storage.exists(to.c_str());
         };
         const bool reflowable = FsHelpers::hasReflowableBookExtension(bookPath);
@@ -188,7 +216,8 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
           ok = moveState(oldCache, newCache, /*copy=*/false, didMove, logTag);
           if (didMove) moved.add(newCache);
         }
-        if (ok && !moved.contains(newMarks)) {
+        // FAT finds the bookmarks under the new letter case as they are.
+        if (ok && !caseChange && !moved.contains(newMarks)) {
           // The bookmark name of a manga folder ends at the last dot of the whole path, so books anywhere can share
           // it. For other books only the folder has to be looked at, and when that is moved, all of them move.
           const bool copy =
@@ -232,7 +261,7 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
 
   // Pass 2: the rename itself, last -- while it is still undone, the walk above can re-derive
   // every book path from oldPath. Once it succeeds there is nothing left that can fail.
-  if (!ClippingStore::moveBook(oldPath, newPath)) {
+  if (!renameOnCard(oldPath, newPath, caseChange, logTag)) {
     LOG_ERR(logTag, "Failed to rename: %s -> %s", oldPath.c_str(), newPath.c_str());
     rollBackState();
     return false;
@@ -286,16 +315,6 @@ bool movePathWithState(const std::string& oldPath, const std::string& newPath, c
     Storage.removeDir(replacedCache.c_str());
   }
   return true;
-}
-
-bool changeCaseWithState(const std::string& oldPath, const std::string& newPath, const char* logTag) {
-  const std::string between = cardfiles::freeNameBeside(oldPath, "moving");
-  if (between.empty() || !renamePathWithState(oldPath, between, logTag)) return false;
-  if (renamePathWithState(between, newPath, logTag)) return true;
-  if (!renamePathWithState(between, oldPath, logTag)) {
-    LOG_ERR(logTag, "Failed to put back %s, kept as %s", oldPath.c_str(), between.c_str());
-  }
-  return false;
 }
 
 }  // namespace renamestate

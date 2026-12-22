@@ -194,7 +194,7 @@ Form parameters:
 | `name` | Yes | New name, not a path |
 
 The reading position, bookmarks and clippings of a book, or of every book in a
-renamed folder, stay with it.
+renamed folder, stay with it. A new name that differs only in letter case works.
 If another file or folder has the name, the request fails with `409`. If
 another book there uses the same stored state (`Book.txt` beside `Book.epub`
 shares its bookmarks), it fails with `500` and nothing changes.

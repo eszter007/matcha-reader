@@ -78,9 +78,9 @@ TEST_F(WebDAVFilesTest, ACaseChangeOfAFolderKeepsItsBooks) {
   EXPECT_EQ(fileCount(), 6u);
 }
 
-// The first three renames give cache, bookmarks and book the name in between, the next three the new one.
+// The cache, then the book to the name in between and to the new one.
 TEST_F(WebDAVFilesTest, ACaseChangeThatFailsPutsTheBookBack) {
-  for (int step = 0; step < 6; step++) {
+  for (int step = 0; step < 3; step++) {
     fake::reset();
     fake::ignoreCase = true;
     addWithState("/c/book.epub", "one");
@@ -95,7 +95,11 @@ TEST_F(WebDAVFilesTest, ACaseChangeThatCannotBeUndoneKeepsTheBookUnderTheNameInB
   addWithState("/c/book.epub", "one");
   fake::failRenameFrom = "/c/book.moving.epub";
   EXPECT_EQ(davfiles::move("/c/book.epub", "/c/Book.epub", true).status, 500);
-  expectBookWithState("/c/book.moving.epub", "one");
+  EXPECT_EQ(content("/c/book.moving.epub"), "one");
+  // Its state is under the wanted name, so a second try completes the rename.
+  fake::failRenameFrom.clear();
+  EXPECT_EQ(davfiles::move("/c/book.moving.epub", "/c/Book.epub", true).status, 201);
+  expectBookWithState("/c/Book.epub", "one");
 }
 
 TEST_F(WebDAVFilesTest, ACopyThatChangesOnlyTheCaseIsRefused) {

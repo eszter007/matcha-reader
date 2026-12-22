@@ -525,7 +525,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
 
   const std::string parentPath = FsHelpers::extractFolderPath(oldPath);
   const std::string newPath = (parentPath == "/" ? parentPath : parentPath + "/") + newEntry;
-  if (Storage.exists(newPath.c_str())) {
+  if (renamestate::isTaken(oldPath, newPath)) {
     LOG_ERR("FileBrowser", "Rename target already exists: %s", newPath.c_str());
     return;
   }

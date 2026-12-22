@@ -308,6 +308,38 @@ TEST_F(BookWalkTest, AMoveReplacesABookOnlyWhenItSucceeds) {
   EXPECT_FALSE(Storage.exists("/f/a.epub"));
 }
 
+TEST_F(BookWalkTest, ARenameOfOnlyTheLetterCaseTakesTheStateAlong) {
+  fake::ignoreCase = true;
+  fake::add("/f/book.epub", "text");
+  fake::add(bookCachePath("/f/book.epub") + "/progress.bin");
+  fake::add(BookmarkUtil::getBookmarkPath("/f/book.epub"), "{}");
+  ASSERT_TRUE(renamestate::renamePathWithState("/f/book.epub", "/f/Book.epub", "TEST"));
+  EXPECT_EQ(fake::files.count("/f/Book.epub"), 1u);
+  EXPECT_TRUE(Storage.exists((bookCachePath("/f/Book.epub") + "/progress.bin").c_str()));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/f/Book.epub").c_str()));
+  EXPECT_FALSE(Storage.exists(bookCachePath("/f/book.epub").c_str()));
+
+  // A folder, with the books inside.
+  ASSERT_TRUE(renamestate::renamePathWithState("/f", "/F", "TEST"));
+  EXPECT_EQ(fake::files.count("/F/Book.epub"), 1u);
+  EXPECT_TRUE(Storage.exists((bookCachePath("/F/Book.epub") + "/progress.bin").c_str()));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/F/Book.epub").c_str()));
+}
+
+TEST_F(BookWalkTest, AnotherNameInUseIsTaken) {
+  fake::ignoreCase = true;
+  fake::add("/f/a.epub");
+  fake::add("/f/b.epub");
+  EXPECT_TRUE(renamestate::isTaken("/f/a.epub", "/f/B.epub"));
+  EXPECT_FALSE(renamestate::isTaken("/f/a.epub", "/f/A.epub"));
+  fake::add("/f/a.epub ");  // FAT finds a.epub under this name
+  fake::openPathAliases["/f/a.epub "] = "/f/a.epub";
+  EXPECT_TRUE(renamestate::isTaken("/f/a.epub", "/f/a.epub "));
+  EXPECT_FALSE(renamestate::isTaken("/f/a.epub", "/f/c.epub"));
+  EXPECT_FALSE(renamestate::renamePathWithState("/f/a.epub", "/f/B.epub", "TEST"));
+  EXPECT_TRUE(Storage.exists("/f/a.epub"));
+}
+
 TEST_F(BookWalkTest, ARenameTakesTheStateOfMangaAndXtcBooksAlong) {
   fake::add("/f/Manga/panels.idx");
   fake::add("/f/c.xtc");

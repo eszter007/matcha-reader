@@ -1418,7 +1418,7 @@ void CrossPointWebServer::handleRename() const {
     return;
   }
 
-  if (Storage.exists(newPath.c_str())) {
+  if (renamestate::isTaken(itemPath.c_str(), newPath.c_str())) {
     server->send(409, "text/plain", "Target already exists");
     return;
   }
