@@ -3,8 +3,10 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <SdCardFontRegistry.h>
 
 #include "util/RenameWithState.h"
+#include "util/TaskWatchdog.h"
 
 namespace davfiles {
 namespace {
@@ -39,7 +41,7 @@ bool storedPath(const std::string& path, std::string& out, bool& folder) {
   return true;
 }
 
-// Where a MOVE goes. `error.status` is 0 when it may go on.
+// Where a MOVE or COPY goes. `error.status` is 0 when it may go on.
 struct Target {
   Reply error{0, ""};
   std::string src;  // as the card spells it
@@ -79,6 +81,19 @@ Target findTarget(const std::string& src, const std::string& dst) {
 
 constexpr Reply OVERWRITE_REFUSED{412, "Destination exists and Overwrite is F"};
 
+bool copyBytes(const std::string& src, const std::string& dst) {
+  uint8_t buffer[4096];
+  HalFile in;
+  HalFile out;
+  if (!Storage.openFileForRead("DAV", src, in) || !Storage.openFileForWrite("DAV", dst, out)) return false;
+  while (in.available()) {
+    resetTaskWatchdogIfSubscribed();
+    const int count = in.read(buffer, sizeof(buffer));
+    if (count <= 0 || out.write(buffer, count) != static_cast<size_t>(count)) return false;
+  }
+  return out.close();  // writes the final size
+}
+
 }  // namespace
 
 Reply move(const std::string& src, const std::string& dst, const bool overwrite) {
@@ -97,6 +112,52 @@ Reply move(const std::string& src, const std::string& dst, const bool overwrite)
   }
   if (!moved) return {500, "Move failed"};
   return {target.exists ? 204 : 201, ""};
+}
+
+Reply copy(const std::string& src, const std::string& dst, const bool overwrite) {
+  const Target target = findTarget(src, dst);
+  if (target.error.status) return target.error;
+  if (target.sameFile) return {403, "Source and destination are the same file"};
+  if (target.srcIsFolder) return {403, "Cannot copy directories"};
+  if (target.exists && !overwrite) return OVERWRITE_REFUSED;
+
+  if (!prepareReplace(target.dst)) return {500, "Failed to create destination"};
+  if (!copyBytes(target.src, tempPath(target.dst)) || !replaceWithTemp(target.dst)) {
+    discardTemp(target.dst, target.exists);
+    return {500, "Copy failed - disk full?"};
+  }
+  return {target.exists ? 204 : 201, ""};
+}
+
+std::string tempPath(const std::string& path) {
+  return path + (SdCardFontRegistry::isInFontRoot(path.c_str()) ? ".part" : ".davtmp");
+}
+
+bool prepareReplace(const std::string& path) {
+  return !SdCardFontRegistry::isInFontRoot(path.c_str()) || SdCardFontRegistry::prepareReplace(path);
+}
+
+bool replaceWithTemp(const std::string& path) {
+  if (SdCardFontRegistry::isInFontRoot(path.c_str())) return SdCardFontRegistry::replaceFont(path);
+  // Storage.replaceFile() would take a "<path>.bak" that the user has there for its own backup.
+  const std::string temp = tempPath(path);
+  if (!Storage.exists(path.c_str())) return Storage.rename(temp.c_str(), path.c_str());
+  const std::string aside = renamestate::freeNameBeside(path, "replaced");
+  if (aside.empty() || !Storage.rename(path.c_str(), aside.c_str())) return false;
+  if (!Storage.rename(temp.c_str(), path.c_str())) {
+    if (!Storage.rename(aside.c_str(), path.c_str())) {
+      LOG_ERR("DAV", "Failed to put back %s, kept as %s", path.c_str(), aside.c_str());
+    }
+    return false;
+  }
+  if (!Storage.remove(aside.c_str())) LOG_ERR("DAV", "Failed to remove %s", aside.c_str());
+  return true;
+}
+
+void discardTemp(const std::string& path, const bool existed) {
+  if (existed && !Storage.exists(path.c_str())) return;
+  if (SdCardFontRegistry::isInFontRoot(path.c_str()) && SdCardFontRegistry::isReplaceInterrupted(path)) return;
+  Storage.remove(tempPath(path).c_str());
 }
 
 }  // namespace davfiles

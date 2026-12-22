@@ -6,7 +6,6 @@
 #include <HiddenItems.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
-#include <SdCardFontRegistry.h>
 
 #include "ProtectedPaths.h"
 #include "WebDAVFiles.h"
@@ -53,7 +52,6 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
   (void)uri;
   if (raw.status == RAW_START) {
     _putPath = getRequestPath(server);
-    _putIsFont = SdCardFontRegistry::isInFontRoot(_putPath.c_str());
     _putExisted = false;
     if (isProtectedPath(_putPath)) {
       _putOk = false;
@@ -72,7 +70,7 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
 
     if (_putFile) _putFile.close();
     // Restore the old font before its .part file is overwritten: this upload can fail too.
-    if (_putIsFont && !SdCardFontRegistry::prepareReplace(_putPath.c_str())) {
+    if (!davfiles::prepareReplace(_putPath.c_str())) {
       _putOk = false;
       return;
     }
@@ -89,7 +87,7 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
     }
 
     // Write to a temp file to avoid destroying the original on failed upload
-    String tempPath = putTempPath(_putPath);
+    const std::string tempPath = davfiles::tempPath(_putPath.c_str());
     Storage.remove(tempPath.c_str());
     _putOk = Storage.openFileForWrite("DAV", tempPath, _putFile);
     LOG_DBG("DAV", "PUT START: %s", _putPath.c_str());
@@ -106,15 +104,12 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
   } else if (raw.status == RAW_END) {
     // close() writes the final size: a failed close must not replace the original.
     if (_putFile && !_putFile.close()) _putOk = false;
-    if (_putOk) {
-      _putOk = _putIsFont ? SdCardFontRegistry::replaceFont(_putPath.c_str())
-                          : Storage.replaceFile(putTempPath(_putPath).c_str(), _putPath.c_str());
-    }
+    if (_putOk) _putOk = davfiles::replaceWithTemp(_putPath.c_str());
     LOG_DBG("DAV", "PUT END: %u bytes, ok=%d", raw.totalSize, _putOk);
 
   } else if (raw.status == RAW_ABORTED) {
     if (_putFile) _putFile.close();
-    removePutTemp(_putPath);
+    davfiles::discardTemp(_putPath.c_str(), false);
     _putOk = false;
   }
 }
@@ -414,8 +409,7 @@ void WebDAVHandler::handlePut(WebServer& s) {
   }
 
   if (!_putOk) {
-    // A failed replace may already have removed the original; the temp is then the only copy.
-    if (!_putExisted || Storage.exists(path.c_str())) removePutTemp(path);
+    davfiles::discardTemp(path.c_str(), _putExisted);
     s.send(500, "text/plain", "Write failed - incomplete upload or disk full");
     return;
   }
@@ -425,12 +419,6 @@ void WebDAVHandler::handlePut(WebServer& s) {
   if (library::isLibraryBookFile(path.c_str())) library::markLibraryIndexDirty();
   s.send(_putExisted ? 204 : 201);
   LOG_DBG("DAV", "PUT complete: %s", path.c_str());
-}
-
-void WebDAVHandler::removePutTemp(const String& path) const {
-  // After an interrupted font replace, the font scan needs the .part file to restore the old font.
-  if (_putIsFont && SdCardFontRegistry::isReplaceInterrupted(path.c_str())) return;
-  Storage.remove(putTempPath(path).c_str());
 }
 
 // ── DELETE ───────────────────────────────────────────────────────────────────
@@ -577,81 +565,13 @@ void WebDAVHandler::handleCopy(WebServer& s) {
     return;
   }
 
-  if (!Storage.exists(srcPath.c_str())) {
-    s.send(404, "text/plain", "Source not found");
-    return;
-  }
-
-  HalFile srcFile = Storage.open(srcPath.c_str());
-  if (!srcFile) {
-    s.send(500, "text/plain", "Failed to open source");
-    return;
-  }
-
-  if (srcFile.isDirectory()) {
-    srcFile.close();
-    s.send(403, "text/plain", "Cannot copy directories");
-    return;
-  }
-
-  // Check destination parent exists
-  int lastSlash = dstPath.lastIndexOf('/');
-  if (lastSlash > 0) {
-    String parentPath = dstPath.substring(0, lastSlash);
-    if (!parentPath.isEmpty() && !Storage.exists(parentPath.c_str())) {
-      srcFile.close();
-      s.send(409, "text/plain", "Destination parent does not exist");
-      return;
-    }
-  }
-
-  bool dstExists = Storage.exists(dstPath.c_str());
-  if (dstExists && !overwrite) {
-    srcFile.close();
-    s.send(412, "text/plain", "Destination exists and Overwrite is F");
-    return;
-  }
-
-  if (dstExists) {
-    Storage.remove(dstPath.c_str());
-  }
-
-  HalFile dstFile;
-  if (!Storage.openFileForWrite("DAV", dstPath, dstFile)) {
-    srcFile.close();
-    s.send(500, "text/plain", "Failed to create destination");
-    return;
-  }
-
-  // Streaming copy with 4KB buffer on stack
-  uint8_t buf[4096];
-  bool copyOk = true;
-  while (srcFile.available()) {
-    resetTaskWatchdogIfSubscribed();
-    int bytesRead = srcFile.read(buf, sizeof(buf));
-    if (bytesRead <= 0) {
-      copyOk = bytesRead == 0;
-      break;
-    }
-    size_t written = dstFile.write(buf, bytesRead);
-    if (written != (size_t)bytesRead) {
-      copyOk = false;
-      break;
-    }
-  }
-
-  srcFile.close();
-  dstFile.close();
-
-  if (copyOk) {
+  const davfiles::Reply reply = davfiles::copy(srcPath.c_str(), dstPath.c_str(), overwrite);
+  if (reply.status < 300) {
     sleepImageChanged(dstPath.c_str());
-    if (dstExists) clearBookCache(dstPath.c_str());  // a copy of another file: a different book
+    if (reply.status == 204) clearBookCache(dstPath.c_str());  // a copy of another file: a different book
     if (library::isLibraryBookFile(dstPath.c_str())) library::markLibraryIndexDirty();
-    s.send(dstExists ? 204 : 201);
-  } else {
-    Storage.remove(dstPath.c_str());
-    s.send(500, "text/plain", "Copy failed - disk full?");
   }
+  s.send(reply.status, "text/plain", reply.text);
 }
 
 // ── LOCK / UNLOCK (dummy for client compatibility) ───────────────────────────

@@ -546,12 +546,18 @@ Notes:
   A font in `/fonts` or `/.fonts` goes to `<name>.part` instead, as in the web
   font upload, so the font scan can restore the old font after a power loss.
 - `MOVE` keeps the reading position, bookmarks and clippings of a book, or of
-  every book in a moved folder. A file it replaces waits next to it as
-  `<name>.replaced.<ext>` until the move is done, and comes back if it fails.
+  every book in a moved folder.
+- `COPY` writes to the same temporary file as `PUT`. It copies files, not
+  folders.
+- A file that a `PUT`, `MOVE` or `COPY` replaces waits next to the new one as
+  `<name>.replaced.<ext>` until the new file is in place. If the request fails,
+  the old file stays. The card needs free space for both copies while a `PUT` or
+  `COPY` runs.
 - A `MOVE` that changes only the letter case of a name renames the file or
-  folder.
-- A `MOVE` onto an existing folder answers `409`, and a `MOVE` of a folder into
-  itself `403`.
+  folder. A `COPY` that does so answers `403`, because the card ignores letter
+  case and both names mean the same file.
+- A `MOVE` or `COPY` onto an existing folder answers `409`, and a `MOVE` of a
+  folder into itself `403`.
 - Protected paths are rejected.
 - A `PROPFIND` listing the device cannot finish (low memory) ends without
   `</D:multistatus>`. If the root does not open, `PROPFIND /` with depth 1
