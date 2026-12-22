@@ -1192,15 +1192,11 @@ struct VerticalParsedText::LayoutCursor {
     } else if (g.codepoint != o.stream_[end - 1].codepoint) {
       return false;
     }
-    // A run keeps the position of a space before it that it does not show.
-    for (size_t start = end - characters;; start--) {
-      const PendingChar& first = o.stream_[start];
-      VerticalGlyph at;
-      at.paragraphIndex = first.paragraphIndex;
-      at.byteOffset = first.byteOffset;
-      if (g.paragraphIndex == at.paragraphIndex && g.byteOffset == at.byteOffset) return true;
-      if (g.codepoint != 0 || start == 0 || o.stream_[start - 1].codepoint != ' ') return false;
-    }
+    const PendingChar& first = o.stream_[end - characters];
+    VerticalGlyph at;  // cuts the position to what a glyph keeps of it
+    at.paragraphIndex = first.paragraphIndex;
+    at.byteOffset = first.byteOffset;
+    return g.paragraphIndex == at.paragraphIndex && g.byteOffset == at.byteOffset;
   }
 
   // Box END before the paragraph break: the box's content ended with the previous glyph, so its
@@ -1426,8 +1422,10 @@ struct VerticalParsedText::LayoutCursor {
     return true;
   }
 
-  // Places a sideways run glyph at the current column and row, starting at startY.
-  void pushRotatedRun(const PendingChar& pc, const uint8_t linkId, const int startY, const std::string& text) {
+  // Places a sideways run glyph at the current column and row, starting at startY. `first` is the first
+  // character of `text`: pc for a whole run, a later one for the rest of a run that was split.
+  void pushRotatedRun(const PendingChar& pc, const PendingChar& first, const uint8_t linkId, const int startY,
+                      const std::string& text) {
     lastCellTop = rowY;
     VerticalGlyph g;
     g.codepoint = 0;
@@ -1438,8 +1436,8 @@ struct VerticalParsedText::LayoutCursor {
     g.paragraphIndex = pc.paragraphIndex;
     g.fontSlot = pc.fontSlot;
     g.linkId = linkId;
-    g.byteOffset = pc.byteOffset;
-    g.textOffsetLow = pc.visibleTextOffset;
+    g.byteOffset = first.byteOffset;
+    g.textOffsetLow = first.visibleTextOffset;
     g.style = pc.style;
     g.renderKind = VerticalGlyph::RotatedRun;
     pushGlyph(page, g, text);
@@ -1500,7 +1498,7 @@ struct VerticalParsedText::LayoutCursor {
         startY = rotatedRunStartY(column, rowY);
         rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, rowY, intrusion);
       }
-      pushRotatedRun(pc, runLink, startY, runUtf8);
+      pushRotatedRun(pc, pc, runLink, startY, runUtf8);
       const uint16_t digitColumn = column;
       advanceRows(rowsNeeded);
       takeUpRunSlack(startY, digitInkWidth, row, digitColumn, nextInkOffset,
@@ -1576,6 +1574,12 @@ struct VerticalParsedText::LayoutCursor {
       idx = runEnd;
       return true;
     }
+    size_t textEnd = runEnd;
+    while (o.stream_[textEnd - 1].codepoint == ' ') textEnd--;
+    // The first character of what is still to be placed: `remaining` always reaches to textEnd.
+    const auto firstRemaining = [&]() -> const PendingChar& {
+      return o.stream_[textEnd - countUtf8Codepoints(remaining)];
+    };
     const auto inkOf = [&](const std::string& s) {
       return runInkWidth(face, o.fontOf(pc.fontSlot), s,
                          face.getRenderAdvanceX(o.fontOf(pc.fontSlot), s.c_str(), runStyle), runStyle);
@@ -1594,7 +1598,7 @@ struct VerticalParsedText::LayoutCursor {
 
       if (remRows <= availRows) {
         // Fits in the current column.
-        pushRotatedRun(pc, runLink, startY, remaining);
+        pushRotatedRun(pc, firstRemaining(), runLink, startY, remaining);
         const uint16_t runColumn = column;
         advanceRows(remRows);
         takeUpRunSlack(startY, inkOf(remaining), row, runColumn, nextInkOffset,
@@ -1631,7 +1635,7 @@ struct VerticalParsedText::LayoutCursor {
         // At (or above) a fresh column's start row and still doesn't fit -- force-place the whole
         // thing at the CURRENT row to guarantee progress. It may overrun the column bottom (the
         // renderer clips); an unbreakable over-long run has no better placement.
-        pushRotatedRun(pc, runLink, startY, remaining);
+        pushRotatedRun(pc, firstRemaining(), runLink, startY, remaining);
         advanceRows(std::min<int>(remRows, std::max(0, rowsLeft())));
         if (rowsLeft() <= 0) nextColumn();
         break;
@@ -1649,17 +1653,18 @@ struct VerticalParsedText::LayoutCursor {
       }
       const int chunkInk = inkOf(chunk);
       const uint16_t chunkRows = rotatedRunRows(geom.rowPitchPx, startY, chunkInk, rowY, intrusion);
-      pushRotatedRun(pc, runLink, startY, chunk);
+      pushRotatedRun(pc, firstRemaining(), runLink, startY, chunk);
       advanceRows(chunkRows);
+      // Skip the space and continue with the rest. A page that opens from here on starts with it.
+      remaining = remaining.substr(breakAt + 1);
+      trimSpaces(remaining);
+      o.lastCharOffset_ = firstRemaining().visibleTextOffset;
       if (rowsLeft() <= 0) {
         nextColumn();
         continueY = -1;
       } else {
         continueY = startY + chunkInk + wordSpacePx;
       }
-      // Skip the space and continue with the rest.
-      remaining = remaining.substr(breakAt + 1);
-      trimSpaces(remaining);
     }
     idx = runEnd;
     return true;
@@ -1848,6 +1853,18 @@ struct VerticalParsedText::LayoutCursor {
     return false;
   }
 
+  // Places a character taken off the end of the column before. A one-letter word is a sideways run there too.
+  void placeMoved(const PendingChar& moved) {
+    if (Kinsoku::isRotatedRunCharacter(moved.codepoint)) {
+      std::string text;
+      utf8AppendCodepoint(moved.codepoint, text);
+      pushRotatedRun(moved, moved, static_cast<uint8_t>(moved.linkId), rowY, text);
+    } else {
+      placeUprightAt(moved, column, row, rowY);
+    }
+    advanceRows(1);
+  }
+
   // Oidashi (追い出し): move the character BEFORE this one forward, so the pair starts this column
   // together (。」 must not be split across columns).
   //
@@ -1883,10 +1900,7 @@ struct VerticalParsedText::LayoutCursor {
     if (idx < moving || static_cast<int>(moving) >= rowsLeft() || !isStreamEntry(prev, idx - 1)) return;
     if (prev.column < 64) o.oidashiColumns_ |= uint64_t{1} << prev.column;
     page.glyphs.resize(page.glyphs.size() - moving);
-    for (size_t k = moving; k > 0; k--) {
-      placeUprightAt(o.stream_[idx - k], column, row, rowY);
-      advanceRows(1);
-    }
+    for (size_t k = moving; k > 0; k--) placeMoved(o.stream_[idx - k]);
     // A moved ellipsis needs the same clearance the normal path gives one: its dots sit low in
     // their cell, and this character would otherwise print into them.
     const PendingChar& moved = o.stream_[idx - 1];

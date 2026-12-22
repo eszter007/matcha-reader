@@ -863,6 +863,13 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 176
+
+No change to the records. A Latin phrase that is split over two columns or pages gives each part the text offset of
+its own first letter. Every part had the offset of the phrase, so a highlight of the second part moved to the first
+words of the phrase when the font size changed. A page that starts with such a part starts at that offset. A space
+before a sideways word is not counted as its first letter. Cached chapters are laid out again.
+
 ### Version 175
 
 No change to the records. A sideways word or number takes the length it is drawn with when its size differs from the
@@ -1346,20 +1353,23 @@ and read it memory-mapped; other boards read it into PSRAM.
 
 ## Saved text offsets in vertical books
 
-Vertical section version 170 changed how text offsets are counted in vertical books. Saved places mark offsets
-counted this way, so older ones are corrected once:
+Vertical section version 170 changed how text offsets are counted in vertical books, and version 176 the offsets in a
+split Latin phrase. Saved places mark offsets counted this way, so older ones are corrected once:
 
-- Clippings file version 5: `offsetsChecked` (see the clipping store below). When a vertical chapter is laid out
+- Clippings file version 6: `offsetsChecked` (see the clipping store below). When a vertical chapter is laid out
   with all its text, each unchecked clipping of it is looked for by its text within 2048 codepoints of its
   offset. Spaces are not compared. It moves to the nearest place when only one place is nearest, and keeps its
-  end when its start is right. It is then checked either way. A clipping that moved is uploaded again.
-- Bookmarks JSON: `"oc": true` beside `"vo"` marks a checked offset. Bookmarks from older files and bookmarks
-  received by sync have no `"oc"`, so they are unchecked. An unchecked one is looked for by its `summary` in
+  end when its start is right, or gets the end of its text when that is later. It is then checked either way. A clipping that moved is uploaded again.
+- Bookmarks JSON: `"oc": 2` beside `"vo"` marks a checked offset. Bookmarks from older files have `true` or no
+  `"oc"`, and those received by sync have none, so they are unchecked. An unchecked one is looked for by its `summary` in
   the same way. One without a summary keeps its offset.
 - `progress.bin`: the fork layout gains byte 13 = 1 (14 bytes). In a book read vertically, a 13-byte file's
   offset is ignored and the saved page number opens the book.
 - `jump.bin` and `recent.bin` version 2. In a book read vertically, version 1 offsets are ignored in the same
   way.
+
+`progress.bin`, `jump.bin` and `recent.bin` did not change with version 176: a place saved on a page that started in the
+middle of a phrase opens the page the phrase starts on.
 
 Records saved by older firmware in horizontal layout are found at their own offset and stay as they are. A
 record without text in a book that is now read vertically is treated as made in vertical layout.
@@ -1374,8 +1384,8 @@ chapter title, text length, and text follow.
 
 Version 5 adds one byte, `offsetsChecked`, after the sync ID. 1 means the offsets are counted as this firmware
 counts them. Records read from version 4 or older, and clippings received by sync, start unchecked (see
-[Saved text offsets in vertical books](#saved-text-offsets-in-vertical-books)). Versions 1 to 4 remain
-readable.
+[Saved text offsets in vertical books](#saved-text-offsets-in-vertical-books)). Version 6 has the same fields;
+clippings read from version 5 start unchecked too. Versions 1 to 5 remain readable.
 
 Stable IDs are saved before upload. A sibling `.deleted` file stores fixed
 65-byte IDs awaiting server acknowledgement. Deletions are queued before the

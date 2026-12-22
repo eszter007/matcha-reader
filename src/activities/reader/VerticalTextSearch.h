@@ -22,6 +22,10 @@ enum class Found : uint8_t {
 // Where `text` is in the chapter, nearest to the offset `saved`. Spaces are not compared.
 Found find(const VerticalSection& section, std::string_view text, uint32_t saved, Range& out);
 
+// Corrects the saved range of `text`: moved to where the text is. One that starts right keeps its end, but reaches at
+// least to the end of the text (a long highlight's text is saved cut short). Unchanged unless the result is Yes.
+Found correctRange(const VerticalSection& section, std::string_view text, Range& saved);
+
 // How far from its saved offset a text is looked for, in codepoints.
 constexpr uint32_t SEARCH_CODEPOINTS = 2048;
 

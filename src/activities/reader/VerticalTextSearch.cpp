@@ -153,4 +153,13 @@ Found find(const VerticalSection& section, const std::string_view text, const ui
   return Found::No;
 }
 
+Found correctRange(const VerticalSection& section, const std::string_view text, Range& saved) {
+  Range range;
+  const Found found = find(section, text, saved.start, range);
+  if (found != Found::Yes) return found;
+  if (range.start == saved.start) range.end = std::max(range.end, saved.end);
+  saved = range;
+  return found;
+}
+
 }  // namespace verticalTextSearch
