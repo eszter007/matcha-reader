@@ -75,7 +75,7 @@ struct EpubReaderWordLookupActivity {
   SelectionWalk selectionWalk = SelectionWalk::NotStarted;
   std::vector<int> selectionSpans;
   std::string resultHeadword, resultDefinition;
-  std::vector<std::string> sectionText;
+  std::vector<std::string> sections;
   LookupCounter lookupCounter;
   std::vector<Outcome> outcomes;
   size_t lookups = 0;
@@ -83,11 +83,11 @@ struct EpubReaderWordLookupActivity {
     const Outcome& o = outcomes[lookups++];
     hasResult = o.found;
     resultDefinition = o.definition;
-    sectionText.clear();
+    sections.clear();
     DictIndex::heapLimited = o.heapShort;
     // Paged, the split moves the text into pages and frees it.
     if (paged && !resultDefinition.empty()) {
-      sectionText.push_back(resultDefinition);
+      sections.push_back(resultDefinition);
       resultDefinition.clear();
     }
   }

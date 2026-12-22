@@ -1,6 +1,7 @@
 #include "JapaneseLookup.h"
 
 #include <Arduino.h>
+#include <DefinitionParts.h>
 #include <DictIndex.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
@@ -184,7 +185,7 @@ void appendGrammar(std::string& definition, const std::string& grammarHeadword, 
     return;
   }
   definition.reserve(mergedLen);
-  definition += "\n\n— Grammar: ";
+  definition += "\n\n" DEFINITION_GRAMMAR_HEADING;
   definition += grammarHeadword;
   definition += " —\n";
   definition += grammarDefinition;

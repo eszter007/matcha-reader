@@ -18,6 +18,7 @@ namespace kanjipages {
 constexpr int kMaxPages = 4;
 // Opens a kanji page inside a merged definition, as "— Grammar: " opens the grammar page.
 constexpr char kMarker[] = "\xe2\x80\x94 Kanji: ";
+constexpr char kSeparator[] = "\n\n\xe2\x80\x94 Kanji: ";  // kMarker after a blank line
 constexpr char kMarkerEnd[] = " \xe2\x80\x94";
 // Headroom kept free beside a kept page, as for the grammar merge.
 constexpr size_t kHeapHeadroom = 8 * 1024;

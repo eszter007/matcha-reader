@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <Bitmap.h>
+#include <DefinitionParts.h>
 #include <DictIndex.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
@@ -589,7 +590,7 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
     return;
   }
 
-  static constexpr char kGrammarSeparator[] = "\n\n— Grammar: ";
+  static constexpr char kGrammarSeparator[] = "\n\n" DEFINITION_GRAMMAR_HEADING;
   const size_t grammarAt = text.find(kGrammarSeparator);
   if (grammarAt != std::string::npos) {
     std::string grammar = text.substr(grammarAt + 2);

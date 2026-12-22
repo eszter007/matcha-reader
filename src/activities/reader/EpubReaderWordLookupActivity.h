@@ -19,6 +19,7 @@ class Page;
 #include "DictionaryDefinitionActivity.h"
 #include "JapaneseLookup.h"
 #include "JapaneseNestedLookup.h"
+#include "LookupSections.h"
 #include "WordSelectionScan.h"
 #include "activities/Activity.h"
 #include "clippings/LookupClipHandles.h"
@@ -347,24 +348,11 @@ class EpubReaderWordLookupActivity final : public Activity {
   // dictionaries put between entries, each piece keeping the attribution line it ended with as
   // its footer label. Left/Right walk these; the word cursor does not move from the definition
   // view here, which is what horizontal and manga use those buttons for.
-  std::vector<std::string> sectionText;
-  std::vector<std::string> sectionLabel;
-  std::vector<std::string> sectionReading;
-  std::vector<std::string> sectionFurigana;
-  std::vector<std::string> sectionGrammar;
-  // Which Japanese index answered each piece: several can answer one lookup, so the panel names
-  // it. StrId rather than a string: these are UI words, not the dictionaries' own titles.
-  std::vector<StrId> sectionKind;
-  // Headword to show for a piece when it is not the word that was looked up: the grammar index
-  // answers with a pattern of its own (なんて for a lookup of なんて言う), and naming it in the
-  // panel header is clearer than repeating the surface word above an entry about the pattern.
-  std::vector<std::string> sectionHead;
+  std::vector<LookupSection> sections;
   // Headword of the dictionary entries kept under a book-annotated name (東京 of 東京太郎).
   std::string retainedPrefixHead;
   int currentSection = 0;
-  // appendDict != 0: resultDefinition holds one further entry from that dictionary; its pages go
-  // after the existing ones instead of replacing them.
-  void splitDefinitionIntoSections(uint8_t appendDict = 0);
+  void splitDefinitionIntoSections();
 
   // With word geometry the entry shows one page per source; without it, one text through which
   // reading on moves to the page's next word.

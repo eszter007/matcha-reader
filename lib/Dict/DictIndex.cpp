@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "DefinitionParts.h"
 #include "DictFolder.h"
 
 namespace {
@@ -932,7 +933,7 @@ bool DictIndex::lookupInFile(const char* headword, const char* idxPath, const ch
           out.definition.reserve(mergedLen);
           out.definition = entries[0].def;
           for (size_t e = 1; e < entries.size(); e++) {
-            out.definition += "\n\n---\n";
+            out.definition += DEFINITION_ENTRY_SEPARATOR;
             out.definition += entries[e].def;
           }
         }
