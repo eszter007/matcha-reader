@@ -60,18 +60,23 @@ TEST_F(GeminiConfigTest, AFailedSaveKeepsTheOldKey) {
   }
 }
 
-// Power lost between the two renames of a save, in either folder.
-TEST_F(GeminiConfigTest, APowerCutDuringASaveKeepsTheOldKey) {
-  for (const std::string& path : {KEY, OTHER_KEY}) {
-    fake::add(path + ".bak", "first");
-    fake::add(path + ".tmp", "second");
-    EXPECT_TRUE(gemini::hasKey()) << path;
-    EXPECT_EQ(key(), "first") << path;
-    EXPECT_TRUE(gemini::writeKey("third"));
-    EXPECT_EQ(text(path), "third");
-    EXPECT_FALSE(onCard("first") || onCard("second")) << path;
-    EXPECT_TRUE(gemini::writeKey(""));
-  }
+// Power lost between the two renames of a save, or the key file deleted on a computer after a later cut.
+TEST_F(GeminiConfigTest, ABackupAloneIsNotReadAsTheKey) {
+  fake::add(KEY + ".bak", "first");
+  fake::add(KEY + ".tmp", "second");
+  EXPECT_FALSE(gemini::hasKey());
+  EXPECT_EQ(key(), "");
+  EXPECT_TRUE(gemini::writeKey("third"));
+  EXPECT_EQ(key(), "third");
+  EXPECT_FALSE(onCard("first") || onCard("second"));
+}
+
+TEST_F(GeminiConfigTest, RemovesTheKeyFromBothFolders) {
+  fake::add(KEY, "first");
+  fake::add(OTHER_KEY, "second");
+  EXPECT_TRUE(gemini::writeKey(""));
+  EXPECT_FALSE(gemini::hasKey());
+  EXPECT_FALSE(onCard("first") || onCard("second"));
 }
 
 TEST_F(GeminiConfigTest, ARemovedKeyDoesNotComeBackFromLeftovers) {

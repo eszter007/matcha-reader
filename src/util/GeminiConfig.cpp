@@ -15,21 +15,13 @@ constexpr const char* LANGUAGE_FILE = "gemini.lang";
 
 bool isSpace(const char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
-// Where the file is. After a power cut that stopped a save there can be only its backup, "<path>.bak", which
-// readFileToBuffer() reads when `path` is missing.
-bool findFile(const char* leaf, std::string& path) {
-  if (sdsystem::findExistingUserFile(leaf, path)) return true;
-  if (!sdsystem::findExistingUserFile((std::string(leaf) + ".bak").c_str(), path)) return false;
-  path.resize(path.size() - 4);
-  return true;
-}
-
 // Reads a small one-line file into out, without a UTF-8 BOM and surrounding whitespace. bufSize
 // bounds the line: a full buffer means the file is not what it should be.
 template <size_t N>
 bool readTrimmed(const char* leaf, std::string& out) {
   std::string path;
-  if (!findFile(leaf, path)) return false;
+  // readFileToBuffer() falls back to "<path>.bak", which could be a key the user has removed.
+  if (!sdsystem::findExistingUserFile(leaf, path)) return false;
   char buf[N];
   size_t len = Storage.readFileToBuffer(path.c_str(), buf, sizeof(buf));
   if (len == 0) return false;
@@ -50,22 +42,22 @@ bool readTrimmed(const char* leaf, std::string& out) {
   return true;
 }
 
-// Removes the file with what a stopped save left of it, in either folder: the backup would be read as the file.
+// Removes the file and what a stopped save left of it, in both folders.
 bool removeFile(const char* leaf) {
   std::string path;
-  for (const char* end : {".tmp", ".bak"}) {
-    const std::string leftover = std::string(leaf) + end;
-    while (sdsystem::findExistingUserFile(leftover.c_str(), path)) {
+  for (const char* end : {".tmp", ".bak", ""}) {
+    const std::string name = std::string(leaf) + end;
+    while (sdsystem::findExistingUserFile(name.c_str(), path)) {
       if (!Storage.remove(path.c_str())) return false;
     }
   }
-  return !sdsystem::findExistingUserFile(leaf, path) || Storage.remove(path.c_str());
+  return true;
 }
 
 bool writeLine(const char* leaf, const std::string& value) {
   if (value.empty()) return removeFile(leaf);
   std::string path;
-  if (!findFile(leaf, path)) path = sdsystem::path(leaf);
+  if (!sdsystem::findExistingUserFile(leaf, path)) path = sdsystem::path(leaf);
   return StagedFile::save("GEM", path, value.data(), value.size());
 }
 

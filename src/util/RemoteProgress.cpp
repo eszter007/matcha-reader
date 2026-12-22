@@ -36,6 +36,8 @@ void recoverIndexOnce() {
   static bool tried = false;
   if (tried) return;
   tried = true;
+  // An index that is there is newer than its backup.
+  if (Storage.exists(indexPath().c_str())) return;
   if (!Storage.recoverWrittenFile(indexPath().c_str())) LOG_ERR("RPROG", "Could not restore the saved index");
 }
 

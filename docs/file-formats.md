@@ -1568,7 +1568,8 @@ after a full walk, and after 3 walks in a row that were cut short.
 | 7 | u16 | Key count (at most 256) |
 | 9 | u32 × count | Document keys |
 
-A damaged file, or one that cannot be read, counts every book as changed.
+A damaged file, or one that cannot be read, counts every book as changed. When the file is missing,
+`remote_progress.chg.bak` from an interrupted save is put back and read.
 
 `synced.bin`, per book in the book's cache folder: the exact position fetched from the server.
 

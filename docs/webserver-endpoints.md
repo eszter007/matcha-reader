@@ -106,7 +106,8 @@ The saved-credential stores (`/.crosspoint/wifi.json`, `opds.json`,
 `koreader.json`) can never be downloaded, uploaded, renamed, moved, deleted or
 written by a plugin over the network, however the path is spelled. The same goes for
 `gemini.key.tmp` and `gemini.key.bak` in `/.system` or `/system`, which an interrupted
-save of the Gemini key can leave.
+save of the Gemini key can leave. The `/system` folder itself can still be renamed or
+deleted.
 
 ### `GET /download`
 

@@ -32,7 +32,10 @@ bool StagedFile::commit() {
     Storage.remove(temp.c_str());
     return false;
   }
-  if (Storage.replaceFile(temp.c_str(), path.c_str())) return true;
+  // replaceFile() puts a leftover backup back even over the newer file at `path`.
+  const std::string backup = path + ".bak";
+  const bool stale = Storage.exists(backup.c_str()) && Storage.exists(path.c_str());
+  if ((!stale || Storage.remove(backup.c_str())) && Storage.replaceFile(temp.c_str(), path.c_str())) return true;
   LOG_ERR("STAGE", "Failed to replace %s", path.c_str());
   // With no file at `path`, recover() needs the temp file.
   if (Storage.exists(path.c_str())) Storage.remove(temp.c_str());

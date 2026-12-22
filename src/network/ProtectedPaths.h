@@ -20,7 +20,8 @@ inline constexpr const char* SENSITIVE_FILES[] = {"/.crosspoint/wifi.json",     
 
 // What a stopped save of the Gemini key (GeminiConfig) leaves beside it, .tmp and .bak: it can hold a key the
 // user has since replaced. The key file itself stays reachable, so it can be put on the card over the network.
-inline constexpr const char* KEY_LEFTOVERS[] = {"/.system/gemini.key.", "/system/gemini.key."};
+inline constexpr const char* KEY_LEFTOVERS[] = {"/.system/gemini.key.tmp", "/.system/gemini.key.bak",
+                                                "/system/gemini.key.tmp", "/system/gemini.key.bak"};
 
 // SdFat also opens a name by its generated 8.3 alias (".crosspoint" is
 // CROSSP~1), which no spelling check can map back to the long name.

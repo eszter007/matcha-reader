@@ -49,4 +49,21 @@ TEST_F(BookKeyTest, APowerCutDuringASaveKeepsTheOldKey) {
   EXPECT_TRUE(Storage.exists(KEY.c_str()));
 }
 
+// Power lost before a save removed its backup.
+TEST_F(BookKeyTest, AStaleBackupDoesNotReplaceTheNewerKey) {
+  ASSERT_TRUE(store(1));
+  ASSERT_TRUE(Storage.rename(KEY.c_str(), (KEY + ".bak").c_str()));
+  const auto old = fake::files.at(KEY + ".bak");
+  ASSERT_TRUE(store(2));
+  fake::files[KEY + ".bak"] = old;
+  EXPECT_EQ(stored(), 2);
+  fake::failRenameFrom = KEY + ".tmp";
+  EXPECT_FALSE(store(3));
+  EXPECT_EQ(stored(), 2);
+  fake::failRenameFrom.clear();
+  EXPECT_TRUE(store(3));
+  EXPECT_EQ(stored(), 3);
+  EXPECT_FALSE(Storage.exists((KEY + ".bak").c_str()));
+}
+
 }  // namespace
