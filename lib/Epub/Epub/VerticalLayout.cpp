@@ -703,21 +703,11 @@ struct VerticalParsedText::LayoutCursor {
     }
     const int prevCellPx = geomOf(prev).cellPx;
     if (geom.cellPx > prevCellPx) return false;  // larger than the half em left free
-    VerticalGlyph g;
-    g.codepoint = pc.codepoint;
-    g.column = prev.column;
-    g.row = prev.row;
+    VerticalGlyph g = glyphOf(pc, prev.column, prev.row);
     g.x = static_cast<uint16_t>(base.columnLeftX(prev.column));
     // Raw grid position: pushGlyph applies this column's slide, as every other path expects.
     g.y = static_cast<uint16_t>(lastCellTop + prevCellPx / 2);
     g.renderKind = VerticalGlyph::RotatedPunct;
-    g.paragraphIndex = pc.paragraphIndex;
-    g.fontSlot = pc.fontSlot;
-    g.linkId = pc.linkId;
-    g.byteOffset = pc.byteOffset;
-    g.textOffsetLow = pc.visibleTextOffset;
-    g.style = pc.style;
-    g.emphasis = pc.emphasis;
     pushGlyph(page, g, o.rubyOf(pc));  // shares the previous mark's cell: lastCellTop stays
     return true;
   }
@@ -850,12 +840,8 @@ struct VerticalParsedText::LayoutCursor {
     startColumnAt(columnStartRow(false));
   }
 
-  // Place one upright character in a given cell, applying the JLREQ quadrant/half-em rules.
-  // `cellTopY` is the top of its cell before the column's slide (pushGlyph applies that).
-  void placeUprightAt(const PendingChar& pc, uint16_t col, uint16_t rowIdx, const int cellTopY) {
-    applyPunctPairSpacing(pc.codepoint, col);
-    lastCellTop = cellTopY;
-    const int colLeftX = base.columnLeftX(col);
+  // The stream's character as a glyph of this cell, without its place in pixels.
+  static VerticalGlyph glyphOf(const PendingChar& pc, const uint16_t col, const uint16_t rowIdx) {
     VerticalGlyph g;
     g.codepoint = pc.codepoint;
     g.column = col;
@@ -867,6 +853,14 @@ struct VerticalParsedText::LayoutCursor {
     g.textOffsetLow = pc.visibleTextOffset;
     g.style = pc.style;
     g.emphasis = pc.emphasis;
+    return g;
+  }
+
+  // The character in a given cell, by the JLREQ quadrant and half-em rules. Not on a page yet.
+  // `cellTopY` is the top of its cell before the column's slide (pushGlyph applies that).
+  VerticalGlyph uprightGlyph(const PendingChar& pc, const uint16_t col, const uint16_t rowIdx, const int cellTopY) {
+    const int colLeftX = base.columnLeftX(col);
+    VerticalGlyph g = glyphOf(pc, col, rowIdx);
 
     if (Kinsoku::needsVerticalRotation(pc.codepoint)) {
       // Bracket / dash / chōonpu: keep one-cell layout, but mark as rotated
@@ -875,21 +869,7 @@ struct VerticalParsedText::LayoutCursor {
       g.x = static_cast<uint16_t>(colLeftX);
       g.y = static_cast<uint16_t>(cellTopY);
       g.renderKind = VerticalGlyph::RotatedPunct;
-      // JLREQ: an opening bracket at the LINE HEAD is set flush to it (tentsuki), the half em
-      // before it deleted. "Line head" is the first glyph of THIS column, not row 0 -- a styled
-      // block (CSS indent, hanging indent) opens its column further down, and dialogue paragraphs
-      // are typically indented. Checked before the push, when the bracket is not yet the last.
-      const bool atLineHead = page.glyphs.empty() || page.glyphs.back().column != col ||
-                              page.glyphs.back().renderKind == VerticalGlyph::ListMarker;
-      const bool flushOpeningBracket = atLineHead && Kinsoku::verticalShiftType(pc.codepoint) == 3;
-      if (flushOpeningBracket) g.lineHeadFlush = 1;
-      pushGlyph(page, g, o.rubyOf(pc));
-      if (flushOpeningBracket) {
-        // The half em it no longer needs comes off the rest of the column.
-        columnYShift += geom.cellPx / 2;
-        shiftColumn = col;
-      }
-      return;
+      return g;
     }
 
     if (Kinsoku::isSmallKana(pc.codepoint)) {
@@ -906,8 +886,7 @@ struct VerticalParsedText::LayoutCursor {
         g.y = static_cast<uint16_t>(cellTopY);
       }
       g.renderKind = VerticalGlyph::Upright;
-      pushGlyph(page, g, o.rubyOf(pc));
-      return;
+      return g;
     }
 
     int gx = colLeftX;
@@ -949,7 +928,29 @@ struct VerticalParsedText::LayoutCursor {
     g.x = static_cast<uint16_t>(gx);
     g.y = static_cast<uint16_t>(gy);
     g.renderKind = VerticalGlyph::Upright;
+    return g;
+  }
+
+  // Places one upright character in a given cell of this page. `cellTopY` as for uprightGlyph().
+  void placeUprightAt(const PendingChar& pc, uint16_t col, uint16_t rowIdx, const int cellTopY) {
+    applyPunctPairSpacing(pc.codepoint, col);
+    lastCellTop = cellTopY;
+    VerticalGlyph g = uprightGlyph(pc, col, rowIdx, cellTopY);
+    // JLREQ: an opening bracket at the LINE HEAD is set flush to it (tentsuki), the half em
+    // before it deleted. "Line head" is the first glyph of THIS column, not row 0 -- a styled
+    // block (CSS indent, hanging indent) opens its column further down, and dialogue paragraphs
+    // are typically indented. Checked before the push, when the bracket is not yet the last.
+    const bool atLineHead = page.glyphs.empty() || page.glyphs.back().column != col ||
+                            page.glyphs.back().renderKind == VerticalGlyph::ListMarker;
+    const bool flushOpeningBracket =
+        g.renderKind == VerticalGlyph::RotatedPunct && atLineHead && Kinsoku::verticalShiftType(pc.codepoint) == 3;
+    if (flushOpeningBracket) g.lineHeadFlush = 1;
     pushGlyph(page, g, o.rubyOf(pc));
+    if (flushOpeningBracket) {
+      // The half em it no longer needs comes off the rest of the column.
+      columnYShift += geom.cellPx / 2;
+      shiftColumn = col;
+    }
   }
 
   // Place a two-character tate-chu-yoko run (a 2-digit number, or a !?/!! pair) upright in one
