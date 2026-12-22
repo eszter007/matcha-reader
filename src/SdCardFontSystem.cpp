@@ -1429,6 +1429,10 @@ int SdCardFontSystem::borrowedReaderFontId(const CjkScript script) const {
 }
 
 bool SdCardFontSystem::selectedFontCovers(const uint32_t cp) const {
+#if CROSSPOINT_VECTOR_FONTS
+  // A vector family is not in the .cpfont manager; same test as resolveFontId().
+  if (ttf_ && ttfFontId_ != 0 && ttfFamily_ == SETTINGS.sdFontFamilyName) return ttf_->coversCodepoint(cp);
+#endif
   const std::string& selected = manager_.currentFamilyName();
   if (selected.empty()) {
     // Built-in reader fonts: full Latin, no proper CJK (the jōyō subset is a last resort).
