@@ -1309,7 +1309,7 @@ bool EpubReaderActivity::handleShortcutButtons(const bool endOfBookMenuOpen) {
 }
 
 void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
-  if (!chapter()) {
+  if (!section && !verticalSection) {
     // The chapter was dropped after the latch (re-layout, build failure,
     // bookmark jump): the queued turn no longer names a page.
     pendingManualTurn = 0;
@@ -1328,6 +1328,10 @@ void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
     succeeded = pageTurn(forward);
   } else {
     RenderLock lock(*this);
+    if (!chapter()) {  // dropped while this waited: a turn would take that for the end of the chapter
+      requestUpdate();
+      return;
+    }
     int held = 0;
     if (forward && section) {
       const auto turns = splitQueuedForwardTurns(queued, section->mayHaveMorePages(), section->currentPage,

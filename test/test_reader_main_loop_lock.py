@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
 LINKS = (ROOT / "src/activities/reader/ReaderPageLinks.cpp").read_text()
+QUEUED_TURNS = ROOT / "src/activities/reader/QueuedTurns.h"
 
 
 def method(start, source=SOURCE):
@@ -43,6 +44,7 @@ methods = "".join(
         "ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const",
         "bool EpubReaderActivity::handlePageTap(",
         "PageRest EpubReaderActivity::pageRest() const",
+        "void EpubReaderActivity::playQueuedTurns(",
         "bool EpubReaderActivity::skipPages(",
         "bool EpubReaderActivity::turnWhileLoading(",
         "bool EpubReaderActivity::pageTurn(",
@@ -76,6 +78,7 @@ harness = r"""
 #include <utility>
 #include <variant>
 #include <vector>
+#include QUEUED_TURNS_H
 #define LOG_ERR(...) ((void)0)
 template <typename... A>
 void logArgs(const A&...) {}
@@ -84,6 +87,7 @@ void logArgs(const A&...) {}
 int locks = 0;          // render locks held by the test's only task
 bool renderBusy = false;  // a Try or TryFor lock fails while set
 int waits = 0;            // blocking locks taken while set
+bool playingQueued = false;  // playQueuedTurns() turns pages under its own lock
 // What the render task does while a blocking lock waits for it; runs once.
 std::function<void()> renderBeforeLock;
 struct Activity {};
@@ -549,7 +553,10 @@ struct EpubReaderActivity : Activity {
   Renderer renderer;
   MappedInput mappedInput;
   int currentSpineIndex = 1;
-  int pendingManualTurn = 0;
+  int8_t pendingManualTurn = 0;
+  bool pendingManualTurnTouch = false;
+  int turnsNoted = 0;
+  void notePageTurn(bool, bool succeeded) { turnsNoted += succeeded; }
   int pendingRecentPageIndex = 0;
   bool shownPageHasImages_ = false;
   uint16_t lastViewportWidth = 480;
@@ -600,7 +607,7 @@ struct EpubReaderActivity : Activity {
   struct {
     int inputs = 0;
     void inputArrived() {
-      assert(locks == 0);  // stops the work that holds the lock this task is about to wait for
+      assert(locks == 0 || playingQueued);  // stops the work that holds the lock this task is about to wait for
       ++inputs;
     }
   } yield_;
@@ -710,6 +717,7 @@ struct EpubReaderActivity : Activity {
   ScreenshotInfo getScreenshotInfo() const;
   bool handlePageTap(bool atEndOfBook, bool tapLooksUp, bool& tapUnanswered);
   PageRest pageRest() const;
+  void playQueuedTurns(bool buildServingTurns);
   bool skipPages(int amount);
   bool pageTurn(bool isForwardTurn);
   bool turnWhileLoading(bool isForwardTurn);
@@ -812,6 +820,22 @@ int main() {
     assert(!a.pageTurn(true) && a.movedTo == -1 && locks == 0);
   }
   {
+    EpubReaderActivity a;  // presses made during a render, played together
+    a.section->currentPage = 0;
+    a.pendingManualTurn = 2;
+    playingQueued = true;
+    a.playQueuedTurns(/*buildServingTurns=*/false);
+    assert(a.section->currentPage == 2 && a.turnsNoted == 1 && a.pendingManualTurn == 0 && locks == 0);
+    for (const int8_t queued : {int8_t{1}, int8_t{-1}}) {
+      EpubReaderActivity dropped;  // the chapter goes while they wait for the lock
+      dropped.pendingManualTurn = queued;
+      renderBeforeLock = [&dropped] { dropped.section.reset(); };
+      dropped.playQueuedTurns(false);
+      assert(dropped.movedTo == -1 && dropped.turnsNoted == 0 && locks == 0);
+    }
+    playingQueued = false;
+  }
+  {
     EpubReaderActivity a;
     assert(a.refreshSectionFootnotesIfBuilt());
     assert(a.pageLinks_.chapterNotes.size() == 2 && a.section->footnoteReads == 1 && locks == 0);
@@ -900,6 +924,7 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = Path(directory) / "main_loop_lock.cpp"
     executable = Path(directory) / "main_loop_lock"
     cpp.write_text(harness)
-    subprocess.run(["c++", "-std=c++20", "-Wall", str(cpp), "-o", str(executable)], check=True)
+    command = ["c++", "-std=c++20", "-Wall", f'-DQUEUED_TURNS_H="{QUEUED_TURNS}"', str(cpp), "-o", str(executable)]
+    subprocess.run(command, check=True)
     subprocess.run([str(executable)], check=True)
 print("Reader main loop lock checks passed")
