@@ -1,6 +1,7 @@
 #pragma once
 
 #include <HalStorage.h>
+#include <Logging.h>
 #include <Serialization.h>
 
 #include <algorithm>
@@ -53,5 +54,47 @@ struct Size {
     bytes += sizeof(T);
   }
 };
+
+enum class ReadResult : uint8_t {
+  Ok,         // `file` stands behind the layout values
+  CardError,  // can pass, and the cache may be fine
+  Unusable,   // cut short, of another version or laid out with other settings: the chapter must be built again
+};
+
+// Reads the version and checks the layout values. `accepts(version)` says which versions can be read, and
+// `visitFields(check)` visits the current values. A file of at least `headerBytes` holds every read, so one that fails
+// is a card error.
+template <typename Accepts, typename VisitFields>
+ReadResult read(HalFile& file, const char* module, const uint32_t headerBytes, uint8_t& version, const Accepts& accepts,
+                const VisitFields& visitFields) {
+  version = UINT8_MAX;
+  if (file.size() < headerBytes) {
+    LOG_ERR(module, "Cache cut short");
+    return ReadResult::Unusable;
+  }
+  if (!serialization::readPod(file, version)) return ReadResult::CardError;
+  if (!accepts(version)) {
+    LOG_DBG(module, "Cache of version %u", version);
+    return ReadResult::Unusable;
+  }
+  Check check{file};
+  visitFields(check);
+  if (check.readFailed) return ReadResult::CardError;
+  if (!check.matches) {
+    // Names the fields: a chapter that is laid out again on each open looks like an endless loop in the log.
+    LOG_INF(module, "Cache of other settings: now!=saved %s", check.differences);
+    return ReadResult::Unusable;
+  }
+  return ReadResult::Ok;
+}
+
+// Runs `load(cardFailed)`, and once more when the card failed: without its cache the chapter is built again, over the
+// saved one.
+template <typename Load>
+bool withRetry(const Load& load) {
+  bool cardFailed = false;
+  if (load(cardFailed)) return true;
+  return cardFailed && load(cardFailed);
+}
 
 }  // namespace section_header

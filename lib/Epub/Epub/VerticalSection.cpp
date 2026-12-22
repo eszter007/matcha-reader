@@ -18,8 +18,8 @@
 
 #include "AnchorTable.h"
 #include "BookFontMap.h"
-#include "ChapterCss.h"
 #include "ChapterHtml.h"
+#include "ChapterSource.h"
 #include "ElementStyles.h"
 #include "Epub/EpubLink.h"
 #include "Epub/RubyGlossary.h"
@@ -187,13 +187,12 @@ namespace {
 // for an element the most specific wins for every property, and text-align: left and border: none clear what a weaker
 // rule set. font-size on <body> and <html> is ignored.
 // v180: no format change. Text hidden by display: none is not counted in text offsets.
+// v181: no format change. CSS rules for nested elements apply, and font sizes are not rounded to 1/32.
 constexpr uint8_t VSECTION_FILE_VERSION = 181;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
 constexpr uint32_t ANCHOR_BEFORE_IMAGE = 0x80000000u;
-// The chapter is unpacked in parts of this size: each part is one card write, which is mostly latency.
-constexpr size_t UNPACK_CHUNK_SIZE = 4096;
 
 using RubyRun = VerticalParsedText::RubyRun;
 
@@ -2586,10 +2585,9 @@ uint32_t starvedGlyphCount(GfxRenderer& renderer) {
 }  // namespace
 
 struct VerticalSection::BuildContext {
-  BuildContext(VerticalSection& section, const ReaderRenderSpec& spec, std::string localPath, std::string chapterDir,
+  BuildContext(VerticalSection& section, const ReaderRenderSpec& spec, std::string chapterDir,
                std::string imageBasePath)
       : spec(spec),
-        localPath(std::move(localPath)),
         chapterDir(std::move(chapterDir)),
         imageBasePath(std::move(imageBasePath)),
         layout(section.renderer, spec.fontId, spec.viewportWidth, spec.viewportHeight),
@@ -2613,7 +2611,6 @@ struct VerticalSection::BuildContext {
   uint32_t starvedGlyphsAtStart = 0;
   // Glyph measurements this build's own layout took without ink data (see buildSomeMore()).
   uint32_t starvedInLayout = 0;
-  std::string localPath;
   ChapterHtml html;  // before the extractor, whose reader holds it open
   std::string chapterDir;
   std::string imageBasePath;
@@ -2671,30 +2668,6 @@ bool VerticalSection::createSectionFile(const ReaderRenderSpec& spec) {
   return step == BuildStep::Done;
 }
 
-namespace {
-struct UnpackRequest {
-  const Epub& epub;
-  const std::string& href;
-  GfxRenderer& renderer;
-};
-
-// The chapter HTML is fully on SD before parsing or early rendering starts, so temporarily
-// lend the framebuffer to InflateStream. This keeps the fast 16KB path available when the
-// loan is held or the heap is roomy; the popup remains on the e-ink panel during the loan.
-bool unpackChapter(const void* ctx, HalFile& out) {
-  const auto& request = *static_cast<const UnpackRequest*>(ctx);
-  const bool canLendFrameBuffer = request.renderer.hasFrameBuffer();
-  GfxRenderer::FrameBufferLoan loan(request.renderer);
-  // Same reasoning as the image path above: the loan does not cover the two chunkSize heap
-  // buffers, so ask for them explicitly rather than inferring affordability from the loan.
-  constexpr size_t kFastChunk = 16384;
-  const bool useFastChunks =
-      (canLendFrameBuffer || ESP.getMaxAllocHeap() >= 96 * 1024) && ESP.getMaxAllocHeap() >= 2 * kFastChunk + 4 * 1024;
-  const size_t chunkSize = useFastChunks ? kFastChunk : UNPACK_CHUNK_SIZE;
-  return request.epub.readItemContentsToStream(request.href, out, chunkSize);
-}
-}  // namespace
-
 bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   abandonBuild();
   const int fontId = spec.fontId;
@@ -2726,22 +2699,17 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   }
   const auto localPath = epub->getSpineItem(spineIndex).href;
   ChapterHtml html;
-  const UnpackRequest request{*epub, localPath, renderer};
-  if (!html.open("VSC", epub->getCachePath(), spineIndex, &unpackChapter, &request)) return false;
+  if (!chapter_source::openHtml(html, "VSC", *epub, spineIndex, renderer)) return false;
   // Tells the heap that unpacking takes from what XML_ParserCreate takes.
   LOG_DBG("VSC", "after chapter HTML open: maxAlloc=%u", ESP.getMaxAllocHeap());
 
   // Resolve image paths relative to the chapter's directory in the EPUB.
-  std::string chapterDir;
-  {
-    const size_t slash = localPath.rfind('/');
-    if (slash != std::string::npos) chapterDir = localPath.substr(0, slash + 1);
-  }
+  std::string chapterDir = chapter_source::folderOf(localPath);
   std::string imageBasePath = epub->getCachePath() + "/img_v" + std::to_string(spineIndex) + "_";
 
   // Heap, not the render task's stack: the build now outlives this call, across slices. One
   // allocation for the objects streamParseAndLayout() used to keep on its stack.
-  build_ = makeUniqueNoThrow<BuildContext>(*this, spec, localPath, std::move(chapterDir), std::move(imageBasePath));
+  build_ = makeUniqueNoThrow<BuildContext>(*this, spec, std::move(chapterDir), std::move(imageBasePath));
   if (!build_) {
     LOG_ERR("VSC", "OOM: build context");
     return false;
@@ -2836,43 +2804,27 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   anchorPageShown_ = false;
   anchorPageFn_ = nullptr;
 
-  // The CSS rules this chapter can use. On a low heap the chapter is laid out without them: its text is complete, and
-  // it is kept until there is more room (see lastBuildUnstyledForHeap_). With Embedded Style off only the rules that
-  // pick a publisher font count.
-  if (epub->getCssParser() && (spec.embeddedStyle || spec.bookFontsSignature != 0)) {
-    if (ESP.getMaxAllocHeap() < 64 * 1024) {
-      if (auto* fcm = renderer.getFontCacheManager()) {
-        LOG_INF("VSC", "Low heap before CSS load (maxAlloc=%u); releasing font memory", ESP.getMaxAllocHeap());
-        fcm->releaseAllFontMemory();
-      }
-    }
-    b.css = epub->getCssParser();
-    b.css->setVerticalText(true);
-    switch (chapter_css::load(*b.css, b.html.path(), epub->stylesheetFilterFor(b.html.path(), b.localPath))) {
-      case chapter_css::Result::Loaded:
-        if (ESP.getFreeHeap() < MIN_FREE_BESIDE_STYLES) lastBuildUnstyledForHeap_ = true;
-        break;
-      case chapter_css::Result::LowMemory:
+  // On a low heap the chapter is laid out without the book's CSS: its text is complete, and it is kept until there is
+  // more room (see lastBuildUnstyledForHeap_).
+  const chapter_source::Styles styles =
+      chapter_source::loadStyles(b.html, "VSC", *epub, localPath, spec, /*verticalText=*/true, renderer);
+  b.css = styles.rules;
+  switch (styles.result) {
+    case chapter_source::Styles::Result::Ready:
+      if (b.css && ESP.getFreeHeap() < MIN_FREE_BESIDE_STYLES) {
+        b.releaseStyles();
         lastBuildUnstyledForHeap_ = true;
-        break;
-      case chapter_css::Result::HtmlUnreadable:
-        b.html.readFailed();
-        [[fallthrough]];
-      case chapter_css::Result::Retry:
-        // Saved now, the chapter would miss its styles for good. The next open tries again.
-        LOG_ERR("VSC", "CSS not loaded; aborting section build for retry");
-        abandonBuild();
-        return false;
-    }
-    if (lastBuildUnstyledForHeap_) {
-      b.releaseStyles();
-      LOG_ERR("VSC", "Heap too tight for the CSS rules (maxAlloc=%u, free=%u); building unstyled",
-              ESP.getMaxAllocHeap(), ESP.getFreeHeap());
-    } else {
-      LOG_DBG("VSC", "%u CSS rules for the chapter; maxAlloc=%u free=%u", static_cast<unsigned>(b.css->ruleCount()),
-              ESP.getMaxAllocHeap(), ESP.getFreeHeap());
-    }
+      }
+      break;
+    case chapter_source::Styles::Result::LowMemory:
+      lastBuildUnstyledForHeap_ = true;
+      break;
+    case chapter_source::Styles::Result::Retry:
+      // Saved now, the chapter would miss its styles for good. The next open tries again.
+      abandonBuild();
+      return false;
   }
+  if (lastBuildUnstyledForHeap_) LOG_ERR("VSC", "Heap too tight for the CSS rules; building unstyled");
 
   b.extractor.sink = &b.sink;
   b.extractor.rubyHarvest = &b.sink.rubyHarvest;
@@ -3107,10 +3059,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
 }
 
 bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool retryDegraded) {
-  // A build would write over the saved chapter, so a card error, which can pass, gets one more try first.
-  bool cardFailed = false;
-  return readSectionFile(spec, retryDegraded, cardFailed) ||
-         (cardFailed && readSectionFile(spec, retryDegraded, cardFailed));
+  return section_header::withRetry([&](bool& cardFailed) { return readSectionFile(spec, retryDegraded, cardFailed); });
 }
 
 bool VerticalSection::readSectionFile(const ReaderRenderSpec& spec, const bool retryDegraded, bool& cardFailed) {
@@ -3144,14 +3093,8 @@ bool VerticalSection::readSectionFile(const ReaderRenderSpec& spec, const bool r
     return false;
   }
 
-  if (file.fileSize() < HEADER_SIZE) {
-    file.close();
-    LOG_ERR("VSC", "Cache cut short, rebuilding");
-    clearCache();
-    return false;
-  }
-  // The file is long enough for every read below, so one that fails is a card error, which can pass. The cache may
-  // be fine and stays.
+  // The header check makes sure that the file is long enough for the reads below, so one that fails is a card error,
+  // which can pass. The cache may be fine and stays.
   const auto cardError = [&](const char* what) {
     pageOffsets_.clear();
     file.close();
@@ -3161,27 +3104,22 @@ bool VerticalSection::readSectionFile(const ReaderRenderSpec& spec, const bool r
   };
 
   uint8_t version;
-  if (!serialization::readPod(file, version)) return cardError("version");
-  if (version != VSECTION_FILE_VERSION) {
-    file.close();
-    LOG_DBG("VSC", "Version mismatch: %u vs %u", version, VSECTION_FILE_VERSION);
-    // Version 0 is the stale stamp from a build that dropped glyphs on low heap. Remember it:
-    // if the RETRY build drops again, the conditions are deterministic (same book, same heap
-    // shape) and re-stamping would rebuild the chapter on every open forever -- observed live
-    // as a ~30s "Indexing" on each open of a whole-book-in-one-file novel.
-    if (version == 0) rebuildingFromStale_ = true;
-    clearCache();
-    return false;
-  }
-
-  section_header::Check check{file};
-  visitHeaderFields(spec, check);
-  if (check.readFailed) return cardError("header");
-  if (!check.matches) {
-    file.close();
-    LOG_DBG("VSC", "Parameter mismatch, clearing cache: now!=saved %s", check.differences);
-    clearCache();
-    return false;
+  switch (section_header::read(
+      file, "VSC", HEADER_SIZE, version, [](const uint8_t v) { return v == VSECTION_FILE_VERSION; },
+      [&](section_header::Check& check) { visitHeaderFields(spec, check); })) {
+    case section_header::ReadResult::Ok:
+      break;
+    case section_header::ReadResult::CardError:
+      return cardError("header");
+    case section_header::ReadResult::Unusable:
+      file.close();
+      // Version 0 is the stale stamp from a build that dropped glyphs on low heap. Remember it:
+      // if the RETRY build drops again, the conditions are deterministic (same book, same heap
+      // shape) and re-stamping would rebuild the chapter on every open forever -- observed live
+      // as a ~30s "Indexing" on each open of a whole-book-in-one-file novel.
+      if (version == 0) rebuildingFromStale_ = true;
+      clearCache();
+      return false;
   }
 
   uint16_t cachedPageCount;

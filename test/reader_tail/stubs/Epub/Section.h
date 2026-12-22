@@ -18,7 +18,6 @@ class Section {
     pageCount = static_cast<uint16_t>(found->second);
     return true;
   }
-  static constexpr uint32_t INFLATE_HEAP_NEEDED = 48 * 1024;
   bool isPartial() const { return fake.partial.count(spine) != 0; }
   bool startBuild(const ReaderRenderSpec&) {
     fake.built.push_back(spine);

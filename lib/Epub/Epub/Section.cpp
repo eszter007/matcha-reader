@@ -3,9 +3,7 @@
 #include <ComplexShaper.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
-#include <HalMemory.h>
 #include <HalStorage.h>
-#include <InflateStream.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <Serialization.h>
@@ -14,7 +12,7 @@
 #include <optional>
 
 #include "Epub/AnchorTable.h"
-#include "Epub/ChapterCss.h"
+#include "Epub/ChapterSource.h"
 #include "Epub/FootnoteHrefIo.h"
 #include "Epub/FootnoteTableIo.h"
 #include "Epub/RubyGlossary.h"
@@ -399,9 +397,7 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
 }
 
 bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
-  // A build would write over the saved chapter, so a card error, which can pass, gets one more try first.
-  bool cardFailed = false;
-  return readSectionFile(spec, cardFailed) || (cardFailed && readSectionFile(spec, cardFailed));
+  return section_header::withRetry([&](bool& cardFailed) { return readSectionFile(spec, cardFailed); });
 }
 
 bool Section::readSectionFile(const ReaderRenderSpec& spec, bool& cardFailed) {
@@ -414,14 +410,8 @@ bool Section::readSectionFile(const ReaderRenderSpec& spec, bool& cardFailed) {
     return false;
   }
 
-  if (file.size() < HEADER_SIZE) {
-    file.close();
-    LOG_ERR("SCT", "Deserialization failed: file cut short");
-    clearCache();
-    return false;
-  }
-  // The file is long enough for every read below, so one that fails is a card error, which can pass. The cache may
-  // be fine and stays.
+  // The header check makes sure that the file is long enough for the reads below, so one that fails is a card error,
+  // which can pass. The cache may be fine and stays.
   const auto cardError = [&](const char* what) {
     file.close();
     LOG_ERR("SCT", "Card error at the %s of the cache", what);
@@ -430,32 +420,26 @@ bool Section::readSectionFile(const ReaderRenderSpec& spec, bool& cardFailed) {
     return false;
   };
 
-  // Match parameters
-  bool filePartial = false;
-  {
-    uint8_t version;
-    if (!serialization::readPod(file, version)) return cardError("version");
-    if (version != SECTION_FILE_VERSION && version != SECTION_FILE_PARTIAL_VERSION) {
+  uint8_t version;
+  switch (section_header::read(
+      file, "SCT", HEADER_SIZE, version,
+      [](const uint8_t v) { return v == SECTION_FILE_VERSION || v == SECTION_FILE_PARTIAL_VERSION; },
+      [&](section_header::Check& check) {
+        // The header records whether the language's patterns loaded.
+        Hyphenator::setPreferredLanguage(epub->getLanguage(), spec.hyphenationEnabled);
+        visitHeaderFields(spec, Hyphenator::hasPatterns(), check);
+      })) {
+    case section_header::ReadResult::Ok:
+      break;
+    case section_header::ReadResult::CardError:
+      return cardError("header");
+    case section_header::ReadResult::Unusable:
       // Explicit close() required: member variable persists beyond function scope
       file.close();
-      LOG_ERR("SCT", "Deserialization failed: Unknown version %u", version);
       clearCache();
       return false;
-    }
-    filePartial = (version == SECTION_FILE_PARTIAL_VERSION);
-
-    Hyphenator::setPreferredLanguage(epub->getLanguage(), spec.hyphenationEnabled);
-    section_header::Check check{file};
-    visitHeaderFields(spec, Hyphenator::hasPatterns(), check);
-    if (check.readFailed) return cardError("header");
-    if (!check.matches) {
-      // Name the fields: a chapter that is laid out again on each open looks like an endless loop in the log.
-      file.close();
-      LOG_ERR("SCT", "Cache rejected (%s): want!=file %s", filePartial ? "partial" : "complete", check.differences);
-      clearCache();
-      return false;
-    }
   }
+  const bool filePartial = version == SECTION_FILE_PARTIAL_VERSION;
 
   if (!serialization::readPod(file, pageCount)) return cardError("page count");
 
@@ -542,29 +526,6 @@ bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::functio
   return buildComplete_;
 }
 
-namespace {
-struct UnpackRequest {
-  const Epub& epub;
-  const std::string& href;
-  GfxRenderer& renderer;
-};
-
-bool unpackChapter(const void* ctx, HalFile& out) {
-  const auto& request = *static_cast<const UnpackRequest*>(ctx);
-  // No block for the 32KB inflate window: lend the framebuffer to InflateStream, as the
-  // vertical build does. The page stays on the panel; the loan marks the buffer stale.
-  std::optional<GfxRenderer::FrameBufferLoan> loan;
-  if ((HalMemory::largestBlockFor(Section::INFLATE_HEAP_NEEDED) < Section::INFLATE_HEAP_NEEDED ||
-       HalMemory::largestBlockFor(InflateStream::stateBytes()) < InflateStream::stateBytes()) &&
-      request.renderer.hasFrameBuffer())
-    loan.emplace(request.renderer);
-  // Larger chunks mean far fewer SD writes inflating the HTML; a 1KB chunk turned a 584KB
-  // single-spine novel into ~570 tiny writes (multi-second). 8KB keeps the transient buffers
-  // small while cutting the write count 8x.
-  return request.epub.readItemContentsToStream(request.href, out, 8192);
-}
-}  // namespace
-
 bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {
   if (build_) {
     LOG_ERR("SCT", "startBuild called while a build is already active");
@@ -601,8 +562,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
 
   // Shared with the vertical build and kept when the layout changes, so a relayout skips the inflate.
   ChapterHtml html;
-  const UnpackRequest request{*epub, localPath, renderer};
-  if (!html.open("SCT", epub->getCachePath(), spineIndex, &unpackChapter, &request)) return false;
+  if (!chapter_source::openHtml(html, "SCT", *epub, spineIndex, renderer)) return false;
 
   if (!Storage.openFileForWrite("SCT", binTmpPath(), file)) return false;
   // Before the header, which records whether the language's patterns loaded.
@@ -620,38 +580,18 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   ctx->html = std::move(html);
 
   // Derive the content base directory and image cache path prefix for the parser
-  const size_t lastSlash = localPath.find_last_of('/');
-  ctx->contentBase = (lastSlash != std::string::npos) ? localPath.substr(0, lastSlash + 1) : "";
+  ctx->contentBase = chapter_source::folderOf(localPath);
   ctx->imageBasePath = epub->getCachePath() + "/img_" + std::to_string(spineIndex) + "_";
 
-  // Publisher fonts need the rules too: font-family says which text each one draws.
-  if (spec.embeddedStyle || spec.bookFontsSignature != 0) {
-    ctx->cssParser = epub->getCssParser();
-    if (ctx->cssParser) {
-      // The rule map needs tens of KB of small allocations; mid-session the font caches
-      // usually hold the largest blocks. Release them first (they reload lazily) instead of
-      // letting the load abort and the build retry forever.
-      if (ESP.getMaxAllocHeap() < 64 * 1024) {
-        if (auto* fcm = renderer.getFontCacheManager()) {
-          LOG_INF("SCT", "Low heap before CSS load (maxAlloc=%u); releasing font memory", ESP.getMaxAllocHeap());
-          fcm->releaseAllFontMemory();
-        }
-      }
-      // Only the stylesheets the chapter links: rules from a stylesheet meant for other pages (an image page's centred
-      // body) must not apply here.
-      ctx->cssParser->setVerticalText(false);
-      const auto css =
-          chapter_css::load(*ctx->cssParser, ctx->html.path(), epub->stylesheetFilterFor(ctx->html.path(), localPath));
-      if (css != chapter_css::Result::Loaded) {
-        LOG_ERR("SCT", "CSS not loaded; aborting section build for retry");
-        if (css == chapter_css::Result::HtmlUnreadable) ctx->html.readFailed();
-        file.close();
-        Storage.remove(binTmpPath().c_str());
-        return false;
-      }
-      LOG_DBG("SCT", "%u CSS rules for the chapter", static_cast<unsigned>(ctx->cssParser->ruleCount()));
-    }
+  const chapter_source::Styles styles =
+      chapter_source::loadStyles(ctx->html, "SCT", *epub, localPath, spec, /*verticalText=*/false, renderer);
+  if (styles.result != chapter_source::Styles::Result::Ready) {
+    // Saved now, the chapter would miss its styles for good. The next open tries again.
+    file.close();
+    Storage.remove(binTmpPath().c_str());
+    return false;
   }
+  ctx->cssParser = styles.rules;
 
   // The parser stores the HTML path/contentBase/imageBasePath by reference, so they must
   // live in the BuildContext (which outlives the parser). The page-complete callback

@@ -2,6 +2,7 @@ add_executable(SectionCacheTest
   SectionCacheTest.cpp
   ${REPO_ROOT}/test/layout_snapshot/LayoutLinkStubs.cpp
   ${REPO_ROOT}/lib/Epub/Epub/ChapterCss.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/ChapterSource.cpp
   ${REPO_ROOT}/lib/Epub/Epub/ChapterHtml.cpp
   ${REPO_ROOT}/lib/Epub/Epub/HtmlClassScan.cpp
   ${REPO_ROOT}/lib/Epub/Epub/Section.cpp
