@@ -13,6 +13,7 @@
 
 #include "BookStats.h"
 #include "ReadingStatsStore.h"
+#include "util/StagedFile.h"
 #include "util/StatsDay.h"
 
 namespace pendingsessions {
@@ -28,6 +29,15 @@ constexpr size_t MAX_PATH = 512;
 std::string pendingPath() { return sdsystem::path("stats_pending.bin"); }
 std::string tempPath() { return sdsystem::path("stats_pending.tmp"); }
 
+// Finishes a rewrite that a power cut stopped. The file before it must never come back later: some of its
+// sessions are in the stats already.
+void finishRewrite() {
+  const std::string path = pendingPath();
+  StagedFile::recover(path, tempPath(), nullptr);
+  const std::string backup = path + ".bak";
+  if (Storage.exists(path.c_str()) && Storage.exists(backup.c_str())) Storage.remove(backup.c_str());
+}
+
 std::mutex& fileMutex() {
   static std::mutex m;
   return m;
@@ -41,7 +51,7 @@ struct Session {
   std::string bookPath;
 };
 
-bool writeSession(HalFile& f, const Session& s) {
+std::string packSession(const Session& s) {
   const auto languageLen = static_cast<uint8_t>(std::min(s.language.size(), MAX_LANGUAGE));
   const auto pathLen = static_cast<uint16_t>(std::min(s.bookPath.size(), MAX_PATH));
   std::string rec;
@@ -54,7 +64,7 @@ bool writeSession(HalFile& f, const Session& s) {
   rec.append(s.language.data(), languageLen);
   rec.append(reinterpret_cast<const char*>(&pathLen), 2);
   rec.append(s.bookPath.data(), pathLen);
-  return f.write(reinterpret_cast<const uint8_t*>(rec.data()), rec.size()) == rec.size();
+  return rec;
 }
 
 // False at the end of the file or on a damaged record.
@@ -107,9 +117,12 @@ bool add(const int64_t epoch, const uint16_t minutes, const char* bookPath, cons
   if (language) s.language = language;
   if (bookPath) s.bookPath = bookPath;
   std::lock_guard<std::mutex> lock(fileMutex());
+  finishRewrite();
+  const std::string rec = packSession(s);
   HalFile f;
   if (!Storage.openFileForAppend("PEND", pendingPath().c_str(), f)) return false;
-  return writeSession(f, s);
+  const bool written = f.write(reinterpret_cast<const uint8_t*>(rec.data()), rec.size()) == rec.size();
+  return f.close() && written;
 }
 
 void flush() {
@@ -118,6 +131,7 @@ void flush() {
   int64_t correctedPeriod = 0;
   const bool hasCorrection = trustedtime::clockCorrection(delta, correctedPeriod);
   const std::string path = pendingPath();
+  finishRewrite();
   if (!Storage.exists(path.c_str())) {
     if (hasCorrection) trustedtime::clearClockCorrection();
     return;
@@ -128,8 +142,8 @@ void flush() {
   HalFile in;
   if (!Storage.openFileForRead("PEND", path.c_str(), in)) return;
   // Opened before anything is written, so a failure cannot leave sessions both written and kept.
-  HalFile kept;
-  if (!Storage.openFileForWrite("PEND", tempPath().c_str(), kept)) return;
+  StagedFile kept;
+  if (!kept.open("PEND", path, tempPath())) return;
   int written = 0;
   int held = 0;
   bool correctionStillNeeded = false;
@@ -143,7 +157,8 @@ void flush() {
       written++;
       continue;
     }
-    if (!writeSession(kept, s)) {
+    const std::string rec = packSession(s);
+    if (!kept.put(rec.data(), rec.size())) {
       writeFailed = true;
       break;
     }
@@ -152,19 +167,18 @@ void flush() {
   }
   if (in.available() != 0 && !writeFailed) LOG_ERR("PEND", "Damaged pending session dropped with the rest of the file");
   in.close();
-  kept.close();
-  if (writeFailed) {
-    // The card took no more: keep the original file. Sessions already written from it are
+  bool done = !writeFailed;
+  if (done && held > 0) {
+    done = kept.commit();
+  } else {
+    kept.drop();
+    if (done) done = Storage.remove(path.c_str());
+  }
+  if (!done) {
+    // The card took no more: the original file stays. Sessions already written from it are
     // written again next time, which beats losing them.
     LOG_ERR("PEND", "Pending sessions not rewritten");
-    Storage.remove(tempPath().c_str());
     return;
-  }
-  Storage.remove(path.c_str());
-  if (held > 0) {
-    Storage.rename(tempPath().c_str(), path.c_str());
-  } else {
-    Storage.remove(tempPath().c_str());
   }
   if (hasCorrection && !correctionStillNeeded) trustedtime::clearClockCorrection();
   LOG_INF("PEND", "Pending sessions: %d written (shift %lld s), %d held", written, static_cast<long long>(delta), held);
