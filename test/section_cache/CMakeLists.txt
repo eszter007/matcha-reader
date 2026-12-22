@@ -5,6 +5,7 @@ add_executable(SectionCacheTest
   ${REPO_ROOT}/lib/Epub/Epub/ChapterHtml.cpp
   ${REPO_ROOT}/lib/Epub/Epub/HtmlClassScan.cpp
   ${REPO_ROOT}/lib/Epub/Epub/Section.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlReader.cpp
   ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
   ${REPO_ROOT}/lib/Epub/Epub/ParsedText.cpp
   ${REPO_ROOT}/lib/Epub/Epub/BookFontMap.cpp

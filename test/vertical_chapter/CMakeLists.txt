@@ -3,6 +3,7 @@ add_executable(VerticalChapterTest
   PagedChapterTest.cpp
   ${REPO_ROOT}/test/layout_snapshot/LayoutLinkStubs.cpp
   ${REPO_ROOT}/lib/Epub/Epub/ChapterHtml.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlReader.cpp
   ${REPO_ROOT}/lib/Epub/Epub/VerticalSection.cpp
   ${REPO_ROOT}/lib/Epub/Epub/htmlEntities.cpp
   ${REPO_ROOT}/lib/Epub/Epub/VerticalParsedText.cpp

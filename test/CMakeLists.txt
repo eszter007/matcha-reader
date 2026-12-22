@@ -44,6 +44,7 @@ enable_testing()
 include(GoogleTest)
 
 add_subdirectory(chapter_html)
+add_subdirectory(chapter_html_reader)
 add_subdirectory(footnote_text)
 add_subdirectory(content_cache)
 add_subdirectory(gemini_config)

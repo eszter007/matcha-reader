@@ -1,7 +1,6 @@
 #pragma once
 
 #include <HalStorage.h>
-#include <expat.h>
 
 #include <array>
 #include <climits>
@@ -21,6 +20,7 @@
 #include "Epub/blocks/TextBlock.h"
 #include "Epub/css/CssParser.h"
 #include "Epub/css/CssStyle.h"
+#include "Epub/parsers/ChapterHtmlReader.h"
 
 class Page;
 class PageBox;
@@ -30,15 +30,17 @@ struct ImageDimensions;
 
 #define MAX_WORD_SIZE 200
 
-class ChapterHtmlSlimParser {
+// Lays a chapter out as pages of horizontal text.
+class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
+  ChapterHtmlReader reader_{*this, "EHP"};
   std::shared_ptr<Epub> epub;
   const std::string& filepath;
   GfxRenderer& renderer;
   std::function<void(std::unique_ptr<Page>, uint16_t, uint16_t, uint32_t)> completePageFn;
   std::function<void()> popupFn;  // Popup callback
   bool imagePopupFired = false;   // popupFn fired for the first image probe (single-shot)
-  int depth = 0;
-  int skipUntilDepth = INT_MAX;
+  bool leaveOutContent = false;   // see skipElement()
+  // Depth of the element that opened it, INT_MAX outside one.
   int boldUntilDepth = INT_MAX;
   int italicUntilDepth = INT_MAX;
   // Depth of the open h1-h6, INT_MAX outside one. Blocks started inside it are not
@@ -208,10 +210,8 @@ class ChapterHtmlSlimParser {
   bool generatedRubyHidden = false;
   const CssParser* cssParser;
   // Chain of open elements, for descendant (`.callout p`) and child (`div > p`) selectors.
-  // Pushed at the top of startElement and popped at the top of endElement -- one push per
-  // start tag and one pop per end tag, independent of the tag-specific branches below (which
-  // maintain `depth` on their own paths). Fixed 12-entry inline storage, no heap: see
-  // CssElementPath.
+  // One push for each openElement() or outermost passElement(), one pop for its closeElement(). Fixed 12-entry inline
+  // storage, no heap: see CssElementPath.
   CssElementPath cssPath;
   bool embeddedStyle;
   // "Book side margins" setting: honor the book's horizontal CSS margins/padding
@@ -296,19 +296,9 @@ class ChapterHtmlSlimParser {
   std::vector<std::string> tocAnchors;  // the list of anchors that are TOC chapter boundaries
   uint16_t xpathParagraphIndex = 0;
   uint16_t xpathListItemIndex = 0;
-  // Canonical reading-position counter: zero-based Unicode codepoints in visible
-  // <body> text. Token offsets flow through line breaking so every completed page
-  // records the first source character it renders.
-  uint32_t visibleTextOffset = 0;
-  // Visible codepoints so far without furigana and whitespace, for the reader's character count.
-  uint32_t readableTextChars = 0;
   uint32_t partWordVisibleOffset = 0;
   uint32_t currentPageVisibleOffset = 0;
   bool currentPageVisibleOffsetSet = false;
-  bool insideBody = false;
-  bool htmlEnded_ = false;
-  bool syntheticCharacterData = false;
-  uint16_t nonVisibleTextDepth = 0;
 
   // Whole-<ruby>-element accumulation for the glossary: mono-ruby elements
   // (小<rt>こ</rt>林<rt>ばやし</rt>) also record 小林 -> こばやし so whole-word
@@ -342,15 +332,6 @@ class ChapterHtmlSlimParser {
   void contentLost(const char* what);  // logs what could not be created and sets layoutOom
   void discardTextBlock();
 
-  // Resumable parse state. The one-shot parseAndBuildPages() drives these
-  // internally; the incremental section builder drives them across render ticks
-  // so a large single chapter can yield between pages instead of blocking the UI
-  // until the whole thing is laid out. parseFile_ and the expat parser stay alive
-  // for the lifetime of the parse so it can be paused and resumed at buffer
-  // boundaries.
-  XML_Parser xmlParser_ = nullptr;
-  HalFile parseFile_;
-  bool firstParseChunk_ = true;  // the prolog is inspected once; see XhtmlDoctype.h
   uint32_t parseStartTime_ = 0;
 
   void updateEffectiveInlineStyle();
@@ -402,8 +383,10 @@ class ChapterHtmlSlimParser {
   int blockBaseFontId(const CssStyle& cssStyle) const;
   void emitHorizontalRule(const BlockStyle& blockStyle);
 
-  // The steps of startElement(), in the order they run. When startTableTag(), startRubyTag() or
-  // startInternalLink() returns true, the tag is finished and `depth` is already counted.
+  void countXPathElement(const char* name);
+  void startTag(const char* name, const char** atts);
+  // The steps of startTag(), in the order they run. When startTableTag(), startRubyTag() or
+  // startInternalLink() returns true, the tag is finished.
   struct TagAttributes {
     std::string classAttr;
     std::string styleAttr;
@@ -413,30 +396,27 @@ class ChapterHtmlSlimParser {
     const char* listStart = nullptr;
     const char* listValue = nullptr;
   };
-  // Counts the element in `depth` and ignores everything inside it.
+  // Leaves out everything inside the element that is being opened.
   void skipElement();
   // Also hands an id to deferAnchor(), which can end the current page.
-  TagAttributes readTagAttributes(const XML_Char* name, const XML_Char** atts);
-  void deferAnchor(const XML_Char* name, const XML_Char* idValue);
+  TagAttributes readTagAttributes(const char* name, const char** atts);
+  void deferAnchor(const char* name, const char* idValue);
   // Stylesheet rules, then the style attribute. Needs a cssParser.
-  CssStyle cascadeStyle(const XML_Char* name, const TagAttributes& tag) const;
-  CssStyle resolveTagStyle(const XML_Char* name, const TagAttributes& tag) const;
-  void openInheritedScopes(const XML_Char* name, const CssStyle& cssStyle);
+  CssStyle cascadeStyle(const char* name, const TagAttributes& tag) const;
+  CssStyle resolveTagStyle(const char* name, const TagAttributes& tag) const;
+  void openInheritedScopes(const char* name, const CssStyle& cssStyle);
   void applyHtmlAttributes(const TagAttributes& tag, CssStyle& cssStyle) const;
 
-  bool startTableTag(const XML_Char* name, const XML_Char** atts, const CssStyle& cssStyle);
-  // Each of these counts `depth`.
+  bool startTableTag(const char* name, const char** atts, const CssStyle& cssStyle);
   void startNestedTable();
-  void startTable(const XML_Char** atts, const CssStyle& cssStyle);
+  void startTable(const char** atts, const CssStyle& cssStyle);
   void startTableRow(const CssStyle& cssStyle);
-  void startTableCell(const XML_Char* name, const XML_Char** atts, const CssStyle& cssStyle);
+  void startTableCell(const char* name, const char** atts, const CssStyle& cssStyle);
 
-  // Finishes the tag and counts `depth`, except when placeInlineImage() or placePageImage() has no
-  // memory for a page or an inline image: they return without counting it.
-  void startImage(const XML_Char** atts, const TagAttributes& tag, const CssStyle& cssStyle);
+  void startImage(const char** atts, const TagAttributes& tag, const CssStyle& cssStyle);
   bool isImageHidden(const TagAttributes& tag) const;
   void showImageAltText(std::string alt);
-  // False when the image cannot be shown: nothing was placed and `depth` is unchanged.
+  // False when the image cannot be shown: nothing was placed.
   bool placeImage(const std::string& src, const CssStyle& cssStyle);
   // The three size readers return true when `dims` is filled.
   static bool readStandaloneImageSize(const std::string& resolvedPath, ImageDimensions& dims);
@@ -450,33 +430,32 @@ class ChapterHtmlSlimParser {
 
   // The text before an inline tag keeps its own style, and the text after it continues the word.
   void flushWordBeforeInline();
-  bool startRubyTag(const XML_Char* name, const XML_Char** atts);
-  bool startInternalLink(const XML_Char** atts, const CssStyle& cssStyle);
+  bool startRubyTag(const char* name, const char** atts);
+  bool startInternalLink(const char** atts, const CssStyle& cssStyle);
 
-  // Rules, headings, blocks and inline tags. startElement() counts `depth` after it.
-  void startContentTag(const XML_Char* name, const TagAttributes& tag, const CssStyle& cssStyle);
+  // Rules, headings, blocks and inline tags.
+  void startContentTag(const char* name, const TagAttributes& tag, const CssStyle& cssStyle);
   BlockStyle blockStyleFor(const CssStyle& cssStyle, float emSize, CssTextAlign alignment, int baseFontId) const;
-  void openBorderBox(const XML_Char* name, const std::string& classAttr, const CssStyle& cssStyle,
+  void openBorderBox(const char* name, const std::string& classAttr, const CssStyle& cssStyle,
                      const BlockStyle& ownStyle);
   void startHorizontalRule(const CssStyle& cssStyle, float emSize);
   void startHeading(const CssStyle& cssStyle, float emSize, int baseFontId);
   void startLineBreak();
-  void startBlock(const XML_Char* name, const TagAttributes& tag, const CssStyle& cssStyle, const BlockStyle& ownStyle,
+  void startBlock(const char* name, const TagAttributes& tag, const CssStyle& cssStyle, const BlockStyle& ownStyle,
                   int baseFontId);
   void addListMarker(const CssStyle& cssStyle, const char* value);
-  void startInlineTag(const XML_Char* name, const CssStyle& cssStyle);
+  void startInlineTag(const char* name, const CssStyle& cssStyle);
   void startBold(const CssStyle& cssStyle);
   void startItalic(const CssStyle& cssStyle);
-  void startSupSub(const XML_Char* name, const CssStyle& cssStyle);
-  void startStyledInline(const XML_Char* name, const CssStyle& cssStyle);
+  void startSupSub(const char* name, const CssStyle& cssStyle);
+  void startStyledInline(const char* name, const CssStyle& cssStyle);
   void applyFontSizeToEntry(StyleStackEntry& entry, const CssStyle& cssStyle) const;
   void applyFontFamilyToEntry(StyleStackEntry& entry, const CssStyle& cssStyle) const;
 
-  // XML callbacks
-  static void XMLCALL startElement(void* userData, const XML_Char* name, const XML_Char** atts);
-  static void XMLCALL characterData(void* userData, const XML_Char* s, int len);
-  static void XMLCALL defaultHandlerExpand(void* userData, const XML_Char* s, int len);
-  static void XMLCALL endElement(void* userData, const XML_Char* name);
+  bool openElement(const char* name, const char** atts) override;
+  void passElement(const char* name, const char** atts, bool insideLeftOut) override;
+  void closeElement(const char* name, bool leftOut) override;
+  void text(std::string_view text, uint32_t offset, bool counted) override;
 
  public:
   explicit ChapterHtmlSlimParser(
@@ -531,9 +510,7 @@ class ChapterHtmlSlimParser {
   //   loop: switch (parseStep()) { More: keep going / yield; Done: finishParse(); otherwise: abortParse(); }
   // Pages are emitted via completePageFn as they complete during parseStep(), so
   // the caller can stop once enough pages are built and resume on a later tick.
-  // Error: the HTML is damaged. OutOfMemory and ReadError (the card) say nothing about the HTML: it can parse
-  // on the next attempt.
-  enum class ParseStatus { More, Done, Error, OutOfMemory, ReadError };
+  using ParseStatus = ChapterHtmlReader::Status;  // never Suspended here
   bool beginParse();
   ParseStatus parseStep();
   bool finishParse();  // flush the trailing page and tear down; returns true
@@ -542,8 +519,8 @@ class ChapterHtmlSlimParser {
   void addLineToPage(std::unique_ptr<TextBlock> line, uint32_t visibleOffset);
   const std::deque<std::pair<std::string, uint16_t>>& getAnchors() const { return anchorData; }
   // Totals of the text parsed so far: the chapter's totals once the parse has finished.
-  uint32_t getVisibleTextChars() const { return visibleTextOffset; }
-  uint32_t getReadableTextChars() const { return readableTextChars; }
+  uint32_t getVisibleTextChars() const { return reader_.textOffset(); }
+  uint32_t getReadableTextChars() const { return reader_.readableChars(); }
   // Every footnote reference in the section with the page it appears on (same page counter as
   // getAnchors), for the section-wide footnote table -- see Section::loadSectionFootnotes().
   const std::vector<std::pair<uint16_t, FootnoteEntry>>& getSectionFootnotes() const { return sectionFootnoteData; }
@@ -551,6 +528,6 @@ class ChapterHtmlSlimParser {
   // Byte progress of the in-flight parse, used to estimate a still-building section's total page
   // count (a giant single-spine book never fully lays out, so its real count is unknown). Valid
   // between beginParse() and finishParse()/abortParse().
-  size_t parseBytesConsumed() { return parseFile_ ? parseFile_.position() : 0; }
-  size_t parseTotalBytes() { return parseFile_ ? parseFile_.size() : 0; }
+  size_t parseBytesConsumed() { return reader_.bytesRead(); }
+  size_t parseTotalBytes() const { return reader_.isOpen() ? reader_.totalBytes() : 0; }
 };

@@ -21,11 +21,10 @@ inline bool isNonVisibleElement(const std::string_view name) {
 }
 
 // The subtrees left out of visibleTextOffset: the HTML hidden attribute and the page numbers of the
-// printed book. Every counter that produces or consumes those offsets -- the horizontal parser, the
-// vertical extractor, the KOSync XPath resolver and the reverse streamer -- has to agree, or an anchor
-// drifts by the length of the skipped text. Attribute names are case-insensitive in HTML; values are
-// compared exactly, as ChapterHtmlSlimParser does, since it produces the offsets the rest is measured
-// against.
+// printed book. ChapterHtmlReader produces the offsets for both layouts. The KOSync XPath resolver and
+// the reverse streamer have to agree with it, or an anchor drifts by the length of the skipped text; they do not
+// know the book's CSS and count what display: none hides. Attribute names are case-insensitive in HTML; values are
+// compared exactly.
 
 // role="doc-pagebreak" or epub:type="pagebreak".
 inline bool isPageBreakAttribute(const std::string_view name, const std::string_view value) {

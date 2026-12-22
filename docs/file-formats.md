@@ -949,6 +949,9 @@ No change to the records. Text that `display: none` hides is not counted in text
 it was counted in vertical text only. Bookmarks, highlights and reading positions saved in a vertical chapter move by
 the length of the hidden text before them. Cached chapters are laid out again.
 
+The anchor table also has the ids of printed page numbers and of elements with the `hidden` attribute. Links to them
+lead to the text that follows.
+
 ### Version 179
 
 A glyph record's `byteOffset` field (u32) holds the byte offset in bits 0 to 15 and the low 16 bits of the glyph's text

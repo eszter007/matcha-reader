@@ -15,6 +15,10 @@ follow for a feature that shares almost none of its logic), this adds a
 parallel, much simpler layout engine purpose-built for column-fill CJK
 text:
 
+- `parsers/ChapterHtmlReader.{h,cpp}` -- shared with horizontal text: reads the
+  chapter's HTML, decides what is never shown and counts the text offsets.
+  `ChapterHtmlSlimParser` and the `TextExtractor` in `VerticalSection.cpp`
+  are its two handlers.
 - `Kinsoku.{h,cpp}` -- character classification (line-start/line-end
   prohibitions, "always upright" CJK ranges, "needs sideways rotation"
   Latin/digit ranges).

@@ -241,8 +241,8 @@ TEST_F(ChapterHtmlSlimParserTest, StreamsGifDimensionsWithoutExtractingPayload) 
   parser.imageBasePath = imagePath.string().substr(0, imagePath.string().size() - 5);
   Epub::enableGifProbeForTest = true;
   const char* attrs[] = {"src", "probe.gif", nullptr};
-  ChapterHtmlSlimParser::startElement(&parser, "body", nullptr);
-  ChapterHtmlSlimParser::startElement(&parser, "img", attrs);
+  ChapterHtmlReader::startElement(&parser.reader_, "body", nullptr);
+  ChapterHtmlReader::startElement(&parser.reader_, "img", attrs);
   EXPECT_EQ(parser.epub->headerProbes, 1u);
   EXPECT_EQ(parser.epub->fullExtractions, 0u);
   EXPECT_FALSE(std::filesystem::exists(imagePath));
@@ -334,11 +334,11 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   const char* expectedHref = "#note-target";
   const XML_Char* attributes[] = {"href", expectedHref, "style", verticalAlign, nullptr};
 
-  ChapterHtmlSlimParser::startElement(&parser, "a", attributes);
+  ChapterHtmlReader::startElement(&parser.reader_, "a", attributes);
   const uint8_t linkId = parser.currentFootnoteLinkId;
   ASSERT_NE(linkId, 0u);
-  ChapterHtmlSlimParser::characterData(&parser, "1", 1);
-  ChapterHtmlSlimParser::endElement(&parser, "a");
+  ChapterHtmlReader::characterData(&parser.reader_, "1", 1);
+  ChapterHtmlReader::endElement(&parser.reader_, "a");
 
   ASSERT_EQ(parser.currentTextBlock->size(), 1u);
   const auto style = parser.currentTextBlock->getWordStyleAt(0);
@@ -360,9 +360,9 @@ TEST_F(ChapterHtmlSlimParserTest, FootnoteLabelKeepsSpacesAcrossTextPieces) {
   const auto label = [&](std::initializer_list<const char*> pieces) {
     parser.pendingFootnotes.clear();
     const XML_Char* attributes[] = {"href", "#note", nullptr};
-    ChapterHtmlSlimParser::startElement(&parser, "a", attributes);
-    for (const char* piece : pieces) ChapterHtmlSlimParser::characterData(&parser, piece, strlen(piece));
-    ChapterHtmlSlimParser::endElement(&parser, "a");
+    ChapterHtmlReader::startElement(&parser.reader_, "a", attributes);
+    for (const char* piece : pieces) ChapterHtmlReader::characterData(&parser.reader_, piece, strlen(piece));
+    ChapterHtmlReader::endElement(&parser.reader_, "a");
     return parser.pendingFootnotes.empty() ? std::string() : std::string(parser.pendingFootnotes.back().second.number);
   };
   EXPECT_EQ(label({"Chapter ", "II"}), "Chapter II");
@@ -394,7 +394,7 @@ class ChapterHtmlSlimParserFrenchInversionTest : public ::testing::Test {
 
   // Feeds `text` and forces a flush, as if it were followed by whitespace.
   void feedWord(const char* text) {
-    ChapterHtmlSlimParser::characterData(parser.get(), text, static_cast<int>(strlen(text)));
+    ChapterHtmlReader::characterData(&parser->reader_, text, static_cast<int>(strlen(text)));
     parser->flushPartWordBuffer();
   }
 };
@@ -553,15 +553,15 @@ class DropCapTest : public ::testing::Test {
   void openParagraph(const char* classAttr = nullptr) {
     if (classAttr != nullptr) {
       const XML_Char* attributes[] = {"class", classAttr, nullptr};
-      ChapterHtmlSlimParser::startElement(parser.get(), "p", attributes);
+      ChapterHtmlReader::startElement(&parser->reader_, "p", attributes);
     } else {
       const XML_Char* attributes[] = {nullptr};
-      ChapterHtmlSlimParser::startElement(parser.get(), "p", attributes);
+      ChapterHtmlReader::startElement(&parser->reader_, "p", attributes);
     }
   }
 
   void feedWord(const char* text) {
-    ChapterHtmlSlimParser::characterData(parser.get(), text, static_cast<int>(strlen(text)));
+    ChapterHtmlReader::characterData(&parser->reader_, text, static_cast<int>(strlen(text)));
     parser->flushPartWordBuffer();
   }
 
@@ -569,9 +569,9 @@ class DropCapTest : public ::testing::Test {
   // drop cap claim and its release at the close tag both run.
   void feedSpan(const char* classAttr, const char* text) {
     const XML_Char* attributes[] = {"class", classAttr, nullptr};
-    ChapterHtmlSlimParser::startElement(parser.get(), "span", attributes);
-    ChapterHtmlSlimParser::characterData(parser.get(), text, static_cast<int>(strlen(text)));
-    ChapterHtmlSlimParser::endElement(parser.get(), "span");
+    ChapterHtmlReader::startElement(&parser->reader_, "span", attributes);
+    ChapterHtmlReader::characterData(&parser->reader_, text, static_cast<int>(strlen(text)));
+    ChapterHtmlReader::endElement(&parser->reader_, "span");
   }
 
   // Enough words that the drop cap's lines fill and the paragraph runs past them.
@@ -662,7 +662,7 @@ TEST_F(DropCapTest, AcceptsTheCss2OneColonSpelling) {
 // magnified-glyph path the pseudo-element takes.
 TEST_F(DropCapTest, ClaimsADropCapFromAnEnlargedOpeningSpan) {
   makeParser(".let { font-size: 270%; }\n");
-  parser->insideBody = true;
+  parser->reader_.insideBody_ = true;
   openParagraph();
   feedSpan("let", "L");
   ASSERT_EQ(parser->currentTextBlock->getBlockStyle().dropCapLines, 3u);
@@ -680,7 +680,7 @@ TEST_F(DropCapTest, ClaimsADropCapFromAnEnlargedOpeningSpan) {
 // span opens, so the claim is provisional and has to be given back at the close tag.
 TEST_F(DropCapTest, ReleasesAnEnlargedOpeningSpanThatHoldsMoreThanOneLetter) {
   makeParser(".let { font-size: 270%; }\n");
-  parser->insideBody = true;
+  parser->reader_.insideBody_ = true;
   openParagraph();
   feedSpan("let", "Le");
   EXPECT_EQ(parser->currentTextBlock->getBlockStyle().dropCapLines, 0u);
@@ -696,7 +696,7 @@ TEST_F(DropCapTest, ReleasesAnEnlargedOpeningSpanThatHoldsMoreThanOneLetter) {
 // dash and a no-break space, so both are already tokenized when the lettrine span arrives.
 TEST_F(DropCapTest, ClaimsADropCapAfterTheEmDashAFrenchChapterOpensWith) {
   makeParser(".let { font-size: 270%; }\n");
-  parser->insideBody = true;
+  parser->reader_.insideBody_ = true;
   openParagraph();
   feedWord("\xE2\x80\x94");  // U+2014 em dash
   feedSpan("let", "L");
@@ -728,7 +728,7 @@ TEST_F(DropCapTest, ClaimsADropCapAfterTheEmDashAFrenchChapterOpensWith) {
 // rejects it once it can see a LETTER sitting ahead of the initial.
 TEST_F(DropCapTest, IgnoresAnEnlargedSpanThatIsNotTheParagraphOpening) {
   makeParser(".let { font-size: 270%; }\n");
-  parser->insideBody = true;
+  parser->reader_.insideBody_ = true;
   openParagraph();
   feedWord("Le");
   feedSpan("let", "S");
@@ -747,7 +747,7 @@ TEST_F(DropCapTest, IgnoresAnEnlargedSpanThatIsNotTheParagraphOpening) {
 // The sub-2x gate is the same one the pseudo-element path applies.
 TEST_F(DropCapTest, IgnoresAMildlyEnlargedOpeningSpan) {
   makeParser(".let { font-size: 130%; }\n");
-  parser->insideBody = true;
+  parser->reader_.insideBody_ = true;
   openParagraph();
   feedSpan("let", "L");
   EXPECT_EQ(parser->currentTextBlock->getBlockStyle().dropCapLines, 0u);
@@ -759,14 +759,14 @@ TEST_F(DropCapTest, IgnoresAMildlyEnlargedOpeningSpan) {
 // i.e. as plain capitals. Scaling the glyph bitmap is the only way to honour it.
 TEST_F(DropCapTest, ScalesAnInlineFontSizeTheLadderCannotServe) {
   makeParser("small { font-size: 77%; }\n");
-  parser->insideBody = true;
+  parser->reader_.insideBody_ = true;
   openParagraph();
   feedWord("Le");
 
   const XML_Char* none[] = {nullptr};
-  ChapterHtmlSlimParser::startElement(parser.get(), "small", none);
+  ChapterHtmlReader::startElement(&parser->reader_, "small", none);
   feedWord("ORSQUE");
-  ChapterHtmlSlimParser::endElement(parser.get(), "small");
+  ChapterHtmlReader::endElement(&parser->reader_, "small");
 
   ASSERT_GE(parser->currentTextBlock->wordFonts.size(), 2u);
   EXPECT_EQ(parser->currentTextBlock->wordFonts[0], 0) << "an unsized word must carry no tag";
@@ -789,13 +789,13 @@ TEST_F(DropCapTest, ScalesAnInlineFontSizeTheLadderCannotServe) {
 // tag ends with the heading.
 TEST_F(DropCapTest, ScalesABlockFontSizeTheLadderCannotServe) {
   makeParser("h2 { font-size: 1.5em; }\n");
-  parser->insideBody = true;
+  parser->reader_.insideBody_ = true;
   const XML_Char* none[] = {nullptr};
-  ChapterHtmlSlimParser::startElement(parser.get(), "h2", none);
+  ChapterHtmlReader::startElement(&parser->reader_, "h2", none);
   feedWord("Title");
   ASSERT_EQ(parser->currentTextBlock->wordFonts.size(), 1u);
   EXPECT_EQ(parser->currentTextBlock->wordFonts[0], -384);
-  ChapterHtmlSlimParser::endElement(parser.get(), "h2");
+  ChapterHtmlReader::endElement(&parser->reader_, "h2");
 
   openParagraph();
   feedWord("Body");
@@ -856,10 +856,10 @@ TEST_F(DropCapTest, KnowsWhetherTheLetterStartsTheFirstWord) {
     SCOPED_TRACE(c.text);
     lines.clear();
     makeParser(c.css);
-    parser->insideBody = true;
+    parser->reader_.insideBody_ = true;
     openParagraph();
     if (c.span) feedSpan("let", c.span);
-    ChapterHtmlSlimParser::characterData(parser.get(), c.text, static_cast<int>(strlen(c.text)));
+    ChapterHtmlReader::characterData(&parser->reader_, c.text, static_cast<int>(strlen(c.text)));
     layout();
     ASSERT_FALSE(lines.empty());
     const TextBlock& line = *lines[0];
@@ -875,11 +875,11 @@ TEST_F(DropCapTest, KnowsWhetherTheLetterStartsTheFirstWord) {
 // A line of right-to-left text is stored from left to right: the word after the letter is the last one.
 TEST_F(DropCapTest, FindsTheWordAfterAHebrewLetter) {
   makeParser("p::first-letter { font-size: 300%; }\n");
-  parser->insideBody = true;
+  parser->reader_.insideBody_ = true;
   const XML_Char* rtl[] = {"dir", "rtl", nullptr};
-  ChapterHtmlSlimParser::startElement(parser.get(), "p", rtl);
+  ChapterHtmlReader::startElement(&parser->reader_, "p", rtl);
   const char* text = "\u05E9\u05DC\u05D5\u05DD \u05DC\u05DA ";  // שלום לך
-  ChapterHtmlSlimParser::characterData(parser.get(), text, static_cast<int>(strlen(text)));
+  ChapterHtmlReader::characterData(&parser->reader_, text, static_cast<int>(strlen(text)));
   layout();
   ASSERT_FALSE(lines.empty());
   const TextBlock& line = *lines[0];
@@ -1001,8 +1001,8 @@ TEST_F(ChapterHtmlSlimParserTest, ParagraphWithHiddenAttributeShouldBeSkipped) {
   const XML_Char* attributes[] = {"hidden", "hidden", nullptr};
 
   parser.beginParse();
-  ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
-  ChapterHtmlSlimParser::characterData(&parser, "[HIDDEN]", 8);
+  ChapterHtmlReader::startElement(&parser.reader_, "p", attributes);
+  ChapterHtmlReader::characterData(&parser.reader_, "[HIDDEN]", 8);
 
   ASSERT_EQ(parser.partWordBufferIndex, 0);
 }
@@ -1011,8 +1011,8 @@ TEST_F(ChapterHtmlSlimParserTest, HeaderWithHiddenAttributeShouldBeSkipped) {
   const XML_Char* attributes[] = {"hidden", "hidden", nullptr};
 
   parser.beginParse();
-  ChapterHtmlSlimParser::startElement(&parser, "h1", attributes);
-  ChapterHtmlSlimParser::characterData(&parser, "[HIDDEN]", 8);
+  ChapterHtmlReader::startElement(&parser.reader_, "h1", attributes);
+  ChapterHtmlReader::characterData(&parser.reader_, "[HIDDEN]", 8);
 
   ASSERT_EQ(parser.partWordBufferIndex, 0);
 }
@@ -1022,22 +1022,22 @@ TEST_F(ChapterHtmlSlimParserTest, HeadingBlocksAreNotHyphenated) {
   parser.hyphenationEnabled = true;
 
   parser.beginParse();
-  ChapterHtmlSlimParser::startElement(&parser, "h2", noAttributes);
-  ChapterHtmlSlimParser::characterData(&parser, "Title ", 6);
+  ChapterHtmlReader::startElement(&parser.reader_, "h2", noAttributes);
+  ChapterHtmlReader::characterData(&parser.reader_, "Title ", 6);
   ASSERT_NE(parser.currentTextBlock, nullptr);
   EXPECT_FALSE(parser.currentTextBlock->isHyphenationEnabled());
   // A line break inside the heading starts another block of the same heading.
-  ChapterHtmlSlimParser::startElement(&parser, "br", noAttributes);
-  ChapterHtmlSlimParser::endElement(&parser, "br");
-  ChapterHtmlSlimParser::characterData(&parser, "More ", 5);
+  ChapterHtmlReader::startElement(&parser.reader_, "br", noAttributes);
+  ChapterHtmlReader::endElement(&parser.reader_, "br");
+  ChapterHtmlReader::characterData(&parser.reader_, "More ", 5);
   EXPECT_FALSE(parser.currentTextBlock->isHyphenationEnabled());
-  ChapterHtmlSlimParser::endElement(&parser, "h2");
+  ChapterHtmlReader::endElement(&parser.reader_, "h2");
 
-  ChapterHtmlSlimParser::startElement(&parser, "p", noAttributes);
-  ChapterHtmlSlimParser::characterData(&parser, "Body ", 5);
+  ChapterHtmlReader::startElement(&parser.reader_, "p", noAttributes);
+  ChapterHtmlReader::characterData(&parser.reader_, "Body ", 5);
   ASSERT_NE(parser.currentTextBlock, nullptr);
   EXPECT_TRUE(parser.currentTextBlock->isHyphenationEnabled());
-  ChapterHtmlSlimParser::endElement(&parser, "p");
+  ChapterHtmlReader::endElement(&parser.reader_, "p");
   parser.abortParse();
 }
 
@@ -1045,12 +1045,12 @@ TEST_F(ChapterHtmlSlimParserTest, SpanWithHiddenAttributeShouldBeSkipped) {
   const XML_Char* attributes[] = {"hidden", "hidden", nullptr};
 
   parser.beginParse();
-  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
-  ChapterHtmlSlimParser::characterData(&parser, "Before ", 7);
-  ChapterHtmlSlimParser::startElement(&parser, "span", attributes);
-  ChapterHtmlSlimParser::characterData(&parser, "[HIDDEN]", 8);
-  ChapterHtmlSlimParser::endElement(&parser, "span");
-  ChapterHtmlSlimParser::characterData(&parser, " After ", 7);
+  ChapterHtmlReader::startElement(&parser.reader_, "p", nullptr);
+  ChapterHtmlReader::characterData(&parser.reader_, "Before ", 7);
+  ChapterHtmlReader::startElement(&parser.reader_, "span", attributes);
+  ChapterHtmlReader::characterData(&parser.reader_, "[HIDDEN]", 8);
+  ChapterHtmlReader::endElement(&parser.reader_, "span");
+  ChapterHtmlReader::characterData(&parser.reader_, " After ", 7);
 
   ASSERT_EQ(parser.currentTextBlock->size(), 2);
   ASSERT_EQ(parser.currentTextBlock->wordAt(0), "Before");
@@ -1061,9 +1061,9 @@ TEST_F(ChapterHtmlSlimParserTest, DivWithHiddenAttributeContentShouldBeSkipped) 
   const XML_Char* attributes[] = {"hidden", "hidden", nullptr};
 
   parser.beginParse();
-  ChapterHtmlSlimParser::startElement(&parser, "div", attributes);
-  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
-  ChapterHtmlSlimParser::characterData(&parser, "[HIDDEN]", 8);
+  ChapterHtmlReader::startElement(&parser.reader_, "div", attributes);
+  ChapterHtmlReader::startElement(&parser.reader_, "p", nullptr);
+  ChapterHtmlReader::characterData(&parser.reader_, "[HIDDEN]", 8);
 
   ASSERT_EQ(parser.partWordBufferIndex, 0);
 }
@@ -1076,41 +1076,41 @@ TEST_F(ChapterHtmlSlimParserTest, HiddenTextDoesNotAdvanceTheVisibleOffset) {
   const XML_Char* hidden[] = {"hidden", "hidden", nullptr};
 
   parser.beginParse();
-  parser.insideBody = true;
+  parser.reader_.insideBody_ = true;
 
-  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
-  ChapterHtmlSlimParser::characterData(&parser, "abc", 3);
-  ChapterHtmlSlimParser::endElement(&parser, "p");
-  const uint32_t afterVisible = parser.visibleTextOffset;
+  ChapterHtmlReader::startElement(&parser.reader_, "p", nullptr);
+  ChapterHtmlReader::characterData(&parser.reader_, "abc", 3);
+  ChapterHtmlReader::endElement(&parser.reader_, "p");
+  const uint32_t afterVisible = parser.reader_.textOffset();
   ASSERT_EQ(afterVisible, 3u) << "visible text must be counted";
 
-  ChapterHtmlSlimParser::startElement(&parser, "p", hidden);
-  ChapterHtmlSlimParser::characterData(&parser, "[HIDDEN]", 8);
-  ChapterHtmlSlimParser::endElement(&parser, "p");
-  EXPECT_EQ(parser.visibleTextOffset, afterVisible) << "hidden text must not advance the offset";
+  ChapterHtmlReader::startElement(&parser.reader_, "p", hidden);
+  ChapterHtmlReader::characterData(&parser.reader_, "[HIDDEN]", 8);
+  ChapterHtmlReader::endElement(&parser.reader_, "p");
+  EXPECT_EQ(parser.reader_.textOffset(), afterVisible) << "hidden text must not advance the offset";
 
   // ...and the counter resumes from the visible total, not from a position inflated by the
   // hidden run, so the next page's recorded offset still points at rendered text.
-  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
-  ChapterHtmlSlimParser::characterData(&parser, "de", 2);
-  ChapterHtmlSlimParser::endElement(&parser, "p");
-  EXPECT_EQ(parser.visibleTextOffset, afterVisible + 2);
+  ChapterHtmlReader::startElement(&parser.reader_, "p", nullptr);
+  ChapterHtmlReader::characterData(&parser.reader_, "de", 2);
+  ChapterHtmlReader::endElement(&parser.reader_, "p");
+  EXPECT_EQ(parser.reader_.textOffset(), afterVisible + 2);
 }
 
 TEST_F(ChapterHtmlSlimParserTest, HiddenSubtreeContentDoesNotAdvanceTheVisibleOffset) {
   const XML_Char* hidden[] = {"hidden", "hidden", nullptr};
 
   parser.beginParse();
-  parser.insideBody = true;
+  parser.reader_.insideBody_ = true;
 
   // Nested inside the hidden element: the skip covers the whole subtree, not just its own text.
-  ChapterHtmlSlimParser::startElement(&parser, "div", hidden);
-  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
-  ChapterHtmlSlimParser::characterData(&parser, "buried", 6);
-  ChapterHtmlSlimParser::endElement(&parser, "p");
-  ChapterHtmlSlimParser::endElement(&parser, "div");
+  ChapterHtmlReader::startElement(&parser.reader_, "div", hidden);
+  ChapterHtmlReader::startElement(&parser.reader_, "p", nullptr);
+  ChapterHtmlReader::characterData(&parser.reader_, "buried", 6);
+  ChapterHtmlReader::endElement(&parser.reader_, "p");
+  ChapterHtmlReader::endElement(&parser.reader_, "div");
 
-  EXPECT_EQ(parser.visibleTextOffset, 0u);
+  EXPECT_EQ(parser.reader_.textOffset(), 0u);
 }
 
 // HTML attribute names are case-insensitive, and real books do write HIDDEN.
@@ -1118,33 +1118,33 @@ TEST_F(ChapterHtmlSlimParserTest, UppercaseHiddenAttributeIsAlsoSkipped) {
   const XML_Char* attributes[] = {"HIDDEN", "HIDDEN", nullptr};
 
   parser.beginParse();
-  parser.insideBody = true;
-  ChapterHtmlSlimParser::startElement(&parser, "p", attributes);
-  ChapterHtmlSlimParser::characterData(&parser, "[HIDDEN]", 8);
+  parser.reader_.insideBody_ = true;
+  ChapterHtmlReader::startElement(&parser.reader_, "p", attributes);
+  ChapterHtmlReader::characterData(&parser.reader_, "[HIDDEN]", 8);
 
   ASSERT_EQ(parser.partWordBufferIndex, 0);
-  EXPECT_EQ(parser.visibleTextOffset, 0u);
+  EXPECT_EQ(parser.reader_.textOffset(), 0u);
 }
 
 // The status bar's character count leaves out furigana and whitespace, while the reading
 // position still counts both.
 TEST_F(ChapterHtmlSlimParserTest, ReadableCountSkipsFuriganaAndWhitespace) {
   parser.beginParse();
-  parser.insideBody = true;
+  parser.reader_.insideBody_ = true;
 
-  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
-  ChapterHtmlSlimParser::characterData(&parser, "a b\n", 4);
-  ChapterHtmlSlimParser::startElement(&parser, "ruby", nullptr);
-  ChapterHtmlSlimParser::characterData(&parser, "\xE6\xBC\xA2\xE5\xAD\x97", 6);  // 漢字
-  ChapterHtmlSlimParser::startElement(&parser, "rt", nullptr);
-  ChapterHtmlSlimParser::characterData(&parser, "\xE3\x81\x8B\xE3\x82\x93\xE3\x81\x98", 9);  // かんじ
-  ChapterHtmlSlimParser::endElement(&parser, "rt");
-  ChapterHtmlSlimParser::endElement(&parser, "ruby");
-  ChapterHtmlSlimParser::characterData(&parser,
-                                       "\xE3\x80\x80"
-                                       "c",
-                                       4);  // ideographic space, c
-  ChapterHtmlSlimParser::endElement(&parser, "p");
+  ChapterHtmlReader::startElement(&parser.reader_, "p", nullptr);
+  ChapterHtmlReader::characterData(&parser.reader_, "a b\n", 4);
+  ChapterHtmlReader::startElement(&parser.reader_, "ruby", nullptr);
+  ChapterHtmlReader::characterData(&parser.reader_, "\xE6\xBC\xA2\xE5\xAD\x97", 6);  // 漢字
+  ChapterHtmlReader::startElement(&parser.reader_, "rt", nullptr);
+  ChapterHtmlReader::characterData(&parser.reader_, "\xE3\x81\x8B\xE3\x82\x93\xE3\x81\x98", 9);  // かんじ
+  ChapterHtmlReader::endElement(&parser.reader_, "rt");
+  ChapterHtmlReader::endElement(&parser.reader_, "ruby");
+  ChapterHtmlReader::characterData(&parser.reader_,
+                                   "\xE3\x80\x80"
+                                   "c",
+                                   4);  // ideographic space, c
+  ChapterHtmlReader::endElement(&parser.reader_, "p");
 
   EXPECT_EQ(parser.getVisibleTextChars(), 11u);
   EXPECT_EQ(parser.getReadableTextChars(), 5u);  // a, b, 漢, 字, c
@@ -1461,10 +1461,10 @@ TEST(TextSpacingLayout, CachedPageRestoresSpacing) {
 TEST_F(ChapterHtmlSlimParserTest, ParserAppliesTextSpacingToParagraphs) {
   parser.setTextSpacing(-1, 150);
   parser.beginParse();
-  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlReader::startElement(&parser.reader_, "p", nullptr);
   const std::string text = "\xe4\xb8\x80\xe4\xba\x8c\xe4\xb8\x89 \xe5\x9b\x9b\xe4\xba\x94";  // 一二三 四五
-  ChapterHtmlSlimParser::characterData(&parser, text.c_str(), static_cast<int>(text.size()));
-  ChapterHtmlSlimParser::endElement(&parser, "p");
+  ChapterHtmlReader::characterData(&parser.reader_, text.c_str(), static_cast<int>(text.size()));
+  ChapterHtmlReader::endElement(&parser.reader_, "p");
   parser.makePages();
   ASSERT_NE(parser.currentPage, nullptr);
   unsigned lines = 0;
@@ -1484,14 +1484,14 @@ TEST_F(ChapterHtmlSlimParserTest, ParserAppliesTextSpacingToParagraphs) {
 
 TEST_F(ChapterHtmlSlimParserTest, NfdWordAcrossInlineStyleKeepsSourceRange) {
   parser.beginParse();
-  ChapterHtmlSlimParser::startElement(&parser, "body", nullptr);
-  ChapterHtmlSlimParser::startElement(&parser, "p", nullptr);
+  ChapterHtmlReader::startElement(&parser.reader_, "body", nullptr);
+  ChapterHtmlReader::startElement(&parser.reader_, "p", nullptr);
   const std::string prefix = "Cafe\xCC\x81";
-  ChapterHtmlSlimParser::characterData(&parser, prefix.c_str(), static_cast<int>(prefix.size()));
-  ChapterHtmlSlimParser::startElement(&parser, "b", nullptr);
-  ChapterHtmlSlimParser::characterData(&parser, "s", 1);
-  ChapterHtmlSlimParser::endElement(&parser, "b");
-  ChapterHtmlSlimParser::endElement(&parser, "p");
+  ChapterHtmlReader::characterData(&parser.reader_, prefix.c_str(), static_cast<int>(prefix.size()));
+  ChapterHtmlReader::startElement(&parser.reader_, "b", nullptr);
+  ChapterHtmlReader::characterData(&parser.reader_, "s", 1);
+  ChapterHtmlReader::endElement(&parser.reader_, "b");
+  ChapterHtmlReader::endElement(&parser.reader_, "p");
   parser.makePages();
   ASSERT_NE(parser.currentPage, nullptr);
   std::string selected;
@@ -1756,20 +1756,20 @@ class ChapterPagingTest : public ::testing::Test {
         std::vector<std::string>{}, std::function<void()>{}, &cssParser);
     parser->currentTextBlock = std::make_unique<ParsedText>(false);
     parser->blockStyleStack.push_back(BlockStyle{});
-    parser->insideBody = true;
+    parser->reader_.insideBody_ = true;
   }
 
   void open(const char* tag, const char* classAttr = nullptr) {
     if (classAttr != nullptr) {
       const XML_Char* attributes[] = {"class", classAttr, nullptr};
-      ChapterHtmlSlimParser::startElement(parser.get(), tag, attributes);
+      ChapterHtmlReader::startElement(&parser->reader_, tag, attributes);
     } else {
       const XML_Char* attributes[] = {nullptr};
-      ChapterHtmlSlimParser::startElement(parser.get(), tag, attributes);
+      ChapterHtmlReader::startElement(&parser->reader_, tag, attributes);
     }
   }
-  void text(const char* s) { ChapterHtmlSlimParser::characterData(parser.get(), s, static_cast<int>(strlen(s))); }
-  void close(const char* tag) { ChapterHtmlSlimParser::endElement(parser.get(), tag); }
+  void text(const char* s) { ChapterHtmlReader::characterData(&parser->reader_, s, static_cast<int>(strlen(s))); }
+  void close(const char* tag) { ChapterHtmlReader::endElement(&parser->reader_, tag); }
   void para(const char* s, const char* classAttr = nullptr) {
     open("p", classAttr);
     text(s);
@@ -2089,7 +2089,7 @@ class ChapterTableBorderTest : public ChapterPagingTest {
     const XML_Char* bordered[] = {"border", borderAttr, nullptr};
     const XML_Char* classed[] = {"class", tableClass, nullptr};
     const XML_Char* none[] = {nullptr};
-    ChapterHtmlSlimParser::startElement(parser.get(), "table", borderAttr ? bordered : (tableClass ? classed : none));
+    ChapterHtmlReader::startElement(&parser->reader_, "table", borderAttr ? bordered : (tableClass ? classed : none));
     open("tr");
     open("td");
     text("left");
@@ -2201,8 +2201,8 @@ class ChapterBreakSpacingTest : public ChapterPagingTest {
   }
   void br() {
     const XML_Char* none[] = {nullptr};
-    ChapterHtmlSlimParser::startElement(parser.get(), "br", none);
-    ChapterHtmlSlimParser::endElement(parser.get(), "br");
+    ChapterHtmlReader::startElement(&parser->reader_, "br", none);
+    ChapterHtmlReader::endElement(&parser->reader_, "br");
   }
 };
 
@@ -2251,12 +2251,12 @@ TEST_F(ChapterWidowOrphanTest, LinksFollowEnlargedWords) {
   const XML_Char* link[] = {"href", "notes.xhtml#n1", nullptr};
   open("p");
   text("one ");
-  ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+  ChapterHtmlReader::startElement(&parser->reader_, "a", link);
   text("two");
   close("a");
   text(" ");
   open("span");
-  ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+  ChapterHtmlReader::startElement(&parser->reader_, "a", link);
   text("big");
   close("a");
   close("span");
@@ -2280,7 +2280,7 @@ TEST_F(ChapterWidowOrphanTest, LinksMakeRoomForFuriganaOnlyWhenItIsShown) {
     parser->furiganaEnabled = furigana;
     open("p");
     const XML_Char* link[] = {"href", "notes.xhtml#n1", nullptr};
-    ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+    ChapterHtmlReader::startElement(&parser->reader_, "a", link);
     open("ruby");
     text("\u6F22");
     open("rt");
@@ -2304,7 +2304,7 @@ TEST_F(ChapterWidowOrphanTest, OrphanWithFootnoteLinkIsNotCarried) {
   lines("p", 'a', 4);
   open("p");
   const XML_Char* link[] = {"href", "notes.xhtml#n1", nullptr};
-  ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+  ChapterHtmlReader::startElement(&parser->reader_, "a", link);
   text(lineWord('b', 1).c_str());
   close("a");
   for (int n = 2; n <= 3; ++n) text((" " + lineWord('b', n)).c_str());
@@ -2327,7 +2327,7 @@ TEST_F(ChapterWidowOrphanTest, LinkAboveTheCarryStaysOnItsPage) {
   makeParser("", FIVE_LINES);
   open("p");
   const XML_Char* link[] = {"href", "notes.xhtml#n1", nullptr};
-  ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+  ChapterHtmlReader::startElement(&parser->reader_, "a", link);
   text(lineWord('a', 1).c_str());
   close("a");
   for (int n = 2; n <= 4; ++n) text((" " + lineWord('a', n)).c_str());
@@ -2356,16 +2356,16 @@ class ChapterPictureMemoryTest : public ChapterPagingTest {
     const XML_Char* attributes[] = {"src", "picture.gif", nullptr};
     open("div");
     text("before ");
-    const int depth = parser->depth;
+    const int depth = parser->reader_.depth();
     failingAllocation = allocation;
-    EXPECT_NO_THROW(ChapterHtmlSlimParser::startElement(parser.get(), "img", attributes));
+    EXPECT_NO_THROW(ChapterHtmlReader::startElement(&parser->reader_, "img", attributes));
     const bool failed = failingAllocation == 0;
     failingAllocation = 0;
-    EXPECT_EQ(parser->depth, depth + 1) << "allocation " << allocation;
+    EXPECT_EQ(parser->reader_.depth(), depth + 1) << "allocation " << allocation;
     close("img");
     text(" after");
     close("div");
-    EXPECT_EQ(parser->depth, 0) << "allocation " << allocation;
+    EXPECT_EQ(parser->reader_.depth(), 0) << "allocation " << allocation;
     const bool saved = parser->finishParse();
     const auto pictures = std::count_if(pageObjects.begin(), pageObjects.end(), [](const auto& page) {
       return std::any_of(page->elements.begin(), page->elements.end(),
@@ -2540,8 +2540,8 @@ TEST_F(ChapterMemoryTest, XmlParserOutOfMemoryIsNotAnError) {
   for (; status != ChapterHtmlSlimParser::ParseStatus::Done; ++allocations) {
     makeParser("");
     ASSERT_TRUE(parser->beginParse());
-    XML_ParserFree(parser->xmlParser_);
-    parser->xmlParser_ = XML_ParserCreate_MM(nullptr, &memory, nullptr);
+    XML_ParserFree(parser->reader_.parser_);
+    parser->reader_.parser_ = XML_ParserCreate_MM(nullptr, &memory, nullptr);
     xmlAllocationsLeft = allocations;
     status = parseToEnd();
     xmlAllocationsLeft = INT_MAX;

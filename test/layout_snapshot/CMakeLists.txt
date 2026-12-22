@@ -2,6 +2,7 @@ add_executable(LayoutSnapshotTest
   LayoutSnapshotTest.cpp
   PageDump.cpp
   LayoutLinkStubs.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlReader.cpp
   ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
   ${REPO_ROOT}/lib/Epub/Epub/ParsedText.cpp
   ${REPO_ROOT}/lib/Epub/Epub/BookFontMap.cpp

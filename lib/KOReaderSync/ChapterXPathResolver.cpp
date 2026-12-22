@@ -26,7 +26,7 @@ std::string stripPrefix(const XML_Char* name) {
   return local ? std::string(local + 1) : std::string(name);
 }
 
-// The layout parser compares tag names case-insensitively (ChapterHtmlSlimParser.cpp:1228), so a
+// The layout parser compares tag names case-insensitively (ChapterHtmlReader), so a
 // chapter written with <BODY> must be recognised here too or nothing resolves at all.
 bool equalsIgnoreCase(const std::string& name, const std::string_view tag) {
   return VisibleTextUtils::equalsTag(name, tag);
@@ -564,14 +564,13 @@ class XPathProgressResolver final : public Print {
     }
   }
 
-  // Visible-offset counting mirrors ChapterHtmlSlimParser::characterData (every body
+  // Visible-offset counting mirrors ChapterHtmlReader (every body
   // codepoint outside non-visible elements), so offsets recorded by the page LUT line up
   // with what is counted here regardless of which elements hold the text.
   void onCharacterData(const XML_Char* data, const int len) {
-    // Count every visible body text node, not just paragraph/list text: ChapterHtmlSlimParser
-    // produces the offsets resolved here and counts headings, divs and bare body text too
-    // (ChapterHtmlSlimParser.cpp:2354-2369). Restricting the count here would put the two in
-    // different units, so a page starting in an <h1> would resolve to the wrong anchor.
+    // Count every visible body text node, not just paragraph/list text: ChapterHtmlReader
+    // produces the offsets resolved here and counts headings, divs and bare body text too. Restricting the count here
+    // would put the two in different units, so a page starting in an <h1> would resolve to the wrong anchor.
     if (!insideBody || nonVisibleDepth > 0 || len <= 0 || stopped) {
       return;
     }
