@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "activities/SuccessAutoClose.h"
+#include "activities/TransferInput.h"
 
 unsigned long testNowMs = 1000;
 
@@ -103,4 +104,48 @@ TEST_F(ResultScreens, AButtonHeldWhenTheTimeIsUpDoesNotReachTheParent) {
     EXPECT_EQ(r.closed, 1);
     EXPECT_EQ(r.parent, 0);
   }
+}
+
+TEST_F(ResultScreens, BackCancelsATransferOnRelease) {
+  MappedInputManager input;
+  TransferInput transfer;
+  transfer.begin();
+  input.script = {press(Button::Back), hold(Button::Back), release(Button::Back)};
+  transfer.poll(input);
+  EXPECT_FALSE(transfer.cancelled);
+  transfer.poll(input);
+  EXPECT_FALSE(transfer.cancelled);
+  transfer.poll(input);
+  EXPECT_TRUE(transfer.cancelled);
+  EXPECT_FALSE(transfer.goHome);
+  transfer.begin();
+  EXPECT_FALSE(transfer.cancelled);
+}
+
+TEST_F(ResultScreens, HomeCancelsATransferAndLeaves) {
+  MappedInputManager input;
+  TransferInput transfer;
+  Frame home;
+  home.home = true;
+  input.script = {home};
+  transfer.poll(input);
+  EXPECT_TRUE(transfer.cancelled);
+  EXPECT_TRUE(transfer.goHome);
+}
+
+TEST_F(ResultScreens, TransferRepaintsEveryFivePercentOrFiveSeconds) {
+  TransferInput transfer;
+  EXPECT_TRUE(transfer.repaintDue(0, 1000));
+  EXPECT_FALSE(transfer.repaintDue(49, 1000));
+  EXPECT_TRUE(transfer.repaintDue(50, 1000));
+  testNowMs += 4999;
+  EXPECT_FALSE(transfer.repaintDue(51, 1000));
+  testNowMs++;
+  EXPECT_TRUE(transfer.repaintDue(51, 1000));
+  EXPECT_TRUE(transfer.repaintDue(1000, 1000));
+  // Cancelling keeps the pace; the next file starts over.
+  transfer.restartProgress();
+  EXPECT_TRUE(transfer.repaintDue(1, 1000));
+  // 100 * done does not fit 32 bits.
+  EXPECT_FALSE(transfer.repaintDue(60000000, 4000000000));
 }

@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "activities/TransferInput.h"
 #include "activities/UiListActivity.h"
 #include "util/DictionaryInstaller.h"
 
@@ -44,9 +45,7 @@ class DictionaryDownloadActivity final : public UiListActivity {
   int activePack_ = -1;
   uint64_t progressDone_ = 0;
   uint64_t progressTotal_ = 0;
-  int lastRenderedPercent_ = -1;
-  unsigned long lastProgressMs_ = 0;
-  bool cancelRequested_ = false;
+  TransferInput transfer_;
   // Download temp files in the dictionaries folder, set when the list is fetched.
   std::string manifestTmp_;
   std::string packTmp_;

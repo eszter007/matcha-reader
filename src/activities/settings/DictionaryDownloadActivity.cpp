@@ -34,8 +34,6 @@ constexpr uint32_t UNPACK_MIN_MAX_ALLOC = 33 * 1024;
 constexpr uint32_t UNPACK_MIN_FREE_HEAP = 56000;
 // Room kept free on the card beyond the zip and the unpacked files.
 constexpr uint64_t SPACE_MARGIN = 4ull * 1024 * 1024;
-constexpr int PROGRESS_STEP_PERCENT = 5;
-constexpr unsigned long PROGRESS_MIN_UPDATE_MS = 5000;
 
 std::string formatMegabytes(const uint64_t bytes) {
   char text[16];
@@ -225,19 +223,8 @@ void DictionaryDownloadActivity::fail(const char* message) {
 void DictionaryDownloadActivity::reportProgress(const uint64_t done, const uint64_t total) {
   progressDone_ = done;
   progressTotal_ = total;
-  mappedInput.update(true);
-  if (mappedInput.isPressed(MappedInputManager::Button::Back) ||
-      mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-    cancelRequested_ = true;
-  }
-  const int percent = total > 0 ? static_cast<int>(done * 100 / total) : 0;
-  const unsigned long now = millis();
-  if (percent >= 100 || lastRenderedPercent_ < 0 || percent >= lastRenderedPercent_ + PROGRESS_STEP_PERCENT ||
-      now - lastProgressMs_ >= PROGRESS_MIN_UPDATE_MS) {
-    lastRenderedPercent_ = percent;
-    lastProgressMs_ = now;
-    requestUpdate(true);
-  }
+  transfer_.poll(mappedInput);
+  if (transfer_.repaintDue(done, total)) requestUpdate(true);
 }
 
 void DictionaryDownloadActivity::onUnpackProgress(void* ctx, const uint64_t done, const uint64_t total) {
@@ -254,8 +241,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
     state_ = DOWNLOADING;
     progressDone_ = 0;
     progressTotal_ = pack.size;
-    lastRenderedPercent_ = -1;
-    cancelRequested_ = false;
+    transfer_.begin();
   }
   requestUpdateAndWait();
 
@@ -280,9 +266,13 @@ void DictionaryDownloadActivity::install(const int packIndex) {
   Storage.remove(packTmp_.c_str());
   const auto result = HttpDownloader::downloadToFile(
       pack.url, packTmp_.c_str(), [this](size_t done, size_t total) { reportProgress(done, total); },
-      &cancelRequested_);
+      &transfer_.cancelled);
   if (result == HttpDownloader::ABORTED) {
     Storage.remove(packTmp_.c_str());
+    if (transfer_.goHome) {
+      onGoHome();
+      return;
+    }
     {
       RenderLock lock(*this);
       state_ = PACK_LIST;
@@ -315,7 +305,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
     state_ = UNPACKING;
     progressDone_ = 0;
     progressTotal_ = 0;
-    lastRenderedPercent_ = -1;
+    transfer_.restartProgress();
   }
   requestUpdateAndWait();
 
@@ -334,7 +324,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
   }
 
   const auto installed =
-      dictinstall::installFromZip(packTmp_.c_str(), pack, &onUnpackProgress, this, &cancelRequested_);
+      dictinstall::installFromZip(packTmp_.c_str(), pack, &onUnpackProgress, this, &transfer_.cancelled);
   Storage.remove(packTmp_.c_str());
   refreshMarker();
   switch (installed) {
@@ -349,7 +339,11 @@ void DictionaryDownloadActivity::install(const int packIndex) {
     }
     case dictinstall::Result::Cancelled:
       // Wi-Fi is off by now, so the list could not download anything: leave instead.
-      leave();
+      if (transfer_.goHome) {
+        onGoHome();
+      } else {
+        leave();
+      }
       return;
     case dictinstall::Result::BadArchive:
     case dictinstall::Result::Corrupt:

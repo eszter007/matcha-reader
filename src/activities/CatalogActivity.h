@@ -3,6 +3,7 @@
 #include <I18n.h>
 
 #include "SuccessAutoClose.h"
+#include "TransferInput.h"
 #include "UiListActivity.h"
 #include "network/HttpDownloader.h"
 
@@ -38,7 +39,7 @@ class CatalogActivity : public UiListActivity {
   unsigned long doneAt = 0;  // millis() when State::DONE was entered
   std::string errorMessage, statusMessage;
   size_t downloadProgress = 0, downloadTotal = 0;
-  bool cancelDownload = false;
+  TransferInput transfer;
   // Error status the server sent to the last downloadFile() GET; 0 when it
   // sent none (success, no answer, or a local failure). Read it right after the call.
   int lastDownloadStatus = 0;
@@ -104,8 +105,6 @@ class CatalogActivity : public UiListActivity {
   static void onSearchEvent(const freeink::ui::ActionEvent&, void* user);
   static void onCancelEvent(const freeink::ui::ActionEvent&, void* user);
   void onDownloadProgress(size_t downloaded, size_t total);
-  // Download input consumes home gestures before ActivityManager sees them.
-  bool goHomeAfterCancel = false;
   // downloadFile() refused to start for lack of heap: a different message from a transfer that
   // failed, because the remedy differs (leave the screen and come back, rather than retry).
   bool lowHeapRefused = false;
@@ -113,6 +112,4 @@ class CatalogActivity : public UiListActivity {
   bool slabSuspended = false;
   bool searchPending = false;  // NavPrevious pressed on a searchable top row
   uint32_t downloadVisit = 0;
-  int lastRenderedPercent = -1;
-  unsigned long lastProgressUpdateMs = 0;
 };

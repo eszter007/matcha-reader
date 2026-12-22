@@ -682,7 +682,7 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
         HttpDownloader::lastAnswerRedirected() ||
         freeink::fetchOrigin(downloadUrl) !=
             freeink::fetchOrigin(server.url.empty() ? std::string() : UrlUtils::ensureProtocol(server.url)) ||
-        cancelDownload)
+        transfer.cancelled)
       break;
     std::string title;
     {
@@ -695,7 +695,7 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
       statusMessage = std::move(title);
     }
     if (opdsClient.tokensDirty()) persistTokens();
-    if (cancelDownload) {
+    if (transfer.cancelled) {
       result = HttpDownloader::ABORTED;
       break;
     }

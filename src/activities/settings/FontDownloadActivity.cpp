@@ -59,13 +59,6 @@ constexpr size_t FONT_SCREEN_MIN_MAX_ALLOC = 12 * 1024;
 // first sized for -- so measure the requirement rather than restating it.
 constexpr size_t FONT_BUILD_HEADROOM = 12 * 1024;
 
-// Progress-render throttle, matching OpdsBookBrowserActivity. Rendering is not free
-// on this path: each repaint allocates while wolfSSL is shrinking and re-growing a
-// ~17.7KB TLS record buffer per record, and a repaint that lands in that hole leaves
-// the transfer with 35KB free and no block big enough -- the MEMORY_E (-125) seen
-// mid-download. Fewer repaints, fewer windows for the collision.
-constexpr int DOWNLOAD_PROGRESS_STEP_PERCENT = 5;
-constexpr unsigned long DOWNLOAD_PROGRESS_MIN_UPDATE_MS = 5000;
 // Holding Confirm this long on a family that is on the card asks to delete it.
 constexpr unsigned long DELETE_HOLD_MS = 1000;
 
@@ -656,11 +649,11 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
 // --- Download ---
 
 void FontDownloadActivity::downloadAll() {
-  cancelRequested_ = false;
+  transfer_.begin();
   for (const int familyIndex : filteredIndices_) {
     if (families_[familyIndex].installed || !inBulkActions(families_[familyIndex])) continue;
     downloadFamily(families_[familyIndex]);
-    if (state_ == ERROR || cancelRequested_) return;
+    if (state_ == ERROR || transfer_.cancelled) return;
   }
 
   {
@@ -671,11 +664,11 @@ void FontDownloadActivity::downloadAll() {
 }
 
 void FontDownloadActivity::updateAll() {
-  cancelRequested_ = false;
+  transfer_.begin();
   for (const int familyIndex : filteredIndices_) {
     if (!families_[familyIndex].hasUpdate || !inBulkActions(families_[familyIndex])) continue;
     downloadFamily(families_[familyIndex]);
-    if (state_ == ERROR || cancelRequested_) return;
+    if (state_ == ERROR || transfer_.cancelled) return;
   }
 
   {
@@ -826,8 +819,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     downloadingFamilyIndex_ = static_cast<int>(&family - families_.data());
     fileProgress_ = 0;
     fileTotal_ = 0;
-    cancelRequested_ = false;
-    goHomeRequested_ = false;
+    transfer_.begin();
   }
   requestUpdateAndWait();
 
@@ -951,35 +943,14 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     }
 #endif
 
-    int lastRenderedPercent = -1;
-    unsigned long lastProgressUpdateMs = 0;
+    transfer_.restartProgress();
     auto result = HttpDownloader::downloadToFile(
         downloadUrl_, stagedPath,
-        [this, &lastRenderedPercent, &lastProgressUpdateMs](size_t downloaded, size_t total) {
+        [this](size_t downloaded, size_t total) {
           fileProgress_ = downloaded;
           fileTotal_ = total;
-          mappedInput.update(true);
-          if (mappedInput.isPressed(MappedInputManager::Button::Back) ||
-              mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-            cancelRequested_ = true;
-          }
-          // Home cancels immediately; other configured actions are deferred to
-          // the next main-loop pass by the transfer input pump.
-          if (mappedInput.wasHomeGesture()) {
-            cancelRequested_ = true;
-            goHomeRequested_ = true;
-          }
-          // Input above is pumped every chunk so Back/Home stay responsive; only the
-          // repaint is throttled.
-          const int percent = total > 0 ? static_cast<int>(static_cast<uint64_t>(downloaded) * 100 / total) : 0;
-          const unsigned long now = millis();
-          if (percent >= 100 || lastRenderedPercent < 0 ||
-              percent >= lastRenderedPercent + DOWNLOAD_PROGRESS_STEP_PERCENT ||
-              now - lastProgressUpdateMs >= DOWNLOAD_PROGRESS_MIN_UPDATE_MS) {
-            lastRenderedPercent = percent;
-            lastProgressUpdateMs = now;
-            requestUpdate(true);
-          }
+          transfer_.poll(mappedInput);
+          if (transfer_.repaintDue(downloaded, total)) requestUpdate(true);
         },
         // Redirects stay on HTTPS: CRC32 (below) catches transmission errors
         // but not a deliberate substitution by an on-path attacker, who could
@@ -987,11 +958,11 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         // CRC32 to match. HAVE_MAX_FRAGMENT's 2KB TLS records already remove
         // most of the second TLS session's heap cost, so the C3 doesn't need
         // the HTTP downgrade to stay out of MEMORY_E territory here.
-        &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false, observer);
+        &transfer_.cancelled, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false, observer);
 
     if (result == HttpDownloader::ABORTED) {
       rereadFamilyFromCard(family);
-      if (goHomeRequested_) {
+      if (transfer_.goHome) {
         onGoHome();
         return;
       }
