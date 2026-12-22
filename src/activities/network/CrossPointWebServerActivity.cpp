@@ -40,6 +40,8 @@ constexpr uint8_t AP_CHANNEL = 1;
 constexpr uint8_t AP_MAX_CONNECTIONS = 4;
 constexpr int QR_CODE_WIDTH = 198;
 constexpr int QR_CODE_HEIGHT = 198;
+// How far a code's side label sits above the code's vertical middle.
+constexpr int QR_LABEL_LIFT = 19;
 
 // DNS server for captive portal (redirects all DNS queries to our IP)
 std::unique_ptr<DNSServer> dnsServer;
@@ -163,7 +165,12 @@ void CrossPointWebServerActivity::onExit() {
       WiFi.disconnect(false);
     }
     delay(30);
-    silentRestart();
+    // Button boards reboot here, which drops the replacement screen; reboot into the chosen tab.
+    if (exitTab != HomeTab::Count) {
+      silentRestartToHomeTab(static_cast<int>(exitTab));
+    } else {
+      silentRestart();
+    }
   }
   wifistart::reloadFonts(renderer);
 
@@ -401,7 +408,8 @@ void CrossPointWebServerActivity::startWebServer() {
 }
 
 bool CrossPointWebServerActivity::routeTabBar() {
-  const auto result = HomeTabBar::route(mappedInput, renderer, HomeTab::Transfer, tabFocus);
+  // Below the File Transfer menu: the Transfer tab leads back to it, as from the OPDS catalog.
+  const auto result = HomeTabBar::routeBelowRoot(mappedInput, renderer, HomeTab::Transfer, tabFocus, exitTab);
   if (result == HomeTabBar::Input::None) return false;
   if (result != HomeTabBar::Input::Consumed) {
     requestUpdate();
@@ -560,17 +568,25 @@ void CrossPointWebServerActivity::renderServerRunning() const {
                       EpdFontFamily::BOLD);
     startY += height10 + metrics.verticalSpacing * 2;
 
+    // Two codes stack above the bottom bar or hints; shrink both when the panel is too short
+    // (EEGO A4 portrait). The label sits on the code's vertical middle.
+    const int urlHintHeight = 2 * metrics.verticalSpacing + height10 + metrics.verticalSpacing * 2;
+    const int freeHeight = renderer.getScreenHeight() - HomeTabBar::bottomInset() - startY - urlHintHeight;
+    // A shrunk code also keeps verticalSpacing of white above the bar, since it may end right at it.
+    const int qrSize = freeHeight >= 2 * QR_CODE_HEIGHT ? QR_CODE_HEIGHT : (freeHeight - metrics.verticalSpacing) / 2;
+    const int labelX = metrics.contentSidePadding + qrSize + metrics.verticalSpacing;
+    const int labelY = startY + qrSize / 2 - QR_LABEL_LIFT;
+
     // Show QR code for Wifi
     // follows spec at https://github.com/zxing/zxing/wiki/Barcode-Contents#wi-fi-network-config-android-ios-11
     const std::string wifiConfig = std::string("WIFI:T:nopass;S:") + connectedSSID + ";;";
-    const Rect qrBoundsWifi(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
+    const Rect qrBoundsWifi(metrics.contentSidePadding, startY, qrSize, qrSize);
     QrUtils::drawQrCode(renderer, qrBoundsWifi, wifiConfig);
 
     // Show network name
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
-                      connectedSSID.c_str());
+    renderer.drawText(UI_10_FONT_ID, labelX, labelY, connectedSSID.c_str());
 
-    startY += QR_CODE_HEIGHT + 2 * metrics.verticalSpacing;
+    startY += qrSize + 2 * metrics.verticalSpacing;
 
     // Show primary URL (hostname)
     renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, startY, tr(STR_OPEN_URL_HINT), true,
@@ -586,16 +602,15 @@ void CrossPointWebServerActivity::renderServerRunning() const {
     }
 
     // Show QR code for URL
-    const Rect qrBoundsUrl(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
+    const Rect qrBoundsUrl(metrics.contentSidePadding, startY, qrSize, qrSize);
     QrUtils::drawQrCode(renderer, qrBoundsUrl, primaryUrl);
 
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
-                      primaryUrl);
+    const int urlLabelY = startY + qrSize / 2 - QR_LABEL_LIFT;
+    renderer.drawText(UI_10_FONT_ID, labelX, urlLabelY, primaryUrl);
     if (mdnsActive) {
       char ipUrl[URL_BUF_LEN];
       snprintf(ipUrl, sizeof(ipUrl), "%s%s/", tr(STR_OR_HTTP_PREFIX), connectedIP.c_str());
-      renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing,
-                        startY + 100, ipUrl);
+      renderer.drawText(SMALL_FONT_ID, labelX, urlLabelY + 20, ipUrl);
     }
   } else {
     startY += metrics.verticalSpacing * 2;

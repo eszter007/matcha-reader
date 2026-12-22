@@ -5,6 +5,7 @@
 #include <string>
 
 #include "activities/Activity.h"
+#include "components/HomeTabBar.h"
 #include "network/CrossPointWebServer.h"
 
 enum class CalibreConnectState { WIFI_SELECTION, SERVER_STARTING, SERVER_RUNNING, ERROR };
@@ -30,6 +31,10 @@ class CalibreConnectActivity final : public Activity {
   bool repaintPending = false;
   uint32_t serverScreenVisit = 0;
   bool exitRequested = false;
+  // Bottom-bar cursor slot on button boards; -1 when the cursor is elsewhere.
+  int tabFocus = -1;
+  // Tab chosen in the bottom bar; HomeTab::Count when none was.
+  HomeTab exitTab = HomeTab::Count;
   // Why the connection failed, shown under the heading; nullptr when unknown.
   const char* failedDetail = nullptr;
 
@@ -37,6 +42,7 @@ class CalibreConnectActivity final : public Activity {
 
   void onWifiSelectionComplete(bool connected);
   void startWebServer();
+  bool routeTabBar();
 
  public:
   explicit CalibreConnectActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)

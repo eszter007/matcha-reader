@@ -11,6 +11,7 @@
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "WifiStart.h"
+#include "components/HomeTabBar.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/TaskWatchdog.h"
@@ -70,7 +71,12 @@ void CalibreConnectActivity::onExit() {
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
-    silentRestart();
+    // Button boards reboot here, which drops the replacement screen; reboot into the chosen tab.
+    if (exitTab != HomeTab::Count) {
+      silentRestartToHomeTab(static_cast<int>(exitTab));
+    } else {
+      silentRestart();
+    }
   }
   wifistart::reloadFonts(renderer);
 }
@@ -131,7 +137,22 @@ void CalibreConnectActivity::startWebServer() {
   }
 }
 
+bool CalibreConnectActivity::routeTabBar() {
+  // Below the File Transfer menu: the Transfer tab leads back to it, as from the server screen.
+  const auto result = HomeTabBar::routeBelowRoot(mappedInput, renderer, HomeTab::Transfer, tabFocus, exitTab);
+  if (result == HomeTabBar::Input::None) return false;
+  // A cursor move or a touch that hides the cursor redraws the bar: full repaint, since a
+  // status-only repaint does not reach it.
+  if (result != HomeTabBar::Input::Consumed || tabFocus >= 0) {
+    if (result == HomeTabBar::Input::Consumed) tabFocus = -1;
+    serverScreenVisit = 0;
+    requestUpdate();
+  }
+  return true;
+}
+
 void CalibreConnectActivity::loop() {
+  if (routeTabBar()) return;
   // On release, or the menu underneath gets the release and closes too.
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     exitRequested = true;
@@ -211,11 +232,14 @@ void CalibreConnectActivity::render(RenderLock&&) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
+  // The status area ends above the bottom bar, so status repaints leave the bar alone.
+  const int contentBottom = HomeTabBar::enabled() ? HomeTabBar::top(renderer) : pageHeight;
 
   const bool statusOnly = state == CalibreConnectState::SERVER_RUNNING && serverScreenVisit == activityManager.visit();
   if (!statusOnly) {
     renderer.clearScreen();
-    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CALIBRE_WIRELESS));
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CALIBRE_WIRELESS),
+                   nullptr, HomeTabBar::showsBackButton(true));
   }
   const auto height = renderer.getLineHeight(UI_10_FONT_ID);
   const auto top = (pageHeight - height) / 2;
@@ -236,7 +260,7 @@ void CalibreConnectActivity::render(RenderLock&&) {
     const int statusTop = statusY + headingHeight;
     int y = statusTop;
     if (statusOnly) {
-      renderer.fillRect(0, statusTop, pageWidth, pageHeight - statusTop, false);
+      renderer.fillRect(0, statusTop, pageWidth, contentBottom - statusTop, false);
     } else {
       GUI.drawSubHeader(renderer, Rect{0, metrics.topPadding + metrics.headerHeight, pageWidth, metrics.tabBarHeight},
                         connectedSSID.c_str(), (std::string(tr(STR_IP_ADDRESS_PREFIX)) + connectedIP).c_str());
@@ -278,12 +302,17 @@ void CalibreConnectActivity::render(RenderLock&&) {
       renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding, y, msg.c_str());
     }
 
-    const auto labels = mappedInput.mapLabels(tr(STR_EXIT), "", "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    if (!HomeTabBar::enabled()) {
+      const auto labels = mappedInput.mapLabels(tr(STR_EXIT), "", "", "");
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    }
     if (statusOnly) {
-      renderer.displayWindow(0, statusTop, pageWidth, pageHeight - statusTop);
+      renderer.displayWindow(0, statusTop, pageWidth, contentBottom - statusTop);
       return;
     }
+  }
+  if (HomeTabBar::enabled()) {
+    HomeTabBar::draw(renderer, HomeTab::Transfer, tabFocus);
   }
   serverScreenVisit = state == CalibreConnectState::SERVER_RUNNING ? activityManager.visit() : 0;
   renderer.displayBuffer();

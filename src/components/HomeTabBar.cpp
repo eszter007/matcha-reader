@@ -89,12 +89,29 @@ int HomeTabBar::hitTest(const MappedInputManager& input, const GfxRenderer& rend
 
 HomeTabBar::Input HomeTabBar::route(const MappedInputManager& input, const GfxRenderer& renderer, const HomeTab current,
                                     int& focus, const bool allowButtons) {
+  return routeAs(input, renderer, current, current, focus, allowButtons, nullptr);
+}
+
+HomeTabBar::Input HomeTabBar::routeBelowRoot(const MappedInputManager& input, const GfxRenderer& renderer,
+                                             const HomeTab own, int& focus, HomeTab& opened) {
+  return routeAs(input, renderer, own, HomeTab::Count, focus, true, &opened);
+}
+
+HomeTabBar::Input HomeTabBar::routeAs(const MappedInputManager& input, const GfxRenderer& renderer,
+                                      const HomeTab current, const HomeTab activeAs, int& focus,
+                                      const bool allowButtons, HomeTab* opened) {
   if (!enabled()) return Input::None;
+
+  const auto open = [&](const HomeTab tab) {
+    if (tab == activeAs) return;
+    if (opened) *opened = tab;
+    activate(tab, activeAs);
+  };
 
   bool tapped = false;
   const int hit = hitTest(input, renderer, tapped);
   if (hit >= 0) {
-    if (tapped) activate(tabAt(hit), current);
+    if (tapped) open(tabAt(hit));
     return Input::Consumed;
   }
 
@@ -115,8 +132,8 @@ HomeTabBar::Input HomeTabBar::route(const MappedInputManager& input, const GfxRe
     return Input::FocusMoved;
   }
   if (focus >= 0 && input.wasReleased(MappedInputManager::Button::Confirm)) {
-    if (focus == slotOf(current)) return Input::Exited;
-    activate(tabAt(focus), current);
+    if (focus == slotOf(activeAs)) return Input::Exited;
+    open(tabAt(focus));
     return Input::Consumed;
   }
   return Input::None;

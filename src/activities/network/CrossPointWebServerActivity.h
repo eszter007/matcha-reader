@@ -6,6 +6,7 @@
 
 #include "NetworkModeSelectionActivity.h"
 #include "activities/Activity.h"
+#include "components/HomeTabBar.h"
 #include "network/CrossPointWebServer.h"
 
 // Web server activity states
@@ -31,6 +32,8 @@ enum class WebServerActivityState {
 class CrossPointWebServerActivity final : public Activity {
   // Bottom tab bar cursor for button boards; -1 when nothing in the band is focused.
   int tabFocus = -1;
+  // Tab chosen in the bottom bar; HomeTab::Count when none was.
+  HomeTab exitTab = HomeTab::Count;
 
   WebServerActivityState state = WebServerActivityState::MODE_SELECTION;
 
