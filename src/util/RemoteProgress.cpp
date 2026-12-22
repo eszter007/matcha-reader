@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "StagedFile.h"
+
 namespace remoteProgress {
 namespace {
 // Version, account key, cursor, count, then the sorted keys and, in the same order, their percents.
@@ -86,23 +88,18 @@ bool readIndex(uint32_t& account, uint64_t& cursor, std::vector<uint32_t>& keys,
 // Through a temp file, so an interrupted write leaves the old index whole.
 bool writeIndex(const uint32_t account, const uint64_t cursor, const std::vector<uint32_t>& keys,
                 const std::vector<uint8_t>& percents) {
-  const std::string path = indexPath();
-  const std::string tmp = path + ".tmp";
-  {
-    HalFile f;
-    if (!Storage.openFileForWrite("RPROG", tmp, f)) return false;
-    const auto count = static_cast<uint16_t>(keys.size());
-    if (f.write(&VERSION, 1) != 1 || f.write(reinterpret_cast<const uint8_t*>(&account), 4) != 4 ||
-        f.write(reinterpret_cast<const uint8_t*>(&cursor), 8) != 8 ||
-        f.write(reinterpret_cast<const uint8_t*>(&count), 2) != 2 ||
-        (count && (f.write(reinterpret_cast<const uint8_t*>(keys.data()), count * sizeof(uint32_t)) !=
-                       count * sizeof(uint32_t) ||
-                   f.write(percents.data(), count) != count))) {
-      LOG_ERR("RPROG", "Progress index not written");
-      return false;
-    }
-  }
-  return Storage.replaceFile(tmp.c_str(), path.c_str());
+  StagedFile f;
+  if (!f.open("RPROG", indexPath(), indexPath() + ".tmp")) return false;
+  const auto count = static_cast<uint16_t>(keys.size());
+  f.put(&VERSION, 1);
+  f.put(&account, 4);
+  f.put(&cursor, 8);
+  f.put(&count, 2);
+  f.put(keys.data(), count * sizeof(uint32_t));
+  f.put(percents.data(), count);
+  if (f.commit()) return true;
+  LOG_ERR("RPROG", "Progress index not written");
+  return false;
 }
 
 uint32_t keyOfMd5(const std::string& hash) { return keyOf(hash.data(), hash.size()); }
