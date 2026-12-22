@@ -583,15 +583,15 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   ctx->contentBase = chapter_source::folderOf(localPath);
   ctx->imageBasePath = epub->getCachePath() + "/img_" + std::to_string(spineIndex) + "_";
 
-  const chapter_source::Styles styles =
-      chapter_source::loadStyles(ctx->html, "SCT", *epub, localPath, spec, /*verticalText=*/false, renderer);
-  if (styles.result != chapter_source::Styles::Result::Ready) {
+  chapter_source::Styles styles =
+      chapter_source::loadStyles(ctx->html, "SCT", *epub, spineIndex, spec, /*verticalText=*/false, renderer);
+  if (styles.result != chapter_css::Result::Loaded && styles.result != chapter_css::Result::LoadedInPart) {
     // Saved now, the chapter would miss its styles for good. The next open tries again.
     file.close();
     Storage.remove(binTmpPath().c_str());
     return false;
   }
-  ctx->cssParser = styles.rules;
+  ctx->cssRules = std::move(styles.rules);
 
   // The parser stores the HTML path/contentBase/imageBasePath by reference, so they must
   // live in the BuildContext (which outlives the parser). The page-complete callback
@@ -613,10 +613,9 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
         }
       },
       spec.embeddedStyle, ctxPtr->contentBase, ctxPtr->imageBasePath, spec.imageRendering,
-      tocAnchorsOf(*epub, spineIndex), popupFn, ctxPtr->cssParser, spec.honorBookInsets);
+      tocAnchorsOf(*epub, spineIndex), popupFn, ctxPtr->cssRules.get(), spec.honorBookInsets);
   if (!ctx->parser) {
     LOG_ERR("SCT", "OOM: ChapterHtmlSlimParser");
-    if (ctx->cssParser) ctx->cssParser->clear();
     file.close();
     Storage.remove(binTmpPath().c_str());
     return false;
@@ -888,13 +887,11 @@ bool Section::finalizeBuild() {
   build_->html.readToEnd();
   build_->html.promote();
 
-  // See the matching "chapter spans" line in VerticalSection: these two numbers come from
-  // independent parsers that must count visible characters identically.
+  // VerticalSection logs the same number: both layouts count the text of a chapter the same.
   if (build_ && !build_->lut.empty()) {
     LOG_DBG("SCT", "Chapter spans %u chars over %u pages", build_->lut.back().visibleTextOffset, pageCount);
   }
   const bool committed = commitBuildFile(SECTION_FILE_VERSION, 0, 0);
-  if (build_->cssParser) build_->cssParser->releasePools();
   build_.reset();
   if (!committed) {
     // commitBuildFile removed filePath before the failed swap, so nothing valid remains.
@@ -943,7 +940,6 @@ bool Section::suspendBuild() {
   }
 
   if (build_->parser) build_->parser->abortParse();
-  if (build_->cssParser) build_->cssParser->releasePools();
   if (!committed && file) {
     // Explicit close() required before remove (member variable, O_RDWR handle).
     file.close();
@@ -959,7 +955,6 @@ bool Section::suspendBuild() {
 void Section::abandonBuild(const bool keepPartial) {
   if (!build_) return;
   if (build_->parser) build_->parser->abortParse();
-  if (build_->cssParser) build_->cssParser->releasePools();
   if (file) {
     // Explicit close() required before remove (member variable, O_RDWR handle).
     file.close();

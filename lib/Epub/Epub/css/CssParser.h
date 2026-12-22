@@ -138,10 +138,8 @@ class CssParser {
    *
    * Cascade: every matching rule is collected and applied in ascending CSS specificity, so
    * `p` < `div p` < `.note` < {`p.note`, `.callout p`} < `div p.note` < `.callout .note`.
-   * Equal specificity (the braced pair above) resolves to the LAST match in enumeration order
-   * -- simple before compound, outer ancestor before inner, descendant before child -- rather
-   * than to document order, which the rule table does not preserve. See resolveStyle() in the
-   * .cpp for why.
+   * With equal specificity (the braced pair above) the rule that comes later in the stylesheets wins. A rule for the
+   * text direction (RuleChoice::verticalText) wins over a plain one of the same specificity.
    *
    * @param tagName The HTML element name (e.g., "p", "div")
    * @param classAttr The class attribute value (may contain multiple space-separated classes)
@@ -195,6 +193,9 @@ class CssParser {
     selectorPoolSize_ = 0;
     styleCount_ = 0;
     ruleGrowthStopped_ = false;
+    hasDescendantRules_ = false;
+    hasChildRules_ = false;
+    hasFirstLetterRules_ = false;
   }
 
   // clear() plus the pool allocations themselves. The parser lives on the Epub for the whole
@@ -221,18 +222,14 @@ class CssParser {
   [[nodiscard]] bool wasHeapTruncated() const { return heapTruncated_; }
 
   /**
-   * True if the last loadFromCache() or loadStyleBlocks() failed although there may be rules: a card read failed or the
-   * heap was too low. The chapter must not be saved without its styles; the next try can succeed.
-   * Do not delete the cache file: a full CSS re-parse needs more heap than the load and drops every
-   * saved chapter. A damaged one is found by validateCache() at the next book open.
+   * True if the last loadFromCache(), saveChapterRules() or loadStyleBlocks() failed although there may be rules: a
+   * card read failed or the heap was too low. The chapter must not be saved without its styles; the next try can
+   * succeed. Do not delete the cache file: a full CSS re-parse needs more heap than the load and drops every saved
+   * chapter. A damaged one is found by validateCache() at the next book open.
    */
   [[nodiscard]] bool loadCanRetry() const { return loadCanRetry_; }
   // True if it was the heap: another try helps only once more of it is free.
   [[nodiscard]] bool loadRanOutOfMemory() const { return loadRanOutOfMemory_; }
-
-  // Which rules count beside the plain ones: those for a page of vertical text (`.vrtl X` in the template of Japanese
-  // publishers) or of horizontal text (`.hltr X`). Set it before the rules are loaded. Horizontal by default.
-  void setVerticalText(const bool vertical) { scope_ = vertical ? "v|" : "h|"; }
 
   /**
    * Check if CSS rules cache file exists
@@ -252,19 +249,26 @@ class CssParser {
    */
   bool saveToCache() const;
 
-  /**
-   * Load CSS rules from a cache file.
-   * Clears any existing rules before loading.
-   * usedClasses (optional): class names actually present in the chapter being built. When set,
-   * class-based selectors whose class is not among them are skipped -- the full EBPAJ template
-   * defines hundreds of utility-class variants per writing mode, and materializing all of them
-   * (observed: the 1500-rule cap) cannot fit in a mid-session heap, while a single chapter uses
-   * a few dozen. Tag-type selectors are always loaded.
-   * stopWhen (optional): asked before each rule that is kept; true ends the load as on a low heap.
-   * @return true if cache was loaded successfully
-   */
-  bool loadFromCache(const CssClassFilter* usedClasses = nullptr, const StylesheetFilter* stylesheets = nullptr,
-                     bool (*stopWhen)() = nullptr);
+  // Which rules of a rule file to load. Tag selectors always count.
+  struct RuleChoice {
+    const CssClassFilter* classes = nullptr;        // skip the rules for other classes; null: none
+    const StylesheetFilter* stylesheets = nullptr;  // skip the rules of other stylesheets; null: none
+    // Which rules count beside the plain ones: those for a page of vertical text (`.vrtl X` in the template of
+    // Japanese publishers) or of horizontal text (`.hltr X`). Lookups use it until the next load.
+    bool verticalText = false;
+    bool (*stopWhen)() = nullptr;  // asked before each rule that is kept; true ends the load as on a low heap
+  };
+  // Replaces the loaded rules with those of `file`, or of the book's rule cache when it is empty.
+  bool loadFromCache(const RuleChoice& choice, const std::string& file = {});
+  bool loadFromCache() { return loadFromCache(RuleChoice()); }
+
+  // The file with the rules that one chapter can use, in the format of the book's rule cache.
+  [[nodiscard]] std::string chapterRulesPath(int spineIndex) const;
+  // Writes that file: the book's rules for the chapter's classes and stylesheets, for both text directions, then its
+  // own <style> blocks. The book's rules go from file to file, so this needs little heap however many there are. No
+  // rules are loaded afterwards. False on a failure, see loadCanRetry(); an older file then stays.
+  bool saveChapterRules(const std::string& file, const std::string& htmlPath, const CssClassFilter& classes,
+                        const StylesheetFilter& stylesheets);
 
   /**
    * Structurally validate the cache file WITHOUT materializing the rule map. Book open only
@@ -295,8 +299,8 @@ class CssParser {
   bool appendRulesToCache();
 
   // The filter for a chapter that links `linkedPaths` (resolved archive paths). A chapter that
-  // links no stylesheet, or none the cache knows, gets every rule -- as before this existed.
-  [[nodiscard]] StylesheetFilter stylesheetFilterFor(const std::vector<std::string>& linkedPaths) const;
+  // links no stylesheet, or none the cache knows, gets every rule. nullopt when the cache could not be read.
+  [[nodiscard]] std::optional<StylesheetFilter> stylesheetFilterFor(const std::vector<std::string>& linkedPaths) const;
   bool endCacheAppend(bool discard);
 
   // The @font-face rules of the book whose cache is at bookCachePath (empty when it has none).
@@ -305,9 +309,8 @@ class CssParser {
   // A chapter's own <style> blocks: the stylesheets inside its HTML, which the book's CSS cache does
   // not hold. Capped, so one chapter cannot take the heap.
   static constexpr size_t MAX_CHAPTER_STYLE_BYTES = 16 * 1024;
-  // Adds the rules of htmlPath's <style> blocks to the loaded table (a chapter build),
-  // after the book's stylesheets so they win ties as they would in a browser. False when there are none or they
-  // could not be read (see loadCanRetry()).
+  // Adds the rules of htmlPath's <style> blocks to the loaded table. They come after the book's stylesheets, so they
+  // win ties, as in a browser. False when there are none or they could not be read (see loadCanRetry()).
   bool loadStyleBlocks(const std::string& htmlPath);
 
  private:
@@ -365,7 +368,6 @@ class CssParser {
   // Copies every <style> block's contents from the HTML into cssPath.
   enum class StyleScan : uint8_t { None, Found, Failed };  // Failed: a card error
   static StyleScan extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath);
-  // Reads the rules of those blocks into the table. Found only when all were read.
   [[nodiscard]] std::string_view selectorAt(size_t index) const;
   [[nodiscard]] const CssStyle& styleAt(size_t index) const;
   PoolResult ensureEntryCapacity(size_t needed);
@@ -377,13 +379,11 @@ class CssParser {
   bool heapTruncated_ = false;         // see wasHeapTruncated()
   mutable bool loadCanRetry_ = false;  // see loadCanRetry()
   bool loadRanOutOfMemory_ = false;    // see loadRanOutOfMemory()
-  const char* scope_ = "h|";           // see setVerticalText()
+  const char* scope_ = "h|";           // the prefix of the scoped rules that count, see RuleChoice::verticalText
 
   // Set when a rule with that combinator is present. resolveStyle walks the ancestor chain
   // only when one is set, so a book with no compound selectors (the common case) does the
-  // exact same lookups it did before this existed. Sticky within a parser: clear() empties
-  // the map as a write buffer between stylesheets, and a stale `true` costs lookups, never
-  // correctness.
+  // exact same lookups it did before this existed. clear() resets them.
   bool hasDescendantRules_ = false;
   bool hasChildRules_ = false;
   // Same idea for the pseudo-element: resolveFirstLetterFontSize returns immediately unless
@@ -411,6 +411,9 @@ class CssParser {
   void recordFontFace(std::string_view body);
   bool saveFontFaces() const;
 
+  class RuleWriter;
+  // The one reader of rule files. With `copy` the chosen rules of both directions go there and none are loaded.
+  bool readRules(const std::string& path, const RuleChoice& choice, RuleWriter* copy);
   static void writeRuleRecord(HalFile& file, uint8_t source, std::string_view selector, const CssStyle& style);
   // Reads the header's stylesheet table and returns `requested` widened to the stylesheets its
   // linked ones @import (transitively) and share rules with. The file must be positioned just

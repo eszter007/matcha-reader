@@ -61,14 +61,14 @@ class VerticalSection final : public PagedChapter {
   // a valid cache. See lastReadHeapRefused().
   mutable bool lastReadHeapRefused_ = false;
 
-  // Set by streamParseAndLayout when the layout dropped chars/glyphs on low heap. The pages that
+  // Set by finishBuild() when the layout dropped chars/glyphs on low heap. The pages that
   // made it to disk are readable (this session keeps working), but createSectionFile stamps the
   // file with version 0 so the next open sees a version mismatch and rebuilds the chapter --
   // instead of the truncation living on disk as a permanently sparse chapter.
   bool lastBuildDroppedForHeap_ = false;
-  // Set when only the styled-block table was skipped. The chapter's TEXT is complete; the book's
-  // own block styling is not. Kept apart from lastBuildDroppedForHeap_ because the two differ in
-  // kind: this one is cosmetic and must not be reported, or cached, as lost content.
+  // Set when the book's CSS rules did not all fit. The chapter's TEXT is complete; its styling is not. Kept apart from
+  // lastBuildDroppedForHeap_ because the two differ in kind: this one is cosmetic and must not be reported, or cached,
+  // as lost content.
   bool lastBuildUnstyledForHeap_ = false;
   // Set by loadSectionFile when the on-disk cache carried the version-0 stale stamp (a prior
   // build dropped glyphs). If THIS build drops again, createSectionFile keeps the best-effort
@@ -102,7 +102,7 @@ class VerticalSection final : public PagedChapter {
   const void* cancelCtx_ = nullptr;
   bool lastBuildCancelled_ = false;
 
-  // The state of a build in progress (see startBuild()): what streamParseAndLayout() once held
+  // The state of a build in progress (see startBuild()): what a build holds
   // on the stack, kept between buildSomeMore() slices. Null when no build is running.
   struct BuildContext;
   std::unique_ptr<BuildContext> build_;
@@ -183,8 +183,7 @@ class VerticalSection final : public PagedChapter {
   // drawn, so turning furigana off tightens the columns and the chapter must be re-laid out.
   // retryDegraded: the foreground open may discard a best-effort cache for a rebuild (see
   // degradedPath()); probes and background warms leave it alone.
-  // The same spec the horizontal Section takes. Vertical reads fontId, the viewport,
-  // lineSpacingLevel, furiganaEnabled and characterSpacing from it; all five are the cache key.
+  // The same spec the horizontal Section takes. The values that vertical text reads are the cache key.
   bool loadSectionFile(const ReaderRenderSpec& spec, bool retryDegraded = false);
   // A whole chapter in one call: startBuild(), then buildSomeMore() until it is done.
   bool createSectionFile(const ReaderRenderSpec& spec);

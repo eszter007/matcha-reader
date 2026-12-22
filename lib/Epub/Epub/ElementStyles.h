@@ -12,6 +12,11 @@ class ElementStyles {
   // each publisher font draws.
   ElementStyles(const CssParser* rules, const bool embeddedStyle) : rules_(rules), embeddedStyle_(embeddedStyle) {}
 
+  void setRules(const CssParser* rules, const bool embeddedStyle) {
+    rules_ = rules;
+    embeddedStyle_ = embeddedStyle;
+  }
+
   // Call open() for each element, setClasses() before its style is asked for, and close() at its end.
   void open(const char* tag) { path_.push(tag); }
   void setClasses(const std::string_view classes) { path_.setTopClasses(classes); }

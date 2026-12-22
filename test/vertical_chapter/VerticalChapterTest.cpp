@@ -991,12 +991,13 @@ TEST_F(VerticalChapter, ACardErrorInsideAPageIsNotAPage) {
 // A rule can name the element around the one it styles, and its nesting ends where the element does.
 TEST_F(VerticalChapter, RulesForNestedElementsApply) {
   constexpr const char* CSS = ".note p{margin-top:2em} div>p{margin-top:1em}";
-  build("<p>前</p><section class=\"note\"><p>一</p><p hidden=\"\">隠</p><p>二</p></section><p>三</p><div><p>四</p></div>",
-        CSS);
+  build(
+      "<p>前</p><section class=\"note\"><p>一</p><p hidden=\"\">隠</p><p>二</p></section><p>三</p><div><p>四</p></div>",
+      CSS);
   EXPECT_EQ(columns(), (Columns{"0:前", "2:一", "2:二", "0:三", "1:四"}));
 }
 
-// Without the memory for the CSS rules the chapter still has all of its text, and the file says that it can be better.
+// With too little memory for the CSS rules the chapter keeps all of its text, and its file is marked to be built again.
 TEST_F(VerticalChapter, LowMemoryLeavesOutTheStylesAndKeepsTheText) {
   ReaderRenderSpec spec;
   prepare("<p class=\"a\">一</p><p style=\"margin-top:2em\">二</p>", ".a{margin-top:3em}", VIEWPORT_W, UINT32_MAX,
@@ -1007,6 +1008,18 @@ TEST_F(VerticalChapter, LowMemoryLeavesOutTheStylesAndKeepsTheText) {
   ASSERT_TRUE(built);
   EXPECT_TRUE(styles->empty());
   EXPECT_EQ(columns(), (Columns{"0:一", "2:二"}));
+  EXPECT_TRUE(std::filesystem::exists(epub->getCachePath() + "/vsections/0.bin.deg"));
+}
+
+// Rules that leave too little heap for the rest of the layout are given up, also when they fit.
+TEST_F(VerticalChapter, RulesMustLeaveRoomForTheLayout) {
+  ReaderRenderSpec spec;
+  prepare("<p class=\"a\">一</p>", ".a{margin-top:3em}", VIEWPORT_W, UINT32_MAX, spec);
+  fake::largestBlock = 20 * 1024;
+  const bool built = section->createSectionFile(spec);
+  fake::largestBlock = size_t{1} << 30;
+  ASSERT_TRUE(built);
+  EXPECT_EQ(columns(), (Columns{"0:一"}));
   EXPECT_TRUE(std::filesystem::exists(epub->getCachePath() + "/vsections/0.bin.deg"));
 }
 

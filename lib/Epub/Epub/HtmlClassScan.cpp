@@ -11,14 +11,18 @@ std::optional<size_t> collectHtmlClasses(const std::string& path, CssClassFilter
   if (!HalStorage::getInstance().openFileForRead("SCT", path, f)) return std::nullopt;
   constexpr char NEEDLE[] = "class=";
   constexpr size_t NLEN = sizeof(NEEDLE) - 1;
-  constexpr size_t READ_CHUNK = 512;
-  // Heap, not stack: 512 bytes is twice the project's stack-local ceiling, and this
+  size_t chunk = 4096;  // the time of a card read is mostly its start
+  // Heap, not stack: this is far more than the project's stack-local ceiling, and this
   // runs on the ActivityManagerRender task, which also carries full page rendering
   // (GfxRenderer, font cache, SD I/O) in the same 8 KB. A crash dump from a chapter
   // build showed this buffer's contents live on that stack.
-  auto buf = makeUniqueNoThrow<uint8_t[]>(READ_CHUNK);
+  auto buf = makeUniqueNoThrow<uint8_t[]>(chunk);
   if (!buf) {
-    LOG_ERR("SCT", "OOM: %u bytes for class scan", static_cast<unsigned>(READ_CHUNK));
+    chunk = 512;
+    buf = makeUniqueNoThrow<uint8_t[]>(chunk);
+  }
+  if (!buf) {
+    LOG_ERR("SCT", "OOM: %u bytes for class scan", static_cast<unsigned>(chunk));
     return std::nullopt;
   }
   size_t names = 0;
@@ -34,9 +38,9 @@ std::optional<size_t> collectHtmlClasses(const std::string& path, CssClassFilter
   };
   // Signed: HalFile::read() returns -1 on a read error, and an unsigned n would turn
   // that into 0xFFFFFFFF -- passing the `> 0` test and sending the inner loop 4 GB
-  // past a 512-byte buffer.
+  // past the buffer.
   int n = 0;
-  while (names < maxNames && (n = f.read(buf.get(), READ_CHUNK)) > 0) {
+  while (names < maxNames && (n = f.read(buf.get(), chunk)) > 0) {
     for (int i = 0; i < n && names < maxNames; i++) {
       const char c = static_cast<char>(buf[i]);
       if (quote != 0) {

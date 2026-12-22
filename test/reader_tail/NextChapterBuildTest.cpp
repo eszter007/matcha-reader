@@ -61,7 +61,7 @@ TEST_P(NextChapterBuildTest, LooksPastOneChapterOfOnePage) {
 TEST_P(NextChapterBuildTest, NothingFollowsTheLastChapter) { EXPECT_TRUE(run(PAGES - 1, 7).empty()); }
 
 TEST_P(NextChapterBuildTest, ATightHeapWaitsBeforeTheNextTry) {
-  fake.maxAlloc = GetParam() ? 96 * 1024 - 1 : 48 * 1024 - 1;
+  fake.maxAlloc = GetParam() ? 96 * 1024 - 1 : 64 * 1024 - 1;
   EXPECT_TRUE(run().empty());
   EXPECT_EQ(fake.allReleased, 1);
   fake.maxAlloc++;

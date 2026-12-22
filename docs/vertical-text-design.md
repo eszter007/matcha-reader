@@ -78,12 +78,6 @@ desktop `g++`.**
 
 ## What's explicitly deferred (don't be surprised it's missing)
 
-- **Inline styling and images in vertical mode.** v1 operates on plain
-  paragraph text extracted per chapter. Bold/italic/underline runs and
-  embedded `<img>` are not consumed by `VerticalParsedText::addParagraph()`
-  as written. Most Japanese fiction/light-novel content is lightly styled,
-  so this is a reasonable v1 gap, but it does mean a heavily-styled EPUB
-  will read fine but lose its emphasis formatting in vertical mode.
 - **Punctuation positioning.** Real tategaki typesetting shifts commas,
   periods, and the small `っ/ゃ/ゅ/ょ` upward and to the side within their
   cell rather than centering them on the baseline like every other

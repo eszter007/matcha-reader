@@ -1085,7 +1085,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
         if (sink) sink->onImage(std::string(src), reader.textOffset());
       }
     }
-    if (strcasecmp(name, "br") == 0 || strcasecmp(name, "br/") == 0) {
+    if (strcasecmp(name, "br") == 0) {
       if (!inRuby) {
         anchorsPending = 0;  // a blank line is laid out
         beginTextRunIfEmpty();
@@ -2088,7 +2088,7 @@ struct LayoutPageSink final : ParagraphSink {
   static void writePageCallback(void* ctx, VerticalPage& page) { static_cast<LayoutPageSink*>(ctx)->writeOne(page); }
 
   // isFinalFlush must be true ONLY for the chapter's true last flush (see the caller in
-  // streamParseAndLayout(), after extractor.flushParagraph()) -- every mid-chapter call (the
+  // finishBuild(), after extractor.flushParagraph()) -- every mid-chapter call (the
   // BATCH_CHARS trigger below, onImage()'s pre-image flush) must pass false so a batch boundary
   // that lands mid-page continues that page on the next call instead of finalizing it early. See
   // VerticalParsedText::layoutPages()'s isFinalFlush doc comment for the full rationale.
@@ -2572,9 +2572,6 @@ static_assert(HEADER_SIZE == 32, "The header changed: raise VSECTION_FILE_VERSIO
 
 }  // namespace
 
-// The heap that must be free beside the book's CSS rules for the rest of the build.
-constexpr uint32_t MIN_FREE_BESIDE_STYLES = 12 * 1024;
-
 namespace {
 uint32_t starvedGlyphCount(GfxRenderer& renderer) {
   if (auto* fcm = renderer.getFontCacheManager()) {
@@ -2593,11 +2590,10 @@ struct VerticalSection::BuildContext {
         layout(section.renderer, spec.fontId, spec.viewportWidth, spec.viewportHeight),
         sink(layout, out, section.pageOffsets_, *section.epub, section.renderer, this->chapterDir, this->imageBasePath,
              spec.viewportWidth, spec.viewportHeight) {}
-  ~BuildContext() { releaseStyles(); }
+  ~BuildContext() = default;
   void releaseStyles() {
-    if (css) css->releasePools();
-    css = nullptr;
-    extractor.styles = ElementStyles(nullptr, spec.embeddedStyle);
+    extractor.styles.setRules(nullptr, spec.embeddedStyle);
+    css.reset();
   }
   BuildContext(const BuildContext&) = delete;
   BuildContext& operator=(const BuildContext&) = delete;
@@ -2616,7 +2612,7 @@ struct VerticalSection::BuildContext {
   std::string imageBasePath;
   VerticalParsedText layout;
   LayoutPageSink sink;
-  CssParser* css = nullptr;  // holds the rules while the chapter is parsed
+  chapter_source::ChapterRules css;  // while the chapter is parsed; before the extractor, which reads them
   TextExtractor extractor;
   PageCountEstimate estimate;
 };
@@ -2686,8 +2682,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   const uint32_t buildStartMs = millis();
   // Kept for the stale-retry decision at the end: how much headroom THIS build had to work with.
   lastBuildStartMaxAlloc_ = ESP.getMaxAllocHeap();
-  LOG_INF("VSC", "streamParseAndLayout start spine=%d free=%u maxAlloc=%u", spineIndex, ESP.getFreeHeap(),
-          lastBuildStartMaxAlloc_);
+  LOG_INF("VSC", "build start spine=%d free=%u maxAlloc=%u", spineIndex, ESP.getFreeHeap(), lastBuildStartMaxAlloc_);
   // Vertical placement measures each glyph's real ink extents (burasage, half-em pairing, the 3.8
   // squeeze deficits), and those measurements go through the font decompressor. A heap too tight for a
   // glyph group makes them fall back to nominal metrics silently, and the result is written to the
@@ -2708,7 +2703,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   std::string imageBasePath = epub->getCachePath() + "/img_v" + std::to_string(spineIndex) + "_";
 
   // Heap, not the render task's stack: the build now outlives this call, across slices. One
-  // allocation for the objects streamParseAndLayout() used to keep on its stack.
+  // allocation for the objects of a build.
   build_ = makeUniqueNoThrow<BuildContext>(*this, spec, std::move(chapterDir), std::move(imageBasePath));
   if (!build_) {
     LOG_ERR("VSC", "OOM: build context");
@@ -2806,30 +2801,34 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
 
   // On a low heap the chapter is laid out without the book's CSS: its text is complete, and it is kept until there is
   // more room (see lastBuildUnstyledForHeap_).
-  const chapter_source::Styles styles =
-      chapter_source::loadStyles(b.html, "VSC", *epub, localPath, spec, /*verticalText=*/true, renderer);
-  b.css = styles.rules;
+  chapter_source::Styles styles =
+      chapter_source::loadStyles(b.html, "VSC", *epub, spineIndex, spec, /*verticalText=*/true, renderer);
+  b.css = std::move(styles.rules);
   switch (styles.result) {
-    case chapter_source::Styles::Result::Ready:
-      if (b.css && ESP.getFreeHeap() < MIN_FREE_BESIDE_STYLES) {
-        b.releaseStyles();
+    case chapter_css::Result::Loaded:
+    case chapter_css::Result::LoadedInPart:
+      lastBuildUnstyledForHeap_ = styles.result == chapter_css::Result::LoadedInPart;
+      if (b.css && !b.css->empty() && chapter_css::heapLow()) {
+        b.css.reset();
         lastBuildUnstyledForHeap_ = true;
       }
       break;
-    case chapter_source::Styles::Result::LowMemory:
+    case chapter_css::Result::LowMemory:
       lastBuildUnstyledForHeap_ = true;
       break;
-    case chapter_source::Styles::Result::Retry:
+    case chapter_css::Result::Retry:
+    case chapter_css::Result::HtmlUnreadable:
       // Saved now, the chapter would miss its styles for good. The next open tries again.
       abandonBuild();
       return false;
   }
-  if (lastBuildUnstyledForHeap_) LOG_ERR("VSC", "Heap too tight for the CSS rules; building unstyled");
+  if (lastBuildUnstyledForHeap_)
+    LOG_ERR("VSC", "Heap too tight for all CSS rules; building with %s", b.css ? "some" : "none");
 
   b.extractor.sink = &b.sink;
   b.extractor.rubyHarvest = &b.sink.rubyHarvest;
   b.extractor.generatedRubyHidden = spec.furiganaEnabled && spec.generatedRubyHidden;
-  b.extractor.styles = ElementStyles(b.css, spec.embeddedStyle);
+  b.extractor.styles.setRules(b.css.get(), spec.embeddedStyle);
   buildAnchors_.clear();
   b.extractor.anchors = &buildAnchors_;
   b.extractor.tocAnchors = tocAnchorsOf(*epub, spineIndex);
@@ -2839,8 +2838,13 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   // chapter (observed live: maxAlloc 77K -> 4K -> abort on a novel shipped as one 238KB
   // file). The streaming cadence (SOFT_FLUSH_BYTES/SOFT_FLUSH_RUNS) keeps these worst cases
   // small; same rationale as VerticalParsedText::preallocateStream().
-  b.extractor.currentText.reserve(TextExtractor::SOFT_FLUSH_BYTES + 512);
-  b.extractor.currentRuns.reserve(TextExtractor::SOFT_FLUSH_RUNS + 8);
+  // A plain reserve() that fails restarts the device.
+  constexpr size_t textBytes = TextExtractor::SOFT_FLUSH_BYTES + 512;
+  constexpr size_t runCount = TextExtractor::SOFT_FLUSH_RUNS + 8;
+  if (TextExtractor::canAllocate(textBytes)) b.extractor.currentText.reserve(textBytes);
+  if (TextExtractor::canAllocate(runCount * sizeof(b.extractor.currentRuns[0]))) {
+    b.extractor.currentRuns.reserve(runCount);
+  }
   b.extractor.rubyBase.reserve(TextExtractor::RUBY_RESERVE_HINT);
   b.extractor.rubyAnnotation.reserve(TextExtractor::RUBY_RESERVE_HINT);
   // Initial allocation is guarded for the same reason as LayoutPageSink::writeOne()'s growth.
@@ -2931,6 +2935,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
 bool VerticalSection::finishBuild(const bool parseOk) {
   BuildContext& b = *build_;
   b.extractor.reader.close();
+  b.releaseStyles();  // no more elements: the last layout can use the memory
 
   if (!parseOk) {
     abandonBuild();
@@ -2959,8 +2964,6 @@ bool VerticalSection::finishBuild(const bool parseOk) {
     return false;
   }
 
-  // OR, don't assign: the styled-block collect above may already have flagged this build
-  // (unstyled fallback under heap pressure).
   // Emergency page splits count as heap degradation too: no content is lost, but pages end at
   // arbitrary fill levels, so the same usable-now/rebuild-next-open path applies (and the same
   // rebuildingFromStale_ guard breaks the loop when a retry degrades again).
@@ -2973,13 +2976,11 @@ bool VerticalSection::finishBuild(const bool parseOk) {
     LOG_ERR("VSC", "%u glyph(s) measured without ink data on low heap; layout is approximate", b.starvedInLayout);
     lastBuildDroppedForHeap_ = true;
   }
-  b.releaseStyles();
   // Persist harvested furigana pairs; runs after the parse buffers are freed, so the
   // transient merge buffer doesn't compete with layout's peak memory.
   RubyGlossary::merge(epub->getCachePath(), b.sink.rubyHarvest);
-  LOG_INF("VSC", "streamParseAndLayout: %u ms", millis() - b.buildStartMs);
-  LOG_INF("VSC", "streamParseAndLayout end spine=%d pages=%zu free=%u", spineIndex, pageOffsets_.size(),
-          ESP.getFreeHeap());
+  LOG_INF("VSC", "build: %u ms", millis() - b.buildStartMs);
+  LOG_INF("VSC", "build end spine=%d pages=%zu free=%u", spineIndex, pageOffsets_.size(), ESP.getFreeHeap());
 
   HalFile& file = b.out;
   const auto indexOffset = static_cast<uint32_t>(file.position());
@@ -3048,10 +3049,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
     Storage.remove(degradedPath().c_str());
   }
 
-  // Last page's source position. The horizontal build logs the same number ("SCT: chapter
-  // spans"), and the two counters are supposed to agree character for character -- if these
-  // diverge by more than roughly one page's worth of text, the two parsers have drifted and
-  // cross-mode position restore is silently landing on the wrong page.
+  // The horizontal build logs the same number: both layouts count the text of a chapter the same.
   const auto lastStart = getVisibleTextOffsetForPage(static_cast<int>(pageCount) - 1);
   LOG_DBG("VSC", "Cached %u vertical pages (streamed); chapter spans %u chars, %u anchors", pageCount,
           lastStart.value_or(0), anchorCount);

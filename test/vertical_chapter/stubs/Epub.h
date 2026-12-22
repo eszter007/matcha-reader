@@ -29,7 +29,9 @@ class Epub {
   int getTocIndexForSpineIndex(int) const { return -1; }
   int getTocItemsCount() const { return 0; }
   TocItem getTocItem(int) const { return {}; }
-  CssParser::StylesheetFilter stylesheetFilterFor(const std::string&, const std::string&) const { return {}; }
+  std::optional<CssParser::StylesheetFilter> stylesheetFilterFor(const std::string&, const std::string&) const {
+    return CssParser::StylesheetFilter{};
+  }
 
   template <typename Output>
   bool readItemContentsToStream(const std::string& path, Output& output, size_t, bool = false,

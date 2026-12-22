@@ -38,8 +38,8 @@ void forEach(HalFile& file, const uint32_t offset, const Use& use) {
   }
 }
 
-// places[i] gets the place of ids[i]. Those that are not `unknown` stay. The return value counts the ones still
-// unknown.
+// Sets places[i] to `place` where ids[i] is `id`. A place that is already known is not changed. Returns how many are
+// still unknown.
 template <typename Place, typename Value>
 size_t resolve(const std::string& id, const Place place, const std::vector<std::string>& ids,
                std::vector<Value>& places, const Value unknown) {

@@ -222,8 +222,8 @@ TEST_F(CssParserTest, ChapterAppliesOnlyTheStylesheetsItLinks) {
   }
   CssParser reader(cachePath());
   ASSERT_TRUE(reader.validateCache());
-  const auto filter = reader.stylesheetFilterFor({"OPS/css/text.css"});
-  ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
+  const auto filter = reader.stylesheetFilterFor({"OPS/css/text.css"}).value();
+  ASSERT_TRUE(reader.loadFromCache({.stylesheets = &filter}));
   EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontStyle);
   EXPECT_FALSE(reader.resolveStyle("body", "").defined.textAlign) << "an unlinked stylesheet leaked into the chapter";
 }
@@ -234,8 +234,8 @@ TEST_F(CssParserTest, LinkingAnIdenticalCopyAppliesTheOriginalsRules) {
     writeTwoStylesheetCache(writer, [&](const std::string& css) { return loadCss(writer, css); });
   }
   CssParser reader(cachePath());
-  const auto filter = reader.stylesheetFilterFor({"OPS/css/copy.css"});
-  ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
+  const auto filter = reader.stylesheetFilterFor({"OPS/css/copy.css"}).value();
+  ASSERT_TRUE(reader.loadFromCache({.stylesheets = &filter}));
   EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontStyle);
   EXPECT_FALSE(reader.resolveStyle("body", "").defined.textAlign);
 }
@@ -265,8 +265,8 @@ TEST_F(CssParserTest, LinkedStylesheetBringsInWhatItImports) {
   }
   CssParser reader(cachePath());
   ASSERT_TRUE(reader.validateCache());
-  const auto filter = reader.stylesheetFilterFor({"item/style/book-style.css"});
-  ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
+  const auto filter = reader.stylesheetFilterFor({"item/style/book-style.css"}).value();
+  ASSERT_TRUE(reader.loadFromCache({.stylesheets = &filter}));
   EXPECT_TRUE(reader.resolveStyle("div", "k-solid").hasBorder()) << "an @imported stylesheet was filtered out";
   EXPECT_TRUE(reader.resolveStyle("div", "start-1em").defined.marginTop) << "a nested @import was not followed";
   EXPECT_FALSE(reader.resolveStyle("body", "").defined.textAlign) << "an unlinked stylesheet leaked into the chapter";
@@ -317,8 +317,8 @@ TEST_F(CssParserTest, ImportPathIsPercentDecoded) {
     ASSERT_TRUE(writer.endCacheAppend(/*discard=*/false));
   }
   CssParser reader(cachePath());
-  const auto filter = reader.stylesheetFilterFor({"OPS/book.css"});
-  ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
+  const auto filter = reader.stylesheetFilterFor({"OPS/book.css"}).value();
+  ASSERT_TRUE(reader.loadFromCache({.stylesheets = &filter}));
   EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontWeight);
 }
 
@@ -330,8 +330,8 @@ TEST_F(CssParserTest, ChapterWithNoKnownLinkKeepsEveryStylesheet) {
   CssParser reader(cachePath());
   for (const std::vector<std::string>& links :
        {std::vector<std::string>{}, std::vector<std::string>{"OPS/css/missing.css"}}) {
-    const auto filter = reader.stylesheetFilterFor(links);
-    ASSERT_TRUE(reader.loadFromCache(nullptr, &filter));
+    const auto filter = reader.stylesheetFilterFor(links).value();
+    ASSERT_TRUE(reader.loadFromCache({.stylesheets = &filter}));
     EXPECT_TRUE(reader.resolveStyle("p", "").defined.fontStyle);
     EXPECT_TRUE(reader.resolveStyle("body", "").defined.textAlign);
   }
@@ -373,7 +373,7 @@ TEST_F(CssParserTest, AChapterWithManyClassesKeepsAllItsRules) {
   CssClassFilter usedClasses;
   for (int i = 0; i < 300; i++) usedClasses.add(CssClassFilter::hash("used" + std::to_string(i)));
   CssParser reader(cachePath());
-  ASSERT_TRUE(reader.loadFromCache(&usedClasses));
+  ASSERT_TRUE(reader.loadFromCache({.classes = &usedClasses}));
   for (int i = 0; i < 300; i++) {
     EXPECT_TRUE(reader.resolveStyle("p", "used" + std::to_string(i)).hasMarginLeft()) << i;
   }
@@ -609,7 +609,7 @@ TEST_F(CssParserTest, FirstLetterRuleSurvivesTheFilteredCacheRoundTrip) {
   CssParser reader(cachePath());
   CssClassFilter usedClasses;
   usedClasses.add(CssClassFilter::hash("opener"));
-  ASSERT_TRUE(reader.loadFromCache(&usedClasses));
+  ASSERT_TRUE(reader.loadFromCache({.classes = &usedClasses}));
 
   CssLength size;
   ASSERT_TRUE(reader.resolveFirstLetterFontSize("p", "opener", nullptr, size));
@@ -730,8 +730,7 @@ TEST_F(CssParserTest, EachTextDirectionHasItsOwnRules) {
   EXPECT_FLOAT_EQ(horizontal.resolveStyle("div", "gap").marginTop.value, 3.0f);
 
   CssParser vertical(cachePath());
-  vertical.setVerticalText(true);
-  ASSERT_TRUE(vertical.loadFromCache());
+  ASSERT_TRUE(vertical.loadFromCache({.verticalText = true}));
   const auto styleOf = [&](const char* cls) { return VerticalBlockStyle::of(vertical.resolveStyle("div", cls)); };
   EXPECT_EQ(styleOf("block-align-center").blockAlign, VerticalBlockStyle::BlockAlign::Center);
   EXPECT_EQ(styleOf("block-align-end").blockAlign, VerticalBlockStyle::BlockAlign::End);

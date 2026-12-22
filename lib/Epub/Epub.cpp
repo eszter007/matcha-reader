@@ -70,21 +70,22 @@ std::string_view tagAttribute(const std::string_view tag, const std::string_view
 
 // The archive paths of the stylesheets an (X)HTML file's head links. Only the head is read: links
 // that matter come before <body>, and a chapter is otherwise hundreds of KB.
-void collectLinkedStylesheets(const std::string& htmlPath, const std::string& chapterHref,
+// False when the file could not be read.
+bool collectLinkedStylesheets(const std::string& htmlPath, const std::string& chapterHref,
                               std::vector<std::string>& out) {
   out.clear();
   constexpr size_t HEAD_BYTES = 4096;
   constexpr size_t MAX_LINKS = 16;
   HalFile file;
-  if (!Storage.openFileForRead("EBP", htmlPath, file)) return;
+  if (!Storage.openFileForRead("EBP", htmlPath, file)) return false;
   // Heap, not stack: far past the stack budget, and released before the build allocates.
   auto buf = makeUniqueNoThrow<char[]>(HEAD_BYTES);
   if (!buf) {
     LOG_ERR("EBP", "OOM: %u bytes for stylesheet link scan", static_cast<unsigned>(HEAD_BYTES));
-    return;  // empty: the chapter gets every stylesheet, as before
+    return false;
   }
   const int n = file.read(reinterpret_cast<uint8_t*>(buf.get()), HEAD_BYTES);
-  if (n <= 0) return;
+  if (n < 0) return false;
   std::string_view head(buf.get(), static_cast<size_t>(n));
   if (const size_t body = findAsciiCaseless(head, "<body"); body != std::string_view::npos) {
     head = head.substr(0, body);
@@ -106,6 +107,7 @@ void collectLinkedStylesheets(const std::string& htmlPath, const std::string& ch
     if (decoded.empty()) continue;
     out.push_back(FsHelpers::normalisePath(decoded[0] == '/' ? decoded : chapterDir + decoded));
   }
+  return true;
 }
 
 constexpr size_t COVER_WRITE_BUFFER_SIZE = 16 * 1024;
@@ -1580,10 +1582,10 @@ int Epub::resolveHrefToSpineIndex(const std::string& href) const {
   return filenameMatch;
 }
 
-CssParser::StylesheetFilter Epub::stylesheetFilterFor(const std::string& htmlPath,
-                                                      const std::string& chapterHref) const {
-  if (!cssParser) return {};
+std::optional<CssParser::StylesheetFilter> Epub::stylesheetFilterFor(const std::string& htmlPath,
+                                                                     const std::string& chapterHref) const {
+  if (!cssParser) return CssParser::StylesheetFilter{};
   std::vector<std::string> linked;
-  collectLinkedStylesheets(htmlPath, chapterHref, linked);
+  if (!collectLinkedStylesheets(htmlPath, chapterHref, linked)) return std::nullopt;
   return cssParser->stylesheetFilterFor(linked);
 }

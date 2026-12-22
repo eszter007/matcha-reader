@@ -52,8 +52,7 @@ inline constexpr const char* BOLD_TAGS[] = {"b", "strong"};
 inline constexpr const char* ITALIC_TAGS[] = {"i", "em"};
 inline constexpr const char* IMAGE_TAGS[] = {"img", "image"};
 
-// Whether `name` is one of `tags`. Upper and lower case count as the same here. The horizontal reader makes
-// the name lower case first.
+// Whether `name` is one of `tags`. Upper and lower case count as the same here.
 template <size_t N>
 bool isTagIn(const char* name, const char* const (&tags)[N]) {
   return std::any_of(std::begin(tags), std::end(tags), [name](const char* tag) { return strcasecmp(name, tag) == 0; });

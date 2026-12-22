@@ -16,6 +16,9 @@
 namespace chapter_source {
 namespace {
 
+// The largest block that making a chapter's rule file asks for is 4 KB.
+constexpr uint32_t SAVE_RULES_BLOCK = 8 * 1024;
+
 struct UnpackRequest {
   const Epub& epub;
   const std::string& path;
@@ -56,37 +59,50 @@ std::string folderOf(const std::string& path) {
   return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
 }
 
-Styles loadStyles(ChapterHtml& html, const char* module, const Epub& epub, const std::string& path,
+void FreeRules::operator()(CssParser* const rules) const { rules->releasePools(); }
+
+Styles loadStyles(ChapterHtml& html, const char* module, const Epub& epub, const int spineIndex,
                   const ReaderRenderSpec& spec, const bool verticalText, GfxRenderer& renderer) {
+  using chapter_css::Result;
   CssParser* const css = epub.getCssParser();
   // Publisher fonts need the rules too: font-family says which text each one draws.
   if (!css || (!spec.embeddedStyle && spec.bookFontsSignature == 0)) return {};
+
+  const auto load = [&] {
+    Result result = chapter_css::load(*css, spineIndex, html.path(), verticalText);
+    if (result != Result::Retry) return result;
+    // The first layout of this chapter, or its rule file is damaged.
+    if (ESP.getMaxAllocHeap() < SAVE_RULES_BLOCK) return Result::LowMemory;
+    // Only the stylesheets the chapter links: rules from a stylesheet meant for other pages (an image page's centred
+    // body) must not apply here.
+    const auto stylesheets = epub.stylesheetFilterFor(html.path(), epub.getSpineItem(spineIndex).href);
+    if (!stylesheets) return Result::Retry;
+    result = chapter_css::save(*css, spineIndex, html.path(), *stylesheets);
+    return result == Result::Loaded ? chapter_css::load(*css, spineIndex, html.path(), verticalText) : result;
+  };
   // The font caches usually hold the largest blocks. They load again when text is drawn.
-  if (ESP.getMaxAllocHeap() < 64 * 1024) {
-    if (auto* fonts = renderer.getFontCacheManager()) {
-      LOG_INF(module, "Low heap before CSS load (maxAlloc=%u); releasing font memory", ESP.getMaxAllocHeap());
-      fonts->releaseAllFontMemory();
-    }
+  const auto releaseFonts = [&] {
+    auto* fonts = renderer.getFontCacheManager();
+    if (!fonts) return false;
+    LOG_INF(module, "Low heap for the CSS (maxAlloc=%u); releasing font memory", ESP.getMaxAllocHeap());
+    fonts->releaseAllFontMemory();
+    return true;
+  };
+  const bool released = ESP.getMaxAllocHeap() < 64 * 1024 && releaseFonts();
+  Result result = load();
+  if ((result == Result::LowMemory || result == Result::LoadedInPart) && !released) {
+    css->releasePools();
+    if (releaseFonts()) result = load();
   }
-  css->setVerticalText(verticalText);
-  // Only the stylesheets the chapter links: rules from a stylesheet meant for other pages (an image page's centred
-  // body) must not apply here.
-  switch (chapter_css::load(*css, html.path(), epub.stylesheetFilterFor(html.path(), path))) {
-    case chapter_css::Result::Loaded:
-      break;
-    case chapter_css::Result::LowMemory:
-      LOG_ERR(module, "CSS rules do not fit (maxAlloc=%u, free=%u)", ESP.getMaxAllocHeap(), ESP.getFreeHeap());
-      return {Styles::Result::LowMemory};
-    case chapter_css::Result::HtmlUnreadable:
-      html.readFailed();
-      [[fallthrough]];
-    case chapter_css::Result::Retry:
-      LOG_ERR(module, "CSS not read from the card");
-      return {Styles::Result::Retry};
+  if (result == Result::HtmlUnreadable) html.readFailed();
+  if (result != Result::Loaded && result != Result::LoadedInPart) {
+    LOG_ERR(module, "No CSS rules: %s (maxAlloc=%u, free=%u)", result == Result::LowMemory ? "low heap" : "card error",
+            ESP.getMaxAllocHeap(), ESP.getFreeHeap());
+    return {result, nullptr};
   }
   LOG_DBG(module, "%u CSS rules for the chapter; maxAlloc=%u free=%u", static_cast<unsigned>(css->ruleCount()),
           ESP.getMaxAllocHeap(), ESP.getFreeHeap());
-  return {Styles::Result::Ready, css};
+  return {result, ChapterRules(css)};
 }
 
 }  // namespace chapter_source

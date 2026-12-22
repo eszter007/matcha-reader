@@ -475,7 +475,7 @@ void EpubReaderActivity::placeHorizontalPage(const std::optional<uint32_t> textT
   // stopped once this text was laid out, so resolve it now, before the first draw, and
   // forget it: applied again when the background build ends, it would undo page turns made meanwhile.
   if (textTarget.has_value()) {
-    if (const auto textPage = section->getPageForVisibleTextOffset(*textTarget)) {
+    if (const auto textPage = section->getPageForSavedText(*textTarget, placeToOpen.page())) {
       section->currentPage = *textPage;
       placeToOpen.forgetLayout();
     }

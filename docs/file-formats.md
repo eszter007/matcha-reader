@@ -130,14 +130,26 @@ All values little-endian.
 A section whose font is not loaded, or whose content key, size or bit depth differs, is skipped. Bump the
 version when glyph rasterization or packing in `TtfEpdFont` changes.
 
+## `chapter_css/<spine>.bin`
+
+The CSS rules that one chapter can use, so that a new layout after a change of text size does not read the whole
+stylesheets and the chapter's HTML again. The format and version are those of `css_rules.cache`, with no stylesheet
+table. The rules of the book's stylesheets come first, then those of the chapter's own `<style>` blocks. Rules for both
+text directions are in the file. It does not depend on any setting.
+
+The file is written at the first layout of the chapter, through a temp file that is renamed. A damaged file or one of
+another version is written again. The folder is deleted before a new `css_rules.cache` is put in place. Nothing is saved
+when the memory runs out or a card read fails.
+
 ## `section.bin`
 
 ### Version 138 (fork numbering)
 
 No change to the records. A printed page number (`role="doc-pagebreak"`, `epub:type="pagebreak"`) is left out everywhere,
 also in a table cell or when it is a picture, and is not counted in text offsets. An element with the `hidden` attribute
-that has other elements inside it no longer splits the word before it. Saved places in a chapter with a page number in
-a table move by its length.
+that has other elements inside it no longer splits the word before it. A place saved
+before, after such a page number in a table, now points too far on by the length of the number. Cached pages are
+rebuilt.
 
 ### Version 137 (fork numbering)
 
@@ -899,16 +911,19 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 ### Version 181
 
 No change to the records. Vertical text now reads the book's CSS in the same way as horizontal text. Rules for nested
-elements apply (`.note p`, `div > p`), and a chapter with many styles is no longer limited to 256 rules of the whole
-book. Font sizes are no longer rounded to 1/32. Cached chapters are laid out again. The file `css_vstyles.cache`
-beside `css_rules.cache` is not used any more. Books opened before can still have it, and it goes when the book's cache
-is cleared.
+elements apply (`.note p`, `div > p`). Before, one table of at most 256 rules served the book. Now each chapter loads
+the rules that it can use, up to 1500 with 256 different styles (see `chapter_css`). Several rules for one element are
+combined before the block values are read from them, so a hanging indent can take its padding from another rule. Font
+sizes are no longer rounded to 1/32. Cached chapters are laid out again.
+
+The file `css_vstyles.cache` beside `css_rules.cache` is not used any more. A book opened with older firmware can still
+have it. It is deleted when the book's cache is cleared.
 
 ### Version 180
 
 No change to the records. Text that `display: none` hides is not counted in text offsets, as in horizontal text. Before,
-it was counted in vertical text only. Bookmarks, highlights and reading positions saved in a vertical chapter move by
-the length of the hidden text before them. As in horizontal text, the offsets of such a chapter now depend on
+it was counted in vertical text only. A bookmark, highlight or reading position saved before in a vertical chapter now
+points too far on, by the length of the hidden text before it. As in horizontal text, the offsets of such a chapter now depend on
 **Embedded Style**, and a position synced with KOReader is off by the length of the hidden text, since the sync does not
 read the CSS. Cached chapters are laid out again.
 

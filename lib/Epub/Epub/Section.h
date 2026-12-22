@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ChapterHtml.h"
+#include "ChapterSource.h"
 #include "Epub.h"
 #include "FootnoteEntry.h"
 #include "PageCountEstimate.h"
@@ -47,12 +48,12 @@ class Section final : public PagedChapter {
   // doubling past 1024 pages needs 24 KB contiguous, and a failed allocation aborts. The deque
   // (like the parser's anchor list) takes one ~0.5 KB node as soon as the build starts.
   struct BuildContext {
-    ChapterHtml html;  // before the parser, which holds the file open
+    ChapterHtml html;                       // before the parser, which holds the file open
+    chapter_source::ChapterRules cssRules;  // before the parser, which reads them
     std::unique_ptr<ChapterHtmlSlimParser> parser;
     std::deque<PageLutEntry> lut;
     std::string contentBase;
     std::string imageBasePath;
-    CssParser* cssParser = nullptr;
     // HTML byte progress, for estimating the section's total page count while it's still building.
     uint32_t bytesConsumed = 0;
     uint32_t totalBytes = 0;
@@ -122,7 +123,7 @@ class Section final : public PagedChapter {
   // false on error (the build is abandoned). Sets isBuildComplete() when finished.
   // maxMillis (0 = no limit) ends the call once that much wall time has passed, checked between
   // parse steps: background ticks run on the loop task, so a call's cost is how long input waits.
-  // yieldNow, when given, is asked after every parse step (1 KB of HTML); true ends the call early
+  // yieldNow, when given, is asked after every parse step (4 KB of HTML); true ends the call early
   // so the caller can serve input. Either way the build keeps its state and resumes next call.
   bool buildSomeMore(int maxPages, uint32_t maxMillis = 0, bool (*yieldNow)() = nullptr);
   bool isBuilding() const override { return static_cast<bool>(build_); }

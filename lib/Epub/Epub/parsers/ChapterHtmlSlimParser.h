@@ -39,7 +39,7 @@ class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
   std::function<void()> popupFn;  // Popup callback
   bool imagePopupFired = false;   // popupFn fired for the first image probe (single-shot)
   bool leaveOutContent = false;   // see skipElement()
-  // Depth of the element that opened it, INT_MAX outside one.
+  // Depth of the element that turned bold or italic on, INT_MAX when none did.
   int boldUntilDepth = INT_MAX;
   int italicUntilDepth = INT_MAX;
   // Depth of the open h1-h6, INT_MAX outside one. Blocks started inside it are not

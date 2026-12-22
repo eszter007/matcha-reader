@@ -3416,7 +3416,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   // is not part of the book's line box -- it is room the annotation needs above the ascender.
   // ...and none of it is needed when the annotation will not be drawn: with furigana off the
   // headroom is empty and the page reads looser than it should. Vertical tightens for the same
-  // reason (VerticalSection::streamParseAndLayout keeps a second, narrower column-gap table).
+  // reason (VerticalSection keeps a second, narrower column-gap table).
   // TextBlock::render() drops its matching shift on the same condition.
   const int lineFontId = line->getBlockStyle().resolveFontId(fontId);
   const int rubyExtra = furiganaEnabled ? line->getRubyShift(renderer.getFontAscenderSize(lineFontId),

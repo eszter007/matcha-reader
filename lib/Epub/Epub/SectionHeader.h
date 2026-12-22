@@ -56,7 +56,7 @@ struct Size {
 };
 
 enum class ReadResult : uint8_t {
-  Ok,         // `file` stands behind the layout values
+  Ok,         // the next read from `file` starts after the layout values
   CardError,  // can pass, and the cache may be fine
   Unusable,   // cut short, of another version or laid out with other settings: the chapter must be built again
 };
