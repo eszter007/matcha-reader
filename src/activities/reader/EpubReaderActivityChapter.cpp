@@ -168,7 +168,7 @@ void EpubReaderActivity::stepVerticalBuild() {
         pageBufferStale = true;
       }
     }
-  } else if (verticalSection && (marksOwed_ || !savedVerticalText_.done(currentSpineIndex)) &&
+  } else if (verticalSection && (earlyPage_.marksOwed() || !savedVerticalText_.done(currentSpineIndex)) &&
              pageRest().lastedFor(SavedVerticalTextCheck::REST_MS, millis()) && !ReaderUtils::inputHeld() &&
              !mappedInput.wasAnyPressed() && !mappedInput.wasAnyReleased()) {
     // Never waits: the render task replaces the chapter.
@@ -176,7 +176,7 @@ void EpubReaderActivity::stepVerticalBuild() {
     if (lock.held() && verticalSection && chapterLaidOut()) {
       savedVerticalText_.step(*verticalSection, currentSpineIndex, epub->getPath(), bookmarks_.entries());
       // The highlights that waited for the check, or that it moved. Not a page turn: no cleaning refresh.
-      const bool owed = marksOwed_.exchange(false);
+      const bool owed = earlyPage_.takeMarks();
       if ((owed && bookmarkMarkChanged()) ||
           ((owed || savedVerticalText_.done(currentSpineIndex)) && verticalHighlightsChanged())) {
         pagesUntilFullRefresh = std::max(pagesUntilFullRefresh, 2);
@@ -886,17 +886,16 @@ bool EpubReaderActivity::buildVerticalChapter(const uint16_t viewportWidth, cons
   // page matches and is not drawn again. PSRAM boards only: the preview repeats the setup.
   const bool anchored = reflowingInPlace && earlyTarget >= 0 && !placeToOpen.is(PlaceToOpen::Target::LastPage) &&
                         placeToOpen.text().has_value() && HalMemory::hasPsram();
-  anchorPreviewShown_.store(false, std::memory_order_relaxed);
-  anchorRealPage_.store(-1, std::memory_order_relaxed);
+  earlyPage_.beginLoad();
   // Any other load with a saved text position: the saved page number may come from another font
   // size, so the page holding the text is the one shown.
   const bool findText = !anchored && placeToOpen.followsText();
   if (findText) {
-    anchorSeedPage_ = earlyTarget;
+    earlyPage_.countFrom(earlyTarget);
     verticalSection->setTargetOffset(*placeToOpen.text(), &anchorPageThunk);
   }
   if (anchored) {
-    anchorSeedPage_ = earlyTarget;
+    earlyPage_.countFrom(earlyTarget);
     if (!previewAnchoredPage(viewportWidth, viewportHeight)) return false;
   }
   const auto step = layOutUntilPageShown(viewportWidth, viewportHeight, earlyTarget);
@@ -929,15 +928,14 @@ bool EpubReaderActivity::buildVerticalChapter(const uint16_t viewportWidth, cons
 
 bool EpubReaderActivity::previewAnchoredPage(const uint16_t viewportWidth, const uint16_t viewportHeight) {
   verticalSection->setAnchor(*placeToOpen.text(), /*previewOnly=*/true, nullptr);
-  anchorPreviewBuild_ = true;
+  earlyPage_.beginPreview();
   if (verticalSection->startBuild(readerSpec(viewportWidth, viewportHeight))) {
     while (verticalSection->buildSomeMore(BACKGROUND_BUILD_BUDGET_MS, &leavingReader) ==
                VerticalSection::BuildStep::InProgress &&
            !leavingReader()) {
     }
   }
-  anchorPreviewBuild_ = false;
-  anchorPreviewShown_.store(verticalLoad_.pageDrawn(), std::memory_order_relaxed);
+  earlyPage_.endPreview(/*pageDrawn=*/verticalLoad_.pageDrawn());
   verticalSection->setAnchor(*placeToOpen.text(), /*previewOnly=*/false, &anchorPageThunk,
                              /*pageShown=*/verticalLoad_.pageDrawn());
   if (leavingReader()) {
@@ -1084,9 +1082,7 @@ void EpubReaderActivity::keepVerticalPage(const int page) {
   placeToOpen.settleOn(page, /*keepText=*/showsAnchorPreview() || verticalLoad_.strayedTo(page));
 }
 
-bool EpubReaderActivity::showsAnchorPreview() const {
-  return verticalLoad_.loading() && anchorPreviewShown_.load(std::memory_order_relaxed);
-}
+bool EpubReaderActivity::showsAnchorPreview() const { return verticalLoad_.loading() && earlyPage_.previewShown(); }
 
 void EpubReaderActivity::buildNoticeThunk(void* ctx) {
   auto* self = static_cast<EpubReaderActivity*>(ctx);
@@ -1150,10 +1146,10 @@ void EpubReaderActivity::requestVerticalBuildNotice() {
 
 void EpubReaderActivity::anchorPageThunk(void* ctx, const int pageIndex) {
   auto* self = static_cast<EpubReaderActivity*>(ctx);
-  self->anchorRealPage_.store(pageIndex, std::memory_order_relaxed);
-  if (self->anchorSeedPage_ < 0) return;
+  const auto offBy = self->earlyPage_.reachedRealPage(pageIndex);
+  if (!offBy) return;
   // Everything so far counted pages from the estimate; from here they count from the real index.
-  self->verticalLoad_.shiftPages(pageIndex - self->anchorSeedPage_, [self](const auto& shift) {
+  self->verticalLoad_.shiftPages(*offBy, [self](const auto& shift) {
     if (!self->verticalSection) return;
     const int req = self->verticalSection->pendingPageRequest();
     if (req >= 0) self->verticalSection->requestPageDuringBuild(shift(req));

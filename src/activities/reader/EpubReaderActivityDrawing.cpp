@@ -135,13 +135,13 @@ bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
   if (!stillBuilding && verticalLoad_.takeDrawnPage(verticalSection->currentPage)) {
     // The build lent the framebuffer after the page was drawn and handed it back white. The panel
     // still shows the page, but a transparent sleep screen draws over the buffer: repaint it.
-    if (renderer.frameBufferLoanCount() != earlyPageLoanCount_) earlyPageNeedsRepaint_ = true;
+    earlyPage_.oweRepaintIfLent(renderer.frameBufferLoanCount());
     // Marks the page could not show before the chapter was laid out. After an input, which can be a page turn, and
     // under an open panel, stepVerticalBuild() looks for them once the page rests.
     if (yield_.turnRequested() || panel_.drawn()) {
-      marksOwed_ = true;
+      earlyPage_.oweMarks();
     } else if (bookmarkMarkChanged() || verticalHighlightsChanged()) {
-      earlyPageNeedsRepaint_ = true;
+      earlyPage_.oweRepaint();
       invalidatePageSnapshot();
     }
     // Under an open toolbar or panel the page and chrome on screen stay as they are; the status bar
@@ -187,7 +187,7 @@ void EpubReaderActivity::giveUpOnPage(const bool lowHeap) {
   }
   if (verticalSection && verticalSection->isBuilding()) {
     // The end of a build keeps the early page without a refresh, but the message now covers it.
-    earlyPageNeedsRepaint_ = true;
+    earlyPage_.oweRepaint();
     glyphWarm_.releaseRenderMemory();  // the build needs its headroom back, as after any page drawn during it
   }
 }
@@ -220,7 +220,7 @@ bool EpubReaderActivity::keepChapterAfterFailedRead(const bool lowHeap, const bo
   // The render cleared the framebuffer for this page: until the next try draws it, nothing may be painted
   // on it, and the end of a build may not take it for the early page.
   pageBufferStale = true;
-  if (verticalSection && verticalSection->isBuilding()) earlyPageNeedsRepaint_ = true;
+  if (verticalSection && verticalSection->isBuilding()) earlyPage_.oweRepaint();
   requestUpdate();
   showPendingSyncSaveError();
   return true;
@@ -1081,26 +1081,19 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   // (observed on device as the same page rendering twice back-to-back).
   // The full build reaching the page the preview build already drew: same text from the same
   // offset, so the screen is already right.
-  if (anchorPreviewShown_.exchange(false, std::memory_order_relaxed)) {
-    const bool isAnchorPage = pageIndex == anchorRealPage_.load(std::memory_order_relaxed);
-    const bool same =
-        isAnchorPage && page.visibleTextOffset == anchorPreviewStart_ && page.glyphs.size() == anchorPreviewGlyphs_;
-    if (same) {
-      verticalLoad_.reachPage(pageIndex);
-      if (verticalSection) verticalSection->currentPage = pageIndex;
-      return;
-    }
-    if (isAnchorPage) {
-      LOG_DBG("ERS", "Anchor page differs from the preview (page %d, start %u); drawing it", pageIndex,
-              static_cast<unsigned>(page.visibleTextOffset));
-    }
+  const auto match = earlyPage_.takePreview(pageIndex, page.visibleTextOffset, page.glyphs.size());
+  if (match == EarlyPage::PreviewMatch::Same) {
+    verticalLoad_.reachPage(pageIndex);
+    if (verticalSection) verticalSection->currentPage = pageIndex;
+    return;
+  }
+  if (match == EarlyPage::PreviewMatch::Differs) {
+    LOG_DBG("ERS", "Anchor page differs from the preview (page %d, start %u); drawing it", pageIndex,
+            static_cast<unsigned>(page.visibleTextOffset));
   }
   verticalLoad_.reachPage(pageIndex);
   if (leavingReader()) return;
-  if (anchorPreviewBuild_) {
-    anchorPreviewStart_ = page.visibleTextOffset;
-    anchorPreviewGlyphs_ = page.glyphs.size();
-  }
+  earlyPage_.notePage(page.visibleTextOffset, page.glyphs.size());
   // Renders between build slices (the menu opening over this page) draw the section's current page.
   if (verticalSection) verticalSection->currentPage = pageIndex;
   renderer.clearScreen();
@@ -1118,7 +1111,6 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   // "~". Without it the bar is absent for a vertical chapter's first pages, until the build ends and
   // ordinary renders take over (horizontal has no early-render path).
   renderStatusBar();
-  earlyPageNeedsRepaint_ = false;
   // An open toolbar or panel (a size change from the Text panel) stays on screen: snapshot the new
   // page under it for the panel steps that restore it, then draw the chrome into the same refresh.
   if (panel_.drawn() && usesToolbarMenu() && toolbarUi) {
@@ -1134,7 +1126,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   // the page after the build is not drawn again only to clear the old layout.
   ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
   verticalLoad_.markPageDrawn();
-  earlyPageLoanCount_ = renderer.frameBufferLoanCount();
+  earlyPage_.drawn(renderer.frameBufferLoanCount());
   // The build resumes the moment this returns and needs its headroom back: the prewarm above
   // re-claimed font page slots and the glyph slab that the build path released before starting,
   // and an image on the page loaded up to 96 KB of pixel cache that nothing else frees mid-build.
@@ -1148,8 +1140,7 @@ bool EpubReaderActivity::repaintEarlyPageIfNeeded() {
   // real one, so a changed count alone costs no refresh. Repaint only when the page must be drawn
   // again (an overlay closed over it, the build lent the framebuffer and handed it back white, or a
   // highlight or bookmark mark was missing).
-  if (!earlyPageNeedsRepaint_ || !renderer.hasFrameBuffer()) return true;
-  earlyPageNeedsRepaint_ = false;
+  if (!renderer.hasFrameBuffer() || !earlyPage_.takeRepaint()) return true;
   if (!drawVerticalPageIntoBuffer()) return false;
   renderer.displayBuffer();
   return true;

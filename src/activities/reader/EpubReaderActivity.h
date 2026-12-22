@@ -16,6 +16,7 @@
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
+#include "EarlyPage.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
 #include "NextChapterBuild.h"
@@ -339,10 +340,9 @@ class EpubReaderActivity final : public ReaderActivity {
   uint32_t verticalTickWallStartMs_ = 0;
   void requestVerticalBuildNotice();
   void earlyRenderVerticalPage(const VerticalPage& page, int pageIndex);
-  // The kept early page must be drawn again when its build ends; see repaintEarlyPageIfNeeded().
-  bool earlyPageNeedsRepaint_ = false;
-  std::atomic<bool> marksOwed_{false};  // the kept early page may miss a highlight or bookmark mark
-  uint32_t shownHighlights_ = 0;        // ReaderClippings::drawHighlights() of the vertical page drawn last
+  // The page shown before the chapter is laid out.
+  EarlyPage earlyPage_;
+  uint32_t shownHighlights_ = 0;  // ReaderClippings::drawHighlights() of the vertical page drawn last
   // False when the page could not be read: nothing was drawn, and the caller draws it as any other page.
   bool repaintEarlyPageIfNeeded();
   // The current vertical page with its status bar, without a refresh. False when it could not be read.
@@ -350,15 +350,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // True when the page currently on the panel drew images. Overlays opened on top
   // of it need a HALF pass to scrub the charge a FAST diff leaves behind.
   bool shownPageHasImages_ = false;
-  uint32_t earlyPageLoanCount_ = 0;  // renderer.frameBufferLoanCount() when the early page was drawn
-  // Anchored relayout after a size change (see render()): the preview page's identity, and the
-  // real index of that page once the full build reaches it.
-  bool anchorPreviewBuild_ = false;
-  std::atomic<bool> anchorPreviewShown_{false};
-  std::atomic<int> anchorRealPage_{-1};
-  int anchorSeedPage_ = -1;  // the estimated index the preview was drawn at
-  uint32_t anchorPreviewStart_ = 0;
-  size_t anchorPreviewGlyphs_ = 0;
   static void anchorPageThunk(void* ctx, int pageIndex);
   void silentIndexNextChapterIfNeeded(uint16_t viewportWidth, uint16_t viewportHeight);
   // fallbackOffset: the content offset to record when the page has no layout to read one from.

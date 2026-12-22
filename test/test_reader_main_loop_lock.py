@@ -18,6 +18,7 @@ LINKS = (ROOT / "src/activities/reader/ReaderPageLinks.cpp").read_text()
 HEADER = (ROOT / "src/activities/reader/EpubReaderActivity.h").read_text()
 QUEUED_TURNS = ROOT / "src/activities/reader/QueuedTurns.h"
 PANEL_STATE = ROOT / "src/activities/reader/ReaderPanelState.h"
+EARLY_PAGE = ROOT / "src/activities/reader/EarlyPage.h"
 
 
 def method(start, source=SOURCE):
@@ -91,6 +92,7 @@ harness = r"""
 #include <vector>
 #include QUEUED_TURNS_H
 #include PANEL_STATE_H
+#include EARLY_PAGE_H
 #define LOG_ERR(...) ((void)0)
 template <typename... A>
 void logArgs(const A&...) {}
@@ -646,7 +648,7 @@ struct EpubReaderActivity : Activity {
   bool textSettingsDirty = false;
   SavedText savedVerticalText_;
   int pagesUntilFullRefresh = 1;
-  std::atomic<bool> marksOwed_{false};
+  EarlyPage earlyPage_;
   bool bookmarkMarkChanged() {
     needLock();
     return false;
@@ -999,9 +1001,9 @@ int main() {
     a.pagesUntilFullRefresh = 1;
     a.stepVerticalBuild();  // nothing left to look at
     assert(a.pagesUntilFullRefresh == 1);
-    a.marksOwed_ = true;  // a page kept while an input waited
+    a.earlyPage_.oweMarks();  // a page kept while an input waited
     a.stepVerticalBuild();
-    assert(a.pagesUntilFullRefresh == 2 && !a.marksOwed_ && locks == 0);
+    assert(a.pagesUntilFullRefresh == 2 && !a.earlyPage_.marksOwed() && locks == 0);
   }
   {
     EpubReaderActivity a;
@@ -1059,7 +1061,11 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = Path(directory) / "main_loop_lock.cpp"
     executable = Path(directory) / "main_loop_lock"
     cpp.write_text(harness)
-    headers = [f'-DQUEUED_TURNS_H="{QUEUED_TURNS}"', f'-DPANEL_STATE_H="{PANEL_STATE}"']
+    headers = [
+        f'-DQUEUED_TURNS_H="{QUEUED_TURNS}"',
+        f'-DPANEL_STATE_H="{PANEL_STATE}"',
+        f'-DEARLY_PAGE_H="{EARLY_PAGE}"',
+    ]
     command = ["c++", "-std=c++20", "-Wall", *headers, str(cpp), "-o", str(executable)]
     subprocess.run(command, check=True)
     subprocess.run([str(executable)], check=True)

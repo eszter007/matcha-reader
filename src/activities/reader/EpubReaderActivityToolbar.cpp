@@ -531,7 +531,7 @@ bool EpubReaderActivity::restorePageUnderOverlay() {
   // A build that finished under the overlay keeps its early page: render() repaints it with the
   // status bar, which erases the chrome.
   if (verticalLoad_.finished() && !pageBufferStale) {
-    earlyPageNeedsRepaint_ = true;
+    earlyPage_.oweRepaint();
   } else if (BoardConfig::isEegoA4()) {
     pagesUntilFullRefresh = 1;
   }
