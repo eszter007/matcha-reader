@@ -142,6 +142,9 @@ class HalFile : public Print {
   // True once openNextFile() could not allocate the next entry's handle: the listing ended early.
   // Read it through listingCutShort() (DirListing.h), which also builds with the simulator's HAL.
   bool listingFailed() const;
+  // True once openNextFile() ended the listing on a card read error, which listingFailed() does not
+  // report. Read it through listingHitReadError() (DirListing.h).
+  bool listingReadError() const;
   bool isOpen() const;
   operator bool() const;
 

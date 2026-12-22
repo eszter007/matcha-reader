@@ -241,7 +241,7 @@ bool listLeftovers(const char* folder, std::vector<Leftover>& out) {
     }
     (old ? known->old : known->staged) = true;
   }
-  if (listingCutShort(dir)) {
+  if (listingCutShort(dir) || listingHitReadError(dir)) {
     LOG_ERR("DICTDL", "Listing of %s cut short; not recovering", folder);
     return false;
   }

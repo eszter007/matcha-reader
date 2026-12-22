@@ -15,3 +15,18 @@ bool listingCutShort(const Dir& dir) {
   }
 #endif
 }
+
+// True when the listing ended on a card read error. Apart from listingCutShort(), because a folder can be
+// damaged for good: only a caller that must not act on a partial list asks for it.
+template <typename Dir>
+bool listingHitReadError(const Dir& dir) {
+#if defined(ESP_PLATFORM) && !defined(SIMULATOR)
+  return dir.listingReadError();
+#else
+  if constexpr (requires { dir.listingReadError(); }) {
+    return dir.listingReadError();
+  } else {
+    return false;
+  }
+#endif
+}
