@@ -85,6 +85,7 @@ struct Block {
   } dropCap;
   const DropCap& getDropCap() const { return dropCap; }
   bool dropCapOpensWord(uint16_t i) const { return dropCap.present() && dropCap.opensWord && wordStartsParagraph(i); }
+  int firstWordInText(bool (*)(const char*)) const { return prefixSpace ? 1 : 0; }
   std::string dropCapTextBefore(uint16_t i) const {
     return std::string(1, dropCap.letter) + (dropCapOpensWord(i) ? "" : " ");
   }

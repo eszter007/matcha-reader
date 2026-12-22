@@ -202,6 +202,15 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
   }
 }
 
+int TextBlock::firstWordInText(bool (*const counts)(const char* text)) const {
+  int first = -1;
+  for (uint16_t i = 0; i < numWords; i++) {
+    if (!counts(wordText(i))) continue;
+    if (first < 0 || sourceRanges[i].start < sourceRanges[first].start) first = i;
+  }
+  return first;
+}
+
 std::string TextBlock::dropCapTextBefore(const uint16_t i) const {
   std::string text;
   if (!dropCap.present()) return text;

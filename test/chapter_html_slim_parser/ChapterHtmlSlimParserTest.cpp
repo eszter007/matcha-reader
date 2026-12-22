@@ -872,6 +872,25 @@ TEST_F(DropCapTest, KnowsWhetherTheLetterStartsTheFirstWord) {
   }
 }
 
+// A line of right-to-left text is stored from left to right: the word after the letter is the last one.
+TEST_F(DropCapTest, FindsTheWordAfterAHebrewLetter) {
+  makeParser("p::first-letter { font-size: 300%; }\n");
+  parser->insideBody = true;
+  const XML_Char* rtl[] = {"dir", "rtl", nullptr};
+  ChapterHtmlSlimParser::startElement(parser.get(), "p", rtl);
+  const char* text = "\u05E9\u05DC\u05D5\u05DD \u05DC\u05DA ";  // שלום לך
+  ChapterHtmlSlimParser::characterData(parser.get(), text, static_cast<int>(strlen(text)));
+  layout();
+  ASSERT_FALSE(lines.empty());
+  const TextBlock& line = *lines[0];
+  ASSERT_TRUE(line.getDropCap().present());
+  const int first = line.firstWordInText([](const char* word) { return *word > ' ' || *word < 0; });
+  ASSERT_EQ(first, line.wordCount() - 1);
+  EXPECT_STREQ(line.wordText(static_cast<uint16_t>(first)), "\u05DC\u05D5\u05DD");
+  EXPECT_TRUE(line.dropCapOpensWord(static_cast<uint16_t>(first)));
+  EXPECT_EQ(line.dropCapTextBefore(static_cast<uint16_t>(first)), "\u05E9");
+}
+
 TEST_F(DropCapTest, KeepsTheFaceOfTheWordTheLetterCameFrom) {
   // An italic chapter opening must not get a regular initial: the glyph is measured and drawn
   // with the first word's own face, or the reserved column does not match what lands in it.

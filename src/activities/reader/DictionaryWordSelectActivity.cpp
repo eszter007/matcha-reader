@@ -151,6 +151,7 @@ void DictionaryWordSelectActivity::extractWords() {
     }
 
     bool rowHasWords = false;
+    const int afterDropCap = block->getDropCap().present() ? block->firstWordInText(isSelectableToken) : -1;
     const uint16_t lastWordIndex = block->wordCount() > 0 ? static_cast<uint16_t>(block->wordCount() - 1) : 0;
     for (uint16_t i = 0; i < block->wordCount(); i++) {
       const char* text = block->wordText(i);
@@ -161,7 +162,7 @@ void DictionaryWordSelectActivity::extractWords() {
       box.index = i;
       box.line = line;
       box.text = text;
-      box.afterDropCap = !rowHasWords && block->getDropCap().present();
+      box.afterDropCap = i == afterDropCap;
       // Link a hyphenated pair as it is discovered: the prefix was remembered when its line ended,
       // and this is the first selectable word of the next line -- the remainder.
       if (pendingHyphen >= 0) {

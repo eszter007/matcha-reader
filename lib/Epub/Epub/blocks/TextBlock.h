@@ -297,6 +297,9 @@ class TextBlock final : public Block {
   bool dropCapOpensWord(const uint16_t i) const {
     return dropCap.present() && dropCap.opensWord && wordStartsParagraph(i);
   }
+  // The word that comes first in the book among those `counts` accepts, or -1. Words are stored in visual order, so
+  // in right-to-left text it is not word 0.
+  int firstWordInText(bool (*counts)(const char* text)) const;
   // The drop cap with its opening mark, as it goes in front of word i, the first word of the line.
   std::string dropCapTextBefore(uint16_t i) const;
 

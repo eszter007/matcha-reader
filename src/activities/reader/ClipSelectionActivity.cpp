@@ -179,6 +179,8 @@ bool ClipSelectionActivity::extractWords() {
       const bool isRtl = block->getBlockStyle().isRtl;
       const size_t remaining = capacity - lineStart;
       size_t rtlWordCount = 0;
+      const int afterDropCap =
+          block->getDropCap().present() ? block->firstWordInText(clippingText::hasVisibleText) : -1;
       const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop, !furigana);
       for (uint16_t i = 0; i < block->wordCount(); ++i) {
         if (block->wordStartsParagraph(i)) paragraphStartPending = true;
@@ -204,7 +206,7 @@ bool ClipSelectionActivity::extractWords() {
         word.endOffset = block->wordSourceRange(i).end;
         word.text = text;
         word.lineWordIndex = i;
-        word.dropCapLine = nullptr;
+        word.dropCapLine = i == afterDropCap ? block : nullptr;
         word.paragraphStart = false;
         word.isRtl = isRtl;
         word.discretionaryHyphen = block->wordHasDiscretionaryHyphen(i);
@@ -219,13 +221,12 @@ bool ClipSelectionActivity::extractWords() {
         }
         std::reverse(words.get() + lineStart, words.get() + wordCount);
       }
-      if (wordCount > lineStart && (paragraphStartPending || block->getDropCap().present())) {
+      if (wordCount > lineStart && paragraphStartPending) {
         // Whitespace-only tokens are skipped; keep their boundary on the first selectable logical word.
         const auto first =
             std::min_element(words.get() + lineStart, words.get() + wordCount,
                              [](const WordBox& a, const WordBox& b) { return a.startOffset < b.startOffset; });
-        first->paragraphStart = paragraphStartPending;
-        if (block->getDropCap().present()) first->dropCapLine = block;
+        first->paragraphStart = true;
         paragraphStartPending = false;
       }
       if (wordCount != lineStart) ++rowCount;
