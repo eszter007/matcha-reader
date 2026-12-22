@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "CssClassFilter.h"
 #include "CssSelector.h"
 #include "CssStyle.h"
 
@@ -224,12 +225,13 @@ class CssParser {
   [[nodiscard]] bool wasHeapTruncated() const { return heapTruncated_; }
 
   /**
-   * True if the last loadFromCache() aborted because the heap was too low to hold the rule
-   * table -- the cache FILE itself is valid. Callers must treat this as "retry next open",
-   * NOT as a stale cache: deleting it triggers a full CSS re-parse (worse heap pressure than
-   * the load) plus a section-cache invalidation cascade on every subsequent boot.
+   * True if the last loadFromCache(), collectVerticalStyles(), loadStyleBlocks() or
+   * appendChapterVerticalStyles() failed although there may be rules: a card read failed or the
+   * heap was too low. The chapter must not be saved without its styles; the next try can succeed.
+   * Do not delete the cache file: a full CSS re-parse needs more heap than the load and drops every
+   * saved chapter. A damaged one is found by validateCache() at the next book open.
    */
-  [[nodiscard]] bool cacheLoadFailedForHeap() const { return cacheLoadFailedForHeap_; }
+  [[nodiscard]] bool loadCanRetry() const { return loadCanRetry_; }
 
   /**
    * Check if CSS rules cache file exists
@@ -253,14 +255,15 @@ class CssParser {
    * Load CSS rules from a cache file.
    * Clears any existing rules before loading.
    * usedClasses (optional): class names actually present in the chapter being built. When set,
-   * class-based selectors whose class is not in the list are skipped -- the full EBPAJ template
+   * class-based selectors whose class is not among them are skipped -- the full EBPAJ template
    * defines hundreds of utility-class variants per writing mode, and materializing all of them
    * (observed: the 1500-rule cap) cannot fit in a mid-session heap, while a single chapter uses
    * a few dozen. Tag-type selectors are always loaded.
+   * stopWhen (optional): asked before each rule that is kept; true ends the load as on a low heap.
    * @return true if cache was loaded successfully
    */
-  bool loadFromCache(const std::vector<std::string>* usedClasses = nullptr,
-                     const StylesheetFilter* stylesheets = nullptr);
+  bool loadFromCache(const CssClassFilter* usedClasses = nullptr, const StylesheetFilter* stylesheets = nullptr,
+                     bool (*stopWhen)() = nullptr);
 
   /**
    * Structurally validate the cache file WITHOUT materializing the rule map. Book open only
@@ -306,19 +309,30 @@ class CssParser {
    * layout converts em -> cells). Populated from unscoped rules plus the EBPAJ "v|" scope.
    */
   struct VerticalBlockStyle {
-    float startEm = 0;             // v margin-top: every column of the block starts this many cells down
-    float beforeEm = 0;            // v margin-right: extra gap before the block's first column
-    float afterEm = 0;             // v margin-left: extra gap after the block's last column
-    float hangEm = 0;              // v padding-top + negative text-indent: hanging indent for wrapped lines
-    float indentEm = -1;           // text-indent: a paragraph's first column starts this far down; -1 = not set
+    float startEm = 0;   // v margin-top: every column of the block starts this many cells down
+    float beforeEm = 0;  // v margin-right: extra gap before the block's first column
+    float afterEm = 0;   // v margin-left: extra gap after the block's last column
+    // text-indent, when indentSet: a paragraph's first column starts this far down. Negative for a hanging indent
+    // (negative text-indent with a padding-top): the other columns start this far down instead.
+    float indentEm = 0;
+    // From a rule for vertical text alone (EBPAJ .vrtl): it wins over the others of its specificity.
+    bool verticalScope : 1 = false;
+    bool startSet : 1 = false;  // a margin the rule sets, also to 0
+    bool beforeSet : 1 = false;
+    bool afterSet : 1 = false;
+    bool indentSet : 1 = false;
+    bool alignSet : 1 = false;     // text-align, at the head of the column unless one of these is set:
     bool alignCenter : 1 = false;  // text-align: center -> column content vertically centered
     bool alignEnd : 1 = false;     // text-align: right/end -> each column ends at the foot
+    bool borderSet : 1 = false;    // border: borderEdges, which is 0 for `none`
+    bool displaySet : 1 = false;   // display: `none` when hidden is set too
+    bool hidden : 1 = false;
     // font-size relative to the parent's size (em, %) rather than the body's (px, rem, keywords).
     bool fontScaleOfParent : 1 = false;
     // font-family as a bookfonts slot (0 = not set). Resolved when the rules are collected, which
     // happens while the book's fonts are loaded.
     uint8_t fontSlot : 5 = 0;
-    uint8_t blockAlign : 2 = 0;       // VERTICAL_BLOCK_*: auto head/foot margins place the whole block
+    uint8_t blockAlign : 2 = 0;  // VERTICAL_BLOCK_*: auto head/foot margins place the whole block; set with startEm
     uint8_t whiteSpacePlus1 : 2 = 0;  // white-space as CssWhiteSpace + 1; 0 = not set
     uint8_t borderEdges : 4 = 0;      // CssStyle::BORDER_* edge mask; vertical rendering stays solid
     uint8_t listTypePlus1 : 5 = 0;    // list-style-type as CssListStyleType + 1; 0 = not set
@@ -337,20 +351,68 @@ class CssParser {
       return listTypePlus1 != 0 ? std::optional(static_cast<CssListStyleType>(listTypePlus1 - 1)) : std::nullopt;
     }
     [[nodiscard]] bool any() const {
-      return startEm > 0 || beforeEm > 0 || afterEm > 0 || hangEm > 0 || alignCenter || alignEnd || blockAlign != 0 ||
-             borderEdges != 0 || indentEm >= 0 || fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 ||
-             whiteSpacePlus1 != 0 || weightPlus1 != 0;
+      return startSet || beforeSet || afterSet || indentSet || alignSet || borderSet || displaySet ||
+             fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 || whiteSpacePlus1 != 0 || weightPlus1 != 0;
     }
-    // Whether font-weight is all the style sets.
-    [[nodiscard]] bool weightOnly() const {
+    // Whether the style only sets font-weight or puts back a default (text-align: left, border: none,
+    // margin: 0, display: block).
+    [[nodiscard]] bool minor() const {
       VerticalBlockStyle rest = *this;
       rest.weightPlus1 = 0;
-      return weightPlus1 != 0 && !rest.any();
+      rest.startSet = startEm > 0 || blockAlign != 0;
+      rest.beforeSet = beforeEm > 0;
+      rest.afterSet = afterEm > 0;
+      rest.alignSet = alignCenter || alignEnd;
+      rest.borderSet = borderEdges != 0;
+      rest.displaySet = hidden;
+      return any() && !rest.any();
+    }
+    // Sets what `over` sets, on top of this style.
+    void apply(const VerticalBlockStyle& over) {
+      if (over.startSet) {
+        startSet = true;
+        startEm = over.startEm;
+        blockAlign = over.blockAlign;
+      }
+      if (over.beforeSet) {
+        beforeSet = true;
+        beforeEm = over.beforeEm;
+      }
+      if (over.afterSet) {
+        afterSet = true;
+        afterEm = over.afterEm;
+      }
+      if (over.indentSet) {
+        indentSet = true;
+        indentEm = over.indentEm;
+      }
+      if (over.alignSet) {
+        alignSet = true;
+        alignCenter = over.alignCenter;
+        alignEnd = over.alignEnd;
+      }
+      if (over.borderSet) {
+        borderSet = true;
+        borderEdges = over.borderEdges;
+      }
+      if (over.displaySet) {
+        displaySet = true;
+        hidden = over.hidden;
+      }
+      if (over.fontSlot != 0) fontSlot = over.fontSlot;
+      if (over.listTypePlus1 != 0) listTypePlus1 = over.listTypePlus1;
+      if (over.whiteSpacePlus1 != 0) whiteSpacePlus1 = over.whiteSpacePlus1;
+      if (over.weightPlus1 != 0) weightPlus1 = over.weightPlus1;
+      if (over.fontScale32 != 0) {
+        fontScale32 = over.fontScale32;
+        fontScaleOfParent = over.fontScaleOfParent;
+      }
     }
     // This style with everything but font-family unset.
     [[nodiscard]] VerticalBlockStyle fontSlotOnly() const {
       VerticalBlockStyle only;
       only.fontSlot = fontSlot;
+      only.verticalScope = verticalScope;
       return only;
     }
   };
@@ -376,10 +438,12 @@ class CssParser {
   // not hold. Capped, so one chapter cannot take the heap.
   static constexpr size_t MAX_CHAPTER_STYLE_BYTES = 16 * 1024;
   // Adds the rules of htmlPath's <style> blocks to the loaded table (a horizontal chapter build),
-  // after the book's stylesheets so they win ties as they would in a browser. False when there are none.
+  // after the book's stylesheets so they win ties as they would in a browser. False when there are none or they
+  // could not be read (see loadCanRetry()).
   bool loadStyleBlocks(const std::string& htmlPath);
   // The same rules for the vertical engine, merged into `out` within its reserved capacity. Uses and
-  // then frees this parser's table: the vertical build keeps none. Returns how many were added.
+  // then frees this parser's table: the vertical build keeps none. Returns how many were added; 0 also when they could
+  // not be read (see loadCanRetry()).
   size_t appendChapterVerticalStyles(const std::string& htmlPath, std::vector<VerticalBlockRule>& out);
   // The chapter file scanned last is being replaced: the next build scans it again.
   void forgetChapterStyleScan() { chapterWithoutStyles_.clear(); }
@@ -389,7 +453,7 @@ class CssParser {
   /**
    * Stream the on-disk rules cache and collect a VerticalBlockRule for every selector with at
    * least one vertical-relevant property, without materializing the rule map. Returns the number
-   * collected (bounded by maxOut).
+   * collected (bounded by maxOut), or 0 when the cache could not be read (see loadCanRetry()).
    */
   size_t collectVerticalStyles(std::vector<VerticalBlockRule>& out, size_t maxOut = 256,
                                const StylesheetFilter* stylesheets = nullptr) const;
@@ -447,13 +511,15 @@ class CssParser {
   [[nodiscard]] const CssStyle* findStyle(const std::string_view* pieces, size_t count) const;
   [[nodiscard]] std::unique_ptr<uint16_t[]> sourceOrder() const;
   // One rule into the vertical engine's table: v|-scoped or unscoped, tag/class selectors only. The
-  // table holds at most `maxOut` rules and its capacity; when it is full, a rule that only sets
-  // font-weight gives way to any other. False when the rule holds nothing the vertical engine reads.
+  // table holds at most `maxOut` rules and its capacity; when it is full, a minor() rule gives way
+  // to any other. False when the rule holds nothing the vertical engine reads.
   static bool addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css,
                               size_t maxOut = SIZE_MAX);
-  // Copies every <style> block's contents from the HTML into cssPath. False when there is none.
-  // `scannedWhole`, when given, is set when the whole file was read (false on an open or read error).
-  static bool extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath, bool* scannedWhole = nullptr);
+  // Copies every <style> block's contents from the HTML into cssPath.
+  enum class StyleScan : uint8_t { None, Found, Failed };  // Failed: a card error
+  static StyleScan extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath);
+  // Reads the rules of those blocks into the table. Found only when all were read.
+  StyleScan readStyleBlocks(const std::string& htmlPath);
   // The last chapter whose <style> blocks add no vertical rules, so a rebuild skips the scan.
   mutable std::string chapterWithoutStyles_;
   uint64_t chapterWithoutStylesFontStamp_ = 0;
@@ -465,8 +531,8 @@ class CssParser {
   PoolResult internStyle(const CssStyle& style, uint16_t& indexOut);
   RuleInsertResult insertOrMerge(std::string_view selector, const CssStyle& style);
 
-  bool heapTruncated_ = false;           // see wasHeapTruncated()
-  bool cacheLoadFailedForHeap_ = false;  // see cacheLoadFailedForHeap()
+  bool heapTruncated_ = false;         // see wasHeapTruncated()
+  mutable bool loadCanRetry_ = false;  // see loadCanRetry()
 
   // Set when a rule with that combinator is present. resolveStyle walks the ancestor chain
   // only when one is set, so a book with no compound selectors (the common case) does the
@@ -503,13 +569,12 @@ class CssParser {
   static void writeRuleRecord(HalFile& file, uint8_t source, std::string_view selector, const CssStyle& style);
   // Reads the header's stylesheet table and returns `requested` widened to the stylesheets its
   // linked ones @import (transitively) and share rules with. The file must be positioned just
-  // after the rule count.
-  // `heapShort`, when given, is set and false returned if the import masks could not be
-  // allocated; without it the table falls back to applying every stylesheet.
-  static bool readStylesheetTable(HalFile& file, const StylesheetFilter* requested, StylesheetFilter& effective,
-                                  bool* heapShort = nullptr);
+  // after the rule count. False on a read error or when the import masks could not be allocated.
+  static bool readStylesheetTable(HalFile& file, const StylesheetFilter* requested, StylesheetFilter& effective);
   // Fixed-size style body in the cache record's byte order; `out` must hold RULE_FIXED_BYTES.
   static void encodeStyleWire(const CssStyle& style, uint8_t* out);
+  // The style of a body encodeStyleWire() made. Values this build does not know become harmless ones.
+  static void decodeStyleWire(const uint8_t* in, CssStyle& style);
 
   std::string cachePath;
 
@@ -525,7 +590,9 @@ class CssParser {
   // book is reopened does not scan the whole rules cache again.
   // v6: bit 5 of the list type byte became a 2-bit font-weight (bits 5 and 6), so normal is kept too. A
   //     full table keeps other rules before those that only set font-weight.
-  static constexpr uint8_t VSTYLES_CACHE_VERSION = 6;
+  // v7: the hanging indent is a negative indentEm, and flags tell a margin of 0, text-align: left, border: none
+  //     and display from not set.
+  static constexpr uint8_t VSTYLES_CACHE_VERSION = 7;
   static constexpr uint8_t VSTYLES_MAX_ENTRIES = 4;
   // Reads the entry for `key` into `out` (reserved for key.maxOut). False on a miss.
   bool loadVerticalStyles(const VerticalStylesKey& key, size_t rulesSize, std::vector<VerticalBlockRule>& out) const;

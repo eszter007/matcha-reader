@@ -546,7 +546,7 @@ void Epub::parseCssFiles() const {
   // starved the later files: one heavy 818-rule stylesheet left ~23KB free against the 64KB the
   // next parse needs, so the tail files were skipped on every single open and the cache -- being
   // partial -- was never written, re-triggering this whole parse at each book open.
-  bool skippedFileForHeap = false;
+  bool skippedFile = false;
   size_t totalRulesParsed = 0;
   // Each stylesheet's rules are tagged with its index, so a chapter can apply only the ones it
   // links. An identical copy is not parsed again (below); its alias points chapters that link it
@@ -592,7 +592,7 @@ void Epub::parseCssFiles() const {
     if (freeHeap < MIN_HEAP_FOR_CSS_PARSING || !windowAvailable) {
       LOG_ERR("EBP", "Insufficient heap for CSS parsing (free=%u, maxAlloc=%u, need %zu free and %u contiguous): %s",
               freeHeap, maxBlock, MIN_HEAP_FOR_CSS_PARSING, INFLATE_WINDOW_BYTES, cssPath.c_str());
-      skippedFileForHeap = true;
+      skippedFile = true;
       continue;
     }
 
@@ -628,7 +628,7 @@ void Epub::parseCssFiles() const {
       if (maxAlloc < INFLATE_WINDOW_BYTES ||
           HalMemory::largestBlockFor(InflateStream::stateBytes()) < InflateStream::stateBytes()) {
         LOG_ERR("EBP", "Could not read CSS file on low heap (maxAlloc=%u): %s", maxAlloc, cssPath.c_str());
-        skippedFileForHeap = true;
+        skippedFile = true;
       } else {
         LOG_ERR("EBP", "Could not read CSS file: %s", cssPath.c_str());
       }
@@ -646,7 +646,7 @@ void Epub::parseCssFiles() const {
       Storage.remove(tmpCssPath.c_str());
       continue;
     }
-    cssParser->loadFromStream(tempCssFile);
+    if (!cssParser->loadFromStream(tempCssFile)) skippedFile = true;  // a read error: the file is only read in part
     // Explicitly close() file before calling Storage.remove()
     tempCssFile.close();
     Storage.remove(tmpCssPath.c_str());
@@ -657,14 +657,14 @@ void Epub::parseCssFiles() const {
     cssParser->clear();
   }
 
-  // A parse that skipped whole files (heap) or dropped selectors mid-file (wasHeapTruncated,
+  // A parse that skipped whole files (heap, card error) or dropped selectors mid-file (wasHeapTruncated,
   // latched across files) is partial: caching it would freeze the degraded rule set permanently,
   // so discard and let the next open retry. Consumers (section builds) load rules from this
   // cache, so on discard this session's sections build with reduced styling -- same outcome as
   // the skipped files themselves, and self-healing once a later open completes the parse.
-  const bool partial = skippedFileForHeap || cssParser->wasHeapTruncated();
+  const bool partial = skippedFile || cssParser->wasHeapTruncated();
   if (partial) {
-    LOG_ERR("EBP", "CSS parse incomplete on low heap; discarding partial cache for retry next open");
+    LOG_ERR("EBP", "CSS parse incomplete; discarding partial cache for retry next open");
   }
   if (!cssParser->endCacheAppend(/*discard=*/partial || !cacheOk) && !partial && cacheOk) {
     LOG_ERR("EBP", "Failed to save CSS rules to cache");

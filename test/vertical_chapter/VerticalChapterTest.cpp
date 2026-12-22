@@ -46,7 +46,7 @@ class VerticalChapter : public testing::Test {
     epub = std::make_shared<Epub>();
     epub->cachePath = (dir.path() / cacheName).string();
     std::filesystem::create_directories(epub->cachePath);
-    epub->html = "<html><head><title>t</title></head><body>" + body + "</body></html>";
+    epub->html = "<html><head><title>t</title></head><body" + bodyAttributes + ">" + body + "</body></html>";
     styles = std::make_unique<CssParser>(epub->cachePath);
     if (!css.empty()) {
       const std::string path = (dir.path() / "s.css").string();
@@ -98,6 +98,7 @@ class VerticalChapter : public testing::Test {
   }
 
   ScopedTempDir dir;
+  std::string bodyAttributes;
   std::string cacheName;  // a folder of its own for each book of a test
   uint16_t viewportHeight = VIEWPORT_H;
   GfxRenderer renderer;
@@ -109,6 +110,29 @@ class VerticalChapter : public testing::Test {
 using Columns = std::vector<std::string>;
 
 }  // namespace
+
+// Whichever card read fails, a chapter is never saved with a part of its styles missing.
+TEST_F(VerticalChapter, AFailedReadOfTheStylesSavesNoChapter) {
+  constexpr const char* BODY = "<style>.b{margin-top:3em}</style><p class=\"a\">一</p><p class=\"b\">二</p>";
+  constexpr const char* CSS = ".a{margin-top:2em}";
+  int failed = 0;
+  for (int reads = 0; reads < 80; reads++) {
+    SCOPED_TRACE(reads);
+    cacheName = std::to_string(reads);
+    ReaderRenderSpec spec;
+    prepare(BODY, CSS, VIEWPORT_W, UINT32_MAX, spec);
+    HalFileTest::readsUntilFailure = reads;
+    const bool built = section->createSectionFile(spec);
+    HalFileTest::readsUntilFailure = -1;
+    if (built) {
+      EXPECT_EQ(columns(), (Columns{"2:一", "3:二"}));
+    } else {
+      failed++;
+    }
+  }
+  EXPECT_GT(failed, 0);
+  EXPECT_LT(failed, 80);
+}
 
 TEST_F(VerticalChapter, ListItemsHaveNumbersAndBullets) {
   build("<p>前</p><ol><li>牛乳</li><li>本</li></ol><ul><li>梨</li></ul><p>後</p>");
@@ -1380,6 +1404,200 @@ TEST_F(VerticalChapter, FontWeightNormalClearsBold) {
   EXPECT_TRUE(boldOf(U'七'));
   EXPECT_TRUE(boldOf(U'八'));  // inside <b>
   EXPECT_TRUE(boldOf(U'九'));
+}
+
+// Of the rules for an element the most specific wins, wherever it is in the stylesheet, as in horizontal text.
+TEST_F(VerticalChapter, TheMostSpecificRuleWins) {
+  build("<p class=\"a\">一</p><p class=\"b\">二</p><p>三</p>",
+        "p.a{margin-top:3em} .a{margin-top:2em} .b{margin-top:2em} p{margin-top:1em}");
+  EXPECT_EQ(columns(), (Columns{"3:一", "2:二", "1:三"}));
+}
+
+// A rule for vertical text alone wins over another of its specificity, wherever it is.
+TEST_F(VerticalChapter, ARuleForVerticalTextWinsATie) {
+  build("<p class=\"a\">一</p><p class=\"b\">二</p>",
+        ".vrtl .a{margin-top:3em} .a{margin-top:1em} .vrtl .b{margin-top:3em} p.b{margin-top:2em}");
+  EXPECT_EQ(columns(), (Columns{"3:一", "2:二"}));
+}
+
+// text-align: left, start or justify takes an element out of a centring rule: it starts at the head of the column.
+TEST_F(VerticalChapter, TextAlignLeftClearsCentring) {
+  build("<p>一</p><p class=\"l\">二</p><p class=\"j\">三</p><p style=\"text-align:start\">四</p>",
+        "p{text-align:center} .l{text-align:left} .j{text-align:justify}");
+  const Columns got = columns();
+  ASSERT_EQ(got.size(), 4u);
+  EXPECT_NE(section->getPage(0)->glyphs[0].y, 0);
+  for (int i = 1; i < 4; i++) EXPECT_EQ(section->getPage(0)->glyphs[i].y, 0) << got[i];
+}
+
+// text-align: left on the first element in a centred block, and on each one after such an element.
+TEST_F(VerticalChapter, TextAlignLeftClearsTheCentringOfTheBlockAroundIt) {
+  build("<div class=\"c\"><p class=\"l\">一</p><p class=\"l\">二</p><p>三</p></div><p>四</p>",
+        ".c{text-align:center} .l{text-align:left}");
+  const VerticalPage* page = section->getPage(0);
+  ASSERT_EQ(page->glyphs.size(), 4u);
+  EXPECT_EQ(page->glyphs[0].y, 0);
+  EXPECT_EQ(page->glyphs[1].y, 0);
+  EXPECT_GT(page->glyphs[2].y, 0);
+  EXPECT_EQ(page->glyphs[3].y, 0);
+  for (int i = 0; i < 4; i++) EXPECT_EQ(page->glyphs[i].column, i);
+}
+
+// A frame stays in one piece.
+TEST_F(VerticalChapter, TextAlignLeftInAFrameKeepsTheFrame) {
+  build("<div class=\"c\"><p class=\"l\">一</p><p class=\"l\">二</p></div>",
+        ".c{text-align:center;border:1px solid} .l{text-align:left}");
+  EXPECT_EQ(section->getPage(0)->boxes.size(), 1u);
+}
+
+// A margin of 0 takes away the margin of a weaker rule. So does one in a unit the vertical layout does not use.
+TEST_F(VerticalChapter, AMarginOfZeroClearsAWeakerOne) {
+  build("<p>一</p><p class=\"n\">二</p><p class=\"x\">三</p><p style=\"margin:0\">四</p>",
+        "p{margin-top:3em;margin-right:1em} .n{margin-top:0;margin-right:0} .x{margin:4px}");
+  EXPECT_EQ(columns(), (Columns{"3:一", "0:二", "0:三", "0:四"}));
+  const VerticalPage* page = section->getPage(0);
+  for (int i = 1; i < 4; i++) EXPECT_EQ(page->glyphs[i].column, i);  // no blank column before them
+}
+
+TEST_F(VerticalChapter, BorderNoneClearsTheFrame) {
+  build("<p>一</p><p class=\"n\">二</p><p style=\"border:0\">三</p>", "p{border:1px solid} .n{border:none}");
+  EXPECT_EQ(section->getPage(0)->boxes.size(), 1u);
+}
+
+// The reader's font size is the size of the body, so the book's own size for it changes nothing.
+TEST_F(VerticalChapter, TheFontSizeOfTheBodyIsIgnored) {
+  bodyAttributes = " class=\"s\"";
+  build("<p>一<span class=\"s\">二</span></p>", "html{font-size:3em} body{font-size:0.5em} .s{font-size:0.5em}");
+  const std::vector<VerticalGlyph>& glyphs = section->getPage(0)->glyphs;
+  ASSERT_EQ(glyphs.size(), 2u);
+  EXPECT_EQ(glyphs[0].scale8, 8);
+  EXPECT_EQ(glyphs[1].scale8, 4);
+}
+
+// An element with display: none is not laid out, as in horizontal text. The most specific rule decides.
+TEST_F(VerticalChapter, ElementsTheBookHidesAreLeftOut) {
+  build(
+      "<p>一<span class=\"x\">隠</span>二</p><p class=\"x\">隠<b>隠</b><img src=\"a.png\"/>&nbsp;</p>"
+      "<ol><li>三</li><li class=\"x\">隠</li><li>四</li></ol><table><tr><td class=\"x\">隠</td><td>五</td></tr></table>"
+      "<p class=\"x y\">六</p><p style=\"display:none\">隠</p><p class=\"x\" style=\"display:block\">七</p>",
+      "p.y{display:block} .x{display:none}");
+  EXPECT_EQ(columns(), (Columns{"0:一二", "[0:1]2:三", "[0:2]2:四", "0:五", "0:六", "0:七"}));
+}
+
+// The base before a hidden reading is a base of its own: the next reading does not cover it.
+TEST_F(VerticalChapter, AHiddenReadingAnnotatesNothing) {
+  build("<p><ruby>山<rt class=\"x\">やま</rt>川<rt>かわ</rt></ruby><ruby>月<rt class=\"x\">つき</rt></ruby></p>",
+        ".x{display:none}");
+  const VerticalPage* page = section->getPage(0);
+  ASSERT_EQ(page->glyphs.size(), 3u);
+  EXPECT_EQ(page->glyphTextStr(page->glyphs[0]), "");
+  EXPECT_EQ(page->glyphTextStr(page->glyphs[1]), "かわ");
+  EXPECT_EQ(page->glyphTextStr(page->glyphs[2]), "");
+}
+
+// A link to a hidden heading leads to the text after it.
+TEST_F(VerticalChapter, ALinkToAHiddenElementLeadsToTheTextAfterIt) {
+  std::string body;
+  // For some of these the text after it opens a page.
+  for (int i = 0; i < 25; i++) {
+    SCOPED_TRACE(i);
+    body += "<p>前</p>";
+    cacheName = std::to_string(i);
+    build(body + "<p id=\"z\"/><div class=\"x\" id=\"a\"><h2 id=\"b\">隠</h2></div><p id=\"c\">後</p>",
+          ".x{display:none}");
+    ASSERT_EQ(section->getPage(section->pageCount - 1)->glyphs.back().codepoint, U'後');
+    for (const char* id : {"z", "a", "b", "c"}) EXPECT_EQ(section->getPageForAnchor(id), section->pageCount - 1) << id;
+  }
+}
+
+// Every character of the chapter with its text offset, as "offset:character".
+std::vector<std::string> placedText(const VerticalSection& section) {
+  std::vector<std::string> out;
+  for (int p = 0; p < section.pageCount; p++) {
+    const VerticalPage& page = *section.getPage(p);
+    VerticalCellOffsets offsets(page);
+    for (size_t i = 0; i < page.glyphs.size(); i++) {
+      uint32_t start = 0;
+      uint32_t codepoints = 0;
+      if (!offsets.next(i, start, codepoints)) continue;
+      if (i == 0) EXPECT_EQ(start, page.visibleTextOffset);
+      std::string text;
+      if (page.glyphs[i].codepoint != 0) {
+        utf8AppendCodepoint(page.glyphs[i].codepoint, text);
+      } else {
+        text = page.glyphText(page.glyphs[i]);
+      }
+      out.push_back(std::to_string(start) + ":" + text);
+    }
+  }
+  return out;
+}
+
+// Hidden text is counted: the text after it has the offset it would have if it were shown.
+TEST_F(VerticalChapter, TextAfterHiddenTextKeepsItsOffset) {
+  build(
+      "<p>一<span class=\"x\">隠<b>れた</b>&amp;<rp>外</rp><i hidden=\"\">外</i></span>二</p>"
+      "<p>ab<i class=\"x\">隠</i>cd 12<i class=\"x\">隠</i>34</p><p class=\"x\">隠</p><p>三</p><p class=\"x\">隠す</p>",
+      ".x{display:none}");
+  EXPECT_EQ(placedText(*section), (Columns{"0:一", "5:二", "6:ab", "9:cd 12", "15:34", "18:三"}));
+  EXPECT_EQ(section->visibleChars, 21u);
+}
+
+// Hidden text inside a ruby base: the base keeps its reading over all of it, and each character its offset.
+TEST_F(VerticalChapter, HiddenTextInARubyBaseMovesNoOffset) {
+  const std::string css = ".x{display:none}";
+  build("<p>一<ruby>漢<span class=\"x\">隠す</span>字<b class=\"x\">隠</b>語<rt>かんじご</rt></ruby>二</p>", css);
+  EXPECT_EQ(placedText(*section), (Columns{"0:一", "1:漢", "4:字", "6:語", "11:二"}));
+  const VerticalPage* page = section->getPage(0);
+  EXPECT_NE(page->glyphTextStr(page->glyphs[1]), "");
+  for (int i = 2; i < 4; i++) EXPECT_TRUE(page->glyphs[i].style & EpdFontFamily::RUBY_CONTINUE) << i;
+
+  // Before the base, and in a base of a compound.
+  cacheName = "edges";
+  build("<p><ruby><i class=\"x\">隠</i>漢<rt>か</rt>字<i class=\"x\">隠</i>典<rt>じ</rt></ruby>二</p>", css);
+  EXPECT_EQ(placedText(*section), (Columns{"1:漢", "3:字", "5:典", "7:二"}));
+
+  // Much hidden text ends the base.
+  cacheName = "much";
+  std::string much;
+  for (int i = 0; i < 100; i++) much += "隠";
+  build("<p><ruby>漢<span class=\"x\">" + much + "</span>字<rt>じ</rt></ruby>二</p>", css);
+  EXPECT_EQ(placedText(*section), (Columns{"0:漢", "101:字", "103:二"}));
+}
+
+// However much is hidden, on one page, before a page or before an image page.
+TEST_F(VerticalChapter, TextAfterMuchHiddenTextKeepsItsOffset) {
+  std::string notes;
+  for (int i = 0; i < 20000; i++) notes += "注";
+  notes = "<div class=\"x\">" + notes + "</div>";
+  build("<p>一</p>" + notes + "<p>二</p>" + notes + "<img src=\"a.png\"/>" + notes + "<p>三</p>" + notes,
+        ".x{display:none}", 40);
+  EXPECT_EQ(placedText(*section), (Columns{"0:一", "20001:二", "60002:三"}));
+  ASSERT_EQ(section->pageCount, 4);
+  EXPECT_EQ(section->getVisibleTextOffsetForPage(1), 20001u);
+  EXPECT_EQ(section->getVisibleTextOffsetForPage(2), 40002u);
+  EXPECT_EQ(section->getVisibleTextOffsetForPage(3), 60002u);
+  EXPECT_EQ(section->visibleChars, 80003u);
+  cacheName = "one";
+  build("<p>一" + notes + "二</p>", ".x{display:none}");
+  EXPECT_EQ(placedText(*section), (Columns{"0:一", "20001:二"}));
+}
+
+// The offsets do not depend on whether the book's CSS is used.
+TEST_F(VerticalChapter, EmbeddedStyleChangesNoOffset) {
+  const std::string body =
+      "<p>一<span class=\"x\">隠</span>二</p><p class=\"x\">隠<ruby>漢<rt>かん</rt></ruby></p><p>三</p>";
+  build(body, ".x{display:none}");
+  const Columns styled = placedText(*section);
+  const uint32_t chars = section->visibleChars;
+  const uint32_t readable = section->readableChars;
+  cacheName = "plain";
+  build(body);
+  const Columns plain = placedText(*section);
+  EXPECT_EQ(plain.size(), styled.size() + 3);
+  for (const std::string& text : styled) EXPECT_NE(std::find(plain.begin(), plain.end(), text), plain.end()) << text;
+  EXPECT_EQ(section->visibleChars, chars);
+  EXPECT_EQ(section->readableChars, readable);
 }
 
 // A marker longer than a column goes on at the head of the next one, and the text after it.

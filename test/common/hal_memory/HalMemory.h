@@ -34,9 +34,13 @@ class HalMemory {
     return bytes < PSRAM_FIRST_BYTES ? fake::largestBlock : getDefaultHeap().largestBlockBytes;
   }
   struct HeapStats {
+    size_t freeBytes;
     size_t largestBlockBytes;
   };
-  static HeapStats getDefaultHeap() { return {std::max(fake::largestBlock, fake::psramBlock)}; }
+  static HeapStats getDefaultHeap() {
+    const size_t bytes = std::max(fake::largestBlock, fake::psramBlock);
+    return {bytes, bytes};
+  }
   static bool hasPsram() { return fake::psramBlock > 0; }
   static size_t freeBytesFor(size_t) { return fake::largestBlock; }
 };

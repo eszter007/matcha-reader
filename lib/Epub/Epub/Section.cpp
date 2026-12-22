@@ -13,9 +13,9 @@
 #include <algorithm>
 #include <optional>
 
+#include "Epub/ChapterCss.h"
 #include "Epub/FootnoteHrefIo.h"
 #include "Epub/FootnoteTableIo.h"
-#include "Epub/HtmlClassScan.h"
 #include "Epub/RubyGlossary.h"
 #include "Epub/css/CssParser.h"
 #include "Page.h"
@@ -279,7 +279,9 @@ namespace {
 //       own ("A man"), one byte after the drop cap's style. Letter spacing counts once for every character:
 //       lines move. The tap areas of links lie on their words with furigana off and beside enlarged words.
 //       An inline-block box holds an enlarged last word.
-constexpr uint8_t SECTION_FILE_VERSION = 136;
+// v137: a chapter with over 64 class names, or one longer than 48 characters, keeps the CSS rules of all its
+//       classes. Lines move. Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 137;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -631,35 +633,18 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
           fcm->releaseAllFontMemory();
         }
       }
-      // Load only the rules this chapter can actually use: the HTML is already on disk, so
-      // scan its class attributes and filter the cache load on them. The full EBPAJ table
-      // (observed at the 1500-rule cap) cannot fit mid-session; a chapter's own vocabulary is
-      // a few dozen classes.
-      std::vector<std::string> usedClasses;
-      collectHtmlClasses(ctx->html.path(), usedClasses, 64);
-      LOG_DBG("SCT", "%u distinct classes in chapter html", static_cast<unsigned>(usedClasses.size()));
-      // ...and only the stylesheets it links: rules from a stylesheet meant for other pages (an
-      // image page's centred body) must not apply here.
-      const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(ctx->html.path(), localPath);
-      if (!ctx->cssParser->loadFromCache(&usedClasses, &stylesheets)) {
-        LOG_ERR("SCT", "Failed to load CSS from cache");
-        // Low heap is the one failure where retrying can succeed: the cache file is VALID, the
-        // rule table just doesn't fit right now. Building anyway would persist this chapter
-        // UNSTYLED as a valid section -- permanent wrong layout. Abort; the next open retries.
-        // A genuinely missing/absent cache (flag false) still builds unstyled, as before.
-        if (ctx->cssParser->cacheLoadFailedForHeap()) {
-          LOG_ERR("SCT", "CSS cache didn't fit in heap; aborting section build for retry");
-          ctx->cssParser->clear();
-          file.close();
-          Storage.remove(binTmpPath().c_str());
-          return false;
-        }
+      // Only the stylesheets the chapter links: rules from a stylesheet meant for other pages (an image page's centred
+      // body) must not apply here.
+      const auto css =
+          chapter_css::load(*ctx->cssParser, ctx->html.path(), epub->stylesheetFilterFor(ctx->html.path(), localPath));
+      if (css != chapter_css::Result::Loaded) {
+        LOG_ERR("SCT", "CSS not loaded; aborting section build for retry");
+        if (css == chapter_css::Result::HtmlUnreadable) ctx->html.readFailed();
+        file.close();
+        Storage.remove(binTmpPath().c_str());
+        return false;
       }
-      // The chapter's own <style> blocks, after the book's stylesheets.
-      if (ctx->cssParser->loadStyleBlocks(ctx->html.path())) {
-        LOG_DBG("SCT", "Chapter <style> blocks loaded (%u rules in all)",
-                static_cast<unsigned>(ctx->cssParser->ruleCount()));
-      }
+      LOG_DBG("SCT", "%u CSS rules for the chapter", static_cast<unsigned>(ctx->cssParser->ruleCount()));
     }
   }
 

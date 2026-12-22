@@ -59,6 +59,11 @@ inline bool isVerticalBlockTag(const char* name) {
   return isTagIn(name, HEADER_TAGS) || (isTagIn(name, BLOCK_TAGS) && !isTagIn(name, HORIZONTAL_ONLY_BLOCK_TAGS));
 }
 
+// Whether the CSS font-size of this element is ignored. On <html> and <body> the book states the size of its body text,
+// and that is the reader's font size here: applied on top of it, `body { font-size: 0.8em }` would make the whole book
+// smaller than the size the user chose. Every font-size inside still applies.
+inline bool isRootFontSize(const char* name) { return strcasecmp(name, "body") == 0 || strcasecmp(name, "html") == 0; }
+
 // The white space of HTML text that collapses to one space (XML allows no form feed).
 inline bool isHtmlSpace(const char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 

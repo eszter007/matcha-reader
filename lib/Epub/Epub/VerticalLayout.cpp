@@ -1418,7 +1418,10 @@ struct VerticalParsedText::LayoutCursor {
     if (!isBangOrQuestion(o.stream_[idx].codepoint)) return false;
     const bool prevAlnum = idx > 0 && isAsciiAlnum(o.stream_[idx - 1].codepoint);
     size_t markEnd = idx;
-    while (markEnd < limit && isBangOrQuestion(o.stream_[markEnd].codepoint)) markEnd++;
+    while (markEnd < limit && isBangOrQuestion(o.stream_[markEnd].codepoint) &&
+           (markEnd == idx || !o.stream_[markEnd].afterHidden)) {
+      markEnd++;
+    }
     const bool nextAlnum = markEnd < o.stream_.size() && isAsciiAlnum(o.stream_[markEnd].codepoint);
     if (markEnd - idx != 2 || prevAlnum || nextAlnum) return false;
     placeTcyPairAt(idx);
@@ -1426,9 +1429,10 @@ struct VerticalParsedText::LayoutCursor {
   }
 
   // A run is one glyph, so it takes one link: the first one its characters are in. False when the
-  // character at `at` is in another, which ends the run. Plain text never does: a note number stays
-  // joined to its word.
-  bool joinsRunLink(const size_t at, uint8_t& runLink) const {
+  // character at `at` is in another, which ends the run that starts at `start`. Plain text never does: a note number
+  // stays joined to its word. Hidden text before the character ends the run too.
+  bool joinsRun(const size_t start, const size_t at, uint8_t& runLink) const {
+    if (at > start && o.stream_[at].afterHidden) return false;
     const auto link = static_cast<uint8_t>(o.stream_[at].linkId);
     if (link == 0 || link == runLink) return true;
     if (runLink != 0) return false;
@@ -1465,7 +1469,7 @@ struct VerticalParsedText::LayoutCursor {
     if (!isAsciiDigit(pc.codepoint)) return false;
     size_t digitEnd = idx;
     uint8_t runLink = 0;
-    while (digitEnd < limit && isAsciiDigit(o.stream_[digitEnd].codepoint) && joinsRunLink(digitEnd, runLink)) {
+    while (digitEnd < limit && isAsciiDigit(o.stream_[digitEnd].codepoint) && joinsRun(idx, digitEnd, runLink)) {
       digitEnd++;
     }
     const uint32_t after = digitEnd < limit ? o.stream_[digitEnd].codepoint : 0;
@@ -1556,7 +1560,7 @@ struct VerticalParsedText::LayoutCursor {
     while (runEnd < limit &&
            (Kinsoku::isRotatedRunCharacter(o.stream_[runEnd].codepoint) || isAsciiDigit(o.stream_[runEnd].codepoint)) &&
            o.stream_[runEnd].paragraphIndex == pc.paragraphIndex && o.stream_[runEnd].fontSlot == pc.fontSlot &&
-           joinsRunLink(runEnd, runLink)) {
+           joinsRun(idx, runEnd, runLink)) {
       if (runEnd - idx >= MAX_RUN_CHARACTERS) {
         runLink = lastLink;
         if (spaceEnd > idx && o.stream_[runEnd].codepoint != ' ') {

@@ -116,6 +116,12 @@ Lives beside `css_rules.cache` in the book's cache directory. It holds the verti
 table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
 scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
 
+### Version 7
+
+Same size. The hanging indent has no field of its own: it is a negative `indentEm`. New flags say whether a rule sets
+`text-indent`, `text-align`, `display`, a margin and the border, so `text-align: left`, `border: none` and `margin: 0` are kept. A full table gives up
+rules that only put back such a default, like those that only set `font-weight`.
+
 ### Version 6
 
 Layout unchanged. Bits 5 and 6 of the list type byte hold `font-weight` + 1: 1 for normal, 2 for bold (`bold`,
@@ -155,8 +161,8 @@ Layout unchanged. The block alignment byte of a rule keeps the alignment in its 
     little-endian). Bump the
     version if that struct changes.
 
-Only a complete scan is written. A read error or a heap-short stylesheet filter writes nothing, and a
-failed write removes the file.
+Only a complete scan is written. A read error or a low heap writes nothing, and a failed write removes the
+file.
 
 ## `pageglyphs.bin`
 
@@ -179,6 +185,12 @@ A section whose font is not loaded, or whose content key, size or bit depth diff
 version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
+
+### Version 137 (fork numbering)
+
+Binary layout unchanged. A chapter gets the CSS rules of all the classes it uses. With more than 64 different class
+names, or a name longer than 48 characters, rules were missing and the chapter was saved without them. When all of them
+leave too little memory for the layout, only the first 64 names count, as before. Cached pages are rebuilt.
 
 ### Version 136 (fork numbering)
 
@@ -885,6 +897,17 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 179
+
+A glyph record's `byteOffset` field (u32) holds the byte offset in bits 0 to 15 and the low 16 bits of the glyph's text
+offset in bits 16 to 31 (20 and 12 bits before). A glyph now starts less than 65280 codepoints after the one before it.
+
+`display: none` hides an element, also from `style=""`. It was shown before. Its text is not on the page but still counts
+in text offsets, so saved places and KOReader positions do not move and do not depend on **Embedded Style**. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then
+one written for vertical text (`.vrtl`), then the later one, for every property. Only `font-weight` followed that before; the others took the later rule. `text-align: left`,
+`start` or `justify` clears a centring rule, `border: none` a frame and `margin: 0` a margin. A `font-size` on `<body>` or `<html>` is ignored, as in horizontal
+text: the reader's font size is the size of the body text. Cached chapters are laid out again.
 
 ### Version 178
 

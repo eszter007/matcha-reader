@@ -99,3 +99,22 @@ TEST(KOReaderRoundTrip, NonVisibleSubtreesAreNotCounted) {
   expectRoundTrip(doc, 0);
   expectRoundTrip(doc, 4);
 }
+
+// An HTML entity counts as the characters it stands for, with and without a DOCTYPE that declares it.
+TEST(KOReaderRoundTrip, TextAfterEntities) {
+  const std::string body =
+      "<html><head><title>x&nbsp;</title></head><body><p>A&nbsp;b &mdash; c&unknown;</p><p>&nbsp;</p>"
+      "<p>Charlie &amp; delta</p></body></html>";
+  const std::string anchor = "/body/DocFragment[1]/body/p[3]/text()[1].0";
+  for (const char* doctype :
+       {"", "<!DOCTYPE html>", "<?xml version=\"1.0\"?>\n<!DOCTYPE html>\n",
+        "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">"}) {
+    SCOPED_TRACE(doctype);
+    const std::string doc = doctype + body;
+    for (const uint32_t offset : {0u, 1u, 2u, 4u, 6u, 17u, 25u, 27u}) expectRoundTrip(doc, offset);
+    // A, the space, b, the dash with its spaces, c, the unknown name as written, and the second paragraph's space.
+    EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epubWith(doc), 0, 17), anchor);
+    EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epubWith(doc), 0, 3), "/body/DocFragment[1]/body/p[3]");
+    EXPECT_FALSE(ChapterXPathResolver::findXPathForProgress(epubWith(doc), 0, 1.0f).empty());
+  }
+}

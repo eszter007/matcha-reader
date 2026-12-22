@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -126,6 +128,55 @@ TEST_F(CssParserTest, CacheRoundTripPreservesRules) {
   EXPECT_EQ(style.textAlign, CssTextAlign::Center);
   EXPECT_TRUE(style.defined.marginTop);
   EXPECT_FLOAT_EQ(style.marginTop.value, 2.0f);
+}
+
+// Every property of a record comes back in its own field: a second write of the loaded rules gives the same file, and
+// the vertical reader takes the same values from it.
+TEST_F(CssParserTest, ARecordKeepsEveryField) {
+  constexpr const char* CSS =
+      ".all { text-align: center; font-style: italic; font-weight: bold; text-decoration: underline;"
+      " direction: rtl; text-indent: 1.25em; margin: 2em 3px 4pt 5%; padding: 6em 7em 8em 9em; height: 10em;"
+      " width: 11em; font-size: 150%; line-height: 1.5; letter-spacing: 0.5em; display: inline-block;"
+      " vertical-align: super; border-top: 1px solid; border-left: 3px dashed; text-emphasis: open dot;"
+      " font-variant: small-caps; list-style-type: lower-greek; color: white; background-color: black;"
+      " page-break-before: always; page-break-inside: avoid; text-transform: uppercase; hyphens: none;"
+      " white-space: pre-line; font-family: Mincho; }\n"
+      ".one { margin-left: 0.75em; }\n";
+  const auto bytes = [this] {
+    std::ifstream in(cachePath() + "/css_rules.cache", std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  CssParser writer(cachePath());
+  ASSERT_TRUE(loadCss(writer, CSS));
+  const CssPropertyFlags defined = writer.resolveStyle("p", "all").defined;
+  uint32_t set = 0;
+  std::memcpy(&set, &defined, sizeof(defined));
+  // Bit 31 is padding.
+  EXPECT_EQ(set & 0x7FFFFFFFu, 0x7FFFFFFFu) << "a property has no value in this test";
+  ASSERT_TRUE(writer.saveToCache());
+  const std::string written = bytes();
+
+  CssParser reader(cachePath());
+  ASSERT_TRUE(reader.loadFromCache());
+  const CssStyle style = reader.resolveStyle("p", "all");
+  EXPECT_EQ(style.textIndent.value, 1.25f);
+  EXPECT_EQ(style.marginLeft.unit, CssUnit::Percent);
+  EXPECT_EQ(style.letterSpacing.value, 0.5f);
+  EXPECT_EQ(style.listStyleType, CssListStyleType::LowerGreek);
+  EXPECT_EQ(style.whiteSpace(), CssWhiteSpace::PreLine);
+  ASSERT_TRUE(reader.saveToCache());
+  EXPECT_EQ(bytes(), written);
+
+  std::vector<CssParser::VerticalBlockRule> vertical;
+  ASSERT_EQ(reader.collectVerticalStyles(vertical), 2u);
+  EXPECT_EQ(vertical[0].style.startEm, 2.0f);
+  EXPECT_EQ(vertical[0].style.indentEm, 1.25f);
+  EXPECT_EQ(vertical[0].style.fontScale(), 1.5f);
+  EXPECT_EQ(vertical[0].style.borderEdges, CssStyle::BORDER_TOP | CssStyle::BORDER_LEFT);
+  EXPECT_EQ(vertical[0].style.listType(), CssListStyleType::LowerGreek);
+  EXPECT_EQ(vertical[0].style.whiteSpace(), CssWhiteSpace::PreLine);
+  EXPECT_EQ(vertical[0].style.bold(), true);
+  EXPECT_EQ(vertical[1].style.afterEm, 0.75f);
 }
 
 TEST_F(CssParserTest, IncrementalAppendRoundTripsAndMergesAcrossFlushes) {
@@ -474,6 +525,87 @@ TEST_F(CssParserTest, DiscardedAppendLeavesThePreviousCacheIntact) {
   EXPECT_TRUE(style.defined.textAlign);
 }
 
+// A chapter with many classes keeps the rules of all of them, and skips the rules of classes it does not use.
+TEST_F(CssParserTest, AChapterWithManyClassesKeepsAllItsRules) {
+  {
+    CssParser writer(cachePath());
+    std::string css;
+    for (int i = 0; i < 300; i++)
+      css += ".Used" + std::to_string(i) + ", .other" + std::to_string(i) + " { margin-left: 1px; }\n";
+    ASSERT_TRUE(loadCss(writer, css));
+    ASSERT_TRUE(writer.saveToCache());
+  }
+  CssClassFilter usedClasses;
+  for (int i = 0; i < 300; i++) usedClasses.add(CssClassFilter::hash("used" + std::to_string(i)));
+  CssParser reader(cachePath());
+  ASSERT_TRUE(reader.loadFromCache(&usedClasses));
+  for (int i = 0; i < 300; i++) {
+    EXPECT_TRUE(reader.resolveStyle("p", "used" + std::to_string(i)).hasMarginLeft()) << i;
+  }
+  // A few of the 300 others can pass the filter.
+  EXPECT_LT(reader.ruleCount(), 330u);
+}
+
+// A chapter that uses more different styles than the store holds keeps the first ones. The later rules that repeat a
+// stored style still fit.
+TEST_F(CssParserTest, AChapterWithTooManyStylesLoadsWithTheFirstOnes) {
+  {
+    CssParser writer(cachePath());
+    std::string css;
+    for (int i = 0; i < 400; i++) {
+      css += ".c" + std::to_string(i) + " { margin-left: " + std::to_string(i + 1) + "px; }\n";
+    }
+    css += ".again { margin-left: 1px; }\n.c0 { margin-left: 999px; }\n";
+    ASSERT_TRUE(writer.beginCacheAppend());
+    ASSERT_TRUE(loadCss(writer, css));
+    ASSERT_TRUE(writer.appendRulesToCache());
+    ASSERT_TRUE(writer.endCacheAppend(false));
+  }
+  CssParser reader(cachePath());
+  ASSERT_TRUE(reader.loadFromCache());
+  EXPECT_FALSE(reader.loadCanRetry());
+  EXPECT_EQ(reader.resolveStyle("p", "c1").marginLeft.value, 2.0f);
+  EXPECT_EQ(reader.resolveStyle("p", "c255").marginLeft.value, 256.0f);
+  EXPECT_FALSE(reader.resolveStyle("p", "c300").hasMarginLeft());
+  EXPECT_EQ(reader.resolveStyle("p", "again").marginLeft.value, 1.0f);
+}
+
+// A cache that is there but could not be read is worth another try. One that is missing is not.
+TEST_F(CssParserTest, AFailedCacheReadCanBeRetried) {
+  CssParser missing(cachePath());
+  std::vector<CssParser::VerticalBlockRule> vertical;
+  EXPECT_FALSE(missing.loadFromCache());
+  EXPECT_FALSE(missing.loadCanRetry());
+  EXPECT_EQ(missing.collectVerticalStyles(vertical), 0u);
+  EXPECT_FALSE(missing.loadCanRetry());
+  {
+    CssParser writer(cachePath());
+    ASSERT_TRUE(loadCss(writer, ".a { margin-top: 1em; }\n.b { margin-top: 2em; }\n"));
+    ASSERT_TRUE(writer.saveToCache());
+  }
+  // version, rule count, stylesheet count, then four reads for each rule
+  for (int reads = 0; reads < 11; reads++) {
+    SCOPED_TRACE(reads);
+    CssParser reader(cachePath());
+    HalFileTest::readsUntilFailure = reads;
+    const bool loaded = reader.loadFromCache();
+    HalFileTest::readsUntilFailure = -1;
+    EXPECT_FALSE(loaded);
+    EXPECT_TRUE(reader.loadCanRetry());
+    EXPECT_TRUE(reader.empty());
+
+    HalFileTest::readsUntilFailure = reads;
+    EXPECT_EQ(reader.collectVerticalStyles(vertical), 0u) << "a part of the rules";
+    HalFileTest::readsUntilFailure = -1;
+    EXPECT_TRUE(reader.loadCanRetry());
+  }
+  CssParser reader(cachePath());
+  ASSERT_TRUE(reader.loadFromCache());
+  EXPECT_FALSE(reader.loadCanRetry());
+  EXPECT_EQ(reader.collectVerticalStyles(vertical), 2u);
+  EXPECT_FALSE(reader.loadCanRetry());
+}
+
 TEST_F(CssParserTest, StaleCacheVersionIsRejected) {
   {
     CssParser writer(cachePath());
@@ -649,7 +781,8 @@ TEST_F(CssParserTest, FirstLetterRuleSurvivesTheFilteredCacheRoundTrip) {
   }
 
   CssParser reader(cachePath());
-  const std::vector<std::string> usedClasses = {"opener"};
+  CssClassFilter usedClasses;
+  usedClasses.add(CssClassFilter::hash("opener"));
   ASSERT_TRUE(reader.loadFromCache(&usedClasses));
 
   CssLength size;
@@ -673,12 +806,13 @@ TEST_F(CssParserTest, ScopedFirstLetterRuleDoesNotLeakIntoTheElementCascade) {
   EXPECT_FLOAT_EQ(size.value, 300.0f);
 }
 
-// A full vertical rule table gives up rules that only set font-weight before any other rule.
-TEST_F(CssParserTest, WeightOnlyRulesMakeRoomInAFullVerticalTable) {
+// A full vertical rule table gives up rules that only set font-weight or a default before any other rule.
+TEST_F(CssParserTest, MinorRulesMakeRoomInAFullVerticalTable) {
   {
     CssParser writer(cachePath());
     std::string css = ".first { border: 1px solid; }\n";
-    for (int i = 0; i < 4; i++) css += ".b" + std::to_string(i) + " { font-weight: bold; }\n";
+    const char* minor[] = {"font-weight: bold", "text-align: left", "border: none", "margin: 0"};
+    for (int i = 0; i < 4; i++) css += ".b" + std::to_string(i) + " { " + minor[i] + "; }\n";
     css +=
         ".frame { border: 1px solid; }\n.mixed { font-weight: bold; margin-top: 1em; }\n.late { font-weight: bold; }\n";
     ASSERT_TRUE(loadCss(writer, css));
@@ -696,7 +830,7 @@ TEST_F(CssParserTest, WeightOnlyRulesMakeRoomInAFullVerticalTable) {
   EXPECT_TRUE(has("frame"));
   EXPECT_TRUE(has("mixed"));
   EXPECT_FALSE(has("late"));
-  // The rules keep their order: those that stayed are the earliest bold ones.
+  // The rules keep their order: those that stayed are the earliest minor ones.
   EXPECT_TRUE(has("b0"));
   EXPECT_EQ(vertical[0].classHash, CssParser::blockSelectorHash("first", 5));
   EXPECT_EQ(vertical[2].classHash, CssParser::blockSelectorHash("frame", 5));
