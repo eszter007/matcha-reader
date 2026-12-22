@@ -644,7 +644,9 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 111
+// PARTIAL_VERSION comes first: ImHex expands macros in the order they are defined.
+#define PARTIAL_VERSION (0xFE - (EXPECTED_VERSION - 28))
+#define EXPECTED_VERSION 137
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -664,7 +666,8 @@ fn format_string(String s) {
 enum PageElementTag : u8 {
     TAG_PageLine = 1,
     TAG_PageImage = 2,
-    TAG_PageHorizontalRule = 3
+    TAG_PageHorizontalRule = 3,
+    TAG_PageBox = 4
 };
 
 enum WordStyle : u8 {
@@ -675,7 +678,8 @@ enum WordStyle : u8 {
     UNDERLINE = 4,
     STRIKETHROUGH = 8,
     SUP = 16,
-    SUB = 32
+    SUB = 32,
+    RUBY_CONTINUE = 64
 };
 
 enum TextAlign : u8 {
@@ -684,6 +688,12 @@ enum TextAlign : u8 {
     CENTER_ALIGN = 2,
     RIGHT_ALIGN = 3,
     NONE = 4
+};
+
+enum InkMode : u8 {
+    Normal = 0,
+    Inverted = 1,
+    Shaded = 2
 };
 
 struct BlockStyle {
@@ -701,7 +711,20 @@ struct BlockStyle {
     bool textIndentDefined;
     bool isRtl;
     bool directionDefined;
-    s8 characterSpacing;
+    s32 fontId [[comment("0 = the reader's font")]];
+    s8 letterSpacing [[comment("Character Spacing included")]];
+    InkMode inkMode;
+    bool inkModeDefined;
+};
+
+struct DropCap {
+    u32 codepoint [[comment("0 = no drop cap on this line")]];
+    u32 prefixCodepoint;
+    s16 inkLeft;
+    s16 inkTop;
+    u8 scale;
+    u8 style;
+    u8 opensWord [[comment("1: the letter and the first word are one word")]];
 };
 
 struct SourceRange {
@@ -741,7 +764,9 @@ struct TextBlock {
         }
     }
 
+    String ruby[wordCount];
     BlockStyle blockStyle;
+    DropCap dropCap;
 };
 
 struct ImageBlock {
@@ -749,6 +774,8 @@ struct ImageBlock {
     String srcPath;
     s16 width;
     s16 height;
+    bool rotated;
+    s16 reserveMargin;
 };
 
 struct PageLine {
@@ -770,6 +797,15 @@ struct PageHorizontalRule {
     u8 thickness;
 };
 
+struct PageBox {
+    s16 xPos;
+    s16 yPos;
+    s16 width;
+    s16 height;
+    u8 sides[4];
+    u8 fill;
+};
+
 struct PageElement {
     PageElementTag pageElementType;
     if (pageElementType == TAG_PageLine) {
@@ -778,6 +814,8 @@ struct PageElement {
         PageImage pageImage [[inline]];
     } else if (pageElementType == TAG_PageHorizontalRule) {
         PageHorizontalRule horizontalRule [[inline]];
+    } else if (pageElementType == TAG_PageBox) {
+        PageBox pageBox [[inline]];
     } else {
         std::error(std::format("Unknown page element type: {}", pageElementType));
     }
@@ -788,12 +826,28 @@ struct FootnoteEntry {
     char href[FOOTNOTE_HREF_LEN];
 };
 
+struct PageLink {
+    char href[FOOTNOTE_HREF_LEN];
+    s16 x;
+    s16 y;
+    s16 width;
+    s16 height;
+};
+
 struct Page {
     u16 elementCount;
     PageElement elements[elementCount] [[inline]];
 
     u16 footnoteCount;
     FootnoteEntry footnotes[footnoteCount];
+
+    u16 linkCount;
+    PageLink links[linkCount];
+};
+
+struct SectionFootnote {
+    u16 page;
+    FootnoteEntry footnote;
 };
 
 struct AnchorEntry {
@@ -812,8 +866,8 @@ struct ParagraphLut {
 };
 
 struct SectionBin {
-    u8 version;
-    if (version != EXPECTED_VERSION) {
+    u8 version [[comment("PARTIAL_VERSION: the build stopped early. 0: the build was cut off")]];
+    if (version != EXPECTED_VERSION && version != PARTIAL_VERSION) {
         std::error(std::format("Unsupported version: {} (expected {})", version, EXPECTED_VERSION));
     }
 
@@ -828,9 +882,12 @@ struct SectionBin {
     bool embeddedStyle;
     u8 imageRendering;
     bool focusReadingEnabled;
+    bool honorBookInsets;
+    u8 furigana [[comment("0 = off, else its size: 51, 64, 77 or 89 for 40, 50, 60 or 70 %; bit 7: generated furigana hidden")]];
     s8 characterSpacing;
     u8 wordSpacingPercent;
-    u8 hyphenationPatterns;
+    bool hyphenationPatterns;
+    u32 extraFontsKey [[comment("Publisher fonts, and the companion of a font without Latin letters")]];
 
     u16 pageCount;
     u32 pageLutOffset;
@@ -841,37 +898,25 @@ struct SectionBin {
 
     Page pages[pageCount];
 
-    u32 currentOffset = $;
-    if (currentOffset != pageLutOffset) {
-        std::warning(std::format("Page LUT offset mismatch: expected 0x{:X}, got 0x{:X}", pageLutOffset, currentOffset));
+    u32 pageLut[pageCount] @ pageLutOffset [[comment("Page data offsets")]];
+    AnchorMap anchorMap @ anchorMapOffset;
+    ParagraphLut paragraphLut @ paragraphLutOffset;
+    u16 listItemIndex[pageCount] @ listItemLutOffset;
+
+    u32 visibleChars @ visibleTextLutOffset - 8 [[comment("Chapter text length, 0 in a partial file")]];
+    u32 readableChars @ visibleTextLutOffset - 4;
+    u32 visibleTextOffset[pageCount] @ visibleTextLutOffset;
+    if (version == PARTIAL_VERSION) {
+        u32 bytesConsumed @ visibleTextLutOffset + pageCount * 4;
+        u32 totalBytes @ visibleTextLutOffset + pageCount * 4 + 4;
     }
 
-    u32 pageLut[pageCount] [[comment("Page data offsets")]];
-
-    if (anchorMapOffset != 0) {
-        AnchorMap anchorMap @ anchorMapOffset;
-    }
-
-    if (paragraphLutOffset != 0) {
-        ParagraphLut paragraphLut @ paragraphLutOffset;
-    }
-
-    if (listItemLutOffset != 0 && paragraphLutOffset != 0) {
-        u16 listItemIndex[paragraphLut.count] @ listItemLutOffset;
-    }
-
-    if (visibleTextLutOffset != 0) {
-	u32 visibleTextOffset[pageCount] @ visibleTextLutOffset;
-    }
+    u32 footnoteTableOffset @ std::mem::size() - 4;
+    u16 footnoteCount @ footnoteTableOffset;
+    SectionFootnote footnotes[footnoteCount] @ footnoteTableOffset + 2;
 };
 
 SectionBin section @ 0x00;
-
-u32 fileSize = std::mem::size();
-u32 parsedSize = $;
-if (parsedSize != fileSize) {
-    std::warning(std::format("Unparsed data detected: {} bytes remaining at offset 0x{:X}", fileSize - parsedSize, parsedSize));
-}
 ```
 
 ## `html/<spine>.html` (unpacked chapter HTML)
