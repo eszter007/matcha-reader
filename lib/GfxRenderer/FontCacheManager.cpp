@@ -256,11 +256,13 @@ void FontCacheManager::recordText(const char* text, int fontId, EpdFontFamily::S
 
   const uint8_t resolvedStyle = resolveScanStyle(fontId, style);
   const uint8_t group = fontSlot * 4 + resolvedStyle;
+  const bool smallCaps = EpdFontFamily::isSmallCaps(style);
   const unsigned char* cursor = reinterpret_cast<const unsigned char*>(text);
   while (*cursor) {
-    const uint32_t codepoint = utf8NextCodepoint(&cursor);
+    uint32_t codepoint = utf8NextCodepoint(&cursor);
     if (codepoint == 0) break;
-    if (shaping::isPositionToken(codepoint)) continue;  // modifies the next glyph; has no glyph of its own
+    if (smallCaps) codepoint = utf8SmallCapsUpper(codepoint);  // small caps draw the capital
+    if (shaping::isPositionToken(codepoint)) continue;         // modifies the next glyph; has no glyph of its own
 
     const uint32_t packed = (static_cast<uint32_t>(fontSlot) << SCAN_FONT_SHIFT) |
                             (static_cast<uint32_t>(resolvedStyle) << SCAN_STYLE_SHIFT) | codepoint;

@@ -180,6 +180,12 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 134 (fork numbering)
+
+Binary layout unchanged. In a font drawn at a fixed scale (built-in Noto Serif at 16 and 18 pt, an SD card font that
+lacks some kanji), `font-variant: small-caps` words are laid out with the width of their small capitals. They had the
+width of the lowercase letters. Cached pages are rebuilt.
+
 ### Version 133 (fork numbering)
 
 Binary layout unchanged. Under `white-space: pre` or `pre-wrap` a line end in a table is a space, as under
