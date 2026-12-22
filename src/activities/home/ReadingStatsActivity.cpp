@@ -3,6 +3,7 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <I18n.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <cmath>
@@ -171,7 +172,9 @@ bool ReadingStatsActivity::handleCalendarTap() {
 
 // Replaces this screen, so the stats tables are freed before WiFi and TLS need the heap.
 void ReadingStatsActivity::startRefresh() {
-  activityManager.replaceActivity(std::make_unique<StatsSyncActivity>(renderer, mappedInput));
+  auto sync = makeUniqueNoThrow<StatsSyncActivity>(renderer, mappedInput);
+  if (!sync) return showLowMemory();
+  activityManager.replaceActivity(std::move(sync));
 }
 
 void ReadingStatsActivity::loop() {

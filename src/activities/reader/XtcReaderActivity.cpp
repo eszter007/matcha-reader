@@ -196,11 +196,11 @@ void XtcReaderActivity::launchMenu() {
   // imageReaderMinimal=true builds the compact XTC menu (chapter-if-present, Go-to-page,
   // bookmarks, screenshot, clear cache). hasFootnotes is repurposed as "has chapters" there.
   startActivityForResult(
-      std::make_unique<EpubReaderMenuActivity>(renderer, mappedInput, xtc->getTitle(), curPage, totalPages,
-                                               bookProgressPercent, SETTINGS.orientation, /*hasFootnotes=*/hasChapters,
-                                               /*hasBookmarks=*/!bookmarks.empty(), /*hasWordLookup=*/false,
-                                               /*verticalEnabled=*/false, /*furiganaEnabled=*/true,
-                                               /*hasPageText=*/false, /*imageReaderMinimal=*/true),
+      makeUniqueNoThrow<EpubReaderMenuActivity>(renderer, mappedInput, xtc->getTitle(), curPage, totalPages,
+                                                bookProgressPercent, SETTINGS.orientation, /*hasFootnotes=*/hasChapters,
+                                                /*hasBookmarks=*/!bookmarks.empty(), /*hasWordLookup=*/false,
+                                                /*verticalEnabled=*/false, /*furiganaEnabled=*/true,
+                                                /*hasPageText=*/false, /*imageReaderMinimal=*/true),
       [this](const ActivityResult& result) {
         if (!result.isCancelled) {
           const auto& menu = std::get<MenuResult>(result.data);

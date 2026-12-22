@@ -2,6 +2,7 @@
 
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Memory.h>
 
 #include <array>
 #include <memory>
@@ -57,8 +58,8 @@ bool TranslationSettingsActivity::handleCustomInput() {
 void TranslationSettingsActivity::editCustomModel() {
   const std::string current = gemini::readModel();
   startActivityForResult(
-      std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_GEMINI_MODEL),
-                                              current.empty() ? "gemini-" : current, 63, InputType::Text),
+      makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_GEMINI_MODEL),
+                                               current.empty() ? "gemini-" : current, 63, InputType::Text),
       [this](const ActivityResult& result) {
         if (!result.isCancelled) {
           gemini::writeModel(std::get<KeyboardResult>(result.data).text);
@@ -68,9 +69,9 @@ void TranslationSettingsActivity::editCustomModel() {
 }
 
 void TranslationSettingsActivity::editCustomLanguage() {
-  startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_XLAT_CUSTOM_LANGUAGE),
-                                                                 gemini::readCustomLanguage(),
-                                                                 gemini::CUSTOM_LANGUAGE_MAX, InputType::Text),
+  startActivityForResult(makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_XLAT_CUSTOM_LANGUAGE),
+                                                                  gemini::readCustomLanguage(),
+                                                                  gemini::CUSTOM_LANGUAGE_MAX, InputType::Text),
                          [this](const ActivityResult& result) {
                            if (!result.isCancelled)
                              gemini::writeCustomLanguage(std::get<KeyboardResult>(result.data).text);
@@ -84,8 +85,8 @@ void TranslationSettingsActivity::activateIndex(const int index) {
   if (index == IDX_KEY) {
     std::string current;
     gemini::readKey(current);
-    startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_GEMINI_API_KEY),
-                                                                   current, 191, InputType::Text),
+    startActivityForResult(makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_GEMINI_API_KEY),
+                                                                    current, 191, InputType::Text),
                            [this](const ActivityResult& result) {
                              if (!result.isCancelled) gemini::writeKey(std::get<KeyboardResult>(result.data).text);
                              requestUpdate();

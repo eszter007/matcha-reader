@@ -1687,7 +1687,7 @@ void EpubReaderActivity::openReaderMenu() {
   char jumpBackTarget[8];
   places_.formatJumpBackTarget(jumpBackTarget, sizeof(jumpBackTarget));
   startActivityForResult(
-      std::make_unique<EpubReaderMenuActivity>(
+      makeUniqueNoThrow<EpubReaderMenuActivity>(
           renderer, mappedInput, epub->getTitle(), currentPage, totalPages, bookProgressPercent, SETTINGS.orientation,
           hasFootnotes, !bookmarks_.empty(), hasWordLookup, useVerticalText(), useFurigana(), hasPageText,
           /*imageReaderMinimal=*/false, /*mangaMode=*/false,
@@ -1888,11 +1888,15 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       // and the next render's section-cache parameter check rebuilds the layout if needed.
       // Book Language comes back in a MenuResult, read via get_if since ReaderSettingsActivity
       // sets none when it showed no such row.
-      auto readerSettings = std::make_unique<ReaderSettingsActivity>(
+      auto readerSettings = makeUniqueNoThrow<ReaderSettingsActivity>(
           renderer, mappedInput, /*initialCategory=*/1,
           /*finishOnBack=*/true, bookSettings_.script(), bookSettings_.language(),
           /*mangaMode=*/false,
           /*hideMangaOnlySettings=*/true, StrId::STR_NONE_OPT, static_cast<int8_t>(bookSettings_.ownLanguage()));
+      if (!readerSettings) {
+        showLowMemory();
+        break;
+      }
       readerSettings->setBookTextProfile(bookSettings_.textProfile());
       readerSettings->setBookLayout(useVerticalText(), epub->pageProgressionRtl());
       readerSettings->setHyphenationPack(hyphpacks::packFor(epub->getLanguage()), epub->getPath());
@@ -1940,19 +1944,20 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
         RenderLock lock;
         if (section) dropSectionsKeepingPosition();
       }
-      startActivityForResult(std::make_unique<ChapterListActivity>(renderer, mappedInput,
-                                                                   std::make_unique<EpubChapterSource>(epub, tocIdx)),
-                             [this](const ActivityResult& result) {
-                               if (result.isCancelled) {
-                                 openReaderMenu();
-                                 return;
-                               }
-                               const auto& chapterResult = std::get<ChapterResult>(result.data);
-                               rememberJumpOrigin();
-                               RenderLock lock(*this);
+      auto chapters = makeUniqueNoThrow<EpubChapterSource>(epub, tocIdx);
+      startActivityForResult(
+          chapters ? makeUniqueNoThrow<ChapterListActivity>(renderer, mappedInput, std::move(chapters)) : nullptr,
+          [this](const ActivityResult& result) {
+            if (result.isCancelled) {
+              openReaderMenu();
+              return;
+            }
+            const auto& chapterResult = std::get<ChapterResult>(result.data);
+            rememberJumpOrigin();
+            RenderLock lock(*this);
 
-                               moveTo(chapterResult.spineIndex, PlaceToOpen::atLink(chapterResult.anchor));
-                             });
+            moveTo(chapterResult.spineIndex, PlaceToOpen::atLink(chapterResult.anchor));
+          });
       break;
     }
     case EpubReaderMenuActivity::MenuAction::FOOTNOTES: {
@@ -1976,15 +1981,16 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
         position = chapterPosition();
       }
       const int initialPercent = bookPercentFor(position);
-      startActivityForResult(std::make_unique<EpubReaderPercentSelectionActivity>(renderer, mappedInput, initialPercent,
-                                                                                  /*scrubOnEnter=*/shownPageHasImages_),
-                             [this](const ActivityResult& result) {
-                               if (result.isCancelled) {
-                                 openReaderMenu();
-                               } else {
-                                 jumpToPercent(std::get<PercentResult>(result.data).percent);
-                               }
-                             });
+      startActivityForResult(
+          makeUniqueNoThrow<EpubReaderPercentSelectionActivity>(renderer, mappedInput, initialPercent,
+                                                                /*scrubOnEnter=*/shownPageHasImages_),
+          [this](const ActivityResult& result) {
+            if (result.isCancelled) {
+              openReaderMenu();
+            } else {
+              jumpToPercent(std::get<PercentResult>(result.data).percent);
+            }
+          });
       break;
     }
     case EpubReaderMenuActivity::MenuAction::DICTIONARY: {
@@ -1995,7 +2001,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
     case EpubReaderMenuActivity::MenuAction::DISPLAY_QR: {
       const std::string pageText = currentPageText();
       if (!pageText.empty()) {
-        startActivityForResult(std::make_unique<QrDisplayActivity>(renderer, mappedInput, pageText),
+        startActivityForResult(makeUniqueNoThrow<QrDisplayActivity>(renderer, mappedInput, pageText),
                                [this](const ActivityResult& result) {});
         break;
       }
@@ -2046,9 +2052,9 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
     }
     case EpubReaderMenuActivity::MenuAction::BOOKMARKS: {
       updateBookTotals(lastViewportWidth, lastViewportHeight);
-      startActivityForResult(std::make_unique<EpubReaderBookmarksActivity>(renderer, mappedInput, epub, epub->getPath(),
-                                                                           /*scrubOnEnter=*/shownPageHasImages_,
-                                                                           BookmarkPercentFn{this, &bookmarkPercent}),
+      startActivityForResult(makeUniqueNoThrow<EpubReaderBookmarksActivity>(
+                                 renderer, mappedInput, epub, epub->getPath(),
+                                 /*scrubOnEnter=*/shownPageHasImages_, BookmarkPercentFn{this, &bookmarkPercent}),
                              progressChangeResultHandler);
       break;
     }
@@ -2215,9 +2221,13 @@ bool EpubReaderActivity::launchKOReaderSync(const bool withClockAndInsights) {
   // and drains that outbox; a failed join exits back to the reader with the
   // events still queued.
   if (!KOREADER_STORE.hasCredentials()) {
-    activityManager.replaceActivity(std::make_unique<KOReaderSyncActivity>(
-        renderer, mappedInput, epub->getPath(), getCurrentPosition(), SavedProgressPosition{}, "",
-        /*pluginEventsOnly=*/true));
+    auto sync = makeUniqueNoThrow<KOReaderSyncActivity>(renderer, mappedInput, epub->getPath(), getCurrentPosition(),
+                                                        SavedProgressPosition{}, "", /*pluginEventsOnly=*/true);
+    if (sync) {
+      activityManager.replaceActivity(std::move(sync));
+    } else {
+      showLowMemory();
+    }
     return true;
   }
 
@@ -5394,7 +5404,8 @@ void EpubReaderActivity::openTranslationFor(std::string text, const StrId title)
     glyphWarm_.releaseAll();
   }
   auto translation =
-      std::make_unique<EpubReaderTranslationActivity>(renderer, mappedInput, std::move(text), "", false, title);
+      makeUniqueNoThrow<EpubReaderTranslationActivity>(renderer, mappedInput, std::move(text), "", false, title);
+  if (!translation) return showLowMemory();
   translation->setPageTurnReversed(useReversedPageTurn());
   startActivityForResult(std::move(translation), [this](const ActivityResult&) { requestUpdate(); });
 }
@@ -5422,8 +5433,9 @@ void EpubReaderActivity::openFootnotesPanel() {
   if (startIndex < 0) return;
   lock.unlock();
 
-  auto footnotes = std::make_unique<EpubReaderFootnotesActivity>(renderer, mappedInput, pageLinks_.panelList(),
-                                                                 epub.get(), currentSpineIndex, startIndex);
+  auto footnotes = makeUniqueNoThrow<EpubReaderFootnotesActivity>(renderer, mappedInput, pageLinks_.panelList(),
+                                                                  epub.get(), currentSpineIndex, startIndex);
+  if (!footnotes) return showLowMemory();
   footnotes->setPageTurnReversed(useReversedPageTurn());
   startActivityForResult(std::move(footnotes), [this](const ActivityResult& result) {
     if (!result.isCancelled) {
@@ -5771,9 +5783,10 @@ void EpubReaderActivity::openTextSettingsFromPanel() {
   dropSectionsKeepingPosition();  // room for the picker; reloaded on return
   bookSettings_.rememberTextProfile();
   auto textSettings =
-      std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
-                                             bookSettings_.textProfile(), bookSettings_.script(), useVerticalText(),
-                                             /*editStoredProfile=*/false, epub->pageProgressionRtl());
+      makeUniqueNoThrow<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
+                                              bookSettings_.textProfile(), bookSettings_.script(), useVerticalText(),
+                                              /*editStoredProfile=*/false, epub->pageProgressionRtl());
+  if (!textSettings) return showLowMemory();
   textSettings->setHyphenationPack(hyphpacks::packFor(epub->getLanguage()), epub->getPath());
   textSettings->setBookFontOffered(bookHasFonts_);
   startActivityForResult(std::move(textSettings), [this](const ActivityResult&) {

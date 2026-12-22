@@ -4,6 +4,7 @@
 #include <HalClock.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_mac.h>
@@ -360,20 +361,20 @@ void WifiSelectionActivity::selectNetwork(const int index) {
 
 void WifiSelectionActivity::promptPasswordEntry() {
   // Show password entry
-  state = WifiSelectionState::PASSWORD_ENTRY;
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_ENTER_WIFI_PASSWORD),
+                                                           "",  // No initial text
+                                                           64,  // Max password length
+                                                           InputType::Text);
   // Don't allow screen updates while changing activity
-  startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_ENTER_WIFI_PASSWORD),
-                                                                 "",  // No initial text
-                                                                 64,  // Max password length
-                                                                 InputType::Text),
-                         [this](const ActivityResult& result) {
-                           if (result.isCancelled) {
-                             state = WifiSelectionState::NETWORK_LIST;
-                           } else {
-                             enteredPassword = std::get<KeyboardResult>(result.data).text;
-                             // state will be updated in next loop iteration
-                           }
-                         });
+  state = keyboard ? WifiSelectionState::PASSWORD_ENTRY : WifiSelectionState::NETWORK_LIST;
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
+    if (result.isCancelled) {
+      state = WifiSelectionState::NETWORK_LIST;
+    } else {
+      enteredPassword = std::get<KeyboardResult>(result.data).text;
+      // state will be updated in next loop iteration
+    }
+  });
 }
 
 void WifiSelectionActivity::promptHiddenSsid() {
@@ -383,23 +384,23 @@ void WifiSelectionActivity::promptHiddenSsid() {
   enteredPassword.clear();
   autoConnecting = false;
 
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_ENTER_WIFI_SSID),
+                                                           "",  // No initial text
+                                                           32,  // Max SSID length (IEEE 802.11: 32 bytes)
+                                                           InputType::Text);
   // Suppress rendering during the activity transition (see render()).
-  state = WifiSelectionState::HIDDEN_SSID_ENTRY;
-  startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_ENTER_WIFI_SSID),
-                                                                 "",  // No initial text
-                                                                 32,  // Max SSID length (IEEE 802.11: 32 bytes)
-                                                                 InputType::Text),
-                         [this](const ActivityResult& result) {
-                           if (result.isCancelled) {
-                             state = WifiSelectionState::NETWORK_LIST;
-                             return;
-                           }
-                           selectedSSID = std::get<KeyboardResult>(result.data).text;
-                           if (selectedSSID.empty()) {
-                             state = WifiSelectionState::NETWORK_LIST;
-                           }
-                           // Otherwise stay in HIDDEN_SSID_ENTRY; loop() continues the flow.
-                         });
+  state = keyboard ? WifiSelectionState::HIDDEN_SSID_ENTRY : WifiSelectionState::NETWORK_LIST;
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
+    if (result.isCancelled) {
+      state = WifiSelectionState::NETWORK_LIST;
+      return;
+    }
+    selectedSSID = std::get<KeyboardResult>(result.data).text;
+    if (selectedSSID.empty()) {
+      state = WifiSelectionState::NETWORK_LIST;
+    }
+    // Otherwise stay in HIDDEN_SSID_ENTRY; loop() continues the flow.
+  });
 }
 
 bool WifiSelectionActivity::hasAttemptedAutoSsid(const std::string& ssid) const {

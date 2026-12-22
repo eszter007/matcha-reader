@@ -139,14 +139,12 @@ void OpdsServerListActivity::handleSelection() {
     if (nav.selected < serverCount) {
       const auto* server = OPDS_STORE.getServer(static_cast<size_t>(nav.selected));
       if (server) {
-        activityManager.replaceActivity(std::make_unique<OpdsBookBrowserActivity>(renderer, mappedInput, *server));
+        auto browser = makeUniqueNoThrow<OpdsBookBrowserActivity>(renderer, mappedInput, *server);
+        if (!browser) return showLowMemory();
+        activityManager.replaceActivity(std::move(browser));
       }
     } else {
       auto editor = makeUniqueNoThrow<OpdsSettingsActivity>(renderer, mappedInput, -1);
-      if (!editor) {
-        LOG_ERR("OPS", "OOM: OPDS settings activity");
-        return;
-      }
       startActivityForResult(std::move(editor), [this](const ActivityResult&) {
         OPDS_STORE.loadFromFile();
         rebuildRowItems();
@@ -168,8 +166,8 @@ void OpdsServerListActivity::handleSelection() {
       }
     };
     startActivityForResult(
-        std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_OPDS_DOWNLOAD_FOLDER),
-                                                std::string(SETTINGS.opdsDownloadFolder), 63, InputType::Text),
+        makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_OPDS_DOWNLOAD_FOLDER),
+                                                 std::string(SETTINGS.opdsDownloadFolder), 63, InputType::Text),
         folderHandler);
     return;
   }
@@ -196,9 +194,9 @@ void OpdsServerListActivity::handleSelection() {
   };
 
   if (nav.selected < serverCount) {
-    startActivityForResult(std::make_unique<OpdsSettingsActivity>(renderer, mappedInput, nav.selected), resultHandler);
+    startActivityForResult(makeUniqueNoThrow<OpdsSettingsActivity>(renderer, mappedInput, nav.selected), resultHandler);
   } else {
-    startActivityForResult(std::make_unique<OpdsSettingsActivity>(renderer, mappedInput, -1), resultHandler);
+    startActivityForResult(makeUniqueNoThrow<OpdsSettingsActivity>(renderer, mappedInput, -1), resultHandler);
   }
 }
 

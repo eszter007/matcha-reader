@@ -745,6 +745,7 @@ struct EpubReaderActivity : Activity {
     panelStart = activity->start;
   }
   bool useReversedPageTurn() const { return false; }
+  void showLowMemory() {}
   bool textAtPoint(int, int, int, bool*) { return false; }
   void openDictionaryWordSelect(bool, int, int) {}
 

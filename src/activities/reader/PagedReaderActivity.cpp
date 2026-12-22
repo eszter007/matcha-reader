@@ -118,8 +118,8 @@ void PagedReaderActivity::launchPercentJump() {
   const uint32_t count = hasBook() ? pageCount() : 0;
   if (count == 0) return;
   const int initialPercent = static_cast<int>((currentPage + 1) * 100 / count);
-  startActivityForResult(std::make_unique<EpubReaderPercentSelectionActivity>(renderer, mappedInput, initialPercent,
-                                                                              /*scrubOnEnter=*/true),
+  startActivityForResult(makeUniqueNoThrow<EpubReaderPercentSelectionActivity>(renderer, mappedInput, initialPercent,
+                                                                               /*scrubOnEnter=*/true),
                          [this, initialPercent](const ActivityResult& result) {
                            // The picker opens at the end of the visible page, which maps to the next page.
                            const int percent =
@@ -139,9 +139,9 @@ bool PagedReaderActivity::handlePagedMenuAction(const EpubReaderMenuActivity::Me
         launchPercentJump();
         return true;
       }
+      auto source = makeUniqueNoThrow<PageChapterSource>(std::move(list), currentPage);
       startActivityForResult(
-          std::make_unique<ChapterListActivity>(renderer, mappedInput,
-                                                std::make_unique<PageChapterSource>(std::move(list), currentPage)),
+          source ? makeUniqueNoThrow<ChapterListActivity>(renderer, mappedInput, std::move(source)) : nullptr,
           [this](const ActivityResult& result) {
             if (!result.isCancelled && hasBook()) {
               const uint32_t target = std::get<PageResult>(result.data).page;
@@ -160,14 +160,15 @@ bool PagedReaderActivity::handlePagedMenuAction(const EpubReaderMenuActivity::Me
       return true;
     case MenuAction::BOOKMARKS:
       if (!hasBook()) return true;
-      startActivityForResult(std::make_unique<MangaBookmarksActivity>(renderer, mappedInput, positionKey(), chapters()),
-                             [this](const ActivityResult& result) {
-                               if (!result.isCancelled && hasBook()) {
-                                 const uint32_t target = std::get<PageResult>(result.data).page;
-                                 if (target < pageCount()) goToPage(target);
-                               }
-                               requestUpdate();
-                             });
+      startActivityForResult(
+          makeUniqueNoThrow<MangaBookmarksActivity>(renderer, mappedInput, positionKey(), chapters()),
+          [this](const ActivityResult& result) {
+            if (!result.isCancelled && hasBook()) {
+              const uint32_t target = std::get<PageResult>(result.data).page;
+              if (target < pageCount()) goToPage(target);
+            }
+            requestUpdate();
+          });
       return true;
     case MenuAction::SCREENSHOT:
       pendingScreenshot = true;
