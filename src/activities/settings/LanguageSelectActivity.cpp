@@ -103,12 +103,18 @@ void LanguageSelectActivity::downloadPack(const Language target) {
     LOG_ERR("LANG", "OOM: LanguagePackDownloadActivity");
     return;
   }
+  {
+    // The download screen drops the language pack these labels point into, and this list can be
+    // drawn once more before the handler below runs.
+    RenderLock lock(*this);
+    for (auto& item : rowItems) item.value = nullptr;
+    if (updateRow) rowItems[0].label = "";
+  }
   startActivityForResult(std::move(download), [this](const ActivityResult& result) {
     // Leaving the download screen normally restarts the device to free the
     // Wi-Fi heap, so this runs only when it did not. A switched language
     // leaves, as a direct pick does: the rows were built for the old one.
     if (result.isCancelled) {
-      // The download screen dropped the language pack these labels point into.
       RenderLock lock(*this);
       nav.selected = nav.selected - updateRow;
       buildRows();
