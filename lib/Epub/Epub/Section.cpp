@@ -1455,7 +1455,7 @@ std::optional<uint16_t> Section::getPageForListItemIndex(const uint16_t liIndex)
   return resultPage;
 }
 
-bool Section::loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) {
+bool Section::loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const {
   out.clear();
   HalFile f;
   return openCommittedFile(f) && readFootnoteTable(f, out);

@@ -16,9 +16,13 @@ add_custom_command(
 
 add_executable(ReaderClippingsTest
   ReaderClippingsTest.cpp
+  PageTapTextTest.cpp
+  ReaderPageLinksTest.cpp
   ${I18N_GEN_DIR}/I18nKeys.h
   ${REPO_ROOT}/src/ClippingStore.cpp
   ${REPO_ROOT}/src/activities/reader/ReaderClippings.cpp
+  ${REPO_ROOT}/src/activities/reader/ReaderPageLinks.cpp
+  ${REPO_ROOT}/src/activities/reader/PageTapText.cpp
   ${REPO_ROOT}/src/activities/reader/VerticalClipCells.cpp
   ${REPO_ROOT}/lib/Epub/Epub/BookFontMap.cpp
   ${REPO_ROOT}/lib/Epub/Epub/CjkBreaks.cpp

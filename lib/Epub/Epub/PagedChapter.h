@@ -2,7 +2,10 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "FootnoteEntry.h"
 
 // What a chapter laid out into pages knows in either reading direction. Section (horizontal) and
 // VerticalSection (vertical) answer these the same way, so the reader asks the open chapter without
@@ -23,6 +26,9 @@ class PagedChapter {
   virtual uint16_t estimatedTotalPages() const = 0;
   // pages[i] is the page of anchors[i], or -1 if it is not laid out yet or not in the chapter.
   virtual void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const = 0;
+  // The chapter's footnotes with the page of each, in document order, from its saved file. False, and an
+  // empty list, when there is no such list or it cannot be read.
+  virtual bool loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const = 0;
 
  protected:
   PagedChapter() = default;

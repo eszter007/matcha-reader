@@ -25,7 +25,6 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <StaticMutex.h>
 #include <TrustedTime.h>
 #include <Utf8.h>
 #include <VectorFontSupport.h>
@@ -40,7 +39,6 @@
 #include <functional>
 #include <iterator>
 #include <limits>
-#include <mutex>
 #include <numeric>
 #include <optional>
 
@@ -75,23 +73,19 @@
 #include "SdCardFont.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
-#include "VerticalClipCells.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/DictionaryDownloadActivity.h"
 #include "activities/settings/HyphenationPackDownloadActivity.h"
 #include "activities/settings/ReaderSettingsActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "activities/util/ConfirmationActivity.h"
-#include "clippings/ClippingText.h"
-#include "clippings/ClippingWordFont.h"
 #include "components/CoverCache.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sync/SyncEngine.h"
-#include "util/BookInsights.h"
-#include "util/BookProgress.h"
 #include "util/BookmarkUtil.h"
 #include "util/CjkScript.h"
+#include "util/FinishedBookFolder.h"
 #include "util/PageGlyphSnapshot.h"
 #if CROSSPOINT_VECTOR_FONTS
 #include <TtfEpdFont.h>
@@ -125,10 +119,6 @@ bool aheadOf(const CrossPointPosition& remote, const SavedSpot& saved) {
 // The toolbar's page snapshot is a convenience (closing the toolbar redraws without re-rendering);
 // it is skipped rather than taken when it would leave the next render short.
 constexpr size_t OVERLAY_SNAPSHOT_HEADROOM = 16 * 1024;
-
-// Guards the page links and their margins: the render task refills them with each page, and a tap
-// reads them on the main loop without waiting for a render. One reader is open at a time.
-StaticMutex pageLinksMutex;
 }  // namespace
 
 namespace {
@@ -183,17 +173,6 @@ int shownBookPercent(const float percent) {
   return percent >= 100.0f ? 100 : std::clamp(static_cast<int>(percent + 0.5f), 0, 99);
 }
 
-// SD card folder finished books are moved into. Single source of truth for the path.
-// constexpr ⇒ lives in flash .rodata, no DRAM cost.
-constexpr char READ_FOLDER[] = "/read";
-
-// True if path is inside READ_FOLDER (starts with "<READ_FOLDER>/"). Non-allocating so
-// it is cheap to call from loop(), and avoids reintroducing a separate "/Read/" literal.
-bool isInReadFolder(const std::string& path) {
-  constexpr size_t n = sizeof(READ_FOLDER) - 1;  // length of "/Read" (excludes NUL)
-  return path.size() > n && path.compare(0, n, READ_FOLDER) == 0 && path[n] == '/';
-}
-
 struct ProgressRange {
   float start;
   float end;
@@ -231,89 +210,6 @@ bool bookmarkMatchesProgress(const void* ctx, const BookmarkEntry& bookmark) {
   const float bookmarkProgress = std::clamp(bookmark.percentage, 0.0f, 1.0f);
   return bookmarkProgress + bookmarkProgressEpsilon >= at->pageRange.start &&
          bookmarkProgress - bookmarkProgressEpsilon <= at->pageRange.end;
-}
-
-// Pick a non-colliding destination path inside /Read/ for a finished book.
-// Mirrors the suffixing scheme used elsewhere: "name.epub" -> "name (2).epub", etc.
-std::string buildReadFolderDestination(const std::string& srcPath) {
-  const size_t lastSlash = srcPath.rfind('/');
-  const std::string filename = (lastSlash != std::string::npos) ? srcPath.substr(lastSlash + 1) : srcPath;
-
-  Storage.mkdir(READ_FOLDER);
-  std::string dstPath = std::string(READ_FOLDER) + "/" + filename;
-  if (!Storage.exists(dstPath.c_str())) {
-    return dstPath;
-  }
-
-  const size_t dotPos = filename.rfind('.');
-  const std::string base = (dotPos != std::string::npos) ? filename.substr(0, dotPos) : filename;
-  const std::string ext = (dotPos != std::string::npos) ? filename.substr(dotPos) : "";
-  int suffix = 2;
-  do {
-    dstPath = std::string(READ_FOLDER) + "/" + base + " (" + std::to_string(suffix) + ")" + ext;
-    suffix++;
-  } while (Storage.exists(dstPath.c_str()) && suffix < 100);
-  return dstPath;
-}
-
-// Relocate a finished book and its cache dir into /read/, keep it in recents by
-// repointing its entry to the new path, and repoint the resume pointer too.
-// On rename failure: LOG_ERR and leave everything in place (no UI alert subsystem here).
-void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string& dstPath,
-                                  const std::string& oldCachePath) {
-  LOG_INF("ERS", "Moving finished epub: %s -> %s", srcPath.c_str(), dstPath.c_str());
-  if (!ClippingStore::moveBook(srcPath, dstPath)) {
-    LOG_ERR("ERS", "Failed to move finished book and clippings to '/Read' folder");
-    return;
-  }
-
-  // Sidecars travel with the book: a protected book separated from its key no
-  // longer opens, and sync reads the plugin metadata next to the book. A failed
-  // move rolls everything back.
-  static constexpr const char* SIDECARS[] = {".key", ".rights", ".meta.json"};
-  for (size_t i = 0; i < std::size(SIDECARS); i++) {
-    const std::string from = srcPath + SIDECARS[i];
-    if (!Storage.exists(from.c_str())) continue;
-    const std::string to = dstPath + SIDECARS[i];
-    if (Storage.rename(from.c_str(), to.c_str())) continue;
-    LOG_ERR("ERS", "Failed to move sidecar %s -> %s", from.c_str(), to.c_str());
-    for (size_t j = 0; j < i; j++) {
-      Storage.rename((dstPath + SIDECARS[j]).c_str(), (srcPath + SIDECARS[j]).c_str());
-    }
-    if (!Storage.rename(dstPath.c_str(), srcPath.c_str())) {
-      LOG_ERR("ERS", "Failed to restore epub after sidecar move failure: %s -> %s", dstPath.c_str(), srcPath.c_str());
-    }
-    return;
-  }
-
-  // The cache folder name includes the path hash, so it must be re-keyed.
-  // A rename target: no old-style folder at dstPath may be moved onto this name first.
-  const std::string newCachePath = bookCachePath(dstPath, dstPath);
-  bool cacheMoved = false;
-  if (!oldCachePath.empty() && Storage.exists(oldCachePath.c_str())) {
-    cacheMoved = Storage.rename(oldCachePath.c_str(), newCachePath.c_str());
-    if (!cacheMoved) {
-      LOG_ERR("ERS", "Failed to rename cache dir %s -> %s (non-fatal)", oldCachePath.c_str(), newCachePath.c_str());
-    }
-  }
-
-  // Bookmarks are stored under the book's path. Like the cache, a failed move
-  // is not fatal: the book is already in place.
-  const std::string oldBookmarkPath = BookmarkUtil::getBookmarkPath(srcPath);
-  const std::string newBookmarkPath = BookmarkUtil::getBookmarkPath(dstPath);
-  if (Storage.exists(oldBookmarkPath.c_str()) &&
-      (Storage.exists(newBookmarkPath.c_str()) || !Storage.rename(oldBookmarkPath.c_str(), newBookmarkPath.c_str()))) {
-    LOG_ERR("ERS", "Failed to move bookmarks %s -> %s (non-fatal)", oldBookmarkPath.c_str(), newBookmarkPath.c_str());
-  }
-
-  RECENT_BOOKS.updatePath(srcPath, dstPath, oldCachePath, cacheMoved ? newCachePath : oldCachePath);
-  // Insights are filed under the book path as well.
-  bookinsights::followMove(srcPath, dstPath);
-  syncEngine::sleepBookMoved(srcPath, dstPath);
-  if (APP_STATE.openEpubPath == srcPath) {
-    APP_STATE.openEpubPath = dstPath;
-    APP_STATE.saveToFile();
-  }
 }
 
 // A button contact is closed right now (HalGPIO::rawInputActive()). Input it cannot read stops the
@@ -611,9 +507,9 @@ void EpubReaderActivity::onReaderExit() {
   if (pendingReadFolderMove && epub) {
     const std::string srcPath = epub->getPath();
     const std::string oldCachePath = epub->getCachePath();
-    const std::string dstPath = buildReadFolderDestination(srcPath);
+    const std::string dstPath = finishedbooks::freePathFor(srcPath);
     epub.reset();  // release the Epub (and any open handles) before renaming on the SD card
-    moveFinishedBookToReadFolder(srcPath, dstPath, oldCachePath);
+    finishedbooks::move(srcPath, dstPath, oldCachePath);
   } else {
     epub.reset();
   }
@@ -1316,7 +1212,7 @@ void EpubReaderActivity::trackFinishedBook(const bool atEndOfBook) {
   // finished). If removeReadBooksFromRecents also fired, RecentBooksStore::updatePath in the
   // move path becomes a safe no-op since the entry was already removed.
   if (atEndOfBook) {
-    pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
+    pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !finishedbooks::isInside(epub->getPath());
   } else {
     pendingReadFolderMove = false;
   }
@@ -1504,14 +1400,8 @@ bool EpubReaderActivity::handlePageTap(const bool atEndOfBook, const bool tapLoo
   int touchY = 0;
   if (!atEndOfBook && SETTINGS.touchReaderControls && mappedInput.hasTouch() &&
       mappedInput.wasScreenTapped(touchX, touchY)) {
-    char href[FOOTNOTE_HREF_LEN] = {};
-    {
-      const std::lock_guard<StaticMutex> guard(pageLinksMutex);
-      const auto* link = EpubReaderUtils::linkAtPoint(currentPageLinks, touchX, touchY, currentPageLinkMarginLeft,
-                                                      currentPageLinkMarginTop);
-      if (link) snprintf(href, sizeof(href), "%s", link->href);
-    }
-    if (href[0] != '\0') {
+    char href[FOOTNOTE_HREF_LEN];
+    if (pageLinks_.hrefAt(touchX, touchY, href)) {
       navigateToHref(href, true);
       haptic_feedback::touchAction();
       return true;
@@ -3008,9 +2898,9 @@ bool EpubReaderActivity::loadHorizontalChapter(const ReaderRenderSpec& renderSpe
     return false;
   }
 
-  section->loadSectionFootnotes(sectionFootnotes);
-  if (!sectionFootnotes.empty()) {
-    LOG_DBG("ERS", "Chapter footnotes: %u", static_cast<unsigned>(sectionFootnotes.size()));
+  pageLinks_.loadChapterNotes(*section);
+  if (const size_t notes = pageLinks_.chapterNoteCount(); notes > 0) {
+    LOG_DBG("ERS", "Chapter footnotes: %u", static_cast<unsigned>(notes));
   }
 
   placeHorizontalPage(textTarget);
@@ -3364,7 +3254,7 @@ bool EpubReaderActivity::openVerticalSection() {
   }
   // The layout needs the memory; the chapter's own list is read when it is needed
   // (refreshSectionFootnotesIfBuilt).
-  releaseFootnoteLists();
+  pageLinks_.release();
   return true;
 }
 
@@ -3660,10 +3550,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   if (paintOwedOverlay()) return;
   // Cleared before the epub guard: a page without links must not leave the previous
   // page's rectangles tappable. A vertical page may stay on screen: renderVerticalPage() clears those.
-  if (!verticalSection) {
-    const std::lock_guard<StaticMutex> guard(pageLinksMutex);
-    currentPageLinks.clear();
-  }
+  if (!verticalSection) pageLinks_.clearLinks();
   // The book did not open: the only thing to draw is the dialog saying why.
   if (loadFailurePopup.isActive()) {
     renderer.clearScreen();
@@ -3972,11 +3859,7 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
     pageBufferStale = renderer.frameBufferContentsStale();
     return;
   }
-  {
-    const std::lock_guard<StaticMutex> guard(pageLinksMutex);
-    currentPageLinks.clear();
-  }
-  currentPageFootnotes.clear();
+  pageLinks_.clearPage();
   // A page drawn between build slices (the menu over it) is the early render's situation: the
   // build's working set is resident, so the glyph prewarm keeps the build-phase floor.
   duringEarlyBuildRender_ = stillBuilding;
@@ -4178,18 +4061,7 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
     // saveProgress and addBookmark can use it without reopening section.bin.
     currentPageVisibleOffset = p->visibleTextOffset;
 
-    // Collect footnotes from the loaded page
-    currentPageFootnotes = std::move(p->footnotes);
-    if (!currentPageFootnotes.empty()) {
-      LOG_DBG("ERS", "Page footnotes: %u (first '%s')", static_cast<unsigned>(currentPageFootnotes.size()),
-              currentPageFootnotes[0].number);
-    }
-    {
-      const std::lock_guard<StaticMutex> guard(pageLinksMutex);
-      currentPageLinks = std::move(p->links);
-      currentPageLinkMarginLeft = orientedMarginLeft;
-      currentPageLinkMarginTop = orientedMarginTop;
-    }
+    pageLinks_.take(*p, orientedMarginTop, orientedMarginLeft);
 
     const auto start = millis();
     const uint32_t currentKey =
@@ -4899,7 +4771,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     prewarm->endScanAndPrewarm();
   }
   // Measures words, so it needs the glyphs loaded above.
-  if (!grayscaleRefineOnly) recordTapLines(*page, fontId, orientedMarginTop, orientedMarginLeft);
+  if (!grayscaleRefineOnly) tapText_.record(renderer, *page, fontId, orientedMarginTop, orientedMarginLeft);
   times.prewarm = millis();
 
   // Black & White images: the page turns as plain B/W, images dither in the
@@ -5204,88 +5076,18 @@ void EpubReaderActivity::renderVerticalPageBody(const VerticalPage& vpage, const
   } else {
     block.render(renderer, effectiveReaderFontId(), marginLeft, marginTop, true);
   }
-  drawVerticalPageLinks(vpage, marginTop, marginLeft);
-}
-
-void EpubReaderActivity::releaseFootnoteLists() {
-  std::vector<FootnoteEntry>().swap(currentPageFootnotes);
-  std::vector<std::pair<uint16_t, FootnoteEntry>>().swap(sectionFootnotes);
-  std::vector<FootnoteEntry>().swap(footnotePanelEntries);
-  const std::lock_guard<StaticMutex> guard(pageLinksMutex);
-  std::vector<PageLink>().swap(currentPageLinks);
+  pageLinks_.draw(vpage, effectiveReaderFontId(), marginTop, marginLeft);
 }
 
 void EpubReaderActivity::collectVerticalPageLinks(const VerticalPage& vpage) {
-  {
-    const std::lock_guard<StaticMutex> guard(pageLinksMutex);
-    currentPageLinks.clear();
-  }
-  currentPageFootnotes.clear();
   // Without PSRAM the paused layout needs this memory; the kept page collects them when it is done.
   if (verticalSection && verticalSection->isBuilding() && !HalMemory::hasPsram()) {
-    releaseFootnoteLists();
+    pageLinks_.release();
     return;
   }
-  if (vpage.links.empty()) return;
-  constexpr size_t HEADROOM = 4 * 1024;
-  const auto fits = [](const size_t bytes) { return ESP.getMaxAllocHeap() >= bytes + HEADROOM; };
-  if (fits(vpage.links.size() * (sizeof(FootnoteEntry) + FOOTNOTE_HREF_LEN))) {
-    currentPageFootnotes.reserve(vpage.links.size());
-    for (const VerticalPageLink& link : vpage.links) {
-      if (link.entry.number[0] != '\0') currentPageFootnotes.push_back(link.entry);
-    }
-  }
-  if (!mappedInput.hasTouch()) return;
-
   int marginTop, marginLeft;
-  [[maybe_unused]] int marginRight, marginBottom;
-  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
-  {
-    const std::lock_guard<StaticMutex> guard(pageLinksMutex);
-    currentPageLinkMarginTop = marginTop + SETTINGS.screenMargin;
-    currentPageLinkMarginLeft = marginLeft + SETTINGS.screenMargin;
-  }
-  const int fontId = effectiveReaderFontId();
-  // An SD font measures a sideways run as 0 until its advances are loaded.
-  for (const VerticalGlyph& g : vpage.glyphs) {
-    if (g.linkId == 0 || g.renderKind != VerticalGlyph::RotatedRun) continue;
-    renderer.ensureSdCardFontReady(fontId, vpage.glyphTextStr(g).c_str(), static_cast<uint8_t>(1u << (g.style & 0x03)));
-  }
-  // One rectangle per column of a link.
-  size_t spans = 0;
-  forEachVerticalLinkSpan(renderer, vpage, fontId, 0, 0, &spans,
-                          [](void* ctx, const VerticalLinkSpan&) { ++*static_cast<size_t*>(ctx); });
-  spans = std::min<size_t>(spans, MAX_LINKS_PER_PAGE);
-  if (spans > currentPageLinks.capacity() && !fits(spans * sizeof(PageLink))) {
-    LOG_ERR("ERS", "Page links need %u bytes, maxAlloc=%u; not tappable",
-            static_cast<unsigned>(spans * sizeof(PageLink)), ESP.getMaxAllocHeap());
-    return;
-  }
-  const std::lock_guard<StaticMutex> guard(pageLinksMutex);
-  currentPageLinks.reserve(spans);
-  forEachVerticalLinkSpan(renderer, vpage, fontId, 0, 0, &currentPageLinks,
-                          [](void* ctx, const VerticalLinkSpan& span) {
-                            auto& links = *static_cast<std::vector<PageLink>*>(ctx);
-                            if (links.size() >= MAX_LINKS_PER_PAGE) return;
-                            PageLink& link = links.emplace_back();
-                            snprintf(link.href, sizeof(link.href), "%s", span.link->entry.href.c_str());
-                            link.x = static_cast<int16_t>(span.x);
-                            link.y = static_cast<int16_t>(span.y);
-                            link.width = span.width;
-                            link.height = span.height;
-                          });
-}
-
-void EpubReaderActivity::drawVerticalPageLinks(const VerticalPage& vpage, const int marginTop,
-                                               const int marginLeft) const {
-  if (vpage.links.empty()) return;
-  forEachVerticalLinkSpan(renderer, vpage, effectiveReaderFontId(), marginLeft, marginTop, &renderer,
-                          [](void* ctx, const VerticalLinkSpan& span) {
-                            // Left of the column, the side furigana and emphasis marks leave free.
-                            const int lineX = std::max(0, span.x - 2);
-                            static_cast<GfxRenderer*>(ctx)->drawLine(lineX, span.y, lineX, span.y + span.height - 1,
-                                                                     true);
-                          });
+  clippingMargins(marginTop, marginLeft);
+  pageLinks_.collect(vpage, effectiveReaderFontId(), marginTop, marginLeft, mappedInput.hasTouch());
 }
 
 bool EpubReaderActivity::imageWantsGrayPass(const std::string& imagePath) {
@@ -5568,67 +5370,16 @@ bool EpubReaderActivity::drawVerticalPageIntoBuffer() {
   return true;
 }
 
-void EpubReaderActivity::recordTapLines(const Page& page, const int fontId, const int marginTop, const int marginLeft) {
-  portENTER_CRITICAL(&tapLinesMux_);
-  tapLinesValid_ = false;
-  portEXIT_CRITICAL(&tapLinesMux_);
-
-  uint8_t count = 0;
-  for (const auto& element : page.elements) {
-    if (element->getTag() != TAG_PageLine) continue;
-    const auto& line = static_cast<const PageLine&>(*element);
-    const auto& block = line.getBlock();
-    if (!block || !block->valid()) continue;
-    int first = -1;
-    int last = -1;
-    for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      if (!clippingText::hasVisibleText(block->wordText(i))) continue;
-      if (first < 0) first = i;
-      last = i;
-    }
-    if (first < 0) continue;
-    if (count == MAX_TAP_LINES) return;  // stays invalid: textAtPoint scans the page itself
-    const auto wordRect = [&](const uint16_t i) {
-      const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-      const char* text = block->wordText(i);
-      const int width = clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), block->laidOutWord(i), style);
-      return clippingWordRect(renderer, fontId, line, i, marginTop, marginLeft, std::max(width, 0));
-    };
-    const Rect a = wordRect(static_cast<uint16_t>(first));
-    const Rect b = first == last ? a : wordRect(static_cast<uint16_t>(last));
-    tapLines_[count++] = {static_cast<int16_t>(a.x), static_cast<int16_t>(a.y), static_cast<int16_t>(b.x + b.width),
-                          static_cast<int16_t>(a.y + a.height)};
-  }
-  const auto slop = static_cast<int16_t>(renderer.getLineHeight(fontId) / 2);
-  portENTER_CRITICAL(&tapLinesMux_);
-  tapLineCount_ = count;
-  tapSlop_ = slop;
-  tapLinesValid_ = true;
-  portEXIT_CRITICAL(&tapLinesMux_);
-}
-
 bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, bool* const unknown) {
   if (unknown) *unknown = false;
   if (!verticalSection) {
     // The lines recorded when the page was drawn, so a tap during its refresh still counts. A
     // fingertip is not a stylus: up to half a line around a line of text is still on it, and the
     // word-select screen then picks the nearest word.
-    bool valid = false;
-    bool hit = false;
-    portENTER_CRITICAL(&tapLinesMux_);
-    if (tapLinesValid_) {
-      valid = true;
-      for (uint8_t i = 0; i < tapLineCount_ && !hit; ++i) {
-        const TapLine& line = tapLines_[i];
-        const int slop = tapSlop_ * reach;
-        hit = x >= line.left - slop && x < line.right + slop && y >= line.top - slop && y < line.bottom + slop;
-      }
-    }
-    portEXIT_CRITICAL(&tapLinesMux_);
-    if (valid) return hit;
+    if (const auto hit = tapText_.hit(x, y, reach)) return *hit;
   }
-  int top, right, bottom, left;
-  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  int top, left;
+  clippingMargins(top, left);
   const int fontId = effectiveReaderFontId();
   // A bounded wait: a page still drawing (the touch already stopped background work) ends within it,
   // so the tap is not misread as empty space; a chapter build can hold the lock for seconds and must
@@ -5639,53 +5390,15 @@ bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, 
     return false;
   }
   if (verticalSection) {
-    struct Hit {
-      int x;
-      int y;
-      int reach;
-      bool found;
-    } hit{x, y, reach, false};
     const VerticalPage* vpage = verticalSection->getPage();
     // A chapter still being laid out cannot serve its page here; the lookup panel can (it drops
     // the build and keeps the page), and finds no word if the tap was not on one.
     if (!vpage) return verticalLoad_.loading();
-    forEachVerticalClipCell(renderer, *vpage, fontId, left + SETTINGS.screenMargin, top + SETTINGS.screenMargin, &hit,
-                            [](void* ctx, const VerticalClipCell& cell) {
-                              auto& h = *static_cast<Hit*>(ctx);
-                              // Half a cell per step of reach beyond the cell itself.
-                              const int slop = (h.reach - 1) * cell.width / 2;
-                              h.found = h.x >= cell.x - slop && h.x < cell.x + cell.width + slop &&
-                                        h.y >= cell.y - slop && h.y < cell.y + cell.height + slop;
-                              return !h.found;
-                            });
-    return hit.found;
+    return textAt(renderer, *vpage, fontId, top, left, x, y, reach);
   }
   if (!section) return false;
   const auto page = section->loadPage(section->currentPage);
-  if (!page) return false;
-  // A fingertip is not a stylus: the gap between two words or two lines still counts as the
-  // nearer word, up to half a line out. The word-select screen then picks that nearest word.
-  const int slop = renderer.getLineHeight(fontId) / 2 * reach;
-  for (const auto& element : page->elements) {
-    if (element->getTag() != TAG_PageLine) continue;
-    const auto& line = static_cast<const PageLine&>(*element);
-    const auto& block = line.getBlock();
-    if (!block || !block->valid()) continue;
-    for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      const char* text = block->wordText(i);
-      if (!clippingText::hasVisibleText(text)) continue;
-      const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-      const int width = clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), block->laidOutWord(i), style);
-      if (width <= 0) continue;
-      const Rect rect =
-          clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin, left + SETTINGS.screenMargin, width);
-      if (x >= rect.x - slop && x < rect.x + rect.width + slop && y >= rect.y - slop &&
-          y < rect.y + rect.height + slop) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return page && textAt(renderer, *page, fontId, top, left, x, y, reach);
 }
 
 void EpubReaderActivity::clippingMargins(int& top, int& left) const {
@@ -6088,8 +5801,7 @@ bool EpubReaderActivity::repaintPageForPanel() {
     if (restorePageSnapshot()) {
       drew = true;
     } else if (const auto page = section->loadPage(section->currentPage)) {
-      page->render(renderer, effectiveReaderFontId(), currentPageLinkMarginLeft, currentPageLinkMarginTop,
-                   !useFurigana());
+      page->render(renderer, effectiveReaderFontId(), pageLinks_.marginLeft(), pageLinks_.marginTop(), !useFurigana());
       drew = true;
     }
   }
@@ -6334,8 +6046,8 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
       RenderLock lock(*this);
       if (!section) return;  // dropped while this waited
       pageIndex = section->currentPage;
-      selectCtx.marginLeft = currentPageLinkMarginLeft;
-      selectCtx.marginTop = currentPageLinkMarginTop;
+      selectCtx.marginLeft = pageLinks_.marginLeft();
+      selectCtx.marginTop = pageLinks_.marginTop();
       const int fontId = effectiveReaderFontId();
       selectCtx.cellPx = renderer.getLineHeight(fontId);
       selectCtx.pageOnScreen = pageOnScreen && !renderer.frameBufferContentsStale();
@@ -6383,19 +6095,17 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
 }
 
 bool EpubReaderActivity::refreshSectionFootnotesIfBuilt() {
-  // The render task loads, builds and drops the chapter, and fills both lists.
+  // The render task loads, builds and drops the chapter, and fills the lists.
   RenderLock lock;
   // Nothing to re-read while the build is still running (the table is written last). An empty list
   // on a finished section is also the normal "chapter has no notes" case -- the retry costs one
   // small read on menu/panel open.
-  if (sectionFootnotes.empty()) {
-    if (verticalSection && !verticalLoad_.loading()) {
-      verticalSection->loadSectionFootnotes(sectionFootnotes);
-    } else if (section && !section->isBuilding()) {
-      section->loadSectionFootnotes(sectionFootnotes);
-    }
+  if (pageLinks_.chapterNoteCount() == 0) {
+    const PagedChapter* const open = chapter();
+    const bool building = verticalSection ? verticalLoad_.loading() : open && open->isBuilding();
+    if (open && !building) pageLinks_.loadChapterNotes(*open);
   }
-  return !sectionFootnotes.empty() || !currentPageFootnotes.empty();
+  return pageLinks_.hasNotes();
 }
 
 void EpubReaderActivity::openPanelAfterRender(const PanelAfterRender panel) {
@@ -6465,42 +6175,11 @@ void EpubReaderActivity::openFootnotesPanel() {
   // Prefer the chapter-wide list (section file v32+); fall back to the current page's own
   // footnotes for sections built by older firmware. The panel opens at the footnote nearest
   // the current page: the first one ON the page, else the most recently passed one.
-  footnotePanelEntries.clear();
-  const auto fits = [](const size_t entries, const size_t hrefBytes) {
-    constexpr size_t HEADROOM = 4 * 1024;
-    const size_t tableBytes = entries * sizeof(FootnoteEntry);
-    if (ESP.getMaxAllocHeap() >= tableBytes + HEADROOM && ESP.getFreeHeap() >= tableBytes + hrefBytes + HEADROOM) {
-      return true;
-    }
-    LOG_ERR("ERS", "Link panel needs %u bytes, maxAlloc=%u; not opened", static_cast<unsigned>(tableBytes + hrefBytes),
-            ESP.getMaxAllocHeap());
-    return false;
-  };
-  int startIndex = 0;
-  if (!sectionFootnotes.empty()) {
-    const int curPage = shownPage(0);
-    int lastBefore = -1;
-    int onPage = -1;
-    const size_t hrefBytes =
-        std::accumulate(sectionFootnotes.begin(), sectionFootnotes.end(), size_t{0},
-                        [](const size_t n, const auto& note) { return n + note.second.href.capacity() + 16; });
-    if (!fits(sectionFootnotes.size(), hrefBytes)) return;
-    footnotePanelEntries.reserve(sectionFootnotes.size());
-    for (size_t i = 0; i < sectionFootnotes.size(); i++) {
-      const auto& [pageIdx, fn] = sectionFootnotes[i];
-      if (onPage < 0 && pageIdx == curPage) onPage = static_cast<int>(i);
-      if (pageIdx < curPage) lastBefore = static_cast<int>(i);
-      footnotePanelEntries.push_back(fn);
-    }
-    startIndex = onPage >= 0 ? onPage : (lastBefore >= 0 ? lastBefore : 0);
-  } else if (!currentPageFootnotes.empty()) {
-    if (!fits(currentPageFootnotes.size(), currentPageFootnotes.size() * FOOTNOTE_HREF_LEN)) return;
-    footnotePanelEntries = currentPageFootnotes;
-  }
-  if (footnotePanelEntries.empty()) return;
+  const int startIndex = pageLinks_.buildPanelList(shownPage(0));
+  if (startIndex < 0) return;
   lock.unlock();
 
-  auto footnotes = std::make_unique<EpubReaderFootnotesActivity>(renderer, mappedInput, footnotePanelEntries,
+  auto footnotes = std::make_unique<EpubReaderFootnotesActivity>(renderer, mappedInput, pageLinks_.panelList(),
                                                                  epub.get(), currentSpineIndex, startIndex);
   footnotes->setPageTurnReversed(useReversedPageTurn());
   startActivityForResult(std::move(footnotes), [this](const ActivityResult& result) {

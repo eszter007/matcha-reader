@@ -1,7 +1,5 @@
 #pragma once
 #include <Epub.h>
-#include <Epub/FootnoteEntry.h>
-#include <Epub/PageLink.h>
 #include <Epub/Section.h>
 #include <Epub/VerticalSection.h>
 #include <Epub/blocks/ImageBlock.h>
@@ -21,6 +19,7 @@
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
+#include "PageTapText.h"
 #include "PlaceToOpen.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
@@ -31,6 +30,7 @@
 #include "ReaderGrayPass.h"
 #include "ReaderIdleWork.h"
 #include "ReaderMenuCursor.h"
+#include "ReaderPageLinks.h"
 #include "ReaderPanelControls.h"
 #include "ReaderPlaces.h"
 #include "ReaderToolbarUi.h"
@@ -209,24 +209,13 @@ class EpubReaderActivity final : public ReaderActivity {
   int autoTurnOption = 0;  // current auto page-turn rate index (More panel)
   std::vector<EpubReaderMenuActivity::MenuItem> moreItems;
 
-  // Footnote support
-  std::vector<FootnoteEntry> currentPageFootnotes;
-  // Chapter-wide footnote list from the section file's footnote table (v32+): the panel shows
-  // ALL of the chapter's notes, opening at the one nearest the current page.
-  std::vector<std::pair<uint16_t, FootnoteEntry>> sectionFootnotes;
+  ReaderPageLinks pageLinks_{renderer};
   // The chapter-wide table only exists on disk once the build FINALIZES, so a visit that has to
   // build the section loads nothing at chapter open and nothing re-reads it afterwards -- the
   // whole chapter's notes silently vanish for that visit (menu entry included). Top the list up
   // wherever it is consumed instead of trusting the one load. True when the chapter or the shown
   // page has footnotes.
   bool refreshSectionFootnotesIfBuilt();
-  // Flattened entries handed to the footnote panel (must outlive the activity, which keeps a
-  // reference); rebuilt on each open.
-  std::vector<FootnoteEntry> footnotePanelEntries;
-  // Written on the render task under the render lock and the .cpp's page links mutex; read under either.
-  std::vector<PageLink> currentPageLinks;
-  int currentPageLinkMarginLeft = 0;
-  int currentPageLinkMarginTop = 0;
 
   // --- Background image-cache warm (render-task tail) ---
   // After a page is fully displayed, the render task warms the NEXT page's image .pxc pixel
@@ -410,11 +399,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // prewarm when the page's glyphs were pre-loaded during idle (see prewarmedVPage_).
   // imagesOnly: just the page's inline images, for their grayscale refine while the text stays B/W.
   void renderVerticalPageBody(const VerticalPage& vpage, bool glyphsAlreadyWarm = false, bool imagesOnly = false);
-  // Draws the line beside each link of the page.
-  void drawVerticalPageLinks(const VerticalPage& vpage, int marginTop, int marginLeft) const;
   // Makes the page's links tappable and listable.
   void collectVerticalPageLinks(const VerticalPage& vpage);
-  void releaseFootnoteLists();
   // Gray planes of the vertical text page over its B/W base, then the gray waveform: the text when
   // anti-aliasing is on, the inline images always. Reads the page afresh (the post-render tail's
   // warm reuses the single-page cache). Cancelled by input; controller RAM is re-synced either way.
@@ -833,19 +819,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // reach: how far around text still counts, in half lines (1 = the usual half line).
   // unknown: set when the page could not be checked in time (it is still drawing); returns false then.
   bool textAtPoint(int x, int y, int reach = 1, bool* unknown = nullptr);
-  // The horizontal page's text lines as the render task drew them, so textAtPoint() can answer on
-  // the loop task without the render lock, which the render task holds for the whole e-ink refresh.
-  // 64 lines x 8 bytes live in the activity; a page with more falls back to the locked scan.
-  struct TapLine {
-    int16_t left, top, right, bottom;
-  };
-  static constexpr uint8_t MAX_TAP_LINES = 64;
-  TapLine tapLines_[MAX_TAP_LINES] = {};
-  uint8_t tapLineCount_ = 0;
-  bool tapLinesValid_ = false;  // under tapLinesMux_; entries are only written while it is false
-  int16_t tapSlop_ = 0;
-  portMUX_TYPE tapLinesMux_ = portMUX_INITIALIZER_UNLOCKED;
-  void recordTapLines(const Page& page, int fontId, int marginTop, int marginLeft);
+  PageTapText tapText_;
   // Vertical pages: the same selection over character cells (ClipSelectionActivity, vertical form).
   void startVerticalClipSelection(int initialX, int initialY, int dragX, int dragY);
   void drawVerticalClippingHighlights(const VerticalPage& vpage, int orientedMarginTop, int orientedMarginLeft) const;
