@@ -610,6 +610,13 @@ void SdCardFontSystem::lendCompanionToUiFonts(GfxRenderer& renderer, const int s
 }
 
 void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
+#if CROSSPOINT_VECTOR_FONTS
+  // A streamed TTF keeps its file open. releaseAllResidentFonts() below then takes the companion
+  // out of the global fallback.
+  unloadTtf(renderer);
+  unloadCompanionTtf(renderer);
+  renderer.clearFallbackFonts();
+#endif
   releaseAllResidentFonts(renderer);
   applyUiFont(renderer, "");
 }

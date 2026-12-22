@@ -24,6 +24,8 @@ FUNCTIONS = (
     "bool SdCardFontSystem::tryCompanion(",
     "void SdCardFontSystem::ensureCjkFallback(",
     "void SdCardFontSystem::updateGlobalFallback(",
+    "void SdCardFontSystem::releaseAllResidentFonts(",
+    "void SdCardFontSystem::releaseForStorage(",
     "void SdCardFontSystem::restoreBuiltinUiFonts(",
     "void SdCardFontSystem::rememberLookupMapping(",
     "void SdCardFontSystem::lendUiFontsForLookup(",
@@ -310,6 +312,8 @@ struct SdCardFontSystem {
   bool tryCompanion(GfxRenderer& renderer, const SdCardFontFamilyInfo& fam, uint8_t loadPt, bool selectedHasCjk);
   void ensureCjkFallback(GfxRenderer& renderer, uint8_t pointSize);
   void updateGlobalFallback(GfxRenderer& renderer);
+  void releaseAllResidentFonts(GfxRenderer& renderer);
+  void releaseForStorage(GfxRenderer& renderer);
   void restoreBuiltinUiFonts(GfxRenderer& renderer);
   void rememberLookupMapping(int primaryFontId, int sdFontId, bool companion, bool loaded);
   void lendUiFontsForLookup(GfxRenderer& renderer, int sdFontId, uint8_t pointSize, uint8_t latinPointSize);
@@ -420,9 +424,33 @@ void lookupLeavesTheFontsAsTheyWere() {
   SETTINGS.fontPointSize = 14;
 }
 
+// Before a transfer or USB Drive no font keeps a file open, and nothing points at one that did. The
+// fonts come back afterwards.
+void storageReleaseUnloadsEveryFont() {
+  for (const char* companion : {"CompanionTtf", "CompanionCp"}) {
+    for (const char* font : {"", "LatinTtf", "KanaTtf", "LatinCp", "GreekCp", "KanaCp"}) {
+      for (const auto script : {CjkScript::None, CjkScript::Japanese}) {
+        SdCardFontSystem s;
+        GfxRenderer r;
+        s.companionName = companion;
+        s.use(r, font, script);
+        const auto mapped = r.mapped;
+        const auto fonts = r.fonts.size();
+        s.releaseForStorage(r);
+        s.check(r);
+        assert(!s.ttf_ && !s.companionTtf_ && s.manager_.name.empty() && s.fallbackManager_.name.empty());
+        assert(EpdFontFamily::global == &builtinCjk && uiFromNothing(r));
+        s.refresh(r);
+        assert(r.mapped == mapped && r.fonts.size() == fonts);
+      }
+    }
+  }
+}
+
 int main() {
   uiFontsCanBeReplaced();
   lookupLeavesTheFontsAsTheyWere();
+  storageReleaseUnloadsEveryFont();
   constexpr auto LATIN = CjkScript::None, JAPANESE = CjkScript::Japanese;
   for (const char* companion : {"CompanionTtf", "CompanionCp"}) {
     // The Latin profile has a TTF with Japanese, the Japanese profile the built-in font.
@@ -471,10 +499,11 @@ int main() {
     assert(s.ttfLoads + s.companionTtfLoads + s.fallbackManager_.loads == loads);
     s.use(r, "KanaTtf", LATIN);
     assert(!s.hasCompanion() && uiFrom(r, TTF_UI));
-    // As releaseAllResidentFonts() after a word lookup: the companion goes, the TTF stays loaded.
+    // A release after a word lookup: the .cpfont companion goes, the TTF stays loaded.
     s.use(r, "KanaTtf", JAPANESE);
-    if (!s.fallbackManager_.name.empty()) s.fallbackManager_.unloadAll(r);
-    s.updateGlobalFallback(r);
+    s.releaseAllResidentFonts(r);
+    s.check(r);
+    assert(s.ttf_);
     s.use(r, "KanaTtf", LATIN);
     assert(!s.hasCompanion() && uiFrom(r, TTF_UI));
     // The two profiles use the font at different sizes.
