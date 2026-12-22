@@ -555,10 +555,6 @@ bool ActivityManager::isReaderActivity() const {
          (currentActivity && currentActivity->isReaderActivity());
 }
 
-bool ActivityManager::isForegroundReader() const {
-  return pendingAction == PendingAction::None && currentActivity && currentActivity->isReaderActivity();
-}
-
 ReaderActivity* ActivityManager::foregroundReader() const {
   return pendingAction == PendingAction::None && currentActivity ? currentActivity->asReaderActivity() : nullptr;
 }

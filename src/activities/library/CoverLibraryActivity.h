@@ -123,7 +123,6 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   static constexpr int GRID_ROW_GAP = 16;
   static constexpr int COVER_PADDING = 4;
   static constexpr int CELL_TEXT_GAP = 4;
-  static constexpr int SELECTION_RADIUS = 6;
 
   int getVisibleRows(int cellHeight, int contentHeight) const;
   int getCellHeight(int cellWidth) const;

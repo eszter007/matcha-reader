@@ -99,7 +99,6 @@ class CrossPointWebServer {
   // File scanning
   // False when the folder could not be listed in full (low heap, card error): the entries given are not all.
   bool scanFiles(const char* path, const std::function<void(FileInfo)>& callback) const;
-  String formatFileSize(size_t bytes) const;
   bool isEpubFile(const String& filename) const;
 
   // Dispatches every route from one table, defined in the .cpp file.

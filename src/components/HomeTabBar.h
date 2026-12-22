@@ -46,10 +46,6 @@ class HomeTabBar {
   // down (a folder inside Files, a shelf inside Library) it still means "up".
   static bool showsBackButton(bool atTabRoot);
 
-  // Extra height a page-size calculation must give up on top of the button hints it already
-  // reserves, so a screen that counts rows lands on the same floor as the bar it draws.
-  static int extraPageReserve();
-
   // What a tab screen must leave free at the bottom: the bar when it is drawn, otherwise the
   // button hints it replaces (already 0 on touch boards). One place, so a screen cannot reserve
   // for one and draw the other.

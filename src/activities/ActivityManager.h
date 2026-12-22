@@ -158,9 +158,6 @@ class ActivityManager {
   bool preventAutoSleep() const;
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
-  // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and
-  // a page or chapter turn from a remote. False when no book in front took the turn.
-  bool isForegroundReader() const;
   // The book in front as a ReaderActivity, or null (also for screens that only act like a reader).
   ReaderActivity* foregroundReader() const;
   bool isRemoteReaderContext() const;

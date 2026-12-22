@@ -49,10 +49,6 @@ int HomeTabBar::top(const GfxRenderer& renderer) { return renderer.getScreenHeig
 
 bool HomeTabBar::showsBackButton(const bool atTabRoot) { return !(enabled() && atTabRoot); }
 
-int HomeTabBar::extraPageReserve() {
-  return enabled() ? height() - UITheme::getInstance().getMetrics().buttonHintsHeight : 0;
-}
-
 int HomeTabBar::bottomInset() { return enabled() ? height() : UITheme::getInstance().getMetrics().buttonHintsHeight; }
 
 void HomeTabBar::draw(const GfxRenderer& renderer, const HomeTab active, const int focused) {
