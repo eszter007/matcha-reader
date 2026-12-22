@@ -16,6 +16,17 @@ TEST(ProtectedPaths, CredentialStoresAreSensitive) {
   EXPECT_TRUE(isSensitivePath("/.CrossPoint/WIFI.json"));
 }
 
+TEST(ProtectedPaths, LeftoversOfTheGeminiKeyAreSensitive) {
+  for (const char* folder : {"/.system", "/system", "/SYSTEM"}) {
+    const std::string key = std::string(folder) + "/gemini.key";
+    EXPECT_TRUE(isSensitivePath((key + ".tmp").c_str()));
+    EXPECT_TRUE(isSensitivePath((key + ".bak").c_str()));
+    EXPECT_FALSE(isPluginPath(key + ".bak"));
+    EXPECT_FALSE(isSensitivePath(key.c_str()));
+  }
+  EXPECT_FALSE(protectedpaths::isSensitiveOrHoldsOne("/system"));
+}
+
 TEST(ProtectedPaths, SpellingVariantsCannotDodgeTheMatch) {
   EXPECT_TRUE(isSensitivePath("/.crosspoint/./wifi.json"));
   EXPECT_TRUE(isSensitivePath("//.crosspoint//wifi.json"));

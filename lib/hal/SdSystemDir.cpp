@@ -40,17 +40,6 @@ std::string path(const char* leaf) {
   return out;
 }
 
-std::string findUserFile(const char* leaf) {
-  std::string resolved = path(leaf);
-  if (Storage.exists(resolved.c_str())) return resolved;
-  std::string other = std::string(std::strcmp(dir(), HIDDEN) == 0 ? VISIBLE : HIDDEN) + "/" + (leaf ? leaf : "");
-  if (Storage.exists(other.c_str())) {
-    LOG_INF("SDSYS", "Using %s (outside %s)", other.c_str(), dir());
-    return other;
-  }
-  return resolved;
-}
-
 bool findExistingUserFile(const char* leaf, std::string& out) {
   // The resolved folder first when there is one; otherwise the spelling dir() would pick.
   const char* first = g_resolved ? g_resolved : HIDDEN;

@@ -30,6 +30,14 @@ class StagedFile {
   // Hold the lock that guards writing `path`: an open StagedFile would lose its temp file.
   static void recover(const std::string& path, const std::string& temp, bool (*whole)(const std::string& temp));
 
+  // Writes `path` in one go through "<path>.tmp". False, with the reason logged, when it was not replaced.
+  static bool save(const char* module, const std::string& path, const void* data, size_t size);
+  // For a `path` that is missing: puts back the previous file, which a power cut in commit() leaves as
+  // "<path>.bak". True when it did.
+  static bool putBack(const std::string& path);
+  // Opens `path`, or the previous file when a power cut left only that. Looks for it only if `path` does not open.
+  static bool openForRead(const char* module, const std::string& path, HalFile& file);
+
  private:
   HalFile file;
   std::string path;

@@ -7,6 +7,7 @@
 #include <KOReaderSyncClient.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <StagedFile.h>
 
 #include <algorithm>
 #include <cmath>
@@ -68,21 +69,23 @@ bool read(const std::string& path, Position& out, uint8_t& flags) {
 bool save(const std::string& path, const KOReaderProgress& progress, const bool byShare) {
   const std::string cache = bookCachePath(path);
   if (cache.empty() || progress.progress.size() > MAX_PROGRESS_BYTES) return false;
-  Storage.mkdir(cache.c_str());
-  HalFile f;
-  if (!Storage.openFileForWrite("SYNCPOS", cache + "/synced.bin", f)) return false;
+  const uint32_t account = statsSync::accountKey();
+  if (account == 0) return false;
   uint8_t head[HEAD_BYTES];
   head[0] = FILE_VERSION;
   memcpy(head + 1, &progress.percentage, sizeof(float));
   head[5] = byShare ? 1 : 0;
   head[FLAGS_AT] = 0;
-  const uint32_t account = statsSync::accountKey();
-  if (account == 0) return false;
   memcpy(head + 7, &account, sizeof(account));
   const auto length = static_cast<uint16_t>(progress.progress.size());
   memcpy(head + 11, &length, sizeof(length));
-  return f.write(head, sizeof(head)) == sizeof(head) &&
-         f.write(reinterpret_cast<const uint8_t*>(progress.progress.data()), length) == length;
+  Storage.mkdir(cache.c_str());
+  const std::string file = cache + "/synced.bin";
+  StagedFile f;
+  if (!f.open("SYNCPOS", file, file + ".tmp")) return false;
+  f.put(head, sizeof(head));
+  f.put(progress.progress.data(), length);
+  return f.commit();
 }
 
 // The server's record for a book: by the configured document matching, then by its file name (Binary

@@ -6,6 +6,7 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <StagedFile.h>
 #include <StaticMutex.h>
 
 #include <algorithm>
@@ -71,9 +72,7 @@ void ReaderPlaces::saveLinks(const std::string& cachePath) const {
     data[size++] = link.page & 0xFF;
     data[size++] = (link.page >> 8) & 0xFF;
   }
-  HalFile f;
-  if (!Storage.openFileForWrite("ERS", cachePath + "/links.bin", f)) return;
-  if (f.write(data, size) != size) LOG_ERR("ERS", "Failed to write link stack");
+  StagedFile::save("ERS", cachePath + "/links.bin", data, size);
 }
 
 void ReaderPlaces::loadLinks(const std::string& cachePath, const int spineCount) {
@@ -133,9 +132,7 @@ void ReaderPlaces::saveJumpOrigin(const std::string& cachePath) const {
   data[7] = static_cast<uint8_t>(jumpOrigin->bookPercent);
   data[8] = jumpOrigin->visibleTextOffset.has_value() ? 1 : 0;
   for (int i = 0; i < 4; i++) data[9 + i] = (offset >> (8 * i)) & 0xFF;
-  HalFile f;
-  if (!Storage.openFileForWrite("ERS", cachePath + "/jump.bin", f)) return;
-  if (f.write(data, sizeof(data)) != sizeof(data)) LOG_ERR("ERS", "Failed to write jump origin");
+  StagedFile::save("ERS", cachePath + "/jump.bin", data, sizeof(data));
 }
 
 void ReaderPlaces::loadJumpOrigin(const std::string& cachePath, const int spineCount, const bool verticalBook) {
@@ -291,10 +288,7 @@ void ReaderPlaces::saveRecentPages(const std::string& cachePath) const {
     std::lock_guard<StaticMutex> lock(recentPagesMutex);
     size = recentPages.serialize(data, sizeof(data));
   }
-  if (size == 0) return;
-  HalFile f;
-  if (!Storage.openFileForWrite("ERS", cachePath + "/recent.bin", f)) return;
-  if (f.write(data, size) != size) LOG_ERR("ERS", "Failed to write recent pages");
+  if (size > 0) StagedFile::save("ERS", cachePath + "/recent.bin", data, size);
 }
 
 void ReaderPlaces::loadRecentPages(const std::string& cachePath, const int spineCount, const bool verticalBook) {

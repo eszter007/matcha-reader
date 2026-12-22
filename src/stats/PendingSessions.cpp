@@ -3,6 +3,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <SdSystemDir.h>
+#include <StagedFile.h>
 #include <TrustedTime.h>
 
 #include <algorithm>
@@ -13,7 +14,6 @@
 
 #include "BookStats.h"
 #include "ReadingStatsStore.h"
-#include "util/StagedFile.h"
 #include "util/StatsDay.h"
 
 namespace pendingsessions {

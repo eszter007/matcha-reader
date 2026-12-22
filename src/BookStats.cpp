@@ -5,6 +5,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <SdSystemDir.h>
+#include <StagedFile.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -17,7 +18,6 @@
 #include "BookStatsDownload.h"
 #include "ReadingStatsStore.h"
 #include "stats/StatsRecords.h"
-#include "util/StagedFile.h"
 
 namespace {
 // Resolved at use: the folder is "/.system" or "/system" depending on what the card has.

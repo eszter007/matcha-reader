@@ -101,6 +101,61 @@ TEST_F(BookWalkTest, AnIndexThatDoesNotCloseDoesNotReplaceTheOldOne) {
   EXPECT_FALSE(Storage.exists((index + ".tmp").c_str()));
 }
 
+// What the card refuses leaves the old position whole; it is stale, and the next sync fetches it again.
+TEST_F(BookWalkTest, APositionThatIsNotSavedKeepsTheOldOneWhole) {
+  const std::string book = "/c/a.epub";
+  const std::string file = bookCachePath(book) + "/synced.bin";
+  fake::add(book);
+  for (std::string* fault : {&fake::failWritePath, &fake::failClosePath, &fake::failRenameFrom}) {
+    serve(book, "old", 0.3f);
+    ASSERT_TRUE(sync({book}));
+    const auto before = fake::files.at(file)->bytes;
+    serve(book, "new", 0.5f);
+    *fault = file + ".tmp";
+    EXPECT_TRUE(sync({book}));
+    fault->clear();
+    ASSERT_TRUE(Storage.exists(file.c_str()));
+    EXPECT_EQ(fake::files.at(file)->bytes.size(), before.size());
+    EXPECT_EQ(offered(book), "");
+    EXPECT_FALSE(Storage.exists((file + ".tmp").c_str()));
+    EXPECT_TRUE(sync({}));
+    EXPECT_EQ(offered(book), "new");
+  }
+}
+
+TEST_F(BookWalkTest, KeptChangesThatAreNotSavedStayAsTheyWere) {
+  remoteProgress::Feed first;
+  ASSERT_TRUE(first.begin(statsSync::accountKey()));
+  ASSERT_TRUE(first.set(feedKey("/c/a.epub"), 50) && first.keepChanges());
+  const auto before = fake::files.at(KEPT_CHANGES)->bytes;
+  for (std::string* fault : {&fake::failWritePath, &fake::failClosePath, &fake::failRenameFrom}) {
+    remoteProgress::Feed next;
+    ASSERT_TRUE(next.begin(statsSync::accountKey()));
+    ASSERT_TRUE(next.set(feedKey("/c/b.epub"), 50));
+    *fault = KEPT_CHANGES + ".tmp";
+    EXPECT_FALSE(next.keepChanges());
+    fault->clear();
+    EXPECT_EQ(fake::files.at(KEPT_CHANGES)->bytes, before);
+  }
+}
+
+// Power lost between the two renames of a save.
+TEST_F(BookWalkTest, KeptChangesSurviveAPowerCutAndLeaveNoBackup) {
+  remoteProgress::Feed first;
+  ASSERT_TRUE(first.begin(statsSync::accountKey()));
+  ASSERT_TRUE(first.set(feedKey("/c/a.epub"), 50) && first.keepChanges());
+  const std::string backup = KEPT_CHANGES + ".bak";
+  ASSERT_TRUE(Storage.rename(KEPT_CHANGES.c_str(), backup.c_str()));
+  remoteProgress::Feed next;
+  ASSERT_TRUE(next.begin(statsSync::accountKey()));
+  EXPECT_TRUE(next.changed("/c/a.epub"));
+  EXPECT_FALSE(next.changed("/c/b.epub"));
+  fake::add(backup, "old");  // as after a cut before the backup was removed
+  next.walkEnded(true);
+  EXPECT_FALSE(Storage.exists(KEPT_CHANGES.c_str()));
+  EXPECT_FALSE(Storage.exists(backup.c_str()));
+}
+
 TEST_F(BookWalkTest, ADeclinedOfferStaysDeclinedWhenAFetchFails) {
   const std::string book = "/c/a.epub";
   fake::add(book);

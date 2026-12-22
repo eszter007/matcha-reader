@@ -105,7 +105,8 @@ TEST_F(ReaderBookSettingsTest, UnchangedPrefsAreNotWrittenAgain) {
     open(book, epub);
     book.restoreGlobals(epub);
   }
-  EXPECT_EQ(fake::writesByPath[PREFS], 2u);  // version and settings, once
+  EXPECT_EQ(fake::writesByPath[std::string(PREFS) + ".tmp"], 2u);  // version and settings, once
+  EXPECT_EQ(fake::writesByPath[PREFS], 0u);
 }
 
 TEST_F(ReaderBookSettingsTest, LatinBookKeepsItsChangesAndGlobalsComeBack) {
@@ -384,6 +385,77 @@ TEST_F(ReaderBookSettingsTest, OwnLanguageBeatsTagAndKeepsTheSniffResult) {
   EXPECT_EQ(book.language(), "zh-Hant");
   EXPECT_TRUE(book.isChinese());
   EXPECT_EQ(bytes(LANGUAGE), (Bytes{cjk::LANG_ZH_HANT, 0xFF, 1}));
+}
+
+void failSaveOf(const std::string& path, const int how) {
+  if (how == 0) fake::failWritePath = path + ".tmp";
+  if (how == 1) fake::failClosePath = path + ".tmp";
+  if (how == 2) fake::failRenameFrom = path + ".tmp";
+}
+
+TEST_F(ReaderBookSettingsTest, AFailedSaveKeepsTheOldFiles) {
+  const Epub epub = latinBook();
+  {
+    ReaderBookSettings book;
+    open(book, epub);
+    book.chooseLanguage(epub, cjk::LANG_ZH_HANT);
+    book.restoreGlobals(epub);
+  }
+  const Bytes prefs = bytes(PREFS);
+  const Bytes language = bytes(LANGUAGE);
+  ASSERT_FALSE(prefs.empty());
+  ASSERT_FALSE(language.empty());
+  for (int how = 0; how < 3; how++) {
+    SETTINGS = CrossPointSettings{};
+    ReaderBookSettings book;
+    open(book, epub);
+    failSaveOf(LANGUAGE, how);
+    book.chooseLanguage(epub, cjk::LANG_JA);
+    failSaveOf(PREFS, how);
+    SETTINGS.screenMargin = 33;
+    book.restoreGlobals(epub);
+    EXPECT_EQ(bytes(PREFS), prefs) << how;
+    EXPECT_EQ(bytes(LANGUAGE), language) << how;
+    for (const std::string path : {PREFS, LANGUAGE}) {
+      EXPECT_FALSE(fake::files.count(path + ".tmp")) << how;
+      EXPECT_FALSE(fake::files.count(path + ".bak")) << how;
+    }
+    fake::failRenameFrom.clear();
+  }
+}
+
+// Power lost between the two renames of a save: only the backup and the finished temp file are there.
+TEST_F(ReaderBookSettingsTest, APowerCutDuringASaveKeepsTheBooksSettings) {
+  const Epub epub = latinBook();
+  {
+    ReaderBookSettings book;
+    open(book, epub);
+    book.chooseLanguage(epub, cjk::LANG_ZH_HANT);
+    SETTINGS.screenMargin = 33;
+    book.restoreGlobals(epub);
+  }
+  for (const std::string path : {PREFS, LANGUAGE}) {
+    ASSERT_TRUE(Storage.rename(path.c_str(), (path + ".bak").c_str()));
+    fake::add(path + ".tmp", "x");
+  }
+  SETTINGS = CrossPointSettings{};
+  ReaderBookSettings book;
+  open(book, epub);
+  EXPECT_EQ(SETTINGS.screenMargin, 33);
+  EXPECT_EQ(book.language(), "zh-Hant");
+  EXPECT_FALSE(fake::files.count(std::string(PREFS) + ".bak"));
+  EXPECT_FALSE(fake::files.count(std::string(LANGUAGE) + ".bak"));
+}
+
+TEST_F(ReaderBookSettingsTest, ANewFileIsNotReplacedByItsBackup) {
+  const Epub epub = latinBook();
+  fake::add(LANGUAGE, std::string("\x01\x00\x01", 3));
+  fake::add(std::string(LANGUAGE) + ".bak", std::string("\x00\x00\x01", 3));
+  fake::failOpenPath = LANGUAGE;  // there, but it does not open now
+  ReaderBookSettings book;
+  book.loadLanguage(epub);
+  EXPECT_FALSE(book.isNewLanguage(cjk::LANG_AUTO));
+  EXPECT_EQ(bytes(LANGUAGE), (Bytes{1, 0, 1}));
 }
 
 TEST_F(ReaderBookSettingsTest, AnOlderSniffResultIsJudgedAgain) {
