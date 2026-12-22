@@ -119,7 +119,7 @@ scan the whole rules cache again. It is deleted whenever `css_rules.cache` is wr
 ### Version 7
 
 Same size. The hanging indent has no field of its own: it is a negative `indentEm`. New flags say whether a rule sets
-`text-indent`, `text-align` and the border, so `text-align: left` and `border: none` are kept. A full table gives up
+`text-indent`, `text-align`, a margin and the border, so `text-align: left`, `border: none` and `margin: 0` are kept. A full table gives up
 rules that only put back such a default, like those that only set `font-weight`.
 
 ### Version 6
@@ -902,7 +902,7 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 
 No change to the records. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then the
 later one, for every property. Only `font-weight` followed that before; the others took the later rule. `text-align: left`,
-`start` or `justify` clears a centring rule and `border: none` a frame. A `font-size` on `<body>` or `<html>` is ignored, as in horizontal
+`start` or `justify` clears a centring rule, `border: none` a frame and `margin: 0` a margin. A `font-size` on `<body>` or `<html>` is ignored, as in horizontal
 text: the reader's font size is the size of the body text. Cached chapters are laid out again.
 
 ### Version 178

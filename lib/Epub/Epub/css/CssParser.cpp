@@ -1991,9 +1991,13 @@ uint32_t CssParser::blockSelectorHash(const char* s, const size_t len) {
 CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& css) {
   const auto emOf = [](const CssLength& l) { return l.unit == CssUnit::Em || l.unit == CssUnit::Rem ? l.value : 0.0f; };
   VerticalBlockStyle vs;
-  if (css.defined.marginTop) vs.startEm = emOf(css.marginTop);
-  if (css.defined.marginRight) vs.beforeEm = emOf(css.marginRight);
-  if (css.defined.marginLeft) vs.afterEm = emOf(css.marginLeft);
+  // A margin in another unit counts as 0: it still replaces that of a weaker rule.
+  vs.startSet = css.defined.marginTop;
+  vs.beforeSet = css.defined.marginRight;
+  vs.afterSet = css.defined.marginLeft;
+  if (vs.startSet) vs.startEm = std::max(0.0f, emOf(css.marginTop));
+  if (vs.beforeSet) vs.beforeEm = std::max(0.0f, emOf(css.marginRight));
+  if (vs.afterSet) vs.afterEm = std::max(0.0f, emOf(css.marginLeft));
   if (css.defined.textIndent) {
     vs.indentSet = true;
     vs.indentEm = emOf(css.textIndent);

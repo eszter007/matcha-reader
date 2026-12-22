@@ -1423,6 +1423,15 @@ TEST_F(VerticalChapter, TextAlignLeftClearsCentring) {
   for (int i = 1; i < 4; i++) EXPECT_EQ(section->getPage(0)->glyphs[i].y, 0) << got[i];
 }
 
+// A margin of 0 takes away the margin of a weaker rule. So does one in a unit the vertical layout does not use.
+TEST_F(VerticalChapter, AMarginOfZeroClearsAWeakerOne) {
+  build("<p>一</p><p class=\"n\">二</p><p class=\"x\">三</p><p style=\"margin:0\">四</p>",
+        "p{margin-top:3em;margin-right:1em} .n{margin-top:0;margin-right:0} .x{margin:4px}");
+  EXPECT_EQ(columns(), (Columns{"3:一", "0:二", "0:三", "0:四"}));
+  const VerticalPage* page = section->getPage(0);
+  for (int i = 1; i < 4; i++) EXPECT_EQ(page->glyphs[i].column, i);  // no blank column before them
+}
+
 TEST_F(VerticalChapter, BorderNoneClearsTheFrame) {
   build("<p>一</p><p class=\"n\">二</p><p style=\"border:0\">三</p>", "p{border:1px solid} .n{border:none}");
   EXPECT_EQ(section->getPage(0)->boxes.size(), 1u);

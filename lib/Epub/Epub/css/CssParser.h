@@ -313,6 +313,9 @@ class CssParser {
     // text-indent, when indentSet: a paragraph's first column starts this far down. Negative for a hanging indent
     // (negative text-indent with a padding-top): the other columns start this far down instead.
     float indentEm = 0;
+    bool startSet : 1 = false;  // a margin the rule sets, also to 0
+    bool beforeSet : 1 = false;
+    bool afterSet : 1 = false;
     bool indentSet : 1 = false;
     bool alignSet : 1 = false;     // text-align, at the head of the column unless one of these is set:
     bool alignCenter : 1 = false;  // text-align: center -> column content vertically centered
@@ -323,7 +326,7 @@ class CssParser {
     // font-family as a bookfonts slot (0 = not set). Resolved when the rules are collected, which
     // happens while the book's fonts are loaded.
     uint8_t fontSlot : 5 = 0;
-    uint8_t blockAlign : 2 = 0;       // VERTICAL_BLOCK_*: auto head/foot margins place the whole block
+    uint8_t blockAlign : 2 = 0;  // VERTICAL_BLOCK_*: auto head/foot margins place the whole block; set with startEm
     uint8_t whiteSpacePlus1 : 2 = 0;  // white-space as CssWhiteSpace + 1; 0 = not set
     uint8_t borderEdges : 4 = 0;      // CssStyle::BORDER_* edge mask; vertical rendering stays solid
     uint8_t listTypePlus1 : 5 = 0;    // list-style-type as CssListStyleType + 1; 0 = not set
@@ -342,22 +345,36 @@ class CssParser {
       return listTypePlus1 != 0 ? std::optional(static_cast<CssListStyleType>(listTypePlus1 - 1)) : std::nullopt;
     }
     [[nodiscard]] bool any() const {
-      return startEm > 0 || beforeEm > 0 || afterEm > 0 || indentSet || alignSet || blockAlign != 0 || borderSet ||
-             fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 || whiteSpacePlus1 != 0 || weightPlus1 != 0;
+      return startSet || beforeSet || afterSet || indentSet || alignSet || borderSet || fontScale32 != 0 ||
+             fontSlot != 0 || listTypePlus1 != 0 || whiteSpacePlus1 != 0 || weightPlus1 != 0;
     }
-    // Whether the style only sets font-weight or puts back a default (text-align: left, border: none).
+    // Whether the style only sets font-weight or puts back a default (text-align: left, border: none,
+    // margin: 0).
     [[nodiscard]] bool minor() const {
       VerticalBlockStyle rest = *this;
       rest.weightPlus1 = 0;
+      rest.startSet = startEm > 0 || blockAlign != 0;
+      rest.beforeSet = beforeEm > 0;
+      rest.afterSet = afterEm > 0;
       rest.alignSet = alignCenter || alignEnd;
       rest.borderSet = borderEdges != 0;
       return any() && !rest.any();
     }
     // Sets what `over` sets, on top of this style.
     void apply(const VerticalBlockStyle& over) {
-      if (over.startEm > 0) startEm = over.startEm;
-      if (over.beforeEm > 0) beforeEm = over.beforeEm;
-      if (over.afterEm > 0) afterEm = over.afterEm;
+      if (over.startSet) {
+        startSet = true;
+        startEm = over.startEm;
+        blockAlign = over.blockAlign;
+      }
+      if (over.beforeSet) {
+        beforeSet = true;
+        beforeEm = over.beforeEm;
+      }
+      if (over.afterSet) {
+        afterSet = true;
+        afterEm = over.afterEm;
+      }
       if (over.indentSet) {
         indentSet = true;
         indentEm = over.indentEm;
@@ -367,7 +384,6 @@ class CssParser {
         alignCenter = over.alignCenter;
         alignEnd = over.alignEnd;
       }
-      if (over.blockAlign != 0) blockAlign = over.blockAlign;
       if (over.borderSet) {
         borderSet = true;
         borderEdges = over.borderEdges;
@@ -558,7 +574,8 @@ class CssParser {
   // book is reopened does not scan the whole rules cache again.
   // v6: bit 5 of the list type byte became a 2-bit font-weight (bits 5 and 6), so normal is kept too. A
   //     full table keeps other rules before those that only set font-weight.
-  // v7: the hanging indent is a negative indentEm, and flags tell text-align: left and border: none from not set.
+  // v7: the hanging indent is a negative indentEm, and flags tell a margin of 0, text-align: left and border: none
+  //     from not set.
   static constexpr uint8_t VSTYLES_CACHE_VERSION = 7;
   static constexpr uint8_t VSTYLES_MAX_ENTRIES = 4;
   // Reads the entry for `key` into `out` (reserved for key.maxOut). False on a miss.

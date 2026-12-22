@@ -811,7 +811,7 @@ TEST_F(CssParserTest, MinorRulesMakeRoomInAFullVerticalTable) {
   {
     CssParser writer(cachePath());
     std::string css = ".first { border: 1px solid; }\n";
-    const char* minor[] = {"font-weight: bold", "text-align: left", "border: none", "font-weight: normal"};
+    const char* minor[] = {"font-weight: bold", "text-align: left", "border: none", "margin: 0"};
     for (int i = 0; i < 4; i++) css += ".b" + std::to_string(i) + " { " + minor[i] + "; }\n";
     css +=
         ".frame { border: 1px solid; }\n.mixed { font-weight: bold; margin-top: 1em; }\n.late { font-weight: bold; }\n";
