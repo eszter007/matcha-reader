@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <string>
 
 // Books whose cover job ran to completion this session without a thumbnail. RAM only: nothing
@@ -46,10 +48,10 @@ class CoverJobHistory {
   static uint32_t hashOf(const std::string& path) { return static_cast<uint32_t>(std::hash<std::string>{}(path)); }
   const Entry* find(const std::string& path) const {
     const uint32_t hash = hashOf(path);
-    for (const Entry& entry : entries) {
-      if (entry.outcome != Outcome::None && entry.hash == hash) return &entry;
-    }
-    return nullptr;
+    const Entry* const entry = std::find_if(std::begin(entries), std::end(entries), [hash](const Entry& candidate) {
+      return candidate.outcome != Outcome::None && candidate.hash == hash;
+    });
+    return entry == std::end(entries) ? nullptr : entry;
   }
   Entry* find(const std::string& path) {
     return const_cast<Entry*>(static_cast<const CoverJobHistory*>(this)->find(path));
