@@ -66,9 +66,8 @@ void moveToFront(std::string& definition, const EntryRange& entry) {
   // [0, at) sep entry -> entry [0, at) sep -> entry sep [0, at).
   const size_t at = entry.start - (sizeof(kEntrySep) - 1);
   const size_t entryLen = entry.end - entry.start;
-  const auto begin = definition.begin();
-  std::rotate(begin, begin + entry.start, begin + entry.end);
-  std::rotate(begin + entryLen, begin + entryLen + at, begin + entry.end);
+  std::rotate(definition.begin(), definition.begin() + entry.start, definition.begin() + entry.end);
+  std::rotate(definition.begin() + entryLen, definition.begin() + entryLen + at, definition.begin() + entry.end);
 }
 
 // DictIndex joins the entries it merges with kEntrySep, and the grammar entry is appended under its
