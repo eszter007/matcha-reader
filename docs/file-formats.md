@@ -902,7 +902,8 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 
 No change to the records. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then the
 later one, for every property. Only `font-weight` followed that before; the others took the later rule. `text-align: left`,
-`start` or `justify` clears a centring rule and `border: none` a frame. Cached chapters are laid out again.
+`start` or `justify` clears a centring rule and `border: none` a frame. A `font-size` on `<body>` or `<html>` is ignored, as in horizontal
+text: the reader's font size is the size of the body text. Cached chapters are laid out again.
 
 ### Version 178
 

@@ -46,7 +46,7 @@ class VerticalChapter : public testing::Test {
     epub = std::make_shared<Epub>();
     epub->cachePath = (dir.path() / cacheName).string();
     std::filesystem::create_directories(epub->cachePath);
-    epub->html = "<html><head><title>t</title></head><body>" + body + "</body></html>";
+    epub->html = "<html><head><title>t</title></head><body" + bodyAttributes + ">" + body + "</body></html>";
     styles = std::make_unique<CssParser>(epub->cachePath);
     if (!css.empty()) {
       const std::string path = (dir.path() / "s.css").string();
@@ -98,6 +98,7 @@ class VerticalChapter : public testing::Test {
   }
 
   ScopedTempDir dir;
+  std::string bodyAttributes;
   std::string cacheName;  // a folder of its own for each book of a test
   uint16_t viewportHeight = VIEWPORT_H;
   GfxRenderer renderer;
@@ -1425,6 +1426,16 @@ TEST_F(VerticalChapter, TextAlignLeftClearsCentring) {
 TEST_F(VerticalChapter, BorderNoneClearsTheFrame) {
   build("<p>一</p><p class=\"n\">二</p><p style=\"border:0\">三</p>", "p{border:1px solid} .n{border:none}");
   EXPECT_EQ(section->getPage(0)->boxes.size(), 1u);
+}
+
+// The reader's font size is the size of the body, so the book's own size for it changes nothing.
+TEST_F(VerticalChapter, TheFontSizeOfTheBodyIsIgnored) {
+  bodyAttributes = " class=\"s\"";
+  build("<p>一<span class=\"s\">二</span></p>", "html{font-size:3em} body{font-size:0.5em} .s{font-size:0.5em}");
+  const std::vector<VerticalGlyph>& glyphs = section->getPage(0)->glyphs;
+  ASSERT_EQ(glyphs.size(), 2u);
+  EXPECT_EQ(glyphs[0].scale8, 8);
+  EXPECT_EQ(glyphs[1].scale8, 4);
 }
 
 // A marker longer than a column goes on at the head of the next one, and the text after it.

@@ -181,7 +181,7 @@ namespace {
 // v178: no format change. The columns of a page before an image are spread to the foot like those of any other page.
 // A character pulled back over a page break keeps its style, and a gap is measured in the next character's font.
 // v179: no format change. Of the CSS rules for an element the most specific wins for every property, and
-// text-align: left and border: none clear what a weaker rule set.
+// text-align: left and border: none clear what a weaker rule set. font-size on <body> and <html> is ignored.
 constexpr uint8_t VSECTION_FILE_VERSION = 179;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
@@ -915,6 +915,7 @@ struct TextExtractor {
       for (const auto& rules : bySpecificity) style.apply(rules);
     }
     if (const char* own = parser_rules::attribute(atts, "style"); own && *own) style.apply(inlineStyle(own));
+    if (parser_rules::isRootFontSize(name)) style.fontScale32 = 0;
     return style;
   }
 
