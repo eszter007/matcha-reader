@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -30,8 +31,16 @@ inline std::string testRootPath(const char* path) { return testRoot() + path; }
 namespace HalFileTest {
 inline bool failNextWrite = false;
 inline bool failNextClose = false;
-inline int readsUntilFailure = -1;  // -1: never
+inline bool failNextReplace = false;
+inline bool emptyOnFailedClose = false;  // the failed close also loses what was written
+inline int nextWriteTakes = -1;          // the next write stops after this many bytes; -1: never
+inline int readsUntilFailure = -1;       // -1: never
 inline int seeksUntilFailure = -1;
+inline void reset() {
+  failNextWrite = failNextClose = failNextReplace = emptyOnFailedClose = false;
+  nextWriteTakes = -1;
+  readsUntilFailure = seeksUntilFailure = -1;
+}
 inline bool fails(int& callsLeft) { return callsLeft >= 0 && callsLeft-- == 0; }
 }  // namespace HalFileTest
 
@@ -71,6 +80,9 @@ class HalFile {
       HalFileTest::failNextWrite = false;
       return 0;
     }
+    if (HalFileTest::nextWriteTakes >= 0) {
+      count = std::min(count, static_cast<size_t>(std::exchange(HalFileTest::nextWriteTakes, -1)));
+    }
     return file_ ? std::fwrite(buffer, 1, count, file_) : 0;
   }
   size_t write(const uint8_t* buffer, size_t count) { return write(static_cast<const void*>(buffer), count); }
@@ -106,6 +118,7 @@ class HalFile {
     if (dir_) closedir(dir_);
     dir_ = nullptr;
     if (!file_) return true;
+    if (HalFileTest::failNextClose && HalFileTest::emptyOnFailedClose) truncate(0);
     const bool ok = std::fclose(file_) == 0;
     file_ = nullptr;
     if (HalFileTest::failNextClose) {
@@ -180,9 +193,24 @@ class HalStorage {
   bool rename(const char* from, const char* to) {
     return std::rename(testRootPath(from).c_str(), testRootPath(to).c_str()) == 0;
   }
+  // The same steps as SDCardManager.
+  bool recoverWrittenFile(const char* path) {
+    const std::string backup = std::string(path) + ".bak";
+    if (!exists(backup.c_str())) return true;
+    if (exists(path) && !remove(path)) return false;
+    return rename(backup.c_str(), path);
+  }
   bool replaceFile(const char* tmpPath, const char* path) {
-    remove(path);
-    return rename(tmpPath, path);
+    if (!recoverWrittenFile(path)) return false;
+    const std::string backup = std::string(path) + ".bak";
+    const bool previous = exists(path);
+    if (previous && !rename(path, backup.c_str())) return false;
+    if (HalFileTest::failNextReplace || !rename(tmpPath, path)) {
+      HalFileTest::failNextReplace = false;
+      if (previous) recoverWrittenFile(path);
+      return false;
+    }
+    return !previous || remove(backup.c_str());
   }
 
  private:

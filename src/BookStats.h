@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+class HalFile;
+
 // Same shape as DailyReading: both feed the same calendar widget.
 struct BookDay {
   uint16_t year;
@@ -39,10 +41,10 @@ class BookStats {
   // of reading one book every day, for 12KB; a longer file keeps its most recent 2000.
   static constexpr size_t MAX_DAYS = 2000;
 
-  // Loads this book's history. Returns false only on a read error; a book with no history yet
-  // loads clean and empty, which is the normal first-open case. withServerCopy also takes in what the
-  // last Refresh Stats downloaded for it (bookdownload): for screens that show it and the first open,
-  // not for every save, which would scan that file each time.
+  // Loads this book's history. Returns false only on a read error; a book with no history yet, or with
+  // a damaged file, loads clean and empty. withServerCopy also takes in what the last Refresh Stats
+  // downloaded for it (bookdownload): for screens that show it and the first open, not for every save,
+  // which would scan that file each time.
   bool load(const char* bookPath, bool withServerCopy = false);
   bool save() const;
 
@@ -117,7 +119,13 @@ class BookStats {
   // Takes in what the sync server has for this book (bookdownload): the larger value per day and the
   // larger session count. True when that changed anything.
   bool mergeDownloaded(bool& finishedOnServer);
+  // load() for a caller that holds the file mutex already.
+  bool loadLocked(const char* bookPath, bool withServerCopy = false);
   bool loadLocal(const char* bookPath);
+  void clear();
+  // Takes in what the open history file holds, up to where it ends or stops making sense. cardError: a read
+  // failed that the file has the bytes for.
+  void parse(HalFile& f, const std::string& file, bool& cardError);
   // movePath() for a caller that holds the file mutex already (recordOpen()).
   static bool movePathLocked(const char* fromPath, const char* toPath);
   // A book moved outside the reader (over USB, on a computer) arrives with no history under its new

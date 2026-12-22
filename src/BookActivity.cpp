@@ -24,54 +24,38 @@ using statsrecords::getU32;
 using statsrecords::putDate;
 using statsrecords::putU16;
 using statsrecords::putU32;
-
-std::string partPath() { return path() + ".part"; }
 }  // namespace
 
 std::string path() { return sdsystem::path("book_activity.bin"); }
 
 bool Writer::begin() {
-  ok = Storage.openFileForWrite("BKAC", partPath().c_str(), file);
-  if (!ok) return false;
+  if (!file.open("BKAC", path(), path() + ".part")) return false;
   uint8_t head[HEADER_BYTES];
   memcpy(head, MAGIC, 4);
   head[4] = VERSION;
-  ok = file.write(head, sizeof(head)) == sizeof(head);
-  return ok;
+  return file.put(head, sizeof(head));
 }
 
 bool Writer::addBook(const Book& book, const BookDay* days, size_t count) {
-  if (!ok) return false;
   if (count > BookStats::MAX_DAYS) count = BookStats::MAX_DAYS;  // the oldest are kept: the start matters most
   uint8_t head[BOOK_BYTES];
   putU32(head, book.nameHash);
   putDate(head + 4, book.started);
   putDate(head + 8, book.finished);
   putU16(head + 12, static_cast<uint16_t>(count));
-  ok = file.write(head, sizeof(head)) == sizeof(head);
+  bool ok = file.put(head, sizeof(head));
   for (size_t i = 0; ok && i < count; i++) {
     uint8_t rec[DAY_BYTES];
     putDate(rec, days[i]);
     putU16(rec + 4, days[i].minutes);
-    ok = file.write(rec, DAY_BYTES) == DAY_BYTES;
+    ok = file.put(rec, DAY_BYTES);
   }
   return ok;
 }
 
-bool Writer::commit() {
-  ok = file.close() && ok;
-  if (!ok) {
-    Storage.remove(partPath().c_str());
-    return false;
-  }
-  return Storage.replaceFile(partPath().c_str(), path().c_str());
-}
+bool Writer::commit() { return file.commit(); }
 
-void Writer::abort() {
-  file.close();
-  Storage.remove(partPath().c_str());
-  ok = false;
-}
+void Writer::abort() { file.drop(); }
 
 bool find(const std::string& bookPath, Book& book, std::vector<BookDay>& days) {
   const uint32_t hash = bookNameHash(bookPath.data(), bookPath.size());

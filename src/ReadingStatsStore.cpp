@@ -14,10 +14,12 @@
 
 #include "BookStatsDownload.h"
 #include "stats/StatsRecords.h"
+#include "util/StagedFile.h"
 
 ReadingStatsStore ReadingStatsStore::instance;
 
 static std::string statsPath() { return sdsystem::path("reading_stats.bin"); }
+static std::string statsTempPath() { return statsPath() + ".tmp"; }
 // Changes recorded since the last compact(); see record().
 static std::string journalPath() { return sdsystem::path("reading_stats.log"); }
 // Server minutes waiting for mergeDownload(): a uint16_t count, then DailyReading records.
@@ -556,70 +558,61 @@ int ReadingStatsStore::getDaysReadInMonth(uint16_t year, uint8_t month) const {
 }
 
 bool ReadingStatsStore::saveToFile() const {
-  const std::string tmpPath = statsPath() + ".tmp";
-  HalFile f;
-  if (!Storage.openFileForWrite("STAT", tmpPath.c_str(), f)) return false;
-  // Every write is checked: a short file must never replace a good one.
-  bool ok = true;
-  const auto put = [&f, &ok](const void* data, const size_t n) {
-    if (ok && n && f.write(static_cast<const uint8_t*>(data), n) != n) ok = false;
-  };
-  put(&STATS_VERSION, 1);
+  // recoverInterruptedSave() on another task must not take the temp file away.
+  std::lock_guard<std::recursive_mutex> lock(journalMutex());
+  StagedFile out;
+  if (!out.open("STAT", statsPath(), statsTempPath())) return false;
+  out.put(&STATS_VERSION, 1);
   // days never exceeds MAX_DAYS in memory, so this only guards the 16-bit field.
   const uint16_t count = static_cast<uint16_t>(std::min<size_t>(days.size(), UINT16_MAX));
-  put(reinterpret_cast<const uint8_t*>(&count), 2);
-  put(reinterpret_cast<const uint8_t*>(&booksFinished), 2);
+  out.put(&count, 2);
+  out.put(&booksFinished, 2);
   for (uint16_t i = 0; i < count; i++) {
-    put(reinterpret_cast<const uint8_t*>(&days[i]), sizeof(DailyReading));
+    out.put(&days[i], sizeof(DailyReading));
   }
   // Write finished book paths
   uint16_t pathCount = static_cast<uint16_t>(finishedBookPaths.size());
-  put(reinterpret_cast<const uint8_t*>(&pathCount), 2);
+  out.put(&pathCount, 2);
   for (const auto& p : finishedBookPaths) {
     uint16_t len = static_cast<uint16_t>(p.size());
-    put(reinterpret_cast<const uint8_t*>(&len), 2);
-    put(reinterpret_cast<const uint8_t*>(p.data()), len);
+    out.put(&len, 2);
+    out.put(p.data(), len);
   }
   // Per-book block (v3+)
   uint16_t bookCount = static_cast<uint16_t>(books.size());
-  put(reinterpret_cast<const uint8_t*>(&bookCount), 2);
+  out.put(&bookCount, 2);
   for (const auto& b : books) {
     uint16_t pathLen = static_cast<uint16_t>(b.path.size());
-    put(reinterpret_cast<const uint8_t*>(&pathLen), 2);
-    put(reinterpret_cast<const uint8_t*>(b.path.data()), pathLen);
+    out.put(&pathLen, 2);
+    out.put(b.path.data(), pathLen);
     uint8_t langLen = static_cast<uint8_t>(b.language.size());
-    put(&langLen, 1);
-    put(reinterpret_cast<const uint8_t*>(b.language.data()), langLen);
-    put(reinterpret_cast<const uint8_t*>(&b.minutesRead), 4);
-    put(reinterpret_cast<const uint8_t*>(&b.lastReadDay), 4);
+    out.put(&langLen, 1);
+    out.put(b.language.data(), langLen);
+    out.put(&b.minutesRead, 4);
+    out.put(&b.lastReadDay, 4);
   }
   // Per-day-per-language block (v4+). Fields written individually rather than as a struct blob:
   // LanguageDaily has trailing padding on some targets, and a padded layout would not survive a
   // format change on the reading side.
   // 16-bit count, as the format defines; clamped rather than silently truncated lower.
   const uint16_t langDayCount = static_cast<uint16_t>(std::min<size_t>(languageDays.size(), UINT16_MAX));
-  put(reinterpret_cast<const uint8_t*>(&langDayCount), 2);
+  out.put(&langDayCount, 2);
   size_t written = 0;
   for (const auto& e : languageDays) {
     if (written++ >= langDayCount) break;
-    put(reinterpret_cast<const uint8_t*>(&e.year), 2);
-    put(&e.month, 1);
-    put(&e.day, 1);
-    put(reinterpret_cast<const uint8_t*>(e.language), 4);
-    put(reinterpret_cast<const uint8_t*>(&e.minutesRead), 2);
+    out.put(&e.year, 2);
+    out.put(&e.month, 1);
+    out.put(&e.day, 1);
+    out.put(e.language, 4);
+    out.put(&e.minutesRead, 2);
   }
-  put(&foldedJournalBytes, 4);
-  put(&foldedJournalHash, 4);
-  put(timeOfDayMinutes, sizeof(timeOfDayMinutes));  // v5
-  put(timeOfDayBase, sizeof(timeOfDayBase));
-  // SdFat writes the last sector on close: a failure there is a short file too.
-  ok = f.close() && ok;
-  if (!ok) {
-    LOG_ERR("STAT", "Stats save failed; previous file kept");
-    Storage.remove(tmpPath.c_str());
-    return false;
-  }
-  return Storage.replaceFile(tmpPath.c_str(), statsPath().c_str());
+  out.put(&foldedJournalBytes, 4);
+  out.put(&foldedJournalHash, 4);
+  out.put(timeOfDayMinutes, sizeof(timeOfDayMinutes));  // v5
+  out.put(timeOfDayBase, sizeof(timeOfDayBase));
+  if (out.commit()) return true;
+  LOG_ERR("STAT", "Stats save failed; previous file kept");
+  return false;
 }
 
 bool ReadingStatsStore::loadMainFile(const size_t pendingRecords) {
@@ -921,19 +914,14 @@ bool readFoldMarker(const std::string& path, uint32_t& bytes, uint32_t& hash) {
   return true;
 }
 
-// A save swaps its temp file in by removing the old file first; a power loss in between leaves only
-// the temp. It is adopted before anything reads or writes the stats -- but only when it reads whole
-// to its trailer: a temp cut off mid-write is dropped, and the journal still holds everything.
+// Adopts the temp file of a save that a power loss cut off, before anything reads or writes the stats, but
+// only when it reads whole to its trailer: the journal still holds everything a cut-off one misses.
 void recoverInterruptedSave() {
   std::lock_guard<std::recursive_mutex> lock(journalMutex());
-  const std::string tmpPath = statsPath() + ".tmp";
-  if (Storage.exists(statsPath().c_str()) || !Storage.exists(tmpPath.c_str())) return;
-  uint32_t bytes = 0, hash = 0;
-  if (readFoldMarker(tmpPath, bytes, hash)) {
-    Storage.rename(tmpPath.c_str(), statsPath().c_str());
-  } else {
-    Storage.remove(tmpPath.c_str());
-  }
+  StagedFile::recover(statsPath(), statsTempPath(), [](const std::string& temp) {
+    uint32_t bytes = 0, hash = 0;
+    return readFoldMarker(temp, bytes, hash);
+  });
 }
 }  // namespace
 
@@ -1400,43 +1388,27 @@ bool ReadingStatsStore::hasStatsFile() { return Storage.exists(statsPath().c_str
 
 bool ReadingStatsStore::saveDownload(const std::vector<DailyReading>& downloaded, const uint32_t* serverTimeOfDay,
                                      const uint32_t* uploadedTimeOfDay) {
-  const std::string tmpPath = downloadPath() + ".tmp";
-  HalFile f;
-  if (!Storage.openFileForWrite("STAT", tmpPath.c_str(), f)) return false;
+  StagedFile out;
+  if (!out.open("STAT", downloadPath(), downloadPath() + ".tmp")) return false;
   const uint16_t count = static_cast<uint16_t>(std::min<size_t>(downloaded.size(), MAX_DAYS));
-  bool ok = f.write(reinterpret_cast<const uint8_t*>(&count), 2) == 2;
-  for (uint16_t i = 0; ok && i < count; i++) {
-    ok = f.write(reinterpret_cast<const uint8_t*>(&downloaded[i]), sizeof(DailyReading)) == sizeof(DailyReading);
-  }
+  out.put(&count, 2);
+  for (uint16_t i = 0; i < count; i++) out.put(&downloaded[i], sizeof(DailyReading));
   // Optional, after the days: older readers stop before it.
-  if (ok && serverTimeOfDay && uploadedTimeOfDay) {
-    const size_t n = TIME_OF_DAY_BUCKETS * sizeof(uint32_t);
-    ok = f.write(reinterpret_cast<const uint8_t*>(serverTimeOfDay), n) == n &&
-         f.write(reinterpret_cast<const uint8_t*>(uploadedTimeOfDay), n) == n;
+  if (serverTimeOfDay && uploadedTimeOfDay) {
+    out.put(serverTimeOfDay, TIME_OF_DAY_BUCKETS * sizeof(uint32_t));
+    out.put(uploadedTimeOfDay, TIME_OF_DAY_BUCKETS * sizeof(uint32_t));
   }
-  ok = f.close() && ok;
-  if (!ok) {
-    Storage.remove(tmpPath.c_str());
-    return false;
-  }
-  return Storage.replaceFile(tmpPath.c_str(), downloadPath().c_str());
+  return out.commit();
 }
 
 bool ReadingStatsStore::writeAccountFile(const std::vector<StatsDigest>& digests, const uint32_t accountKey) {
-  const std::string tmpPath = accountPath() + ".tmp";
-  HalFile f;
-  if (!Storage.openFileForWrite("STAT", tmpPath.c_str(), f)) return false;
+  StagedFile out;
+  if (!out.open("STAT", accountPath(), accountPath() + ".tmp")) return false;
   const uint8_t header[2] = {ACCOUNT_VERSION, static_cast<uint8_t>(std::min<size_t>(digests.size(), MAX_DIGESTS))};
-  bool ok = f.write(header, 2) == 2 && f.write(reinterpret_cast<const uint8_t*>(&accountKey), 4) == 4;
-  for (uint8_t i = 0; ok && i < header[1]; i++) {
-    ok = f.write(reinterpret_cast<const uint8_t*>(&digests[i]), sizeof(StatsDigest)) == sizeof(StatsDigest);
-  }
-  ok = f.close() && ok;
-  if (!ok) {
-    Storage.remove(tmpPath.c_str());
-    return false;
-  }
-  return Storage.replaceFile(tmpPath.c_str(), accountPath().c_str());
+  out.put(header, 2);
+  out.put(&accountKey, 4);
+  for (uint8_t i = 0; i < header[1]; i++) out.put(&digests[i], sizeof(StatsDigest));
+  return out.commit();
 }
 
 bool ReadingStatsStore::readAccountFile(std::vector<StatsDigest>& out, uint32_t& accountKey) {

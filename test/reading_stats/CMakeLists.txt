@@ -18,10 +18,13 @@ add_custom_command(
 
 add_executable(ReadingStatsTest
   ReadingStatsTest.cpp
+  PendingSessionsTest.cpp
   ${REPO_ROOT}/src/ReadingStatsStore.cpp
   ${REPO_ROOT}/src/BookStats.cpp
   ${REPO_ROOT}/src/BookStatsDownload.cpp
   ${REPO_ROOT}/src/BookActivity.cpp
+  ${REPO_ROOT}/src/stats/PendingSessions.cpp
+  ${REPO_ROOT}/src/util/StagedFile.cpp
   ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
   ${REPO_ROOT}/lib/I18n/I18n.cpp
@@ -43,6 +46,7 @@ target_include_directories(ReadingStatsTest BEFORE PRIVATE
   # stripMatchaExtension: a .matcha volume keeps its folder's stats. WString.h comes from the
   # FsHelpers test's stubs.
   ${REPO_ROOT}/lib/FsHelpers
+  ${REPO_ROOT}/lib/TrustedTime
   ${REPO_ROOT}/lib/Utf8
   ${REPO_ROOT}/test/fs_helpers/stubs
 )

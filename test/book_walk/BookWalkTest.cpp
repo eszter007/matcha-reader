@@ -90,6 +90,17 @@ TEST_F(BookWalkTest, ABookMissedByACutWalkIsRefreshedByTheNextSync) {
   EXPECT_FALSE(Storage.exists(KEPT_CHANGES.c_str()));
 }
 
+// The card can refuse the last sector on close: the index before stays.
+TEST_F(BookWalkTest, AnIndexThatDoesNotCloseDoesNotReplaceTheOldOne) {
+  ASSERT_TRUE(remoteProgress::markRead("/f/a.epub"));
+  const std::string index = sdsystem::path("remote_progress.idx");
+  const auto before = fake::files.at(index)->bytes;
+  fake::failClosePath = index + ".tmp";
+  EXPECT_FALSE(remoteProgress::markRead("/f/b.epub"));
+  EXPECT_EQ(fake::files.at(index)->bytes, before);
+  EXPECT_FALSE(Storage.exists((index + ".tmp").c_str()));
+}
+
 TEST_F(BookWalkTest, ADeclinedOfferStaysDeclinedWhenAFetchFails) {
   const std::string book = "/c/a.epub";
   fake::add(book);

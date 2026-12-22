@@ -17,6 +17,7 @@
 #include "BookStatsDownload.h"
 #include "ReadingStatsStore.h"
 #include "stats/StatsRecords.h"
+#include "util/StagedFile.h"
 
 namespace {
 // Resolved at use: the folder is "/.system" or "/system" depending on what the card has.
@@ -36,7 +37,8 @@ constexpr size_t DAY_RECORD_BYTES = 6;
 constexpr size_t FINISH_BYTES = 4;
 constexpr size_t FINISH_COUNTS_BYTES = 8;
 
-// The render task records a finish while the main loop flushes minutes into the same file.
+// The render task records a finish while the main loop flushes minutes into the same file. A load can finish
+// a save that a power cut stopped, so it takes the lock too.
 std::mutex& fileMutex() {
   static std::mutex m;
   return m;
@@ -86,6 +88,29 @@ bool readRecordedPath(HalFile& f, std::string& out) {
   out.assign(pathLen, '\0');
   return f.read(reinterpret_cast<uint8_t*>(&out[0]), pathLen) == pathLen;
 }
+
+std::string tempPathFor(const std::string& file) { return file + ".tmp"; }
+
+// True when the temp file of a save holds everything its header announces.
+bool wholeHistory(const std::string& temp) {
+  HalFile f;
+  uint8_t head[HEADER_BYTES];
+  if (!Storage.openFileForRead("BSTAT", temp, f) || f.read(head, sizeof(head)) != sizeof(head) ||
+      memcmp(head, MAGIC, 4) != 0 || head[4] != BOOKSTATS_VERSION) {
+    return false;
+  }
+  const size_t size = f.size();
+  const uint32_t dayCount = getU32(head + 9);
+  if (dayCount > BookStats::MAX_DAYS) return false;
+  const size_t days = HEADER_BYTES + getU16(head + 13) + dayCount * DAY_RECORD_BYTES;
+  return size == days || size == days + FINISH_BYTES || size == days + FINISH_BYTES + FINISH_COUNTS_BYTES;
+}
+
+// Whether there is a history file, after finishing a save that a power cut stopped. Call with the file mutex held.
+bool hasHistory(const std::string& file) {
+  StagedFile::recover(file, tempPathFor(file), wholeHistory);
+  return Storage.exists(file.c_str());
+}
 }  // namespace
 
 bool BookStats::movePath(const char* fromPath, const char* toPath) {
@@ -98,7 +123,7 @@ bool BookStats::movePathLocked(const char* fromPath, const char* toPath) {
   const std::string oldFile = filePathFor(fromPath);
   const std::string newFile = filePathFor(toPath);
   if (oldFile == newFile) return true;  // the same key (a .matcha volume and its folder)
-  if (!Storage.exists(oldFile.c_str())) return true;
+  if (!hasHistory(oldFile)) return true;
   {
     HalFile f;
     std::string recorded;
@@ -108,7 +133,7 @@ bool BookStats::movePathLocked(const char* fromPath, const char* toPath) {
       return false;
     }
   }
-  if (Storage.exists(newFile.c_str())) {
+  if (hasHistory(newFile)) {
     LOG_ERR("BSTAT", "not moving %s: %s has history already", fromPath, toPath);
     return false;
   }
@@ -129,11 +154,14 @@ std::string BookStats::findMovedHistory(const char* bookPath) {
   std::string found;
   std::string recorded;
   for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    // Also a .tmp or .bak file: after a power cut it can be all there is of a history.
     if (entry.isDirectory() || !readRecordedPath(entry, recorded)) continue;
     entry.close();
     if (baseName(statsKey(recorded)) != name || statsKey(recorded) == statsKey(bookPath)) continue;
-    if (Storage.exists(recorded.c_str())) continue;  // still there: a copy, not a move
-    if (!found.empty()) return "";                   // two books of that name are gone: not ours to pick
+    if (Storage.exists(recorded.c_str())) continue;            // still there: a copy, not a move
+    if (statsKey(recorded) == statsKey(found)) continue;       // another file of the same history
+    if (!hasHistory(filePathFor(recorded.c_str()))) continue;  // a leftover that cannot be used
+    if (!found.empty()) return "";                             // two books of that name are gone: not ours to pick
     found = recorded;
   }
   // A history the listing did not reach could be a second match.
@@ -142,6 +170,11 @@ std::string BookStats::findMovedHistory(const char* bookPath) {
 }
 
 bool BookStats::load(const char* path, const bool withServerCopy) {
+  std::lock_guard<std::mutex> lock(fileMutex());
+  return loadLocked(path, withServerCopy);
+}
+
+bool BookStats::loadLocked(const char* path, const bool withServerCopy) {
   serverMerged = false;
   restoredFinished = false;
   if (!loadLocal(path)) return false;
@@ -155,46 +188,64 @@ bool BookStats::load(const char* path, const bool withServerCopy) {
 
 bool BookStats::loadLocal(const char* path) {
   bookPath = path ? path : "";
+  clear();
+  if (bookPath.empty()) return false;
+
+  const std::string file = filePathFor(path);
+  if (!hasHistory(file)) return true;  // no history yet -- the normal first-open case
+
+  HalFile f;
+  if (!Storage.openFileForRead("BSTAT", file.c_str(), f)) return false;
+  bool cardError = false;
+  parse(f, file, cardError);
+  if (!cardError) return true;
+  LOG_ERR("BSTAT", "could not read %s", file.c_str());
+  clear();
+  return false;
+}
+
+void BookStats::clear() {
   sessions = 0;
   lookups = 0;
   sentencesSaved = 0;
   days.clear();
   finished = {};
   hasFinishCounts = false;
-  if (bookPath.empty()) return false;
+}
 
-  const std::string file = filePathFor(path);
-  if (!Storage.exists(file.c_str())) return true;  // no history yet -- the normal first-open case
-
-  HalFile f;
-  if (!Storage.openFileForRead("BSTAT", file.c_str(), f)) return false;
+void BookStats::parse(HalFile& f, const std::string& file, bool& cardError) {
+  // False at the end of a file that was cut off, and on a card error. The first is final: what was read
+  // counts, and the next save writes the file whole. The second can work next time.
+  size_t left = f.size();
+  const auto get = [&](void* out, const size_t size) {
+    if (cardError || left < size) return false;
+    left -= size;
+    cardError = f.read(out, size) != static_cast<int>(size);
+    return !cardError;
+  };
 
   uint8_t head[HEADER_BYTES];
-  if (f.read(head, V2_HEADER_BYTES) != V2_HEADER_BYTES) return false;
-  if (memcmp(head, MAGIC, 4) != 0 || head[4] < 2 || head[4] > BOOKSTATS_VERSION) {
-    // Start clean rather than error: an unreadable stats cache must not leave the screen
-    // permanently blank. The next save takes the file over.
+  if (!get(head, V2_HEADER_BYTES) || memcmp(head, MAGIC, 4) != 0 || head[4] < 2 || head[4] > BOOKSTATS_VERSION) {
+    // Start clean: a damaged or older file must not stop the recording. The next save takes it over.
     LOG_DBG("BSTAT", "ignoring unreadable/old %s", file.c_str());
-    return true;
+    return;
   }
   const bool hasCounters = head[4] >= 3;
-  if (hasCounters && f.read(head + V2_HEADER_BYTES, HEADER_BYTES - V2_HEADER_BYTES) != HEADER_BYTES - V2_HEADER_BYTES) {
-    return false;
-  }
+  if (hasCounters && !get(head + V2_HEADER_BYTES, HEADER_BYTES - V2_HEADER_BYTES)) return;
   const uint32_t storedSessions = getU32(head + 5);
   const uint32_t dayCount = getU32(head + 9);
   const uint16_t pathLen = getU16(head + 13);
   if (pathLen > MAX_PATH_LEN) {
     LOG_ERR("BSTAT", "implausible header in %s", file.c_str());
-    return false;
+    return;
   }
 
   std::string storedPath(pathLen, '\0');
-  if (pathLen && f.read(reinterpret_cast<uint8_t*>(&storedPath[0]), pathLen) != pathLen) return false;
+  if (pathLen && !get(&storedPath[0], pathLen)) return;
   if (statsKey(storedPath) != statsKey(bookPath)) {
     // Hash collision: start clean rather than credit this book with another's history.
     LOG_ERR("BSTAT", "hash collision on %s", file.c_str());
-    return true;
+    return;
   }
 
   sessions = storedSessions;
@@ -204,16 +255,14 @@ bool BookStats::loadLocal(const char* path) {
   }
   // Keep the most recent MAX_DAYS. The skipped ones are still consumed: the finish day follows them.
   const size_t keep = std::min<size_t>(dayCount, MAX_DAYS);
+  uint8_t rec[DAY_RECORD_BYTES];
   for (size_t i = 0; i + keep < dayCount; i++) {
-    uint8_t discard[DAY_RECORD_BYTES];
-    if (f.read(discard, DAY_RECORD_BYTES) != DAY_RECORD_BYTES) break;
+    if (!get(rec, DAY_RECORD_BYTES)) break;
   }
   days.reserve(keep);
   bool complete = true;
   for (size_t i = 0; i < keep; i++) {
-    uint8_t rec[DAY_RECORD_BYTES];
-    // Truncated mid-write: keep what parsed; the next save rewrites the file whole.
-    if (f.read(rec, DAY_RECORD_BYTES) != DAY_RECORD_BYTES) {
+    if (!get(rec, DAY_RECORD_BYTES)) {
       complete = false;
       break;
     }
@@ -222,10 +271,10 @@ bool BookStats::loadLocal(const char* path) {
     days.push_back(d);
   }
   uint8_t fin[FINISH_BYTES];
-  if (complete && f.read(fin, FINISH_BYTES) == FINISH_BYTES && getU16(fin) >= 2020) {
+  if (complete && get(fin, FINISH_BYTES) && getU16(fin) >= 2020) {
     finished = statsrecords::getDate(fin);
     uint8_t counts[FINISH_COUNTS_BYTES];
-    if (f.read(counts, FINISH_COUNTS_BYTES) == FINISH_COUNTS_BYTES) {
+    if (get(counts, FINISH_COUNTS_BYTES)) {
       hasFinishCounts = true;
       finishLookups = getU32(counts);
       finishSentences = getU32(counts + 4);
@@ -234,7 +283,6 @@ bool BookStats::loadLocal(const char* path) {
   // save() trims by keeping the tail, so the order has to hold for a file we did not write.
   // Normally one comparison pass.
   if (!std::is_sorted(days.begin(), days.end(), byDate)) std::sort(days.begin(), days.end(), byDate);
-  return true;
 }
 
 bool BookStats::mergeDownloaded(bool& finishedOnServer) {
@@ -266,8 +314,8 @@ bool BookStats::save() const {
   Storage.mkdir(statsDir().c_str(), true);
 
   const std::string file = filePathFor(bookPath.c_str());
-  HalFile f;
-  if (!Storage.openFileForWrite("BSTAT", file.c_str(), f)) {
+  StagedFile f;
+  if (!f.open("BSTAT", file, tempPathFor(file))) {
     LOG_ERR("BSTAT", "open for write failed: %s", file.c_str());
     return false;
   }
@@ -286,31 +334,26 @@ bool BookStats::save() const {
   putU16(head + 13, pathLen);
   putU32(head + 15, lookups);
   putU32(head + 19, sentencesSaved);
-  if (f.write(head, sizeof(head)) != sizeof(head)) return false;
-  if (f.write(bookPath.data(), pathLen) != pathLen) return false;
+  f.put(head, sizeof(head));
+  f.put(bookPath.data(), pathLen);
 
   for (size_t i = firstDay; i < days.size(); i++) {
-    const auto& d = days[i];
     uint8_t rec[DAY_RECORD_BYTES];
-    statsrecords::putDay(rec, d);
-    if (f.write(rec, DAY_RECORD_BYTES) != DAY_RECORD_BYTES) {
-      LOG_ERR("BSTAT", "short write on %s", file.c_str());
-      return false;
-    }
+    statsrecords::putDay(rec, days[i]);
+    f.put(rec, DAY_RECORD_BYTES);
   }
   if (finished.year != 0) {
     uint8_t fin[FINISH_BYTES];
     statsrecords::putDate(fin, finished);
-    if (f.write(fin, FINISH_BYTES) != FINISH_BYTES) return false;
+    f.put(fin, FINISH_BYTES);
     if (hasFinishCounts) {
       uint8_t counts[FINISH_COUNTS_BYTES];
       putU32(counts, finishLookups);
       putU32(counts + 4, finishSentences);
-      if (f.write(counts, FINISH_COUNTS_BYTES) != FINISH_COUNTS_BYTES) return false;
+      f.put(counts, FINISH_COUNTS_BYTES);
     }
   }
-  f.close();
-  return true;
+  return f.commit();
 }
 
 void BookStats::recordMinutes(const uint16_t year, const uint8_t month, const uint8_t day, const uint16_t minutes) {
@@ -339,7 +382,7 @@ bool BookStats::setDayMinutes(const char* path, const uint16_t year, const uint8
   if (!path || !*path) return false;
   std::lock_guard<std::mutex> lock(fileMutex());
   BookStats b;
-  if (!b.load(path)) return false;
+  if (!b.loadLocked(path)) return false;
   for (auto it = b.days.begin(); it != b.days.end(); ++it) {
     if (it->year != year || it->month != month || it->day != day) continue;
     oldMinutes = it->minutes;
@@ -360,7 +403,7 @@ bool BookStats::recordOpen(const char* path) {
   std::lock_guard<std::mutex> lock(fileMutex());
   // A book with no history yet may have been moved outside the reader: its insights come along.
   bool moved = false;
-  if (!Storage.exists(filePathFor(path).c_str())) {
+  if (!hasHistory(filePathFor(path))) {
     const std::string movedFrom = findMovedHistory(path);
     if (!movedFrom.empty() && movePathLocked(movedFrom.c_str(), path)) {
       ReadingStatsStore::renameBooks({{movedFrom, path}});
@@ -368,7 +411,7 @@ bool BookStats::recordOpen(const char* path) {
     }
   }
   BookStats b;
-  if (!b.load(path, /*withServerCopy=*/true)) return false;
+  if (!b.loadLocked(path, /*withServerCopy=*/true)) return false;
   if (!moved && !b.serverMerged) return true;  // nothing new to write
   // A book the server knows as finished, opened here for the first time since: finished here too.
   if (b.restoredFinished) {
@@ -383,7 +426,7 @@ bool BookStats::recordSession(const char* path) {
   if (!path || !*path) return false;
   std::lock_guard<std::mutex> lock(fileMutex());
   BookStats b;
-  if (!b.load(path)) return false;
+  if (!b.loadLocked(path)) return false;
   b.sessions++;
   return b.save();
 }
@@ -392,7 +435,7 @@ bool BookStats::addCounts(const char* path, const uint32_t addLookups, const uin
   if (!path || !*path || (addLookups == 0 && addSentences == 0)) return false;
   std::lock_guard<std::mutex> lock(fileMutex());
   BookStats b;
-  if (!b.load(path)) return false;
+  if (!b.loadLocked(path)) return false;
   b.lookups += addLookups;
   b.sentencesSaved += addSentences;
   return b.save();
@@ -403,7 +446,7 @@ bool BookStats::addMinutes(const char* path, const uint16_t year, const uint8_t 
   if (!path || !*path) return false;
   std::lock_guard<std::mutex> lock(fileMutex());
   BookStats b;
-  if (!b.load(path)) return false;
+  if (!b.loadLocked(path)) return false;
   b.recordMinutes(year, month, day, minutes);
   return b.save();
 }
@@ -412,7 +455,7 @@ bool BookStats::clearFinish(const char* path) {
   if (!path || !*path) return false;
   std::lock_guard<std::mutex> lock(fileMutex());
   BookStats b;
-  if (!b.load(path)) return false;
+  if (!b.loadLocked(path)) return false;
   if (b.finished.year == 0 && !b.hasFinishCounts) return true;
   b.finished = {};
   b.hasFinishCounts = false;
@@ -426,7 +469,7 @@ bool BookStats::recordFinish(const char* path, const uint16_t year, const uint8_
   if (!path || !*path) return false;
   std::lock_guard<std::mutex> lock(fileMutex());
   // With the server copy: days read on other devices since this book was last opened here count too.
-  if (!out.load(path, /*withServerCopy=*/true)) return false;
+  if (!out.loadLocked(path, /*withServerCopy=*/true)) return false;
   const auto freezeCounts = [&out] {
     out.hasFinishCounts = true;
     out.finishLookups = out.lookups;

@@ -5,6 +5,7 @@ add_executable(BookWalkTest
   ${REPO_ROOT}/src/util/MangaBookmarks.cpp
   ${REPO_ROOT}/src/util/RemoteProgress.cpp
   ${REPO_ROOT}/src/util/RenameWithState.cpp
+  ${REPO_ROOT}/src/util/StagedFile.cpp
   ${REPO_ROOT}/src/util/SyncedPosition.cpp
   ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
