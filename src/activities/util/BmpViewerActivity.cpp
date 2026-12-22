@@ -402,7 +402,7 @@ void BmpViewerActivity::doSetSleepCover() {
           }
         }
         if (bytesRead < 0) success = false;
-        outFile.close();
+        success = outFile.close() && success;  // writes the final size
         success = success && cardfiles::replaceFile(tmp, destination);
         if (!success) Storage.remove(tmp.c_str());
       }

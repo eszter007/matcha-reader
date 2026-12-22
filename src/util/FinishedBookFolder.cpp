@@ -12,6 +12,7 @@
 #include "util/BookInsights.h"
 #include "util/BookProgress.h"
 #include "util/BookmarkUtil.h"
+#include "util/MangaBookmarks.h"
 
 namespace finishedbooks {
 namespace {
@@ -89,7 +90,8 @@ void move(const std::string& srcPath, const std::string& dstPath, const std::str
   const std::string oldBookmarkPath = BookmarkUtil::getBookmarkPath(srcPath);
   const std::string newBookmarkPath = BookmarkUtil::getBookmarkPath(dstPath);
   if (Storage.exists(oldBookmarkPath.c_str()) &&
-      (Storage.exists(newBookmarkPath.c_str()) || !Storage.rename(oldBookmarkPath.c_str(), newBookmarkPath.c_str()))) {
+      (Storage.exists(newBookmarkPath.c_str()) || !mangabookmarks::giveCopies(srcPath, "ERS") ||
+       !Storage.rename(oldBookmarkPath.c_str(), newBookmarkPath.c_str()))) {
     LOG_ERR("ERS", "Failed to move bookmarks %s -> %s (non-fatal)", oldBookmarkPath.c_str(), newBookmarkPath.c_str());
   }
 

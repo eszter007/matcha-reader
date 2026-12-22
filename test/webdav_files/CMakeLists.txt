@@ -2,6 +2,8 @@ add_executable(WebDAVFilesTest
   WebDAVFilesTest.cpp
   ${REPO_ROOT}/src/network/WebDAVFiles.cpp
   ${REPO_ROOT}/src/util/BookWalk.cpp
+  ${REPO_ROOT}/src/util/BookmarkUtil.cpp
+  ${REPO_ROOT}/src/util/MangaBookmarks.cpp
   ${REPO_ROOT}/src/util/RenameWithState.cpp
   ${REPO_ROOT}/lib/EpdFont/SdCardFontRegistry.cpp
   ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
@@ -19,6 +21,7 @@ target_include_directories(WebDAVFilesTest PRIVATE
   ${REPO_ROOT}/lib/LibraryIndex
   ${REPO_ROOT}/lib/Utf8
   ${REPO_ROOT}/src
+  ${REPO_ROOT}/test/sync_extensions/stubs  # mbedtls/sha256.h
 )
 target_link_libraries(WebDAVFilesTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(WebDAVFilesTest)

@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "BookmarkUtil.h"
+#include "MangaBookmarks.h"
 
 namespace {
 constexpr size_t MAX_FILE_BYTES = PersistableStoreBase::READ_FILE_MAX_BYTES;  // larger files do not read back
@@ -54,6 +55,17 @@ bool readSyncState(const JsonDocument& doc, BookmarkFile::SyncState& state, cons
   return true;
 }
 
+// Reads the book's own file or, for a manga volume that has none yet, the one it shared in older firmware.
+PersistableStoreBase::ReadResult readBookmarks(const std::string& bookPath, JsonDocument& doc) {
+  using ReadResult = PersistableStoreBase::ReadResult;
+  const std::string own = BookmarkUtil::getBookmarkPath(bookPath);
+  const auto read = PersistableStoreBase::readDoc(own.c_str(), doc);
+  // Damaged without the file itself: the first save was cut short.
+  if (read != ReadResult::Missing && (read != ReadResult::Damaged || Storage.exists(own.c_str()))) return read;
+  const std::string old = mangabookmarks::sharedFile(bookPath);
+  return old.empty() ? read : PersistableStoreBase::readDoc(old.c_str(), doc);
+}
+
 bool write(const std::string& bookPath, const std::vector<BookmarkEntry>& bookmarks,
            const BookmarkFile::SyncState& state);
 }  // namespace
@@ -71,7 +83,7 @@ BookmarkFile::Loaded BookmarkFile::loadChecked(const std::string& bookPath, std:
   // serializer stay instantiated once, in PersistableStore.cpp.
   const std::string path = BookmarkUtil::getBookmarkPath(bookPath);
   JsonDocument doc;
-  switch (PersistableStoreBase::readDoc(path.c_str(), doc)) {
+  switch (readBookmarks(bookPath, doc)) {
     case PersistableStoreBase::ReadResult::Ok:
       break;
     case PersistableStoreBase::ReadResult::Unreadable:
@@ -122,7 +134,7 @@ bool BookmarkFile::save(const std::string& bookPath, const std::vector<BookmarkE
   {
     JsonDocument previous;
     const std::string path = BookmarkUtil::getBookmarkPath(bookPath);
-    const auto read = PersistableStoreBase::readDoc(path.c_str(), previous);
+    const auto read = readBookmarks(bookPath, previous);
     if (read == PersistableStoreBase::ReadResult::Unreadable) {
       LOG_ERR("BKM", "Cannot read %s now; not saving over it", path.c_str());
       return false;
@@ -164,7 +176,13 @@ bool write(const std::string& bookPath, const std::vector<BookmarkEntry>& bookma
     }
   }
 
+  if (!mangabookmarks::giveCopies(bookPath, "BKM")) {
+    LOG_ERR("BKM", "Another volume may still read the bookmarks of %s; not saved", bookPath.c_str());
+    return false;
+  }
+
   JsonDocument doc;
+  doc[mangabookmarks::OWN_KEY] = true;  // first, where giveCopies() looks for it
   JsonArray arr = doc["bookmarks"].to<JsonArray>();
   LOG_DBG("BKM", "Saving %zu bookmarks to file", bookmarks.size());
   for (const auto& bookmark : bookmarks) {

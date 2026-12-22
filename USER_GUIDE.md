@@ -1320,6 +1320,8 @@ A bookmark saves your place so you can come back to it later.
 
 **To rename or delete a bookmark**, hold **Confirm** on it for about a second (on a touch device, press and hold the row). Choose **Rename** or **Delete**. Delete asks you to confirm first.
 
+Each manga volume has its own bookmarks. In older versions, volumes with a dot in their path shared one list, such as `Vol. 1` and `Vol. 2`, or all volumes in a folder `Dr. Stone`. Every such volume starts with a copy of that list: delete the bookmarks that belong to another volume.
+
 ### 5.3 Clippings and Highlights
 
 A clipping saves a passage you have selected and highlights it on the page.

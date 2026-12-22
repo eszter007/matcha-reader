@@ -17,6 +17,7 @@
 #include "sync/SyncRequest.h"
 #include "util/BookmarkFile.h"
 #include "util/BookmarkUtil.h"
+#include "util/MangaBookmarks.h"
 
 // The KOSync progress client and document ids are replaced by fakes: the engine's sequencing is under test.
 std::vector<std::string> progressFetches;
@@ -231,6 +232,56 @@ void unreadableFileIsKept() {
   assert(BookmarkFile::load(book, bookmarks) && bookmarks.size() == 1);
 }
 
+// "Vol. 1" and "Vol. 2" shared one file in older firmware. Each reads it until its first save, then has its own.
+void mangaVolumesHaveTheirOwnBookmarks() {
+  fake::reset();
+  const std::string one = "/Manga/Vol. 1";
+  const std::string two = "/Manga/Vol. 2.matcha";
+  const std::string shared = "/.crosspoint/bookmarks/Manga_Vol.json";
+  fake::add(shared, "{\"bookmarks\":[{\"xpath\":\"/old\"}]}");
+  std::vector<BookmarkEntry> bookmarks;
+  for (const std::string& volume : {one, two}) {
+    assert(BookmarkFile::load(volume, bookmarks) && bookmarks.size() == 1 && bookmarks[0].xpath == "/old");
+  }
+  assert(BookmarkFile::save(one, {bookmark("/old", false), bookmark("/new", false)}));
+  assert(BookmarkFile::load(one, bookmarks) && bookmarks.size() == 2);
+  assert(BookmarkFile::load(two, bookmarks) && bookmarks.size() == 1);
+  // Removing the last one does not bring the old file back.
+  assert(BookmarkFile::save(two, {}));
+  BookmarkFile::loadChecked(two, bookmarks);
+  assert(bookmarks.empty());
+  assert(BookmarkFile::load(one, bookmarks) && bookmarks.size() == 2);
+  assert(fake::files.contains(shared));
+
+  // The old file is also the one of another book. Its first save leaves the others a copy, later ones do not look.
+  fake::reset();
+  const std::string ten = "/Manga/Vol.epub";
+  fake::add(ten);
+  fake::add("/Manga/Vol. 1/panels.idx");
+  fake::add(shared, "{\"bookmarks\":[{\"xpath\":\"/old\"}]}");
+  assert(BookmarkFile::save(ten, {}));
+  assert(BookmarkFile::load(one, bookmarks) && bookmarks.size() == 1 && bookmarks[0].xpath == "/old");
+  fake::files.erase(BookmarkUtil::getBookmarkPath(one));
+  assert(BookmarkFile::save(ten, {bookmark("/new", false)}));
+  assert(!fake::files.contains(BookmarkUtil::getBookmarkPath(one)));
+  // Now the file is of that book alone: a volume added later does not read or copy it.
+  assert(BookmarkFile::loadChecked(one, bookmarks) == BookmarkFile::Loaded::None);
+  assert(mangabookmarks::takeOwnCopy(one, "TEST") && !fake::files.contains(BookmarkUtil::getBookmarkPath(one)));
+
+  // What a first save that was cut short left does not hide the old file.
+  fake::add(shared, "{\"bookmarks\":[{\"xpath\":\"/old\"}]}");
+  for (const char* cut : {"", "{\"own\":true,\"bookm"}) {
+    fake::files.erase(BookmarkUtil::getBookmarkPath(one));
+    fake::add(BookmarkUtil::getBookmarkPath(one) + ".tmp", cut);
+    assert(BookmarkFile::load(one, bookmarks) && bookmarks.size() == 1 && bookmarks[0].xpath == "/old");
+    assert(mangabookmarks::takeOwnCopy(one, "TEST") && fake::files.contains(BookmarkUtil::getBookmarkPath(one)));
+  }
+
+  assert(BookmarkUtil::getBookmarkPath("/a/Vol. 1.epub") == "/.crosspoint/bookmarks/a_Vol. 1.json");
+  assert(BookmarkUtil::getOldMangaBookmarkPath("/a/Vol. 1.epub").empty());
+  assert(BookmarkUtil::getOldMangaBookmarkPath("/a/Vol 1").empty());
+}
+
 // A list the heap cannot hold is not built (a failed growth would abort): the file reads later.
 void listTooLargeForTheHeapIsUnreadable() {
   fake::reset();
@@ -385,6 +436,7 @@ int main() {
   fake::syncHeap = 100000;  // room for the heap transfer buffer and TLS
   localDeletionIsRemembered();
   unreadableFileIsKept();
+  mangaVolumesHaveTheirOwnBookmarks();
   damagedFileIsSynced();
   listTooLargeForTheHeapIsUnreadable();
   remoteBookmarkWaitsForHeap();

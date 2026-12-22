@@ -6,10 +6,10 @@ json_dir="${ARDUINOJSON_DIR:-.pio/libdeps/default/ArduinoJson/src}"
 mkdir -p "$build_dir"
 c++ -std=c++20 -Wall -Wextra -Werror -Wno-unused-parameter -fno-exceptions -I"$json_dir" \
   -Itest/sync_extensions/stubs -Itest/clipping_sync/stubs -Itest/library_builder/stubs -Itest/common/logging \
-  -Itest/clipping_store/stubs -Isrc -Ilib/Memory -Ilib/KOReaderSync -Ilib/Serialization -Ilib/Utf8 \
+  -Itest/clipping_store/stubs -Isrc -Ilib/Memory -Ilib/KOReaderSync -Ilib/Serialization -Ilib/Utf8 -Ilib/LibraryIndex \
   -Ilib/FsHelpers -idirafter test/fs_helpers/stubs \
   test/sync_extensions/SyncExtensionsTest.cpp src/sync/SyncEngine.cpp src/sync/SyncRequest.cpp src/sync/BookmarkSync.cpp \
   src/clippings/ClippingSync.cpp src/ClippingStore.cpp lib/Utf8/Utf8.cpp \
-  src/util/BookmarkFile.cpp src/util/BookmarkUtil.cpp lib/Memory/BuildScratch.cpp lib/FsHelpers/FsHelpers.cpp \
+  src/util/BookmarkFile.cpp src/util/BookmarkUtil.cpp src/util/MangaBookmarks.cpp src/util/BookWalk.cpp lib/Memory/BuildScratch.cpp lib/FsHelpers/FsHelpers.cpp \
   -o "$build_dir/test"
 "$build_dir/test"
