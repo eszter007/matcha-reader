@@ -384,12 +384,14 @@ class SdCardFontSystem {
   };
   void rememberLookupMapping(int primaryFontId, int sdFontId, bool companion, bool loaded);
   void lendUiFontsForLookup(GfxRenderer& renderer, int sdFontId, uint8_t pointSize, uint8_t latinPointSize);
-  void borrowFamilyFallbackForLookup(GfxRenderer& renderer, int sdFontId, const EpdFontFamily* builtin);
+  // nonCjkFirst: see EpdFontFamily::setFallback().
+  void borrowFamilyFallbackForLookup(GfxRenderer& renderer, int sdFontId, const EpdFontFamily* builtin,
+                                     bool nonCjkFirst);
   // Point size of the built-in the resident companion takes its Latin from during a lookup
   // session; 0 outside one.
   uint8_t lookupLatinPointSize_ = 0;
   LookupExtra lookupExtras_[2];
-  // What each companion font the lookup session borrowed fell back to before, per font.
+  // What each font the lookup session borrowed fell back to before, per font.
   struct LookupFallbackSaved {
     int sdFontId = 0;
     const EpdFontFamily* fallback = nullptr;

@@ -708,11 +708,9 @@ void SdCardFontSystem::lendUiFontsForLookup(GfxRenderer& renderer, const int sdF
 }
 
 void SdCardFontSystem::borrowFamilyFallbackForLookup(GfxRenderer& renderer, const int sdFontId,
-                                                     const EpdFontFamily* builtin) {
-  // The companion has Latin of its own, in another face and without italics. Keep the
-  // built-in's: a line sent here for one hanzi must not change typeface around it. The font is
-  // shared (the UI's 12 pt, the reader's own size), so what it pointed at before is put back
-  // when the session ends.
+                                                     const EpdFontFamily* builtin, const bool nonCjkFirst) {
+  // The font is shared (the UI's 12 pt, the reader's own size), so what it pointed at before is
+  // put back when the session ends.
   const auto sdIt = renderer.getFontMap().find(sdFontId);
   for (auto& saved : lookupFallbackSaved_) {
     if (saved.sdFontId == sdFontId) break;
@@ -720,7 +718,7 @@ void SdCardFontSystem::borrowFamilyFallbackForLookup(GfxRenderer& renderer, cons
     saved = {sdFontId, sdIt->second.getFallback(), sdIt->second.fallbackIsFirstForNonCjk()};
     break;
   }
-  renderer.setFamilyFallback(sdFontId, builtin, /*nonCjkFirst=*/true);
+  renderer.setFamilyFallback(sdFontId, builtin, nonCjkFirst);
 }
 
 void SdCardFontSystem::ensureWordLookupFallback(GfxRenderer& renderer, const int primaryFontId,
@@ -764,7 +762,7 @@ void SdCardFontSystem::ensureWordLookupFonts(GfxRenderer& renderer, const int pr
       // One built-in supplies the Latin for every font mapped here (the first to ask, the
       // definition body); the others take it scaled from that size.
       if (lookupLatinPointSize_ == 0) {
-        borrowFamilyFallbackForLookup(renderer, residentId, builtin);
+        borrowFamilyFallbackForLookup(renderer, residentId, builtin, /*nonCjkFirst=*/true);
         lookupLatinPointSize_ = pointSize;
       }
       renderer.setFallbackFont(primaryFontId, residentId, static_cast<uint16_t>(pointSize * 256u / residentPt),
@@ -792,19 +790,15 @@ void SdCardFontSystem::ensureWordLookupFonts(GfxRenderer& renderer, const int pr
     return;
   }
   renderer.setFallbackFont(primaryFontId, sdFontId);
-  if (builtin != nullptr) {
-    if (useCompanion) {
-      borrowFamilyFallbackForLookup(renderer, sdFontId, builtin);
-    } else {
-      renderer.setFamilyFallback(sdFontId, builtin);
-    }
-  }
+  // The companion has Latin of its own, in another face and without italics. Keep the
+  // built-in's: a line sent here for one hanzi must not change typeface around it.
+  if (builtin != nullptr) borrowFamilyFallbackForLookup(renderer, sdFontId, builtin, /*nonCjkFirst=*/useCompanion);
   // Remember it for releaseWordLookupFallback(): the font when this call loaded it, and in any
   // case the mapping, which must not outlive a font another primary's release unloads.
   const bool ownedAlready =
       std::any_of(std::begin(lookupExtras_), std::end(lookupExtras_),
                   [sdFontId](const LookupExtra& e) { return e.loaded && e.sdFontId == sdFontId; });
-  if (!wasResident || ownedAlready) rememberLookupMapping(primaryFontId, sdFontId, useCompanion, /*loaded=*/true);
+  rememberLookupMapping(primaryFontId, sdFontId, useCompanion, /*loaded=*/!wasResident || ownedAlready);
   // The panel's footer, reading and tag lines are set in the UI fonts, which in a book borrow
   // the companion at the reader's size (see ensureCjkFallback). Lend them this one for the
   // session instead: it is the panel's own size, and it is already paid for.

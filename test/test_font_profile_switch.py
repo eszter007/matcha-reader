@@ -313,7 +313,7 @@ struct SdCardFontSystem {
   void restoreBuiltinUiFonts(GfxRenderer& renderer);
   void rememberLookupMapping(int primaryFontId, int sdFontId, bool companion, bool loaded);
   void lendUiFontsForLookup(GfxRenderer& renderer, int sdFontId, uint8_t pointSize, uint8_t latinPointSize);
-  void borrowFamilyFallbackForLookup(GfxRenderer& renderer, int sdFontId, const EpdFontFamily* builtin);
+  void borrowFamilyFallbackForLookup(GfxRenderer& renderer, int sdFontId, const EpdFontFamily* builtin, bool nonCjkFirst);
   void ensureWordLookupFonts(GfxRenderer& renderer, int primaryFontId, uint8_t pointSize);
   void releaseWordLookupFallback(GfxRenderer& renderer);
 
@@ -383,8 +383,46 @@ void uiFontsCanBeReplaced() {
   }
 }
 
+// A word lookup lends fonts to the panel. After it every font and mapping is as it was, whatever the
+// selected font and the panel's size.
+void lookupLeavesTheFontsAsTheyWere() {
+  for (const char* companion : {"CompanionTtf", "CompanionCp"}) {
+    for (const char* font : {"", "LatinTtf", "KanaTtf", "LatinCp", "GreekCp", "KanaCp"}) {
+      for (const auto script : {CjkScript::None, CjkScript::Japanese}) {
+        for (const uint8_t readerSize : {12, 14}) {
+          for (const auto& [panel, size] : {std::pair<int, uint8_t>{PANEL_12, 12}, {PANEL_14, 14}, {PANEL_16, 16}}) {
+            SdCardFontSystem s;
+            GfxRenderer r;
+            s.companionName = companion;
+            SETTINGS.fontPointSize = readerSize;
+            s.use(r, font, script);
+            const auto mapped = r.mapped;
+            const auto fonts = r.fonts;
+            for (int lookup = 0; lookup < 2; lookup++) {
+              for (int draw = 0; draw < 2; draw++) s.ensureWordLookupFonts(r, panel, size);
+              s.check(r);
+              if (s.ttf_ || !s.manager_.name.empty() || !s.fallbackManager_.name.empty()) {
+                assert(r.fallbackFontFor(panel) != 0);
+              }
+              s.releaseWordLookupFallback(r);
+              s.check(r);
+              assert(r.mapped == mapped);
+              assert(r.fonts.size() == fonts.size());
+              for (const auto& [id, before] : fonts) {
+                assert(r.fonts.at(id).fallback == before.fallback && r.fonts.at(id).nonCjkFirst == before.nonCjkFirst);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  SETTINGS.fontPointSize = 14;
+}
+
 int main() {
   uiFontsCanBeReplaced();
+  lookupLeavesTheFontsAsTheyWere();
   constexpr auto LATIN = CjkScript::None, JAPANESE = CjkScript::Japanese;
   for (const char* companion : {"CompanionTtf", "CompanionCp"}) {
     // The Latin profile has a TTF with Japanese, the Japanese profile the built-in font.
