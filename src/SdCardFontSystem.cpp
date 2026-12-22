@@ -576,7 +576,8 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
 
 void SdCardFontSystem::registerUiSizes(SdCardFontManager& mgr, const SdCardFontFamilyInfo& family,
                                        GfxRenderer& renderer) {
-  for (const auto& ui : kUiFontSizes) {
+  for (size_t i = 0; i < std::size(kUiFontSizes); ++i) {
+    const auto& ui = kUiFontSizes[i];
     const int sdFontId = mgr.loadFamilyExtraSize(family, renderer, ui.pointSize);
     if (sdFontId != 0) {
       renderer.setFallbackFont(ui.fontId, sdFontId);
@@ -586,11 +587,8 @@ void SdCardFontSystem::registerUiSizes(SdCardFontManager& mgr, const SdCardFontF
       // fallback -- the companion loaded at the READER's point size. Device case: a 12pt Home
       // title drew its kanji at 12pt and the ASCII "11" beside them at 14pt from a third
       // typeface. With this, the miss lands on the matching built-in instead.
-      const auto& fontMap = renderer.getFontMap();
-      const auto builtinIt = fontMap.find(ui.fontId);
-      if (builtinIt != fontMap.end()) {
-        renderer.setFamilyFallback(sdFontId, &builtinIt->second);
-      }
+      // Not the renderer's own entry for the UI font: applyUiFont() replaces that one.
+      renderer.setFamilyFallback(sdFontId, builtinUiFonts_[i]);
     } else {
       LOG_DBG("SDFS", "No %u pt SD glyphs for UI fallback in %s", ui.pointSize, family.name.c_str());
     }

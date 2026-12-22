@@ -16,10 +16,27 @@ def body(signature):
     return source[start:source.index("\n}\n", start) + 3]
 
 
+FUNCTIONS = (
+    "void SdCardFontSystem::ensureSelectedLoaded(",
+    "void SdCardFontSystem::setupUiFallbacks(",
+    "void SdCardFontSystem::registerUiSizes(",
+    "void SdCardFontSystem::lendCompanionToUiFonts(",
+    "bool SdCardFontSystem::tryCompanion(",
+    "void SdCardFontSystem::ensureCjkFallback(",
+    "void SdCardFontSystem::updateGlobalFallback(",
+    "void SdCardFontSystem::restoreBuiltinUiFonts(",
+    "void SdCardFontSystem::rememberLookupMapping(",
+    "void SdCardFontSystem::lendUiFontsForLookup(",
+    "void SdCardFontSystem::borrowFamilyFallbackForLookup(",
+    "void SdCardFontSystem::ensureWordLookupFonts(",
+    "void SdCardFontSystem::releaseWordLookupFallback(",
+)
+
 harness = r"""
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -33,31 +50,70 @@ template <typename... Args>
 void ignore(const Args&...) {}
 #define LOG_DBG(...) ignore(__VA_ARGS__)
 #define LOG_ERR(...) ignore(__VA_ARGS__)
+#define LOG_INF(...) ignore(__VA_ARGS__)
 
 struct Esp { uint32_t getMaxAllocHeap() { return 1 << 20; } uint32_t getFreeHeap() { return 1 << 20; } } ESP;
-struct FontCacheManager { void releaseAllFontMemory() {} };
-struct FontCoverage {
-  bool latin, japanese;
-  bool hasCodepoint(uint32_t cp) const { return cp < 0x250 ? latin : cp > 0x2E80 && cp < 0xA000 && japanese; }
+namespace HalMemory {
+struct Heap { size_t totalBytes = 0; };
+Heap getPsramHeap() { return {}; }
+}  // namespace HalMemory
+struct SdCardFont {};
+struct FontCacheManager { void releaseAllFontMemory() {} void setFallbackSdFont(SdCardFont*) {} };
+struct EpdFontFamily {
+  bool latin = false, greek = false, japanese = false;
+  const EpdFontFamily* fallback = nullptr;
+  bool nonCjkFirst = false;
+  static inline const EpdFontFamily* global = nullptr;
+  static void setGlobalFallback(const EpdFontFamily* f) { global = f; }
+  bool hasCodepoint(uint32_t cp) const {
+    return cp < 0x250 ? latin : cp >= 0x370 && cp < 0x400 ? greek : cp > 0x2E80 && cp < 0xA000 && japanese;
+  }
+  const EpdFontFamily* getFallback() const { return fallback; }
+  bool fallbackIsFirstForNonCjk() const { return nonCjkFirst; }
+};
+struct Mapping {
+  int fontId = 0;
+  uint16_t cjk = 256, nonCjk = 256;
+  bool operator==(const Mapping&) const = default;
 };
 struct GfxRenderer {
-  int uiFont = 0;  // the font the UI rows are sent to
-  std::map<int, FontCoverage> fonts;
-  const std::map<int, FontCoverage>& getFontMap() const { return fonts; }
-  void setFallbackFont(int, int sdFontId) { uiFont = sdFontId; }
+  std::map<int, EpdFontFamily> fonts;
+  std::map<int, Mapping> mapped;
+  const std::map<int, EpdFontFamily>& getFontMap() const { return fonts; }
+  void insertFont(int id, const EpdFontFamily& f) { fonts.insert({id, f}); }
+  void removeFont(int id) { fonts.erase(id); }
+  void setFallbackFont(int primary, int id, uint16_t scale = 256, uint16_t nonCjk = 256) {
+    mapped[primary] = {id, scale, nonCjk};
+  }
+  void clearFallbackFont(int primary) { mapped.erase(primary); }
+  void clearFallbackFonts() { mapped.clear(); }
+  Mapping fallbackScaleFor(int primary) const { return mapped.count(primary) ? mapped.at(primary) : Mapping{}; }
+  int fallbackFontFor(int primary) const { return fallbackScaleFor(primary).fontId; }
+  void setFamilyFallback(int id, const EpdFontFamily* f, bool nonCjkFirst = false) {
+    if (!fonts.count(id)) return;
+    fonts[id].fallback = f;
+    fonts[id].nonCjkFirst = f != nullptr && nonCjkFirst;
+  }
   FontCacheManager* getFontCacheManager() { return nullptr; }
+  void setFallbackSdFont(SdCardFont*) {}
   void setFaceScale(int, int, int, bool, bool) {}
 };
 struct File { uint8_t pointSize = 14; };
 struct SdCardFontFamilyInfo {
   std::string name{};
-  bool vector, latin, japanese;
-  File file{};
-  const File* findNearestSize(uint8_t) const { return &file; }
+  bool vector, latin, greek, japanese;
+  std::vector<File> files{{12}, {14}, {16}, {18}};
+  const File* findFile(uint8_t pt) const {
+    for (const auto& f : files) if (f.pointSize == pt) return &f;
+    return nullptr;
+  }
+  const File* findNearestSize(uint8_t pt) const { return findFile(pt) ? findFile(pt) : &files.front(); }
 };
 std::vector<SdCardFontFamilyInfo> card = {
-    {"LatinTtf", true, true, false},      {"KanaTtf", true, false, true},       {"LatinCp", false, true, false},
-    {"CompanionTtf", true, true, true},   {"CompanionCp", false, true, true}};
+    {"LatinTtf", true, true, false, false},     {"KanaTtf", true, false, false, true},
+    {"LatinCp", false, true, false, false},     {"GreekCp", false, true, true, false, {{8}, {10}, {12}, {14}}},
+    {"KanaCp", false, false, false, true},      {"CompanionTtf", true, true, false, true},
+    {"CompanionCp", false, true, false, true}};
 const SdCardFontFamilyInfo* family(const std::string& name) {
   for (const auto& f : card) if (f.name == name) return &f;
   return nullptr;
@@ -75,39 +131,72 @@ void snapFontPointSizeTo(uint8_t) {}
 uint8_t snapToNearestPointSize(const std::vector<uint8_t>&, uint8_t pt) { return pt; }
 enum class CjkScript : uint8_t { None, Japanese };
 
-struct Manager {
-  int id = 0;
+// As the real one: the reader size first, then the sizes loaded beside it.
+struct SdCardFontManager {
+  struct Loaded { int id; uint8_t size; };
+  int base = 0;
   std::string name{};
   int loads = 0;
+  std::vector<Loaded> loaded{};
+  SdCardFont font{};
   const std::string& currentFamilyName() const { return name; }
-  uint8_t currentPointSize() const { return 14; }
-  int getFontId(const std::string&) const { return id; }
-  size_t extraCount() const { return 0; }
-  void unloadExtras(GfxRenderer&) {}
-  bool loadFamily(const SdCardFontFamilyInfo& f, GfxRenderer& r, uint8_t) {
+  uint8_t currentPointSize() const { return loaded.empty() ? 0 : loaded.front().size; }
+  int getFontId(const std::string& wanted) const { return wanted == name && !name.empty() ? loaded.front().id : 0; }
+  SdCardFont* loadedFont() { return &font; }
+  size_t extraCount() const { return loaded.empty() ? 0 : loaded.size() - 1; }
+  bool hasSize(uint8_t pt) const {
+    return std::any_of(loaded.begin(), loaded.end(), [pt](const Loaded& l) { return l.size == pt; });
+  }
+  int loadFile(const SdCardFontFamilyInfo& f, GfxRenderer& r, uint8_t pt) {
+    loaded.push_back({base + pt, pt});
+    r.insertFont(base + pt, {f.latin, f.greek, f.japanese});
+    return base + pt;
+  }
+  bool loadFamily(const SdCardFontFamilyInfo& f, GfxRenderer& r, uint8_t pt) {
     if (!name.empty()) unloadAll(r);
     name = f.name;
-    r.fonts[id] = {f.latin, f.japanese};
+    loadFile(f, r, f.findNearestSize(pt)->pointSize);
     loads++;
     return true;
   }
-  void unloadAll(GfxRenderer& r) { name.clear(); r.uiFont = 0; }
+  int loadFamilyExtraSize(const SdCardFontFamilyInfo& f, GfxRenderer& r, uint8_t pt) {
+    if (!f.findFile(pt)) return 0;
+    return hasSize(pt) ? base + pt : loadFile(f, r, pt);
+  }
+  void unloadExtra(int id, GfxRenderer& r) {
+    for (size_t i = 1; i < loaded.size(); i++) {
+      if (loaded[i].id != id) continue;
+      r.removeFont(id);
+      loaded.erase(loaded.begin() + static_cast<std::ptrdiff_t>(i));
+      return;
+    }
+  }
+  void unloadExtras(GfxRenderer& r) { while (loaded.size() > 1) unloadExtra(loaded.back().id, r); }
+  void unloadAll(GfxRenderer& r) {
+    r.clearFallbackFonts();
+    for (const auto& l : loaded) r.removeFont(l.id);
+    loaded.clear();
+    name.clear();
+  }
 };
 struct Face {
   std::string name{};
-  uint8_t pointSize() const { return 10; }
+  uint8_t size = 14;
+  uint8_t pointSize() const { return size; }
   bool coversCodepoint(uint32_t cp) const { return cp < 0x2E80 ? family(name)->latin : family(name)->japanese; }
 };
 
-constexpr int CPFONT_ID = 6, COMPANION_ID = 7, TTF_UI_ID = 9;
+constexpr int CPFONT = 1000, COMPANION = 2000, TTF = 3000, TTF_UI = 4000, TTF_LOOKUP = 5000, TTF_COMPANION = 6000;
+constexpr int PANEL_12 = 200, PANEL_14 = 201, PANEL_16 = 202;  // built-in reader fonts, always registered
 struct UiFontSize { int fontId; uint8_t pointSize; };
-constexpr UiFontSize kUiFontSizes[] = {{100, 10}};
+constexpr UiFontSize kUiFontSizes[] = {{100, 8}, {101, 10}, {102, 12}};
+const EpdFontFamily builtinUi[3] = {{true}, {true}, {true}};
+const EpdFontFamily builtinCjk = {false, false, true};
 
 struct SdCardFontSystem {
   static constexpr uint32_t COMPANION_LOAD_HEADROOM = 40 * 1024;
-  static constexpr int TTF_COMPANION_ID = 8;
   Registry registry_;
-  Manager manager_{CPFONT_ID}, fallbackManager_{COMPANION_ID};
+  SdCardFontManager manager_{CPFONT}, fallbackManager_{COMPANION};
   std::vector<std::unique_ptr<Face>> ttfUi_;
   std::vector<int> ttfUiIds_;
   std::unique_ptr<Face> ttf_, companionTtf_;
@@ -115,7 +204,10 @@ struct SdCardFontSystem {
   uint8_t ttfPointSize_ = 14, companionTtfPointSize_ = 0;
   int companionTtfFontId_ = 0;
   bool readerFontUnavailable_ = false;
-  CjkScript cjkScript_ = CjkScript::None;
+  bool lookupVariantTried_ = false;
+  CjkScript cjkScript_ = CjkScript::None, uiCjkScript_ = CjkScript::None;
+  const EpdFontFamily* defaultGlobalFallback_ = &builtinCjk;
+  const EpdFontFamily* builtinUiFonts_[3] = {&builtinUi[0], &builtinUi[1], &builtinUi[2]};
   std::string companionName = "CompanionTtf";
   int ttfLoads = 0, companionTtfLoads = 0;
 
@@ -123,68 +215,176 @@ struct SdCardFontSystem {
   std::string resolveSelectedFamily() const { return SETTINGS.sdFontFamilyName; }
   std::vector<uint8_t> rowPointSizes() const { return {14}; }
   void handleMissingFamily() const {}
-  bool keepLoadedFamily(GfxRenderer&, const std::string&, bool, bool) { return true; }
-  void registerUiSizes(Manager& m, const SdCardFontFamilyInfo&, GfxRenderer& r) { r.uiFont = m.id; }
+  bool keepLoadedFamily(GfxRenderer&, const std::string&, bool, bool) {
+    return manager_.currentPointSize() == SETTINGS.fontPointSize;
+  }
+  void unloadLookupVariant(GfxRenderer&) {}
   void loadTtfFamily(const SdCardFontFamilyInfo& f, GfxRenderer& r, bool) {
     if (ttf_ && ttfFamily_ == f.name && ttfPointSize_ == SETTINGS.fontPointSize) return;
     ttfLoads++;
+    const bool resize = ttf_ && ttfFamily_ == f.name;  // a new size keeps the UI sizes
+    if (resize) r.removeFont(TTF + ttfPointSize_);
+    if (!resize) unloadTtf(r);
     ttfPointSize_ = SETTINGS.fontPointSize;
-    if (ttf_ && ttfFamily_ == f.name) return;  // a new size keeps the UI sizes
-    unloadTtf(r);
-    ttf_ = std::make_unique<Face>(Face{f.name});
+    ttf_ = std::make_unique<Face>(Face{f.name, ttfPointSize_});
     ttfFamily_ = f.name;
-    ttfUi_.push_back(std::make_unique<Face>(Face{f.name}));
-    ttfUiIds_ = {TTF_UI_ID};
-    r.uiFont = TTF_UI_ID;
+    r.insertFont(TTF + ttfPointSize_, {f.latin, f.greek, f.japanese});
+    if (resize) return;
+    for (const auto& ui : kUiFontSizes) {
+      ttfUi_.push_back(std::make_unique<Face>(Face{f.name, ui.pointSize}));
+      ttfUiIds_.push_back(TTF_UI + ui.pointSize);
+      r.insertFont(ttfUiIds_.back(), {f.latin, f.greek, f.japanese});
+      r.setFallbackFont(ui.fontId, ttfUiIds_.back());
+    }
   }
   void unloadTtf(GfxRenderer& r) {
+    releaseTtfLookup(r);
+    if (!ttf_) return;
+    r.clearFallbackFonts();
+    r.removeFont(TTF + ttfPointSize_);
+    for (const int id : ttfUiIds_) r.removeFont(id);
     ttf_.reset();
     ttfUi_.clear();
     ttfUiIds_.clear();
     ttfFamily_.clear();
-    r.uiFont = 0;
   }
-  bool loadCompanionTtf(const SdCardFontFamilyInfo& f, GfxRenderer&, uint8_t pt) {
-    companionTtf_ = std::make_unique<Face>(Face{f.name});
+  bool mapTtfForLookup(GfxRenderer& r, int primary, uint8_t pt) {
+    if (!ttf_) return false;
+    const int id = ttfPointSize_ == pt ? TTF + pt : TTF_LOOKUP + pt;
+    if (id >= TTF_LOOKUP) r.insertFont(id, r.fonts.at(TTF + ttfPointSize_));
+    r.setFallbackFont(primary, id);
+    rememberLookupMapping(primary, id, false, false);
+    return true;
+  }
+  void releaseTtfLookup(GfxRenderer& r) { for (int pt : {12, 14, 16}) r.removeFont(TTF_LOOKUP + pt); }
+  bool loadCompanionTtf(const SdCardFontFamilyInfo& f, GfxRenderer& r, uint8_t pt) {
+    unloadCompanionTtf(r);
+    companionTtf_ = std::make_unique<Face>(Face{f.name, pt});
     companionTtfFamily_ = f.name;
     companionTtfPointSize_ = pt;
-    companionTtfFontId_ = TTF_COMPANION_ID;
+    companionTtfFontId_ = TTF_COMPANION + pt;
+    r.insertFont(companionTtfFontId_, {f.latin, f.greek, f.japanese});
     companionTtfLoads++;
     return true;
   }
-  void unloadCompanionTtf(GfxRenderer&) { companionTtf_.reset(); companionTtfFamily_.clear(); companionTtfFontId_ = 0; }
-  void lendCompanionToUiFonts(GfxRenderer& r, int id, uint8_t) { r.uiFont = id; }
-  bool loadedFamilyCovers(const Manager& m, const std::string& name, uint32_t cp) const {
+  void unloadCompanionTtf(GfxRenderer& r) {
+    if (companionTtfFontId_) r.removeFont(companionTtfFontId_);
+    companionTtf_.reset();
+    companionTtfFamily_.clear();
+    companionTtfFontId_ = 0;
+  }
+  bool applyUiFont(GfxRenderer& r, const char*) {
+    restoreBuiltinUiFonts(r);
+    return true;
+  }
+  bool loadedFamilyCovers(const SdCardFontManager& m, const std::string& name, uint32_t cp) const {
     if (ttf_ && ttfFamily_ == name) return ttf_->coversCodepoint(cp);
     return m.name == name && Face{name}.coversCodepoint(cp);
   }
   uint32_t cjkProbe() const { return 0x3042; }
-  bool cjkFallbackNeeded() const { return cjkScript_ != CjkScript::None; }
+  bool cjkFallbackNeeded() const { return cjkScript_ != CjkScript::None || uiCjkScript_ != CjkScript::None; }
   std::vector<const SdCardFontFamilyInfo*> companionCandidates(const std::string&) const {
     return {family(companionName)};
   }
 
+  struct LookupExtra {
+    int primaryFontId = 0, sdFontId = 0;
+    bool companion = false, loaded = false;
+  };
+  LookupExtra lookupExtras_[2];
+  struct LookupFallbackSaved {
+    int sdFontId = 0;
+    const EpdFontFamily* fallback = nullptr;
+    bool nonCjkFirst = false;
+  };
+  LookupFallbackSaved lookupFallbackSaved_[2];
+  uint8_t lookupLatinPointSize_ = 0;
+  bool lookupUiLent_ = false;
+  struct UiMapping { int fontId = 0; uint16_t scale = 256, nonCjkScale = 256; };
+  UiMapping lookupUiPrevious_[3];
+
   void setupUiFallbacks(GfxRenderer& renderer);
+  void registerUiSizes(SdCardFontManager& mgr, const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
+  void lendCompanionToUiFonts(GfxRenderer& renderer, int sdFontId, uint8_t pointSize);
   void ensureSelectedLoaded(GfxRenderer& renderer, bool registryWasDirty);
   bool tryCompanion(GfxRenderer& renderer, const SdCardFontFamilyInfo& fam, uint8_t loadPt, bool selectedHasCjk);
   void ensureCjkFallback(GfxRenderer& renderer, uint8_t pointSize);
+  void updateGlobalFallback(GfxRenderer& renderer);
+  void restoreBuiltinUiFonts(GfxRenderer& renderer);
+  void rememberLookupMapping(int primaryFontId, int sdFontId, bool companion, bool loaded);
+  void lendUiFontsForLookup(GfxRenderer& renderer, int sdFontId, uint8_t pointSize, uint8_t latinPointSize);
+  void borrowFamilyFallbackForLookup(GfxRenderer& renderer, int sdFontId, const EpdFontFamily* builtin);
+  void ensureWordLookupFonts(GfxRenderer& renderer, int primaryFontId, uint8_t pointSize);
+  void releaseWordLookupFallback(GfxRenderer& renderer);
 
   void use(GfxRenderer& r, const std::string& font, CjkScript script) {
     SETTINGS.sdFontFamilyName = font;
+    if (r.fonts.empty()) start(r);
     cjkScript_ = script;
+    uiCjkScript_ = CjkScript::None;
+    refresh(r);
+  }
+  // As ensureLoaded().
+  void refresh(GfxRenderer& r) {
     ensureSelectedLoaded(r, false);
-    ensureCjkFallback(r, 14);
+    ensureCjkFallback(r, SETTINGS.fontPointSize);
+    updateGlobalFallback(r);
+    check(r);
+  }
+  static void start(GfxRenderer& r) {
+    for (const auto& ui : kUiFontSizes) r.insertFont(ui.fontId, {true});
+    for (const int id : {PANEL_12, PANEL_14, PANEL_16}) r.insertFont(id, {true});
   }
   bool hasCompanion() const { return companionTtf_ || !fallbackManager_.name.empty(); }
+  int readerId() const { return ttf_ ? TTF + ttfPointSize_ : manager_.getFontId(manager_.name); }
+  int companionId() const {
+    return companionTtf_ ? companionTtfFontId_ : fallbackManager_.getFontId(fallbackManager_.name);
+  }
+  // Nothing may point at a font that was unloaded, nor at a UI font's entry: applyUiFont() replaces those.
+  static void check(const GfxRenderer& r) {
+    const auto lives = [&r](const EpdFontFamily* f) {
+      if (!f || f == &builtinCjk || (f >= builtinUi && f < builtinUi + 3)) return true;
+      return std::any_of(r.fonts.begin(), r.fonts.end(), [f](const auto& e) { return e.first >= 200 && &e.second == f; });
+    };
+    assert(lives(EpdFontFamily::global));
+    for (const auto& [id, f] : r.fonts) assert(lives(f.fallback));
+    for (const auto& [primary, m] : r.mapped) assert(r.fonts.count(m.fontId));
+  }
 };
 constexpr uint8_t UI_FALLBACK_POINT_SIZE = 12;
-""" + "".join(body(s) for s in (
-    "void SdCardFontSystem::ensureSelectedLoaded(",
-    "void SdCardFontSystem::setupUiFallbacks(",
-    "bool SdCardFontSystem::tryCompanion(",
-    "void SdCardFontSystem::ensureCjkFallback(",
-)) + r"""
+""" + "".join(body(s) for s in FUNCTIONS) + r"""
+// The font each UI size is sent to: `base` + its own point size, or `base` alone for one shared font.
+bool uiFrom(const GfxRenderer& r, int base) {
+  return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes),
+                     [&](const UiFontSize& ui) { return r.fallbackFontFor(ui.fontId) == base + ui.pointSize; });
+}
+bool uiFromScaled(const GfxRenderer& r, int id, uint8_t size) {
+  return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes), [&](const UiFontSize& ui) {
+    const auto scale = static_cast<uint16_t>(ui.pointSize * 256u / size);
+    return r.fallbackScaleFor(ui.fontId) == Mapping{id, scale, scale};
+  });
+}
+bool uiFromNothing(const GfxRenderer& r) {
+  return std::none_of(std::begin(kUiFontSizes), std::end(kUiFontSizes),
+                      [&](const UiFontSize& ui) { return r.fallbackFontFor(ui.fontId) != 0; });
+}
+
+// The UI sizes of a font with Greek take what they lack from the built-in UI fonts, also after the UI
+// font changed.
+void uiFontsCanBeReplaced() {
+  SdCardFontSystem s;
+  GfxRenderer r;
+  s.use(r, "GreekCp", CjkScript::None);
+  assert(uiFrom(r, CPFONT));
+  s.applyUiFont(r, "");
+  s.check(r);
+  for (size_t i = 0; i < std::size(kUiFontSizes); i++) {
+    assert(r.fonts.at(CPFONT + kUiFontSizes[i].pointSize).fallback == &builtinUi[i]);
+  }
+}
+
 int main() {
+  uiFontsCanBeReplaced();
   constexpr auto LATIN = CjkScript::None, JAPANESE = CjkScript::Japanese;
   for (const char* companion : {"CompanionTtf", "CompanionCp"}) {
     // The Latin profile has a TTF with Japanese, the Japanese profile the built-in font.
@@ -195,7 +395,7 @@ int main() {
       s.use(r, "KanaTtf", LATIN);
       assert(s.ttfFamily_ == "KanaTtf" && !s.hasCompanion());
       s.use(r, "", JAPANESE);
-      assert(!s.ttf_ && s.hasCompanion() && r.uiFont != 0);
+      assert(!s.ttf_ && s.hasCompanion() && uiFromScaled(r, s.companionId(), 14));
       // Nothing changed: nothing is loaded again.
       s.use(r, "", JAPANESE);
       assert(s.ttfLoads == round);
@@ -203,13 +403,13 @@ int main() {
     }
     // Fonts changed inside a Japanese book: only the selected one is ever loaded, the companion serves the UI rows.
     s.use(r, "LatinTtf", JAPANESE);
-    assert(s.ttfFamily_ == "LatinTtf" && s.manager_.name.empty() && s.hasCompanion() && r.uiFont != 0);
+    assert(s.ttfFamily_ == "LatinTtf" && s.manager_.name.empty() && s.hasCompanion() && uiFromScaled(r, s.companionId(), 14));
     const int before = s.companionTtfLoads + s.fallbackManager_.loads;
     s.use(r, "", JAPANESE);
-    assert(!s.ttf_ && r.uiFont != 0);
+    assert(!s.ttf_ && uiFromScaled(r, s.companionId(), 14));
     assert(s.companionTtfLoads + s.fallbackManager_.loads == before);
     s.use(r, "LatinCp", JAPANESE);
-    assert(!s.ttf_ && s.manager_.name == "LatinCp" && s.hasCompanion() && r.uiFont != 0);
+    assert(!s.ttf_ && s.manager_.name == "LatinCp" && s.hasCompanion() && uiFromScaled(r, s.companionId(), 14));
     s.use(r, "KanaTtf", JAPANESE);
     assert(s.ttfFamily_ == "KanaTtf" && s.manager_.name.empty() && s.hasCompanion());
     s.use(r, "LatinCp", LATIN);
@@ -217,39 +417,39 @@ int main() {
 
     // A TTF with Japanese letters serves the list rows before, in and after a Japanese book.
     s.use(r, "KanaTtf", LATIN);
-    assert(r.uiFont == TTF_UI_ID);
+    assert(uiFrom(r, TTF_UI));
     s.use(r, "KanaTtf", JAPANESE);
-    assert(s.hasCompanion() && r.uiFont == TTF_UI_ID);
+    assert(s.hasCompanion() && uiFrom(r, TTF_UI));
     s.companionName = s.companionName == "CompanionCp" ? "CompanionTtf" : "CompanionCp";
     s.use(r, "KanaTtf", JAPANESE);
-    assert(s.hasCompanion() && r.uiFont == TTF_UI_ID);
+    assert(s.hasCompanion() && uiFrom(r, TTF_UI));
     s.companionName = "LatinCp";  // no font on the card can be the companion
     s.use(r, "KanaTtf", JAPANESE);
-    assert(!s.hasCompanion() && r.uiFont == TTF_UI_ID);
+    assert(!s.hasCompanion() && uiFrom(r, TTF_UI));
     s.companionName = companion;
     s.use(r, "KanaTtf", JAPANESE);
     const int loads = s.ttfLoads + s.companionTtfLoads + s.fallbackManager_.loads;
     s.use(r, "KanaTtf", JAPANESE);
     assert(s.ttfLoads + s.companionTtfLoads + s.fallbackManager_.loads == loads);
     s.use(r, "KanaTtf", LATIN);
-    assert(!s.hasCompanion() && r.uiFont == TTF_UI_ID);
+    assert(!s.hasCompanion() && uiFrom(r, TTF_UI));
     // As releaseAllResidentFonts() after a word lookup: the companion goes, the TTF stays loaded.
     s.use(r, "KanaTtf", JAPANESE);
     if (!s.fallbackManager_.name.empty()) s.fallbackManager_.unloadAll(r);
-    r.uiFont = 0;
+    s.updateGlobalFallback(r);
     s.use(r, "KanaTtf", LATIN);
-    assert(!s.hasCompanion() && r.uiFont == TTF_UI_ID);
+    assert(!s.hasCompanion() && uiFrom(r, TTF_UI));
     // The two profiles use the font at different sizes.
     s.use(r, "KanaTtf", JAPANESE);
     SETTINGS.fontPointSize = 18;
     s.use(r, "KanaTtf", LATIN);
-    assert(!s.hasCompanion() && r.uiFont == TTF_UI_ID);
+    assert(!s.hasCompanion() && uiFrom(r, TTF_UI));
     SETTINGS.fontPointSize = 14;
     // A TTF without Japanese: the companion serves the rows in the book, the TTF again after it.
     s.use(r, "LatinTtf", JAPANESE);
-    assert(s.hasCompanion() && r.uiFont != TTF_UI_ID);
+    assert(s.hasCompanion() && uiFromScaled(r, s.companionId(), 14));
     s.use(r, "LatinTtf", LATIN);
-    assert(!s.hasCompanion() && r.uiFont == TTF_UI_ID);
+    assert(!s.hasCompanion() && uiFrom(r, TTF_UI));
   }
 }
 """
