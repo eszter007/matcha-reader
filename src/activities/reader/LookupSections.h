@@ -38,7 +38,8 @@ struct Word {
 
 // Cuts `definition` into one page per source and appends them to `sections`. Pages are merged or
 // dropped as duplicates only among the ones this call adds. The merged text is freed once cut; both
-// copies are live until then, so the caller checks that twice its size fits.
+// copies are live until then. This does not check the heap: a caller that can do without the pages
+// checks first that twice the size fits.
 void append(std::string& definition, const Word& word, std::vector<LookupSection>& sections);
 
 // The entries of a merged definition, in order: [start, end) without the separators.
