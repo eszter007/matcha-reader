@@ -7,7 +7,6 @@
 #include <FsHelpers.h>
 #include <HalGPIO.h>
 #include <HalStorage.h>
-#include <HiddenItems.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
@@ -36,6 +35,7 @@
 #include "SdCardFontSystem.h"
 #include "SettingsList.h"
 #include "WebDAVHandler.h"
+#include "WebPath.h"
 #include "WifiCredentialStore.h"
 #include "activities/RenderLock.h"
 #include "components/UITheme.h"
@@ -174,23 +174,7 @@ void closeIdleWsClients(WebSocketsServer& ws) {
   }
 }
 
-String normalizeWebPath(const String& inputPath) {
-  if (inputPath.isEmpty() || inputPath == "/") {
-    return "/";
-  }
-  std::string normalized = FsHelpers::normalisePath(inputPath.c_str());
-  String result = normalized.c_str();
-  if (result.isEmpty()) {
-    return "/";
-  }
-  if (!result.startsWith("/")) {
-    result = "/" + result;
-  }
-  if (result.length() > 1 && result.endsWith("/")) {
-    result = result.substring(0, result.length() - 1);
-  }
-  return result;
-}
+String normalizeWebPath(const String& inputPath) { return webpath::absolute(inputPath.c_str()).c_str(); }
 
 // Only the filesystem's own bookkeeping is off-limits. A dot prefix is not a
 // protection marker: macOS strews `.Spotlight-V100`, `.Trashes` and `.fseventsd`
@@ -198,28 +182,9 @@ String normalizeWebPath(const String& inputPath) {
 // and treating every dot entry as protected is what made them undeletable.
 // Matches the on-device browser, which only ever special-cases
 // "System Volume Information".
-bool isProtectedItemName(const String& name) {
-  for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-    if (name.equals(item)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// The handlers below check the item they act on, but a protected directory's *contents* are just
-// as off-limits: without this, "/System Volume Information/<file>" reaches the filesystem because
-// only the last component is a plain name.
-bool pathHasProtectedComponent(const String& path) {
-  int start = 0;
-  while (start < static_cast<int>(path.length())) {
-    int end = path.indexOf('/', start);
-    if (end < 0) end = static_cast<int>(path.length());
-    if (end > start && isProtectedItemName(path.substring(start, end))) return true;
-    start = end + 1;
-  }
-  return false;
-}
+//
+// Every part of the path counts: a protected folder's contents are just as off-limits.
+bool pathHasProtectedComponent(const String& path) { return webpath::isProtected(path.c_str(), /*dotNames=*/false); }
 
 // True if key is one of the comma-separated names in list.
 bool listContainsKey(const String& list, const char* key) {
@@ -878,15 +843,8 @@ bool CrossPointWebServer::scanFiles(const char* path, const std::function<void(F
     // Dot entries are a display preference and come back with "Show hidden
     // files"; the filesystem's own bookkeeping folders stay out of the listing
     // either way.
-    bool shouldHide = !SETTINGS.showHiddenFiles && fileName.startsWith(".");
-    if (!shouldHide) {
-      for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-        if (fileName.equals(item)) {
-          shouldHide = true;
-          break;
-        }
-      }
-    }
+    const bool shouldHide =
+        (!SETTINGS.showHiddenFiles && fileName.startsWith(".")) || pathHasProtectedComponent(fileName);
 
     if (!shouldHide) {
       FileInfo info;
@@ -1015,13 +973,6 @@ void CrossPointWebServer::handleDownload() const {
     server->send(403, "text/plain", "Cannot access system files");
     return;
   }
-  for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
-    if (itemName.equals(item)) {
-      server->send(403, "text/plain", "Cannot access protected items");
-      return;
-    }
-  }
-
   if (!Storage.exists(itemPath.c_str())) {
     server->send(404, "text/plain", "Item not found");
     return;
@@ -1344,7 +1295,7 @@ void CrossPointWebServer::handleCreateFolder() const {
     server->send(400, "text/plain", "Invalid folder name");
     return;
   }
-  if (isProtectedItemName(folderName)) {
+  if (pathHasProtectedComponent(folderName)) {
     LOG_DBG("WEB", "Rejected protected folder name: %s", folderName.c_str());
     server->send(403, "text/plain", "Cannot create protected item");
     return;
@@ -1412,16 +1363,12 @@ void CrossPointWebServer::handleRename() const {
     server->send(400, "text/plain", "Invalid file name");
     return;
   }
-  if (isProtectedItemName(newName)) {
+  if (pathHasProtectedComponent(newName)) {
     server->send(403, "text/plain", "Cannot rename to protected name");
     return;
   }
 
   const String itemName = itemPath.substring(itemPath.lastIndexOf('/') + 1);
-  if (isProtectedItemName(itemName)) {
-    server->send(403, "text/plain", "Cannot rename protected item");
-    return;
-  }
   if (newName == itemName) {
     server->send(200, "text/plain", "Name unchanged");
     return;
@@ -1501,13 +1448,6 @@ void CrossPointWebServer::handleMove() const {
   if (pathHasProtectedComponent(itemPath) || pathHasProtectedComponent(destPath)) {
     server->send(403, "text/plain", "Cannot move protected item");
     return;
-  }
-  if (destPath != "/") {
-    const String destName = destPath.substring(destPath.lastIndexOf('/') + 1);
-    if (isProtectedItemName(destName)) {
-      server->send(403, "text/plain", "Cannot move into protected folder");
-      return;
-    }
   }
 
   if (!Storage.exists(itemPath.c_str())) {
