@@ -1705,9 +1705,12 @@ struct VerticalParsedText::LayoutCursor {
           continueY = -1;
           continue;
         }
-        // At (or above) a fresh column's start row and still doesn't fit -- force-place the whole
-        // thing at the CURRENT row to guarantee progress. It may overrun the column bottom (the
-        // renderer clips); an unbreakable over-long run has no better placement.
+        // At (or above) a fresh column's start row and still doesn't fit: the first word is longer than the
+        // column. Force-place it at the CURRENT row to guarantee progress. It overruns the column bottom (the
+        // renderer clips) and has no better placement. The words after it go on in the next column.
+        breakAt = remaining.find(' ');
+      }
+      if (breakAt == std::string::npos) {
         pushRotatedRun(pc, firstRemaining(), runLink, startY, remaining);
         lastCellTop = startY + inkOf(remaining) - geom.rowPitchPx;  // what follows does not go over it
         advanceRows(std::min<int>(remRows, std::max(0, rowsLeft())));
@@ -1728,7 +1731,7 @@ struct VerticalParsedText::LayoutCursor {
       const int chunkInk = inkOf(chunk);
       const uint16_t chunkRows = rotatedRunRows(geom.rowPitchPx, startY, chunkInk, rowY, intrusion);
       pushRotatedRun(pc, firstRemaining(), runLink, startY, chunk);
-      advanceRows(chunkRows);
+      advanceRows(std::min<int>(chunkRows, availRows));
       // Skip the space and continue with the rest. A page that opens from here on starts with it.
       remaining = remaining.substr(breakAt + 1);
       trimSpaces(remaining);

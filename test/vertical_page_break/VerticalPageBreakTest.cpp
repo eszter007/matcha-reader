@@ -910,3 +910,26 @@ TEST(VerticalPageBreak, AStopAfterAnUprightNumberStaysOnItsPage) {
     }
   }
 }
+
+// Only a word longer than the column runs past the foot. The words after it are all on the page.
+TEST(VerticalSizedRuns, WordsAfterAWordLongerThanTheColumnGoOn) {
+  for (const uint16_t width : {400, 20}) {
+    const auto pages = [&] {
+      GfxRenderer renderer;
+      VerticalParsedText text(renderer, 0, width, VIEWPORT_H);
+      text.addAnnotatedParagraph({sizedRun("あ incomprehensible words incomprehensible to all。い", 8)});
+      return text.layoutPages();
+    }();
+    std::string shown;
+    for (const auto& page : pages) {
+      const auto ink = inkSpans(page);
+      for (size_t i = 0; i < ink.size(); i++) {
+        const VerticalGlyph& g = page.glyphs[i];
+        if (g.codepoint != 0) continue;
+        shown += std::string(page.glyphText(g)) + "|";
+        if (std::string(page.glyphText(g)) != "incomprehensible") EXPECT_LE(ink[i].bottom, VIEWPORT_H);
+      }
+    }
+    EXPECT_EQ(shown, "incomprehensible|words|incomprehensible|to all|");
+  }
+}
