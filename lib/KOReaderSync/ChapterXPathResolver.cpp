@@ -1,6 +1,8 @@
 #include "ChapterXPathResolver.h"
 
+#include <Epub/ParserRules.h>
 #include <Epub/VisibleTextUtils.h>
+#include <Epub/parsers/XhtmlDoctype.h>
 #include <Logging.h>
 #include <Print.h>
 #include <Utf8.h>
@@ -28,6 +30,26 @@ std::string stripPrefix(const XML_Char* name) {
 // chapter written with <BODY> must be recognised here too or nothing resolves at all.
 bool equalsIgnoreCase(const std::string& name, const std::string_view tag) {
   return VisibleTextUtils::equalsTag(name, tag);
+}
+
+// Feeds expat the next bytes of a chapter. The first ones decide whether it needs a DOCTYPE, as in the chapter
+// parsers: without one an HTML entity such as &nbsp; ends the parse.
+XML_Status parseChapter(XML_Parser parser, bool& firstChunk, const uint8_t* buffer, size_t size) {
+  const char* data = reinterpret_cast<const char*>(buffer);
+  if (firstChunk) {
+    firstChunk = false;
+    const auto patch = xhtml::findDoctypePatch(data, size);
+    if (patch.inject) {
+      XML_Status status = XML_Parse(parser, data, static_cast<int>(patch.keep), XML_FALSE);
+      if (status == XML_STATUS_OK) {
+        status = XML_Parse(parser, xhtml::kExternalDoctype, sizeof(xhtml::kExternalDoctype) - 1, XML_FALSE);
+      }
+      if (status != XML_STATUS_OK) return status;
+      data += patch.keep + patch.skip;
+      size -= patch.keep + patch.skip;
+    }
+  }
+  return XML_Parse(parser, data, static_cast<int>(size), XML_FALSE);
 }
 
 struct NameCounter {
@@ -107,6 +129,7 @@ class ParagraphTextCounter final : public Print {
     XML_SetUserData(parser, this);
     XML_SetElementHandler(parser, &ParagraphTextCounter::startElement, &ParagraphTextCounter::endElement);
     XML_SetCharacterDataHandler(parser, &ParagraphTextCounter::characterData);
+    XML_SetDefaultHandlerExpand(parser, &ParagraphTextCounter::entity);
   }
 
   ~ParagraphTextCounter() override { destroyXmlParser(parser); }
@@ -132,7 +155,7 @@ class ParagraphTextCounter final : public Print {
       return size;
     }
 
-    if (XML_Parse(parser, reinterpret_cast<const char*>(buffer), static_cast<int>(size), XML_FALSE) != XML_STATUS_OK) {
+    if (parseChapter(parser, firstChunk, buffer, size) != XML_STATUS_OK) {
       const enum XML_Error error = XML_GetErrorCode(parser);
       if (error != XML_ERROR_ABORTED) {
         LOG_ERR("KOX", "XML parse error: %s", XML_ErrorString(error));
@@ -161,6 +184,12 @@ class ParagraphTextCounter final : public Print {
   static void XMLCALL characterData(void* userData, const XML_Char* data, const int len) {
     auto* self = static_cast<ParagraphTextCounter*>(userData);
     self->onCharacterData(data, len);
+  }
+
+  // An HTML entity that expat leaves unexpanded is text of the book, counted as both chapter parsers count it.
+  static void XMLCALL entity(void* userData, const XML_Char* data, const int len) {
+    const std::string_view text = parser_rules::entityText(data, static_cast<size_t>(len));
+    if (!text.empty()) characterData(userData, text.data(), static_cast<int>(text.size()));
   }
 
   void onStartElement(const XML_Char* rawName, const XML_Char** atts) {
@@ -222,6 +251,7 @@ class ParagraphTextCounter final : public Print {
 
  private:
   XML_Parser parser = nullptr;
+  bool firstChunk = true;
   bool parseOk = true;
   bool insideBody = false;
   bool stopped = false;
@@ -271,7 +301,7 @@ class XPathParagraphResolver final : public Print {
       return size;
     }
 
-    if (XML_Parse(parser, reinterpret_cast<const char*>(buffer), static_cast<int>(size), XML_FALSE) != XML_STATUS_OK) {
+    if (parseChapter(parser, firstChunk, buffer, size) != XML_STATUS_OK) {
       const enum XML_Error error = XML_GetErrorCode(parser);
       if (error != XML_ERROR_ABORTED) {
         LOG_ERR("KOX", "XML parse error: %s", XML_ErrorString(error));
@@ -353,6 +383,7 @@ class XPathParagraphResolver final : public Print {
   }
 
   XML_Parser parser = nullptr;
+  bool firstChunk = true;
   const int targetParagraph;
   bool parseOk = true;
   bool insideBody = false;
@@ -381,6 +412,7 @@ class XPathProgressResolver final : public Print {
     XML_SetUserData(parser, this);
     XML_SetElementHandler(parser, &XPathProgressResolver::startElement, &XPathProgressResolver::endElement);
     XML_SetCharacterDataHandler(parser, &XPathProgressResolver::characterData);
+    XML_SetDefaultHandlerExpand(parser, &XPathProgressResolver::entity);
     XML_SetCommentHandler(parser, &XPathProgressResolver::comment);
     XML_SetProcessingInstructionHandler(parser, &XPathProgressResolver::processingInstruction);
     XML_SetCdataSectionHandler(parser, &XPathProgressResolver::startCdataSection,
@@ -413,7 +445,7 @@ class XPathProgressResolver final : public Print {
       return size;
     }
 
-    if (XML_Parse(parser, reinterpret_cast<const char*>(buffer), static_cast<int>(size), XML_FALSE) != XML_STATUS_OK) {
+    if (parseChapter(parser, firstChunk, buffer, size) != XML_STATUS_OK) {
       const enum XML_Error error = XML_GetErrorCode(parser);
       if (error != XML_ERROR_ABORTED) {
         LOG_ERR("KOX", "XML parse error: %s", XML_ErrorString(error));
@@ -440,6 +472,12 @@ class XPathProgressResolver final : public Print {
   static void XMLCALL characterData(void* userData, const XML_Char* data, const int len) {
     auto* self = static_cast<XPathProgressResolver*>(userData);
     self->onCharacterData(data, len);
+  }
+
+  // An HTML entity that expat leaves unexpanded is text of the book, counted as both chapter parsers count it.
+  static void XMLCALL entity(void* userData, const XML_Char* data, const int len) {
+    const std::string_view text = parser_rules::entityText(data, static_cast<size_t>(len));
+    if (!text.empty()) characterData(userData, text.data(), static_cast<int>(text.size()));
   }
 
   static void XMLCALL comment(void* userData, const XML_Char*) {
@@ -586,6 +624,7 @@ class XPathProgressResolver final : public Print {
   }
 
   XML_Parser parser = nullptr;
+  bool firstChunk = true;
   const size_t targetVisibleChar;
   const BoundaryMode boundaryMode;
   bool parseOk = true;
