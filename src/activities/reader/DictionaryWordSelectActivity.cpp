@@ -181,7 +181,7 @@ void DictionaryWordSelectActivity::extractWords() {
 
       pageText.append(text);
       pageText.push_back(' ');
-      styleMask |= drawnStyles(*block, i);
+      styleMask |= static_cast<uint8_t>(1u << (static_cast<uint8_t>(block->wordStyle(i)) & 0x03));
     }
     if (rowHasWords) {
       rowCount++;
