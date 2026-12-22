@@ -33,6 +33,7 @@
 #include "PageReadHeap.h"
 #include "ParserRules.h"
 #include "ReaderFontScale.h"
+#include "SectionHeader.h"
 #include "VisibleTextUtils.h"
 
 namespace {
@@ -1573,9 +1574,8 @@ namespace {
 
 // ---- Page (de)serialization (cache format v37) -----------------------------------------------
 // File layout:
-//   header: u8 version, i32 fontId, u16 viewportWidth, u16 viewportHeight, u8 lineSpacing,
-//           u8 furigana, i8 characterSpacing, u16 rightMargin, u16 pageCount, u32 indexOffset (pageCount/indexOffset
-//           patched post-stream)
+//   header: u8 version, the layout values (visitHeaderFields), u16 pageCount, u32 indexOffset, u32 visibleChars,
+//           u32 readableChars (from pageCount on patched post-stream)
 //   page records (variable length, written as pages are laid out)
 //   footer at indexOffset: pageCount x u32 file offset of each page record
 //   link table: u16 count, count x u16 page number
@@ -2811,25 +2811,32 @@ struct LayoutPageSink final : ParagraphSink {
   }
 };
 
-// Byte offset of the pageCount field: everything createSectionFile writes ahead of it. Keep in step
-// with that write order. This is a SEEK target, so a stale value silently overwrites the preceding
-// field instead of failing -- adding the furigana flag without updating it wrote pageCount over the
-// flag, and a chapter whose page count happened to equal the flag passed the parameter check and
-// then read its page table from a shifted offset ("empty chapter").
-constexpr size_t HEADER_PAGECOUNT_OFFSET = sizeof(uint8_t)      // version
-                                           + sizeof(int)        // fontId
-                                           + sizeof(uint16_t)   // viewportWidth
-                                           + sizeof(uint16_t)   // viewportHeight
-                                           + sizeof(uint8_t)    // lineSpacing
-                                           + sizeof(uint8_t)    // furiganaFlag
-                                           + sizeof(int8_t)     // characterSpacing
-                                           + sizeof(uint16_t)   // rightMarginPx
-                                           + sizeof(uint32_t);  // extraFontsKey
-
 // The line spacing byte, with the top bit set when Embedded Style is off.
-uint8_t lineSpacingCacheByte(const ReaderRenderSpec& spec) {
+constexpr uint8_t lineSpacingCacheByte(const ReaderRenderSpec& spec) {
   return static_cast<uint8_t>(spec.lineSpacingLevel | (spec.embeddedStyle ? 0 : 0x80));
 }
+
+// The layout values of the header, in file order (see SectionHeader.h).
+template <typename Visit>
+constexpr void visitHeaderFields(const ReaderRenderSpec& spec, Visit& visit) {
+  visit("fontId", spec.fontId);
+  visit("viewportWidth", spec.viewportWidth);
+  visit("viewportHeight", spec.viewportHeight);
+  visit("lineSpacing", lineSpacingCacheByte(spec));
+  visit("furigana", furiganaCacheByte(spec));
+  visit("characterSpacing", spec.characterSpacing);
+  visit("rightMargin", spec.rightMarginPx);
+  visit("extraFonts", spec.extraFontsKey());
+}
+
+constexpr uint32_t headerFieldBytes() {
+  section_header::Size size;
+  visitHeaderFields(ReaderRenderSpec{}, size);
+  return size.bytes;
+}
+
+// The page count and what follows it in the header are written last, by a seek back to here.
+constexpr uint32_t PAGE_COUNT_SLOT = sizeof(VSECTION_FILE_VERSION) + headerFieldBytes();
 
 }  // namespace
 
@@ -2976,8 +2983,6 @@ bool unpackChapter(const void* ctx, HalFile& out) {
 bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   abandonBuild();
   const int fontId = spec.fontId;
-  const uint16_t viewportWidth = spec.viewportWidth;
-  const uint16_t viewportHeight = spec.viewportHeight;
   const uint8_t lineSpacing = spec.lineSpacingLevel;
   const bool furiganaEnabled = spec.furiganaEnabled;
   const auto vsectionsDir = epub->getCachePath() + "/vsections";
@@ -3041,15 +3046,8 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   // pages have been streamed out, so finishBuild() patches them by seeking back. The write mode
   // is O_RDWR (not append), so the seek-back write lands in place.
   serialization::writePod(b.out, VSECTION_FILE_VERSION);
-  serialization::writePod(b.out, fontId);
-  serialization::writePod(b.out, viewportWidth);
-  serialization::writePod(b.out, viewportHeight);
-  serialization::writePod(b.out, lineSpacingCacheByte(spec));
-  const uint8_t furiganaFlag = furiganaCacheByte(spec);
-  serialization::writePod(b.out, furiganaFlag);
-  serialization::writePod(b.out, spec.characterSpacing);
-  serialization::writePod(b.out, spec.rightMarginPx);
-  serialization::writePod(b.out, spec.extraFontsKey());
+  section_header::Writer writer{b.out};
+  visitHeaderFields(spec, writer);
   const uint16_t pageCountPlaceholder = 0;
   const uint32_t indexOffsetPlaceholder = 0;
   serialization::writePod(b.out, pageCountPlaceholder);
@@ -3431,7 +3429,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   std::vector<std::pair<std::string, uint32_t>>().swap(buildAnchors_);
 
   pageCount = static_cast<uint16_t>(pageOffsets_.size());
-  if (!file.seek(HEADER_PAGECOUNT_OFFSET)) {
+  if (!file.seek(PAGE_COUNT_SLOT)) {
     abandonBuild();
     return false;
   }
@@ -3494,10 +3492,6 @@ bool VerticalSection::finishBuild(const bool parseOk) {
 }
 
 bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool retryDegraded) {
-  const int fontId = spec.fontId;
-  const uint16_t viewportWidth = spec.viewportWidth;
-  const uint16_t viewportHeight = spec.viewportHeight;
-  const bool furiganaEnabled = spec.furiganaEnabled;
   // A missing cache file is the NORMAL case here, not an error: the book-progress counter probes
   // every spine's section on each page turn, and unbuilt chapters simply don't have one yet.
   // openFileForRead would print "File does not exist" per spine per probe -- pure log spam.
@@ -3537,28 +3531,11 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
     return false;
   }
 
-  int cachedFontId;
-  uint16_t cachedWidth, cachedHeight;
-  uint8_t cachedLineSpacing;
-  uint8_t cachedFurigana;
-  serialization::readPod(file, cachedFontId);
-  serialization::readPod(file, cachedWidth);
-  serialization::readPod(file, cachedHeight);
-  serialization::readPod(file, cachedLineSpacing);
-  serialization::readPod(file, cachedFurigana);
-  int8_t cachedCharacterSpacing;
-  serialization::readPod(file, cachedCharacterSpacing);
-  uint16_t cachedRightMargin;
-  serialization::readPod(file, cachedRightMargin);
-  uint32_t cachedExtraFonts;
-  serialization::readPod(file, cachedExtraFonts);
-
-  if (cachedFontId != fontId || cachedWidth != viewportWidth || cachedHeight != viewportHeight ||
-      cachedLineSpacing != lineSpacingCacheByte(spec) || cachedFurigana != furiganaCacheByte(spec) ||
-      cachedCharacterSpacing != spec.characterSpacing || cachedRightMargin != spec.rightMarginPx ||
-      cachedExtraFonts != spec.extraFontsKey()) {
+  section_header::Check check{file};
+  visitHeaderFields(spec, check);
+  if (!check.matches) {
     file.close();
-    LOG_DBG("VSC", "Parameter mismatch, clearing cache");
+    LOG_DBG("VSC", "Parameter mismatch, clearing cache: now!=saved %s", check.differences);
     clearCache();
     return false;
   }

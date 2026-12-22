@@ -63,7 +63,7 @@ struct ReaderRenderSpec {
   // are in the saved pages. Set by the reader like fontId.
   int companionFontId = 0;
   // Cache key of the fonts beside fontId: equal to bookFontsSignature when there is no companion.
-  uint32_t extraFontsKey() const {
+  constexpr uint32_t extraFontsKey() const {
     return companionFontId == 0 ? bookFontsSignature
                                 : (bookFontsSignature ^ static_cast<uint32_t>(companionFontId)) * 16777619u;
   }
@@ -72,7 +72,9 @@ struct ReaderRenderSpec {
 };
 
 // Stable signature for clipping anchors. Page-local word ordinals are valid
-// only for the exact layout that produced them.
+// only for the exact layout that produced them. Only clippings without text offsets, most of them from
+// older firmware, are placed by it: a new value here takes the highlight off those already saved. That is why
+// paragraphIndentSpaces and honorBookInsets are left out.
 inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
   uint32_t signature = 2166136261U;
   const auto mix = [&signature](const uint32_t value) {
@@ -103,7 +105,7 @@ inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
 // The furigana byte of both section cache headers: 0 when furigana is off (its size then changes
 // nothing), else half the ruby scale: 51, 64, 77 or 89 for 40, 50, 60 or 70 %, with the top bit
 // set when generated ruby is hidden.
-inline uint8_t furiganaCacheByte(const ReaderRenderSpec& spec) {
+constexpr uint8_t furiganaCacheByte(const ReaderRenderSpec& spec) {
   if (!spec.furiganaEnabled) return 0;
   const auto half = static_cast<uint8_t>(std::max(1, spec.rubyScale >> 1));
   return spec.generatedRubyHidden ? static_cast<uint8_t>(half | 0x80) : half;

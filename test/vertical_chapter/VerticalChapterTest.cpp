@@ -695,6 +695,50 @@ TEST_F(VerticalChapter, SourceLineEndsAreColumnsOnlyWhereWhiteSpaceIsKept) {
   EXPECT_EQ(columns(), (Columns{"0:one two", "0:three", "0:四"}));
 }
 
+// A chapter is laid out again when a value in its header differs, whichever one it is.
+TEST_F(VerticalChapter, EachLayoutValueIsPartOfTheCacheKey) {
+  ReaderRenderSpec spec;
+  prepare("<p>前</p>", {}, VIEWPORT_W, UINT32_MAX, spec);
+  spec.fontId = 0x01020304;
+  spec.characterSpacing = -1;
+  spec.rightMarginPx = 0x0506;
+  spec.bookFontsSignature = 0x0708090A;
+  const auto reopen = [&](const ReaderRenderSpec& now) {
+    return VerticalSection(epub, 0, renderer).loadSectionFile(now, false);
+  };
+  using Change = void (*)(ReaderRenderSpec&);
+  const Change changes[] = {
+      [](ReaderRenderSpec& s) { s.fontId++; },
+      [](ReaderRenderSpec& s) { s.viewportWidth++; },
+      [](ReaderRenderSpec& s) { s.viewportHeight++; },
+      [](ReaderRenderSpec& s) { s.lineSpacingLevel = 2; },
+      [](ReaderRenderSpec& s) { s.embeddedStyle = false; },
+      [](ReaderRenderSpec& s) { s.furiganaEnabled = false; },
+      [](ReaderRenderSpec& s) { s.rubyScale = 153; },
+      [](ReaderRenderSpec& s) { s.generatedRubyHidden = true; },
+      [](ReaderRenderSpec& s) { s.characterSpacing = 1; },
+      [](ReaderRenderSpec& s) { s.rightMarginPx++; },
+      [](ReaderRenderSpec& s) { s.bookFontsSignature++; },
+      [](ReaderRenderSpec& s) { s.companionFontId = 5; },
+  };
+  for (size_t i = 0; i < std::size(changes); i++) {
+    ASSERT_TRUE(section->createSectionFile(spec));
+    EXPECT_TRUE(reopen(spec)) << i;
+    ReaderRenderSpec changed = spec;
+    changes[i](changed);
+    EXPECT_FALSE(reopen(changed)) << i;
+  }
+
+  // The header as older firmware wrote it: 400x200, normal line spacing, half-size furigana, one page.
+  ASSERT_TRUE(section->createSectionFile(spec));
+  HalFile in;
+  ASSERT_TRUE(in.open((epub->getCachePath() + "/vsections/0.bin").c_str(), "rb"));
+  uint8_t header[20];
+  ASSERT_EQ(in.read(header, sizeof(header)), static_cast<int>(sizeof(header)));
+  const uint8_t expected[] = {4, 3, 2, 1, 0x90, 1, 200, 0, 1, 64, 0xFF, 6, 5, 0x0A, 9, 8, 7, 1, 0};
+  EXPECT_EQ(std::vector<uint8_t>(header + 1, header + 20), std::vector<uint8_t>(expected, expected + 19));
+}
+
 TEST_F(VerticalChapter, JunkAfterTheEndTagIsIgnored) {
   ReaderRenderSpec spec;
   const auto buildWith = [&](const std::string& tail) {
