@@ -1714,6 +1714,7 @@ struct VerticalParsedText::LayoutCursor {
         // thing at the CURRENT row to guarantee progress. It may overrun the column bottom (the
         // renderer clips); an unbreakable over-long run has no better placement.
         pushRotatedRun(pc, firstRemaining(), runLink, startY, remaining);
+        lastCellTop = startY + inkOf(remaining) - geom.rowPitchPx;  // what follows does not go over it
         advanceRows(std::min<int>(remRows, std::max(0, rowsLeft())));
         if (rowsLeft() <= 0) nextColumn();
         break;
@@ -1906,6 +1907,8 @@ struct VerticalParsedText::LayoutCursor {
       // has a row spare; otherwise 3.8 line adjustment can recover one by tightening the
       // punctuation already in it, which keeps 一 with しょ instead of splitting them.
       const int nextTop = lastCellTop + geomOf(prev).rowPitchPx;  // the cell after it, before the slide
+      // The column ends with a word that is longer than it: there is nothing to go back to.
+      if (cellsFitFrom(nextTop) < 0) return false;
       if (cellsFitFrom(nextTop) >= 1) {
         placeUprightAt(pc, prev.column, static_cast<uint16_t>(prev.row + 1), nextTop);
         idx++;

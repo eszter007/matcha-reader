@@ -773,3 +773,26 @@ TEST(VerticalPageBreak, AColumnsSlideEndsWithItsPage) {
   }
   EXPECT_GE(secondPages, 9);
 }
+
+// A word longer than its column runs past the foot. The mark after it starts the next column, not on the word.
+TEST(VerticalSizedRuns, AMarkAfterAWordLongerThanTheColumnStaysOffIt) {
+  for (const char* mark : {"。", "」", "ー"}) {
+    for (const uint16_t width : {400, 20}) {
+      GfxRenderer renderer;
+      VerticalParsedText text(renderer, 0, width, VIEWPORT_H);
+      text.addAnnotatedParagraph({sizedRun("incomprehensible", 8), sizedRun(mark, 8), sizedRun("いう", 8)});
+      std::string shown;
+      for (const auto& page : text.layoutPages()) {
+        for (size_t i = 0; i < page.glyphs.size(); i++) {
+          const VerticalGlyph& g = page.glyphs[i];
+          if (g.codepoint == 0) {
+            if (i + 1 < page.glyphs.size()) EXPECT_NE(page.glyphs[i + 1].column, g.column) << mark;
+          } else {
+            utf8AppendCodepoint(g.codepoint, shown);
+          }
+        }
+      }
+      EXPECT_EQ(shown, std::string(mark) + "いう");
+    }
+  }
+}
