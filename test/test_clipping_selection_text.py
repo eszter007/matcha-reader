@@ -124,7 +124,7 @@ struct LineWordBoxes {
   const Renderer& renderer;
   const PageLine& line;
   int left, top;
-  LineWordBoxes(const Renderer& renderer, const PageLine& line, int, int left, int top)
+  LineWordBoxes(const Renderer& renderer, const PageLine& line, int, int left, int top, bool)
       : renderer(renderer), line(line), left(left), top(top) {}
   int width(uint16_t i) const {
     return renderer.getTextAdvanceX(0, line.block.wordText(i), line.block.wordStyle(i),
@@ -157,6 +157,7 @@ struct ClipSelectionActivity {
   size_t wordCount = 0;
   uint16_t rowCount = 0;
   int fontId = 0, lineHeight = 16, marginLeft = 0, marginTop = 0;
+  bool furigana = true;
   int selected = 0, rangeStart = -1, currentPageOffset = 0;
   bool touchDragSelecting = false;
   bool vertical() const { return false; }

@@ -9,10 +9,11 @@ class PageLine;
 struct Rect;
 
 // The words of one line of a horizontal page, where the page draws them. fontId is the reader's font,
-// left and top the page's margins. The line and the renderer must outlive it.
+// left and top the page's margins; hideRuby: the page is drawn without its ruby. The line and the renderer must outlive
+// it.
 class LineWordBoxes {
  public:
-  LineWordBoxes(const GfxRenderer& renderer, const PageLine& line, int fontId, int left, int top);
+  LineWordBoxes(const GfxRenderer& renderer, const PageLine& line, int fontId, int left, int top, bool hideRuby);
 
   // The width word i is drawn with. A word with visible text and no width takes no place in a clipping's word index.
   int width(uint16_t i) const;

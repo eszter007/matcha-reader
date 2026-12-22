@@ -97,6 +97,26 @@ TEST_F(ReaderClippingsTest, HighlightCoversAnEnlargedWordAndItsLine) {
   EXPECT_EQ(clippings.indexAt(page, PAGE, 50, 122), 0);
 }
 
+TEST_F(ReaderClippingsTest, HighlightFollowsTheLineWhenRubyIsHidden) {
+  const Page page = horizontalPage({}, {"a", "", ""});
+  clip(0, 3);
+  for (const bool hideRuby : {false, true}) {
+    ClippingPage at = PAGE;
+    at.hideRuby = hideRuby;
+    renderer.fills.clear();
+    renderer.drawnWords.clear();
+    page.render(renderer, at.fontId, at.marginLeft, at.marginTop, hideRuby);
+    EXPECT_TRUE(clippings.drawHighlights(page, at));
+    const int y = hideRuby ? 120 : 126;
+    // The ruby is drawn right after its word.
+    ASSERT_FALSE(renderer.drawnWords.empty());
+    EXPECT_EQ(renderer.drawnWords[0].y, y);
+    EXPECT_EQ(renderer.fills, (std::vector<Fill>{{15, y, 24, 16}}));
+    EXPECT_EQ(clippings.indexAt(page, at, 20, y), 0);
+    EXPECT_EQ(clippings.indexAt(page, at, 20, y - 1), -1);
+  }
+}
+
 TEST_F(ReaderClippingsTest, AnotherChaptersClippingIsNotShown) {
   const Page page = horizontalPage();
   clip(0, 7, SPINE + 1);

@@ -9,10 +9,10 @@
 #include "components/themes/BaseTheme.h"
 
 LineWordBoxes::LineWordBoxes(const GfxRenderer& renderer, const PageLine& line, const int fontId, const int left,
-                             const int top)
+                             const int top, const bool hideRuby)
     : renderer(renderer),
       block(*line.getBlock()),
-      line(block.linePlacement(renderer, fontId, left + line.xPos, top + line.yPos, /*suppressRuby=*/false)) {}
+      line(block.linePlacement(renderer, fontId, left + line.xPos, top + line.yPos, hideRuby)) {}
 
 int LineWordBoxes::width(const uint16_t i) const {
   return block.wordWidth(renderer, block.wordPlacement(renderer, line, i), i);

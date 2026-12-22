@@ -55,11 +55,12 @@ const char* cleanWordStart(const char* text) {
 }  // namespace
 
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                             std::vector<std::unique_ptr<Page>> pages, const int marginLeft,
-                                             const int marginTop, const int readerFontId, const int initialX,
-                                             const int initialY)
+                                             std::vector<std::unique_ptr<Page>> pages, const bool furigana,
+                                             const int marginLeft, const int marginTop, const int readerFontId,
+                                             const int initialX, const int initialY)
     : Activity("ClipSelection", renderer, mappedInput),
       pages(std::move(pages)),
+      furigana(furigana),
       marginLeft(marginLeft),
       marginTop(marginTop),
       initialX(initialX),
@@ -178,7 +179,7 @@ bool ClipSelectionActivity::extractWords() {
       const bool isRtl = block->getBlockStyle().isRtl;
       const size_t remaining = capacity - lineStart;
       size_t rtlWordCount = 0;
-      const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop);
+      const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop, !furigana);
       for (uint16_t i = 0; i < block->wordCount(); ++i) {
         if (block->wordStartsParagraph(i)) paragraphStartPending = true;
         const char* text = block->wordText(i);
@@ -1142,9 +1143,9 @@ void ClipSelectionActivity::drawPage(const int offsetX, const int offsetY) {
   }
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
-  pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY);
+  pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY, !furigana);
   scope.endScanAndPrewarm();
-  pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY);
+  pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY, !furigana);
 }
 
 bool ClipSelectionActivity::restoreCleanPage(const int offsetX, const int offset) {

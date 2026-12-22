@@ -15,7 +15,7 @@ struct VerticalPage;
 class PageTapText {
  public:
   // Render task only.
-  void record(const GfxRenderer& renderer, const Page& page, int fontId, int marginTop, int marginLeft);
+  void record(const GfxRenderer& renderer, const Page& page, int fontId, int marginTop, int marginLeft, bool hideRuby);
   // Any task. nullopt when no lines are recorded for the page: it is being drawn or has too many.
   // reach: how far around text still counts, in half lines.
   std::optional<bool> hit(int x, int y, int reach) const;
@@ -34,7 +34,7 @@ class PageTapText {
 
 // The same question asked of a loaded page. The caller holds the render lock for a vertical page.
 // Vertical text counts from the character itself at reach 1, and half a cell more per further step.
-bool textAt(const GfxRenderer& renderer, const Page& page, int fontId, int marginTop, int marginLeft, int x, int y,
-            int reach);
+bool textAt(const GfxRenderer& renderer, const Page& page, int fontId, int marginTop, int marginLeft, bool hideRuby,
+            int x, int y, int reach);
 bool textAt(const GfxRenderer& renderer, const VerticalPage& page, int fontId, int marginTop, int marginLeft, int x,
             int y, int reach);

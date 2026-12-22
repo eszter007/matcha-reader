@@ -11,7 +11,7 @@
 #include "components/themes/BaseTheme.h"
 
 void PageTapText::record(const GfxRenderer& renderer, const Page& page, const int fontId, const int marginTop,
-                         const int marginLeft) {
+                         const int marginLeft, const bool hideRuby) {
   portENTER_CRITICAL(&mux);
   valid = false;
   portEXIT_CRITICAL(&mux);
@@ -31,7 +31,7 @@ void PageTapText::record(const GfxRenderer& renderer, const Page& page, const in
     }
     if (first < 0) continue;
     if (count == MAX_LINES) return;  // stays invalid
-    const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop);
+    const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop, hideRuby);
     const auto wordRect = [&](const uint16_t i) { return boxes.textBox(i, std::max(boxes.width(i), 0)); };
     const Rect a = wordRect(static_cast<uint16_t>(first));
     const Rect b = first == last ? a : wordRect(static_cast<uint16_t>(last));
@@ -63,7 +63,7 @@ std::optional<bool> PageTapText::hit(const int x, const int y, const int reach) 
 }
 
 bool textAt(const GfxRenderer& renderer, const Page& page, const int fontId, const int marginTop, const int marginLeft,
-            const int x, const int y, const int reach) {
+            const bool hideRuby, const int x, const int y, const int reach) {
   // A fingertip is not a stylus: the gap between two words or two lines still counts as the
   // nearer word, up to half a line out. The word-select screen then picks that nearest word.
   const int slop = renderer.getLineHeight(fontId) / 2 * reach;
@@ -72,7 +72,7 @@ bool textAt(const GfxRenderer& renderer, const Page& page, const int fontId, con
     const auto& line = static_cast<const PageLine&>(*element);
     const auto& block = line.getBlock();
     if (!block || !block->valid()) return false;
-    const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop);
+    const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop, hideRuby);
     for (uint16_t i = 0; i < block->wordCount(); ++i) {
       if (!clippingText::hasVisibleText(block->wordText(i))) continue;
       const int width = boxes.width(i);

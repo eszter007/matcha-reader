@@ -662,8 +662,9 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   ClippingSource source = clippingSource(static_cast<uint16_t>(pageNumber), pageCount);
 
   pageSnapshotArmed_ = true;  // closing the selection redraws this page
-  auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,
-                                                           marginTop, effectiveReaderFontId(), initialX, initialY);
+  auto activity =
+      makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), useFurigana(), marginLeft,
+                                               marginTop, effectiveReaderFontId(), initialX, initialY);
   if (!activity) {
     LOG_ERR("CLIP", "Failed to allocate clipping selection activity");
     requestUpdate();
@@ -4181,7 +4182,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     prewarm->endScanAndPrewarm();
   }
   // Measures words, so it needs the glyphs loaded above.
-  if (!grayscaleRefineOnly) tapText_.record(renderer, *page, fontId, orientedMarginTop, orientedMarginLeft);
+  if (!grayscaleRefineOnly)
+    tapText_.record(renderer, *page, fontId, orientedMarginTop, orientedMarginLeft, !useFurigana());
   times.prewarm = millis();
 
   // Black & White images: the page turns as plain B/W, images dither in the
@@ -4671,7 +4673,7 @@ bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, 
   }
   if (!section) return false;
   const auto page = section->loadPage(section->currentPage);
-  return page && textAt(renderer, *page, fontId, top, left, x, y, reach);
+  return page && textAt(renderer, *page, fontId, top, left, !useFurigana(), x, y, reach);
 }
 
 void EpubReaderActivity::clippingMargins(int& top, int& left) const {
@@ -4690,7 +4692,8 @@ ClippingPage EpubReaderActivity::clippingPage(const int page, const uint16_t pag
           readerRenderSpecSignature(readerSpec(buildViewportWidth, buildViewportHeight)),
           effectiveReaderFontId(),
           top,
-          left};
+          left,
+          !useFurigana()};
 }
 
 ClippingSource EpubReaderActivity::clippingSource(const uint16_t pageNumber, const uint16_t pageCount) const {

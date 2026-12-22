@@ -20,6 +20,7 @@ struct ClippingPage {
   int fontId = 0;
   int marginTop = 0;
   int marginLeft = 0;
+  bool hideRuby = false;  // a horizontal page without its ruby: the lines sit higher
 };
 
 // Where a selection was started, kept until the reader confirms it.

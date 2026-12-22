@@ -62,7 +62,7 @@ int ReaderClippings::indexAt(const Page& page, const ClippingPage& at, const int
     const auto& line = static_cast<const PageLine&>(*element);
     const auto& block = line.getBlock();
     if (!block || !block->valid()) continue;
-    const LineWordBoxes boxes(renderer, line, at.fontId, at.marginLeft, at.marginTop);
+    const LineWordBoxes boxes(renderer, line, at.fontId, at.marginLeft, at.marginTop, at.hideRuby);
     for (uint16_t i = 0; i < block->wordCount(); ++i) {
       if (!clippingText::hasVisibleText(block->wordText(i))) continue;
       const int width = boxes.width(i);
@@ -132,7 +132,7 @@ bool ReaderClippings::drawHighlights(const Page& page, const ClippingPage& at) c
     const auto& line = static_cast<const PageLine&>(*element);
     const auto& block = line.getBlock();
     if (!block || !block->valid()) continue;
-    const LineWordBoxes boxes(renderer, line, at.fontId, at.marginLeft, at.marginTop);
+    const LineWordBoxes boxes(renderer, line, at.fontId, at.marginLeft, at.marginTop, at.hideRuby);
     bool hasPreviousHighlight = false;
     Rect previous;
     for (uint16_t i = 0; i < block->wordCount(); ++i) {

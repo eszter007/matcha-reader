@@ -20,8 +20,8 @@
 class ClipSelectionActivity final : public Activity {
  public:
   ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                        std::vector<std::unique_ptr<Page>> pages, int marginLeft, int marginTop, int fontId,
-                        int initialX = -1, int initialY = -1);
+                        std::vector<std::unique_ptr<Page>> pages, bool furigana, int marginLeft, int marginTop,
+                        int fontId, int initialX = -1, int initialY = -1);
   // A vertical page: the same selection over character cells (a rotated Latin run is one cell).
   // Rows are columns, so "along the text" is down a column and "across" is between columns.
   // The page is taken by value: the VerticalSection's single page slot is re-faulted by the
@@ -175,7 +175,7 @@ class ClipSelectionActivity final : public Activity {
   bool (*repaintPage)(void*) = nullptr;
   VerticalPage ownedVerticalPage;
   const VerticalPage* verticalPage = nullptr;  // &ownedVerticalPage on a vertical page
-  const bool furigana = false;
+  const bool furigana;
   // NUL-terminated UTF-8 of each single-character vertical cell; WordBox::text points in here.
   std::unique_ptr<char[]> verticalTextPool;
   const int marginLeft;
