@@ -523,7 +523,7 @@ bool EpubReaderActivity::suspendSectionBuild() {
   LOG_ERR("ERS", "Suspended build kept no pages; laying the chapter out again");
   placeToOpen.setPage(section->currentPage);
   section.reset();
-  requestUpdate();
+  requestChapterReload();
   return false;
 }
 
@@ -961,7 +961,7 @@ void EpubReaderActivity::stepSectionBuild() {
         buildPolicy_.backgroundFailed(currentSpineIndex);
         placeToOpen.setPage(section->currentPage);
         section.reset();
-        requestUpdate();
+        requestChapterReload();
       } else if (section->isBuildComplete() && applyDeferredReposition()) {
         // The chapter re-paginated since the saved progress (settings changed): we now know the
         // real page count, so re-render at the remapped page. No-op for an unchanged resume.
@@ -1309,7 +1309,7 @@ bool EpubReaderActivity::handleShortcutButtons(const bool endOfBookMenuOpen) {
 }
 
 void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
-  if (!chapter()) {
+  if (!section && !verticalSection) {
     // The chapter was dropped after the latch (re-layout, build failure,
     // bookmark jump): the queued turn no longer names a page.
     pendingManualTurn = 0;
@@ -1328,6 +1328,10 @@ void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
     succeeded = pageTurn(forward);
   } else {
     RenderLock lock(*this);
+    if (!chapter()) {  // dropped while this waited: a turn would take that for the end of the chapter
+      requestUpdate();
+      return;
+    }
     int held = 0;
     if (forward && section) {
       const auto turns = splitQueuedForwardTurns(queued, section->mayHaveMorePages(), section->currentPage,
@@ -2308,6 +2312,26 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
   }
 }
 
+// The turn while a vertical chapter loads. With or without the render lock: it only leaves requests the
+// build polls.
+bool EpubReaderActivity::turnWhileLoading(const bool isForwardTurn) {
+  autoTurn.noteTurn();
+  if (!verticalSection) return false;
+  if (!isForwardTurn) {
+    // Backward needs a page already written, which means a cache read-back the build's own
+    // working set cannot fund. Say so instead of ignoring the press.
+    if (verticalLoad_.page() >= 0) verticalSection->requestBuildNotice();
+    return false;
+  }
+  // Served by the build itself, the moment the page is laid out (the next slice reads it back
+  // if it already is). Not drawn by render() between slices: a full page render's glyph and
+  // font working set next to the build's own ran the heap out mid-build (device log: OOM on
+  // the page index after three turns).
+  // verticalLoad_ keeps the page too: one behind the build's frontier is served by a read-back
+  // that a tight heap refuses. tickVerticalBuild() lands on it at the end.
+  return verticalLoad_.turnForward([this](const int page) { verticalSection->requestPageDuringBuild(page); });
+}
+
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   // A "Bluetooth failed" note has been read: the page this turn paints shows the title again.
   bleturner::acknowledgeLinkNote();
@@ -2323,23 +2347,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   // FIRST, ahead of the RenderLock below: the render task holds that lock for the whole build,
   // so taking it here would freeze the loop task until the chapter finishes -- exactly the wait
   // this branch exists to avoid. The branch only leaves requests the build polls.
-  if (verticalLoad_.loading()) {
-    autoTurn.noteTurn();
-    if (!verticalSection) return false;
-    if (!isForwardTurn) {
-      // Backward needs a page already written, which means a cache read-back the build's own
-      // working set cannot fund. Say so instead of ignoring the press.
-      if (verticalLoad_.page() >= 0) verticalSection->requestBuildNotice();
-      return false;
-    }
-    // Served by the build itself, the moment the page is laid out (the next slice reads it back
-    // if it already is). Not drawn by render() between slices: a full page render's glyph and
-    // font working set next to the build's own ran the heap out mid-build (device log: OOM on
-    // the page index after three turns).
-    // verticalLoad_ keeps the page too: one behind the build's frontier is served by a read-back
-    // that a tight heap refuses. tickVerticalBuild() lands on it at the end.
-    return verticalLoad_.turnForward([this](const int page) { verticalSection->requestPageDuringBuild(page); });
-  }
+  if (verticalLoad_.loading()) return turnWhileLoading(isForwardTurn);
   // The chapter was dropped while it loaded and is not drawn again yet. A remote's turn still arrives
   // here and would skip a chapter.
   if (verticalLoad_.dropped()) {
@@ -2352,7 +2360,15 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   yield_.inputArrived();
   imagePage_.cancel();
   // The render task draws, replaces and drops the chapter.
+  const bool hadChapter = section || verticalSection;
   RenderLock lock(*this);
+  // It may have done so while this waited: a chapter that loads now counts only the pages laid out so far,
+  // and one that is gone has no page to turn. The turn below would take either for the end of the chapter.
+  if (verticalLoad_.loading()) return turnWhileLoading(isForwardTurn);
+  if (hadChapter && !chapter()) {
+    requestUpdate();
+    return false;
+  }
   // A page turn is authoritative: do not let a resume/reflow position captured
   // at session start snap the reader back after the incremental build completes.
   placeToOpen.forgetLayout();
@@ -2367,7 +2383,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
     // more pages exist beyond the current watermark and layOutPageToShow() will lay them out. Only when
     // the section is fully built AND we're on its last page do we move to the next spine -- using
     // the live pageCount alone would mistake the build watermark for the end of a giant spine.
-    if (curPage < pgCount - 1 || (section && !verticalSection && section->mayHaveMorePages())) {
+    if (curPage < pgCount - 1 || (chapter() && chapter()->mayHaveMorePages())) {
       if (chapter()) chapter()->currentPage++;
     } else {
       moveTo(currentSpineIndex + 1);
@@ -2539,12 +2555,21 @@ bool EpubReaderActivity::skipPages(const int amount) {
   }
   // Ahead of the lock, which the build holds until it ends: the build ends on the page it showed and
   // would undo this, so it is refused until then, as in pageTurn(). A build never drops its chapter.
-  if (!forward && verticalLoad_.loading() && verticalSection && verticalSection->currentPage > 0) {
+  const auto refusedByLoad = [&] {
+    if (forward || !verticalLoad_.loading() || !verticalSection || verticalSection->currentPage <= 0) return false;
     verticalSection->requestBuildNotice();
+    return true;
+  };
+  if (refusedByLoad()) return false;
+  // The render task draws, replaces and drops the chapter.
+  const bool hadChapter = section || verticalSection;
+  RenderLock lock(*this);
+  // It may have done so while this waited. Without its chapter a skip back would go to the one before.
+  if (refusedByLoad()) return false;
+  if (!forward && hadChapter && !chapter()) {
+    requestUpdate();
     return false;
   }
-  // The render task draws, replaces and drops the chapter.
-  RenderLock lock(*this);
   const bool insideChapter = chapter() && shownPage(0) > 0;
   // Back on the book's first page goes nowhere and must not replace a useful origin.
   if (!forward && !insideChapter && currentSpineIndex == 0) return false;
@@ -3440,7 +3465,7 @@ void EpubReaderActivity::handleVerticalPageReadFailure() {
   keepVerticalPage(verticalSection->currentPage);
   verticalSection->clearCache();
   dropVerticalSection();
-  requestUpdate();
+  requestChapterReload();
   showPendingSyncSaveError();
 }
 
@@ -3724,7 +3749,7 @@ void EpubReaderActivity::handleHorizontalPageReadFailure(const bool lowHeap) {
   section->abandonBuild(/*keepPartial=*/false);
   section->clearCache();
   section.reset();
-  requestUpdate();
+  requestChapterReload();
   showPendingSyncSaveError();
 }
 

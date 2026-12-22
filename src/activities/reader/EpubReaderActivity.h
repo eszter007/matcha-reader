@@ -342,6 +342,12 @@ class EpubReaderActivity final : public ReaderActivity {
   void applyPendingOverlayClose();
   // The vertical chapter's layout: running, finished, and the page shown meanwhile.
   VerticalChapterLoad verticalLoad_;
+  // For a chapter just dropped to be loaded again, still under the render lock. Until that render starts a
+  // remote's turn waits: without a chapter it would skip to the next one.
+  void requestChapterReload() {
+    chapterChanging.store(true, std::memory_order_release);
+    requestUpdate();
+  }
   // Drops the vertical section with all its loading state. The only way the verticalSection member
   // may be dropped.
   void dropVerticalSection() {
@@ -633,6 +639,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   // True when the reader moved (or, mid-build, when the page was requested).
   bool pageTurn(bool isForwardTurn) override;
+  bool turnWhileLoading(bool isForwardTurn);
   // To the next chapter, or back to the start of this one and then to the one before. Only the sign
   // of amount counts.
   bool skipPages(int amount) override;

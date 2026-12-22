@@ -13,6 +13,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
 LINKS = (ROOT / "src/activities/reader/ReaderPageLinks.cpp").read_text()
+HEADER = (ROOT / "src/activities/reader/EpubReaderActivity.h").read_text()
+QUEUED_TURNS = ROOT / "src/activities/reader/QueuedTurns.h"
 
 
 def method(start, source=SOURCE):
@@ -43,8 +45,13 @@ methods = "".join(
         "ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const",
         "bool EpubReaderActivity::handlePageTap(",
         "PageRest EpubReaderActivity::pageRest() const",
+        "void EpubReaderActivity::playQueuedTurns(",
         "bool EpubReaderActivity::skipPages(",
+        "bool EpubReaderActivity::turnWhileLoading(",
         "bool EpubReaderActivity::pageTurn(",
+        "void EpubReaderActivity::handleVerticalPageReadFailure()",
+        "void EpubReaderActivity::handleHorizontalPageReadFailure(",
+        "bool EpubReaderActivity::suspendSectionBuild()",
         "bool EpubReaderActivity::refreshSectionFootnotesIfBuilt()",
         "void EpubReaderActivity::openFootnotesPanel()",
         "int EpubReaderActivity::currentTocIndex() const",
@@ -58,6 +65,9 @@ methods = "".join(
         "void EpubReaderActivity::updateBookmarkFlag()",
     )
 ) + menu_case("GO_TO_PERCENT")
+methods += HEADER[HEADER.index("  void requestChapterReload() {") : HEADER.index("  void dropVerticalSection() {")].replace(
+    "  void requestChapterReload()", "void EpubReaderActivity::requestChapterReload()"
+)
 methods += method("bool ReaderPageLinks::hrefAt(", LINKS) + method("int ReaderPageLinks::buildPanelList(", LINKS)
 
 harness = r"""
@@ -66,6 +76,7 @@ harness = r"""
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -74,6 +85,7 @@ harness = r"""
 #include <utility>
 #include <variant>
 #include <vector>
+#include QUEUED_TURNS_H
 #define LOG_ERR(...) ((void)0)
 template <typename... A>
 void logArgs(const A&...) {}
@@ -82,6 +94,9 @@ void logArgs(const A&...) {}
 int locks = 0;          // render locks held by the test's only task
 bool renderBusy = false;  // a Try or TryFor lock fails while set
 int waits = 0;            // blocking locks taken while set
+bool playingQueued = false;  // playQueuedTurns() turns pages under its own lock
+// What the render task does while a blocking lock waits for it; runs once.
+std::function<void()> renderBeforeLock;
 struct Activity {};
 struct RenderLock {
   struct Try {};
@@ -91,6 +106,7 @@ struct RenderLock {
   bool nested = locks > 0;  // already held by this task: succeeds, and the outer lock releases it
   bool owned = false;
   RenderLock() : owned(!nested) {
+    if (owned && renderBeforeLock) std::exchange(renderBeforeLock, nullptr)();
     locks += owned;
     waits += owned && renderBusy;
   }
@@ -192,6 +208,10 @@ struct Chapter {
   uint32_t readableChars = 120;
   int currentPage = 2;
   mutable int footnoteReads = 0;
+  bool isPartial() const { return false; }
+  void abandonBuild(bool) {}
+  void clearCache() {}
+  bool suspendBuild() { return false; }  // the commit failed: no pages are left
   bool isBuilding() const {
     needLock();
     return false;
@@ -269,13 +289,18 @@ struct Epub {
   float calculateProgress(int, float f) const { return f; }
 };
 struct VerticalLoad {
-  bool loading() const { return false; }
+  bool isLoading = false;
+  int shown = 0;
+  int asked = -1;  // the page a turn asked the layout for
+  bool loading() const { return isLoading; }
   bool finished() const { return false; }
   bool dropped() const { return false; }
-  int page() const { return 0; }
+  int page() const { return shown; }
   template <typename F>
-  bool turnForward(F&&) {
-    return false;
+  bool turnForward(F&& request) {
+    asked = shown + 1;
+    request(asked);
+    return true;
   }
 };
 struct PlaceToOpen {
@@ -286,6 +311,7 @@ struct PlaceToOpen {
   int page() const { return 0; }
   int total() const { return 0; }
   void forgetLayout() { needLock(); }
+  void setPage(int) {}
 };
 struct BookPageTotals {
   struct Key {
@@ -539,7 +565,10 @@ struct EpubReaderActivity : Activity {
   Renderer renderer;
   MappedInput mappedInput;
   int currentSpineIndex = 1;
-  int pendingManualTurn = 0;
+  int8_t pendingManualTurn = 0;
+  bool pendingManualTurnTouch = false;
+  int turnsNoted = 0;
+  void notePageTurn(bool, bool succeeded) { turnsNoted += succeeded; }
   int pendingRecentPageIndex = 0;
   bool shownPageHasImages_ = false;
   uint16_t lastViewportWidth = 480;
@@ -552,7 +581,11 @@ struct EpubReaderActivity : Activity {
       needLock();
       return nullptr;
     }
-    void requestBuildNotice() {}
+    bool lastReadHeapRefused() const { return false; }
+    bool buildBroken() const { return false; }
+    void clearCache() {}
+    int notices = 0;
+    void requestBuildNotice() { ++notices; }
     void requestPageDuringBuild(int) {}
     void findAnchorPages(const std::vector<std::string>&, std::vector<int>&) const { needLock(); }
     int pageCount = 4;
@@ -590,7 +623,7 @@ struct EpubReaderActivity : Activity {
   struct {
     int inputs = 0;
     void inputArrived() {
-      assert(locks == 0);  // stops the work that holds the lock this task is about to wait for
+      assert(locks == 0 || playingQueued);  // stops the work that holds the lock this task is about to wait for
       ++inputs;
     }
   } yield_;
@@ -606,13 +639,15 @@ struct EpubReaderActivity : Activity {
     needLock();
     return section.get();
   }
-  int builtPageCount(int) const {
+  int builtPageCount(int fallback) const {
     needLock();
-    return 4;
+    if (verticalSection) return verticalSection->pageCount;
+    return section ? section->pageCount : fallback;
   }
-  int shownPage(int) const {
+  int shownPage(int fallback) const {
     needLock();
-    return section->currentPage;
+    if (verticalSection) return verticalSection->currentPage;
+    return section ? section->currentPage : fallback;
   }
   int chapterPageTotal(int) const {
     needLock();
@@ -698,8 +733,26 @@ struct EpubReaderActivity : Activity {
   ScreenshotInfo getScreenshotInfo() const;
   bool handlePageTap(bool atEndOfBook, bool tapLooksUp, bool& tapUnanswered);
   PageRest pageRest() const;
+  void playQueuedTurns(bool buildServingTurns);
   bool skipPages(int amount);
   bool pageTurn(bool isForwardTurn);
+  void handleVerticalPageReadFailure();
+  void handleHorizontalPageReadFailure(bool lowHeap);
+  bool suspendSectionBuild();
+  void requestChapterReload();
+  // The page stays unreadable, so the chapter is laid out again.
+  bool keepChapterAfterFailedRead(bool, bool) { return false; }
+  void keepVerticalPage(int) {}
+  void dropVerticalSection() { verticalSection.reset(); }
+  void showPendingSyncSaveError() {}
+  struct {
+    void setBuildPaused(bool) {}
+  } glyphWarm_;
+  struct {
+    void suspended() {}
+  } buildPolicy_;
+  std::atomic<bool> chapterChanging{false};
+  bool turnWhileLoading(bool isForwardTurn);
   bool refreshSectionFootnotesIfBuilt();
   void openFootnotesPanel();
   int currentTocIndex() const;
@@ -773,11 +826,80 @@ int main() {
     assert(a.skipPages(1) && a.movedTo == 2 && locks == 0);
   }
   {
+    // A vertical chapter starts to load while a skip waits: the end of its build would undo a skip back.
+    EpubReaderActivity a;
+    renderBeforeLock = [&a] {
+      a.section.reset();
+      a.verticalSection = std::make_unique<EpubReaderActivity::VerticalSection>();
+      a.verticalSection->currentPage = 2;
+      a.verticalLoad_.isLoading = true;
+    };
+    assert(!a.skipPages(-1) && a.verticalSection->currentPage == 2 && a.verticalSection->notices == 1 && locks == 0);
+  }
+  {
+    // The chapter goes while a skip waits: only the way forward is still known.
+    EpubReaderActivity back;
+    renderBeforeLock = [&back] { back.section.reset(); };
+    assert(!back.skipPages(-1) && back.movedTo == -1 && locks == 0);
+    EpubReaderActivity on;
+    renderBeforeLock = [&on] { on.section.reset(); };
+    assert(on.skipPages(1) && on.movedTo == 2 && locks == 0);
+  }
+  {
     EpubReaderActivity a;
     assert(a.pageTurn(true) && a.section->currentPage == 3 && locks == 0 && a.yield_.inputs == 1);
     assert(a.pageTurn(true) && a.movedTo == 2 && locks == 0);
     a.section->currentPage = 0;
     assert(a.pageTurn(false) && a.movedTo == 0 && locks == 0);
+  }
+  {
+    // A vertical chapter starts to load while the turn waits for the lock: it counts only the pages laid out so far.
+    EpubReaderActivity a;
+    renderBeforeLock = [&a] {
+      a.section.reset();
+      a.verticalSection = std::make_unique<EpubReaderActivity::VerticalSection>();
+      a.verticalSection->currentPage = 2;
+      a.verticalSection->pageCount = 3;
+      a.verticalLoad_.isLoading = true;
+      a.verticalLoad_.shown = 2;
+    };
+    assert(a.pageTurn(true) && a.movedTo == -1 && a.verticalLoad_.asked == 3 && locks == 0);
+  }
+  {
+    // The render task drops a chapter it could not read while the turn waits.
+    EpubReaderActivity a;
+    renderBeforeLock = [&a] { a.section.reset(); };
+    assert(!a.pageTurn(true) && a.movedTo == -1 && locks == 0);
+  }
+  {
+    // A chapter dropped to be laid out again: ActivityManager keeps a remote's turn until it is there.
+    const RenderLock lock;
+    EpubReaderActivity h;
+    h.handleHorizontalPageReadFailure(false);
+    assert(!h.section && h.chapterChanging);
+    EpubReaderActivity suspended;
+    assert(!suspended.suspendSectionBuild() && !suspended.section && suspended.chapterChanging);
+    EpubReaderActivity v;
+    v.section.reset();
+    v.verticalSection = std::make_unique<EpubReaderActivity::VerticalSection>();
+    v.handleVerticalPageReadFailure();
+    assert(!v.verticalSection && v.chapterChanging);
+  }
+  {
+    EpubReaderActivity a;  // presses made during a render, played together
+    a.section->currentPage = 0;
+    a.pendingManualTurn = 2;
+    playingQueued = true;
+    a.playQueuedTurns(/*buildServingTurns=*/false);
+    assert(a.section->currentPage == 2 && a.turnsNoted == 1 && a.pendingManualTurn == 0 && locks == 0);
+    for (const int8_t queued : {int8_t{1}, int8_t{-1}}) {
+      EpubReaderActivity dropped;  // the chapter goes while they wait for the lock
+      dropped.pendingManualTurn = queued;
+      renderBeforeLock = [&dropped] { dropped.section.reset(); };
+      dropped.playQueuedTurns(false);
+      assert(dropped.movedTo == -1 && dropped.turnsNoted == 0 && locks == 0);
+    }
+    playingQueued = false;
   }
   {
     EpubReaderActivity a;
@@ -868,6 +990,7 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = Path(directory) / "main_loop_lock.cpp"
     executable = Path(directory) / "main_loop_lock"
     cpp.write_text(harness)
-    subprocess.run(["c++", "-std=c++20", "-Wall", str(cpp), "-o", str(executable)], check=True)
+    command = ["c++", "-std=c++20", "-Wall", f'-DQUEUED_TURNS_H="{QUEUED_TURNS}"', str(cpp), "-o", str(executable)]
+    subprocess.run(command, check=True)
     subprocess.run([str(executable)], check=True)
 print("Reader main loop lock checks passed")
