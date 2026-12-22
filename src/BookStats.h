@@ -119,6 +119,8 @@ class BookStats {
   // Takes in what the sync server has for this book (bookdownload): the larger value per day and the
   // larger session count. True when that changed anything.
   bool mergeDownloaded(bool& finishedOnServer);
+  // load() for a caller that holds the file mutex already.
+  bool loadLocked(const char* bookPath, bool withServerCopy = false);
   bool loadLocal(const char* bookPath);
   void clear();
   // Takes in what the open history file holds, up to where it ends or stops making sense. cardError: a read

@@ -1419,6 +1419,32 @@ uint32_t historyMinutes(const char* path) {
 }
 }  // namespace
 
+TEST_F(StatsTest, FailedHistoryWriteKeepsTheOldHistory) {
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 5, 30));
+  HalFileTest::failNextWrite = true;
+  EXPECT_FALSE(BookStats::addMinutes(CUT_BOOK, Y, M, 6, 5));
+  EXPECT_EQ(historyMinutes(CUT_BOOK), 30u);
+  EXPECT_FALSE(std::filesystem::exists(historyFile(CUT_BOOK) + ".tmp"));
+}
+
+// The card can refuse the last sector on close.
+TEST_F(StatsTest, FailedHistoryCloseKeepsTheOldHistory) {
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 5, 30));
+  BookStats b;
+  ASSERT_TRUE(b.load(CUT_BOOK));
+  b.recordMinutes(Y, M, 6, 5);
+  HalFileTest::failNextClose = true;
+  EXPECT_FALSE(b.save());
+  EXPECT_EQ(historyMinutes(CUT_BOOK), 30u);
+}
+
+TEST_F(StatsTest, FailedHistoryReplaceKeepsTheOldHistory) {
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 5, 30));
+  HalFileTest::failNextReplace = true;
+  EXPECT_FALSE(BookStats::addMinutes(CUT_BOOK, Y, M, 6, 5));
+  EXPECT_EQ(historyMinutes(CUT_BOOK), 30u);
+}
+
 // Every length a cut-off file can have: recording goes on, with the days that are still whole.
 TEST_F(StatsTest, CutOffHistoryDoesNotStopRecording) {
   ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 5, 30));
@@ -1461,6 +1487,49 @@ TEST_F(StatsTest, CardErrorLeavesTheHistoryAlone) {
     uint8_t month = 0, day = 0;
     EXPECT_TRUE(b.getFinishDay(year, month, day)) << reads;
   }
+}
+
+// Power lost while the finished new file took the place of the old one.
+TEST_F(StatsTest, CutOffHistoryReplaceKeepsTheNewHistory) {
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 5, 30));
+  const std::string file = historyFile(CUT_BOOK);
+  std::filesystem::copy_file(file, testRoot() + "/before");
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 6, 5));
+  std::filesystem::rename(file, file + ".tmp");
+  std::filesystem::rename(testRoot() + "/before", file + ".bak");
+  EXPECT_EQ(historyMinutes(CUT_BOOK), 35u);
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 7, 1));
+  EXPECT_EQ(historyMinutes(CUT_BOOK), 36u);
+  EXPECT_FALSE(std::filesystem::exists(file + ".bak"));
+  EXPECT_FALSE(std::filesystem::exists(file + ".tmp"));
+}
+
+TEST_F(StatsTest, UnfinishedHistoryTempGivesThePreviousHistory) {
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 5, 30));
+  const std::string file = historyFile(CUT_BOOK);
+  std::filesystem::copy_file(file, file + ".tmp");
+  std::filesystem::resize_file(file + ".tmp", std::filesystem::file_size(file) - 1);
+  EXPECT_EQ(historyMinutes(CUT_BOOK), 30u) << "a leftover beside a good file is ignored";
+  std::filesystem::rename(file, file + ".bak");
+  EXPECT_EQ(historyMinutes(CUT_BOOK), 30u);
+}
+
+TEST_F(StatsTest, RecoveredHistoryFollowsAMove) {
+  openTwiceAndRead("/books/a.epub");
+  const std::string file = historyFile("/books/a.epub");
+  std::filesystem::rename(file, file + ".tmp");
+  ASSERT_TRUE(BookStats::movePath("/books/a.epub", "/read/a.epub"));
+  EXPECT_EQ(historyMinutes("/read/a.epub"), 30u);
+}
+
+// Leftovers of a save name the same book: they are not a second book of that name.
+TEST_F(StatsTest, SaveLeftoversAreNotAMovedBook) {
+  openTwiceAndRead("/books/a.epub");
+  const std::string file = historyFile("/books/a.epub");
+  std::filesystem::copy_file(file, file + ".tmp");
+  std::filesystem::copy_file(file, file + ".bak");
+  ASSERT_TRUE(readSession("/moved/a.epub"));
+  EXPECT_EQ(historyMinutes("/moved/a.epub"), 30u);
 }
 
 // Without a finished temp file the previous stats come back, not an empty history.
