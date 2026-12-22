@@ -666,7 +666,12 @@
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(data)
       });
-      if (!resp.ok) throw new Error(await resp.text());
+      if (!resp.ok) {
+        const message = await resp.text();
+        // 500: the list has changed, but it could not be saved.
+        if (resp.status === 500) await loadOpdsServers();
+        throw new Error(message);
+      }
       showWebToast('OPDS server saved!', false);
       await loadOpdsServers();
     } catch (e) {
@@ -682,7 +687,11 @@
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({index: idx})
       });
-      if (!resp.ok) throw new Error(await resp.text());
+      if (!resp.ok) {
+        const message = await resp.text();
+        await loadOpdsServers();  // the list can have changed all the same
+        throw new Error(message);
+      }
       showWebToast('OPDS server deleted', false);
       await loadOpdsServers();
     } catch (e) {

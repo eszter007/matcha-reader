@@ -186,6 +186,9 @@ String normalizeWebPath(const String& inputPath) { return webpath::absolute(inpu
 // Every part of the path counts: a protected folder's contents are just as off-limits.
 bool pathHasProtectedComponent(const String& path) { return webpath::isProtected(path.c_str(), /*dotNames=*/false); }
 
+// The change is in memory, but writing it to the card failed.
+constexpr const char* NOT_SAVED = "Could not save to the SD card. The change is lost when the reader restarts.";
+
 // True if key is one of the comma-separated names in list.
 bool listContainsKey(const String& list, const char* key) {
   const size_t keyLen = strlen(key);
@@ -1938,7 +1941,10 @@ void CrossPointWebServer::handlePostSettings() {
     }
   }
 
-  SETTINGS.saveToFile();
+  if (!SETTINGS.saveToFile()) {
+    server->send(500, "text/plain", NOT_SAVED);
+    return;
+  }
 
   LOG_DBG("WEB", "Applied %d setting(s)", applied);
   server->send(200, "text/plain", String("Applied ") + String(applied) + " setting(s)");
@@ -2059,7 +2065,10 @@ void CrossPointWebServer::handlePostOpdsServer() {
       }
     }
 
-    OPDS_STORE.updateServer(static_cast<size_t>(idx), opdsServer);
+    if (!OPDS_STORE.updateServer(static_cast<size_t>(idx), opdsServer)) {
+      server->send(500, "text/plain", NOT_SAVED);
+      return;
+    }
     LOG_DBG("WEB", "Updated OPDS server at index %d", idx);
   } else {
     opdsServer.password = password;
@@ -2071,8 +2080,12 @@ void CrossPointWebServer::handlePostOpdsServer() {
       }
     }
 
-    if (!OPDS_STORE.addServer(opdsServer)) {
+    if (OPDS_STORE.getCount() >= OpdsServerStore::MAX_SERVERS) {
       server->send(400, "text/plain", "Cannot add server (limit reached)");
+      return;
+    }
+    if (!OPDS_STORE.addServer(opdsServer)) {
+      server->send(500, "text/plain", NOT_SAVED);
       return;
     }
     LOG_DBG("WEB", "Added new OPDS server: %s", opdsServer.name.c_str());
@@ -2107,7 +2120,10 @@ void CrossPointWebServer::handleDeleteOpdsServer() {
     return;
   }
 
-  OPDS_STORE.removeServer(static_cast<size_t>(idx));
+  if (!OPDS_STORE.removeServer(static_cast<size_t>(idx))) {
+    server->send(500, "text/plain", NOT_SAVED);
+    return;
+  }
   LOG_DBG("WEB", "Deleted OPDS server at index %d", idx);
   server->send(200, "text/plain", "OK");
 }

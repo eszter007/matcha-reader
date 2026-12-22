@@ -306,6 +306,10 @@ Successful response:
 Applied 2 setting(s)
 ```
 
+If the settings cannot be written to the SD card, the request fails with `500`.
+The change is in use, but it is lost when the device restarts. The OPDS requests
+below answer the same way.
+
 ## Font Management API
 
 ### `GET /api/fonts`

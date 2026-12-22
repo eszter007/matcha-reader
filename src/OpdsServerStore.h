@@ -34,8 +34,6 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
  private:
   std::vector<OpdsServer> servers;
 
-  static constexpr size_t MAX_SERVERS = 8;
-
   OpdsServerStore() = default;
 
   friend class PersistableStore<OpdsServerStore>;
@@ -45,6 +43,7 @@ class OpdsServerStore : public PersistableStore<OpdsServerStore> {
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);
 
+  static constexpr size_t MAX_SERVERS = 8;
   bool addServer(const OpdsServer& server);
   bool updateServer(size_t index, const OpdsServer& server);
   bool removeServer(size_t index);
