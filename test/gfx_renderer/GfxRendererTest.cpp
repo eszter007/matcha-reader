@@ -10,59 +10,12 @@
 #include <map>
 #include <vector>
 
+#include "BoxFont.h"
+
 namespace {
 constexpr int FONT = 1;
-constexpr int SCALED_FONT = 2;  // FONT at a fixed scale, as the built-in 16 and 18 pt sizes are
-constexpr uint8_t LIGHT = 1, DARK = 2, BLACK = 3;
+constexpr int SCALED_FONT = 2;   // FONT at a fixed scale, as the built-in 16 and 18 pt sizes are
 constexpr uint16_t SCALE = 288;  // 9/8
-
-// A 2-bit font of rectangles: each glyph is one level inside, with an optional other level at its top and left edges.
-class BoxFont {
- public:
-  explicit BoxFont(const int ascender) {
-    data.ascender = ascender;
-    data.advanceY = static_cast<uint8_t>(ascender + 6);
-    data.is2Bit = true;
-  }
-  BoxFont(const BoxFont&) = delete;
-  BoxFont& operator=(const BoxFont&) = delete;
-  void add(const uint32_t cp, const int width, const int height, const int advance, const uint8_t edge = BLACK,
-           const int bottom = 0) {
-    EpdGlyph glyph{};
-    glyph.width = static_cast<uint8_t>(width);
-    glyph.height = static_cast<uint8_t>(height);
-    glyph.advanceX = static_cast<uint16_t>(fp4::fromPixel(advance));
-    glyph.top = static_cast<int16_t>(bottom + height);
-    glyph.dataOffset = static_cast<uint32_t>(bitmap.size());
-    bitmap.resize(bitmap.size() + (width * height + 3) / 4);
-    for (int i = 0; i < width * height; i++) {
-      const uint8_t level = i < width || i % width == 0 ? edge : BLACK;
-      bitmap[glyph.dataOffset + i / 4] |= static_cast<uint8_t>(level << (6 - i % 4 * 2));
-    }
-    glyphs[cp] = glyph;
-  }
-  EpdFontFamily family() {
-    table.clear();
-    intervals.clear();
-    for (const auto& [cp, glyph] : glyphs) {
-      intervals.push_back({cp, cp, static_cast<uint32_t>(table.size())});
-      table.push_back(glyph);
-    }
-    data.bitmap = bitmap.data();
-    data.glyph = table.data();
-    data.intervals = intervals.data();
-    data.intervalCount = static_cast<uint32_t>(intervals.size());
-    return EpdFontFamily(12, &font);
-  }
-
- private:
-  std::map<uint32_t, EpdGlyph> glyphs;
-  std::vector<EpdGlyph> table;
-  std::vector<EpdUnicodeInterval> intervals;
-  std::vector<uint8_t> bitmap;
-  EpdFontData data{};
-  EpdFont font{&data};
-};
 
 struct Box {
   int left = 9999, top = 9999, right = -1, bottom = -1;  // inclusive
@@ -121,17 +74,41 @@ TEST_F(GfxRendererTest, ScaledSmallCapsAreMeasuredAsDrawn) {
   EXPECT_NEAR(ink().width(), renderer.getTextAdvanceX(SCALED_FONT, "Abba", EpdFontFamily::SMALL_CAPS), 1);
 }
 
-// The width counts the spacing once per character, the last one's included.
+// The width counts the spacing once per character, the last one's included, at every scale.
 TEST_F(GfxRendererTest, LetterSpacingIsMeasuredAsDrawn) {
-  for (const int8_t spacing : {3, -1}) {
+  constexpr int LARGE = 384;  // 1.5
+  for (const int8_t spacing : {3, -1, 0}) {
     for (const char* text : {"b", "AbbaB", "Ab aB"}) {
-      renderer.clearScreen();
-      renderer.drawText(FONT, 50, 50, text, true, EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, spacing);
-      const int width = renderer.getTextAdvanceX(FONT, text, EpdFontFamily::REGULAR, spacing);
-      EXPECT_EQ(width, ink().right + 1 - 50 + spacing) << text << " " << int{spacing};
-      EXPECT_EQ(renderer.getTextWidth(FONT, text, EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, spacing), width)
-          << text << " " << int{spacing};
+      for (const int scale : {256, int{SCALE}, LARGE}) {
+        renderer.clearScreen();
+        const int font = scale == SCALE ? SCALED_FONT : FONT;
+        int width = 0;
+        if (scale == LARGE) {
+          renderer.drawTextScaled(FONT, 50, 50, text, LARGE, true, EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO,
+                                  spacing);
+          width = renderer.getTextWidthScaled(FONT, text, LARGE, EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO,
+                                              spacing);
+        } else {
+          renderer.drawText(font, 50, 50, text, true, EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, spacing);
+          width = renderer.getTextAdvanceX(font, text, EpdFontFamily::REGULAR, spacing);
+          if (spacing != 0) {
+            EXPECT_EQ(renderer.getTextWidth(font, text, EpdFontFamily::REGULAR, BidiUtils::BidiBaseDir::AUTO, spacing),
+                      width);
+          }
+        }
+        const double drawn = ink().right + 1 - 50 + spacing * scale / 256.0;
+        EXPECT_NEAR(width, drawn, scale == 256 ? 0 : 1) << text << " " << int{spacing} << " " << scale;
+      }
     }
+  }
+}
+
+// Interface text has no letter spacing: its centre stays where it was.
+TEST_F(GfxRendererTest, CenteredTextIsInTheMiddle) {
+  for (const int font : {FONT, SCALED_FONT}) {
+    renderer.clearScreen();
+    renderer.drawCenteredText(font, 50, "AbbaB");
+    EXPECT_NEAR(ink().left, renderer.getScreenWidth() - 1 - ink().right, 1) << font;
   }
 }
 

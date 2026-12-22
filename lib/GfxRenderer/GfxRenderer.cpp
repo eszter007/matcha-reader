@@ -1578,7 +1578,8 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
     }
     prevCp = cp;
   }
-  pen256 += fp4::toPixel(prevAdvanceFP) * prevScale;  // final glyph's advance
+  // The final glyph's advance, with its letter spacing as measureVisualText() counts it.
+  if (prevCp != 0) pen256 += textAdvance::withLetterSpacing(fp4::toPixel(prevAdvanceFP), 1, letterSpacing) * prevScale;
   return std::max(0, static_cast<int>((pen256 + 128) / 256));
 }
 

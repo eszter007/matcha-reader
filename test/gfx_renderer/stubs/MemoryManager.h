@@ -17,5 +17,6 @@ class MemoryManager {
   }
   void registerSink(const Sink&) {}
   size_t freeBytes() const { return 0; }
+  bool ensureFree(size_t) { return true; }
 };
 }  // namespace freeink
