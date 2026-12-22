@@ -1,6 +1,8 @@
+#include <Epub/Kinsoku.h>
 #include <Epub/RubySize.h>
 #include <Epub/VerticalParsedText.h>
 #include <GfxRenderer.h>
+#include <Utf8.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -555,4 +557,68 @@ TEST(VerticalSizedRuns, SizedEllipsisKeepsTheTextAfterItClose) {
     const int cell = 20 * scale8 / 8;
     EXPECT_NEAR(glyphs[7].y, glyphs[6].y + cell, 8) << int(scale8);
   }
+}
+
+// Larger text that does not fit the rest of its column starts the next one, with an opening bracket before it. Only
+// 。 and 、 may hang below the foot. No character is lost, changes its size or is drawn over another.
+TEST(VerticalSizedRuns, LargerTextStaysAboveTheFoot) {
+  constexpr int HEIGHT = 400;
+  // `larger` after `before` characters and `last`, on pages of four columns of 20.
+  const auto check = [](const int before, const std::string& last, const std::string& larger, const uint8_t scale8) {
+    std::string kana;
+    for (int i = 0; i < before; i++) kana += "あ";
+    kana += last;
+    SCOPED_TRACE(std::to_string(before) + last + larger + " at " + std::to_string(scale8));
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, 80, HEIGHT);
+    text.addAnnotatedParagraph({sizedRun(kana.c_str(), 8), sizedRun(larger.c_str(), scale8), sizedRun("いう", 8)});
+    std::string shown;
+    for (const auto& page : text.layoutPages()) {
+      for (size_t i = 0; i < page.glyphs.size(); i++) {
+        const VerticalGlyph& g = page.glyphs[i];
+        if (g.codepoint != 0) {
+          utf8AppendCodepoint(g.codepoint, shown);
+        } else {
+          shown += page.glyphText(g);
+        }
+        const bool isLarger = shown.size() > kana.size() && shown.size() <= kana.size() + larger.size();
+        EXPECT_EQ(g.scale8, isLarger ? scale8 : 8);
+        const int cell = 20 * g.scale8 / 8;
+        const int mark = Kinsoku::verticalShiftType(g.codepoint);
+        // The ink of a closing bracket is in the first half of its cell.
+        if (mark != 1) EXPECT_LE(g.y + (mark == 2 ? cell / 2 : cell), HEIGHT + 1);
+        if (g.codepoint == U'「') {
+          ASSERT_LT(i + 1, page.glyphs.size());
+          EXPECT_EQ(page.glyphs[i + 1].column, g.column);
+        }
+        if (i == 0 || page.glyphs[i - 1].column != g.column) continue;
+        // Two marks close up by the size of the second one.
+        if (mark == 0 || Kinsoku::verticalShiftType(page.glyphs[i - 1].codepoint) == 0) {
+          EXPECT_GT(g.y, page.glyphs[i - 1].y);
+        }
+      }
+    }
+    EXPECT_EQ(shown, kana + larger + "いう");
+  };
+  for (const char* larger : {"大", "大きい", "1", "12", "!?", "ー", "っ", "。", "」"}) {
+    for (const char* last : {"あ", "「", "。"}) {
+      // An empty pair of brackets is no text.
+      if (std::string(last) == "「" && (std::string(larger) == "」" || std::string(larger) == "。")) continue;
+      for (uint8_t scale8 = 9; scale8 <= 24; scale8++) {
+        for (int before = 0; before <= 81; before++) check(before, last, larger, scale8);
+      }
+    }
+  }
+}
+
+// Smaller text that may not start a column follows the larger character that ends the one before, below its cell.
+TEST(VerticalSizedRuns, ASmallStopHangsBelowALargerCharacter) {
+  const auto pages = layoutSized({sizedRun("あいうえおかきく", 8), sizedRun("大", 16), sizedRun("。さし", 8)}, 200);
+  ASSERT_EQ(pages.size(), 1u);
+  const VerticalGlyph* large = firstGlyphOf(pages[0], U'大');
+  const VerticalGlyph* stop = firstGlyphOf(pages[0], U'。');
+  ASSERT_NE(large, nullptr);
+  ASSERT_NE(stop, nullptr);
+  EXPECT_EQ(stop->column, large->column);
+  EXPECT_GE(stop->y, large->y + 36);  // the ink of 大 ends 4px above its cell's end
 }
