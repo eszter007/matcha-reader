@@ -661,9 +661,9 @@ void EpubReaderActivity::openReaderMenu() {
         return;
       }
     }
-    panel_.show(Overlay::Toolbar);
     cursor_.reopenToolbar(!mappedInput.hasTouch());
     toolbarUi->begin();
+    panel_.show(Overlay::Toolbar);  // last: from here on a render draws it
     discardOverlayPage();
     requestUpdate();
     return;
