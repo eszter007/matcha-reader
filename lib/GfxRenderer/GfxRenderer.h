@@ -198,7 +198,7 @@ class GfxRenderer {
   int rawSpaceWidth(int fontId, EpdFontFamily::Style style, int8_t letterSpacing) const;
   int rawSpaceAdvance(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style,
                       int8_t letterSpacing) const;
-  int rawKerning(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style, int8_t tracking) const;
+  int rawKerning(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style) const;
   bool rawGlyphMetrics(int fontId, uint32_t cp, EpdFontFamily::Style style, int* left, int* width, int* top,
                        int* height) const;
   // Rotated draw of a FaceScale font: the scaled walk turned through 90 degrees.
@@ -594,11 +594,9 @@ class GfxRenderer {
   /// snapped separately and then added as integers.
   int getSpaceAdvance(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style,
                       int8_t letterSpacing = 0) const;
-  /// Returns the kerning adjustment between two adjacent codepoints, plus optional per-glyph
-  /// tracking. letterSpacing (CSS letter-spacing) and the reader's character-spacing setting are
-  /// the two sources of that delta; callers combine them and pass one value.
-  int getKerning(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style,
-                 int8_t letterSpacing = 0) const;
+  /// Returns the kerning adjustment between two adjacent codepoints. Letter spacing is not part of it:
+  /// a word's width already holds the spacing after its last letter.
+  int getKerning(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style) const;
   /// mode Layout measures as line breaking reserves; Rendered resolves glyphs exactly as the draw
   /// loops do, so a reservation matches drawn ink (see getRenderAdvanceX).
   int getTextAdvanceX(int fontId, const char* text, EpdFontFamily::Style style, int8_t letterSpacing = 0,

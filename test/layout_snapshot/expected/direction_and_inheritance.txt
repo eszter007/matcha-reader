@@ -1,13 +1,13 @@
-page 0 paragraph=5 item=0 text=0
+page 0 paragraph=4 item=0 text=0
   style serif16 center dir-set margin=0,0,0,10 indent=30 letter-spacing=1
   line 10,0
-    ¶76:EVERYTHING@1+10  315:IS@12+2
+    ¶75:EVERYTHING@1+10  315:IS@12+2
   line 10,59
-    21:INHERITED@15+9  240:FROM@25+4  344:THE@30+3
+    20:INHERITED@15+9  240:FROM@25+4  345:THE@30+3
   line 10,118
-    7:BLOCK@34+5  113:AROUND@40+6  260:IT,@47+3  331:OVER@51+4
+    5:BLOCK@34+5  112:AROUND@40+6  260:IT,@47+3  332:OVER@51+4
   line 10,177
-    125:TWO@56+3  182:LINES.@60+6
+    124:TWO@56+3  182:LINES.@60+6
   style serif16 left dir-set margin=0,0,0,10 indent=0
   line 10,236
     ¶0:And@66+3  58:everything@70+10  219:is@81+2  261:set@84+3  315:back@88+4
@@ -17,11 +17,13 @@ page 0 paragraph=5 item=0 text=0
     0:page@121+4  72:or@126+2  121:so.@129+3
   style serif16 center dir-set indent=30 letter-spacing=1
   line 0,368
-    ¶0:BARE@132+4  114:TEXT@137+4  205:OF@142+2  257:THE@145+3  330:BLOCK.@149+6
-  style reader justify? dir-set
+    ¶57:BARE@132+4  172:TEXT@137+4  264:OF@142+2  317:THE@145+3
   line 0,427
+    164:BLOCK.@149+6
+  style reader justify? dir-set
+  line 0,486
     ¶14:Italic@156+6/i  100:by@163+2/i  133:its@166+3/i  178:section.@170+8/i
-  line 0,466
+  line 0,525
     ¶14:Not@178+3  69:this@182+4  125:one.@187+4
 page 1 paragraph=6 item=0 text=192
   style reader left dir-set

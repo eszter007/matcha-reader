@@ -1302,14 +1302,14 @@ TEST(TextSpacingLayout, TrackingSeparatesCjkTokensAndScalesWordSpaces) {
         },
         true, 1.0f, -1, 150);
     EXPECT_EQ(lines, 1u);
-    // 8 px glyph with -1 px tracking, and a 4 px space scaled to 150% between the two tokens.
-    EXPECT_EQ(xpos, (std::vector<int16_t>{0, 7, 14, 28, 35}));
+    // 8 px glyph with -1 px tracking, also before the 4 px space scaled to 150% between the two tokens.
+    EXPECT_EQ(xpos, (std::vector<int16_t>{0, 7, 14, 27, 34}));
   }
   EXPECT_EQ(renderer.getTextAdvanceX(0, "ab", EpdFontFamily::REGULAR), 16);
   EXPECT_EQ(renderer.getSpaceWidth(0, EpdFontFamily::REGULAR), 4);
 }
 
-// "ab" made of two tokens, as in a<b>b</b>: the spacing between them is part of the line's width.
+// "ab" made of two tokens, as in a<b>b</b>: the line's width counts the spacing after every letter, the last one's too.
 TEST(TextSpacingLayout, TrackedLinesEndAtTheRightEdge) {
   GfxRenderer renderer;
   constexpr int width = 100;
@@ -1328,7 +1328,7 @@ TEST(TextSpacingLayout, TrackedLinesEndAtTheRightEdge) {
           [&](std::unique_ptr<TextBlock> line, auto) {
             const uint16_t last = line->wordCount() - 1;
             ends.push_back(line->wordXpos(last) +
-                           renderer.getTextAdvanceX(0, line->wordText(last), line->wordStyle(last)));
+                           renderer.getTextAdvanceX(0, line->wordText(last), line->wordStyle(last), tracking));
           },
           true, 1.0f, tracking, 100);
       ASSERT_GT(ends.size(), 1u);
@@ -1479,7 +1479,7 @@ TEST_F(ChapterHtmlSlimParserTest, ParserAppliesTextSpacingToParagraphs) {
   EXPECT_EQ(lines, 1u);
   ASSERT_EQ(xpos.size(), 5u);
   EXPECT_EQ(xpos[1] - xpos[0], 7);   // 8 px glyph, -1 px tracking
-  EXPECT_EQ(xpos[3] - xpos[2], 14);  // glyph plus 150% of a 4 px space
+  EXPECT_EQ(xpos[3] - xpos[2], 13);  // the same plus 150% of a 4 px space
 }
 
 TEST_F(ChapterHtmlSlimParserTest, NfdWordAcrossInlineStyleKeepsSourceRange) {

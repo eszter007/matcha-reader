@@ -187,8 +187,10 @@ The drop cap trailer of every text block ends with a `u8`: 1 when the letter sta
 put the letter back. The source range of a first word that was cut after its letter now ends at the end of the word;
 it was one character short.
 
-Text with letter spacing is laid out again: the spacing was counted almost twice in the width of a word, unless the
-font was an SD card font with its advance table loaded. The tap area of a link follows its word: it sat too low on a
+Text with letter spacing, from the book or from Character Spacing, is laid out again: every character, the spaces
+included, is wider by the spacing once. Before, the spacing counted almost twice in the width of a word, except with
+an SD card font, Character Spacing also counted a second time between joined characters (all of Japanese and
+Chinese), and the built-in 16 and 18 pt sizes left out the spacing after a word's last letter. The tap area of a link follows its word: it sat too low on a
 line with hidden furigana and too high on a line with an enlarged word. The frame of an inline-block element is wide
 enough for an enlarged last word. Cached pages are rebuilt.
 

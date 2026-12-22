@@ -26,7 +26,7 @@ page 0 paragraph=8 item=0 text=0
     ¶295:右@197+1{みぎ}  324:に@200+1  353:寄@201+1{よ}  382:せ@203+1  411:る@204+1
   style reader justify? letter-spacing=2
   line 0,533
-    ¶14:字@206+1{じかん}  43:間@207+1/r  72:を@211+1  101:あ@212+1  130:け@213+1  159:る@214+1
+    ¶14:字@206+1{じかん}  45:間@207+1/r  76:を@211+1  107:あ@212+1  138:け@213+1  169:る@214+1
 page 1 paragraph=8 item=0 text=216
   style reader justify? rtl dir-set
   line 0,0

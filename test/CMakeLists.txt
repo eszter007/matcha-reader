@@ -150,6 +150,7 @@ add_subdirectory(font_installer)
 add_subdirectory(clipping_preview)
 add_subdirectory(glyph_bitmap)
 add_subdirectory(gfx_renderer)
+add_subdirectory(letter_spacing)
 add_subdirectory(bmp_stream_writer)
 
 add_subdirectory(clipping_store)

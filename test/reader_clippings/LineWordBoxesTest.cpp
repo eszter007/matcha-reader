@@ -56,7 +56,7 @@ TEST(LineWordBoxesTest, WidthCountsLetterSpacing) {
   const auto plain = line(0);
   const auto spaced = line(2);
   EXPECT_EQ(boxesOf(renderer, *plain).width(1), 24);
-  EXPECT_EQ(boxesOf(renderer, *spaced).width(1), 28);
+  EXPECT_EQ(boxesOf(renderer, *spaced).width(1), 30);
 }
 
 TEST(LineWordBoxesTest, WidthCountsTheBoldPrefixOfFocusReading) {

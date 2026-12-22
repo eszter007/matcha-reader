@@ -19,9 +19,7 @@ class GfxRenderer : public ParserFixtureRenderer {
   void (*onMeasure)() = nullptr;  // runs before each measured word, like another task would
   int getTextAdvanceX(int font, const char* text, EpdFontFamily::Style style, int8_t tracking = 0) const {
     if (onMeasure) onMeasure();
-    const int width = ParserFixtureRenderer::getTextAdvanceX(font, text, style, tracking);
-    const int gaps = width > 0 ? width / 8 - 1 : 0;  // the fixture's letters are 8 px wide
-    return faceScale * width + gaps * tracking;
+    return faceScale * ParserFixtureRenderer::getTextAdvanceX(font, text, style, tracking);
   }
   int getTextAdvanceX(int font, const LaidOutText& text, EpdFontFamily::Style style, int8_t tracking = 0) const {
     return ParserFixtureRenderer::getTextAdvanceX(font, text, style, tracking);
