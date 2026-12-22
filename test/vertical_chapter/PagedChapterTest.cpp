@@ -61,6 +61,7 @@ TEST_F(PagedChapterTest, ALaidOutChapterAnswersAsItsOwnClass) {
   ASSERT_GT(section->pageCount, 2);
   EXPECT_EQ(chapter.pageCount, section->pageCount);
   EXPECT_FALSE(chapter.isBuilding());
+  EXPECT_FALSE(chapter.mayHaveMorePages());
   EXPECT_EQ(chapter.estimatedTotalPages(), section->pageCount);
   EXPECT_GT(chapter.visibleChars, 300u);
   EXPECT_EQ(chapter.visibleChars, section->visibleChars);
@@ -78,12 +79,14 @@ TEST_F(PagedChapterTest, AChapterInTheMiddleOfItsBuildSaysSo) {
   ASSERT_TRUE(section->startBuild(smallPage()));
   const PagedChapter& chapter = *section;
   EXPECT_TRUE(chapter.isBuilding());
+  EXPECT_TRUE(chapter.mayHaveMorePages());
 
   VerticalSection::BuildStep step;
   while ((step = section->buildSomeMore(0)) == VerticalSection::BuildStep::InProgress) {
   }
   ASSERT_EQ(step, VerticalSection::BuildStep::Done);
   EXPECT_FALSE(chapter.isBuilding());
+  EXPECT_FALSE(chapter.mayHaveMorePages());
   EXPECT_EQ(chapter.pageCount, section->pageCount);
 }
 

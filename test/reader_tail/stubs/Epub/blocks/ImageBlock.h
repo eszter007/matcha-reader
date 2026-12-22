@@ -19,6 +19,8 @@ class ImageBlock {
     fake.deferred = false;
     return was;
   }
+  static bool renderHadDecodeFailure() { return fake.decodeFailed; }
+  static void releaseRenderCache() { ++fake.cacheReleases; }
   static void fitWithin(int, int, int&, int&) {}
   WarmResult warmCache(GfxRenderer&, bool (*shouldCancel)(const void*), const void* ctx, bool = false) const {
     if (fake.cached.count(path)) return WarmResult::AlreadyWarm;

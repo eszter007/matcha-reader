@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <string>
 
+#include "HalDisplay.h"
+
 // Writes down every call, as "B" for the B/W mode, "L" and "M" for the planes and one word for the rest.
 class GfxRenderer {
  public:
@@ -13,6 +15,19 @@ class GfxRenderer {
 
   int getDisplayHeight() const { return HEIGHT; }
   int getDisplayWidthBytes() const { return WIDTH_BYTES; }
+  bool panelHasGrayPlanes() const { return grayPlanes; }
+  // "half" or "fast", with "~" when the caller does not wait for it.
+  void displayBuffer(const HalDisplay::RefreshMode mode) const { add(nameOf(mode)); }
+  void displayBufferAsync(const HalDisplay::RefreshMode mode) const { add("~" + nameOf(mode)); }
+  bool displayGrayscaleBase(HalDisplay::GrayscaleMode, const HalDisplay::RefreshMode mode) const {
+    add("base-" + nameOf(mode));
+    return absoluteStarts;
+  }
+  struct Capabilities {
+    bool grays = true;
+    bool supported() const { return grays; }
+  };
+  Capabilities grayscaleCapabilities() const { return {grays}; }
   void waitRefreshComplete() const { add("wait"); }
   void setRenderMode(const RenderMode mode) { add(mode == BW ? "B" : mode == GRAYSCALE_LSB ? "L" : "M"); }
   void displayGrayBuffer() const { add("gray"); }
@@ -39,4 +54,12 @@ class GfxRenderer {
   mutable std::string calls;
   mutable int lastClear = -1;
   bool parks = true;
+  bool grayPlanes = false;
+  bool absoluteStarts = true;
+  bool grays = true;
+
+ private:
+  static std::string nameOf(const HalDisplay::RefreshMode mode) {
+    return mode == HalDisplay::HALF_REFRESH ? "half" : "fast";
+  }
 };

@@ -197,6 +197,8 @@ class VerticalSection final : public PagedChapter {
   // `yieldNow`, when given, is polled during the slice; true ends it early (input is waiting).
   BuildStep buildSomeMore(uint32_t maxMillis, bool (*yieldNow)() = nullptr);
   bool isBuilding() const override { return static_cast<bool>(build_); }
+  // There are no partial files here: a build that is cut short saves nothing.
+  bool mayHaveMorePages() const override { return isBuilding(); }
   // The running build lost its file, so its next step fails.
   bool buildBroken() const;
   // Total pages: exact once built, estimated from the HTML parsed so far while building.

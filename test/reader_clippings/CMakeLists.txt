@@ -16,11 +16,13 @@ add_custom_command(
 
 add_executable(ReaderClippingsTest
   ReaderClippingsTest.cpp
+  LookupTailTest.cpp
   PageTapTextTest.cpp
   ReaderPageLinksTest.cpp
   ${I18N_GEN_DIR}/I18nKeys.h
   ${REPO_ROOT}/src/ClippingStore.cpp
   ${REPO_ROOT}/src/activities/reader/ReaderClippings.cpp
+  ${REPO_ROOT}/src/activities/reader/LookupTail.cpp
   ${REPO_ROOT}/src/activities/reader/ReaderPageLinks.cpp
   ${REPO_ROOT}/src/activities/reader/PageTapText.cpp
   ${REPO_ROOT}/src/activities/reader/VerticalClipCells.cpp
@@ -55,6 +57,7 @@ target_include_directories(ReaderClippingsTest PRIVATE
   ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/Serialization
   ${REPO_ROOT}/lib/Utf8
+  ${REPO_ROOT}/lib/Dict
 )
 
 target_link_libraries(ReaderClippingsTest PRIVATE

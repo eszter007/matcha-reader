@@ -14,7 +14,6 @@
 #include "AutoPageTurn.h"
 #include "BookPageTotals.h"
 #include "BookmarkEntry.h"
-#include "ChapterBuildGate.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
@@ -31,6 +30,7 @@
 #include "ReaderGlyphWarm.h"
 #include "ReaderGrayPass.h"
 #include "ReaderIdleWork.h"
+#include "ReaderImagePage.h"
 #include "ReaderImageWarm.h"
 #include "ReaderMenuCursor.h"
 #include "ReaderPageLinks.h"
@@ -39,6 +39,7 @@
 #include "ReaderToolbarUi.h"
 #include "RenderYield.h"
 #include "SavedVerticalTextCheck.h"
+#include "SectionBuildPolicy.h"
 #include "VerticalChapterLoad.h"
 #include "components/OptionPopup.h"
 #include "util/SentenceMining.h"
@@ -95,9 +96,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // After a layout change or a move to another place every kind of build may be tried again.
   void forgetChapterFailures() {
     forgetLoadFailure();
-    backgroundBuildFailedSpine = -1;
-    openingFailedSpine = -1;
-    parkedBuildPolicy = {};
+    buildPolicy_.forget();
     nextChapterBuild_.forgetFailures();
   }
   int currentSpineIndex = 0;
@@ -216,17 +215,6 @@ class EpubReaderActivity final : public ReaderActivity {
 
   // After a page is fully displayed, the pictures of the pages around it are prepared for their turn.
   ReaderImageWarm imageWarm_{renderer};
-  static constexpr uint32_t NO_IMAGE_REFINE = UINT32_MAX;
-  std::atomic<uint32_t> pendingImageRefine_{NO_IMAGE_REFINE};
-  std::atomic<uint32_t> requestedImageRefine_{NO_IMAGE_REFINE};
-  // The page last redrawn in full because its B/W pass could not decode an image (stepImageRefine()).
-  std::atomic<uint32_t> imageRetryKey_{NO_IMAGE_REFINE};
-  std::atomic<bool> imageRetryRequested_{false};  // the next image-page render is that redraw
-  // A grayscale refine is waiting for the render task: the chapter-wide image warm yields to it.
-  bool imageRefinePending() const {
-    return pendingImageRefine_.load(std::memory_order_relaxed) != NO_IMAGE_REFINE ||
-           requestedImageRefine_.load(std::memory_order_relaxed) != NO_IMAGE_REFINE;
-  }
   void warmNextPageImageCache(uint16_t viewportWidth, uint16_t viewportHeight);
   // Everything after a page reached the panel, vertical or horizontal: sync-error notice, panel
   // hand-off, screenshot, popups, image warm, and the toolbar redrawn over the new page.
@@ -242,17 +230,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // would paginate differently than the partial being extended). 0 = no render yet.
   uint16_t buildViewportWidth = 0;
   uint16_t buildViewportHeight = 0;
-  // Set when the lazy extension start failed, so loop() doesn't retry (and log) every
-  // tick; the blocking extension in layOutPageToShow() remains the fallback past the watermark.
-  bool partialRebuildStartFailed = false;
-  // Laying out pages ahead failed in this section: from now on only the page asked for.
-  bool lookAheadFailed_ = false;
-  // No build starts by itself in this section: only a turn past the watermark lays out more.
-  bool extensionGivenUp() const { return partialRebuildStartFailed || currentSpineIndex == backgroundBuildFailedSpine; }
-  // Lazy restarts still allowed in this section after a heap stall suspended its build. Each
-  // waits until the heap is back above the build floors.
-  uint8_t stallRestartsLeft = 0;
-  static constexpr uint8_t MAX_STALL_RESTARTS = 2;
 
   // What saveProgress() last wrote: the position and the book's own vertical text and furigana choices.
   // Used to skip redundant writeAtomic calls on no-op re-renders (menu/bookmark/screenshot).
@@ -309,38 +286,13 @@ class EpubReaderActivity final : public ReaderActivity {
   void renderVerticalGrayPlanes(bool withText, bool withImages);
 
   ReaderGrayPass grayPass_{renderer};
-  // A page with images, horizontal or vertical: B/W at once, grays once the reader rests on the
-  // page (stepImageRefine()'s idle refine), or -- with an absolute waveform -- right behind its base.
-  struct ImagePageSpec {
-    int page = 0;
-    bool refineOnly = false;  // this render IS the idle refine: the B/W page is already on the glass
-    bool absolute = false;    // UC8279 absolute quality waveform: base and planes in one go
-    // Start the B/W refresh and return; the caller waits for it (waitRefreshComplete) after the work
-    // it overlaps. Only valid where an async refresh can be the later gray pass's base (asyncBase).
-    bool asyncBw = false;
-    ReaderGrayPass::Spec gray;
-  };
-  // drawPage puts the B/W page (status bar included) into the framebuffer; drawPlanes draws one
-  // gray plane. Both run on the refine too: the B/W page is the baseline the re-sync reads from.
-  // wantsGray says whether anything on the page has gray tones (see imageWantsGrayPass). It is asked
-  // after drawPage: a first view extracts its images while drawing, and only then can they be probed.
-  void presentImagePage(const ImagePageSpec& spec, const CallRef<void>& drawPage, const CallRef<void>& drawPlanes,
-                        const CallRef<bool>& wantsGray);
-  uint32_t imageRefineKey(int page) const {
-    return (static_cast<uint32_t>(currentSpineIndex) << 16) | static_cast<uint16_t>(page);
-  }
-  // Whether this render is the idle refine stepImageRefine() requested for `page` (consumes the request).
-  bool takeRequestedImageRefine(int page) {
-    return requestedImageRefine_.exchange(NO_IMAGE_REFINE, std::memory_order_relaxed) == imageRefineKey(page);
-  }
-  // A 1-bit BMP has no gray tones for the planes to lift, and the BMP decoder writes no pixel
-  // cache, so a gray pass would re-decode it from SD for no visible change.
+  ReaderImagePage imagePage_{renderer, yield_, grayPass_};
+  uint32_t imageRefineKey(int page) const { return ReaderImagePage::keyFor(currentSpineIndex, page); }
   // Async B/W for a vertical page with images: the panel must accept an async refresh as the base of
   // the gray pass that follows, unless none follows.
   bool canShowImagePageAsync() const {
     return renderer.supportsAsyncRefresh() && renderer.grayscaleCapabilities().asyncBase;
   }
-  static bool imageWantsGrayPass(const std::string& imagePath);
   // Font caches and the pages whose glyphs are in them.
   ReaderGlyphWarm glyphWarm_{renderer};
   NextChapterBuild nextChapterBuild_{renderer};
@@ -426,10 +378,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // fallbackOffset: the content offset to record when the page has no layout to read one from.
   bool saveProgress(int spineIndex, int currentPage, int pageCount,
                     std::optional<uint32_t> fallbackOffset = std::nullopt);
-  // Pages laid out per incremental-build pump: on the render path (catching up to the page
-  // being shown) and per loop() tick (background build of a large chapter). Kept small so a
+  // Pages laid out per loop() tick (background build of a large chapter). Kept small so a
   // background build chunk never noticeably delays input or a pending render.
-  static constexpr int BUILD_PAGES_PER_CHUNK = 8;
   static constexpr int BACKGROUND_BUILD_PAGES_PER_TICK = 2;
   // Wall-clock cap on one background build tick. The tick runs on the loop task, so this is
   // also the delay it can add to handling a button press. Pages are not uniform (median ~23ms,
@@ -453,41 +403,16 @@ class EpubReaderActivity final : public ReaderActivity {
   // Requires the render lock; heap admission is checked separately by the build tick.
   bool backgroundBuildWanted() const;
   // Gate for a background build tick: true when the heap can take parse allocations.
-  // Updates buildHeapPaused as a side effect.
   bool buildTickHeapGate();
   // True when the heap is below the floors a background build tick needs.
   static bool buildHeapBelowFloors();
   // Every build of `section` starts here: Section::startBuild() empties the font caches, so the
   // prewarmed-page claims go with them.
   bool startSectionBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr);
-  // Suspends `section`'s build and starts a new pause generation. When the commit failed and no
-  // pages are left, drops the section so render() lays the chapter out again rather than showing
-  // it empty. Returns whether `section` is still there.
+  // Suspends `section`'s build. When the commit failed and no pages are left, drops the section so
+  // render() lays the chapter out again rather than showing it empty. Returns whether `section` is still there.
   bool suspendSectionBuild();
-  // True while the background build is gated on the heap floors. Lets skipLoopDelay()
-  // return the loop to normal delay/power-saving during the pause: isBuilding() stays
-  // true the whole time, and without this the loop would spin at full CPU speed doing
-  // no build work — indefinitely, if the build context itself keeps the heap low.
-  bool buildHeapPaused = false;
-  // When the current pause began (0: not paused), and whether it has already released the caches.
-  uint32_t buildHeapPausedSinceMs_ = 0;
-  bool buildHeapPauseReleased_ = false;
-  // Which build the pause belongs to. Bumped for every Section created and every build suspended
-  // (both under the render lock) -- the only two ways a new build can begin -- so a build never
-  // inherits an earlier one's timer or release.
-  uint32_t buildGeneration_ = 0;
-  uint32_t buildHeapPauseGeneration_ = 0;
-  // A pause this long, caches already released, means the build's own context holds the heap below
-  // the floors and no tick will ever run: suspend it (the partial stays) instead of holding it.
-  static constexpr uint32_t BACKGROUND_BUILD_STALL_MS = 3000;
-  // A background build failed in this spine. The error would likely recur, so until
-  // forgetChapterFailures() the spine is built only as far as the reader goes; pages from earlier build steps stay
-  // readable.
-  int backgroundBuildFailedSpine = -1;
-  // Spine that failed while it opened. Its next builds lay out no page behind the one to show, but the background
-  // build still runs.
-  int openingFailedSpine = -1;
-  ParkedBuildPolicy parkedBuildPolicy;
+  SectionBuildPolicy buildPolicy_;
   // Bluetooth page turner: every chapter build stops the radio until the chapter is built and its
   // page is shown. False: the radio still holds or is taking the heap, and the build must not run.
   std::atomic<bool> radioReleasedForBuild{false};
@@ -566,9 +491,6 @@ class EpubReaderActivity final : public ReaderActivity {
   bool offerHyphenationPack() override;
   // unusableInstalled: the card has a dictionary, but vertical text cannot use it.
   void offerDictionaryDownload(bool unusableInstalled = false);
-  // The book position an Insights-synced position maps to, and its percent here; false when the book has
-  // none, or has been read past it here (then it is dismissed).
-  bool mapSyncedPosition(CrossPointPosition& out, int& percent);
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
   // Live section position, or the values cached before a child screen
   // released the section.
@@ -1053,7 +975,7 @@ class EpubReaderActivity final : public ReaderActivity {
     // between passes, or the chapter takes several times as long to finish.
     // A lookup prescan runs in slices too; idle pacing would stretch a 2 s scan to minutes.
     return overlay != Overlay::None || verticalLoad_.loading() || idleWork_.lookupScanRunning() ||
-           (backgroundBuildWanted() && !buildHeapPaused &&
+           (backgroundBuildWanted() && !buildPolicy_.paused() &&
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }
   bool supportsRemoteShortcuts() const override { return true; }
