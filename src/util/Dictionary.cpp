@@ -125,13 +125,19 @@ struct IfoFacts {
   bool inlineTypes = false;      // no sametypesequence: each field carries its own type byte
 };
 
-IfoFacts readIfoFacts(const std::string& ifoPath) {
-  IfoFacts facts;
+// False when there is no memory to read it. A missing file leaves the defaults.
+bool readIfoFacts(const std::string& ifoPath, IfoFacts& facts) {
   HalFile ifo;
-  if (!Storage.openFileForRead("DICT", ifoPath, ifo)) return facts;
-  char buf[2048];
-  const int n = ifo.read(buf, sizeof(buf) - 1);
-  if (n <= 0) return facts;
+  if (!Storage.openFileForRead("DICT", ifoPath, ifo)) return true;
+  constexpr size_t SCAN_BYTES = 2048;
+  const auto text = makeUniqueNoThrow<char[]>(SCAN_BYTES);  // too large for the stack
+  if (!text) {
+    LOG_ERR("DICT", "OOM: %u bytes for %s", static_cast<unsigned>(SCAN_BYTES), ifoPath.c_str());
+    return false;
+  }
+  char* const buf = text.get();
+  const int n = ifo.read(buf, SCAN_BYTES - 1);
+  if (n <= 0) return true;
   buf[n] = '\0';
   const char* line = strstr(buf, "idxoffsetbits");
   const char* eq = line ? strchr(line, '=') : nullptr;
@@ -151,7 +157,7 @@ IfoFacts readIfoFacts(const std::string& ifoPath) {
     while (*end != '\0' && *end != '\r' && *end != '\n') end++;
     facts.bookName.assign(eq + 1, static_cast<size_t>(end - (eq + 1)));
   }
-  return facts;
+  return true;
 }
 
 bool readInlineField(std::string_view& input, char& type, std::string_view& field, bool truncated) {
@@ -260,7 +266,8 @@ bool Dictionary::open(const char* folderName, const char* languageTag) {
     LOG_ERR("DICT", "%s has no .dict or .dict.dz", resolved.c_str());
     return false;
   }
-  const IfoFacts ifo = readIfoFacts(resolved + ".ifo");
+  IfoFacts ifo;
+  if (!readIfoFacts(resolved + ".ifo", ifo)) return false;
   if (ifo.offsets64) {
     LOG_ERR("DICT", "%s uses 64-bit index offsets (unsupported)", resolved.c_str());
     return false;
