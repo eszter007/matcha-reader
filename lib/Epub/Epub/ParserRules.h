@@ -7,7 +7,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "VisibleTextUtils.h"
 #include "css/CssSelector.h"
@@ -26,9 +28,11 @@ inline constexpr size_t MAX_ANCHORS_PER_CHAPTER = 1024;
 
 // Whether the id of a `tag` element is kept as a link target, with `recorded` ids kept so far. Not on a
 // <span>: converters (Kobo KePub, Calibre) put one on every text fragment, thousands per chapter, and they are
-// never link targets. TOC targets are kept whatever this says.
-inline bool keepsAnchor(const char* tag, const size_t recorded) {
-  return strcasecmp(tag, "span") != 0 && recorded < MAX_ANCHORS_PER_CHAPTER;
+// never link targets. Ids that the table of contents links to are always kept.
+inline bool keepsAnchor(const char* tag, const char* id, const size_t recorded,
+                        const std::vector<std::string>& tocAnchors) {
+  return (strcasecmp(tag, "span") != 0 && recorded < MAX_ANCHORS_PER_CHAPTER) ||
+         std::find(tocAnchors.begin(), tocAnchors.end(), id) != tocAnchors.end();
 }
 
 inline constexpr const char* HEADER_TAGS[] = {"h1", "h2", "h3", "h4", "h5", "h6"};

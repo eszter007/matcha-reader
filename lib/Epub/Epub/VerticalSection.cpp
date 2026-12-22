@@ -33,6 +33,7 @@
 #include "ParserRules.h"
 #include "ReaderFontScale.h"
 #include "SectionHeader.h"
+#include "TocAnchors.h"
 #include "VisibleTextUtils.h"
 
 namespace {
@@ -492,7 +493,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   std::vector<std::pair<std::string, uint32_t>>* anchors = nullptr;
   // The chapter's TOC targets: recorded whatever their tag and past the cap, as the horizontal
   // parser does -- they are the anchors a jump actually asks for.
-  const std::vector<std::string>* tocAnchors = nullptr;
+  std::vector<std::string> tocAnchors;
   // Anchors (the last N of `anchors`) recorded since the last character that was laid out. If an
   // image comes next, they point at it. Counted rather than compared by offset: dropped inter-tag
   // whitespace advances reader.textOffset() without putting anything on the page.
@@ -892,8 +893,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   void noteAnchor(const char* name, const char** atts) {
     const char* id = anchors ? parser_rules::attribute(atts, "id") : nullptr;
     if (!id || id[0] == '\0') return;
-    if (parser_rules::keepsAnchor(name, anchors->size()) ||
-        (tocAnchors && std::find(tocAnchors->begin(), tocAnchors->end(), id) != tocAnchors->end())) {
+    if (parser_rules::keepsAnchor(name, id, anchors->size(), tocAnchors)) {
       anchors->emplace_back(id, reader.textOffset());
       anchorsPending++;
     }
@@ -2643,7 +2643,6 @@ struct VerticalSection::BuildContext {
   LayoutPageSink sink;
   std::vector<CssParser::VerticalBlockRule> blockStyles;
   TextExtractor extractor;
-  std::vector<std::string> tocAnchors;
   PageCountEstimate estimate;
 };
 
@@ -2925,16 +2924,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   b.extractor.embeddedStyle = spec.embeddedStyle;
   buildAnchors_.clear();
   b.extractor.anchors = &buildAnchors_;
-  // This spine's TOC targets (a handful: one per TOC entry pointing into the file).
-  if (const int firstToc = epub->getTocIndexForSpineIndex(spineIndex); firstToc >= 0) {
-    b.tocAnchors.reserve(8);
-    for (int i = firstToc; i < epub->getTocItemsCount(); i++) {
-      auto entry = epub->getTocItem(i);
-      if (entry.spineIndex != spineIndex) break;
-      if (!entry.anchor.empty()) b.tocAnchors.push_back(std::move(entry.anchor));
-    }
-  }
-  b.extractor.tocAnchors = &b.tocAnchors;
+  b.extractor.tocAnchors = tocAnchorsOf(*epub, spineIndex);
   // Pin every buffer that lives across the whole build to its worst case NOW, while the heap
   // is freshest -- mid-build growth (doubling alloc-copy-free) plants persistent blocks in
   // the region the per-flush transients need, shredding the largest contiguous block over the

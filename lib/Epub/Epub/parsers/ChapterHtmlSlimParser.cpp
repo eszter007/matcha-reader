@@ -1456,9 +1456,7 @@ void ChapterHtmlSlimParser::skipElement() { leaveOutContent = true; }
 void ChapterHtmlSlimParser::deferAnchor(const char* name, const char* idValue) {
   // Defer both anchor recording and TOC page breaks until startNewTextBlock,
   // after the previous block is flushed to pages via makePages().
-  // TOC anchors are always recorded, since they drive page breaks.
-  const bool isTocAnchor = std::find(tocAnchors.begin(), tocAnchors.end(), idValue) != tocAnchors.end();
-  if (isTocAnchor || parser_rules::keepsAnchor(name, anchorData.size())) {
+  if (parser_rules::keepsAnchor(name, idValue, anchorData.size(), tocAnchors)) {
     // Flush a displaced anchor before overwriting. Consecutive non-block elements
     // (e.g. <aside id="fn1">text</aside><aside id="fn2">) with no intervening block
     // never trigger startNewTextBlock, so fn1 gets silently overwritten. That leaves
