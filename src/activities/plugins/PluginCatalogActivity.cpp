@@ -1580,11 +1580,7 @@ bool PluginCatalogActivity::handleCustomInput() {
   }
 
   if (state == State::DONE) {
-    int tx = 0;
-    int ty = 0;
-    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(tx, ty) ||
-        doneExpired()) {
+    if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, doneAt)) {
       // The just-finished download may have installed/updated a plugin; refresh
       // the install badges so the row no longer reads "Update".
       computeInstallStatus();

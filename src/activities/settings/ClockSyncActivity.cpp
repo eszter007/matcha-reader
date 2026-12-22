@@ -110,12 +110,7 @@ void ClockSyncActivity::loop() {
     return;
   }
 
-  int x = 0;
-  int y = 0;
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y) ||
-      (state == SUCCESS && successScreenExpired(successAt))) {
-    finish();
-  }
+  if (resultScreenClosed(mappedInput, ResultKeys::Back, state == SUCCESS ? successAt : 0)) finish();
 }
 
 void ClockSyncActivity::render(RenderLock&&) {

@@ -364,11 +364,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
 bool DictionaryDownloadActivity::handleCustomInput() {
   if (state_ == PACK_LIST) return false;
   if (state_ == COMPLETE || state_ == ERROR) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
-        (state_ == COMPLETE && successScreenExpired(completeAt_))) {
+    if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, state_ == COMPLETE ? completeAt_ : 0)) {
       // A completed install, an error before the list loaded, or one after Wi-Fi went off has
       // nothing to go back to.
       if (state_ == COMPLETE || packs_.empty() || radioOff_) {

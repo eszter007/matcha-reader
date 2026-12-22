@@ -111,12 +111,6 @@ void KOReaderAuthActivity::render(RenderLock&&) {
 
 void KOReaderAuthActivity::loop() {
   if (state == SUCCESS || state == FAILED) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
-        (state == SUCCESS && successScreenExpired(successAt))) {
-      finish();
-    }
+    if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, state == SUCCESS ? successAt : 0)) finish();
   }
 }

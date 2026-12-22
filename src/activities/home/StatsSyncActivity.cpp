@@ -175,12 +175,7 @@ void StatsSyncActivity::loop() {
     runSync();
     return;
   }
-  int x = 0;
-  int y = 0;
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y) ||
-      (state == DONE && successScreenExpired(doneAt))) {
-    leave();
-  }
+  if (resultScreenClosed(mappedInput, ResultKeys::Back, state == DONE ? doneAt : 0)) leave();
 }
 
 void StatsSyncActivity::render(RenderLock&&) {

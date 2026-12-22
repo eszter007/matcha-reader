@@ -73,13 +73,12 @@ class CatalogActivity : public UiListActivity {
   // `detail` (e.g. "HTTP 404") follows the message when not empty.
   void fail(StrId message, const std::string& detail = {});
   void beginLoading();
-  // Enters State::DONE; the subclass closes it on input or once doneExpired().
+  // Enters State::DONE; the subclass closes it with resultScreenClosed().
   void showDone() {
     state = State::DONE;
     doneAt = millis();
     requestUpdate();
   }
-  bool doneExpired() const { return state == State::DONE && successScreenExpired(doneAt); }
   void checkAndConnectWifi();
   // Frees the resident SD fonts so the first TLS fetch has room, then calls startBrowse().
   void startBrowseOnline();

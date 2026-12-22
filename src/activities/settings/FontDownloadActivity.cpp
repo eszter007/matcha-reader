@@ -1530,11 +1530,7 @@ bool FontDownloadActivity::handleCustomInput() {
   }
 
   if (state_ == COMPLETE) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
-        successScreenExpired(completeAt_)) {
+    if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, completeAt_)) {
       {
         RenderLock lock(*this);
         state_ = FAMILY_LIST;

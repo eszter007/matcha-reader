@@ -111,12 +111,7 @@ void HyphenationPackDownloadActivity::downloadFinished(const bool cancelled) {
 bool HyphenationPackDownloadActivity::handleCustomInput() {
   if (CatalogActivity::handleCustomInput()) return true;
   if (state != State::DONE) return false;
-  int x = 0, y = 0;
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-      mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
-      doneExpired()) {
-    leave();
-  }
+  if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, doneAt)) leave();
   return true;
 }
 

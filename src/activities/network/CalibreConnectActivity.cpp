@@ -128,7 +128,8 @@ void CalibreConnectActivity::startWebServer() {
 }
 
 void CalibreConnectActivity::loop() {
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+  // On release, or the menu underneath gets the release and closes too.
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     exitRequested = true;
   }
 
@@ -147,7 +148,7 @@ void CalibreConnectActivity::loop() {
       }
       if ((i & 0x0F) == 0x0F) {
         yield();
-        if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+        if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
           exitRequested = true;
           break;
         }

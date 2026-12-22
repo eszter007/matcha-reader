@@ -8,6 +8,7 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
+#include "activities/SuccessAutoClose.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -243,21 +244,8 @@ void OtaUpdateActivity::loop() {
     return;
   }
 
-  if (state == FAILED) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
-      finish();
-    }
-    return;
-  }
-
-  if (state == NO_UPDATE) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
-      finish();
-    }
+  if (state == FAILED || state == NO_UPDATE) {
+    if (resultScreenClosed(mappedInput, ResultKeys::Back)) finish();
     return;
   }
 
