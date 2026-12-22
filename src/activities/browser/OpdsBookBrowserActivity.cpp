@@ -1,6 +1,7 @@
 #include "OpdsBookBrowserActivity.h"
 
 #include <Arduino.h>
+#include <CardFiles.h>
 #include <FontCacheManager.h>
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
@@ -704,7 +705,7 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
   if (result == HttpDownloader::OK && serverFilename) {
     const std::string name = opdsServerFilename(HttpDownloader::lastContentDisposition(), downloadUrl);
     if (!name.empty()) filename.replace(filename.rfind('/') + 1, std::string::npos, name);
-    if (!Storage.replaceFile(downloadPath.c_str(), filename.c_str())) {
+    if (!cardfiles::replaceFile(downloadPath, filename)) {
       LOG_ERR("OPDS", "Failed to move download to %s", filename.c_str());
       Storage.remove(downloadPath.c_str());
       result = HttpDownloader::FILE_ERROR;

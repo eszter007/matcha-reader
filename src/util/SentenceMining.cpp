@@ -1,5 +1,6 @@
 #include "SentenceMining.h"
 
+#include <CardFiles.h>
 #include <HalClock.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -64,7 +65,7 @@ bool upgradeExport(const std::string& path) {
     ok = ok && n == 0 && copied == expected;
   }
   in.close();
-  if (!ok || !Storage.replaceFile(tmp.c_str(), path.c_str())) {
+  if (!ok || !cardfiles::replaceFile(tmp, path)) {
     LOG_ERR("MINE", "Could not upgrade %s to the Furigana column", path.c_str());
     if (Storage.exists(path.c_str())) Storage.remove(tmp.c_str());
     return false;

@@ -1,6 +1,7 @@
 #include "BmpViewerActivity.h"
 
 #include <Bitmap.h>
+#include <CardFiles.h>
 #include <Epub/converters/JpegToFramebufferConverter.h>
 #include <Epub/converters/PngToFramebufferConverter.h>
 #include <FsHelpers.h>
@@ -359,7 +360,7 @@ bool BmpViewerActivity::saveJpegSleepCover() {
     LOG_ERR("BMP", "Failed to close sleep image");
     return false;
   }
-  if (!Storage.replaceFile(CUSTOM_SLEEP_TMP_BMP, CUSTOM_SLEEP_ROOT_BMP)) {
+  if (!cardfiles::replaceFile(CUSTOM_SLEEP_TMP_BMP, CUSTOM_SLEEP_ROOT_BMP)) {
     // ponytail: FAT replacement is not atomic; keep the complete temp for recovery.
     keepBmpTemp = true;
     LOG_ERR("BMP", "Failed to publish sleep image");
@@ -402,7 +403,7 @@ void BmpViewerActivity::doSetSleepCover() {
         }
         if (bytesRead < 0) success = false;
         outFile.close();
-        success = success && Storage.replaceFile(tmp.c_str(), destination);
+        success = success && cardfiles::replaceFile(tmp, destination);
         if (!success) Storage.remove(tmp.c_str());
       }
     }
