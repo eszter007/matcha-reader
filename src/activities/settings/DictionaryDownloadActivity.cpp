@@ -193,7 +193,7 @@ void DictionaryDownloadActivity::activateIndex(const int index) {
     char body[160];
     snprintf(body, sizeof(body), tr(STR_DICT_REPLACE_BODY), folder_);
     startActivityForResult(
-        std::make_unique<ConfirmationActivity>(renderer, mappedInput, tr(STR_DICT_REPLACE_HEADING), body),
+        makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DICT_REPLACE_HEADING), body),
         [this, index](const ActivityResult& result) {
           if (result.isCancelled) {
             requestUpdate();

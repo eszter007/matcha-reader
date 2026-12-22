@@ -34,6 +34,7 @@
 #include "HapticFeedback.h"
 #include "JapaneseNestedLookup.h"
 #include "KanjiPages.h"
+#include "LookupTail.h"
 #include "MappedInputManager.h"
 #include "PanelInput.h"
 #include "ReaderUtils.h"
@@ -1287,12 +1288,12 @@ std::string EpubReaderWordLookupActivity::miningSentence() const {
   while (from > 0 && start - from < cap && glyphs[from - 1].paragraphIndex == paragraph) --from;
   std::string before;
   before.reserve((start - from) * 3);
-  for (size_t i = from; i < start; ++i) WordSelectionScan::encodeUtf8(glyphs[i].codepoint, before);
+  scan.appendPageText(from, start, paragraph, /*atEnds=*/true, before);
 
   // The word as it stands in the text (the match's cells), which the card shows in bold.
   const size_t wordEnd = std::min(onPage, start + static_cast<size_t>(std::max(1, resultMatchLen)));
   std::string word;
-  for (size_t i = start; i < wordEnd; ++i) WordSelectionScan::encodeUtf8(glyphs[i].codepoint, word);
+  scan.appendPageText(start, wordEnd, paragraph, /*atEnds=*/false, word);
 
   // Forward to the page end or the paragraph end.
   std::string after;
@@ -1303,10 +1304,12 @@ std::string EpubReaderWordLookupActivity::miningSentence() const {
       paragraphEnded = true;
       break;
     }
-    WordSelectionScan::encodeUtf8(glyphs[i].codepoint, after);
   }
+  scan.appendPageText(wordEnd, i, paragraph, /*atEnds=*/true, after);
   // Ran off the bottom of the page mid-sentence: finish it from the next page's text.
-  if (!paragraphEnded && i >= onPage && !sentencemining::hasSentenceEnd(after)) after += mining_.nextPageText;
+  if (!paragraphEnded && i >= onPage && !sentencemining::hasSentenceEnd(after)) {
+    lookuptail::appendNextPage(mining_.nextPageText, scan.endsMidWord, word, after);
+  }
   return sentencemining::sentenceHtml(before, word, after);
 }
 

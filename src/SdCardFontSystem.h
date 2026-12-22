@@ -83,6 +83,8 @@ class SdCardFontSystem {
   /// companion's UI sizes then serve the list rows. Cleared by the next setCjkFallbackNeeded():
   /// once a book is open, the book decides. None releases a companion only the UI wanted.
   void setUiCjkNeeded(GfxRenderer& renderer, CjkScript script);
+  /// Tries once more to load the companion of setUiCjkNeeded() if it did not load then. True when it is loaded now.
+  bool retryUiCjk(GfxRenderer& renderer);
   /// The script of the last setUiCjkNeeded(), None once a book or releaseAllResidentFonts() ended it.
   CjkScript uiCjkNeeded() const { return uiCjkScript_; }
   /// setUiCjkNeeded() for a list screen: the first listed title the built-in subset cannot draw
@@ -313,6 +315,8 @@ class SdCardFontSystem {
   CjkScript cjkScript_ = CjkScript::None;
   // Script the UI asked a companion for while no book is open (see setUiCjkNeeded).
   CjkScript uiCjkScript_ = CjkScript::None;
+  // A companion on the card did not load at the last try, as on a low heap. False if the card has none that fits.
+  bool companionLoadFailed_ = false;
   bool loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
   void restoreBuiltinUiFonts(GfxRenderer& renderer);
   void handleMissingFamily() const;

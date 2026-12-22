@@ -387,8 +387,9 @@ void MangaReaderActivity::openRequestedPanel() {
     launchWordLookupCurrentView();
     return;
   }
-  auto translation = std::make_unique<EpubReaderTranslationActivity>(
+  auto translation = makeUniqueNoThrow<EpubReaderTranslationActivity>(
       renderer, mappedInput, std::move(pendingTranslationSource), std::move(pendingTranslation));
+  if (!translation) return showLowMemory();
   translation->setPageTurnReversed(SETTINGS.reversePageTurn != 0);
   startActivityForResult(std::move(translation), [this](const ActivityResult&) { requestUpdate(); });
 }
@@ -1515,16 +1516,16 @@ void MangaReaderActivity::launchMenu() {
   // covers OCR'd text) and routes READER_SETTINGS below to a filtered Settings screen -- see
   // its case and SettingsActivity's mangaMode.
   startActivityForResult(
-      std::make_unique<EpubReaderMenuActivity>(renderer, mappedInput, book->getTitle(), curPage, totalPages,
-                                               bookProgressPercent, SETTINGS.orientation,
-                                               /*hasFootnotes=*/false, /*hasBookmarks=*/!bookmarks.empty(),
-                                               /*hasWordLookup=*/hasWordLookup, /*verticalEnabled=*/false,
-                                               /*furiganaEnabled=*/true, /*hasPageText=*/hasPageText,
-                                               /*imageReaderMinimal=*/false, /*mangaMode=*/true,
-                                               /*hideGenericLookup=*/false,
-                                               /*showPanelsOnlyToggle=*/bookHasPanelCropCapability,
-                                               /*panelsOnlyEnabled=*/panelsOnlyMode,
-                                               /*scrubOnEnter=*/true),
+      makeUniqueNoThrow<EpubReaderMenuActivity>(renderer, mappedInput, book->getTitle(), curPage, totalPages,
+                                                bookProgressPercent, SETTINGS.orientation,
+                                                /*hasFootnotes=*/false, /*hasBookmarks=*/!bookmarks.empty(),
+                                                /*hasWordLookup=*/hasWordLookup, /*verticalEnabled=*/false,
+                                                /*furiganaEnabled=*/true, /*hasPageText=*/hasPageText,
+                                                /*imageReaderMinimal=*/false, /*mangaMode=*/true,
+                                                /*hideGenericLookup=*/false,
+                                                /*showPanelsOnlyToggle=*/bookHasPanelCropCapability,
+                                                /*panelsOnlyEnabled=*/panelsOnlyMode,
+                                                /*scrubOnEnter=*/true),
       [this](const ActivityResult& result) {
         const auto& menu = std::get<MenuResult>(result.data);
         // Apply orientation change
@@ -1551,21 +1552,28 @@ void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction
         RenderLock lock;
         sdFontSystem.ensureLoaded(renderer);
       }
-      startActivityForResult(std::make_unique<ReaderSettingsActivity>(renderer, mappedInput, /*initialCategory=*/1,
-                                                                      /*finishOnBack=*/true, mangaScript(book.get()),
-                                                                      /*dictionaryLanguage=*/std::string{},
-                                                                      /*mangaMode=*/true,
-                                                                      /*hideMangaOnlySettings=*/false),
-                             [this](const ActivityResult&) {
-                               ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
-                               baseScreenW = renderer.getScreenWidth();
-                               baseScreenH = renderer.getScreenHeight();
-                               {
-                                 RenderLock lock;
-                                 sdFontSystem.releaseAllResidentFonts(renderer);
-                               }
-                               launchMenu();
-                             });
+      auto settings = makeUniqueNoThrow<ReaderSettingsActivity>(renderer, mappedInput, /*initialCategory=*/1,
+                                                                /*finishOnBack=*/true, mangaScript(book.get()),
+                                                                /*dictionaryLanguage=*/std::string{},
+                                                                /*mangaMode=*/true, /*hideMangaOnlySettings=*/false);
+      if (!settings) {
+        {
+          RenderLock lock;
+          sdFontSystem.releaseAllResidentFonts(renderer);
+        }
+        showLowMemory();
+        return;
+      }
+      startActivityForResult(std::move(settings), [this](const ActivityResult&) {
+        ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+        baseScreenW = renderer.getScreenWidth();
+        baseScreenH = renderer.getScreenHeight();
+        {
+          RenderLock lock;
+          sdFontSystem.releaseAllResidentFonts(renderer);
+        }
+        launchMenu();
+      });
       return;
     }
     case EpubReaderMenuActivity::MenuAction::WORD_LOOKUP:
@@ -1652,7 +1660,7 @@ void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction
         }
       }
       if (!combined.empty()) {
-        startActivityForResult(std::make_unique<QrDisplayActivity>(renderer, mappedInput, std::move(combined)),
+        startActivityForResult(makeUniqueNoThrow<QrDisplayActivity>(renderer, mappedInput, std::move(combined)),
                                [this](const ActivityResult&) { requestUpdate(); });
         return;
       }

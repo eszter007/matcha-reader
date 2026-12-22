@@ -77,7 +77,11 @@ class Activity {
 
   // Start a new activity without destroying the current one
   // Note: requestUpdate() will be invoked automatically once resultHandler finishes
+  // Without an activity (it did not fit in memory) showLowMemory() runs instead, and resultHandler never does.
   void startActivityForResult(std::unique_ptr<Activity>&& activity, ActivityResultHandler resultHandler);
+
+  // Says that there is not enough memory for the next screen, then draws this one again.
+  void showLowMemory();
 
   // Set the result to be passed back to the previous activity when this activity finishes
   void setResult(ActivityResult&& result);

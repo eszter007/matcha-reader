@@ -27,6 +27,7 @@ FUNCTIONS = (
     "void SdCardFontSystem::updateGlobalFallback(",
     "void SdCardFontSystem::setCjkFallbackNeeded(",
     "void SdCardFontSystem::setUiCjkNeeded(",
+    "bool SdCardFontSystem::retryUiCjk(",
     "void SdCardFontSystem::releaseAllResidentFonts(",
     "void SdCardFontSystem::releaseForStorage(",
     "void SdCardFontSystem::restoreAfterRelease(",
@@ -216,10 +217,11 @@ struct SdCardFontSystem {
   bool readerFontUnavailable_ = false;
   bool lookupVariantTried_ = false;
   CjkScript cjkScript_ = CjkScript::None, uiCjkScript_ = CjkScript::None;
+  bool companionLoadFailed_ = false, companionLowHeap = false;
   const EpdFontFamily* defaultGlobalFallback_ = &builtinCjk;
   const EpdFontFamily* builtinUiFonts_[3] = {&builtinUi[0], &builtinUi[1], &builtinUi[2]};
   std::string companionName = "CompanionTtf";
-  int ttfLoads = 0, companionTtfLoads = 0;
+  int ttfLoads = 0, companionTtfLoads = 0, companionTries = 0;
 
   void migrateHiddenSelection() {}
   std::string resolveSelectedFamily() const { return SETTINGS.sdFontFamilyName; }
@@ -267,6 +269,8 @@ struct SdCardFontSystem {
   }
   void releaseTtfLookup(GfxRenderer& r) { for (int pt : {12, 14, 16}) r.removeFont(TTF_LOOKUP + pt); }
   bool loadCompanionTtf(const SdCardFontFamilyInfo& f, GfxRenderer& r, uint8_t pt) {
+    companionTries++;
+    if (companionLowHeap) return false;
     unloadCompanionTtf(r);
     companionTtf_ = std::make_unique<Face>(Face{f.name, pt});
     companionTtfFamily_ = f.name;
@@ -334,6 +338,7 @@ struct SdCardFontSystem {
   void updateGlobalFallback(GfxRenderer& renderer);
   void setCjkFallbackNeeded(GfxRenderer& renderer, CjkScript script);
   void setUiCjkNeeded(GfxRenderer& renderer, CjkScript script);
+  bool retryUiCjk(GfxRenderer& renderer);
   void releaseAllResidentFonts(GfxRenderer& renderer);
   void releaseForStorage(GfxRenderer& renderer);
   void restoreAfterRelease(GfxRenderer& renderer);
@@ -380,6 +385,7 @@ struct SdCardFontSystem {
   }
 };
 constexpr uint8_t UI_FALLBACK_POINT_SIZE = 12;
+constexpr uint8_t BUILTIN_CJK_POINT_SIZE = 12;
 """ + "".join(body(s) for s in FUNCTIONS) + r"""
 // The end of File Transfer on a board that does not restart.
 SdCardFontSystem sdFontSystem;
@@ -427,10 +433,11 @@ bool uiFrom(const GfxRenderer& r, int base) {
   return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes),
                      [&](const UiFontSize& ui) { return r.fallbackFontFor(ui.fontId) == base + ui.pointSize; });
 }
-bool uiFromScaled(const GfxRenderer& r, int id, uint8_t size) {
+bool uiFromScaled(const GfxRenderer& r, int id, uint8_t size, uint8_t latinSize = 0) {
   return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes), [&](const UiFontSize& ui) {
     const auto scale = static_cast<uint16_t>(ui.pointSize * 256u / size);
-    return r.fallbackScaleFor(ui.fontId) == Mapping{id, scale, scale};
+    const auto latin = static_cast<uint16_t>(ui.pointSize * 256u / (latinSize ? latinSize : size));
+    return r.fallbackScaleFor(ui.fontId) == Mapping{id, scale, latin};
   });
 }
 bool uiFromNothing(const GfxRenderer& r) {
@@ -600,7 +607,8 @@ void uiMappingFollowsWhatIsLoaded() {
       return assert(uiFromScaled(r, s.companionId(), state.book != CjkScript::None ? 14 : 12));
     }
     if (font == "LatinTtf" || font == "KanaTtf") return assert(uiFrom(r, TTF_UI));
-    if (font == "KanaCp") return assert(uiFromScaled(r, s.readerId(), 14));
+    // Its letters come from the companion, or from the built-in 12 pt font.
+    if (font == "KanaCp") return assert(uiFromScaled(r, s.readerId(), 14, s.hasCompanion() ? s.companionPointSize() : 12));
     if (font != "GreekCp") return assert(uiFromNothing(r));
     // Its own sizes would take the heap a Japanese book needs.
     if (state.book != CjkScript::None) return assert(uiFromScaled(r, s.readerId(), 14) && s.manager_.extraCount() == 0);
@@ -638,6 +646,27 @@ void uiSizesComeBackAfterTheCompanion() {
   s.chineseUi = false;
   s.refresh(r);
   assert(!s.hasCompanion() && uiFrom(r, CPFONT));
+}
+
+// A list screen asks on every draw: only retryUiCjk() tries a failed load again, and only if a font is there to load.
+void aFailedTitleFontIsTriedAgainOnRequest() {
+  SdCardFontSystem s;
+  GfxRenderer r;
+  s.use(r, "", CjkScript::None);
+  s.companionLowHeap = true;
+  for (int draw = 0; draw < 3; draw++) s.setUiCjkNeeded(r, CjkScript::Japanese);
+  assert(s.companionTries == 1 && !s.hasCompanion());
+  assert(!s.retryUiCjk(r) && s.companionTries == 2);
+  s.companionLowHeap = false;
+  assert(s.retryUiCjk(r) && uiFromScaled(r, s.companionId(), 12));
+  assert(!s.retryUiCjk(r) && s.companionTries == 3);
+
+  SdCardFontSystem none;
+  GfxRenderer q;
+  none.companionName = "LatinTtf";
+  none.use(q, "", CjkScript::None);
+  none.setUiCjkNeeded(q, CjkScript::Japanese);
+  assert(none.companionTries == 1 && !none.retryUiCjk(q) && none.companionTries == 1);
 }
 
 // Leaving a book asks for the UI sizes once, with or without a companion in it.
@@ -698,6 +727,7 @@ int main() {
   uiMappingFollowsWhatIsLoaded();
   uiSizesComeBackAfterTheCompanion();
   uiSizesAreLoadedOnce();
+  aFailedTitleFontIsTriedAgainOnRequest();
   aMissingUiSizeIsDrawnFromTheReaderSize();
   aLookupKeepsItsUiFont();
   constexpr auto LATIN = CjkScript::None, JAPANESE = CjkScript::Japanese;

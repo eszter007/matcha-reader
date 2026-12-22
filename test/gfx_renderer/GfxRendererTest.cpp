@@ -329,6 +329,18 @@ TEST_F(LatinlessFontTest, ARareKanjiIsMeasuredWithoutAskingTheCard) {
   EXPECT_EQ(kana.asked + letters.asked, 0);
 }
 
+// A list title in a font without Latin: its letters come from a companion of another size and take their own scale.
+TEST_F(LatinlessFontTest, LettersOfARedirectedTitleTakeTheirOwnScale) {
+  constexpr int UI_FONT = 7;
+  useTtf();
+  setCompanion(/*vector=*/true);
+  renderer.insertFont(UI_FONT, latin.family());
+  renderer.setFallbackFont(UI_FONT, KANA_FONT, 128, 256);
+  EXPECT_EQ(renderer.getTextWidth(UI_FONT, "\u3042a"), 30 / 2 + A_WIDTH);
+  // The words of a book in that font are laid out at one scale.
+  EXPECT_EQ(renderer.getTextWidthScaled(KANA_FONT, "a", 128), (A_WIDTH + 1) / 2);
+}
+
 // The companion's table is not built for a font that has every character of the text.
 TEST_F(LatinlessFontTest, ACompleteFontLeavesTheCompanionAlone) {
   useCpfont();
