@@ -7,6 +7,9 @@ class BookmarkUtil {
  public:
   static std::string getBookmarksDir();
   static std::string getBookmarkPath(const std::string& bookPath);
+  // The file older firmware used for a manga folder with a dot in its path, cut at the last dot, so "Vol. 1" and
+  // "Vol. 2" shared one. Read while the book has no file of its own. Empty for any other book.
+  static std::string getOldMangaBookmarkPath(const std::string& bookPath);
   static std::string sanitizeBookmarkSummary(std::string summary);
 
   // CrossPoint Sync bookmark id: the first 8 bytes of SHA-256(xpath). Every

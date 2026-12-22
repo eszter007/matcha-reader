@@ -54,6 +54,14 @@ bool readSyncState(const JsonDocument& doc, BookmarkFile::SyncState& state, cons
   return true;
 }
 
+// The file to read the bookmarks from.
+std::string storedPath(const std::string& bookPath) {
+  std::string path = BookmarkUtil::getBookmarkPath(bookPath);
+  std::string old = BookmarkUtil::getOldMangaBookmarkPath(bookPath);
+  if (old.empty() || Storage.exists(path.c_str()) || !Storage.exists(old.c_str())) return path;
+  return old;
+}
+
 bool write(const std::string& bookPath, const std::vector<BookmarkEntry>& bookmarks,
            const BookmarkFile::SyncState& state);
 }  // namespace
@@ -69,7 +77,7 @@ BookmarkFile::Loaded BookmarkFile::loadChecked(const std::string& bookPath, std:
 
   // Read/write go through PersistableStoreBase so the JSON parser and
   // serializer stay instantiated once, in PersistableStore.cpp.
-  const std::string path = BookmarkUtil::getBookmarkPath(bookPath);
+  const std::string path = storedPath(bookPath);
   JsonDocument doc;
   switch (PersistableStoreBase::readDoc(path.c_str(), doc)) {
     case PersistableStoreBase::ReadResult::Ok:
@@ -121,7 +129,7 @@ bool BookmarkFile::save(const std::string& bookPath, const std::vector<BookmarkE
   SyncState state;
   {
     JsonDocument previous;
-    const std::string path = BookmarkUtil::getBookmarkPath(bookPath);
+    const std::string path = storedPath(bookPath);
     const auto read = PersistableStoreBase::readDoc(path.c_str(), previous);
     if (read == PersistableStoreBase::ReadResult::Unreadable) {
       LOG_ERR("BKM", "Cannot read %s now; not saving over it", path.c_str());

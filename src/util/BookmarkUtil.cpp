@@ -9,24 +9,36 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 std::string BookmarkUtil::getBookmarksDir() { return "/.crosspoint/bookmarks/"; }
 
+namespace {
+// `name` without the leading slash and with the others replaced: a flat file name.
+std::string bookmarkFile(std::string name) {
+  name.erase(0, 1);
+  std::replace(name.begin(), name.end(), '/', '_');
+  std::replace(name.begin(), name.end(), '\\', '_');
+  return BookmarkUtil::getBookmarksDir() + name + ".json";
+}
+
+bool isMangaPath(const std::string& bookPath) {
+  return !FsHelpers::hasReflowableBookExtension(bookPath) && !FsHelpers::hasXtcExtension(bookPath);
+}
+}  // namespace
+
 std::string BookmarkUtil::getBookmarkPath(const std::string& bookPath) {
-  // A .matcha volume shares bookmarks with the folder it was packed from.
-  if (FsHelpers::hasMatchaExtension(bookPath)) {
-    return getBookmarkPath(std::string(FsHelpers::stripMatchaExtension(bookPath)));
-  }
-  // remove leading slash and replace internal slashes to create a flat filename
-  std::string bookName = std::string(bookPath).erase(0, 1);
-  std::replace(bookName.begin(), bookName.end(), '/', '_');
-  std::replace(bookName.begin(), bookName.end(), '\\', '_');
-  const size_t lastDot = bookName.find_last_of('.');
-  if (lastDot != std::string::npos) {
-    bookName.erase(lastDot);
-  }
-  bookName += ".json";
-  return getBookmarksDir() + bookName;
+  // A .matcha volume shares bookmarks with the folder it was packed from. The name of a folder has no extension:
+  // "Vol. 1" and "Vol. 2" are two books.
+  if (isMangaPath(bookPath)) return bookmarkFile(std::string(FsHelpers::stripMatchaExtension(bookPath)));
+  return bookmarkFile(bookPath.substr(0, bookPath.find_last_of('.')));
+}
+
+std::string BookmarkUtil::getOldMangaBookmarkPath(const std::string& bookPath) {
+  if (!isMangaPath(bookPath)) return {};
+  const std::string_view folder = FsHelpers::stripMatchaExtension(bookPath);
+  const size_t lastDot = folder.find_last_of('.');
+  return lastDot == std::string_view::npos ? std::string() : bookmarkFile(std::string(folder.substr(0, lastDot)));
 }
 
 std::string BookmarkUtil::sanitizeBookmarkSummary(std::string summary) {

@@ -78,9 +78,8 @@ void moveStateBack(const std::string& from, const std::string& to, const bool co
   if (Storage.exists(aside.c_str())) Storage.rename(aside.c_str(), from.c_str());
 }
 
-// The bookmark file is named without the extension, or up to the last dot of a folder name, so "Book.epub" and
-// "Book.xtc" share one, as "Vol. 1" and "Vol. 2" do. True if another book in the folder of `bookPath` has the
-// same file, or if that cannot be told.
+// The bookmark file is named without the extension, so "Book.epub", "Book.xtc" and the manga folder "Book" share
+// one. True if another book in the folder of `bookPath` has the same file, or if that cannot be told.
 bool sharesBookmarks(const std::string& bookPath) {
   constexpr size_t NAME_BUFFER_SIZE = 768;  // a long name of 255 UTF-16 units as UTF-8
   const std::string marks = BookmarkUtil::getBookmarkPath(bookPath);
@@ -109,13 +108,15 @@ bool hasMangaTwin(const std::string& bookPath) {
                                              : bookPath + ".matcha");
 }
 
-// The bookmark name of a manga book ends at the last dot of the whole path. True if that dot is in the name of
-// a folder above the book: books in other folders can then have the same bookmark file, and no listing of one
-// folder finds them.
-bool bookmarkNameEndsInFolder(const std::string& bookPath) {
-  const std::string_view name = FsHelpers::stripMatchaExtension(bookPath);
-  const size_t dot = name.rfind('.');
-  return dot != std::string_view::npos && dot < name.rfind('/');
+// Gives a manga book its own copy of the bookmark file older firmware let it share, so its bookmarks go along.
+bool ownBookmarks(const std::string& bookPath, const char* tag) {
+  const std::string old = BookmarkUtil::getOldMangaBookmarkPath(bookPath);
+  const std::string own = BookmarkUtil::getBookmarkPath(bookPath);
+  if (old.empty() || Storage.exists(own.c_str()) || !Storage.exists(old.c_str())) return true;
+  if (cardfiles::copyFile(old, own)) return true;
+  Storage.remove(own.c_str());
+  LOG_ERR(tag, "Failed to copy bookmarks: %s -> %s", old.c_str(), own.c_str());
+  return false;
 }
 
 // Marks an old path in MovedStates: it can also be the new path of another book.
@@ -222,9 +223,9 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
 
         bool ok = moved.reserveBook();
         if (!ok) LOG_ERR(logTag, "OOM: list of moved state");
+        ok = ok && ownBookmarks(bookPath, logTag);
         if ((isManga && !cacheStays && clash(oldCache, newCache) && hasMangaTwin(newBookPath)) ||
-            (clash(oldMarks, newMarks) &&
-             ((isManga && bookmarkNameEndsInFolder(newBookPath)) || sharesBookmarks(newBookPath))) ||
+            (clash(oldMarks, newMarks) && sharesBookmarks(newBookPath)) ||
             // Its bookmarks were set aside for another book of this rename.
             (oldMarksTaken && Storage.exists((oldMarks + ASIDE_SUFFIX).c_str())) ||
             // Another book of this rename had its bookmarks under that name: the rollback needs it free.
@@ -241,10 +242,8 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
         }
         // FAT finds the bookmarks under the new letter case as they are.
         if (ok && !caseChange && !oldMarksTaken && !moved.contains(newMarks)) {
-          // The bookmark name of a manga folder ends at the last dot of the whole path, so books anywhere can share
-          // it. For other books only the folder has to be looked at, and when that is moved, all of them move.
-          const bool copy =
-              Storage.exists(oldMarks.c_str()) && (isManga || (bookPath == oldPath && sharesBookmarks(bookPath)));
+          // Books that share the file are in one folder: when that is moved, all of them move.
+          const bool copy = Storage.exists(oldMarks.c_str()) && bookPath == oldPath && sharesBookmarks(bookPath);
           ok = moveState(oldMarks, newMarks, copy, didMove, logTag);
           if (didMove) {
             moved.add(newMarks);
