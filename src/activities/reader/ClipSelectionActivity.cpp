@@ -256,7 +256,7 @@ bool ClipSelectionActivity::extractWords() {
   return true;
 }
 
-// Bulk-loads the page's glyphs the way the reader does before it draws (prewarmVerticalPageGlyphs);
+// Bulk-loads the page's glyphs the way the reader does before it draws (ReaderGlyphWarm::load());
 // otherwise every glyph of the page resolves one at a time through the SD miss path. Runs before
 // anything measures text in this font, and again before a redraw. It claims page slots, so it
 // needs heap room.

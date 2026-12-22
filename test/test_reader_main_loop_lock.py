@@ -578,7 +578,13 @@ struct EpubReaderActivity : Activity {
   } autoTurn;
   PlaceToOpen placeToOpen;
   std::atomic<bool> lastTurnForward_{false};
-  std::atomic<uint32_t> imageWarmInputStamp_{0};
+  struct {
+    int inputs = 0;
+    void inputArrived() {
+      assert(locks == 0);  // stops the work that holds the lock this task is about to wait for
+      ++inputs;
+    }
+  } yield_;
   std::atomic<uint32_t> pendingImageRefine_{NO_IMAGE_REFINE};
   std::atomic<uint32_t> requestedImageRefine_{NO_IMAGE_REFINE};
   std::atomic<uint32_t> imageRetryKey_{NO_IMAGE_REFINE};
@@ -754,7 +760,7 @@ int main() {
   }
   {
     EpubReaderActivity a;
-    assert(a.pageTurn(true) && a.section->currentPage == 3 && locks == 0);
+    assert(a.pageTurn(true) && a.section->currentPage == 3 && locks == 0 && a.yield_.inputs == 1);
     assert(a.pageTurn(true) && a.movedTo == 2 && locks == 0);
     a.section->currentPage = 0;
     assert(a.pageTurn(false) && a.movedTo == 0 && locks == 0);

@@ -19,6 +19,7 @@
 #include "ClipSelectionActivity.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
+#include "NextChapterBuild.h"
 #include "PageTapText.h"
 #include "PlaceToOpen.h"
 #include "ProgressMapper.h"
@@ -27,13 +28,16 @@
 #include "ReaderBookmarks.h"
 #include "ReaderClippings.h"
 #include "ReaderControlRows.h"
+#include "ReaderGlyphWarm.h"
 #include "ReaderGrayPass.h"
 #include "ReaderIdleWork.h"
+#include "ReaderImageWarm.h"
 #include "ReaderMenuCursor.h"
 #include "ReaderPageLinks.h"
 #include "ReaderPanelControls.h"
 #include "ReaderPlaces.h"
 #include "ReaderToolbarUi.h"
+#include "RenderYield.h"
 #include "SavedVerticalTextCheck.h"
 #include "VerticalChapterLoad.h"
 #include "components/OptionPopup.h"
@@ -94,7 +98,7 @@ class EpubReaderActivity final : public ReaderActivity {
     backgroundBuildFailedSpine = -1;
     openingFailedSpine = -1;
     parkedBuildPolicy = {};
-    silentIndexFailures_ = 0;
+    nextChapterBuild_.forgetFailures();
   }
   int currentSpineIndex = 0;
   // Where the next load of the current chapter lands; also the reader's place while no chapter is loaded.
@@ -147,15 +151,6 @@ class EpubReaderActivity final : public ReaderActivity {
   unsigned long fontDamagedMessageTime = 0UL;
   ReaderClippings clippings_{renderer};
   ReaderBookmarks bookmarks_;
-  // Idle-time glyph prewarm: after a page settles, scan the pages after it (scan
-  // mode draws nothing) and load their missing glyphs during idle, so the next
-  // turn's in-render prewarm is a cache hit instead of ~100 ms of SD reads on the
-  // page-turn critical path. idlePrewarmOffset counts the pages warmed ahead of
-  // this position (FontCacheManager::getIdleLookaheadPages caps it).
-  int idlePrewarmSpine = -1;
-  int idlePrewarmPage = -1;
-  int idlePrewarmOffset = 0;
-  bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
   // Tracks whether this book is currently removed from Recent Books by the
   // removeReadBooksFromRecents feature (set at End-of-Book, cleared if paged back in).
@@ -217,51 +212,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // page has footnotes.
   bool refreshSectionFootnotesIfBuilt();
 
-  // --- Background image-cache warm (render-task tail) ---
-  // After a page is fully displayed, the render task warms the NEXT page's image .pxc pixel
-  // cache in place (ImageBlock::warmCache, cacheOnly decode) so landing on a full-page
-  // illustration is a cache read instead of a multi-second decode. No extra task: the warm
-  // runs at the tail of render(), still holding the RenderLock, and gets out of the way via
-  // cooperative cancellation with two signals polled per decode block:
-  //   1. imageWarmInputStamp_ -- bumped by the loop task on ANY button press (and in
-  //      pageTurn() for tilt/auto turns) BEFORE any handler can push/pop an activity or take
-  //      the RenderLock, so those blocking acquires only ever wait one decode block.
-  //   2. the render task's own pending task-notification value -- a queued render (page turn
-  //      already requested, requestUpdateAndWait from another task) cancels the warm even
-  //      when no new button press is involved.
-  std::atomic<uint32_t> imageWarmInputStamp_{0};
-  // Set from when the render tail prepares pictures of pages not on screen until the next render: an automatic
-  // turn may stop it.
-  std::atomic<bool> imageWarmAhead_{false};
-  uint32_t imageWarmStampSnapshot_ = 0;  // render task only: stamp value at warm start
-  uint32_t renderInputStamp_ = 0;        // render task only: stamp value when render() began
-  // The chapter whose image caches the idle warm visits page by page, so later render tails only check
-  // the pages around the reader. Render task only.
-  struct ImageWarmScope {
-    int spine = -1;
-    uint16_t width = 0;
-    uint16_t height = 0;
-    int fontId = 0;     // font size moves CSS-em image sizes, and with them the cache dimensions
-    int pageCount = 0;  // a rebuilt layout (other settings) changes it
-    bool vertical = false;
-    bool operator==(const ImageWarmScope& o) const {
-      return spine == o.spine && width == o.width && height == o.height && fontId == o.fontId &&
-             pageCount == o.pageCount && vertical == o.vertical;
-    }
-    bool operator!=(const ImageWarmScope& o) const { return !(*this == o); }
-  };
-  ImageWarmScope imageWarmScope_;
-  int imageWarmNextPage_ = 0;        // first page of that chapter not visited yet
-  std::string imageWarmFailedPath_;  // render task only: give-up-once decode-failure target
-  struct DeferredRedrawKey {
-    int spine = -1;
-    int page = -1;
-    bool vertical = false;
-    bool operator==(const DeferredRedrawKey& o) const {
-      return spine == o.spine && page == o.page && vertical == o.vertical;
-    }
-  };
-  DeferredRedrawKey lastDeferredRedraw_;  // render task only
+  RenderYield yield_{mappedInput};
+
+  // After a page is fully displayed, the pictures of the pages around it are prepared for their turn.
+  ReaderImageWarm imageWarm_{renderer};
   static constexpr uint32_t NO_IMAGE_REFINE = UINT32_MAX;
   std::atomic<uint32_t> pendingImageRefine_{NO_IMAGE_REFINE};
   std::atomic<uint32_t> requestedImageRefine_{NO_IMAGE_REFINE};
@@ -274,49 +228,9 @@ class EpubReaderActivity final : public ReaderActivity {
            requestedImageRefine_.load(std::memory_order_relaxed) != NO_IMAGE_REFINE;
   }
   void warmNextPageImageCache(uint16_t viewportWidth, uint16_t viewportHeight);
-  // One run of warmNextPageImageCache().
-  struct ImageWarmPass {
-    uint16_t viewportWidth = 0;
-    uint16_t viewportHeight = 0;
-    bool vertical = false;
-    int warmedCount = 0;
-    bool skippedForHeap = false;
-  };
-  // Its steps. The bool ones return false when the run must stop: cancelled, or a page could not be read
-  // (heap or SD), so a scan that reached it is not finished and is tried again later.
-  // A failed picture does not stop the run; the last one is remembered and not tried again.
-  bool warmImage(const ImageBlock& block, ImageWarmPass& pass);
-  bool warmPageImages(const VerticalPage& page, ImageWarmPass& pass);
-  bool warmPageImages(const Page& page, ImageWarmPass& pass);
-  bool warmChapterPage(int page, ImageWarmPass& pass);
-  bool warmRestOfChapter(int pageCount, ImageWarmPass& pass);
-  // Up to `budget` pages of the neighbouring chapter, from its near end.
-  void warmAdjacentChapter(int spine, bool forward, int budget, ImageWarmPass& pass);
-  // Redraws once per page: a cache the render then rejects anyway must not loop render -> warm.
-  void redrawAfterDeferredDecode(int page, const ImageWarmPass& pass);
   // Everything after a page reached the panel, vertical or horizontal: sync-error notice, panel
   // hand-off, screenshot, popups, image warm, and the toolbar redrawn over the new page.
   void finishPageRender(uint16_t viewportWidth, uint16_t viewportHeight);
-  // Background next-chapter build: the two layouts differ only in these two steps.
-  enum class SilentBuildResult : uint8_t { Built, Cancelled, Failed };
-  int builtChapterPageCount(int spineIndex, uint16_t viewportWidth, uint16_t viewportHeight) const;  // -1: unbuilt
-  SilentBuildResult buildChapterSilently(int spineIndex, uint16_t viewportWidth, uint16_t viewportHeight);
-  // Cache-only decode of a PNG whose decoder does not fit the heap, inside a framebuffer loan.
-  ImageBlock::WarmResult warmImageWithFramebufferLoan(const ImageBlock& block);
-  bool imageWarmHeapOk() const;
-  static bool imageWarmShouldCancel(const void* ctx);
-  // True when the next turn has already been requested: a button is physically down, or a render
-  // is queued on this task. Call from the render task only.
-  //
-  // Gate SPECULATIVE tail work on this -- work whose only value is to make the NEXT render
-  // faster. It runs on the render task, so it delays the render it is preparing for; when the
-  // reader is paging rapidly the page it prepared is skipped past anyway.
-  //
-  // Do NOT gate work whose absence has a cost of its own. Two that must stay unconditional, both
-  // learned the hard way: silentIndexNextChapterIfNeeded() (skipping defers a chapter build into
-  // the reader's path, seconds with an Indexing popup) and saveProgress() (the record is restored
-  // from by the progress-sync path, so a stale one snaps the reader backwards mid-skim).
-  bool nextTurnAlreadyRequested() const;
   // Shared tail of both render paths: next-chapter index, neighbour-page glyph warm, progress
   // save. `vertical` selects the section type; the margins are used by the horizontal warm only.
   // Safe to call inside an async refresh window -- nothing here touches the framebuffer.
@@ -378,25 +292,13 @@ class EpubReaderActivity final : public ReaderActivity {
   bool drawHorizontalTextPage(const PlacedPage& at);
   // Draws one gray plane of the page.
   void drawHorizontalGrayPlane(const PlacedPage& at, bool absolute, bool withText);
-  // Horizontal analog of prewarmedVPage_: the page index whose glyphs currently sit warm in
-  // the font cache from the idle next-page prewarm; -1 = cold/unknown. Written on the render
-  // task only.
-  int prewarmedHPage_ = -1;
   void renderStatusBar() const;
-  // Bulk-loads a vertical page's glyphs into the SD-font mini cache (heap-gated). Returns
-  // false when the heap was too tight to prewarm -- rendering still works via the slower
-  // per-glyph on-demand path.
-  bool prewarmVerticalPageGlyphs(const VerticalPage& vpage);
   // Glyphs of the page the book closes on, kept in its cache for a faster reopen.
   void savePageGlyphSnapshot();
   void restorePageGlyphSnapshot();
-  // True only while a mid-build early render is running (the build is paused mid-layout and
-  // resumes the moment it returns). Selects the conservative prewarm heap floor there, and the
-  // reading floor everywhere else -- see prewarmVerticalPageGlyphs().
-  bool duringEarlyBuildRender_ = false;
   // Draws one vertical TEXT page into the framebuffer; shared by the normal render path and
   // the early-first-render hook. Does not touch the display. glyphsAlreadyWarm skips the
-  // prewarm when the page's glyphs were pre-loaded during idle (see prewarmedVPage_).
+  // prewarm when the page's glyphs were pre-loaded during idle (see ReaderGlyphWarm).
   // imagesOnly: just the page's inline images, for their grayscale refine while the text stays B/W.
   void renderVerticalPageBody(const VerticalPage& vpage, bool glyphsAlreadyWarm = false, bool imagesOnly = false);
   // Makes the page's links tappable and listable.
@@ -439,36 +341,9 @@ class EpubReaderActivity final : public ReaderActivity {
     return renderer.supportsAsyncRefresh() && renderer.grayscaleCapabilities().asyncBase;
   }
   static bool imageWantsGrayPass(const std::string& imagePath);
-  // Page index whose glyphs currently sit in the SD-font mini cache from the idle next-page
-  // warm; -1 = cache cold/unknown. Kindle-class turns: the NEXT page's glyphs are loaded
-  // while the reader looks at the current one, so a forward turn renders warm (~200ms)
-  // instead of paying the ~500-700ms per-page SD bulk load at button time.
-  int prewarmedVPage_ = -1;
-  // The vertical page index actually drawn by the last render, captured BEFORE the draw.
-  // verticalSection->currentPage can advance mid-render (a button press during a 100-700ms
-  // render), so the post-render warm must not re-read it -- see the warm block in runPostRenderTail().
-  int renderedVPage_ = -1;
-  // Evidence gate for the pre-render font release (see releaseFontsIfHeapLow()), which costs a
-  // full font-cache rebuild on the next render -- kern classes, mini kern, advance table, glyph
-  // groups, ~400ms. These track whether the PREVIOUS render ran short of glyph memory: a clean render
-  // means the heap is adequate at this level, so do not release. Needed because vertical reading sits
-  // at maxAlloc 12-32K, where a bare floor test is true almost always.
-  uint32_t starvedGlyphsAtLastRender_ = 0;
-  bool forceFontReleaseCheck_ = true;  // armed on entry: the resume path this was written for
-  // Backoff for the silent next-chapter index when the heap is too tight to build clean:
-  // without it the attempt re-fires every tick while the reader sits on a chapter's last two
-  // pages, and each attempt releases the font caches (cold glyphs on the next turn) for
-  // nothing -- observed on device firing at 1Hz+ with maxAlloc pinned at the same value.
-  uint32_t silentIndexBackoffUntilMs_ = 0;
-  // Failed silent builds since the reader entered this chapter. After the last one the next chapter is left to
-  // the build on arrival.
-  uint8_t silentIndexFailures_ = 0;
-  static constexpr uint8_t MAX_SILENT_INDEX_FAILURES = 2;
-  // Page index the last vertical render actually drew. The idle warm evicts it (the mini font
-  // cache holds exactly one page), so running that warm again after a re-render of the SAME
-  // page -- status bar tick, closed menu, bookmark toast -- costs two bulk SD loads and buys
-  // nothing. Device log: "idle warm page=20" twice around one re-render of page 19.
-  int lastRenderedVPage_ = -1;
+  // Font caches and the pages whose glyphs are in them.
+  ReaderGlyphWarm glyphWarm_{renderer};
+  NextChapterBuild nextChapterBuild_{renderer};
   // Direction of the most recent page turn; the idle warm follows it (forward turns warm
   // the next page, backward turns the previous one) so sustained paging in EITHER
   // direction hits a warm cache. Written by pageTurn() on the loop() task.
@@ -582,13 +457,6 @@ class EpubReaderActivity final : public ReaderActivity {
   bool buildTickHeapGate();
   // True when the heap is below the floors a background build tick needs.
   static bool buildHeapBelowFloors();
-  // Frees what reloads on demand (font caches, so the prewarmed-page claims go too). The one way
-  // the reader trades caches for heap, in either layout.
-  void releaseReloadableMemory();
-  // Frees only what a render claims (font page slots, the glyph slab), even with plenty of total
-  // free heap, keeping the SD fonts' advance tables: a build in progress measures with them, and rebuilding their 16KB
-  // under build pressure fails (buildAdvanceTable OOM, dropped glyphs). For heap handed back to a live build.
-  void releaseRenderFontMemory();
   // Every build of `section` starts here: Section::startBuild() empties the font caches, so the
   // prewarmed-page claims go with them.
   bool startSectionBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr);
@@ -846,7 +714,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // To the next chapter, or back to the start of this one and then to the one before. Only the sign
   // of amount counts.
   bool skipPages(int amount) override;
-  void interruptBackgroundWork() override { imageWarmInputStamp_.fetch_add(1, std::memory_order_relaxed); }
+  void interruptBackgroundWork() override { yield_.inputArrived(); }
   void loadCachedBookmarks();
   // Toggles the bookmark on the shown page. False when there is no page to mark, so no message to show;
   // true also when the bookmarks could not be read, for the failure message.
@@ -1090,7 +958,6 @@ class EpubReaderActivity final : public ReaderActivity {
   // Drops the open chapter, keeping the position, when its layout settings changed. True when that was a
   // vertical chapter.
   bool reflowIfLayoutChanged(const ReaderRenderSpec& renderSpec);
-  void releaseFontsIfHeapLow();
   // The two page paths of render(): load the chapter if needed, draw the page, then the work after it.
   void renderVerticalPage(uint16_t viewportWidth, uint16_t viewportHeight, int orientedMarginLeft,
                           int orientedMarginTop, bool reflowingInPlace);
