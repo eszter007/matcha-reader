@@ -4,6 +4,7 @@
 #include <string>
 
 #include "RecentBooksStore.h"
+#include "network/ChunkedBody.h"
 #include "network/WebDAVFiles.h"
 #include "util/BookProgress.h"
 #include "util/BookmarkUtil.h"
@@ -314,4 +315,62 @@ TEST_F(WebDAVFilesTest, AFailedReplaceKeepsTheOnlyCopyLeft) {
   EXPECT_EQ(content("/a/book.epub.davtmp"), "new");
   davfiles::discardTemp("/a/book.epub", false);  // there never was one
   EXPECT_EQ(content("/a/book.epub.davtmp"), "(none)");
+}
+
+namespace {
+
+// Decodes `wire` in pieces of `step` bytes, as the network may deliver it.
+std::string decodeBody(const std::string& wire, const size_t step, ChunkedBody& body) {
+  std::string out;
+  for (size_t pos = 0; pos < wire.size(); pos += step) {
+    std::string piece = wire.substr(pos, step);
+    const size_t count = body.decode(reinterpret_cast<uint8_t*>(piece.data()), piece.size());
+    out += piece.substr(0, count);
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST(ChunkedBodyTest, DecodesTheSameInPiecesOfAnySize) {
+  const std::string wire =
+      "5\r\nhello\r\n1A;name=\"x\"\r\n\r\n0\r\n\r\nabcdefghijklmnopqrs\r\n0\r\nTrailer: 1\r\n\r\nrest";
+  for (size_t step = 1; step <= wire.size(); step++) {
+    ChunkedBody body;
+    EXPECT_EQ(decodeBody(wire, step, body), "hello\r\n0\r\n\r\nabcdefghijklmnopqrs") << step;
+    EXPECT_TRUE(body.done()) << step;
+  }
+}
+
+TEST(ChunkedBodyTest, AnEmptyBodyIsDone) {
+  ChunkedBody body;
+  EXPECT_EQ(decodeBody("0\r\n\r\n", 3, body), "");
+  EXPECT_TRUE(body.done());
+}
+
+TEST(ChunkedBodyTest, ABodyThatEndsEarlyIsNotDone) {
+  for (const char* wire : {"", "5", "5\r\nhel", "5\r\nhello", "5\r\nhello\r\n", "5\r\nhello\r\n0\r\n"}) {
+    ChunkedBody body;
+    decodeBody(wire, 2, body);
+    EXPECT_FALSE(body.done()) << wire;
+    EXPECT_FALSE(body.failed()) << wire;
+  }
+}
+
+TEST(ChunkedBodyTest, WrongFramingFails) {
+  for (const char* wire : {"hello", "\r\n", "-5\r\nhello", "3\r\nhello\r\n", "123456789\r\n"}) {
+    ChunkedBody body;
+    decodeBody(wire, 2, body);
+    EXPECT_TRUE(body.failed()) << wire;
+    EXPECT_FALSE(body.done()) << wire;
+  }
+}
+
+TEST(ChunkedBodyTest, ABodyThatCannotBeReadIsRefused) {
+  EXPECT_EQ(bodyRefusal("", "12"), 0);
+  EXPECT_EQ(bodyRefusal("", "0"), 0);
+  EXPECT_EQ(bodyRefusal("Chunked", ""), 0);
+  EXPECT_EQ(bodyRefusal("", ""), 411);
+  EXPECT_EQ(bodyRefusal("chunked", "12"), 400);
+  EXPECT_EQ(bodyRefusal("gzip, chunked", ""), 501);
 }

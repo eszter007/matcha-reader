@@ -457,9 +457,10 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
   // Collect WebDAV headers and register handler
   // If-None-Match is collected so static pages and plugin files can answer conditional GETs with 304,
   // and Host for the captive-portal check
-  const char* collectedHeaders[] = {"Depth",      "Destination", "Overwrite",     "If",
-                                    "Lock-Token", "Timeout",     "If-None-Match", "Host"};
-  server->collectHeaders(collectedHeaders, 8);
+  const char* collectedHeaders[] = {"Depth",          "Destination",      "Overwrite",     "If",
+                                    "Lock-Token",     "Timeout",          "If-None-Match", "Host",
+                                    "Content-Length", "Transfer-Encoding"};
+  server->collectHeaders(collectedHeaders, std::size(collectedHeaders));
   if (auto* davHandler = new (std::nothrow) WebDAVHandler()) {
     server->addHandler(davHandler);  // WebServer owns the handler after registration.
     LOG_DBG("WEB", "WebDAV handler initialized");

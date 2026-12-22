@@ -545,6 +545,10 @@ Notes:
 - `PUT` writes to a temporary `.davtmp` file first, then renames it into place.
   A font in `/fonts` or `/.fonts` goes to `<name>.part` instead, as in the web
   font upload, so the font scan can restore the old font after a power loss.
+- `PUT` accepts a body with `Content-Length` or `Transfer-Encoding: chunked`.
+  It answers `411` when both headers are missing, `400` when both are sent or
+  the chunked body is incomplete, and `501` for another transfer encoding. The
+  file on the card does not change then.
 - `MOVE` keeps the reading position, bookmarks and clippings of a book, or of
   every book in a moved folder.
 - `COPY` writes to the same temporary file as `PUT`. It copies files, not

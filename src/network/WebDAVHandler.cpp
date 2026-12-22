@@ -7,8 +7,10 @@
 #include <LibraryBuilder.h>
 #include <Logging.h>
 
+#include <algorithm>
+
+#include "ChunkedBody.h"
 #include "ProtectedPaths.h"
-#include "WebDAVFiles.h"
 #include "util/BookCacheUtils.h"
 #include "util/DeleteUtils.h"
 #include "util/TaskWatchdog.h"
@@ -51,67 +53,103 @@ bool WebDAVHandler::canRaw(WebServer& server, const String& uri) {
 void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
   (void)uri;
   if (raw.status == RAW_START) {
-    _putPath = getRequestPath(server);
     _putExisted = false;
-    if (isProtectedPath(_putPath)) {
-      _putOk = false;
-      return;
-    }
-
-    // Ensure parent directory exists
-    int lastSlash = _putPath.lastIndexOf('/');
-    if (lastSlash > 0) {
-      String parentPath = _putPath.substring(0, lastSlash);
-      if (!Storage.exists(parentPath.c_str())) {
-        _putOk = false;
-        return;
-      }
-    }
-
+    _putHasTemp = false;
     if (_putFile) _putFile.close();
-    // Restore the old font before its .part file is overwritten: this upload can fail too.
-    if (!davfiles::prepareReplace(_putPath.c_str())) {
-      _putOk = false;
-      return;
-    }
-    _putExisted = Storage.exists(_putPath.c_str());
-
-    if (_putExisted) {
-      HalFile existing = Storage.open(_putPath.c_str());
-      if (existing && existing.isDirectory()) {
-        existing.close();
-        _putOk = false;
-        return;
-      }
-      if (existing) existing.close();
-    }
-
-    // Write to a temp file to avoid destroying the original on failed upload
-    const std::string tempPath = davfiles::tempPath(_putPath.c_str());
-    Storage.remove(tempPath.c_str());
-    _putOk = Storage.openFileForWrite("DAV", tempPath, _putFile);
+    _putPath = getRequestPath(server).c_str();
+    _putError = startPut(server);
     LOG_DBG("DAV", "PUT START: %s", _putPath.c_str());
 
   } else if (raw.status == RAW_WRITE) {
-    if (_putFile && _putOk) {
-      resetTaskWatchdogIfSubscribed();
-      size_t written = _putFile.write(raw.buf, raw.currentSize);
-      if (written != raw.currentSize) {
-        _putOk = false;
-      }
-    }
+    writePut(raw.buf, raw.currentSize);
 
   } else if (raw.status == RAW_END) {
-    // close() writes the final size: a failed close must not replace the original.
-    if (_putFile && !_putFile.close()) _putOk = false;
-    if (_putOk) _putOk = davfiles::replaceWithTemp(_putPath.c_str());
-    LOG_DBG("DAV", "PUT END: %u bytes, ok=%d", raw.totalSize, _putOk);
+    // WebServer takes a chunked body for an empty one: it is still waiting to be read.
+    const bool chunked = isChunkedBody(server.header("Transfer-Encoding").c_str());
+    if (chunked && _putError.status != 400 && !receiveChunkedPut(server, raw)) {
+      _putError = {400, "Incomplete or invalid chunked body"};
+    }
+    finishPut();
+    LOG_DBG("DAV", "PUT END: %u bytes, status=%d", raw.totalSize, _putError.status);
 
   } else if (raw.status == RAW_ABORTED) {
     if (_putFile) _putFile.close();
-    davfiles::discardTemp(_putPath.c_str(), false);
-    _putOk = false;
+    if (_putHasTemp) davfiles::discardTemp(_putPath, false);
+    _putError = NO_PUT;
   }
+}
+
+davfiles::Reply WebDAVHandler::startPut(WebServer& s) {
+  switch (bodyRefusal(s.header("Transfer-Encoding").c_str(), s.header("Content-Length").c_str())) {
+    case 0:
+      break;
+    case 411:
+      return {411, "Content-Length required"};
+    case 501:
+      return {501, "Transfer-Encoding not supported"};
+    default:
+      return {400, "Both Content-Length and Transfer-Encoding"};
+  }
+  if (isProtectedPath(_putPath.c_str())) return {403, "Forbidden"};
+
+  const size_t lastSlash = _putPath.rfind('/');
+  if (lastSlash != std::string::npos && lastSlash > 0 && !Storage.exists(_putPath.substr(0, lastSlash).c_str())) {
+    return NO_PUT;
+  }
+  // Restore the old font before its .part file is overwritten: this upload can fail too.
+  if (!davfiles::prepareReplace(_putPath)) return NO_PUT;
+  _putExisted = Storage.exists(_putPath.c_str());
+  if (_putExisted) {
+    HalFile existing = Storage.open(_putPath.c_str());
+    if (existing && existing.isDirectory()) return NO_PUT;
+  }
+
+  // Write to a temp file to avoid destroying the original on failed upload
+  const std::string tempPath = davfiles::tempPath(_putPath);
+  Storage.remove(tempPath.c_str());
+  _putHasTemp = true;
+  if (!Storage.openFileForWrite("DAV", tempPath, _putFile)) return NO_PUT;
+  return {0, ""};
+}
+
+void WebDAVHandler::writePut(const uint8_t* data, const size_t length) {
+  if (_putError.status || !_putFile) return;
+  resetTaskWatchdogIfSubscribed();
+  if (_putFile.write(data, length) != length) _putError = NO_PUT;
+}
+
+// Reads the body from the client. After a write error it is read to its end too, so that the client gets
+// the reply. False if the body ends early or its framing is wrong.
+bool WebDAVHandler::receiveChunkedPut(WebServer& s, HTTPRaw& raw) {
+#ifdef SIMULATOR  // its NetworkClient cannot read a request
+  return false;
+#else
+  constexpr unsigned long BODY_TIMEOUT_MS = 5000;  // WebServer's for a body with a length
+  ChunkedBody body;
+  NetworkClient& client = s.client();
+  unsigned long lastData = millis();
+  while (!body.done() && !body.failed()) {
+    const int available = client.available();
+    if (available <= 0) {
+      if (!client.connected() || millis() - lastData > BODY_TIMEOUT_MS) return false;
+      delay(2);
+      continue;
+    }
+    const int count = client.read(raw.buf, std::min(static_cast<size_t>(available), sizeof(raw.buf)));
+    if (count <= 0) return false;
+    lastData = millis();
+    const size_t fileBytes = body.decode(raw.buf, static_cast<size_t>(count));
+    raw.totalSize += fileBytes;
+    if (fileBytes > 0) writePut(raw.buf, fileBytes);
+  }
+  return body.done();
+#endif
+}
+
+void WebDAVHandler::finishPut() {
+  // close() writes the final size: a failed close must not replace the original.
+  if (_putFile && !_putFile.close() && !_putError.status) _putError = NO_PUT;
+  if (!_putError.status && !davfiles::replaceWithTemp(_putPath)) _putError = NO_PUT;
 }
 
 bool WebDAVHandler::handle(WebServer& server, HTTPMethod method, const String& uri) {
@@ -408,9 +446,12 @@ void WebDAVHandler::handlePut(WebServer& s) {
     return;
   }
 
-  if (!_putOk) {
-    davfiles::discardTemp(path.c_str(), _putExisted);
-    s.send(500, "text/plain", "Write failed - incomplete upload or disk full");
+  const davfiles::Reply error = _putError;
+  _putError = NO_PUT;  // a PUT whose body never reached raw() must not repeat this result
+  if (error.status) {
+    if (_putHasTemp) davfiles::discardTemp(_putPath, _putExisted);
+    _putHasTemp = false;
+    s.send(error.status, "text/plain", error.text);
     return;
   }
 
