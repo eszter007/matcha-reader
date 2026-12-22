@@ -188,8 +188,7 @@ String normalizeWebPath(const String& inputPath) { return webpath::absolute(inpu
 // Every part of the path counts: a protected folder's contents are just as off-limits.
 bool pathHasProtectedComponent(const String& path) { return webpath::isProtected(path.c_str(), /*dotNames=*/false); }
 
-// The change is in memory, but writing it to the card failed.
-constexpr const char* NOT_SAVED = "Could not save to the SD card. The change is lost when the reader restarts.";
+constexpr const char* NOT_SAVED = "Could not save to the SD card.";
 
 // True if key is one of the comma-separated names in list.
 bool listContainsKey(const String& list, const char* key) {
