@@ -7,7 +7,7 @@
 
 // Top-level groups on the Settings screen, in display order. End doubles as
 // "no section" where one is optional.
-// Appended only: a section's index is persisted for the silent-restart return (main.cpp).
+// Appended only: a section's index is persisted for the silent-restart return (SilentRestart.h).
 enum class SettingsSection : uint8_t { System, Display, Sleep, Library, Insights, Reader, Controls, Connectivity, End };
 
 inline constexpr size_t SETTINGS_SECTION_COUNT = static_cast<size_t>(SettingsSection::End);

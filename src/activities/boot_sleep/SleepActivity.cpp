@@ -371,7 +371,7 @@ class BwFrameKeeper {
 };
 
 // The gray logo passes leave a nudge plane in the framebuffer too. Only the Picco updates the retained
-// sleep frame afterwards (the USB charge strip, holdSleepWhileUsbPowered in main.cpp), so only it
+// sleep frame afterwards (the USB charge strip, holdSleepWhileUsbPowered in DeepSleep.cpp), so only it
 // pays for the 48 KB copy.
 #if FREEINK_DEVICE_PICCO
 constexpr bool kKeepBwFrameUnderGrayLogo = true;

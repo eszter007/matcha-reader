@@ -331,7 +331,7 @@ When a template is necessary, limit instantiations: use explicit template instan
 
 ### Error Handling Philosophy
 
-**Source**: [src/main.cpp:132-143](src/main.cpp), [lib/GfxRenderer/GfxRenderer.cpp:10](lib/GfxRenderer/GfxRenderer.cpp)
+**Source**: [src/main.cpp](src/main.cpp), [lib/GfxRenderer/GfxRenderer.cpp:10](lib/GfxRenderer/GfxRenderer.cpp)
 
 **Pattern Hierarchy**:
 
@@ -526,12 +526,12 @@ Constraint: Physical button positions are fixed on hardware, but their logical f
 
 ### Activity Lifecycle and Memory Management
 
-**Source**: [src/main.cpp:132-143](src/main.cpp)
+**Source**: [src/activities/ActivityManager.cpp](src/activities/ActivityManager.cpp)
 
 **CRITICAL**: Activities are **heap-allocated** and **deleted on exit**.
 
 ```cpp
-// main.cpp navigation pattern
+// Navigation pattern, simplified from ActivityManager
 void exitActivity() {
   if (currentActivity) {
     currentActivity->onExit();
@@ -579,7 +579,7 @@ void onExit()   { /* free: vTaskDelete, free buffer, close member FsFiles */ Act
 
 ### Global Font Loading
 
-**Source**: [src/main.cpp:40-115](src/main.cpp)
+**Source**: [src/FontSetup.cpp](src/FontSetup.cpp)
 
 **All fonts are loaded as global static objects** at firmware startup:
 
@@ -886,7 +886,7 @@ renderer.drawText(FONT_UI, x, y, tr(STR_LOADING), true);
 
 1. Place source fonts in `lib/EpdFont/fontsrc/` (gitignored)
 2. Run conversion script (see `lib/EpdFont/README`)
-3. Update global font objects in `src/main.cpp:40-115`
+3. Update the global font objects and `setupFonts()` in `src/FontSetup.cpp`
 4. Add font ID constant to `src/fontIds.h`
 
 ---
