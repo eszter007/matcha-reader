@@ -170,7 +170,8 @@ namespace {
 // marker longer than the column. Keeps the frame round a Latin run at the end of a bordered block with
 // margin-top. Under white-space: pre-line a source line end is a column end. Reads a plain SVG image href.
 // v174: no format change. font-weight: normal clears bold from CSS, as in horizontal text.
-constexpr uint8_t VSECTION_FILE_VERSION = 174;
+// v175: no format change. A sideways word or number after text of another size takes the room it is drawn in.
+constexpr uint8_t VSECTION_FILE_VERSION = 175;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.

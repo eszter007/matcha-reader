@@ -457,3 +457,102 @@ TEST(VerticalLinks, LinksSideBySideAreSeparateRuns) {
   EXPECT_EQ(pages[0].glyphs[0].linkId, 3u);
   EXPECT_EQ(pages[0].glyphs[1].linkId, 4u);
 }
+
+namespace {
+VerticalParsedText::RubyRun sizedRun(const char* text, const uint8_t scale8) {
+  VerticalParsedText::RubyRun run;
+  run.baseText = text;
+  run.scale8 = scale8;
+  return run;
+}
+
+// Ink along the column. The fixture's ink fills 2..18 of a 20px cell, upright or sideways.
+struct InkSpan {
+  int column, top, bottom, scale8;
+};
+std::vector<InkSpan> inkSpans(const VerticalPage& page) {
+  std::vector<InkSpan> spans;
+  for (const auto& g : page.glyphs) {
+    int cells = 1;
+    if (g.renderKind == VerticalGlyph::RotatedRun) {
+      cells = GfxRenderer().getRenderAdvanceX(0, page.glyphText(g), EpdFontFamily::REGULAR) / GfxRenderer::EM;
+    }
+    spans.push_back({g.column, g.y + 2 * g.scale8 / 8, g.y + (cells * 20 - 2) * g.scale8 / 8, g.scale8});
+  }
+  return spans;
+}
+
+std::vector<VerticalPage> layoutSized(const std::vector<VerticalParsedText::RubyRun>& runs, const uint16_t height) {
+  GfxRenderer renderer;
+  VerticalParsedText text(renderer, 0, 400, height);
+  text.addAnnotatedParagraph(runs);
+  return text.layoutPages();
+}
+}  // namespace
+
+// A sideways word or number set in another size than the text around it: what follows starts after its ink,
+// no more than the quarter em and the white of the two glyphs further on.
+TEST(VerticalSizedRuns, TextAfterARunFollowsItsInk) {
+  for (const char* word : {"Large", "Large words", "12345", "10km"}) {
+    for (uint8_t scale8 = 4; scale8 <= 24; scale8++) {
+      for (const uint8_t around : {8, 6, 12}) {
+        const auto pages = layoutSized({sizedRun("あいう", around), sizedRun(word, scale8), sizedRun("えおか", around)},
+                                       1200);  // one column
+        ASSERT_EQ(pages.size(), 1u);
+        const auto ink = inkSpans(pages[0]);
+        for (size_t i = 1; i < ink.size(); i++) {
+          if (ink[i].column != ink[i - 1].column) continue;
+          const int gap = ink[i].top - ink[i - 1].bottom;
+          EXPECT_GE(gap, -1) << word << " at " << int(scale8) << " in " << int(around) << ", glyph " << i;
+          EXPECT_LE(gap, 7 * ink[i].scale8 / 8 + 7 * ink[i - 1].scale8 / 8 + 1)
+              << word << " at " << int(scale8) << " in " << int(around) << ", glyph " << i;
+        }
+      }
+    }
+  }
+}
+
+// A phrase too long for the rest of its column goes on in the next one, and no part of it leaves the column.
+TEST(VerticalSizedRuns, ASplitRunStaysInItsColumns) {
+  for (uint8_t scale8 = 4; scale8 <= 16; scale8++) {
+    const auto pages = layoutSized(
+        {sizedRun("あいうえおかき", 8), sizedRun("one two six ten one two six", scale8), sizedRun("くけこ", 8)}, 400);
+    std::string text;
+    for (const auto& page : pages) {
+      const auto ink = inkSpans(page);
+      for (size_t i = 0; i < ink.size(); i++) {
+        EXPECT_LE(ink[i].bottom, 400) << int(scale8);
+        if (i > 0 && ink[i].column == ink[i - 1].column) EXPECT_GE(ink[i].top, ink[i - 1].bottom - 1) << int(scale8);
+        if (page.glyphs[i].codepoint == 0) text += std::string(page.glyphText(page.glyphs[i])) + " ";
+      }
+    }
+    EXPECT_EQ(text, "one two six ten one two six ") << int(scale8);
+  }
+}
+
+// A larger character after the run may go to the next column: the run ends at the foot all the same.
+TEST(VerticalSizedRuns, ARunBeforeLargerTextEndsAtTheFoot) {
+  for (int before = 1; before <= 17; before++) {
+    std::string kana;
+    for (int i = 0; i < before; i++) kana += "あ";
+    const auto pages = layoutSized({sizedRun(kana.c_str(), 8), sizedRun("abc", 8), sizedRun("いう", 63)}, 400);
+    for (const auto& page : pages) {
+      const auto ink = inkSpans(page);
+      for (size_t i = 0; i < ink.size(); i++) {
+        if (page.glyphs[i].renderKind == VerticalGlyph::RotatedRun) EXPECT_LE(ink[i].bottom, 402) << before;
+      }
+    }
+  }
+}
+
+// Dots of another size than the text above them push the text after them down only as far as their own ink needs.
+TEST(VerticalSizedRuns, SizedEllipsisKeepsTheTextAfterItClose) {
+  for (const uint8_t scale8 : {4, 8, 12, 16}) {
+    const auto pages = layoutSized({sizedRun("あいうえお", 8), sizedRun("……", scale8), sizedRun("かき", 8)}, 1200);
+    ASSERT_EQ(pages.size(), 1u);
+    const auto& glyphs = pages[0].glyphs;
+    ASSERT_EQ(glyphs.size(), 9u);
+    const int cell = 20 * scale8 / 8;
+    EXPECT_NEAR(glyphs[7].y, glyphs[6].y + cell, 8) << int(scale8);
+  }
+}

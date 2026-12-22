@@ -229,11 +229,12 @@ int runInkWidth(const Face& renderer, const int fontId, const std::string& s, co
 }
 
 // Rows a rotated run occupies: enough that the next character's ink clears the run's, no more.
-uint16_t rotatedRunRows(const int rowPitchPx, const int startY, const int inkWidthPx, const uint16_t rowArg,
-                        const int nextInkOffset) {
-  const int intrusion = (nextInkOffset >= 0) ? nextInkOffset : 0;
-  const int endRow = static_cast<int>(std::ceil(static_cast<double>(startY + inkWidthPx - intrusion) / rowPitchPx));
-  return static_cast<uint16_t>(std::max(1, endRow - static_cast<int>(rowArg)));
+// rowY: top of the cell the run starts in. The rows above it may be of another size, so only its
+// distance to the run's end counts in cells of the run's size.
+uint16_t rotatedRunRows(const int rowPitchPx, const int startY, const int inkWidthPx, const int rowY,
+                        const int intrusionPx) {
+  const int endPx = startY + inkWidthPx - intrusionPx - rowY;
+  return static_cast<uint16_t>(std::max(1, (endPx + rowPitchPx - 1) / rowPitchPx));
 }
 
 }  // namespace
@@ -371,7 +372,7 @@ struct VerticalParsedText::LayoutCursor {
   // card without holding a map. Deliberately small: this runs on the render task, and the
   // project's stack budget for locals is 256 bytes total -- 16 entries is 96 bytes.
   struct InkOffsetCacheEntry {
-    uint32_t key = 0;  // codepoint | style << 24; 0 = empty (never a real key, cp 0 is unused)
+    uint32_t key = 0;  // codepoint | style << 24 | scale8 << 26; 0 = empty (never a real key, cp 0 is unused)
     int16_t offset = 0;
   };
   static constexpr size_t INK_CACHE_SLOTS = 16;
@@ -387,23 +388,25 @@ struct VerticalParsedText::LayoutCursor {
     // Start on the grid; the only reason to push further is a predecessor whose ink actually
     // reaches into this cell, which is measured below.
     int startY = topYArg;
+    const ScaledFace pgFace = faceAt(pg.scale8);
+    const ColumnGeometry pgGeom = geomOf(pg);
     if (pg.renderKind == VerticalGlyph::RotatedPunct) {
       // Brackets are placed from their cell box and hang roughly a full cell lower than that
       // box (「 opens the character in the NEXT cell), so a run that only stepped one cell
       // started inside the bracket's ink (device photo, 「Furz」).
       int inkTop = 0, inkHeight = 0;
-      if (face.verticalPunctInkBox(o.fontOf(pg.fontSlot), pg.codepoint, static_cast<EpdFontFamily::Style>(pg.style),
-                                   static_cast<int>(pg.y), geom.cellPx, Kinsoku::verticalShiftType(pg.codepoint),
-                                   &inkTop, &inkHeight)) {
+      if (pgFace.verticalPunctInkBox(o.fontOf(pg.fontSlot), pg.codepoint, static_cast<EpdFontFamily::Style>(pg.style),
+                                     static_cast<int>(pg.y), pgGeom.cellPx, Kinsoku::verticalShiftType(pg.codepoint),
+                                     &inkTop, &inkHeight)) {
         startY = std::max(startY, inkTop + inkHeight + geom.inkGapPx);
       }
     } else if (pg.renderKind == VerticalGlyph::Upright && pg.codepoint != 0) {
       GlyphInk ink;
-      if (measureGlyphInk(face, o.fontOf(pg.fontSlot), pg.codepoint, pg.style, &ink) && ink.height > 0) {
+      if (measureGlyphInk(pgFace, o.fontOf(pg.fontSlot), pg.codepoint, pg.style, &ink) && ink.height > 0) {
         // pg.y already carries this column's slide-up; startY is computed on the raw grid and
         // gets the same slide applied at push time, so compare in raw space.
         const int pgRawY = static_cast<int>(pg.y) + ((pg.column == shiftColumn) ? columnYShift : 0);
-        startY = std::max(startY, pgRawY + geom.baselineInCellPx - ink.top + ink.height);
+        startY = std::max(startY, pgRawY + pgGeom.baselineInCellPx - ink.top + ink.height);
       }
     }
     return startY + leadSpacePx;
@@ -415,16 +418,20 @@ struct VerticalParsedText::LayoutCursor {
     if (nextIdx >= o.stream_.size() || o.stream_[nextIdx].paragraphIndex != paragraphIndex) return -1;
     const auto& next = o.stream_[nextIdx];
     if (isLayoutMark(next.codepoint)) return -1;
-    const uint32_t key = (next.codepoint & 0x00FFFFFFu) | (static_cast<uint32_t>(next.style & 3) << 24);
+    const uint32_t key = (next.codepoint & 0x00FFFFFFu) | (static_cast<uint32_t>(next.style & 3) << 24) |
+                         (static_cast<uint32_t>(next.scale8) << 26);
     auto& slot = inkOffsetCache[key % INK_CACHE_SLOTS];
     if (slot.key == key) return slot.offset;
 
     const auto nextStyle = static_cast<EpdFontFamily::Style>(next.style);
+    // At its own size, which can differ from the run's.
+    const ScaledFace nextFace = faceAt(next.scale8);
+    const ColumnGeometry nextGeom = scaledGeometry(base, next.scale8, o.characterSpacingPx_);
     int offset = -1;
     if (Kinsoku::needsVerticalRotation(next.codepoint)) {
       int inkTop = 0, inkHeight = 0;
-      if (face.verticalPunctInkBox(o.fontOf(next.fontSlot), next.codepoint, nextStyle, 0, geom.cellPx,
-                                   Kinsoku::verticalShiftType(next.codepoint), &inkTop, &inkHeight)) {
+      if (nextFace.verticalPunctInkBox(o.fontOf(next.fontSlot), next.codepoint, nextStyle, 0, nextGeom.cellPx,
+                                       Kinsoku::verticalShiftType(next.codepoint), &inkTop, &inkHeight)) {
         offset = inkTop;
       }
     } else {
@@ -432,21 +439,29 @@ struct VerticalParsedText::LayoutCursor {
       // disabled the tail allowance; page the one character in first.
       char nextChar[5] = {};
       utf8EncodeCodepoint(next.codepoint, nextChar);
-      face.ensureSdCardFontReady(o.fontOf(next.fontSlot), nextChar, static_cast<uint8_t>(1u << (next.style & 3)));
+      nextFace.ensureSdCardFontReady(o.fontOf(next.fontSlot), nextChar, static_cast<uint8_t>(1u << (next.style & 3)));
       GlyphInk ink;
-      if (measureGlyphInk(face, o.fontOf(next.fontSlot), next.codepoint, next.style, &ink) && ink.height > 0) {
+      if (measureGlyphInk(nextFace, o.fontOf(next.fontSlot), next.codepoint, next.style, &ink) && ink.height > 0) {
         // 。、 are drawn at the head of their cell (rightAlignedInk, HalfEmHead), not on the baseline;
         // their centred traditional-Chinese form (type 5) sits mid-cell.
         const int shift = Kinsoku::verticalShiftType(next.codepoint);
-        offset = shift == 1   ? std::max(0, (geom.cellPx / 2 - ink.height) / 2)
-                 : shift == 5 ? std::max(0, (geom.cellPx - ink.height) / 2)
-                              : geom.baselineInCellPx - ink.top;
+        offset = shift == 1   ? std::max(0, (nextGeom.cellPx / 2 - ink.height) / 2)
+                 : shift == 5 ? std::max(0, (nextGeom.cellPx - ink.height) / 2)
+                              : nextGeom.baselineInCellPx - ink.top;
       }
     }
     // A miss is worth caching too -- it is the expensive case, and a glyph the font lacks
     // stays missing for the rest of the chapter.
     slot = {key, static_cast<int16_t>(offset)};
     return offset;
+  }
+
+  // How far a run may reach into the cell of the glyph after it. A larger glyph starts further down its cell, but
+  // the run may be the last in its column, so it gets no more than beside a glyph of its own size.
+  int runIntrusion(const size_t nextIdx, const int nextInkOffset) const {
+    if (nextInkOffset <= 0) return 0;
+    const int nextScale8 = o.stream_[nextIdx].scale8 == 0 ? 8 : o.stream_[nextIdx].scale8;
+    return nextScale8 > scale8 ? nextInkOffset * scale8 / nextScale8 : nextInkOffset;
   }
 
   // JLREQ 3.2.6: a quarter em separates a Latin run / European numerals from the Japanese around
@@ -1072,6 +1087,7 @@ struct VerticalParsedText::LayoutCursor {
     face = ScaledFace{&o.renderer_, s8};
     inkMemo.scale8 = s8;
   }
+  ScaledFace faceAt(const int s8) const { return ScaledFace{&o.renderer_, s8 == 0 ? 8 : s8}; }
   ColumnGeometry geomOf(const VerticalGlyph& g) const {
     return scaledGeometry(base, g.scale8 == 0 ? 8 : g.scale8, o.characterSpacingPx_);
   }
@@ -1476,12 +1492,13 @@ struct VerticalParsedText::LayoutCursor {
       // of a cell empty behind the number (device photo, SCP－1305 だ。).
       const int digitInkWidth = runInkWidth(face, o.fontOf(pc.fontSlot), runUtf8, runWidthPx, runStyle);
       const int nextInkOffset = nextGlyphInkOffset(digitEnd, pc.paragraphIndex);
+      const int intrusion = runIntrusion(digitEnd, nextInkOffset);
       int startY = rotatedRunStartY(column, rowY);
-      uint16_t rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, row, nextInkOffset);
+      uint16_t rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, rowY, intrusion);
       if (row != 0 && rowsNeeded + unitRows > rowsLeft()) {
         nextColumn();
         startY = rotatedRunStartY(column, rowY);
-        rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, row, nextInkOffset);
+        rowsNeeded = rotatedRunRows(geom.rowPitchPx, startY, digitInkWidth, rowY, intrusion);
       }
       pushRotatedRun(pc, runLink, startY, runUtf8);
       const uint16_t digitColumn = column;
@@ -1552,6 +1569,7 @@ struct VerticalParsedText::LayoutCursor {
     // gaps and break points). A source space before the word (哲学と Sokrates) does not take a
     // cell either: JLREQ 3.2.6's quarter em separates them.
     const int nextInkOffset = nextGlyphInkOffset(runEnd, pc.paragraphIndex);
+    const int intrusion = runIntrusion(runEnd, nextInkOffset);
     std::string remaining = runUtf8;
     trimSpaces(remaining);
     if (remaining.empty()) {
@@ -1571,7 +1589,7 @@ struct VerticalParsedText::LayoutCursor {
 
     while (!remaining.empty()) {
       const int startY = continueY >= 0 ? continueY : rotatedRunStartY(column, rowY);
-      const uint16_t remRows = rotatedRunRows(geom.rowPitchPx, startY, inkOf(remaining), row, nextInkOffset);
+      const uint16_t remRows = rotatedRunRows(geom.rowPitchPx, startY, inkOf(remaining), rowY, intrusion);
       const uint16_t availRows = static_cast<uint16_t>(std::max(0, rowsLeft()));
 
       if (remRows <= availRows) {
@@ -1589,7 +1607,7 @@ struct VerticalParsedText::LayoutCursor {
       size_t breakAt = std::string::npos;
       for (size_t sp = remaining.rfind(' '); sp != std::string::npos;
            sp = (sp == 0) ? std::string::npos : remaining.rfind(' ', sp - 1)) {
-        if (rotatedRunRows(geom.rowPitchPx, startY, inkOf(remaining.substr(0, sp)), row, nextInkOffset) <= availRows) {
+        if (rotatedRunRows(geom.rowPitchPx, startY, inkOf(remaining.substr(0, sp)), rowY, intrusion) <= availRows) {
           breakAt = sp;
           break;
         }
@@ -1614,7 +1632,7 @@ struct VerticalParsedText::LayoutCursor {
         // thing at the CURRENT row to guarantee progress. It may overrun the column bottom (the
         // renderer clips); an unbreakable over-long run has no better placement.
         pushRotatedRun(pc, runLink, startY, remaining);
-        setRow(static_cast<uint16_t>(row + std::min<int>(remRows, std::max(0, rowsLeft()))));
+        advanceRows(std::min<int>(remRows, std::max(0, rowsLeft())));
         if (rowsLeft() <= 0) nextColumn();
         break;
       }
@@ -1630,7 +1648,7 @@ struct VerticalParsedText::LayoutCursor {
         continue;
       }
       const int chunkInk = inkOf(chunk);
-      const uint16_t chunkRows = rotatedRunRows(geom.rowPitchPx, startY, chunkInk, row, nextInkOffset);
+      const uint16_t chunkRows = rotatedRunRows(geom.rowPitchPx, startY, chunkInk, rowY, intrusion);
       pushRotatedRun(pc, runLink, startY, chunk);
       advanceRows(chunkRows);
       if (rowsLeft() <= 0) {
@@ -1873,7 +1891,7 @@ struct VerticalParsedText::LayoutCursor {
     // their cell, and this character would otherwise print into them.
     const PendingChar& moved = o.stream_[idx - 1];
     if (moved.codepoint == 0x2026 || moved.codepoint == 0x2025) {
-      clearEllipsisDots(moved, (rowY - geom.rowPitchPx), idx, pc.paragraphIndex);
+      clearEllipsisDots(moved, rowY - geom.rowPitchPx, idx, pc.paragraphIndex);
     }
   }
 
@@ -1982,7 +2000,6 @@ struct VerticalParsedText::LayoutCursor {
     }
 
     placeUpright(pc);
-    const uint16_t placedRow = row;
     advanceRows(1);
     // Applied once per ellipsis GROUP (…… is two codepoints): the dots keep their own spacing,
     // only what follows the group moves.
@@ -1990,7 +2007,7 @@ struct VerticalParsedText::LayoutCursor {
                                    (idx + 1 >= o.stream_.size() ||
                                     (o.stream_[idx + 1].codepoint != 0x2026 && o.stream_[idx + 1].codepoint != 0x2025));
     if (endsEllipsisGroup && rowsLeft() > 0) {
-      clearEllipsisDots(pc, geom.rowTopPx(placedRow), idx + 1, pc.paragraphIndex);
+      clearEllipsisDots(pc, rowY - geom.rowPitchPx, idx + 1, pc.paragraphIndex);
     }
     if (rowsLeft() <= 0) {
       column++;

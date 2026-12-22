@@ -863,6 +863,13 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 175
+
+No change to the records. A sideways word or number takes the length it is drawn with when its size differs from the
+text above it in the column: larger text was drawn over by the characters after it, smaller text ended its column
+early. The gap before and after it is measured with each neighbour's own size. Text offsets are the same as before.
+Cached chapters are laid out again.
+
 ### Version 174
 
 No change to the records. `font-weight: normal` clears bold set by CSS: from a later or more specific rule, a
