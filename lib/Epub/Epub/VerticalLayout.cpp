@@ -1757,9 +1757,8 @@ struct VerticalParsedText::LayoutCursor {
     size_t carried = 0;
     while (carried < MAX_CARRIED && idx > carried && page.glyphs.size() > carried) {
       const VerticalGlyph& g = page.glyphs[page.glyphs.size() - 1 - carried];
-      const PendingChar& entry = o.stream_[idx - 1 - carried];
-      if (g.column != column || !Kinsoku::isLineEndProhibited(g.codepoint) || g.byteOffset != entry.byteOffset ||
-          g.paragraphIndex != entry.paragraphIndex) {
+      if (g.column != column || !Kinsoku::isLineEndProhibited(g.codepoint) ||
+          !isStreamEntry(page, g, idx - 1 - carried)) {
         break;
       }
       carried++;
@@ -1945,6 +1944,17 @@ struct VerticalParsedText::LayoutCursor {
     return false;
   }
 
+  // The glyph shows the stream's character at `at` and nothing else, so it can be taken off its page and placed again.
+  // The byte offset alone does not tell: it starts again with every run of the source.
+  bool isStreamEntry(const VerticalPage& pg, const VerticalGlyph& g, const size_t at) const {
+    const PendingChar& entry = o.stream_[at];
+    if (g.byteOffset != entry.byteOffset || g.paragraphIndex != entry.paragraphIndex) return false;
+    if (g.codepoint != 0) return g.codepoint == entry.codepoint;
+    std::string text;
+    utf8AppendCodepoint(entry.codepoint, text);
+    return g.renderKind == VerticalGlyph::RotatedRun && pg.glyphTextStr(g) == text;
+  }
+
   // Places a character taken off the end of the column before, at its own size. A one-letter word is a sideways run
   // there too.
   void placeMoved(const PendingChar& moved) {
@@ -1980,9 +1990,6 @@ struct VerticalParsedText::LayoutCursor {
   // head a column -- た。…… moves as one.
   void pushOutWithPartner(const size_t idx, const VerticalGlyph& prev) {
     const PendingChar& pc = o.stream_[idx];
-    const auto isStreamEntry = [&](const VerticalGlyph& g, const size_t at) {
-      return g.byteOffset == o.stream_[at].byteOffset && g.paragraphIndex == o.stream_[at].paragraphIndex;
-    };
     static constexpr size_t MAX_MOVING = 4;
     size_t moving = 1;
     while (moving < MAX_MOVING && idx > moving && page.glyphs.size() > moving) {
@@ -1990,10 +1997,10 @@ struct VerticalParsedText::LayoutCursor {
       const VerticalGlyph& before = page.glyphs[page.glyphs.size() - moving - 1];
       const bool samePair = isInseparableMark(head.codepoint) && before.codepoint == head.codepoint;
       if (!samePair && !Kinsoku::isLineStartProhibited(head.codepoint)) break;
-      if (before.column != prev.column || !isStreamEntry(before, idx - moving - 1)) break;
+      if (before.column != prev.column || !isStreamEntry(page, before, idx - moving - 1)) break;
       moving++;
     }
-    if (idx < moving || static_cast<int>(moving) >= rowsLeft() || !isStreamEntry(prev, idx - 1)) return;
+    if (idx < moving || static_cast<int>(moving) >= rowsLeft() || !isStreamEntry(page, prev, idx - 1)) return;
     if (prev.column < 64) o.oidashiColumns_ |= uint64_t{1} << prev.column;
     page.glyphs.resize(page.glyphs.size() - moving);
     for (size_t k = moving; k > 0; k--) placeMoved(o.stream_[idx - k]);
@@ -2072,8 +2079,7 @@ struct VerticalParsedText::LayoutCursor {
     if (!prevColumnHasRoom && last && idx > 0 && last->codepoint != 0 &&
         last->renderKind != VerticalGlyph::RotatedRun && last->renderKind != VerticalGlyph::UprightRun &&
         !isImageMarker(last->codepoint) && !Kinsoku::isLineStartProhibited(last->codepoint) &&
-        last->byteOffset == o.stream_[idx - 1].byteOffset &&
-        last->paragraphIndex == o.stream_[idx - 1].paragraphIndex && 1 < rowsLeft()) {
+        isStreamEntry(prevPage, *last, idx - 1) && 1 < rowsLeft()) {
       const uint16_t lastColumn = last->column;
       prevPage.glyphs.pop_back();
       // The column it leaves ends short of the foot: spread like any column oidashi shortened.

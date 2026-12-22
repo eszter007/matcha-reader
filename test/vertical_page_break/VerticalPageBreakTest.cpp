@@ -825,3 +825,33 @@ TEST(VerticalPageBreak, AStopAfterARubyGroupStaysInItsColumn) {
     }
   }
 }
+
+// A word whose last letter is in a piece of its own (<b>s</b>) stays whole when a mark after it goes to the next
+// column.
+TEST(VerticalSizedRuns, AMarkNeverTakesAWordsPlace) {
+  for (const char* mark : {"」", "ー", "っ", "。"}) {
+    for (int before = 0; before <= 22; before++) {
+      for (const char* word : {"abc", "o", "wonderful", "incomprehensible"}) {
+        std::string kana;
+        for (int i = 0; i < before; i++) kana += "あ";
+        for (const uint16_t width : {400, 20}) {
+          GfxRenderer renderer;
+          VerticalParsedText text(renderer, 0, width, VIEWPORT_H);
+          text.addAnnotatedParagraph(
+              {sizedRun(kana.c_str(), 8), sizedRun(word, 8), sizedRun("s", 8), sizedRun(mark, 8), sizedRun("い", 8)});
+          std::string shown;
+          for (const auto& page : text.layoutPages()) {
+            for (const auto& g : page.glyphs) {
+              if (g.codepoint != 0) {
+                utf8AppendCodepoint(g.codepoint, shown);
+              } else {
+                shown += page.glyphText(g);
+              }
+            }
+          }
+          EXPECT_EQ(shown, kana + word + "s" + mark + "い");
+        }
+      }
+    }
+  }
+}
