@@ -793,6 +793,10 @@ struct VerticalParsedText::LayoutCursor {
         o.boxStartCol_ = 0;
         o.boxContinuedFromPrevPage_ = !blockDone;
       }
+      // The slide belongs to a column of this page: the new page's first column has the same number on a page of one.
+      closedPageSlide = !page.glyphs.empty() && page.glyphs.back().column == shiftColumn ? columnYShift : 0;
+      columnYShift = 0;
+      shiftColumn = UINT16_MAX;
       spreadPageToFoot(page, column);
       o.oidashiColumns_ = 0;
       o.resolveColumnX(page);
@@ -1143,6 +1147,7 @@ struct VerticalParsedText::LayoutCursor {
     }
     return widthBeforePx;
   }
+  int closedPageSlide = 0;      // the slide of the last column of the page before, for a character pulled back onto it
   bool forcePageBreak = false;  // close the page at the next finalizePageIfNeeded(), however full
   // True when not even a body-width column fits left of the ones already set.
   bool pageFull() const { return forcePageBreak || widthBefore(column) + base.cellPx > base.usableWidthPx; }
@@ -2045,7 +2050,11 @@ struct VerticalParsedText::LayoutCursor {
       g.scale8 = static_cast<uint8_t>(scale8);
       if (o.prevPageColWidened_) g.x = static_cast<uint16_t>(std::max(0, g.x + o.columnXDelta(o.prevPageColW_, g)));
       lastCellTop = nextTop;
+      columnYShift = closedPageSlide;
+      shiftColumn = prev.column;
       pushGlyph(prevPage, g, o.rubyOf(pc));
+      columnYShift = 0;
+      shiftColumn = UINT16_MAX;
       idx++;
       return true;
     }

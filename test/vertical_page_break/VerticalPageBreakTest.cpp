@@ -750,3 +750,26 @@ TEST(VerticalSizedRuns, MarksOfTwoSizesDoNotOverlap) {
     }
   }
 }
+
+// The space that marks give up moves the rest of their own column only, not the next page's on a page of one column.
+TEST(VerticalPageBreak, AColumnsSlideEndsWithItsPage) {
+  int secondPages = 0;
+  for (int before = 0; before <= 8; before++) {
+    std::string paragraph;
+    for (int i = 0; i < before; i++) paragraph += "あ";
+    paragraph += "。「い」。「";
+    for (int i = 0; i < 25; i++) paragraph += "う";
+    SCOPED_TRACE(before);
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, 20, VIEWPORT_H);
+    text.addParagraph(paragraph);
+    for (const auto& page : text.layoutPages()) {
+      if (std::any_of(page.glyphs.begin(), page.glyphs.end(), [](const auto& g) { return g.codepoint != U'う'; })) {
+        continue;
+      }
+      secondPages++;
+      for (size_t i = 0; i < page.glyphs.size(); i++) EXPECT_EQ(page.glyphs[i].y, 20 * i) << "glyph " << i;
+    }
+  }
+  EXPECT_GE(secondPages, 9);
+}
