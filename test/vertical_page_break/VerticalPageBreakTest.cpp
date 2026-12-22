@@ -727,3 +727,26 @@ TEST(VerticalSizedRuns, ALongPhraseIsCutBetweenWords) {
     }
   }
 }
+
+// Two marks of different sizes close up by the white half of the one that has it. The ink of a closing mark is in the
+// first half of its cell, that of an opening bracket in the second.
+TEST(VerticalSizedRuns, MarksOfTwoSizesDoNotOverlap) {
+  constexpr char32_t OPENING = U'「';
+  for (const char* first : {"。", "」", "「"}) {
+    for (const char* second : {"。", "」", "「"}) {
+      for (const auto& [firstScale, secondScale] : {std::pair<uint8_t, uint8_t>{8, 16}, {16, 8}, {8, 12}, {8, 8}}) {
+        SCOPED_TRACE(std::string(first) + second + std::to_string(firstScale) + "/" + std::to_string(secondScale));
+        const auto pages =
+            layoutSized({sizedRun("あ", 8), sizedRun(first, firstScale), sizedRun(second, secondScale)}, 400);
+        ASSERT_EQ(pages.size(), 1u);
+        ASSERT_EQ(pages[0].glyphs.size(), 3u);
+        const VerticalGlyph& a = pages[0].glyphs[1];
+        const VerticalGlyph& b = pages[0].glyphs[2];
+        // The fixture's 。 is 16px high and starts up to 2px above its cell.
+        const int aEnd = a.y + (a.codepoint == OPENING ? 20 : 10) * a.scale8 / 8;
+        const int bStart = b.y + (b.codepoint == OPENING ? 10 : 0) * b.scale8 / 8;
+        EXPECT_GE(bStart, aEnd - 5);
+      }
+    }
+  }
+}

@@ -356,12 +356,14 @@ struct VerticalParsedText::LayoutCursor {
     // Every other pair in the figures closes up by a half em: 、「 and 」「 from a full em to a half
     // (figures 3, 4); 。」, ）。, 「『, ）」 from a half em to solid (1, 2, 5, 6); 」・「 from three
     // quarters to a quarter each side of the dot (7).
-    int reduction = geom.cellPx / 2;
+    // The half em comes from the mark that has it white: the one before, or an opening bracket after another mark.
+    const int whiteCellPx = thisHalf == 2 && prevHalf != 1 ? geom.cellPx : geomOf(prev).cellPx;
+    int reduction = whiteCellPx / 2;
 
     // 。and 、 carry their own trailing half em inside their em, so a following mark closes onto
     // it: an opening bracket keeps half an em between them (figure 3), a closing bracket or
     // another 。/、 is set solid (1, 2), a middle dot keeps a quarter.
-    if (Kinsoku::verticalShiftType(prev.codepoint) == 1 && thisHalf == 3) reduction = geom.cellPx / 4;
+    if (Kinsoku::verticalShiftType(prev.codepoint) == 1 && thisHalf == 3) reduction = whiteCellPx / 4;
     columnYShift += reduction;
     shiftColumn = columnArg;
   }
