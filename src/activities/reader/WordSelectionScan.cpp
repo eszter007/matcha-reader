@@ -387,9 +387,14 @@ void WordSelectionScan::measurePage(const Page& page, const GfxRenderer& rendere
         // left out: it only exists between Latin letters, which are never a lookup target here.
         char utf8[5] = {};
         memcpy(utf8, text + b, seqLen);
-        const int advance = placed ? renderer.getRenderAdvanceX(placements[wi].fontId, utf8, block.wordStyle(wi)) +
-                                         block.getBlockStyle().letterSpacing
-                                   : 0;
+        int advance = 0;
+        if (placed) {
+          const auto& placement = placements[wi];
+          advance = block.getBlockStyle().letterSpacing +
+                    (placement.scale == TextBlock::WORD_SCALE_ONE
+                         ? renderer.getRenderAdvanceX(placement.fontId, utf8, block.wordStyle(wi))
+                         : renderer.getTextWidthScaled(placement.fontId, utf8, placement.scale, block.wordStyle(wi)));
+        }
         boxes[at++] = {static_cast<uint16_t>(std::max(0, penX)),
                        static_cast<uint16_t>(placed ? std::max<int>(0, placements[wi].y) : 0),
                        static_cast<uint8_t>(std::clamp(advance, 0, 255))};
