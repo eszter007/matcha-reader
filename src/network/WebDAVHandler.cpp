@@ -10,6 +10,7 @@
 
 #include "ChunkedBody.h"
 #include "ProtectedPaths.h"
+#include "SdCardFontSystem.h"
 #include "WebPath.h"
 #include "util/BookCacheUtils.h"
 #include "util/DeleteUtils.h"
@@ -454,6 +455,7 @@ void WebDAVHandler::handlePut(WebServer& s) {
     return;
   }
 
+  sdFontSystem.noteFileChange(path.c_str());
   clearBookContentCache(path.c_str());
   sleepImageChanged(path.c_str());
   if (library::isLibraryBookFile(path.c_str())) library::markLibraryIndexDirty();
@@ -492,6 +494,7 @@ void WebDAVHandler::handleDelete(WebServer& s) {
     // RFC 4918 §9.6.1: DELETE on a collection removes the whole tree. Refusing
     // a non-empty one left clients unable to delete a folder at all.
     file.close();
+    sdFontSystem.noteFileChange(path.c_str());  // a delete that fails has still removed some files
     if (deletePathRecursive(std::string(path.c_str()))) {
       s.send(204);
     } else {
@@ -500,6 +503,7 @@ void WebDAVHandler::handleDelete(WebServer& s) {
   } else {
     file.close();
     if (removeBookFile(path.c_str())) {
+      sdFontSystem.noteFileChange(path.c_str());
       s.send(204);
     } else {
       s.send(500, "text/plain", "Failed to delete file");
@@ -577,7 +581,11 @@ void WebDAVHandler::handleMove(WebServer& s) {
   }
 
   const davfiles::Reply reply = davfiles::move(srcPath.c_str(), dstPath.c_str(), overwrite);
-  if (reply.status < 300) sleepImageChanged(dstPath.c_str());
+  if (reply.status < 300) {
+    sdFontSystem.noteFileChange(srcPath.c_str());
+    sdFontSystem.noteFileChange(dstPath.c_str());
+    sleepImageChanged(dstPath.c_str());
+  }
   s.send(reply.status, "text/plain", reply.text);
 }
 
@@ -607,6 +615,7 @@ void WebDAVHandler::handleCopy(WebServer& s) {
 
   const davfiles::Reply reply = davfiles::copy(srcPath.c_str(), dstPath.c_str(), overwrite);
   if (reply.status < 300) {
+    sdFontSystem.noteFileChange(dstPath.c_str());
     sleepImageChanged(dstPath.c_str());
     if (reply.status == 204) clearBookCache(dstPath.c_str());  // a copy of another file: a different book
     if (library::isLibraryBookFile(dstPath.c_str())) library::markLibraryIndexDirty();

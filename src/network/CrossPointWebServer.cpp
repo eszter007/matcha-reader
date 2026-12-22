@@ -1139,6 +1139,7 @@ static void finishUpload(CrossPointWebServer::UploadState& state) {
 
   // Drop what was built from an older copy of the file; the reading position stays.
   const String filePath = uploadDestPath(state);
+  sdFontSystem.noteFileChange(filePath.c_str());
   clearBookContentCache(filePath.c_str());
   sleepImageChanged(filePath.c_str());
   if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
@@ -1420,6 +1421,8 @@ void CrossPointWebServer::handleRename() const {
   const bool success = renamestate::renamePathWithState(itemPath.c_str(), newPath.c_str(), "WEB");
 
   if (success) {
+    sdFontSystem.noteFileChange(itemPath.c_str());
+    sdFontSystem.noteFileChange(newPath.c_str());
     sleepImageChanged(newPath.c_str());
     LOG_DBG("WEB", "Renamed file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Renamed successfully");
@@ -1514,6 +1517,8 @@ void CrossPointWebServer::handleMove() const {
   const bool success = renamestate::movePathWithState(itemPath.c_str(), newPath.c_str(), "WEB");
 
   if (success) {
+    sdFontSystem.noteFileChange(itemPath.c_str());
+    sdFontSystem.noteFileChange(newPath.c_str());
     sleepImageChanged(newPath.c_str());
     LOG_DBG("WEB", "Moved file: %s -> %s", itemPath.c_str(), newPath.c_str());
     server->send(200, "text/plain", "Moved successfully");
@@ -1605,6 +1610,7 @@ void CrossPointWebServer::handleDelete() const {
     // Folders are removed with their contents, the same walk the on-device
     // browser uses -- it clears each book's reading cache as it goes.
     const bool success = deletePathRecursive(std::string(itemPath.c_str()));
+    sdFontSystem.noteFileChange(itemPath.c_str());  // a delete that fails has still removed some files
 
     if (!success) {
       failedItems += itemPath + " (deletion failed); ";
@@ -2387,6 +2393,7 @@ void CrossPointWebServer::finishWsUpload(const uint8_t num) {
 
   // Drop what was built from an older copy of the file; the reading position stays.
   const String filePath = wsUploadFilePath();
+  sdFontSystem.noteFileChange(filePath.c_str());
   clearBookContentCache(filePath.c_str());
   sleepImageChanged(filePath.c_str());
   if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();

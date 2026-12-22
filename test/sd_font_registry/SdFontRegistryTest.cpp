@@ -229,6 +229,15 @@ TEST_F(SdFontRegistryTest, ScannedFontPathsAreFoundInAnyCase) {
   EXPECT_FALSE(SdCardFontRegistry::isInFontRoot("/fonts/Bitter/old/Bitter_14.cpfont"));
 }
 
+TEST_F(SdFontRegistryTest, AChangeOfAFontFolderIsAChangeOfFonts) {
+  for (const char* path : {"/fonts", "/.Fonts", "/fonts/Bitter", "/.fonts/Bitter/Bitter_14.cpfont", "/fonts/a.ttf"}) {
+    EXPECT_TRUE(SdCardFontRegistry::touchesFonts(path)) << path;
+  }
+  for (const char* path : {"/", "/books/a.epub", "/fontsx", "/books/fonts"}) {
+    EXPECT_FALSE(SdCardFontRegistry::touchesFonts(path)) << path;
+  }
+}
+
 TEST_F(SdFontRegistryTest, FilePathReportsTruncation) {
   fake::add("/.fonts/Bitter/Bitter_14.cpfont");
   ASSERT_TRUE(registry.discover());

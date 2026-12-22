@@ -137,6 +137,10 @@ bool SdCardFontRegistry::isInFontRoot(const char* path) {
   return false;
 }
 
+bool SdCardFontRegistry::touchesFonts(const char* path) {
+  return strcasecmp(path, FONTS_DIR_HIDDEN) == 0 || strcasecmp(path, FONTS_DIR_VISIBLE) == 0 || isInFontRoot(path);
+}
+
 bool SdCardFontRegistry::isReplaceInterrupted(const std::string& fontPath) {
   // Without the .part file, the .bak file is the user's own copy.
   if (!Storage.exists((fontPath + ".bak").c_str()) || !Storage.exists((fontPath + ".part").c_str())) return false;
