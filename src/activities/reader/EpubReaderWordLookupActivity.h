@@ -148,9 +148,6 @@ class EpubReaderWordLookupActivity final : public Activity {
   // after a font-cache reclaim. Reported as low memory instead of "no match", which would be a
   // false statement about the word.
   bool lowMemoryResult = false;
-  // Set when a lookup was actually defeated by the heap. Gates the pre-emptive font release in
-  // performLookup(), so the reload it causes is paid only after a real failure.
-  bool lastLookupHeapLimited = false;
   // Font memory for this session: the release at open, before scan slices and after a dropped read.
   japanese_lookup::HeapCare heapCare;
   bool selectPageDrawn = false;
@@ -330,9 +327,6 @@ class EpubReaderWordLookupActivity final : public Activity {
   const char* resultSource = nullptr;
   uint8_t resultDict = 0;  // DictIndex::DICT_* slot the entry came from (0 = none)
   std::string resultDictionaryLabel;
-  const char* dictionaryLabel() const {
-    return resultDictionaryLabel.empty() ? resultSource : resultDictionaryLabel.c_str();
-  }
   std::string resultHeadword;
   std::string resultDefinition;
   std::string resultReading;
@@ -371,7 +365,6 @@ class EpubReaderWordLookupActivity final : public Activity {
   // appendDict != 0: resultDefinition holds one further entry from that dictionary; its pages go
   // after the existing ones instead of replacing them.
   void splitDefinitionIntoSections(uint8_t appendDict = 0);
-  int scrollOffset = 0;  // lines scrolled within current entry
 
   // With word geometry the entry shows one page per source; without it, one text through which
   // reading on moves to the page's next word.
@@ -451,15 +444,10 @@ class EpubReaderWordLookupActivity final : public Activity {
   void appendSelectionEntry(DictEntry&& entry, size_t textOffset, size_t matchBytes);
   void countSelectionWord(size_t firstNew);
   std::string selectionMiningSentence(size_t section) const;
-  // While the walk runs, one page past the last entry says more is coming. It holds no section:
-  // the section vectors only ever hold entries.
-  bool loadingPageShown() const { return selectionWalk == SelectionWalk::Running && !sectionText.empty(); }
-  bool onLoadingPage() const { return loadingPageShown() && currentSection >= static_cast<int>(sectionText.size()); }
   std::atomic<bool> noMatchPopupPending{false};
   size_t currentAllGlyphIndex() const;
   std::string buildLookupText() const;
 
-  bool initialRenderDone = false;
   int fastRefreshCount = 0;
   static constexpr int kFullRefreshInterval = 10;
 };

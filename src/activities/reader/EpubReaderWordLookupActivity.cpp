@@ -740,7 +740,6 @@ void EpubReaderWordLookupActivity::enterDefinition() {
   // of what is drawn is left to the render task, which owns it: selectPageDrawn = false already
   // routes the next select render through the repaint branch, and that resets it there.
   selectPageDrawn = false;
-  initialRenderDone = false;
   // Set BEFORE the mode switch and left alone until performLookup() clears it: render() runs on
   // another task, and a frame landing in the gap would show "No match found" for a word whose
   // lookup has not started yet.
@@ -790,7 +789,6 @@ void EpubReaderWordLookupActivity::returnToSelect() {
   refreshCursorBoxes();
   refreshMarks();
   marksRequested = marksBuilt;  // the repaint draws them
-  initialRenderDone = false;
   fastRefreshCount = 0;
   requestUpdate();
 }
@@ -1648,7 +1646,6 @@ void EpubReaderWordLookupActivity::performLookup() {
     japanese_lookup::HeapCare::releaseAfterDrop(renderer, "WLA");
     performLookupImpl();
     lowMemoryResult = japanese_lookup::HeapCare::entryDropped(hasResult, hasText());
-    lastLookupHeapLimited = true;
     if (lowMemoryResult) {
       LOG_ERR("WLA", "Definition still unloadable after reclaim (maxAlloc=%u)", ESP.getMaxAllocHeap());
       // One text is shown as low memory, not as an empty entry.
@@ -1656,7 +1653,6 @@ void EpubReaderWordLookupActivity::performLookup() {
     }
   } else {
     lowMemoryResult = false;
-    lastLookupHeapLimited = false;
   }
   if (hasResult) lookupCounter.count(resultHeadword);
   lookupInFlight = false;
@@ -1688,7 +1684,6 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   retainedPrefixHead.clear();
   currentSection = 0;
   resultMatchLen = 0;
-  scrollOffset = 0;
 
   std::string text = buildLookupText();
   if (text.empty()) return;
@@ -1991,13 +1986,8 @@ void EpubReaderWordLookupActivity::stepSelectionWalk() {
   }
   const bool done = selectionPos >= end || selectionFull();
   if (done) {
-    RenderLock lock;  // render() must not see Done before the clamp below
+    RenderLock lock;
     selectionWalk = SelectionWalk::Done;
-    // A reader on the Loading page lands on the last entry.
-    if (!sectionText.empty() && currentSection >= static_cast<int>(sectionText.size())) {
-      currentSection = static_cast<int>(sectionText.size()) - 1;
-      scrollOffset = 0;
-    }
   }
   if (changed || done) requestUpdate();
 }
@@ -2045,7 +2035,6 @@ void EpubReaderWordLookupActivity::appendSelectionEntry(DictEntry&& entry, const
     selectionWords = MAX_SELECTION_WORDS;
     return;
   }
-  if (onLoadingPage()) scrollOffset = 0;  // the new entry takes the Loading page's place
   const size_t before = sectionText.size();
   span.firstSection = static_cast<uint16_t>(before);
   entry.headword.insert(0, kArrow);
@@ -2178,8 +2167,6 @@ bool EpubReaderWordLookupActivity::handleWaitingInput() {
   }
   return true;
 }
-
-// The neighbouring entry page: the next source in the paged view, the next word otherwise.
 
 // Split the merged definition into one piece per source. DictIndex joins the entries it merges
 // with "\n\n---\n", and the grammar entry is appended under its own "— Grammar: … —" heading;

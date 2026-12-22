@@ -71,7 +71,7 @@ struct EpubReaderWordLookupActivity {
   GfxRenderer renderer;
   bool paged = false;
   bool pagedDefinition() const { return paged; }
-  bool hasResult = false, lowMemoryResult = false, lastLookupHeapLimited = false, lookupInFlight = false;
+  bool hasResult = false, lowMemoryResult = false, lookupInFlight = false;
   SelectionWalk selectionWalk = SelectionWalk::NotStarted;
   std::vector<int> selectionSpans;
   std::string resultHeadword, resultDefinition;
@@ -107,7 +107,7 @@ int main() {
       fontReleases = 0;
       a.performLookup();
       assert(a.lookups == 1 && fontReleases == 0);
-      assert(a.hasResult && !a.lowMemoryResult && !a.lastLookupHeapLimited);
+      assert(a.hasResult && !a.lowMemoryResult);
     }
     // An entry dropped for heap is looked up again after the fonts are freed.
     {
