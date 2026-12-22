@@ -105,6 +105,20 @@ class GfxRendererTest : public testing::Test {
   GfxRenderer renderer{display};
 };
 
+TEST_F(GfxRendererTest, ScaledTextDrawsSmallCapsAsScaledCapitals) {
+  renderer.drawText(SCALED_FONT, 50, 50, "a", true, EpdFontFamily::SMALL_CAPS);
+  const Box box = ink();
+  // The capital A, 20 by 24, at 9/8 of 3/4.
+  EXPECT_EQ(box.width(), 17);
+  EXPECT_EQ(box.height(), 20);
+  EXPECT_EQ(renderer.getTextAdvanceX(SCALED_FONT, "a", EpdFontFamily::SMALL_CAPS), 17);
+}
+
+TEST_F(GfxRendererTest, ScaledSmallCapsAreMeasuredAsDrawn) {
+  renderer.drawText(SCALED_FONT, 50, 50, "Abba", true, EpdFontFamily::SMALL_CAPS);
+  EXPECT_NEAR(ink().width(), renderer.getTextAdvanceX(SCALED_FONT, "Abba", EpdFontFamily::SMALL_CAPS), 1);
+}
+
 // U+05B8 (qamats) is in no font here. The replacement glyph must not be stamped over the letter.
 TEST_F(GfxRendererTest, MarkTheFontLacksIsLeftOut) {
   for (const int font : {FONT, SCALED_FONT}) {

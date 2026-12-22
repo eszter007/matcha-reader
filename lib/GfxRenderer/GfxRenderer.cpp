@@ -1483,11 +1483,13 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
   int lastBaseTop = 0;
   int32_t prevAdvanceFP = 0;
   uint16_t prevScale = scale;
-  // SUP/SUB glyphs draw at half the word's scale, matching their halved advance.
+  // SUP/SUB glyphs draw at half the word's scale and small caps at 3/4 of it, matching their advances.
   const bool isSupSub = EpdFontFamily::isSupSub(style);
-  const auto glyphScale = [isSupSub](const uint16_t wordScale) -> uint16_t {
-    return isSupSub ? wordScale * scaledGlyph::SUP_SUB_SCALE_NUM / scaledGlyph::SUP_SUB_SCALE_DEN : wordScale;
+  const auto glyphScale = [isSupSub](const uint16_t wordScale, const bool smallCap) -> uint16_t {
+    if (isSupSub) return wordScale * scaledGlyph::SUP_SUB_SCALE_NUM / scaledGlyph::SUP_SUB_SCALE_DEN;
+    return smallCap ? wordScale * scaledGlyph::SMALL_CAPS_SCALE_NUM / scaledGlyph::SMALL_CAPS_SCALE_DEN : wordScale;
   };
+  uint16_t lastBaseScale = glyphScale(scale, false);  // the scale the last base glyph was drawn at
   // The pen is kept in 1/256 px and each advance enters it at its own glyph's scale, so it ends
   // at exactly the value this same walk reports as the width. Rounding each glyph's advance to a
   // pixel instead lets the errors add up: a long word drawn that way is several pixels wider than
@@ -1510,16 +1512,17 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
       const auto anchor = combiningMark::anchorFor(cp);
       const int raiseBy =
           combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
-      const uint16_t markScale = glyphScale(prevScale);
       const int combiningX = combiningMark::anchorOver(
-          anchor, lastBaseX, scaleSigned(lastBaseLeft, markScale), scaleSigned(lastBaseWidth, markScale),
-          scaleSigned(combiningGlyph->left, markScale), scaleSigned(combiningGlyph->width, markScale));
-      renderCharAtScale(*this, renderMode, font, cp, combiningX, yPos - scaleSigned(raiseBy, markScale), black, style,
-                        markScale);
+          anchor, lastBaseX, scaleSigned(lastBaseLeft, lastBaseScale), scaleSigned(lastBaseWidth, lastBaseScale),
+          scaleSigned(combiningGlyph->left, lastBaseScale), scaleSigned(combiningGlyph->width, lastBaseScale));
+      renderCharAtScale(*this, renderMode, font, cp, combiningX, yPos - scaleSigned(raiseBy, lastBaseScale), black,
+                        style, lastBaseScale);
       continue;
     }
 
-    if (!isShapedGlyph) cp = font.applyLigatures(cp, textCursor, style);
+    bool smallCap = false;
+    if (!isShapedGlyph) cp = smallCapCodepoint(cp, style, smallCap);
+    if (!isShapedGlyph && !smallCap) cp = font.applyLigatures(cp, textCursor, style);
     if (prevCp != 0) {
       const auto kernFP = kernUnlessShaped(font, prevCp, cp, style, shapedText);
       const int step = fp4::toPixel(prevAdvanceFP + kernFP);
@@ -1548,6 +1551,7 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
       shapedDx /= 2;
       shapedDy /= 2;
     }
+    if (smallCap) prevAdvanceFP = smallCapAdvanceFP(prevAdvanceFP);
     // What the font borrows from its fallback family (a companion's built-in Latin) is that
     // family's size, not the font's: it takes its own scale.
     if (faceScaled) {
@@ -1560,9 +1564,10 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
     } else {
       prevScale = scale;
     }
+    lastBaseScale = glyphScale(prevScale, smallCap);
     if (draw) {
       drawGlyphAtScale(*this, renderMode, resolvedFontId, font, cp, lastBaseX + scaleSigned(shapedDx, prevScale),
-                       yPos + scaleSigned(shapedDy, prevScale), black, style, glyphScale(prevScale));
+                       yPos + scaleSigned(shapedDy, prevScale), black, style, lastBaseScale);
     }
     prevCp = cp;
   }
