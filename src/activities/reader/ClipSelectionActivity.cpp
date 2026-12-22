@@ -700,10 +700,6 @@ void ClipSelectionActivity::loop() {
         touchDragPageEndIndex = -1;
         return;
       }
-      // After the handles: one under the action bar must still be draggable.
-      if (selectionGeometry::actionAt(actionRect(), BaseTheme::selectionActionWidths(renderer, actions_),
-                                      actions_.count, BaseTheme::SELECTION_ACTION_SLOT_GAP_PX, touchX, touchY) >= 0)
-        return;
       return;
     }
     const int hit = wordAt(touchX, touchY);
