@@ -6,7 +6,8 @@
 #include <string>
 
 // Writes a cover or thumbnail BMP. Unless finish() succeeds the file is removed, so a failed write or close, a
-// cancel or a conversion error leaves nothing that could pass for a cover.
+// cancel or a conversion error leaves nothing that could pass for a cover. For a file whose previous version must
+// survive a failed save use StagedFile.
 class CoverBmpFile {
  public:
   CoverBmpFile() = default;

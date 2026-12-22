@@ -489,12 +489,9 @@ bool CoverLibraryActivity::stepLibraryScan() {
     std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbH) + ".bmp";
     const uint32_t bookHash = static_cast<uint32_t>(std::hash<std::string>{}(book.path));
     const LibraryIndexEntry* indexed = findIndexEntry(bookHash);
-    // The index knows a thumb WAS produced; it cannot know the file is still there. Trusting the
-    // flag alone left three books on a test card with a cover the grid could never draw
-    // (idxOk=1, file absent) -- and because the shortcut below re-records its own claim, that
-    // state sustained itself across every later scan. hasCompleteBmp() opens the file once and reads
-    // its header, where thumbHeightValid() opens it twice. An empty or cut file does not pass: the
-    // grid would draw a placeholder for it and record the same flag again.
+    // The index only records that a thumb was made, so check the file: a missing, empty or cut one must
+    // not pass, or this scan records the same flag again. hasCompleteBmp() opens it once,
+    // thumbHeightValid() twice.
     const bool indexSaysThumbOk = indexed && (indexed->flags & INDEX_FLAG_HAS_THUMB) && indexed->fileSize == bookSize &&
                                   indexed->modifiedStamp == bookStamp &&
                                   indexed->thumbHeight == static_cast<uint16_t>(thumbH) &&

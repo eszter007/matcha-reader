@@ -1199,11 +1199,7 @@ std::string Epub::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].
 std::string Epub::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
 
 bool Epub::generateThumbBmp(int height, BmpConvertCancelFn shouldCancel, void* cancelCtx) const {
-  // Already generated, return true. Not exists(): every branch below opens the destination for
-  // writing before it knows the conversion will succeed, so a failed, cancelled or
-  // power-interrupted run leaves a 0-byte or truncated file. Answering "already generated" for
-  // that husk made the failure permanent AND invisible -- the caller drew a placeholder forever
-  // while this function reported success and never attempted the thumbnail again.
+  // Not exists(): a power cut during the conversion leaves an empty or cut file, which must be made again.
   const std::string thumbPath = getThumbBmpPath(height);
   if (FsHelpers::hasCurrentThumbBmp("EBP", thumbPath, THUMB_BMP_FORMAT)) return true;
   if (Storage.exists(thumbPath.c_str())) {

@@ -1,6 +1,7 @@
 #include "CoverBmpFile.h"
 
 #include <Logging.h>
+#include <Memory.h>
 
 bool CoverBmpFile::open(const char* module, const std::string& path) {
   this->path = path;
@@ -16,12 +17,18 @@ bool CoverBmpFile::put(const void* data, const size_t size) {
 }
 
 bool CoverBmpFile::copy(HalFile& source, bool (*const shouldCancel)(void* ctx), void* const cancelCtx) {
-  uint8_t buffer[128];
+  // Whole sectors: smaller pieces make the card's one cached sector change on every read and write.
+  constexpr size_t PIECE = 512;
+  const auto buffer = makeUniqueNoThrow<uint8_t[]>(PIECE);
+  if (!buffer) {
+    LOG_ERR("COVER", "OOM: %u bytes", static_cast<unsigned>(PIECE));
+    return false;
+  }
   size_t left = source.size();
   while (left > 0) {
     if (shouldCancel && shouldCancel(cancelCtx)) return false;
-    const int count = source.read(buffer, sizeof(buffer));
-    if (count <= 0 || static_cast<size_t>(count) > left || !put(buffer, count)) return false;
+    const int count = source.read(buffer.get(), PIECE);
+    if (count <= 0 || static_cast<size_t>(count) > left || !put(buffer.get(), count)) return false;
     left -= count;
   }
   return ok;
