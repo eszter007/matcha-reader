@@ -28,6 +28,7 @@ class StatsTest : public ::testing::Test {
  protected:
   void SetUp() override {
     testRoot() = tempDir_.path().string();
+    HalFileTest::reset();
     ASSERT_TRUE(std::filesystem::create_directories(testRoot() + "/system"));
     READING_STATS_STORE = ReadingStatsStore{};
   }
@@ -1404,6 +1405,22 @@ TEST_F(StatsTest, TwoGoneBooksOfTheSameNameAreNotGuessed) {
   BookStats b;
   ASSERT_TRUE(b.load("/three/a.epub"));
   EXPECT_EQ(b.getSessions(), 1u);
+}
+
+// --- Saves that fail or are cut off ----------------------------------------------------------
+
+// Without a finished temp file the previous stats come back, not an empty history.
+TEST_F(StatsTest, UnfinishedStatsTempGivesThePreviousStats) {
+  auto& s = READING_STATS_STORE;
+  s.addMinutes(Y, M, 1, 30);
+  ASSERT_TRUE(s.saveToFile());
+  const std::string bin = testRoot() + sdsystem::path("reading_stats.bin");
+  std::filesystem::copy_file(bin, bin + ".tmp");
+  std::filesystem::resize_file(bin + ".tmp", 8);
+  std::filesystem::rename(bin, bin + ".bak");
+  READING_STATS_STORE = ReadingStatsStore{};
+  ASSERT_TRUE(s.loadFromFile());
+  EXPECT_EQ(s.getTotalMinutes(), 30u);
 }
 
 TEST_F(StatsTest, BestDayIsTheDayWithTheMostMinutes) {

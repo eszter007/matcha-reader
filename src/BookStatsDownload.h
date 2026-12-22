@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "BookStats.h"
+#include "util/StagedFile.h"
 
 // This reader's per-book stats as the sync server holds them, saved by Refresh Stats for the books on the
 // card to take back when they are next loaded (BookStats::load). Keyed by filename, the one name a book
@@ -44,11 +45,9 @@ class Writer {
   void abort();
 
  private:
-  HalFile file;
-  std::string target;
+  StagedFile file;
   size_t countAt = 0;
   uint16_t count = 0;
-  bool ok = false;
 };
 
 // Called with a context pointer, a book and its days.

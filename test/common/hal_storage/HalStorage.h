@@ -30,15 +30,20 @@ inline std::string testRootPath(const char* path) { return testRoot() + path; }
 namespace HalFileTest {
 inline bool failNextWrite = false;
 inline bool failNextClose = false;
+inline bool failNextReplace = false;
 inline int readsUntilFailure = -1;  // -1: never
 inline int seeksUntilFailure = -1;
+inline void reset() {
+  failNextWrite = failNextClose = failNextReplace = false;
+  readsUntilFailure = seeksUntilFailure = -1;
+}
 inline bool fails(int& callsLeft) { return callsLeft >= 0 && callsLeft-- == 0; }
 }  // namespace HalFileTest
 
 class HalFile {
  public:
   HalFile() = default;
-  explicit HalFile(std::FILE* file) : file_(file) {}
+  explicit HalFile(std::FILE* file, std::string name = {}) : file_(file), name_(std::move(name)) {}
   HalFile(DIR* dir, std::string path) : dir_(dir), dirPath_(std::move(path)) {}
   HalFile(HalFile&& other) noexcept { *this = std::move(other); }
   HalFile& operator=(HalFile&& other) noexcept {
@@ -46,6 +51,7 @@ class HalFile {
     file_ = std::exchange(other.file_, nullptr);
     dir_ = std::exchange(other.dir_, nullptr);
     dirPath_ = std::move(other.dirPath_);
+    name_ = std::move(other.name_);
     return *this;
   }
   HalFile(const HalFile&) = delete;
@@ -118,6 +124,12 @@ class HalFile {
   explicit operator bool() const { return file_ || dir_; }
 
   bool isDirectory() const { return dir_ != nullptr; }
+  // The name of a file from openNextFile(). 0 when it does not fit, as in SdFat.
+  size_t getName(char* name, size_t len) const {
+    if (name_.empty() || name_.size() >= len) return 0;
+    name[name_.copy(name, len - 1)] = '\0';
+    return name_.size();
+  }
   // The next entry of a folder from HalStorage::open(): files open for reading, folders as folders.
   HalFile openNextFile() {
     if (!dir_) return HalFile();
@@ -126,7 +138,7 @@ class HalFile {
       if (name == "." || name == "..") continue;
       const std::string full = dirPath_ + "/" + name;
       if (DIR* sub = opendir(full.c_str())) return HalFile(sub, full);
-      if (std::FILE* file = std::fopen(full.c_str(), "rb")) return HalFile(file);
+      if (std::FILE* file = std::fopen(full.c_str(), "rb")) return HalFile(file, name);
     }
     return HalFile();
   }
@@ -135,6 +147,7 @@ class HalFile {
   std::FILE* file_ = nullptr;
   DIR* dir_ = nullptr;
   std::string dirPath_;
+  std::string name_;
 };
 
 class HalStorage {
@@ -180,9 +193,24 @@ class HalStorage {
   bool rename(const char* from, const char* to) {
     return std::rename(testRootPath(from).c_str(), testRootPath(to).c_str()) == 0;
   }
+  // The same steps as SDCardManager.
+  bool recoverWrittenFile(const char* path) {
+    const std::string backup = std::string(path) + ".bak";
+    if (!exists(backup.c_str())) return true;
+    if (exists(path) && !remove(path)) return false;
+    return rename(backup.c_str(), path);
+  }
   bool replaceFile(const char* tmpPath, const char* path) {
-    remove(path);
-    return rename(tmpPath, path);
+    if (!recoverWrittenFile(path)) return false;
+    const std::string backup = std::string(path) + ".bak";
+    const bool previous = exists(path);
+    if (previous && !rename(path, backup.c_str())) return false;
+    if (HalFileTest::failNextReplace || !rename(tmpPath, path)) {
+      HalFileTest::failNextReplace = false;
+      if (previous) recoverWrittenFile(path);
+      return false;
+    }
+    return !previous || remove(backup.c_str());
   }
 
  private:

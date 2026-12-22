@@ -74,69 +74,46 @@ std::string newPath() { return sdsystem::path("bookstats_download.new"); }
 std::string path() { return sdsystem::path("bookstats_download.bin"); }
 
 bool Writer::begin(const std::string& path, const bool increment) {
-  target = path;
-  const std::string tmp = target + ".part";
-  ok = Storage.openFileForWrite("BKDL", tmp.c_str(), file);
-  if (!ok) return false;
+  if (!file.open("BKDL", path, path + ".part")) return false;
   uint8_t head[HEADER_BYTES];
   memcpy(head, MAGIC, 4);
   head[4] = VERSION;
   head[5] = increment ? FLAG_INCREMENT : 0;
-  ok = file.write(head, sizeof(head)) == sizeof(head);
-  return ok;
+  return file.put(head, sizeof(head));
 }
 
 bool Writer::beginBook(const uint32_t hash, const bool finished, const uint32_t sessions, const char* language) {
-  if (!ok) return false;
   const size_t langLen = language ? strnlen(language, MAX_LANGUAGE) : 0;
   uint8_t head[10];
   putU32(head, hash);
   head[4] = finished ? 1 : 0;
   putU32(head + 5, sessions);
   head[9] = static_cast<uint8_t>(langLen);
-  ok = file.write(head, sizeof(head)) == sizeof(head) &&
-       (langLen == 0 || file.write(reinterpret_cast<const uint8_t*>(language), langLen) == langLen);
+  if (!file.put(head, sizeof(head)) || !file.put(language, langLen)) return false;
   // The day count is patched in by endBook(), once the days are counted.
   countAt = file.position();
   count = 0;
   const uint8_t zero[2] = {0, 0};
-  ok = ok && file.write(zero, 2) == 2;
-  return ok;
+  return file.put(zero, 2);
 }
 
 bool Writer::addDay(const BookDay& day) {
-  if (!ok || count >= BookStats::MAX_DAYS) return ok;  // past the limit BookStats keeps: dropped
+  if (count >= BookStats::MAX_DAYS) return true;  // past the limit BookStats keeps: dropped
   uint8_t rec[DAY_BYTES];
   statsrecords::putDay(rec, day);
-  ok = file.write(rec, DAY_BYTES) == DAY_BYTES;
   count++;
-  return ok;
+  return file.put(rec, DAY_BYTES);
 }
 
 bool Writer::endBook() {
-  if (!ok) return false;
-  const size_t end = file.position();
   uint8_t n[2];
   putU16(n, count);
-  ok = file.seek(countAt) && file.write(n, 2) == 2 && file.seek(end);
-  return ok;
+  return file.patch(countAt, n, 2);
 }
 
-bool Writer::commit() {
-  const std::string tmp = target + ".part";
-  ok = file.close() && ok;
-  if (!ok) {
-    Storage.remove(tmp.c_str());
-    return false;
-  }
-  return Storage.replaceFile(tmp.c_str(), target.c_str());
-}
+bool Writer::commit() { return file.commit(); }
 
-void Writer::abort() {
-  file.close();
-  Storage.remove((target + ".part").c_str());
-  ok = false;
-}
+void Writer::abort() { file.drop(); }
 
 bool forEach(const std::string& file, std::vector<BookDay>& days, void* ctx, const BookFn fn) {
   HalFile f;
