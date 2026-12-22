@@ -3,16 +3,12 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <strings.h>
-
-#include <cstring>
 
 #include "ParserRules.h"
 
-void collectHtmlClasses(const std::string& path, std::vector<std::string>& out, const size_t maxOut) {
-  out.clear();
+bool collectHtmlClasses(const std::string& path, CssClassFilter& out) {
   HalFile f;
-  if (!HalStorage::getInstance().openFileForRead("SCT", path, f)) return;
+  if (!HalStorage::getInstance().openFileForRead("SCT", path, f)) return false;
   constexpr char NEEDLE[] = "class=";
   constexpr size_t NLEN = sizeof(NEEDLE) - 1;
   constexpr size_t READ_CHUNK = 512;
@@ -23,28 +19,23 @@ void collectHtmlClasses(const std::string& path, std::vector<std::string>& out, 
   auto buf = makeUniqueNoThrow<uint8_t[]>(READ_CHUNK);
   if (!buf) {
     LOG_ERR("SCT", "OOM: %u bytes for class scan", static_cast<unsigned>(READ_CHUNK));
-    return;  // out stays empty: the caller then loads the CSS cache unfiltered, as before
+    return false;
   }
   size_t matched = 0;
   bool afterName = false;  // class= was read: a quote opens the value
   char quote = 0;          // the quote that ends the value being read, 0 outside one
-  std::string token;
-  auto commit = [&]() {
-    if (token.empty()) return;
-    for (const auto& u : out) {
-      if (u.size() == token.size() && strcasecmp(u.c_str(), token.c_str()) == 0) {
-        token.clear();
-        return;
-      }
-    }
-    if (out.size() < maxOut) out.push_back(token);
-    token.clear();
+  bool inName = false;
+  uint32_t nameHash = CssClassFilter::HASH_START;
+  const auto commit = [&]() {
+    if (inName) out.add(nameHash);
+    inName = false;
+    nameHash = CssClassFilter::HASH_START;
   };
   // Signed: HalFile::read() returns -1 on a read error, and an unsigned n would turn
   // that into 0xFFFFFFFF -- passing the `> 0` test and sending the inner loop 4 GB
   // past a 512-byte buffer.
   int n;
-  while ((n = f.read(buf.get(), READ_CHUNK)) > 0 && out.size() < maxOut) {
+  while ((n = f.read(buf.get(), READ_CHUNK)) > 0) {
     for (int i = 0; i < n; i++) {
       const char c = static_cast<char>(buf[i]);
       if (quote != 0) {
@@ -53,11 +44,14 @@ void collectHtmlClasses(const std::string& path, std::vector<std::string>& out, 
           quote = 0;
         } else if (parser_rules::isHtmlSpace(c)) {
           commit();
-        } else if (token.size() < 48) {
-          token.push_back(c);
+        } else {
+          inName = true;
+          nameHash = CssClassFilter::hashStep(nameHash, c);
         }
         continue;
       }
+      // XML allows white space round the equals sign.
+      if ((afterName || matched == NLEN - 1) && parser_rules::isHtmlSpace(c)) continue;
       if (afterName) {
         afterName = false;
         if (c == '"' || c == '\'') {
@@ -79,10 +73,8 @@ void collectHtmlClasses(const std::string& path, std::vector<std::string>& out, 
     }
   }
   if (n < 0) {
-    // A partial list is worse than none: the caller filters the CSS cache on it, so
-    // missing classes drop rules and the chapter gets cached UNSTYLED -- one bad read
-    // frozen into a permanent layout. Fall back to unfiltered, as the OOM path does.
-    LOG_ERR("SCT", "class scan read failed, discarding partial list: %s", path.c_str());
-    out.clear();
+    LOG_ERR("SCT", "class scan read failed: %s", path.c_str());
+    return false;
   }
+  return true;
 }

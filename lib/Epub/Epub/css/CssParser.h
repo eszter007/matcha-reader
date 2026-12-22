@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "CssClassFilter.h"
 #include "CssSelector.h"
 #include "CssStyle.h"
 
@@ -253,14 +254,13 @@ class CssParser {
    * Load CSS rules from a cache file.
    * Clears any existing rules before loading.
    * usedClasses (optional): class names actually present in the chapter being built. When set,
-   * class-based selectors whose class is not in the list are skipped -- the full EBPAJ template
+   * class-based selectors whose class is not among them are skipped -- the full EBPAJ template
    * defines hundreds of utility-class variants per writing mode, and materializing all of them
    * (observed: the 1500-rule cap) cannot fit in a mid-session heap, while a single chapter uses
    * a few dozen. Tag-type selectors are always loaded.
    * @return true if cache was loaded successfully
    */
-  bool loadFromCache(const std::vector<std::string>* usedClasses = nullptr,
-                     const StylesheetFilter* stylesheets = nullptr);
+  bool loadFromCache(const CssClassFilter* usedClasses = nullptr, const StylesheetFilter* stylesheets = nullptr);
 
   /**
    * Structurally validate the cache file WITHOUT materializing the rule map. Book open only

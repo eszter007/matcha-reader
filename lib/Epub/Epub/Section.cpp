@@ -279,7 +279,9 @@ namespace {
 //       own ("A man"), one byte after the drop cap's style. Letter spacing counts once for every character:
 //       lines move. The tap areas of links lie on their words with furigana off and beside enlarged words.
 //       An inline-block box holds an enlarged last word.
-constexpr uint8_t SECTION_FILE_VERSION = 136;
+// v137: a chapter with over 64 class names, or one longer than 48 characters, keeps the CSS rules of all its
+//       classes. Lines move. Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 137;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -635,13 +637,16 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
       // scan its class attributes and filter the cache load on them. The full EBPAJ table
       // (observed at the 1500-rule cap) cannot fit mid-session; a chapter's own vocabulary is
       // a few dozen classes.
-      std::vector<std::string> usedClasses;
-      collectHtmlClasses(ctx->html.path(), usedClasses, 64);
-      LOG_DBG("SCT", "%u distinct classes in chapter html", static_cast<unsigned>(usedClasses.size()));
+      // Heap, not stack: the filter is 512 bytes, freed once the rules are loaded.
+      auto usedClasses = makeUniqueNoThrow<CssClassFilter>();
+      if (!usedClasses || !collectHtmlClasses(ctx->html.path(), *usedClasses)) {
+        LOG_ERR("SCT", "No class list for this chapter; loading the CSS unfiltered");
+        usedClasses.reset();
+      }
       // ...and only the stylesheets it links: rules from a stylesheet meant for other pages (an
       // image page's centred body) must not apply here.
       const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(ctx->html.path(), localPath);
-      if (!ctx->cssParser->loadFromCache(&usedClasses, &stylesheets)) {
+      if (!ctx->cssParser->loadFromCache(usedClasses.get(), &stylesheets)) {
         LOG_ERR("SCT", "Failed to load CSS from cache");
         // Low heap is the one failure where retrying can succeed: the cache file is VALID, the
         // rule table just doesn't fit right now. Building anyway would persist this chapter

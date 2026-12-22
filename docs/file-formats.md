@@ -180,6 +180,12 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 
 ## `section.bin`
 
+### Version 137 (fork numbering)
+
+Binary layout unchanged. A chapter gets the CSS rules of all the classes it uses. With more than 64 different class
+names, or a name longer than 48 characters, rules were missing and the chapter was saved without them. Cached pages
+are rebuilt.
+
 ### Version 136 (fork numbering)
 
 The drop cap trailer of every text block ends with a `u8`: 1 when the letter starts the first word of the text ("T" of

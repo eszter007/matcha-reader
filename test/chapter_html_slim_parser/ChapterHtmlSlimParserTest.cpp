@@ -2717,7 +2717,7 @@ TEST(HtmlClassScan, FindsClassAttributesInCapitals) {
     const std::string html = "<P CLASS=\"Bold wide\">a</P><p class=\"x\">b</p><p Class=\"bold\">c</p>";
     out.write(reinterpret_cast<const uint8_t*>(html.data()), html.size());
   }
-  std::vector<std::string> classes;
-  collectHtmlClasses(path, classes, 64);
-  EXPECT_EQ(classes, (std::vector<std::string>{"Bold", "wide", "x"}));
+  CssClassFilter classes;
+  ASSERT_TRUE(collectHtmlClasses(path, classes));
+  for (const char* name : {"bold", "wide", "x"}) EXPECT_TRUE(classes.mayContain(name)) << name;
 }

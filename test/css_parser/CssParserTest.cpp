@@ -525,6 +525,27 @@ TEST_F(CssParserTest, DiscardedAppendLeavesThePreviousCacheIntact) {
   EXPECT_TRUE(style.defined.textAlign);
 }
 
+// A chapter with many classes keeps the rules of all of them, and skips the rules of classes it does not use.
+TEST_F(CssParserTest, AChapterWithManyClassesKeepsAllItsRules) {
+  {
+    CssParser writer(cachePath());
+    std::string css;
+    for (int i = 0; i < 300; i++)
+      css += ".Used" + std::to_string(i) + ", .other" + std::to_string(i) + " { margin-left: 1px; }\n";
+    ASSERT_TRUE(loadCss(writer, css));
+    ASSERT_TRUE(writer.saveToCache());
+  }
+  CssClassFilter usedClasses;
+  for (int i = 0; i < 300; i++) usedClasses.add(CssClassFilter::hash("used" + std::to_string(i)));
+  CssParser reader(cachePath());
+  ASSERT_TRUE(reader.loadFromCache(&usedClasses));
+  for (int i = 0; i < 300; i++) {
+    EXPECT_TRUE(reader.resolveStyle("p", "used" + std::to_string(i)).hasMarginLeft()) << i;
+  }
+  // A few of the 300 others can pass the filter.
+  EXPECT_LT(reader.ruleCount(), 330u);
+}
+
 // A chapter that uses more different styles than the store holds keeps the first ones. The later rules that repeat a
 // stored style still fit.
 TEST_F(CssParserTest, AChapterWithTooManyStylesLoadsWithTheFirstOnes) {
@@ -724,7 +745,8 @@ TEST_F(CssParserTest, FirstLetterRuleSurvivesTheFilteredCacheRoundTrip) {
   }
 
   CssParser reader(cachePath());
-  const std::vector<std::string> usedClasses = {"opener"};
+  CssClassFilter usedClasses;
+  usedClasses.add(CssClassFilter::hash("opener"));
   ASSERT_TRUE(reader.loadFromCache(&usedClasses));
 
   CssLength size;

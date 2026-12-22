@@ -1984,11 +1984,7 @@ bool CssParser::validateCache() const {
 // "v|" record's fields override the unscoped ones per property); "h|"-scoped rules are the
 // horizontal engine's business (resolveStyle). No rule map is materialized.
 uint32_t CssParser::blockSelectorHash(const char* s, const size_t len) {
-  uint32_t h = 2166136261u;
-  for (size_t i = 0; i < len; i++) {
-    h ^= static_cast<uint8_t>(std::tolower(static_cast<unsigned char>(s[i])));
-    h *= 16777619u;
-  }
+  const uint32_t h = CssClassFilter::hash({s, len});
   return h == 0 ? 1 : h;  // 0 is the "any tag" / "no class" marker
 }
 
@@ -2808,7 +2804,7 @@ bool CssParser::endCacheAppend(const bool discard) {
   return true;
 }
 
-bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const StylesheetFilter* stylesheets) {
+bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const StylesheetFilter* stylesheets) {
   cacheLoadFailedForHeap_ = false;
   if (cachePath.empty()) {
     return false;
@@ -2955,15 +2951,7 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
         const size_t end = sel.find_first_of(" >");
         const std::string_view compound = sel.substr(0, end);
         if (const size_t dot = compound.find('.'); dot != std::string_view::npos) {
-          const std::string_view cls = compound.substr(dot + 1);
-          bool used = false;
-          for (const auto& u : *usedClasses) {
-            if (u.size() == cls.size() && strncasecmp(u.c_str(), cls.data(), cls.size()) == 0) {
-              used = true;
-              break;
-            }
-          }
-          if (!used) {
+          if (!usedClasses->mayContain(compound.substr(dot + 1))) {
             allClassesUsed = false;
             break;
           }
