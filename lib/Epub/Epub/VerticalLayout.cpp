@@ -1360,9 +1360,9 @@ struct VerticalParsedText::LayoutCursor {
     // A list in a table cell goes on below the cell before it.
     const bool afterMarker = !page.glyphs.empty() && page.glyphs.back().column == column &&
                              page.glyphs.back().renderKind == VerticalGlyph::ListMarker;
-    if (!afterMarker && columnUsed() && row > markerRow) {
-      if (rowsLeft() > listMarkerRows(marker)) {
-        markerRow = row;
+    if (!afterMarker && columnUsed()) {
+      markerRow = std::max<int>(markerRow, row);
+      if (rowsLeft() - (markerRow - row) > listMarkerRows(marker)) {
         textRow = std::max(textRow, markerRow + listMarkerRows(marker));
       } else {
         nextColumn();
@@ -1370,7 +1370,12 @@ struct VerticalParsedText::LayoutCursor {
         markerRow = std::max(0, textRow - listMarkerRows(marker));
       }
     }
-    setRow(static_cast<uint16_t>(markerRow));
+    if (!page.glyphs.empty() && page.glyphs.back().column == column) {
+      // Counted from the cell after that text, which can be of another size. May go back a row.
+      advanceRows(markerRow - row);
+    } else {
+      setRow(static_cast<uint16_t>(markerRow));
+    }
     char text[ListMarker::TEXT_SIZE];
     marker.format(text);
     // Digits, letters, a roman numeral or a bullet take one cell, a CJK marker a cell for each character. One longer
@@ -1379,7 +1384,7 @@ struct VerticalParsedText::LayoutCursor {
     bool wrapped = false;
     for (size_t at = 0, step = 0; at < length; at += step) {
       step = marker.isCjk() ? utf8CharLength(static_cast<unsigned char>(text[at])) : length - at;
-      if (at > 0) setRow(static_cast<uint16_t>(row + 1));
+      if (at > 0) advanceRows(1);
       if (at > 0 && rowsLeft() <= 0) {
         breakColumn();
         wrapped = true;
@@ -1397,7 +1402,7 @@ struct VerticalParsedText::LayoutCursor {
       pushGlyph(page, g, std::string(text + at, step));
     }
     if (wrapped) textRow = std::max<int>(row + 2, columnStartRow(true));
-    setRow(static_cast<uint16_t>(textRow));
+    advanceRows(textRow - row);
     idx++;
     return true;
   }

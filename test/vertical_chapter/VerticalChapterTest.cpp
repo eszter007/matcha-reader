@@ -1152,3 +1152,43 @@ TEST_F(VerticalChapter, AMarkerLongerThanTheColumnWraps) {
     for (const VerticalGlyph& g : section->getPage(i)->glyphs) EXPECT_LT(g.row, 5);
   }
 }
+
+// The markers and texts of every page follow each other down the column. The number of markers.
+int expectNoOverlap(const VerticalSection& section, const int height) {
+  int markers = 0;
+  for (int p = 0; p < section.pageCount; p++) {
+    const VerticalPage& page = *section.getPage(p);
+    for (size_t i = 0; i < page.glyphs.size(); i++) {
+      const VerticalGlyph& g = page.glyphs[i];
+      markers += g.renderKind == VerticalGlyph::ListMarker;
+      EXPECT_LE(g.y + glyphCellPx(g, 20), height);
+      if (i == 0 || page.glyphs[i - 1].column != g.column) continue;
+      const VerticalGlyph& above = page.glyphs[i - 1];
+      EXPECT_GE(g.y, above.y + glyphCellPx(above, 20)) << "glyph " << i;
+    }
+  }
+  return markers;
+}
+
+// A list in a table cell goes on below the text of the cell before it, also when that text has another size.
+TEST_F(VerticalChapter, AListMarkerStaysBelowLargerText) {
+  viewportHeight = 400;
+  const std::pair<const char*, int> lists[] = {
+      {"<ul><li>梨</li></ul>", 1},
+      {"<ol><li>梨<ol><li>桃</li></ol></li></ol>", 2},
+      {"<ul><li><ol style=\"list-style-type:japanese-informal\" start=\"11\"><li>桃</li></ol></li></ul>", 3}};
+  int books = 0;
+  for (const char* size : {"0.5em", "1em", "1.5em", "2em", "3em"}) {
+    for (const auto& [list, markers] : lists) {
+      std::string text;
+      for (int count = 1; count <= 6; count++) {
+        SCOPED_TRACE(std::string(size) + " x" + std::to_string(count) + " " + list);
+        cacheName = std::to_string(books++);
+        text += "大";
+        build("<table><tr><td><span class=\"z\">" + text + "</span></td><td>" + list + "</td></tr></table>",
+              std::string(".z{font-size:") + size + "}");
+        EXPECT_EQ(expectNoOverlap(*section, viewportHeight), markers);
+      }
+    }
+  }
+}

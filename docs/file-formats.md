@@ -870,7 +870,8 @@ its own first letter. Every part had the offset of the phrase, so a highlight of
 words of the phrase when the font size changed. A page that starts with such a part starts at that offset. A space
 before a sideways word is not counted as its first letter. A character in a larger CSS size that does not fit the
 rest of its column starts the next one, and an opening bracket before it moves with it: it stuck out below the
-column. Cached chapters are laid out again.
+column. The marker of a list in a table cell starts below the text of the cell before it when that text has another
+size: it was drawn over larger text. Cached chapters are laid out again.
 
 ### Version 175
 
