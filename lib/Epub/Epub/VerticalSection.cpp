@@ -450,9 +450,9 @@ struct TextExtractor {
     const uint8_t rows = itemCount > 0 ? items[itemCount - 1].rows : 0;
     return tableRowOpen && itemCount == itemsOutsideTable ? rows + 1 : rows;
   }
-  void openListItem(const char* name, const char** atts) {
+  void openListItem(const std::optional<CssListStyleType> type, const char** atts) {
     if (itemCount == ListMarkers::MAX_NESTING) return;
-    const ListMarker marker = listMarkers.nextItem(resolveListType(name, atts), parser_rules::attribute(atts, "value"));
+    const ListMarker marker = listMarkers.nextItem(type, parser_rules::attribute(atts, "value"));
     // Items without a marker keep the text edge of the list, but a nested one still steps in.
     const int step = marker.visible() ? VerticalParsedText::listMarkerRows(marker) : (itemCount > 0 ? 1 : 0);
     const auto rows = static_cast<uint8_t>(currentListRows() + step);
@@ -481,18 +481,6 @@ struct TextExtractor {
       appendRun(std::move(run));
     }
     if (itemCount <= itemsOutsideTable) pushTableMarks(textOffset);
-  }
-  // This element's own list-style-type: its rules, then its style="" over them.
-  std::optional<CssListStyleType> resolveListType(const char* name, const char** atts) const {
-    std::optional<CssListStyleType> type;
-    if (blockStyles) {
-      forEachRule(name, atts, [&type](const CssParser::VerticalBlockStyle& style) {
-        if (style.listType()) type = style.listType();
-      });
-    }
-    CssParser::VerticalBlockStyle own;
-    if (inlineBlockStyle(atts, own) && own.listType()) type = own.listType();
-    return type;
   }
   int boxOpenedAtDepth = -1;
   // Whether the open styled block has had any text yet. Until it has, styled elements nested in it
@@ -659,86 +647,12 @@ struct TextExtractor {
   void closeWhiteSpaceAt(int depth) {
     if (whiteSpaceCount > 0 && whiteSpaceOpenedAt[whiteSpaceCount - 1] - 1 == depth) whiteSpaceCount--;
   }
-  // This element's own white-space, as resolveFontSlot() finds its slot. A <pre> keeps the spaces unless a
-  // rule says otherwise. Nothing when it inherits.
-  std::optional<CssWhiteSpace> resolveWhiteSpace(const char* name, const char** atts) const {
-    std::optional<CssWhiteSpace> whiteSpace;
-    if (strcasecmp(name, "pre") == 0) whiteSpace = CssWhiteSpace::Pre;
-    if (blockStyles) {
-      forEachRule(name, atts, [&whiteSpace](const CssParser::VerticalBlockStyle& style) {
-        if (style.whiteSpace()) whiteSpace = style.whiteSpace();
-      });
-    }
-    CssParser::VerticalBlockStyle own;
-    if (inlineBlockStyle(atts, own) && own.whiteSpace()) whiteSpace = own.whiteSpace();
-    return whiteSpace;
-  }
-  // This element's own font-family slot, as resolveFontScale() finds its size; 0 when none sets it.
-  uint8_t resolveFontSlot(const char* name, const char** atts) const {
-    uint8_t slot = 0;
-    if (blockStyles && !blockStyles->empty()) {
-      const uint32_t tagHash = CssParser::blockSelectorHash(name, strlen(name));
-      for (const auto& rule : *blockStyles) {
-        if (rule.style.fontSlot == 0 || (rule.tagHash != 0 && rule.tagHash != tagHash)) continue;
-        if (rule.classHash != 0 && !hasClassHash(atts, rule.classHash)) continue;
-        slot = rule.style.fontSlot;
-      }
-    }
-    CssParser::VerticalBlockStyle own;
-    if (inlineBlockStyle(atts, own) && own.fontSlot != 0) slot = own.fontSlot;
-    return slot;
-  }
   // The size in eighths of the body, snapped as horizontal text snaps it (fontScaleTagForScale).
   uint8_t currentScale8() const {
     const int32_t tag = fontScaleTagForScale(currentFontScale());
     return tag == 0 ? 8 : static_cast<uint8_t>(-tag / 32);
   }
-  // This element's own font-size: its rules, then its style="" over them. False when none sets it.
-  bool resolveFontScale(const char* name, const char** atts, float& scale, bool& ofParent) const {
-    bool found = false;
-    if (blockStyles && !blockStyles->empty()) {
-      const uint32_t tagHash = CssParser::blockSelectorHash(name, strlen(name));
-      for (const auto& rule : *blockStyles) {
-        if (rule.style.fontScale32 == 0 || (rule.tagHash != 0 && rule.tagHash != tagHash)) continue;
-        if (rule.classHash != 0 && !hasClassHash(atts, rule.classHash)) continue;
-        scale = rule.style.fontScale();
-        ofParent = rule.style.fontScaleOfParent;
-        found = true;
-      }
-    }
-    CssParser::VerticalBlockStyle own;
-    if (inlineBlockStyle(atts, own) && own.fontScale32 != 0) {
-      scale = own.fontScale();
-      ofParent = own.fontScaleOfParent;
-      found = true;
-    }
-    return found;
-  }
-
   bool hasEmphasis() const { return emphasisStack.active(); }
-
-  // This element's own font-weight: true for bold, false for normal, nothing when it inherits. Of its
-  // rules the most specific wins (tag.class over class over tag), then the later one; its style="" wins
-  // over them. Only font-weight weighs specificity, as horizontal text does; the other resolvers take the
-  // later rule.
-  std::optional<bool> resolveWeight(const char* name, const char** atts) const {
-    std::optional<bool> bold;
-    if (blockStyles && !blockStyles->empty()) {
-      const uint32_t tagHash = CssParser::blockSelectorHash(name, strlen(name));
-      int specificity = 0;
-      for (const auto& rule : *blockStyles) {
-        if (rule.style.weightPlus1 == 0 || (rule.tagHash != 0 && rule.tagHash != tagHash)) continue;
-        if (rule.classHash != 0 && !hasClassHash(atts, rule.classHash)) continue;
-        const int ruleSpecificity = (rule.tagHash != 0 ? 1 : 0) + (rule.classHash != 0 ? 2 : 0);
-        if (ruleSpecificity < specificity) continue;
-        specificity = ruleSpecificity;
-        bold = rule.style.bold();
-      }
-    }
-    CssParser::VerticalBlockStyle own;
-    if (inlineBlockStyle(atts, own) && own.bold()) bold = own.bold();
-    return bold;
-  }
 
   uint8_t currentStyle() const {
     uint8_t s = 0;
@@ -968,104 +882,61 @@ struct TextExtractor {
     }
   }
 
-  // Merge every matching styled-block entry for this element into params. Supports the selector
-  // forms the CSS map stores: "tag", ".class", "tag.class" (case-insensitive, class-attr token
-  // match). Returns true if anything matched.
-  bool resolveBlockStyle(const char* name, const char** atts, VerticalBlockParams& params) const {
-    bool matched = false;
-    if (blockStyles && !blockStyles->empty()) matched = resolveRules(name, atts, params);
-    // The element's own style="" goes over its rules.
-    CssParser::VerticalBlockStyle own;
-    if (inlineBlockStyle(atts, own) && own.any()) {
-      matched = true;
-      applyBlockStyle(own, params);
-    }
-    return matched;
+  // The declarations of a style="". A function of its own, so its CssStyle takes stack only while it runs.
+  [[gnu::noinline]] CssParser::VerticalBlockStyle inlineStyle(const char* declarations) const {
+    const auto style = CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle(declarations));
+    return embeddedStyle ? style : style.fontSlotOnly();
   }
 
-  bool resolveRules(const char* name, const char** atts, VerticalBlockParams& params) const {
-    bool matched = false;
-    forEachRule(name, atts, [&](const CssParser::VerticalBlockStyle& style) {
-      matched = true;
-      applyBlockStyle(style, params);
-    });
-    return matched;
-  }
-
-  // Calls visit(style) for each rule of blockStyles that matches the element, in order.
-  template <typename Visit>
-  void forEachRule(const char* name, const char** atts, Visit visit) const {
-    // The element's tag and class tokens, hashed once; rules match on the same hashes.
-    const uint32_t tagHash = CssParser::blockSelectorHash(name, strlen(name));
-    constexpr int MAX_CLASSES = 16;
-    uint32_t classHashes[MAX_CLASSES];
-    int classCount = 0;
-    parser_rules::forEachClass(atts, [&](const std::string_view cls) {
-      if (classCount < MAX_CLASSES) classHashes[classCount++] = CssParser::blockSelectorHash(cls.data(), cls.size());
-    });
-    for (const auto& rule : *blockStyles) {
-      if (rule.tagHash != 0 && rule.tagHash != tagHash) continue;
-      if (rule.classHash != 0 &&
-          std::find(classHashes, classHashes + classCount, rule.classHash) == classHashes + classCount) {
-        continue;
+  // What the book's CSS sets on this element itself: its rules in their order, then its style="" over them. Of the
+  // rules that set font-weight the most specific wins (tag.class over class over tag).
+  CssParser::VerticalBlockStyle resolveStyle(const char* name, const char** atts) const {
+    CssParser::VerticalBlockStyle style;
+    if (blockStyles && !blockStyles->empty()) {
+      // The element's tag and class names, hashed once; rules match on the same hashes.
+      const uint32_t tagHash = CssParser::blockSelectorHash(name, strlen(name));
+      constexpr int MAX_CLASSES = 16;
+      uint32_t classHashes[MAX_CLASSES];
+      int classCount = 0;
+      parser_rules::forEachClass(atts, [&](const std::string_view cls) {
+        if (classCount < MAX_CLASSES) classHashes[classCount++] = CssParser::blockSelectorHash(cls.data(), cls.size());
+      });
+      int weightSpecificity = 0;
+      for (const auto& rule : *blockStyles) {
+        if (rule.tagHash != 0 && rule.tagHash != tagHash) continue;
+        if (rule.classHash != 0 &&
+            std::find(classHashes, classHashes + classCount, rule.classHash) == classHashes + classCount) {
+          continue;
+        }
+        const uint8_t weight = style.weightPlus1;
+        style.apply(rule.style);
+        if (rule.style.weightPlus1 == 0) continue;
+        const int specificity = (rule.tagHash != 0 ? 1 : 0) + (rule.classHash != 0 ? 2 : 0);
+        if (specificity < weightSpecificity) {
+          style.weightPlus1 = weight;
+        } else {
+          weightSpecificity = specificity;
+        }
       }
-      visit(rule.style);
     }
+    if (const char* own = parser_rules::attribute(atts, "style"); own && *own) style.apply(inlineStyle(own));
+    return style;
   }
 
-  static void applyBlockStyle(const CssParser::VerticalBlockStyle& vs, VerticalBlockParams& params) {
-    if (vs.startEm > 0) params.startEm = vs.startEm;
-    if (vs.beforeEm > 0) params.beforeEm = vs.beforeEm;
-    if (vs.afterEm > 0) params.afterEm = vs.afterEm;
-    if (vs.hangEm > 0) params.hangEm = vs.hangEm;
-    if (vs.alignCenter || vs.alignEnd) {  // a later text-align replaces the earlier one
-      params.alignCenter = vs.alignCenter;
-      params.alignEnd = vs.alignEnd;
-    }
-    if (vs.blockAlign == CssParser::VERTICAL_BLOCK_CENTER) params.blockAlign = VerticalBlockParams::BlockAlign::Center;
-    if (vs.blockAlign == CssParser::VERTICAL_BLOCK_END) params.blockAlign = VerticalBlockParams::BlockAlign::End;
-    if (vs.borderEdges != 0) params.borderEdges = vs.borderEdges;
-  }
-
-  // The element's style="" attribute, as the vertical engine reads styles. False without one.
-  bool inlineBlockStyle(const char** atts, CssParser::VerticalBlockStyle& out) const {
-    for (int i = 0; atts && atts[i]; i += 2) {
-      if (strcasecmp(atts[i], "style") != 0 || !atts[i + 1] || !*atts[i + 1]) continue;
-      out = CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle(atts[i + 1]));
-      if (!embeddedStyle) out = out.fontSlotOnly();
-      return true;
-    }
-    return false;
-  }
-
-  // This element's own text-indent, in quarter ems (capped at the 7 bits a character carries). False
-  // when no rule sets it, so it inherits its parent's.
-  bool resolveIndent(const char* name, const char** atts, uint8_t& quarters) const {
-    const auto toQuarters = [](const float em) { return static_cast<uint8_t>(std::min(127.0f, em * 4 + 0.5f)); };
-    // The element's own style="" wins over its rules.
-    CssParser::VerticalBlockStyle own;
-    if (inlineBlockStyle(atts, own) && own.indentEm >= 0) {
-      quarters = toQuarters(own.indentEm);
-      return true;
-    }
-    if (!blockStyles || blockStyles->empty()) return false;
-    const uint32_t tagHash = CssParser::blockSelectorHash(name, strlen(name));
-    bool found = false;
-    for (const auto& rule : *blockStyles) {
-      if (rule.style.indentEm < 0 || (rule.tagHash != 0 && rule.tagHash != tagHash)) continue;
-      if (rule.classHash != 0 && !hasClassHash(atts, rule.classHash)) continue;
-      quarters = toQuarters(rule.style.indentEm);
-      found = true;
-    }
-    return found;
-  }
-
-  static bool hasClassHash(const char** atts, const uint32_t hash) {
-    bool found = false;
-    parser_rules::forEachClass(atts, [&](const std::string_view cls) {
-      found = found || CssParser::blockSelectorHash(cls.data(), cls.size()) == hash;
-    });
-    return found;
+  // The layout params of an element with this style.
+  static VerticalBlockParams blockParamsOf(const CssParser::VerticalBlockStyle& style) {
+    VerticalBlockParams params;
+    params.startEm = style.startEm;
+    params.beforeEm = style.beforeEm;
+    params.afterEm = style.afterEm;
+    params.hangEm = style.hangEm;
+    params.alignCenter = style.alignCenter;
+    params.alignEnd = style.alignEnd;
+    if (style.blockAlign == CssParser::VERTICAL_BLOCK_CENTER)
+      params.blockAlign = VerticalBlockParams::BlockAlign::Center;
+    if (style.blockAlign == CssParser::VERTICAL_BLOCK_END) params.blockAlign = VerticalBlockParams::BlockAlign::End;
+    params.borderEdges = style.borderEdges;
+    return params;
   }
 
   static void XMLCALL startElement(void* userData, const char* name, const char** atts) {
@@ -1095,9 +966,10 @@ struct TextExtractor {
       self->anchors->emplace_back(id, self->visibleTextOffset);
       self->anchorsPending++;
     }
+    const CssParser::VerticalBlockStyle style = self->resolveStyle(name, atts);
     if (self->boxOpenedAtDepth >= 0 && !self->boxHasText) {
-      VerticalBlockParams params;
-      if (self->resolveBlockStyle(name, atts, params) && params.any()) {
+      const VerticalBlockParams params = blockParamsOf(style);
+      if (params.any()) {
         LOG_DBG("VSC", "styled block merge: <%s> start=%.1f hang=%.1f edges=0x%X", name, params.startEm, params.hangEm,
                 params.borderEdges);
         if (self->mergedAtDepth < 0) {
@@ -1108,8 +980,8 @@ struct TextExtractor {
         if (self->sink && !self->table.isOpen()) self->sink->onBlockStyleSet(self->openParams);
       }
     } else if (self->boxOpenedAtDepth < 0) {
-      VerticalBlockParams params;
-      if (self->resolveBlockStyle(name, atts, params) && params.any()) {
+      const VerticalBlockParams params = blockParamsOf(style);
+      if (params.any()) {
         self->flushStyledElement(name);
         LOG_DBG(
             "VSC",
@@ -1136,13 +1008,14 @@ struct TextExtractor {
       self->flushParagraph();
       const bool ordered = strcasecmp(name, "ol") == 0;
       if (ordered || strcasecmp(name, "ul") == 0) {
-        self->listMarkers.open(self->elementDepth, ordered, self->resolveListType(name, atts),
-                               parser_rules::attribute(atts, "start"));
+        self->listMarkers.open(self->elementDepth, ordered, style.listType(), parser_rules::attribute(atts, "start"));
       } else if (strcasecmp(name, "li") == 0) {
-        self->openListItem(name, atts);
+        self->openListItem(style.listType(), atts);
       }
-      uint8_t quarters = 0;
-      if (self->indentCount < MAX_INDENT_LEVELS && self->resolveIndent(name, atts, quarters)) {
+      // Without a text-indent of its own the element keeps its parent's.
+      if (self->indentCount < MAX_INDENT_LEVELS && style.indentEm >= 0) {
+        // In quarter ems, capped at the 7 bits a character carries.
+        const auto quarters = static_cast<uint8_t>(std::min(127.0f, style.indentEm * 4 + 0.5f));
         // Text before it keeps the indent it was written under.
         if (quarters != self->currentIndent()) self->flushCurrentText();
         self->indentLevels[self->indentCount++] = {self->elementDepth, quarters};
@@ -1168,35 +1041,29 @@ struct TextExtractor {
     } else if (strcasecmp(name, "rp") == 0) {
       self->inRp = true;
     }
-    {
-      float scale = 0;
-      bool ofParent = false;
-      // Annotation size is fixed relative to its base, so <rt>/<rp> sizes are ignored.
-      if (!self->inRt && !self->inRp && self->fontScaleCount < MAX_STYLE_STACK &&
-          self->resolveFontScale(name, atts, scale, ofParent)) {
-        // Before the change, so the run built so far keeps the OLD size.
-        self->flushCurrentTextInline();
-        self->fontScales[self->fontScaleCount] = ofParent ? self->currentFontScale() * scale : scale;
-        self->fontScaleOpenedAt[self->fontScaleCount] = self->elementDepth;
-        self->fontScaleCount++;
-      }
-      if (!self->inRt && !self->inRp && self->whiteSpaceCount < MAX_STYLE_STACK) {
-        const std::optional<CssWhiteSpace> whiteSpace = self->resolveWhiteSpace(name, atts);
-        if (whiteSpace) {
-          self->whiteSpaces[self->whiteSpaceCount] = *whiteSpace;
-          self->whiteSpaceOpenedAt[self->whiteSpaceCount] = self->elementDepth;
-          self->whiteSpaceCount++;
-        }
-      }
-      if (!self->inRt && !self->inRp && self->fontSlotCount < MAX_STYLE_STACK) {
-        const uint8_t slot = self->resolveFontSlot(name, atts);
-        if (slot != 0) {
-          self->flushCurrentTextInline();
-          self->fontSlots[self->fontSlotCount] = slot;
-          self->fontSlotOpenedAt[self->fontSlotCount] = self->elementDepth;
-          self->fontSlotCount++;
-        }
-      }
+    // Annotation size is fixed relative to its base, so <rt>/<rp> styles are ignored.
+    const bool inAnnotation = self->inRt || self->inRp;
+    if (!inAnnotation && self->fontScaleCount < MAX_STYLE_STACK && style.fontScale32 != 0) {
+      // Before the change, so the run built so far keeps the OLD size.
+      self->flushCurrentTextInline();
+      self->fontScales[self->fontScaleCount] =
+          style.fontScaleOfParent ? self->currentFontScale() * style.fontScale() : style.fontScale();
+      self->fontScaleOpenedAt[self->fontScaleCount] = self->elementDepth;
+      self->fontScaleCount++;
+    }
+    // A <pre> keeps the spaces unless a rule says otherwise.
+    std::optional<CssWhiteSpace> whiteSpace = style.whiteSpace();
+    if (!whiteSpace && strcasecmp(name, "pre") == 0) whiteSpace = CssWhiteSpace::Pre;
+    if (!inAnnotation && self->whiteSpaceCount < MAX_STYLE_STACK && whiteSpace) {
+      self->whiteSpaces[self->whiteSpaceCount] = *whiteSpace;
+      self->whiteSpaceOpenedAt[self->whiteSpaceCount] = self->elementDepth;
+      self->whiteSpaceCount++;
+    }
+    if (!inAnnotation && self->fontSlotCount < MAX_STYLE_STACK && style.fontSlot != 0) {
+      self->flushCurrentTextInline();
+      self->fontSlots[self->fontSlotCount] = style.fontSlot;
+      self->fontSlotOpenedAt[self->fontSlotCount] = self->elementDepth;
+      self->fontSlotCount++;
     }
     if (self->linkDepth < 0 && strcasecmp(name, "a") == 0 && self->sink) {
       const char* href = parser_rules::attribute(atts, "href");
@@ -1206,8 +1073,8 @@ struct TextExtractor {
         self->linkDepth = self->elementDepth;
       }
     }
-    if (!self->inRt && !self->inRp && self->weightCount < MAX_STYLE_STACK) {
-      if (const std::optional<bool> bold = self->resolveWeight(name, atts)) {
+    if (!inAnnotation && self->weightCount < MAX_STYLE_STACK) {
+      if (const std::optional<bool> bold = style.bold()) {
         // Before the change, so the run built so far keeps the OLD weight.
         self->flushCurrentTextInline();
         self->weights[self->weightCount] = *bold;

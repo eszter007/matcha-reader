@@ -348,6 +348,28 @@ class CssParser {
       rest.weightPlus1 = 0;
       return weightPlus1 != 0 && !rest.any();
     }
+    // Sets what `over` sets, on top of this style.
+    void apply(const VerticalBlockStyle& over) {
+      if (over.startEm > 0) startEm = over.startEm;
+      if (over.beforeEm > 0) beforeEm = over.beforeEm;
+      if (over.afterEm > 0) afterEm = over.afterEm;
+      if (over.hangEm > 0) hangEm = over.hangEm;
+      if (over.indentEm >= 0) indentEm = over.indentEm;
+      if (over.alignCenter || over.alignEnd) {
+        alignCenter = over.alignCenter;
+        alignEnd = over.alignEnd;
+      }
+      if (over.blockAlign != 0) blockAlign = over.blockAlign;
+      if (over.borderEdges != 0) borderEdges = over.borderEdges;
+      if (over.fontSlot != 0) fontSlot = over.fontSlot;
+      if (over.listTypePlus1 != 0) listTypePlus1 = over.listTypePlus1;
+      if (over.whiteSpacePlus1 != 0) whiteSpacePlus1 = over.whiteSpacePlus1;
+      if (over.weightPlus1 != 0) weightPlus1 = over.weightPlus1;
+      if (over.fontScale32 != 0) {
+        fontScale32 = over.fontScale32;
+        fontScaleOfParent = over.fontScaleOfParent;
+      }
+    }
     // This style with everything but font-family unset.
     [[nodiscard]] VerticalBlockStyle fontSlotOnly() const {
       VerticalBlockStyle only;

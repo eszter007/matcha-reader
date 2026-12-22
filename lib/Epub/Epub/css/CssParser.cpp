@@ -2058,26 +2058,7 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
   // Merge with an existing entry for the same selector (later record overrides per property).
   for (auto& entry : out) {
     if (entry.tagHash != rule.tagHash || entry.classHash != rule.classHash) continue;
-    auto& existing = entry.style;
-    if (vs.startEm > 0) existing.startEm = vs.startEm;
-    if (vs.beforeEm > 0) existing.beforeEm = vs.beforeEm;
-    if (vs.afterEm > 0) existing.afterEm = vs.afterEm;
-    if (vs.hangEm > 0) existing.hangEm = vs.hangEm;
-    if (vs.alignCenter || vs.alignEnd) {  // a later text-align replaces the earlier one
-      existing.alignCenter = vs.alignCenter;
-      existing.alignEnd = vs.alignEnd;
-    }
-    if (vs.blockAlign != 0) existing.blockAlign = vs.blockAlign;
-    if (vs.borderEdges != 0) existing.borderEdges = vs.borderEdges;
-    if (vs.indentEm >= 0) existing.indentEm = vs.indentEm;
-    if (vs.fontSlot != 0) existing.fontSlot = vs.fontSlot;
-    if (vs.listTypePlus1 != 0) existing.listTypePlus1 = vs.listTypePlus1;
-    if (vs.whiteSpacePlus1 != 0) existing.whiteSpacePlus1 = vs.whiteSpacePlus1;
-    if (vs.weightPlus1 != 0) existing.weightPlus1 = vs.weightPlus1;
-    if (vs.fontScale32 != 0) {
-      existing.fontScale32 = vs.fontScale32;
-      existing.fontScaleOfParent = vs.fontScaleOfParent;
-    }
+    entry.style.apply(vs);
     return true;
   }
   // Within the capacity the caller reserved: growing it would need room for two copies. When full, the last
