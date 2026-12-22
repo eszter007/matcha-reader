@@ -853,7 +853,10 @@ struct VerticalParsedText::LayoutCursor {
     if (!Kinsoku::isLineStartProhibited(next.codepoint)) return false;
     const uint16_t prevColumn = static_cast<uint16_t>(column - 1);
     const int lastScale8 = scale8;
-    const int top = page.glyphs.back().renderKind == VerticalGlyph::RotatedRun ? lastCellTop + geom.rowPitchPx : rowY;
+    const bool afterRun = page.glyphs.back().renderKind == VerticalGlyph::RotatedRun;
+    const int top = afterRun ? lastCellTop + geom.rowPitchPx : rowY;
+    // A number longer than its column: below it is outside the page.
+    if (afterRun && pastFoot(top - (prevColumn == shiftColumn ? columnYShift : 0))) return false;
     useScale(next.scale8);
     bool absorbed = true;
     if (Kinsoku::verticalShiftType(next.codepoint) == 1) {
@@ -1089,6 +1092,9 @@ struct VerticalParsedText::LayoutCursor {
     return (static_cast<int>(o.viewportHeight_) - reserve - (rawTopY - shift) + geom.rowPitchPx - geom.cellPx) /
            geom.rowPitchPx;
   }
+  // A cell that starts here is below the foot by more than the white between two glyphs: the run above it is longer
+  // than its column.
+  bool pastFoot(const int top) const { return top > static_cast<int>(o.viewportHeight_) + base.cellPx / 4; }
   void setRow(const uint16_t r) {
     row = r;
     rowY = static_cast<int>(r) * geom.rowPitchPx;
@@ -1912,7 +1918,7 @@ struct VerticalParsedText::LayoutCursor {
       const int slide = (afterRun || afterRuby) && prev.column == shiftColumn ? columnYShift : 0;
       const int cellsFit = cellsFitFrom(nextTop - slide);
       // The column ends with a word that is longer than it: there is nothing to go back to.
-      if (afterRun && cellsFit < 0) return false;
+      if (afterRun && pastFoot(nextTop - slide)) return false;
       if (cellsFit >= 1) {
         placeUprightAt(pc, prev.column, static_cast<uint16_t>(prev.row + 1), nextTop);
         idx++;
