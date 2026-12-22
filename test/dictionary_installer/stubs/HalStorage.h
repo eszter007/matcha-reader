@@ -39,6 +39,7 @@ inline int failWriteAt = 0;
 inline int writeCalls = 0;
 // Fail the Nth rename; 0 = never.
 inline int failRenameAt = 0;
+inline int failRenameAgainAt = 0;
 inline int renameCalls = 0;
 // The Nth change of a file on the card (rename, removal, marker write) does not happen and throws,
 // like a power loss; 0 = never.
@@ -50,12 +51,18 @@ struct PowerLoss : std::runtime_error {
 inline void change() {
   if (++changes == powerLossAt) throw PowerLoss();
 }
+// Every rename from the Nth on fails; 0 = never.
+inline int failRenamesFrom = 0;
+// A listing ends with a card error after this many entries; -1 = never.
+inline int listErrorAfter = -1;
 // This path exists but cannot be opened.
 inline std::string unreadable;
 inline std::string real(const std::string& path) { return (root / path.substr(path[0] == '/' ? 1 : 0)).string(); }
 inline void reset(const std::filesystem::path& base) {
   root = base;
   failWriteAt = writeCalls = failRenameAt = renameCalls = powerLossAt = changes = 0;
+  failRenamesFrom = failRenameAgainAt = 0;
+  listErrorAfter = -1;
   unreadable.clear();
 }
 }  // namespace fakesd
@@ -113,10 +120,15 @@ class HalFile : public Print {
   }
   HalFile openNextFile() {
     if (entries.empty()) return {};
+    if (listed++ == fakesd::listErrorAfter) {
+      cut = true;
+      return {};
+    }
     HalFile next = openPath(entries.back());
     entries.pop_back();
     return next;
   }
+  bool listingReadError() const { return cut; }
   static HalFile openPath(const std::filesystem::path& path) {
     HalFile file;
     file.name = path.filename().string();
@@ -134,6 +146,8 @@ class HalFile : public Print {
   bool isDir = false;
   std::string name;
   std::vector<std::filesystem::path> entries;
+  int listed = 0;
+  bool cut = false;
 };
 
 class HalStorage {
@@ -162,6 +176,8 @@ class HalStorage {
   }
   bool rename(const char* from, const char* to) {
     if (++fakesd::renameCalls == fakesd::failRenameAt) return false;
+    if (fakesd::renameCalls == fakesd::failRenameAgainAt) return false;
+    if (fakesd::failRenamesFrom && fakesd::renameCalls >= fakesd::failRenamesFrom) return false;
     if (exists(to)) return false;  // as on the card
     fakesd::change();
     std::error_code error;

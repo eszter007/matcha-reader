@@ -221,13 +221,13 @@ bool restoreMarker(const char* folder) {
 // Lists the leftovers of the pack files; the marker's are not among them. False when the folder
 // cannot be read to its end.
 bool listLeftovers(const char* folder, std::vector<Leftover>& out) {
-  char name[PATH_BYTES];
+  char name[256];  // the user's own files can have long names
   dictLanguageDir(folder, name, sizeof(name));
   auto dir = Storage.open(name);
   if (!dir || !dir.isDirectory()) return false;
   for (auto entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
     if (entry.isDirectory()) continue;
-    entry.getName(name, sizeof(name));
+    if (entry.getName(name, sizeof(name)) == 0) return false;
     const std::string_view file(name);
     const bool old = file.ends_with(OLD_SUFFIX);
     if (!old && !file.ends_with(NEW_SUFFIX)) continue;
@@ -306,16 +306,22 @@ bool recoverInterrupted(const char* folder) {
     LOG_ERR("DICTDL", "Cannot read the marker of %s; not recovering", folder);
     return false;
   }
+  const auto any = [&files](bool (*test)(const Leftover&)) { return std::any_of(files.begin(), files.end(), test); };
+  // A new file whose installed file was never set aside: what is in its place, if anything, can be a
+  // copy the user began. The unpacked files may be its only complete set, so they stay.
+  const bool unpackedOnly = any([](const Leftover& l) { return l.staged && !l.old; });
   if (state == MarkerState::Valid) {  // before the swap or after it
+    const bool markerLeft = markerStaged || exists(folder, MARKER_NAME, OLD_SUFFIX);
+    if (unpackedOnly && !markerLeft) return false;
     removeFile(folder, MARKER_NAME, NEW_SUFFIX);
     removeFile(folder, MARKER_NAME, OLD_SUFFIX);
-    removeLeftovers(folder, files);
+    if (!unpackedOnly) removeLeftovers(folder, files);
     return true;
   }
 
-  const auto any = [&files](bool (*test)(const Leftover&)) { return std::any_of(files.begin(), files.end(), test); };
   if (any([](const Leftover& l) { return l.old; })) {
     if (!any([](const Leftover& l) { return !l.final; })) {
+      if (unpackedOnly) return false;
       // A complete dictionary: the new files, or, with one still waiting, a copy the user made.
       LOG_INF("DICTDL", "Interrupted install in %s: files complete", folder);
       if (any([](const Leftover& l) { return l.staged; })) {
@@ -371,11 +377,13 @@ bool recoverInterrupted(const char* folder) {
   } else if (markerStaged && files.empty()) {
     return commitMarker(folder);  // nothing was replaced, everything is in
   } else {
+    // Nothing was set aside. The next install unpacks over the files that wait.
     const size_t count = files.size();
     takeBackHalfDictionaries(folder, files);
-    // Without the staged marker the unpacking itself was cut off: the next install starts it again.
-    const bool waiting = any([](const Leftover& l) { return !l.final; });
-    if (waiting && !markerStaged) return files.size() > count;
+    const bool markerLeft = markerStaged || exists(folder, MARKER_NAME, OLD_SUFFIX);
+    if (!restoreMarker(folder)) return false;
+    removeFile(folder, MARKER_NAME, NEW_SUFFIX);
+    return markerLeft || files.size() > count;
   }
   if (!restoreMarker(folder)) return false;
   removeFile(folder, MARKER_NAME, NEW_SUFFIX);
@@ -489,14 +497,14 @@ Result installFromZip(const char* zipPath, const Pack& pack, ProgressFn progress
   bool setAside[MAX_PACK_FILES] = {};  // files.size() <= MAX_PACK_FILES, checked when listing the zip
   bool movedIn[MAX_PACK_FILES] = {};
   const auto rollBack = [&] {
-    bool restored = true;
+    // Stops where the card fails: recoverInterrupted() goes on from a state it knows.
     for (size_t i = 0; i < files.size(); i++) {
-      if (movedIn[i] && !renameFile(folder, files[i].name, "", NEW_SUFFIX)) restored = false;
+      if (movedIn[i] && !renameFile(folder, files[i].name, "", NEW_SUFFIX)) return;
     }
     for (size_t i = 0; i < files.size(); i++) {
-      if (setAside[i] && !renameFile(folder, files[i].name, OLD_SUFFIX, "")) restored = false;
+      if (setAside[i] && !renameFile(folder, files[i].name, OLD_SUFFIX, "")) return;
     }
-    if (!restored || !restoreMarker(folder)) return;  // recoverInterrupted() tries again
+    if (!restoreMarker(folder)) return;
     Storage.remove(markerNewPath);
     removeStaged(folder, files, files.size());
   };

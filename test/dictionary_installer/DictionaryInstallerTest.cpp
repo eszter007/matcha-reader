@@ -3,6 +3,7 @@
 #include <util/BookDictionary.h>
 #include <util/DictionaryInstaller.h>
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -303,6 +304,14 @@ class InterruptedInstallTest : public DictionaryInstallerTest {
     std::erase_if(out, [](const auto& f) { return !f.first.starts_with("vocab.") || leftover(f.first); });
     return out;
   }
+  // An unpacked file whose installed file was never set aside.
+  bool waiting() const {
+    const Files files = folder();
+    return std::any_of(files.begin(), files.end(), [&files](const auto& f) {
+      if (!f.first.ends_with(".new") || f.first == ".matcha-dict.new") return false;
+      return files.count(f.first.substr(0, f.first.size() - 4) + ".matcha-old") == 0;
+    });
+  }
   static bool leftover(const std::string& name) { return name.ends_with(".new") || name.ends_with(".matcha-old"); }
   // Installs over `before` and loses power at change `at`. False when the install got to its end.
   bool cutInstall(const Files& before, const int at) {
@@ -356,9 +365,7 @@ TEST_F(InterruptedInstallTest, EveryCutLeavesOneVersion) {
         const bool isNew = dictinstall::readMarker("jp", marker) && std::string(marker.version) == "2.1";
         Files left = folder();
         // Unpacked files nothing uses may wait for the next install.
-        if (again > 0 || !before[layout].count(".matcha-dict")) {
-          std::erase_if(left, [](const auto& f) { return f.first.ends_with(".new"); });
-        }
+        std::erase_if(left, [](const auto& f) { return f.first.ends_with(".new"); });
         Files expected = before[layout];
         if (isNew) {
           for (const auto& [name, data] : version("NEW")) expected[name] = data;
@@ -384,28 +391,100 @@ TEST_F(InterruptedInstallTest, ADictionaryCopiedSinceIsKept) {
       copy(version("USR"));
       dictinstall::recoverInterrupted("jp");
       EXPECT_EQ(dictionary(), version("USR"));
-      for (const auto& [name, data] : folder()) EXPECT_FALSE(leftover(name)) << name;
+      // Only unpacked files may wait, for the next install.
+      for (const auto& [name, data] : folder()) EXPECT_FALSE(name.ends_with(".matcha-old") && !waiting()) << name;
     }
   }
 }
 
 // Only some files copied since: the recovery changes nothing the reader uses, or leaves one version.
+// Unless the reader has a whole version then, no unpacked or old file is gone.
 TEST_F(InterruptedInstallTest, APartlyCopiedSetIsNeverMixed) {
-  const auto before = layouts();
+  const auto layoutsBefore = layouts();
   const char* const names[] = {"vocab.dat", "vocab.idx", "vocab.title"};
-  for (size_t layout = 0; layout < before.size(); layout++) {
-    for (int at = 1; cutInstall(before[layout], at); at++) {
+  for (size_t layout = 0; layout < layoutsBefore.size(); layout++) {
+    for (int at = 1; cutInstall(layoutsBefore[layout], at); at++) {
       for (int subset = 1; subset < 7; subset++) {
         SCOPED_TRACE(::testing::Message() << "layout " << layout << " change " << at << " subset " << subset);
-        ASSERT_TRUE(cutInstall(before[layout], at));
+        Files installed = layoutsBefore[layout];
+        installed.erase(".matcha-dict");
+        ASSERT_TRUE(cutInstall(layoutsBefore[layout], at));
         for (int k = 0; k < 3; k++) {
           if (subset >> k & 1) copy({{names[k], version("USR")[names[k]]}});
         }
         const Files was = dictionary();
+        const Files before = folder();
+        const bool untouchedFile = waiting();
         dictinstall::recoverInterrupted("jp");
         const Files now = dictionary();
         if (now != was) EXPECT_TRUE(usable(now));
+        const Files after = folder();
+        const auto holds = [&after](const std::string& data) {
+          return std::any_of(after.begin(), after.end(), [&data](const auto& f) { return f.second == data; });
+        };
+        const bool whole = now == version("NEW") || (now.count("vocab.idx") && now == installed);
+        if (untouchedFile && !whole) {
+          for (const auto& [name, data] : before) {
+            if (leftover(name) && !name.starts_with(".matcha-dict")) EXPECT_TRUE(holds(data)) << name;
+          }
+        }
       }
+    }
+  }
+}
+
+// Cut after vocab.dat was set aside, then only vocab.dat copied by hand: every file has its place, but
+// of two versions. The unpacked and the old files can still repair it.
+TEST_F(InterruptedInstallTest, AHalfCopyKeepsItsRepairFiles) {
+  const Files cut = {{"vocab.dat", "USR-DAT"},     {"vocab.dat.matcha-old", "OLD-DAT"},
+                     {"vocab.dat.new", "NEW-DAT"}, {"vocab.idx", "OLD-IDX"},
+                     {"vocab.idx.new", "NEW-IDX"}, {".matcha-dict.new", "jp 2.1\n"},
+                     {"vocab.title", "OLD-TITLE"}, {"vocab.title.new", "NEW-TITLE"}};
+  std::filesystem::create_directories(card("dictionaries/jp"));
+  copy(cut);
+  EXPECT_FALSE(dictinstall::recoverInterrupted("jp"));
+  EXPECT_EQ(folder(), cut);
+}
+
+// A listing that a card error ends early shows too few leftovers: nothing is concluded from it.
+TEST_F(InterruptedInstallTest, AListingCutShortChangesNothing) {
+  const auto before = layouts();
+  for (int at = 1; cutInstall(before[0], at); at++) {
+    const Files left = folder();
+    for (int entries = 0; entries < static_cast<int>(left.size()); entries++) {
+      SCOPED_TRACE(::testing::Message() << "change " << at << " entries " << entries);
+      fakesd::listErrorAfter = entries;
+      EXPECT_FALSE(dictinstall::recoverInterrupted("jp"));
+      EXPECT_EQ(folder(), left);
+    }
+  }
+}
+
+// The card refuses every rename, or one of them again while the old files go back.
+TEST_F(InterruptedInstallTest, ARollbackThatFailsIsFinishedAtTheNextOpen) {
+  Files old = version("OLD");
+  old[".matcha-dict"] = "jp 2.0\n";
+  for (int first = 1; first <= 8; first++) {
+    for (int again = 0; again <= 7; again++) {
+      SCOPED_TRACE(::testing::Message() << "rename " << first << " again " << again);
+      std::filesystem::remove_all(card("dictionaries"));
+      copy(old);
+      std::vector<std::pair<std::string, std::string>> entries;
+      for (const auto& [name, data] : version("NEW")) entries.emplace_back("dictionaries/jp/" + name, data);
+      put("dictionaries/.pack.zip", buildZip(entries));
+      fakesd::reset(dir.path());
+      fakesd::failRenameAt = first;
+      fakesd::failRenameAgainAt = again == 0 ? 0 : first + again;
+      if (again == 0) fakesd::failRenamesFrom = first;
+      EXPECT_EQ(dictinstall::installFromZip("/dictionaries/.pack.zip", jpPack(), nullptr, nullptr, nullptr),
+                dictinstall::Result::WriteFailed);
+      fakesd::reset(dir.path());
+      dictinstall::recoverInterrupted("jp");
+      const Files now = dictionary();
+      EXPECT_TRUE(now == version("OLD") || now == version("NEW"));
+      dictinstall::Marker marker;
+      ASSERT_TRUE(dictinstall::readMarker("jp", marker));
+      EXPECT_STREQ(marker.version, now == version("OLD") ? "2.0" : "2.1");
     }
   }
 }
