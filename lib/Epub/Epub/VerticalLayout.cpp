@@ -1861,9 +1861,10 @@ struct VerticalParsedText::LayoutCursor {
         shiftColumn = column;
       }
       columnYShift += slack;
+      lastCellTop += slack;  // the group itself was placed before this slide
     }
-    if (rowsLeft() <= 0) nextColumn();
     idx = groupEnd;
+    endFullColumn(idx);
     return true;
   }
 
@@ -1901,9 +1902,11 @@ struct VerticalParsedText::LayoutCursor {
       // has a row spare; otherwise 3.8 line adjustment can recover one by tightening the
       // punctuation already in it, which keeps 一 with しょ instead of splitting them.
       const int nextTop = lastCellTop + geomOf(prev).rowPitchPx;  // the cell after it, before the slide
-      // Below a word the place is measured from its ink, so the column's slide counts too.
+      // Below a word or a ruby group the place does not follow the rows, so the column's slide counts too.
       const bool afterRun = prev.renderKind == VerticalGlyph::RotatedRun;
-      const int slide = afterRun && prev.column == shiftColumn ? columnYShift : 0;
+      const bool afterRuby = prev.codepoint != 0 && ((prev.style & EpdFontFamily::RUBY_CONTINUE) != 0 ||
+                                                     prev.textId != VerticalGlyph::NO_TEXT);
+      const int slide = (afterRun || afterRuby) && prev.column == shiftColumn ? columnYShift : 0;
       const int cellsFit = cellsFitFrom(nextTop - slide);
       // The column ends with a word that is longer than it: there is nothing to go back to.
       if (afterRun && cellsFit < 0) return false;

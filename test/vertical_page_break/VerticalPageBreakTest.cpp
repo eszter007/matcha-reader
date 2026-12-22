@@ -815,22 +815,31 @@ TEST(VerticalSizedRuns, AMarkAfterAWordLongerThanTheColumnStaysOffIt) {
   }
 }
 
-// A 。 after a group with long furigana stays in its column, also when words above it have slid the column up.
+// A 。 after a group with long furigana stays in its column, below the last character of the group, also when words
+// above it have slid the column up and at the end of a page.
 TEST(VerticalPageBreak, AStopAfterARubyGroupStaysInItsColumn) {
-  for (int before = 0; before <= 12; before++) {
-    std::string start = "あ ab い cd う";
-    for (int i = 0; i < before; i++) start += "え";
-    auto ruby = sizedRun("漢字", 8);
-    ruby.rubyText = "かんじよみ";
-    GfxRenderer renderer;
-    VerticalParsedText text(renderer, 0, 400, 400);
-    text.setRubyShown(true);
-    text.addAnnotatedParagraph({sizedRun(start.c_str(), 8), ruby, sizedRun("。おか", 8)});
-    for (const auto& page : text.layoutPages()) {
-      for (size_t i = 0; i < page.glyphs.size(); i++) {
-        if (page.glyphs[i].codepoint != U'。') continue;
-        ASSERT_GT(i, 0u) << before;
-        EXPECT_EQ(page.glyphs[i].column, page.glyphs[i - 1].column) << before;
+  for (const char* reading : {"かんじ", "かんじよ", "かんじよみ", "かんじよみかた", "かんじよみかたな"}) {
+    for (const char* head : {"", "あ、い、う", "あ ab い cd う"}) {
+      for (int before = 0; before <= 62; before++) {
+        std::string start = head;
+        for (int i = 0; i < before; i++) start += "え";
+        SCOPED_TRACE(start + reading);
+        auto ruby = sizedRun("漢字", 8);
+        ruby.rubyText = reading;
+        GfxRenderer renderer;
+        VerticalParsedText text(renderer, 0, 60, VIEWPORT_H);
+        text.setRubyShown(true);
+        text.addAnnotatedParagraph({sizedRun(start.c_str(), 8), ruby, sizedRun("。おか", 8)});
+        for (const auto& page : text.layoutPages()) {
+          const auto ink = inkSpans(page);
+          for (size_t i = 0; i < ink.size(); i++) {
+            if (page.glyphs[i].codepoint != U'。') continue;
+            ASSERT_GT(i, 0u);
+            EXPECT_EQ(ink[i].column, ink[i - 1].column);
+            // The ink of 。 may start up to 2px above its cell, that of 字 ends 2px before its own.
+            EXPECT_GE(ink[i].top, ink[i - 1].bottom);
+          }
+        }
       }
     }
   }
