@@ -4,6 +4,9 @@
 
 #include <EpdFontFamily.h>
 
+#include <cstddef>
+#include <cstdint>
+
 class TtfEpdFont {
  public:
   uint16_t pointSize() const { return 0; }
