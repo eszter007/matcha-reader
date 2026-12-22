@@ -12,9 +12,10 @@ bool isInside(const std::string& path);
 std::string freePathFor(const std::string& srcPath);
 
 // Moves a closed book with its sidecar files, cache folder, bookmarks, clippings and insights, and
-// points the recent books and the resume book at the new path. When the book or a sidecar cannot be
-// moved, both stay at the old path; after a failed sidecar the clippings stay at the new one. A cache
-// folder or bookmarks that cannot be moved only log an error.
+// points the recent books and the resume book at the new path. When the book, its clippings or a sidecar
+// cannot be moved, the book stays at the old path and moved sidecars go back to it; a file that
+// cannot go back stays in the folder and is logged. A cache folder, bookmarks or insights that cannot
+// be moved only log an error.
 void move(const std::string& srcPath, const std::string& dstPath, const std::string& oldCachePath);
 
 }  // namespace finishedbooks

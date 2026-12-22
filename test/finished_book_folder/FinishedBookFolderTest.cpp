@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "ClippingStore.h"
 #include "CrossPointState.h"
 #include "RecentBooksStore.h"
 #include "sync/SyncEngine.h"
@@ -95,21 +96,48 @@ TEST_F(FinishedBookFolderTest, NeverReplacesABookAlreadyThere) {
 }
 
 TEST_F(FinishedBookFolderTest, StaysWhenTheBookCannotBeMoved) {
-  fake::failRename = 0;
+  fake::failRename = 2;  // .key, .meta.json, then the book
   finishedbooks::move(SRC, DST, CACHE);
   EXPECT_TRUE(fake::failureTriggered);
   expectAllStayed();
 }
 
-TEST_F(FinishedBookFolderTest, PutsTheBookAndEarlierSidecarsBackWhenOneCannotBeMoved) {
-  fake::failRename = 2;  // the book, .key, then .meta.json
+TEST_F(FinishedBookFolderTest, PutsEarlierSidecarsBackWhenOneCannotBeMoved) {
+  fake::failRename = 1;  // .key, then .meta.json
   finishedbooks::move(SRC, DST, CACHE);
   EXPECT_TRUE(fake::failureTriggered);
   expectAllStayed();
+}
+
+// Whichever rename fails, the clippings and sidecars are where the book is.
+TEST_F(FinishedBookFolderTest, ClippingsStayWithTheBookWhenARenameFails) {
+  for (int failAt = 0; failAt < 6; failAt++) {
+    SetUp();
+    ASSERT_TRUE(CLIPPINGS.loadForBook(SRC, "Book", "Author", "epub"));
+    ASSERT_EQ(CLIPPINGS.addClipping(0, 0, 0, 1, 0, 0, 1, "Chapter", 0, "text", 1, 0, 3),
+              ClippingStore::AddResult::Added);
+    CLIPPINGS.unload();
+    fake::failRename = failAt;
+    finishedbooks::move(SRC, DST, CACHE);
+    EXPECT_TRUE(fake::failureTriggered) << failAt;
+    const std::string& book = exists(SRC) ? SRC : DST;
+    EXPECT_TRUE(exists(book + ".key") && exists(book + ".meta.json")) << failAt;
+    ASSERT_TRUE(CLIPPINGS.loadForBook(book, "Book", "Author", "epub"));
+    EXPECT_EQ(CLIPPINGS.clippingCount(), 1u) << failAt << " " << book;
+    CLIPPINGS.unload();
+  }
+}
+
+TEST_F(FinishedBookFolderTest, AStraySidecarInTheFolderIsNotTakenAlong) {
+  fake::add(DST + ".rights");  // left there by another book; this one has none
+  fake::failRename = 2;
+  finishedbooks::move(SRC, DST, CACHE);
+  EXPECT_TRUE(exists(SRC) && exists(DST + ".rights"));
+  EXPECT_FALSE(exists(SRC + ".rights"));
 }
 
 TEST_F(FinishedBookFolderTest, KeepsTheOldCacheWhenItCannotBeRenamed) {
-  fake::failRename = 3;  // the book, .key, .meta.json, then the cache
+  fake::failRename = 3;  // .key, .meta.json, the book, then the cache
   finishedbooks::move(SRC, DST, CACHE);
   EXPECT_TRUE(fake::failureTriggered);
   EXPECT_TRUE(exists(DST) && exists(CACHE + "/progress.bin"));
