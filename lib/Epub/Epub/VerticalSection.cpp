@@ -3452,11 +3452,14 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
   // the build that produced it had at the same point.
   if (retryDegraded && Storage.exists(degradedPath().c_str())) {
     uint32_t degradedAt = 0;
+    bool known = false;
     {
       HalFile deg;
-      if (Storage.openFileForRead("VSC", degradedPath(), deg)) serialization::readPod(deg, degradedAt);
+      // Empty when the build was interrupted: then the figure is 0, and any open has more room.
+      known = Storage.openFileForRead("VSC", degradedPath(), deg) &&
+              (deg.fileSize() < sizeof(degradedAt) || serialization::readPod(deg, degradedAt));
     }
-    if (lastLoadMaxAlloc_ >= degradedAt + DEGRADED_RETRY_MARGIN) {
+    if (known && lastLoadMaxAlloc_ >= degradedAt + DEGRADED_RETRY_MARGIN) {
       LOG_INF("VSC", "Best-effort cache built at maxAlloc=%u; now %u, rebuilding", degradedAt, lastLoadMaxAlloc_);
       rebuildingFromStale_ = true;  // a retry that degrades again is kept, with its own figure
       clearCache();
@@ -3468,8 +3471,23 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
     return false;
   }
 
+  if (file.fileSize() < HEADER_SIZE) {
+    file.close();
+    LOG_ERR("VSC", "Cache cut short, rebuilding");
+    clearCache();
+    return false;
+  }
+  // The file is long enough for every read below, so one that fails is a card error, which can pass. The cache may
+  // be fine and stays.
+  const auto cardError = [&](const char* what) {
+    pageOffsets_.clear();
+    file.close();
+    LOG_ERR("VSC", "Card error at the %s of the cache", what);
+    return false;
+  };
+
   uint8_t version;
-  serialization::readPod(file, version);
+  if (!serialization::readPod(file, version)) return cardError("version");
   if (version != VSECTION_FILE_VERSION) {
     file.close();
     LOG_DBG("VSC", "Version mismatch: %u vs %u", version, VSECTION_FILE_VERSION);
@@ -3484,6 +3502,7 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
 
   section_header::Check check{file};
   visitHeaderFields(spec, check);
+  if (check.readFailed) return cardError("header");
   if (!check.matches) {
     file.close();
     LOG_DBG("VSC", "Parameter mismatch, clearing cache: now!=saved %s", check.differences);
@@ -3493,10 +3512,9 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
 
   uint16_t cachedPageCount;
   uint32_t indexOffset;
-  serialization::readPod(file, cachedPageCount);
-  serialization::readPod(file, indexOffset);
-  serialization::readPod(file, visibleChars);
-  serialization::readPod(file, readableChars);
+  if (!serialization::readPods(file, cachedPageCount, indexOffset, visibleChars, readableChars)) {
+    return cardError("page count");
+  }
 
   pageOffsets_.clear();
   loadedPageIndex_ = -1;
@@ -3512,33 +3530,29 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
 
   if (cachedPageCount > 0) {
     const size_t indexBytes = static_cast<size_t>(cachedPageCount) * sizeof(uint32_t);
-    if (indexOffset > file.fileSize() || file.fileSize() - indexOffset < indexBytes || !file.seek(indexOffset)) {
+    if (indexOffset > file.fileSize() || file.fileSize() - indexOffset < indexBytes) {
       file.close();
       LOG_ERR("VSC", "Bad page index offset in cache");
       clearCache();
       return false;
     }
     pageOffsets_.resize(cachedPageCount);
-    const size_t want = static_cast<size_t>(cachedPageCount) * sizeof(uint32_t);
-    const size_t got = file.read(reinterpret_cast<uint8_t*>(pageOffsets_.data()), want);
-    if (got != want) {
-      pageOffsets_.clear();
-      file.close();
-      LOG_ERR("VSC", "Truncated page index in cache");
-      clearCache();
-      return false;
+    if (!file.seek(indexOffset) ||
+        file.read(reinterpret_cast<uint8_t*>(pageOffsets_.data()), indexBytes) != static_cast<int>(indexBytes)) {
+      return cardError("page index");
     }
   }
 
   linkTableOffset_ = indexOffset + static_cast<uint32_t>(cachedPageCount) * sizeof(uint32_t);
   uint16_t listedLinks = 0;
-  if (!file.seek(linkTableOffset_) || !serialization::readPod(file, listedLinks)) {
+  if (linkTableOffset_ + sizeof(listedLinks) > file.fileSize()) {
     pageOffsets_.clear();
     file.close();
     LOG_ERR("VSC", "Truncated link table in cache");
     clearCache();
     return false;
   }
+  if (!file.seek(linkTableOffset_) || !serialization::readPod(file, listedLinks)) return cardError("link table");
   anchorTableOffset_ = linkTableOffset_ + sizeof(listedLinks) + listedLinks * sizeof(uint16_t);
   file.close();
   pageCount = cachedPageCount;

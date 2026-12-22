@@ -25,6 +25,7 @@ struct Writer {
 struct Check {
   HalFile& file;
   bool matches = true;
+  bool readFailed = false;     // a card error: the values say nothing about the file
   char differences[160] = {};  // "name current!=saved ", for the log
   size_t length = 0;
 
@@ -32,7 +33,7 @@ struct Check {
   void operator()(const char* name, const T& current) {
     // A damaged file can hold any byte, which a bool could not.
     std::conditional_t<std::is_same_v<T, bool>, uint8_t, T> saved{};
-    serialization::readPod(file, saved);
+    if (!serialization::readPod(file, saved)) readFailed = true;
     if (saved != current) note(name, static_cast<double>(current), static_cast<double>(saved));
   }
 

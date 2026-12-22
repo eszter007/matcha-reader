@@ -1,0 +1,129 @@
+// A chapter's saved horizontal pages: when they are used, kept and laid out again.
+#include <ComplexShaper.h>
+#include <Epub/Page.h>
+#include <Epub/Section.h>
+#include <GfxRenderer.h>
+#include <HalStorage.h>
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "test/ScopedTempDir.h"
+
+void ComplexShaper::setDocumentLanguage(const char*) {}
+
+namespace {
+
+class SectionCache : public testing::Test {
+ protected:
+  void SetUp() override {
+    epub = std::make_shared<Epub>();
+    epub->cachePath = dir.path().string();
+    epub->html = "<html><head><title>t</title></head><body>";
+    for (int i = 0; i < 400; i++) epub->html += "<p>one two three four five six seven eight nine ten</p>";
+    epub->html += "</body></html>";
+    std::filesystem::create_directories(dir.path() / "sections");
+    spec.viewportWidth = 400;
+    spec.viewportHeight = 300;
+  }
+  std::string path() const { return epub->cachePath + "/sections/0.bin"; }
+  bool saved() const { return std::filesystem::exists(path()); }
+  void build() { ASSERT_TRUE(Section(epub, 0, renderer).createSectionFile(spec)); }
+  bool load(const ReaderRenderSpec& with) { return Section(epub, 0, renderer).loadSectionFile(with); }
+
+  // Fails each read and each seek of an open in turn: the file must stay, and an open that succeeds must be right.
+  void failEachCall() {
+    Section whole(epub, 0, renderer);
+    ASSERT_TRUE(whole.loadSectionFile(spec));
+    for (int* const calls : {&HalFileTest::readsUntilFailure, &HalFileTest::seeksUntilFailure}) {
+      int failed = 0;
+      for (int n = 0;; n++) {
+        ASSERT_LT(n, 200);
+        Section section(epub, 0, renderer);
+        *calls = n;
+        const bool loaded = section.loadSectionFile(spec);
+        const bool noError = *calls >= 0;
+        *calls = -1;
+        ASSERT_TRUE(saved()) << n;
+        if (loaded) {
+          EXPECT_EQ(section.pageCount, whole.pageCount) << n;
+          EXPECT_EQ(section.visibleChars, whole.visibleChars) << n;
+          EXPECT_EQ(section.readableChars, whole.readableChars) << n;
+        } else {
+          failed++;
+        }
+        if (noError) break;
+      }
+      EXPECT_GT(failed, 0);
+    }
+    EXPECT_TRUE(load(spec));
+  }
+
+  ScopedTempDir dir;
+  GfxRenderer renderer;
+  ReaderRenderSpec spec;
+  std::shared_ptr<Epub> epub;
+};
+
+}  // namespace
+
+TEST_F(SectionCache, ACardErrorKeepsTheSavedPages) {
+  build();
+  failEachCall();
+}
+
+TEST_F(SectionCache, ACardErrorKeepsThePagesOfAStoppedBuild) {
+  {
+    Section section(epub, 0, renderer);
+    ASSERT_TRUE(section.startBuild(spec));
+    section.buildSomeMore(2);
+    ASSERT_GT(section.pageCount, 0);
+    ASSERT_TRUE(section.isBuilding());
+  }
+  Section section(epub, 0, renderer);
+  ASSERT_TRUE(section.loadSectionFile(spec));
+  ASSERT_TRUE(section.isPartial());
+  failEachCall();
+}
+
+TEST_F(SectionCache, AFileCutShortIsLaidOutAgain) {
+  for (const int bytes : {0, 1, 20, 50}) {
+    build();
+    std::filesystem::resize_file(path(), bytes);
+    EXPECT_FALSE(load(spec)) << bytes;
+    EXPECT_FALSE(saved()) << bytes;
+  }
+}
+
+TEST_F(SectionCache, EachLayoutValueIsPartOfTheCacheKey) {
+  using Change = void (*)(ReaderRenderSpec&);
+  const Change changes[] = {
+      [](ReaderRenderSpec& s) { s.fontId++; },
+      [](ReaderRenderSpec& s) { s.lineCompression = 1.1f; },
+      [](ReaderRenderSpec& s) { s.extraParagraphSpacing = true; },
+      [](ReaderRenderSpec& s) { s.paragraphIndentSpaces++; },
+      [](ReaderRenderSpec& s) { s.paragraphAlignment++; },
+      [](ReaderRenderSpec& s) { s.viewportWidth++; },
+      [](ReaderRenderSpec& s) { s.viewportHeight++; },
+      [](ReaderRenderSpec& s) { s.hyphenationEnabled = true; },
+      [](ReaderRenderSpec& s) { s.embeddedStyle = false; },
+      [](ReaderRenderSpec& s) { s.imageRendering++; },
+      [](ReaderRenderSpec& s) { s.focusReadingEnabled = true; },
+      [](ReaderRenderSpec& s) { s.honorBookInsets = true; },
+      [](ReaderRenderSpec& s) { s.furiganaEnabled = false; },
+      [](ReaderRenderSpec& s) { s.characterSpacing = -1; },
+      [](ReaderRenderSpec& s) { s.wordSpacingPercent++; },
+      [](ReaderRenderSpec& s) { s.bookFontsSignature++; },
+  };
+  for (size_t i = 0; i < std::size(changes); i++) {
+    build();
+    EXPECT_TRUE(load(spec)) << i;
+    ReaderRenderSpec changed = spec;
+    changes[i](changed);
+    EXPECT_FALSE(load(changed)) << i;
+    EXPECT_FALSE(saved()) << i;
+  }
+}

@@ -739,6 +739,52 @@ TEST_F(VerticalChapter, EachLayoutValueIsPartOfTheCacheKey) {
   EXPECT_EQ(std::vector<uint8_t>(header + 1, header + 20), std::vector<uint8_t>(expected, expected + 19));
 }
 
+// Fails each read and each seek of an open in turn. The saved chapter may be fine, so it stays.
+TEST_F(VerticalChapter, ACardErrorOnOpenKeepsTheSavedChapter) {
+  ReaderRenderSpec spec;
+  prepare("<p>前</p><p>後</p>", {}, VIEWPORT_W, UINT32_MAX, spec);
+  ASSERT_TRUE(section->createSectionFile(spec));
+  const std::string path = epub->getCachePath() + "/vsections/0.bin";
+  // As after a build that ran short of memory: this open has no more than it had.
+  {
+    HalFile degraded;
+    ASSERT_TRUE(degraded.open((path + ".deg").c_str(), "wb"));
+    const uint32_t headroom = UINT32_MAX - 100 * 1024;
+    degraded.write(&headroom, sizeof(headroom));
+  }
+  for (const bool retryDegraded : {false, true}) {
+    ESP.maxAllocHeap = UINT32_MAX - 100 * 1024;
+    for (int* const calls : {&HalFileTest::readsUntilFailure, &HalFileTest::seeksUntilFailure}) {
+      int failed = 0;
+      for (int n = 0;; n++) {
+        ASSERT_LT(n, 200);
+        VerticalSection opened(epub, 0, renderer);
+        *calls = n;
+        const bool loaded = opened.loadSectionFile(spec, retryDegraded);
+        const bool noError = *calls >= 0;
+        *calls = -1;
+        ASSERT_TRUE(std::filesystem::exists(path)) << n;
+        if (loaded) {
+          EXPECT_EQ(opened.pageCount, section->pageCount) << n;
+          EXPECT_EQ(opened.visibleChars, section->visibleChars) << n;
+        } else {
+          failed++;
+        }
+        if (noError) break;
+      }
+      EXPECT_GT(failed, 0);
+    }
+    ESP.maxAllocHeap = UINT32_MAX;
+  }
+  // A file that is really cut short is laid out again.
+  for (const int bytes : {0, 1, 20, 31, 40}) {
+    ASSERT_TRUE(section->createSectionFile(spec));
+    std::filesystem::resize_file(path, bytes);
+    EXPECT_FALSE(VerticalSection(epub, 0, renderer).loadSectionFile(spec)) << bytes;
+    EXPECT_FALSE(std::filesystem::exists(path)) << bytes;
+  }
+}
+
 TEST_F(VerticalChapter, JunkAfterTheEndTagIsIgnored) {
   ReaderRenderSpec spec;
   const auto buildWith = [&](const std::string& tail) {

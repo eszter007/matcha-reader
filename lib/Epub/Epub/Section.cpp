@@ -396,11 +396,26 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     return false;
   }
 
+  if (file.size() < HEADER_SIZE) {
+    file.close();
+    LOG_ERR("SCT", "Deserialization failed: file cut short");
+    clearCache();
+    return false;
+  }
+  // The file is long enough for every read below, so one that fails is a card error, which can pass. The cache may
+  // be fine and stays.
+  const auto cardError = [&](const char* what) {
+    file.close();
+    LOG_ERR("SCT", "Card error at the %s of the cache", what);
+    pageCount = 0;
+    return false;
+  };
+
   // Match parameters
   bool filePartial = false;
   {
     uint8_t version;
-    serialization::readPod(file, version);
+    if (!serialization::readPod(file, version)) return cardError("version");
     if (version != SECTION_FILE_VERSION && version != SECTION_FILE_PARTIAL_VERSION) {
       // Explicit close() required: member variable persists beyond function scope
       file.close();
@@ -413,6 +428,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     Hyphenator::setPreferredLanguage(epub->getLanguage(), spec.hyphenationEnabled);
     section_header::Check check{file};
     visitHeaderFields(spec, Hyphenator::hasPatterns(), check);
+    if (check.readFailed) return cardError("header");
     if (!check.matches) {
       // Name the fields: a chapter that is laid out again on each open looks like an endless loop in the log.
       file.close();
@@ -422,17 +438,16 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     }
   }
 
-  serialization::readPod(file, pageCount);
+  if (!serialization::readPod(file, pageCount)) return cardError("page count");
 
   if (filePartial) {
     // A partial's pageCount is the watermark of a suspended build. Read the watermark
     // trailer (appended after the visible-offset LUT) so estimatedTotalPages can extrapolate.
     uint32_t liLutOffset = 0;
-    file.seek(LIST_ITEM_LUT_SLOT);
-    serialization::readPod(file, liLutOffset);
     uint32_t visibleLutOffset = 0;
-    file.seek(VISIBLE_LUT_SLOT);
-    serialization::readPod(file, visibleLutOffset);
+    if (!file.seek(LIST_ITEM_LUT_SLOT) || !serialization::readPods(file, liLutOffset, visibleLutOffset)) {
+      return cardError("table offsets");
+    }
     const uint32_t trailerOffset = visibleLutOffset + static_cast<uint32_t>(pageCount) * sizeof(uint32_t);
     const bool trailerValid = pageCount > 0 && liLutOffset >= HEADER_SIZE && visibleLutOffset > liLutOffset &&
                               trailerOffset + 2 * sizeof(uint32_t) <= file.size();
@@ -443,9 +458,9 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
       pageCount = 0;
       return false;
     }
-    file.seek(trailerOffset);
-    serialization::readPod(file, partialBytesConsumed_);
-    serialization::readPod(file, partialTotalBytes_);
+    if (!file.seek(trailerOffset) || !serialization::readPods(file, partialBytesConsumed_, partialTotalBytes_)) {
+      return cardError("progress of the build");
+    }
     partial_ = true;
     partialPageCount_ = pageCount;
   }
@@ -454,12 +469,13 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
   readableChars = 0;
   if (!filePartial) {
     uint32_t visibleLutOffset = 0;
-    file.seek(VISIBLE_LUT_SLOT);
-    serialization::readPod(file, visibleLutOffset);
-    if (visibleLutOffset >= HEADER_SIZE + 2 * sizeof(uint32_t) && visibleLutOffset <= file.size()) {
-      file.seek(visibleLutOffset - 2 * sizeof(uint32_t));
-      serialization::readPod(file, visibleChars);
-      serialization::readPod(file, readableChars);
+    if (!file.seek(VISIBLE_LUT_SLOT) || !serialization::readPod(file, visibleLutOffset)) {
+      return cardError("table offsets");
+    }
+    if (visibleLutOffset >= HEADER_SIZE + 2 * sizeof(uint32_t) && visibleLutOffset <= file.size() &&
+        (!file.seek(visibleLutOffset - 2 * sizeof(uint32_t)) ||
+         !serialization::readPods(file, visibleChars, readableChars))) {
+      return cardError("text length");
     }
   }
 
