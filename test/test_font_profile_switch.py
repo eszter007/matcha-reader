@@ -437,6 +437,33 @@ void lookupLeavesTheFontsAsTheyWere() {
   SETTINGS.fontPointSize = 14;
 }
 
+// The companion of a font without Japanese serves the panel and its UI lines, a TTF as well as a .cpfont, scaled
+// from the reader's size. A TTF that has the kanji stays the panel's font beside a TTF companion.
+void theCompanionServesThePanel() {
+  for (const char* companion : {"CompanionTtf", "CompanionCp"}) {
+    for (const char* font : {"", "LatinTtf", "LatinCp", "GreekCp"}) {
+      SdCardFontSystem s;
+      GfxRenderer r;
+      s.companionName = companion;
+      s.use(r, font, CjkScript::Japanese);
+      s.ensureWordLookupFonts(r, PANEL_16, 16);
+      assert(r.fallbackScaleFor(PANEL_16) == (Mapping{s.companionId(), 16 * 256 / 14, 256}));
+      // Its Latin comes from the panel's own built-in font.
+      assert(r.fonts.at(s.companionId()).fallback == &r.fonts.at(PANEL_16) && r.fonts.at(s.companionId()).nonCjkFirst);
+      for (const auto& ui : kUiFontSizes) {
+        const Mapping want{s.companionId(), static_cast<uint16_t>(ui.pointSize * 256 / 14),
+                           static_cast<uint16_t>(ui.pointSize * 256 / 16)};
+        assert(r.fallbackScaleFor(ui.fontId) == want);
+      }
+    }
+  }
+  SdCardFontSystem s;
+  GfxRenderer r;
+  s.use(r, "KanaTtf", CjkScript::Japanese);
+  s.ensureWordLookupFonts(r, PANEL_16, 16);
+  assert(s.companionTtf_ && r.fallbackScaleFor(PANEL_16) == Mapping{TTF_LOOKUP + 16});
+}
+
 // Before a transfer or USB Drive no font keeps a file open, and nothing points at one that did. The
 // fonts come back afterwards.
 void storageReleaseUnloadsEveryFont() {
@@ -568,6 +595,7 @@ void aLookupKeepsItsUiFont() {
 int main() {
   uiFontsCanBeReplaced();
   lookupLeavesTheFontsAsTheyWere();
+  theCompanionServesThePanel();
   storageReleaseUnloadsEveryFont();
   uiMappingFollowsWhatIsLoaded();
   uiSizesComeBackAfterTheCompanion();

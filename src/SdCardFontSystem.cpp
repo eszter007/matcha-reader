@@ -755,17 +755,12 @@ void SdCardFontSystem::ensureWordLookupFonts(GfxRenderer& renderer, const int pr
   // through the global fallback, and an entry mixes two sizes wherever the built-in subset
   // stops: every line of a Chinese entry, a rare kanji of a Japanese one.
   const std::string& selected = manager_.currentFamilyName();
-  const bool selectedCovers = !selected.empty() && loadedFamilyCovers(manager_, selected, cjkProbe());
-  const bool useCompanion = !fallbackManager_.currentFamilyName().empty() && !selectedCovers;
-  SdCardFontManager& mgr = useCompanion ? fallbackManager_ : manager_;
+  bool selectedCovers = !selected.empty() && loadedFamilyCovers(manager_, selected, cjkProbe());
 #if CROSSPOINT_VECTOR_FONTS
-  // A TTF reader font is not in the .cpfont manager. In a book with no companion it is the face
-  // the reader draws, so the panel borrows it the same way.
-  if (!useCompanion && mapTtfForLookup(renderer, primaryFontId, pointSize)) return;
+  // Beside a TTF companion, a TTF reader font that has the script keeps the panel in its own face.
+  if (companionTtf_ && ttf_) selectedCovers = ttf_->coversCodepoint(cjkProbe());
 #endif
-  if (mgr.currentFamilyName().empty()) return;
-  const auto* family = registry_.findFamily(mgr.currentFamilyName());
-  if (!family) return;
+  const bool useCompanion = companionFontId() != 0 && !selectedCovers;
 
   const auto builtinIt = renderer.getFontMap().find(primaryFontId);
   const EpdFontFamily* builtin = builtinIt != renderer.getFontMap().end() ? &builtinIt->second : nullptr;
@@ -775,9 +770,9 @@ void SdCardFontSystem::ensureWordLookupFonts(GfxRenderer& renderer, const int pr
     // rather than loading a second table beside it: with the selected family, its panel-size
     // cut and the companion all in RAM, that fourth font leaves an X4 too little heap to load
     // the entry's glyphs, and the panel opens blank.
-    const int residentId = fallbackManager_.getFontId(family->name);
-    const uint8_t residentPt = fallbackManager_.currentPointSize();
-    if (residentId != 0 && residentPt != 0 && builtin != nullptr) {
+    const int residentId = companionFontId();
+    const uint8_t residentPt = companionPointSize();
+    if (residentPt != 0 && builtin != nullptr) {
       // One built-in supplies the Latin for every font mapped here (the first to ask, the
       // definition body); the others take it scaled from that size.
       if (lookupLatinPointSize_ == 0) {
@@ -791,6 +786,16 @@ void SdCardFontSystem::ensureWordLookupFonts(GfxRenderer& renderer, const int pr
       return;
     }
   }
+
+  SdCardFontManager& mgr = useCompanion ? fallbackManager_ : manager_;
+#if CROSSPOINT_VECTOR_FONTS
+  // A TTF reader font is not in the .cpfont manager. In a book with no companion it is the face
+  // the reader draws, so the panel borrows it the same way.
+  if (!useCompanion && mapTtfForLookup(renderer, primaryFontId, pointSize)) return;
+#endif
+  if (mgr.currentFamilyName().empty()) return;
+  const auto* family = registry_.findFamily(mgr.currentFamilyName());
+  if (!family) return;
 
   const bool wasResident = mgr.fontIdForSize(pointSize) != 0;
   const int sdFontId = mgr.loadFamilyExtraSize(*family, renderer, pointSize);
