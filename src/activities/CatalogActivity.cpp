@@ -11,7 +11,7 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/network/WifiStart.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/CatalogScreens.h"
 #include "components/HomeTabBar.h"
@@ -30,6 +30,7 @@ void CatalogActivity::onExit() {
     WiFi.disconnect(false);
     delay(30);
     restartAfterWifi();
+    wifistart::reloadFonts(renderer);
   }
 }
 

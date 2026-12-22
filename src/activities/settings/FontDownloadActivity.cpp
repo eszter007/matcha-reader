@@ -23,7 +23,7 @@
 #include "SettingsSection.h"
 #include "SilentRestart.h"
 #include "activities/SuccessAutoClose.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/network/WifiStart.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -169,35 +169,17 @@ void FontDownloadActivity::onEnter() {
   // Releasing only the glyph caches is not enough: reached from a book by way of
   // Text Settings, that path leaves ~41KB free where the manifest build needs
   // ~48KB, and the screen refuses itself. The resident SD font families are the
-  // rest of the difference, so release those as well.
-  {
-    RenderLock lock(*this);
-    sdFontSystem.releaseAllResidentFonts(renderer);
-  }
-
-  // esp_wifi_init claims tens of KB and reports OOM by returning an error that
-  // nothing here can act on late: once the heap is drained, the next newlib
-  // stdio lock (a single ~80-byte FreeRTOS mutex, taken on any log line) hits
-  // the abort() in lock_init_generic and panics the device. The manifest gates
-  // below all run after WiFi is already up, so they cannot catch this. Refuse
-  // the screen instead, while refusing is still possible.
-  std::unique_ptr<WifiSelectionActivity> wifiSelection;
-  if (ESP.getFreeHeap() < std::max<size_t>(FONT_SCREEN_MIN_FREE_HEAP, HttpDownloader::MIN_TLS_FREE_HEAP) ||
-      ESP.getMaxAllocHeap() < std::max<size_t>(FONT_SCREEN_MIN_MAX_ALLOC, HttpDownloader::MIN_TLS_MAX_ALLOC)) {
-    LOG_ERR("FONT", "Low heap before WiFi start (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-  } else {
-    wifiSelection = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
-    if (!wifiSelection) LOG_ERR("FONT", "OOM: Wi-Fi selection");
-  }
+  // rest of the difference, so makeScreen() releases those as well.
+  //
+  // The manifest gates below all run after Wi-Fi is already up, so this is the last point where
+  // the screen can still refuse.
+  constexpr wifistart::HeapFloor HEAP_FLOOR{
+      std::max<uint32_t>(FONT_SCREEN_MIN_FREE_HEAP, HttpDownloader::MIN_TLS_FREE_HEAP),
+      std::max<uint32_t>(FONT_SCREEN_MIN_MAX_ALLOC, HttpDownloader::MIN_TLS_MAX_ALLOC)};
+  auto wifiSelection = wifistart::makeScreen(renderer, mappedInput, "FONT", HEAP_FLOOR);
   if (!wifiSelection) {
     {
       RenderLock lock(*this);
-      // Put back what the reclaim above took. Every other exit from this screen
-      // brings WiFi up and leaves through onExit()'s silentRestart(), which
-      // reloads everything; this refusal does neither, so backing out would
-      // otherwise return to Text Settings and the reader with the selected
-      // family -- and a Japanese book's companion -- still unloaded.
-      sdFontSystem.ensureLoaded(renderer);
       errorMessage_ = tr(STR_LOW_MEMORY_RETRY);
       state_ = ERROR;
     }
@@ -221,6 +203,7 @@ void FontDownloadActivity::onExit() {
     delay(30);
     silentRestartToSettings(static_cast<int>(SettingsSection::Reader));
   }
+  wifistart::reloadFonts(renderer);
 }
 
 void FontDownloadActivity::onWifiSelectionComplete(const bool success) {

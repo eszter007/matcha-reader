@@ -1,6 +1,5 @@
 #include "ClockSyncActivity.h"
 
-#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <I18n.h>
@@ -13,7 +12,7 @@
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "activities/SuccessAutoClose.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/network/WifiStart.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -28,11 +27,6 @@ void ClockSyncActivity::onEnter() {
   }
 
   shouldTearDownWifiOnExit = true;
-  if (returnToReader) {
-    // The book underneath stays loaded; its glyph caches are the largest thing Wi-Fi can have
-    // back. The restart on the way out rebuilds them.
-    if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
-  }
   launchWifiSelection();
 }
 
@@ -48,11 +42,20 @@ void ClockSyncActivity::onExit() {
       silentRestart();
     }
   }
+  wifistart::reloadFonts(renderer);
 }
 
 void ClockSyncActivity::launchWifiSelection() {
   LOG_INF("CLK", "Manual sync requested without WiFi, launching WiFi selection");
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+  // Over a book its fonts stay loaded: NTP needs no TLS, and the glyph caches are rebuilt.
+  auto wifi = wifistart::makeScreen(renderer, mappedInput, "CLK", {},
+                                    returnToReader ? wifistart::Release::GlyphCaches : wifistart::Release::AllFonts);
+  if (!wifi) {
+    state = FAILED;
+    requestUpdate();
+    return;
+  }
+  startActivityForResult(std::move(wifi),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 

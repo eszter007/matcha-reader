@@ -14,12 +14,11 @@
 
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
-#include "SdCardFontSystem.h"
 #include "SettingsSection.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/SuccessAutoClose.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/network/WifiStart.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -51,16 +50,9 @@ DictionaryDownloadActivity::DictionaryDownloadActivity(GfxRenderer& renderer, Ma
 
 void DictionaryDownloadActivity::onEnter() {
   UiListActivity::onEnter();
-  {
+  auto wifi = wifistart::makeScreen(renderer, mappedInput, "DICTDL");
+  if (!wifi) {
     RenderLock lock(*this);
-    sdFontSystem.releaseAllResidentFonts(renderer);
-  }
-  // Wi-Fi start-up claims tens of KB and cannot fail gracefully once the heap is gone.
-  if (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
-      ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC) {
-    LOG_ERR("DICTDL", "Low heap before Wi-Fi (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-    RenderLock lock(*this);
-    sdFontSystem.ensureLoaded(renderer);
     errorMessage_ = tr(STR_LOW_MEMORY_RETRY);
     state_ = ERROR;
     requestUpdate();
@@ -68,7 +60,7 @@ void DictionaryDownloadActivity::onEnter() {
   }
   wifiStarted_ = true;
   WiFi.mode(WIFI_STA);
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+  startActivityForResult(std::move(wifi),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 
@@ -82,6 +74,7 @@ void DictionaryDownloadActivity::onExit() {
     delay(30);
     if (bookPath_.empty()) {
       silentRestartToSettings(static_cast<int>(SettingsSection::Reader));
+      wifistart::reloadFonts(renderer);
     } else {
       if (APP_STATE.openEpubPath != bookPath_) {
         APP_STATE.openEpubPath = bookPath_;

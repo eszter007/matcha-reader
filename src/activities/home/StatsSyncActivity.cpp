@@ -1,6 +1,5 @@
 #include "StatsSyncActivity.h"
 
-#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <KOReaderCredentialStore.h>
@@ -12,11 +11,10 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
-#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/SuccessAutoClose.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/network/WifiStart.h"
 #include "activities/settings/ClockSyncActivity.h"
 #include "activities/settings/SettingsSection.h"
 #include "components/HomeTabBar.h"
@@ -43,19 +41,9 @@ void StatsSyncActivity::onEnter() {
   }
   restartOnExit = true;
   // Resident SD fonts (a Japanese title on Home) leave too little heap for TLS once Wi-Fi is up:
-  // 89KB free before Wi-Fi left a 17KB block, and both requests were refused. The restart on
-  // exit loads them again.
-  {
-    RenderLock lock(*this);
-    sdFontSystem.releaseAllResidentFonts(renderer);
-    // A book left underneath keeps its glyph caches; they are the largest thing Wi-Fi can have back.
-    if (origin == Origin::ShortcutInReader) {
-      if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
-    }
-  }
-  auto wifi = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
+  // 89KB free before Wi-Fi left a 17KB block, and both requests were refused.
+  auto wifi = wifistart::makeScreen(renderer, mappedInput, "STATS");
   if (!wifi) {
-    LOG_ERR("STATS", "OOM: WifiSelectionActivity");
     state = FAILED;
     requestUpdate();
     return;
@@ -89,6 +77,7 @@ void StatsSyncActivity::onExit() {
         silentRestart();
         break;
     }
+    wifistart::reloadFonts(renderer);
   }
 }
 

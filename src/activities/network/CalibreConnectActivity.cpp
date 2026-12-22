@@ -11,7 +11,7 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
-#include "WifiSelectionActivity.h"
+#include "WifiStart.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/TaskWatchdog.h"
@@ -37,15 +37,20 @@ void CalibreConnectActivity::onEnter() {
   exitRequested = false;
 
   if (WiFi.status() != WL_CONNECTED) {
-    startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
-                           [this](const ActivityResult& result) {
-                             if (!result.isCancelled) {
-                               const auto& wifi = std::get<WifiResult>(result.data);
-                               connectedIP = wifi.ip;
-                               connectedSSID = wifi.ssid;
-                             }
-                             onWifiSelectionComplete(!result.isCancelled);
-                           });
+    auto wifiScreen = wifistart::makeScreen(renderer, mappedInput, "CAL");
+    if (!wifiScreen) {
+      state = CalibreConnectState::ERROR;
+      requestUpdate();
+      return;
+    }
+    startActivityForResult(std::move(wifiScreen), [this](const ActivityResult& result) {
+      if (!result.isCancelled) {
+        const auto& wifi = std::get<WifiResult>(result.data);
+        connectedIP = wifi.ip;
+        connectedSSID = wifi.ssid;
+      }
+      onWifiSelectionComplete(!result.isCancelled);
+    });
   } else {
     connectedIP = WiFi.localIP().toString().c_str();
     connectedSSID = WiFi.SSID().c_str();
@@ -66,6 +71,7 @@ void CalibreConnectActivity::onExit() {
     delay(30);
     silentRestart();
   }
+  wifistart::reloadFonts(renderer);
 }
 
 void CalibreConnectActivity::onWifiSelectionComplete(const bool connected) {
