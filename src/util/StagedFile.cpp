@@ -47,10 +47,13 @@ void StagedFile::drop() {
 }
 
 void StagedFile::recover(const std::string& path, const std::string& temp, bool (*whole)(const std::string& temp)) {
-  if (Storage.exists(path.c_str())) return;
-  if (Storage.exists(temp.c_str()) && (!whole || whole(temp)) && Storage.rename(temp.c_str(), path.c_str())) {
+  const std::string backup = path + ".bak";
+  if (!Storage.exists(path.c_str()) && Storage.exists(temp.c_str()) && (!whole || whole(temp)) &&
+      Storage.rename(temp.c_str(), path.c_str())) {
     LOG_INF("STAGE", "Recovered %s", path.c_str());
-    const std::string backup = path + ".bak";
+  }
+  if (Storage.exists(path.c_str())) {
+    if (Storage.exists(temp.c_str())) Storage.remove(temp.c_str());
     if (Storage.exists(backup.c_str())) Storage.remove(backup.c_str());
     return;
   }

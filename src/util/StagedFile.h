@@ -24,9 +24,10 @@ class StagedFile {
   // Removes the temp file. `path` stays as it is.
   void drop();
 
-  // For a file that cannot be made again, before it is read or written: when a power cut inside commit() left
-  // no `path`, puts the temp file there if `whole` accepts it (nullptr: always), else the previous file. An
-  // open StagedFile of the same path must not exist.
+  // For a file that cannot be made again, before it is read or written: finishes a commit() that a power cut
+  // stopped. With no `path`, the temp file is put there if `whole` accepts it (nullptr: always), else the
+  // previous file. With a `path`, leftovers go: they would come back as current once `path` is moved away.
+  // Hold the lock that guards writing `path`: an open StagedFile would lose its temp file.
   static void recover(const std::string& path, const std::string& temp, bool (*whole)(const std::string& temp));
 
  private:

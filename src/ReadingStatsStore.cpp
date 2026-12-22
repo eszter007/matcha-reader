@@ -558,6 +558,8 @@ int ReadingStatsStore::getDaysReadInMonth(uint16_t year, uint8_t month) const {
 }
 
 bool ReadingStatsStore::saveToFile() const {
+  // recoverInterruptedSave() on another task must not take the temp file away.
+  std::lock_guard<std::recursive_mutex> lock(journalMutex());
   StagedFile out;
   if (!out.open("STAT", statsPath(), statsTempPath())) return false;
   out.put(&STATS_VERSION, 1);

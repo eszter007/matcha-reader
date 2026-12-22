@@ -1530,6 +1530,20 @@ TEST_F(StatsTest, SaveLeftoversAreNotAMovedBook) {
   std::filesystem::copy_file(file, file + ".bak");
   ASSERT_TRUE(readSession("/moved/a.epub"));
   EXPECT_EQ(historyMinutes("/moved/a.epub"), 30u);
+  // Moved back, the leftovers must not count as a history at the first path.
+  ASSERT_TRUE(BookStats::addMinutes("/moved/a.epub", Y, M, 6, 5));
+  ASSERT_TRUE(BookStats::movePath("/moved/a.epub", "/books/a.epub"));
+  EXPECT_EQ(historyMinutes("/books/a.epub"), 35u);
+}
+
+TEST_F(StatsTest, SaveLeftoversDoNotReturnAfterAMoveByTheReader) {
+  openTwiceAndRead("/books/a.epub");
+  const std::string file = historyFile("/books/a.epub");
+  std::filesystem::copy_file(file, file + ".tmp");
+  std::filesystem::copy_file(file, file + ".bak");
+  ASSERT_TRUE(BookStats::movePath("/books/a.epub", "/read/a.epub"));
+  EXPECT_EQ(historyMinutes("/books/a.epub"), 0u);
+  EXPECT_EQ(historyMinutes("/read/a.epub"), 30u);
 }
 
 // Without a finished temp file the previous stats come back, not an empty history.
