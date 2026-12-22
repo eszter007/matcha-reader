@@ -734,6 +734,60 @@ TEST_F(VerticalChapter, ADamagedPageIsNotLowMemory) {
   EXPECT_FALSE(section->lastReadHeapRefused());
 }
 
+// All that a page record holds, as text.
+std::string pageDump(const VerticalPage& page) {
+  std::string out = std::to_string(page.visibleTextOffset) + " " + std::to_string(page.columnCount) + " " +
+                    std::to_string(page.rowsPerColumn);
+  if (page.isImagePage()) {
+    return out + " " + page.imagePath + " " + page.imageSrcPath + " " + std::to_string(page.imageWidth) + "x" +
+           std::to_string(page.imageHeight);
+  }
+  for (const auto& box : page.boxes) {
+    for (const int v : {int{box.x}, int{box.y}, int{box.w}, int{box.h}, int{box.edges}}) out += " " + std::to_string(v);
+  }
+  for (const auto& link : page.links) out += " " + link.entry.href;
+  for (const auto& g : page.glyphs) {
+    for (const uint32_t v : {uint32_t{g.codepoint}, uint32_t{g.x}, uint32_t{g.y}, uint32_t{g.column}, uint32_t{g.row},
+                             uint32_t{g.style}, uint32_t{g.scale8}, uint32_t{g.textOffsetLow}}) {
+      out += " " + std::to_string(v);
+    }
+    out += page.glyphText(g);
+  }
+  return out;
+}
+
+// One card error in a page record must not pass as a page with other text.
+TEST_F(VerticalChapter, ACardErrorInsideAPageIsNotAPage) {
+  build(
+      "<p class=\"b\">一<ruby>漢字<rt>かんじ</rt></ruby>word<a href=\"x.xhtml\">先</a></p>"
+      "<img src=\"a.png\"/><p>後</p>",
+      ".b{border:1px solid;font-weight:bold}", 40);
+  ASSERT_GT(section->pageCount, 1);
+  int images = 0;
+  for (int i = 0; i < section->pageCount; i++) {
+    const std::string whole = pageDump(*section->getPage(i));
+    images += section->getPage(i)->isImagePage();
+    int failed = 0;
+    for (int reads = 0;; reads++) {
+      ASSERT_LT(reads, 5000);
+      section->getPage(i == 0 ? 1 : 0);  // so that page i is read again
+      HalFileTest::readsUntilFailure = reads;
+      const VerticalPage* page = section->getPage(i);
+      const bool noError = HalFileTest::readsUntilFailure >= 0;
+      HalFileTest::readsUntilFailure = -1;
+      if (page) {
+        EXPECT_EQ(pageDump(*page), whole) << "page " << i << ", read " << reads;
+      } else {
+        EXPECT_FALSE(section->lastReadHeapRefused());
+        failed++;
+      }
+      if (noError) break;
+    }
+    EXPECT_GT(failed, 5) << "page " << i;
+  }
+  EXPECT_EQ(images, 1);
+}
+
 TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {
   build(
       "<P>前</P><P ID=\"z\" CLASS=\"s\">後<A HREF=\"x.xhtml\">先</A></P><P STYLE=\"margin-top:2em\">下</P>"

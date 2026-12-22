@@ -30,6 +30,7 @@
 #include "Epub/parsers/XhtmlDoctype.h"
 #include "GfxRenderer.h"
 #include "PageCountEstimate.h"
+#include "PageReadHeap.h"
 #include "ParserRules.h"
 #include "ReaderFontScale.h"
 #include "VisibleTextUtils.h"
@@ -1586,9 +1587,10 @@ namespace {
 // back scrambled. G is const on the write side, mutable on the read side.
 struct PodReadArchive {
   HalFile& file;
+  bool ok = true;  // false once a read failed
   template <typename T>
   void operator()(T& v) {
-    serialization::readPod(file, v);
+    ok = serialization::readPod(file, v) && ok;
   }
 };
 template <typename Sink>
@@ -1779,8 +1781,13 @@ bool pastEndOfFile(const HalFile& file, const uint32_t bytes) {
   return remaining >= 0 && bytes > static_cast<uint32_t>(remaining);
 }
 
+// Every read is checked: a card error here would otherwise leave a page with wrong or missing text in memory.
 ReadResult readPage(HalFile& file, VerticalPage& page) {
-  serialization::readPod(file, page.visibleTextOffset);
+  const auto cutShort = [](const char* what) {
+    LOG_ERR("VSC", "Page record cut short at its %s", what);
+    return ReadResult::Corrupt;
+  };
+  if (!serialization::readPod(file, page.visibleTextOffset)) return cutShort("text offset");
   if (const ReadResult links = readLinks(file, page.links); links != ReadResult::Ok) return links;
   page.glyphs.clear();
   page.boxes.clear();
@@ -1789,23 +1796,22 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   page.imageSrcPath.clear();
 
   bool isImg = false;
-  serialization::readPod(file, isImg);
+  if (!serialization::readPod(file, isImg)) return cutShort("kind");
   if (isImg) {
-    serialization::readString(file, page.imagePath);
-    serialization::readString(file, page.imageSrcPath);
-    serialization::readPod(file, page.imageWidth);
-    serialization::readPod(file, page.imageHeight);
-    serialization::readPod(file, page.imageRotated);
-    return page.imagePath.empty() ? ReadResult::Corrupt : ReadResult::Ok;
+    bool lowMemory = false;
+    if (readPageString(file, page.imagePath, &lowMemory) && readPageString(file, page.imageSrcPath, &lowMemory) &&
+        serialization::readPods(file, page.imageWidth, page.imageHeight, page.imageRotated) &&
+        !page.imagePath.empty()) {
+      return ReadResult::Ok;
+    }
+    return lowMemory ? ReadResult::HeapRefused : cutShort("image");
   }
 
-  uint32_t glyphCount;
-  serialization::readPod(file, glyphCount);
-  serialization::readPod(file, page.columnCount);
-  serialization::readPod(file, page.rowsPerColumn);
-
+  uint32_t glyphCount = 0;
   uint8_t boxCount = 0;
-  serialization::readPod(file, boxCount);
+  if (!serialization::readPods(file, glyphCount, page.columnCount, page.rowsPerColumn, boxCount)) {
+    return cutShort("counts");
+  }
   if (boxCount > 8) {
     LOG_ERR("VSC", "Corrupt page record: %u boxes", boxCount);
     return ReadResult::Corrupt;
@@ -1817,6 +1823,7 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
     visitBoxFields(ar, r);
     page.boxes.push_back(r);
   }
+  if (!ar.ok) return cutShort("boxes");
 
   // One page is bounded by screen geometry (a few hundred cells); a corrupt count must not
   // drive a huge reserve on a heap that can't take it.
@@ -1848,13 +1855,14 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   for (uint32_t gi = 0; gi < glyphCount; gi++) {
     VerticalGlyph g;
     visitGlyphFields(ar, g);
+    if (!ar.ok) return cutShort("glyphs");
     page.glyphs.push_back(g);
   }
 
   // Per-page text pool (v104). Out-of-range textIds render as "no text" (glyphText bounds-
   // checks), so a short pool degrades visibly but safely.
   uint16_t textCount = 0;
-  serialization::readPod(file, textCount);
+  if (!serialization::readPod(file, textCount)) return cutShort("text count");
   if (textCount > MAX_GLYPHS_PER_PAGE) {
     LOG_ERR("VSC", "Corrupt page record: %u pool texts", textCount);
     return ReadResult::Corrupt;
@@ -1874,7 +1882,7 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   page.texts.reserve(textCount);
   for (uint16_t ti = 0; ti < textCount; ti++) {
     uint16_t len = 0;
-    serialization::readPod(file, len);
+    if (!serialization::readPod(file, len)) return cutShort("text length");
     std::string t;
     if (len > 0) {
       if (ESP.getMaxAllocHeap() < static_cast<uint32_t>(len) + 2 * 1024) {
