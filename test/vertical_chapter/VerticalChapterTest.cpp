@@ -765,6 +765,35 @@ std::vector<std::pair<char32_t, uint32_t>> cellOffsets(const GfxRenderer& render
   return out;
 }
 
+// Highlights are saved as text offsets and drawn as these cells: beside a larger or smaller sideways word each
+// character keeps its own offset and its own place.
+TEST_F(VerticalChapter, CellsBesideASizedLatinWordDoNotOverlap) {
+  viewportHeight = 600;  // one column, so the word is not split
+  for (const char* size : {"0.5em", "0.75em", "1em", "1.5em", "2em"}) {
+    cacheName = size;
+    build("<p>一二<span class=\"z\">Large 123</span>三四五</p>", std::string(".z{font-size:") + size + "}");
+    ASSERT_EQ(section->pageCount, 1);
+    struct Seen {
+      uint32_t offset = 0;
+      int bottom = 0;
+      const char* size;
+    } seen{.size = size};
+    forEachVerticalClipCell(
+        renderer, *section->getPage(0), 0, 0, 0, &seen,
+        [](void* ctx, const VerticalClipCell& cell) {
+          Seen& s = *static_cast<Seen*>(ctx);
+          EXPECT_EQ(cell.startOffset, s.offset) << s.size;
+          // Only the white of the two glyphs, 2px each, may be shared.
+          EXPECT_GE(cell.y, s.bottom - 4) << s.size << ", offset " << cell.startOffset;
+          s.offset = cell.endOffset;
+          s.bottom = cell.y + cell.height;
+          return true;
+        },
+        0);
+    EXPECT_EQ(seen.offset, 14u) << size;
+  }
+}
+
 // A character's offset is its place in the chapter's text, counted as horizontal books count it: <br> adds
 // nothing, an entity and the text of <rt> count. So it is the same on every page size and in both layouts.
 TEST_F(VerticalChapter, TextOffsetsDoNotDependOnThePage) {

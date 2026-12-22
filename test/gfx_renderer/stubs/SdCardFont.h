@@ -4,6 +4,9 @@
 
 #include <EpdFont.h>
 
+#include <cstddef>
+#include <cstdint>
+
 class SdCardFont {
  public:
   static SdCardFont* fromMissCtx(void* ctx) { return static_cast<SdCardFont*>(ctx); }

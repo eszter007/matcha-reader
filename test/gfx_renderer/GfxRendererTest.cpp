@@ -131,17 +131,20 @@ TEST_F(GfxRendererTest, MarkTheFontLacksIsLeftOut) {
   }
 }
 
-TEST_F(GfxRendererTest, ScaledTextDrawsAMarkFromAFallbackFont) {
+TEST_F(GfxRendererTest, AMarkFromAFallbackFontIsDrawnAtEverySize) {
   BoxFont marks(24);
   marks.add(0x05B8, 6, 2, 0, BLACK, -4);
   const EpdFontFamily family = marks.family();
-  renderer.setFamilyFallback(SCALED_FONT, &family);
-  renderer.drawText(SCALED_FONT, 50, 50, "\xD7\x90");
-  const Box bare = ink();
-  renderer.clearScreen();
-  renderer.drawText(SCALED_FONT, 50, 50, "\xD7\x90\xD6\xB8");
-  EXPECT_GT(ink().bottom, bare.bottom);
-  EXPECT_EQ(ink().right, bare.right);
+  for (const int font : {FONT, SCALED_FONT}) {
+    renderer.setFamilyFallback(font, &family);
+    renderer.clearScreen();
+    renderer.drawText(font, 50, 50, "\xD7\x90");
+    const Box bare = ink();
+    renderer.clearScreen();
+    renderer.drawText(font, 50, 50, "\xD7\x90\xD6\xB8");
+    EXPECT_GT(ink().bottom, bare.bottom) << "font " << font;
+    EXPECT_EQ(ink().right, bare.right) << "font " << font;
+  }
 }
 
 // The one-pass gray draw writes the planes that two separate passes write.

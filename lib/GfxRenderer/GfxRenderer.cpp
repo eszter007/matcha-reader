@@ -625,6 +625,15 @@ static uint32_t smallCapCodepoint(const uint32_t cp, const EpdFontFamily::Style 
   return upper;
 }
 
+// The glyph of a combining mark, from this font or a fallback. nullptr when no font has it: getGlyph() then answers
+// with U+FFFD, which would be stamped over the letter.
+static const EpdGlyph* markGlyph(const EpdFontFamily& font, const uint32_t cp, const EpdFontFamily::Style style,
+                                 EpdGlyph& scratch) {
+  GlyphBitmapSource source;
+  const EpdGlyph* glyph = font.getGlyph(cp, scratch, style, &source);
+  return glyph && EpdFont(source.font).hasCodepoint(cp) ? glyph : nullptr;
+}
+
 // Whether a gray pass marks light gray pixels. Dark gray belongs to both planes, light gray to the MSB plane only.
 static bool grayPassMarksLight(const GfxRenderer& renderer, const GfxRenderer::RenderMode mode) {
 #ifdef BOARD_HAS_PSRAM
@@ -1304,12 +1313,10 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     // emits base-then-marks per UAX#9 L3). anchorFor pins position-sensitive
     // niqqud (dagesh, shin/sin dots, holam) to their spot on the base; other
     // marks stay centered, raised above the base or (kasra) at their
-    // font-native position. Fonts without their glyphs — the built-ins — miss
-    // the getGlyph lookup and skip them, as before.
+    // font-native position. A mark that no font has is skipped.
     if (!isShapedGlyph && (utf8IsCombiningMark(cp) || BidiUtils::isTransparentMark(cp))) {
-      // getGlyph falls back to U+FFFD, which would be stamped over the base.
-      if (!font.hasCodepoint(cp, style)) continue;
-      const auto combiningGlyph = font.getGlyph(cp, style);
+      EpdGlyph markScratch;
+      const EpdGlyph* combiningGlyph = markGlyph(font, cp, style, markScratch);
       if (!combiningGlyph) continue;
       const auto anchor = combiningMark::anchorFor(cp);
       const int raiseBy =
@@ -1506,10 +1513,8 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
     if (!isShapedGlyph && (utf8IsCombiningMark(cp) || BidiUtils::isTransparentMark(cp))) {
       if (!draw) continue;
       EpdGlyph markScratch;
-      GlyphBitmapSource source;
-      const EpdGlyph* combiningGlyph = font.getGlyph(cp, markScratch, style, &source);
-      // A mark that no font has comes back as U+FFFD, which would be stamped over the base.
-      if (!combiningGlyph || !EpdFont(source.font).hasCodepoint(cp)) continue;
+      const EpdGlyph* combiningGlyph = markGlyph(font, cp, style, markScratch);
+      if (!combiningGlyph) continue;
       const auto anchor = combiningMark::anchorFor(cp);
       const int raiseBy =
           combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
@@ -3642,12 +3647,10 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
     // emits base-then-marks per UAX#9 L3). anchorFor pins position-sensitive
     // niqqud (dagesh, shin/sin dots, holam) to their spot on the base; other
     // marks stay centered, raised above the base or (kasra) at their
-    // font-native position. Fonts without their glyphs — the built-ins — miss
-    // the getGlyph lookup and skip them, as before.
+    // font-native position. A mark that no font has is skipped.
     if (!isShapedGlyph && (utf8IsCombiningMark(cp) || BidiUtils::isTransparentMark(cp))) {
-      // getGlyph falls back to U+FFFD, which would be stamped over the base.
-      if (!font.hasCodepoint(cp, style)) continue;
-      const auto combiningGlyph = font.getGlyph(cp, style);
+      EpdGlyph markScratch;
+      const EpdGlyph* combiningGlyph = markGlyph(font, cp, style, markScratch);
       if (!combiningGlyph) continue;
       const auto anchor = combiningMark::anchorFor(cp);
       const int raiseBy =
