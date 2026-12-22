@@ -38,10 +38,12 @@ bool VerticalCellOffsets::next(const size_t i, uint32_t& start, uint32_t& codepo
   const VerticalGlyph& g = page_.glyphs[i];
   const bool run = g.renderKind == VerticalGlyph::RotatedRun || g.renderKind == VerticalGlyph::UprightRun;
   uint32_t nextStart = run ? UINT32_MAX : page_.nextPageTextOffset;
+  endUnknown_ = !run && nextStart == UINT32_MAX;
   for (size_t j = i + 1; j < page_.glyphs.size(); j++) {
     uint32_t ignored = 0;
     if (!cellText(j, ignored)) continue;
     nextStart = textOffsetNear(page_.glyphs[j].textOffsetLow, start);
+    endUnknown_ = false;
     break;
   }
   if (nextStart >= start) codepoints = std::min(codepoints, nextStart - start);
@@ -138,6 +140,7 @@ void forEachVerticalClipCell(const GfxRenderer& renderer, const VerticalPage& pa
     cell.glyphIndex = static_cast<uint16_t>(std::min<size_t>(i, UINT16_MAX));
     cell.startOffset = start;
     cell.endOffset = start + codepoints;
+    cell.endUnknown = offsets.endUnknown();
     cell.paragraphStart = previousParagraph != UINT32_MAX && g.paragraphIndex != previousParagraph;
     previousParagraph = g.paragraphIndex;
     if (!emit(&cell)) return;

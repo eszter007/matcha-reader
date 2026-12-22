@@ -527,7 +527,7 @@ struct Renderer {
 };
 struct SavedText {
   int steps = 0;
-  bool done(int) const { return false; }
+  bool done(int) const { return steps >= 2; }
   template <typename S>
   void step(const S&, int, const std::string&, std::vector<BookmarkEntry>&) {
     needLock();  // reads the chapter (it then reads its own file)
@@ -599,6 +599,16 @@ struct EpubReaderActivity : Activity {
   bool pageBufferStale = false;
   bool textSettingsDirty = false;
   SavedText savedVerticalText_;
+  int pagesUntilFullRefresh = 1;
+  std::atomic<bool> marksOwed_{false};
+  bool bookmarkMarkChanged() {
+    needLock();
+    return false;
+  }
+  bool verticalHighlightsChanged() const {
+    needLock();
+    return true;
+  }
   int movedTo = -1;
   std::unique_ptr<EpubReaderMenuActivity> menu;
 
@@ -807,10 +817,19 @@ int main() {
     a.verticalSection = std::make_unique<EpubReaderActivity::VerticalSection>();
     a.stepVerticalBuild();
     assert(a.savedVerticalText_.steps == 1 && locks == 0);
+    assert(a.pagesUntilFullRefresh == 1);  // not checked to the end yet: no redraw
     renderBusy = true;  // skipped without waiting while a page is drawn
     a.stepVerticalBuild();
     assert(a.savedVerticalText_.steps == 1 && locks == 0);
     renderBusy = false;
+    a.stepVerticalBuild();  // the last record: the highlights are compared under the lock
+    assert(a.savedVerticalText_.steps == 2 && a.pagesUntilFullRefresh == 2 && locks == 0);
+    a.pagesUntilFullRefresh = 1;
+    a.stepVerticalBuild();  // nothing left to look at
+    assert(a.pagesUntilFullRefresh == 1);
+    a.marksOwed_ = true;  // a page kept while an input waited
+    a.stepVerticalBuild();
+    assert(a.pagesUntilFullRefresh == 2 && !a.marksOwed_ && locks == 0);
   }
   {
     EpubReaderActivity a;

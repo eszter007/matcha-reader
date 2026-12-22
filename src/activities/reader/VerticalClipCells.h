@@ -22,6 +22,9 @@ struct VerticalClipCell {
   uint32_t startOffset = 0;  // [start, end)
   uint32_t endOffset = 0;
   bool paragraphStart = false;
+  // The page's last character, read before the next page's start is known. It can be a gaiji's replacement,
+  // whose text range is empty.
+  bool endUnknown = false;
 };
 
 // Where a glyph's cell is, margins not applied. Small kana and half-em punctuation are drawn
@@ -37,11 +40,14 @@ class VerticalCellOffsets {
   // The cell of glyph i, the glyphs taken in order. False for a glyph with no cell: an inline image or an
   // empty run. A run's cell holds its codepoints, up to where the next cell or page starts.
   bool next(size_t i, uint32_t& start, uint32_t& codepoints);
+  // VerticalClipCell::endUnknown of the cell next() returned last.
+  bool endUnknown() const { return endUnknown_; }
 
  private:
   bool cellText(size_t i, uint32_t& codepoints) const;
   const VerticalPage& page_;
   uint32_t offset_;
+  bool endUnknown_ = false;
 };
 
 // Visits every text cell of `page` in reading order. The visitor returns false to stop early.
