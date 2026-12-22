@@ -72,9 +72,6 @@ struct VerticalGlyph {
   //   RotatedPunct     - a single bracket/dash rotated 90° CCW and aligned in
   //                      its cell using glyph metrics; x,y is the cell top-left
   //                      and codepoint holds the character.
-  //   SmallKanaCorner  - small (yoon/sokuon) kana placed toward the cell's
-  //                      top-right corner; x,y is the cell's top-left and
-  //                      codepoint holds the character.
   //   ListMarker       - the number or bullet of a list item, upright and centred
   //                      in one cell; x,y is the cell top-left, the text pool
   //                      holds it and codepoint is 0. Not part of the book's
@@ -83,7 +80,7 @@ struct VerticalGlyph {
     Upright = 0,
     RotatedRun = 1,
     RotatedPunct = 2,
-    SmallKanaCorner = 3,
+    // 3 is unused; the values are saved in the page records.
     UprightRun = 4,
     ListMarker = 5
   };

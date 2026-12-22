@@ -224,12 +224,6 @@ int drawGlyphs(GfxRenderer& renderer, const VerticalPage& page, int fontId, int 
       continue;
     }
 
-    if (g.renderKind == VerticalGlyph::SmallKanaCorner) {
-      renderer.drawCharVerticalCornerTopRight(gFont, dx, dy, cellPx, g.codepoint, black,
-                                              static_cast<EpdFontFamily::Style>(g.style));
-      continue;
-    }
-
     if (renderer.drawsSyntheticSolid(gFont, g.codepoint, static_cast<EpdFontFamily::Style>(g.style))) {
       // The font's stand-in box is ascender-sized; draw the block or square to fit the cell instead.
       const int side = g.codepoint == syntheticGlyph::FULL_BLOCK ? sized.cellPx : (sized.cellPx * 2 + 2) / 3;
