@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <DictFolder.h>
+#include <DirListing.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <ZipFile.h>
@@ -14,6 +15,7 @@ namespace {
 
 constexpr int MANIFEST_VERSION = 1;
 constexpr size_t CHUNK_SIZE = 4096;
+constexpr char OLD_SUFFIX[] = ".matcha-old";  // an installed file set aside during the swap
 // Nibble table for the zip CRC-32 (reflected polynomial 0xEDB88320): 64 bytes of flash.
 constexpr uint32_t CRC_TABLE[16] = {0x00000000, 0x1DB71064, 0x3B6E20C8, 0x26D930AC, 0x76DC4190, 0x6B6B51F4,
                                     0x4DB26158, 0x5005713C, 0xEDB88320, 0xF00F9344, 0xD6D6A3E8, 0xCB61B38C,
@@ -160,6 +162,71 @@ bool readMarker(const char* folder, Marker& out) {
   return true;
 }
 
+bool recoverInterrupted(const char* folder) {
+  if (!knownFolder(folder)) return false;
+  char path[96];  // folder, a name under 64 bytes and OLD_SUFFIX
+  dictLanguageDir(folder, path, sizeof(path));
+  auto dir = Storage.open(path);
+  if (!dir || !dir.isDirectory()) return false;
+  // Listed before anything is renamed: a rename changes the folder being read.
+  std::vector<std::string> setAside;
+  bool markerSetAside = false;
+  for (auto entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    if (entry.isDirectory()) continue;
+    entry.getName(path, sizeof(path));
+    const size_t length = std::strlen(path);
+    constexpr size_t suffixLength = sizeof(OLD_SUFFIX) - 1;
+    if (length <= suffixLength || std::strcmp(path + length - suffixLength, OLD_SUFFIX) != 0) continue;
+    path[length - suffixLength] = '\0';
+    if (std::strcmp(path, MARKER_NAME) == 0) {
+      markerSetAside = true;
+    } else {
+      if (setAside.empty()) setAside.reserve(MAX_PACK_FILES);
+      setAside.emplace_back(path);
+    }
+  }
+  if (listingCutShort(dir)) {
+    LOG_ERR("DICTDL", "Listing of %s cut short; not recovering", folder);
+    return false;
+  }
+  dir.close();
+  if (setAside.empty() && !markerSetAside) return false;
+
+  // The marker is written last, so with one the new files are complete.
+  Marker marker;
+  const bool complete = readMarker(folder, marker);
+  LOG_INF("DICTDL", "Interrupted install in %s: %s", folder, complete ? "removing old files" : "restoring old files");
+  char oldPath[96];
+  bool restored = true;
+  for (const std::string& name : setAside) {
+    folderPath(folder, name.c_str(), OLD_SUFFIX, oldPath, sizeof(oldPath));
+    if (complete) {
+      Storage.remove(oldPath);
+      continue;
+    }
+    folderPath(folder, name.c_str(), ".new", path, sizeof(path));
+    Storage.remove(path);
+    folderPath(folder, name.c_str(), "", path, sizeof(path));
+    Storage.remove(path);
+    if (!Storage.rename(oldPath, path)) {
+      LOG_ERR("DICTDL", "Cannot restore %s", path);
+      restored = false;
+    }
+  }
+  // The old marker goes back only over a complete old dictionary.
+  if (markerSetAside && restored) {
+    folderPath(folder, MARKER_NAME, OLD_SUFFIX, oldPath, sizeof(oldPath));
+    if (complete) {
+      Storage.remove(oldPath);
+    } else {
+      folderPath(folder, MARKER_NAME, "", path, sizeof(path));
+      Storage.remove(path);  // a cut-off write may have left part of the new one
+      Storage.rename(oldPath, path);
+    }
+  }
+  return true;
+}
+
 Result installFromZip(const char* zipPath, const Pack& pack, ProgressFn progress, void* ctx, const bool* cancel) {
   const char* folder = pack.folder.c_str();
   if (!knownFolder(folder)) return Result::BadArchive;
@@ -209,6 +276,8 @@ Result installFromZip(const char* zipPath, const Pack& pack, ProgressFn progress
     return Result::WriteFailed;
   }
 
+  recoverInterrupted(folder);
+
   // Stage every file; nothing installed is touched until all of them check out.
   uint64_t done = 0;
   char stagePath[128];
@@ -251,25 +320,35 @@ Result installFromZip(const char* zipPath, const Pack& pack, ProgressFn progress
   char markerPath[64];
   char markerOldPath[64];
   folderPath(folder, MARKER_NAME, "", markerPath, sizeof(markerPath));
-  folderPath(folder, MARKER_NAME, ".matcha-old", markerOldPath, sizeof(markerOldPath));
+  folderPath(folder, MARKER_NAME, OLD_SUFFIX, markerOldPath, sizeof(markerOldPath));
   Storage.remove(markerOldPath);
-  const bool hadMarker = Storage.exists(markerPath) && Storage.rename(markerPath, markerOldPath);
+  const bool hadMarker = Storage.exists(markerPath);
+  // recoverInterrupted() takes a marker as proof of a finished install, so none may stay here.
+  if (hadMarker && !Storage.rename(markerPath, markerOldPath)) {
+    LOG_ERR("DICTDL", "Cannot set aside %s", markerPath);
+    removeStaged(folder, files, files.size());
+    return Result::WriteFailed;
+  }
   bool setAside[MAX_PACK_FILES] = {};  // files.size() <= MAX_PACK_FILES, checked when listing the zip
   size_t movedIn = 0;
   const auto rollBack = [&] {
+    bool restored = true;
     for (size_t i = 0; i < files.size(); i++) {
       folderPath(folder, files[i].name.c_str(), "", finalPath, sizeof(finalPath));
-      folderPath(folder, files[i].name.c_str(), ".matcha-old", oldPath, sizeof(oldPath));
+      folderPath(folder, files[i].name.c_str(), OLD_SUFFIX, oldPath, sizeof(oldPath));
       if (i < movedIn) Storage.remove(finalPath);
-      if (setAside[i] && !Storage.rename(oldPath, finalPath)) LOG_ERR("DICTDL", "Cannot restore %s", finalPath);
+      if (setAside[i] && !Storage.rename(oldPath, finalPath)) {
+        LOG_ERR("DICTDL", "Cannot restore %s", finalPath);
+        restored = false;
+      }
     }
     removeStaged(folder, files, files.size());
     Storage.remove(markerPath);  // a failed write may leave a partial marker
-    if (hadMarker) Storage.rename(markerOldPath, markerPath);
+    if (hadMarker && restored) Storage.rename(markerOldPath, markerPath);
   };
   for (size_t i = 0; i < files.size(); i++) {
     folderPath(folder, files[i].name.c_str(), "", finalPath, sizeof(finalPath));
-    folderPath(folder, files[i].name.c_str(), ".matcha-old", oldPath, sizeof(oldPath));
+    folderPath(folder, files[i].name.c_str(), OLD_SUFFIX, oldPath, sizeof(oldPath));
     if (!Storage.exists(finalPath)) continue;
     Storage.remove(oldPath);
     if (!Storage.rename(finalPath, oldPath)) {
@@ -298,7 +377,7 @@ Result installFromZip(const char* zipPath, const Pack& pack, ProgressFn progress
   }
   for (size_t i = 0; i < files.size(); i++) {
     if (!setAside[i]) continue;
-    folderPath(folder, files[i].name.c_str(), ".matcha-old", oldPath, sizeof(oldPath));
+    folderPath(folder, files[i].name.c_str(), OLD_SUFFIX, oldPath, sizeof(oldPath));
     Storage.remove(oldPath);
   }
   Storage.remove(markerOldPath);

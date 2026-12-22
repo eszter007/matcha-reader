@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 class String {
  public:
@@ -38,10 +40,20 @@ inline int writeCalls = 0;
 // Fail the Nth rename; 0 = never.
 inline int failRenameAt = 0;
 inline int renameCalls = 0;
+// The Nth change of a file on the card (rename, removal, marker write) does not happen and throws,
+// like a power loss; 0 = never.
+inline int powerLossAt = 0;
+inline int changes = 0;
+struct PowerLoss : std::runtime_error {
+  PowerLoss() : std::runtime_error("power loss") {}
+};
+inline void change() {
+  if (++changes == powerLossAt) throw PowerLoss();
+}
 inline std::string real(const std::string& path) { return (root / path.substr(path[0] == '/' ? 1 : 0)).string(); }
 inline void reset(const std::filesystem::path& base) {
   root = base;
-  failWriteAt = writeCalls = failRenameAt = renameCalls = 0;
+  failWriteAt = writeCalls = failRenameAt = renameCalls = powerLossAt = changes = 0;
 }
 }  // namespace fakesd
 
@@ -73,13 +85,52 @@ class HalFile : public Print {
   bool close() {
     if (fp) std::fclose(fp);
     fp = nullptr;
+    isDir = false;
     return true;
   }
   bool isOpen() const { return fp != nullptr; }
-  explicit operator bool() const { return isOpen(); }
+  explicit operator bool() const { return isOpen() || isDir; }
+
+  HalFile() = default;
+  HalFile(HalFile&& other) noexcept
+      : fp(other.fp), isDir(other.isDir), name(std::move(other.name)), entries(std::move(other.entries)) {
+    other.fp = nullptr;
+  }
+  HalFile& operator=(HalFile&& other) noexcept {
+    std::swap(fp, other.fp);
+    isDir = other.isDir;
+    name = std::move(other.name);
+    entries = std::move(other.entries);
+    return *this;
+  }
+  bool isDirectory() const { return isDir; }
+  size_t getName(char* out, size_t size) const {
+    std::snprintf(out, size, "%s", name.c_str());
+    return std::strlen(out);
+  }
+  HalFile openNextFile() {
+    if (entries.empty()) return {};
+    HalFile next = openPath(entries.back());
+    entries.pop_back();
+    return next;
+  }
+  static HalFile openPath(const std::filesystem::path& path) {
+    HalFile file;
+    file.name = path.filename().string();
+    file.isDir = std::filesystem::is_directory(path);
+    if (file.isDir) {
+      for (const auto& entry : std::filesystem::directory_iterator(path)) file.entries.push_back(entry.path());
+    } else {
+      file.fp = std::fopen(path.string().c_str(), "rb");
+    }
+    return file;
+  }
 
  private:
   FILE* fp = nullptr;
+  bool isDir = false;
+  std::string name;
+  std::vector<std::filesystem::path> entries;
 };
 
 class HalStorage {
@@ -98,13 +149,16 @@ class HalStorage {
     file.fp = std::fopen(fakesd::real(path).c_str(), "wb");
     return file.fp != nullptr;
   }
+  HalFile open(const char* path) { return HalFile::openPath(fakesd::real(path)); }
   bool exists(const char* path) { return std::filesystem::exists(fakesd::real(path)); }
   bool remove(const char* path) {
+    if (exists(path)) fakesd::change();
     std::error_code error;
     return std::filesystem::remove(fakesd::real(path), error);
   }
   bool rename(const char* from, const char* to) {
     if (++fakesd::renameCalls == fakesd::failRenameAt) return false;
+    fakesd::change();
     std::error_code error;
     std::filesystem::rename(fakesd::real(from), fakesd::real(to), error);
     return !error;
@@ -124,6 +178,12 @@ class HalStorage {
   }
   bool writeFile(const char* path, const String& content) {
     FILE* fp = std::fopen(fakesd::real(path).c_str(), "wb");
+    try {
+      fakesd::change();
+    } catch (...) {  // the file is there, but empty
+      std::fclose(fp);
+      throw;
+    }
     if (!fp) return false;
     const bool ok = std::fwrite(content.c_str(), 1, content.length(), fp) == content.length();
     std::fclose(fp);

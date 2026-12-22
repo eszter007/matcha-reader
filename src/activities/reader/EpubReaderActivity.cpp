@@ -1779,8 +1779,11 @@ void EpubReaderActivity::applyLanguageState() {
   // Word lookup reads the converted dictionary of the book's language, and traditional Chinese
   // sets its vertical punctuation differently from Japanese. Both are process-wide and decided
   // here, before any layout or lookup runs.
-  DictIndex::setLanguageFolder(
-      DictIndex::installedFolderFor(cjk::dictFolderFor(bookSettings_.language(), bookSettings_.fontScript())));
+  const char* dictFolder = cjk::dictFolderFor(bookSettings_.language(), bookSettings_.fontScript());
+  if ((bookSettings_.isJapanese() || bookSettings_.isChinese()) && dictinstall::recoverInterrupted(dictFolder)) {
+    DictIndex::releaseCaches();
+  }
+  DictIndex::setLanguageFolder(DictIndex::installedFolderFor(dictFolder));
   Kinsoku::setCentredPunctuation(bookSettings_.script() == CjkScript::TraditionalChinese);
 }
 
