@@ -739,19 +739,6 @@ struct TextExtractor {
     return bold;
   }
 
-  // Diagnostic: bisects a ~11KB drop seen accumulating within a single furigana-dense paragraph's
-  // SAX processing, too large to be explained by RubyRun/string vector growth alone. Call at the
-  // top of each SAX callback -- logs only on a drop since the last checkpoint, so a normal chapter
-  // stays quiet and only the actual culprit tag/callback prints. Remove once found.
-  uint32_t lastCheckpointMaxAlloc = 0;
-  void checkHeap(const char* phase, const char* tag = "") {
-    const uint32_t now = ESP.getMaxAllocHeap();
-    if (lastCheckpointMaxAlloc != 0 && now + 256 < lastCheckpointMaxAlloc) {
-      LOG_DBG("VSC", "heap drop at %s(%s): %u -> %u", phase, tag, lastCheckpointMaxAlloc, now);
-    }
-    lastCheckpointMaxAlloc = now;
-  }
-
   uint8_t currentStyle() const {
     uint8_t s = 0;
     if (boldStack.active() || (weightCount > 0 && weights[weightCount - 1]) || headerCell) {
@@ -1082,7 +1069,6 @@ struct TextExtractor {
 
   static void XMLCALL startElement(void* userData, const char* name, const char** atts) {
     auto* self = static_cast<TextExtractor*>(userData);
-    self->checkHeap("startElement", name);
     self->yieldIfSliceOver();
     self->elementDepth++;
     if (self->skipDepth >= 0) {
@@ -1314,7 +1300,6 @@ struct TextExtractor {
 
   static void XMLCALL endElement(void* userData, const char* name) {
     auto* self = static_cast<TextExtractor*>(userData);
-    self->checkHeap("endElement", name);
     self->yieldIfSliceOver();
     self->elementDepth--;
     if (self->elementDepth == 0) self->rootEnded = true;
@@ -1454,7 +1439,6 @@ struct TextExtractor {
 
   static void XMLCALL characterData(void* userData, const char* s, int len) {
     auto* self = static_cast<TextExtractor*>(userData);
-    self->checkHeap("characterData");
     self->yieldIfSliceOver();
     // Position bookkeeping first, and independent of every layout-side early return below:
     // the count must track the DOCUMENT, not what this layout chooses to render. Dropped
