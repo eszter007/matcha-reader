@@ -465,6 +465,8 @@ class GfxRenderer {
   // DirectPixelWriter images; drawBitmap and other image paths write the LSB plane only.
   void beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, int rows) const;
   uint8_t* getGrayPairMsb() const { return _grayPairMsb; }
+  // While a gray pair is the target: marks a light gray pixel, which the LSB plane leaves alone.
+  void markMsbPlaneOnly(int x, int y) const;
 #endif
   void endStripTarget() const;
 

@@ -624,6 +624,28 @@ static uint32_t smallCapCodepoint(const uint32_t cp, const EpdFontFamily::Style 
   return upper;
 }
 
+// Whether a gray pass marks light gray pixels. Dark gray belongs to both planes, light gray to the MSB plane only.
+static bool grayPassMarksLight(const GfxRenderer& renderer, const GfxRenderer::RenderMode mode) {
+#ifdef BOARD_HAS_PSRAM
+  if (renderer.getGrayPairMsb()) return true;
+#else
+  (void)renderer;
+#endif
+  return mode == GfxRenderer::GRAYSCALE_MSB;
+}
+
+// One pixel of a scaled glyph. lightGray: a light gray pixel of a gray pass (see grayPassMarksLight).
+static inline void drawScaledPixel(const GfxRenderer& renderer, const int x, const int y, const bool state,
+                                   [[maybe_unused]] const bool lightGray) {
+#ifdef BOARD_HAS_PSRAM
+  if (lightGray && renderer.getGrayPairMsb()) {
+    renderer.markMsbPlaneOnly(x, y);
+    return;
+  }
+#endif
+  renderer.drawPixel(x, y, state);
+}
+
 static int32_t smallCapAdvanceFP(const int32_t advanceFP) {
   return scaledGlyph::advanceFP(advanceFP, false, true, false);
 }
@@ -668,13 +690,14 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
   // dstX/dstY index the scaled glyph grid; map them to the screen for the requested rotation.
   const int outerBase = cursorX + top;
   const int innerBase = cursorY + left;
-  const auto plotInk = [&](const int dstX, const int dstY, const bool state) {
+  const auto plotInk = [&](const int dstX, const int dstY, const bool state, const bool lightGray = false) {
     if constexpr (Rotation == TextRotation::Rotated90CCW) {
-      renderer.drawPixel(outerBase - dstY, innerBase + dstX, state);
+      drawScaledPixel(renderer, outerBase - dstY, innerBase + dstX, state, lightGray);
     } else {
-      renderer.drawPixel(baseX + dstX, baseY + dstY, state);
+      drawScaledPixel(renderer, baseX + dstX, baseY + dstY, state, lightGray);
     }
   };
+  const bool marksLight = grayPassMarksLight(renderer, renderMode);
 
   const bool twoBit = fontData->is2Bit;
   // Source level 0 (white) .. 3 (black).
@@ -690,11 +713,8 @@ static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMod
       if (twoBit && renderMode != GfxRenderer::BW) {
         // Gray passes: the area-weighted mean level of the covered source pixels, marked on the
         // planes as an unscaled glyph's pixel of that level would be.
-        const int bmpVal = 3 - scaledGlyph::downscaledLevel(sample, srcW, rows, dstX, dstY, scaleNum, scaleDen);
-        if ((renderMode == GfxRenderer::GRAYSCALE_MSB && (bmpVal == 1 || bmpVal == 2)) ||
-            (renderMode == GfxRenderer::GRAYSCALE_LSB && bmpVal == 1)) {
-          plotInk(dstX, dstY, false);
-        }
+        const int level = scaledGlyph::downscaledLevel(sample, srcW, rows, dstX, dstY, scaleNum, scaleDen);
+        if (level == 2 || (level == 1 && marksLight)) plotInk(dstX, dstY, false, level == 1);
         continue;
       }
       const scaledGlyph::SrcSpan cols = scaledGlyph::srcSpan(dstX, srcW, scaleNum, scaleDen);
@@ -954,17 +974,18 @@ static void renderCharAtScale(const GfxRenderer& renderer, const GfxRenderer::Re
     innerBase = cursorX + left;  // screenX = innerBase + dstX
     if (!renderer.glyphIntersectsStrip(innerBase, outerBase, innerBase + inkWidth - 1, outerBase + height - 1)) return;
   }
-  const auto plot = [&](const int dstX, const int dstY, const bool state) {
+  const auto plot = [&](const int dstX, const int dstY, const bool state, const bool lightGray = false) {
     for (int x = dstX; x <= dstX + boldPx; ++x) {
       if constexpr (Rotation == TextRotation::Rotated90CW) {
-        renderer.drawPixel(outerBase + dstY, innerBase - x, state);
+        drawScaledPixel(renderer, outerBase + dstY, innerBase - x, state, lightGray);
       } else if constexpr (Rotation == TextRotation::Rotated90CCW) {
-        renderer.drawPixel(outerBase - dstY, innerBase + x, state);
+        drawScaledPixel(renderer, outerBase - dstY, innerBase + x, state, lightGray);
       } else {
-        renderer.drawPixel(innerBase + x, outerBase + dstY, state);
+        drawScaledPixel(renderer, innerBase + x, outerBase + dstY, state, lightGray);
       }
     }
   };
+  const bool marksLight = grayPassMarksLight(renderer, renderMode);
 
   // Enlarging interpolates between texels; shrinking averages the texels a destination pixel
   // covers. At 1:1 drawTextScaled() has already returned above.
@@ -1023,13 +1044,8 @@ static void renderCharAtScale(const GfxRenderer& renderer, const GfxRenderer::Re
       }
       // Back to the 4 levels the planes encode. Round-trips exactly for a point sample (85 per
       // level), so only enlarged glyphs see the interpolated tones.
-      const uint8_t raw = static_cast<uint8_t>((ink * 3 + 127) / 255);
-      const uint8_t bmpVal = 3 - raw;
-      if (renderMode == GfxRenderer::GRAYSCALE_MSB && (bmpVal == 1 || bmpVal == 2)) {
-        plot(dstX, dstY, false);
-      } else if (renderMode == GfxRenderer::GRAYSCALE_LSB && bmpVal == 1) {
-        plot(dstX, dstY, false);
-      }
+      const int level = (ink * 3 + 127) / 255;
+      if (level == 2 || (level == 1 && marksLight)) plot(dstX, dstY, false, level == 1);
     }
   }
 }
@@ -1106,6 +1122,18 @@ void GfxRenderer::drawPixel(const int x, const int y, const bool state) const {
     target[byteIndex] |= 1 << bitPosition;  // Set bit
   }
 }
+
+#ifdef BOARD_HAS_PSRAM
+void GfxRenderer::markMsbPlaneOnly(const int x, const int y) const {
+  uint8_t* const lsb = _stripBuf;
+  uint8_t* const msb = _grayPairMsb;
+  _stripBuf = msb;
+  _grayPairMsb = nullptr;
+  drawPixel(x, y, false);
+  _stripBuf = lsb;
+  _grayPairMsb = msb;
+}
+#endif
 
 bool GfxRenderer::readPixel(const int x, const int y) const {
   if (_stripActive) return false;
