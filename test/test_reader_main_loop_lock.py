@@ -569,7 +569,8 @@ struct EpubReaderActivity : Activity {
       needLock();
       return nullptr;
     }
-    void requestBuildNotice() {}
+    int notices = 0;
+    void requestBuildNotice() { ++notices; }
     void requestPageDuringBuild(int) {}
     void findAnchorPages(const std::vector<std::string>&, std::vector<int>&) const { needLock(); }
     int pageCount = 4;
@@ -792,6 +793,26 @@ int main() {
     EpubReaderActivity a;
     assert(a.skipPages(-1) && a.section->currentPage == 0 && locks == 0);
     assert(a.skipPages(1) && a.movedTo == 2 && locks == 0);
+  }
+  {
+    // A vertical chapter starts to load while a skip waits: the end of its build would undo a skip back.
+    EpubReaderActivity a;
+    renderBeforeLock = [&a] {
+      a.section.reset();
+      a.verticalSection = std::make_unique<EpubReaderActivity::VerticalSection>();
+      a.verticalSection->currentPage = 2;
+      a.verticalLoad_.isLoading = true;
+    };
+    assert(!a.skipPages(-1) && a.verticalSection->currentPage == 2 && a.verticalSection->notices == 1 && locks == 0);
+  }
+  {
+    // The chapter goes while a skip waits: only the way forward is still known.
+    EpubReaderActivity back;
+    renderBeforeLock = [&back] { back.section.reset(); };
+    assert(!back.skipPages(-1) && back.movedTo == -1 && locks == 0);
+    EpubReaderActivity on;
+    renderBeforeLock = [&on] { on.section.reset(); };
+    assert(on.skipPages(1) && on.movedTo == 2 && locks == 0);
   }
   {
     EpubReaderActivity a;

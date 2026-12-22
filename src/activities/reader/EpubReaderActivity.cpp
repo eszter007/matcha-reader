@@ -2555,12 +2555,21 @@ bool EpubReaderActivity::skipPages(const int amount) {
   }
   // Ahead of the lock, which the build holds until it ends: the build ends on the page it showed and
   // would undo this, so it is refused until then, as in pageTurn(). A build never drops its chapter.
-  if (!forward && verticalLoad_.loading() && verticalSection && verticalSection->currentPage > 0) {
+  const auto refusedByLoad = [&] {
+    if (forward || !verticalLoad_.loading() || !verticalSection || verticalSection->currentPage <= 0) return false;
     verticalSection->requestBuildNotice();
+    return true;
+  };
+  if (refusedByLoad()) return false;
+  // The render task draws, replaces and drops the chapter.
+  const bool hadChapter = section || verticalSection;
+  RenderLock lock(*this);
+  // It may have done so while this waited. Without its chapter a skip back would go to the one before.
+  if (refusedByLoad()) return false;
+  if (!forward && hadChapter && !chapter()) {
+    requestUpdate();
     return false;
   }
-  // The render task draws, replaces and drops the chapter.
-  RenderLock lock(*this);
   const bool insideChapter = chapter() && shownPage(0) > 0;
   // Back on the book's first page goes nowhere and must not replace a useful origin.
   if (!forward && !insideChapter && currentSpineIndex == 0) return false;
