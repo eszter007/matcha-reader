@@ -16,6 +16,7 @@ class CssClassFilter {
   }
   static constexpr uint32_t hash(const std::string_view name) {
     uint32_t h = HASH_START;
+    // cppcheck-suppress useStlAlgorithm ; <numeric> does not build in tests that define class as struct
     for (size_t i = 0; i < name.size(); i++) h = hashStep(h, name[i]);
     return h;
   }
