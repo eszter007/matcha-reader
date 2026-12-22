@@ -212,4 +212,14 @@ bool movePathWithState(const std::string& oldPath, const std::string& newPath, c
   return true;
 }
 
+bool changeCaseWithState(const std::string& oldPath, const std::string& newPath, const char* logTag) {
+  const std::string between = freeNameBeside(oldPath, "moving");
+  if (between.empty() || !renamePathWithState(oldPath, between, logTag)) return false;
+  if (renamePathWithState(between, newPath, logTag)) return true;
+  if (!renamePathWithState(between, oldPath, logTag)) {
+    LOG_ERR(logTag, "Failed to put back %s, kept as %s", oldPath.c_str(), between.c_str());
+  }
+  return false;
+}
+
 }  // namespace renamestate

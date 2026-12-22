@@ -548,6 +548,10 @@ Notes:
 - `MOVE` keeps the reading position, bookmarks and clippings of a book, or of
   every book in a moved folder. A file it replaces waits next to it as
   `<name>.replaced.<ext>` until the move is done, and comes back if it fails.
+- A `MOVE` that changes only the letter case of a name renames the file or
+  folder.
+- A `MOVE` onto an existing folder answers `409`, and a `MOVE` of a folder into
+  itself `403`.
 - Protected paths are rejected.
 - A `PROPFIND` listing the device cannot finish (low memory) ends without
   `</D:multistatus>`. If the root does not open, `PROPFIND /` with depth 1

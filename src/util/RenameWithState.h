@@ -35,4 +35,8 @@ bool movePathWithState(const std::string& oldPath, const std::string& newPath, c
 // so the reading state of a book is found under this name too. Empty if ten names are taken.
 std::string freeNameBeside(const std::string& path, const char* mark);
 
+// Renames a file or folder to its own name in another letter case. FAT finds the old name under the new
+// one and refuses the rename, so this goes through a free name ("Book.moving.epub").
+bool changeCaseWithState(const std::string& oldPath, const std::string& newPath, const char* logTag);
+
 }  // namespace renamestate

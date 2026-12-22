@@ -1,0 +1,234 @@
+#include <HalStorage.h>
+#include <gtest/gtest.h>
+
+#include <string>
+
+#include "RecentBooksStore.h"
+#include "network/WebDAVFiles.h"
+#include "util/BookProgress.h"
+#include "util/BookmarkUtil.h"
+
+namespace {
+
+std::string content(const std::string& path) {
+  const auto found = fake::files.find(path);
+  if (found == fake::files.end()) return "(none)";
+  return {found->second->bytes.begin(), found->second->bytes.end()};
+}
+
+std::string progressPath(const std::string& book) { return bookCachePath(book) + "/progress.bin"; }
+
+void addWithState(const std::string& book, const std::string& bytes) {
+  fake::add(book, bytes);
+  fake::add(progressPath(book), "progress of " + bytes);
+  fake::add(BookmarkUtil::getBookmarkPath(book), "bookmarks of " + bytes);
+}
+
+void expectBookWithState(const std::string& book, const std::string& bytes) {
+  EXPECT_EQ(content(book), bytes);
+  EXPECT_EQ(content(progressPath(book)), "progress of " + bytes);
+  EXPECT_EQ(content(BookmarkUtil::getBookmarkPath(book)), "bookmarks of " + bytes);
+}
+
+// Bookmarks that gave way are kept: another book can share the file.
+std::string keptBookmarks(const std::string& book) {
+  return content(BookmarkUtil::getBookmarkPath(book) + ".replaced");
+}
+
+// Files on the card, folders left out.
+size_t fileCount() {
+  size_t count = 0;
+  for (const auto& [path, node] : fake::files) count += node->directory ? 0 : 1;
+  return count;
+}
+
+class WebDAVFilesTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    fake::reset();
+    fake::ignoreCase = true;
+    fakeRecentBooks.moved.clear();
+  }
+};
+
+}  // namespace
+
+TEST_F(WebDAVFilesTest, AMoveThatChangesOnlyTheCaseKeepsTheBook) {
+  addWithState("/c/book.epub", "one");
+  EXPECT_EQ(davfiles::move("/c/book.epub", "/c/Book.epub", true).status, 204);
+  expectBookWithState("/c/Book.epub", "one");
+  EXPECT_EQ(fileCount(), 3u);
+}
+
+TEST_F(WebDAVFilesTest, ACaseChangeIsNotRefusedByOverwriteF) {
+  fake::add("/c/book.epub", "one");
+  EXPECT_EQ(davfiles::move("/c/book.epub", "/c/Book.epub", false).status, 204);
+  EXPECT_EQ(content("/c/Book.epub"), "one");
+}
+
+TEST_F(WebDAVFilesTest, ACaseChangeOfAFolderKeepsItsBooks) {
+  addWithState("/manga/one.epub", "one");
+  addWithState("/manga/two.epub", "two");
+  EXPECT_EQ(davfiles::move("/manga", "/Manga", true).status, 204);
+  expectBookWithState("/Manga/one.epub", "one");
+  expectBookWithState("/Manga/two.epub", "two");
+  EXPECT_EQ(fileCount(), 6u);
+}
+
+// The first three renames give cache, bookmarks and book the name in between, the next three the new one.
+TEST_F(WebDAVFilesTest, ACaseChangeThatFailsPutsTheBookBack) {
+  for (int step = 0; step < 6; step++) {
+    fake::reset();
+    fake::ignoreCase = true;
+    addWithState("/c/book.epub", "one");
+    fake::failRename = step;
+    ASSERT_EQ(davfiles::move("/c/book.epub", "/c/Book.epub", true).status, 500) << step;
+    expectBookWithState("/c/book.epub", "one");
+    EXPECT_EQ(fileCount(), 3u) << step;
+  }
+}
+
+TEST_F(WebDAVFilesTest, ACaseChangeThatCannotBeUndoneKeepsTheBookUnderTheNameInBetween) {
+  addWithState("/c/book.epub", "one");
+  fake::failRenameFrom = "/c/book.moving.epub";
+  EXPECT_EQ(davfiles::move("/c/book.epub", "/c/Book.epub", true).status, 500);
+  expectBookWithState("/c/book.moving.epub", "one");
+}
+
+TEST_F(WebDAVFilesTest, AFolderIsNotMovedIntoItself) {
+  fake::add("/c/book.epub", "one");
+  EXPECT_EQ(davfiles::move("/c", "/C/inner", true).status, 403);
+  EXPECT_EQ(content("/c/book.epub"), "one");
+}
+
+TEST_F(WebDAVFilesTest, ADestinationThatDoesNotOpenIsLeftAlone) {
+  fake::add("/a/new.epub", "new");
+  fake::add("/b/book.epub", "old");
+  fake::failOpenPath = "/b/book.epub";
+  EXPECT_EQ(davfiles::move("/a/new.epub", "/b/book.epub", true).status, 500);
+  EXPECT_EQ(content("/a/new.epub"), "new");
+  EXPECT_EQ(content("/b/book.epub"), "old");
+}
+
+TEST_F(WebDAVFilesTest, AFolderIsNotReplaced) {
+  fake::add("/c/book.epub", "one");
+  fake::add("/d/two.epub", "two");
+  EXPECT_EQ(davfiles::move("/d/two.epub", "/c", true).status, 409);
+  EXPECT_EQ(content("/c/book.epub"), "one");
+  EXPECT_EQ(content("/d/two.epub"), "two");
+}
+
+TEST_F(WebDAVFilesTest, AMoveTakesTheReadingStateAlong) {
+  addWithState("/a/book.epub", "one");
+  Storage.mkdir("/b");
+  EXPECT_EQ(davfiles::move("/a/book.epub", "/b/book.epub", true).status, 201);
+  expectBookWithState("/b/book.epub", "one");
+  EXPECT_EQ(fileCount(), 3u);
+  EXPECT_EQ(fakeRecentBooks.moved, std::vector<std::string>{"/b/book.epub"});
+}
+
+TEST_F(WebDAVFilesTest, StateIsFoundWhenTheRequestSpellsTheNameInAnotherCase) {
+  addWithState("/a/Book.epub", "one");
+  EXPECT_EQ(davfiles::move("/A/BOOK.epub", "/A/new.epub", true).status, 201);
+  expectBookWithState("/a/new.epub", "one");
+}
+
+TEST_F(WebDAVFilesTest, StateLeftByADeletedBookGivesWay) {
+  addWithState("/a/book.epub", "one");
+  addWithState("/b/book.epub", "old");
+  fake::files.erase("/b/book.epub");
+  EXPECT_EQ(davfiles::move("/a/book.epub", "/b/book.epub", true).status, 201);
+  expectBookWithState("/b/book.epub", "one");
+  EXPECT_EQ(keptBookmarks("/b/book.epub"), "bookmarks of old");
+  EXPECT_EQ(fileCount(), 4u);
+}
+
+TEST_F(WebDAVFilesTest, StateLeftByDeletedBooksGivesWayToAMovedFolder) {
+  for (const char* name : {"one", "two"}) {
+    addWithState(std::string("/a/") + name + ".epub", name);
+    addWithState(std::string("/b/") + name + ".epub", "old");
+  }
+  Storage.removeDir("/b");
+  EXPECT_EQ(davfiles::move("/a", "/b", true).status, 201);
+  expectBookWithState("/b/one.epub", "one");
+  expectBookWithState("/b/two.epub", "two");
+}
+
+TEST_F(WebDAVFilesTest, AMovedBookKeepsItsStateWhenTheReplacedBookHasNone) {
+  addWithState("/a/book.epub", "new");
+  fake::add("/b/book.epub", "old");
+  EXPECT_EQ(davfiles::move("/a/book.epub", "/b/book.epub", true).status, 204);
+  expectBookWithState("/b/book.epub", "new");
+  EXPECT_EQ(fileCount(), 3u);
+}
+
+TEST_F(WebDAVFilesTest, AMovedBookWithoutStateDoesNotOpenAtTheReplacedBooksPlace) {
+  fake::add("/a/book.epub", "new");
+  addWithState("/b/book.epub", "old");
+  EXPECT_EQ(davfiles::move("/a/book.epub", "/b/book.epub", true).status, 204);
+  EXPECT_EQ(content("/b/book.epub"), "new");
+  EXPECT_EQ(content(progressPath("/b/book.epub")), "(none)");
+}
+
+TEST_F(WebDAVFilesTest, BookmarksUnderTheNewNameStayWhenTheMovedFileHasNone) {
+  // A client uploads to a temporary name and moves the file over the book.
+  addWithState("/a/book.epub", "old");
+  fake::add("/a/book.tmp", "new");
+  EXPECT_EQ(davfiles::move("/a/book.tmp", "/a/book.epub", true).status, 204);
+  EXPECT_EQ(content("/a/book.epub"), "new");
+  EXPECT_EQ(content(BookmarkUtil::getBookmarkPath("/a/book.epub")), "bookmarks of old");
+}
+
+TEST_F(WebDAVFilesTest, AMoveReplacesAnExistingBook) {
+  addWithState("/a/book.epub", "new");
+  addWithState("/b/book.epub", "old");
+  EXPECT_EQ(davfiles::move("/a/book.epub", "/b/book.epub", true).status, 204);
+  expectBookWithState("/b/book.epub", "new");
+  EXPECT_EQ(keptBookmarks("/b/book.epub"), "bookmarks of old");
+  EXPECT_EQ(fileCount(), 4u);
+}
+
+TEST_F(WebDAVFilesTest, AMoveWithOverwriteFKeepsBoth) {
+  fake::add("/a/book.epub", "new");
+  fake::add("/b/book.epub", "old");
+  EXPECT_EQ(davfiles::move("/a/book.epub", "/b/book.epub", false).status, 412);
+  EXPECT_EQ(content("/a/book.epub"), "new");
+  EXPECT_EQ(content("/b/book.epub"), "old");
+}
+
+TEST_F(WebDAVFilesTest, AFailedMoveKeepsBothBooksAndTheirState) {
+  addWithState("/a/book.epub", "new");
+  addWithState("/b/book.epub", "old");
+  fake::failRenameFrom = "/a/book.epub";
+  EXPECT_EQ(davfiles::move("/a/book.epub", "/b/book.epub", true).status, 500);
+  expectBookWithState("/a/book.epub", "new");
+  expectBookWithState("/b/book.epub", "old");
+  EXPECT_EQ(fileCount(), 6u);
+}
+
+// Whichever rename fails, both books are still on the card in full.
+TEST_F(WebDAVFilesTest, AnyFailedRenameKeepsBothBooks) {
+  for (int step = 0; step < 6; step++) {
+    fake::reset();
+    fake::ignoreCase = true;
+    addWithState("/a/book.epub", "new");
+    addWithState("/b/book.epub", "old");
+    fake::failRename = step;
+    ASSERT_EQ(davfiles::move("/a/book.epub", "/b/book.epub", true).status, 500) << step;
+    expectBookWithState("/a/book.epub", "new");
+    expectBookWithState("/b/book.epub", "old");
+    EXPECT_EQ(fileCount(), 6u) << step;
+  }
+}
+
+TEST_F(WebDAVFilesTest, AMissingSourceLeavesTheDestination) {
+  fake::add("/b/book.epub", "old");
+  EXPECT_EQ(davfiles::move("/b/none.epub", "/b/book.epub", true).status, 404);
+  EXPECT_EQ(content("/b/book.epub"), "old");
+}
+
+TEST_F(WebDAVFilesTest, AMissingParentIsAConflict) {
+  fake::add("/a/book.epub", "one");
+  EXPECT_EQ(davfiles::move("/a/book.epub", "/none/book.epub", true).status, 409);
+  EXPECT_EQ(content("/a/book.epub"), "one");
+}

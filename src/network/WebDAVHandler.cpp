@@ -9,9 +9,9 @@
 #include <SdCardFontRegistry.h>
 
 #include "ProtectedPaths.h"
+#include "WebDAVFiles.h"
 #include "util/BookCacheUtils.h"
 #include "util/DeleteUtils.h"
-#include "util/RenameWithState.h"
 #include "util/TaskWatchdog.h"
 
 namespace {
@@ -548,42 +548,9 @@ void WebDAVHandler::handleMove(WebServer& s) {
     return;
   }
 
-  if (!Storage.exists(srcPath.c_str())) {
-    s.send(404, "text/plain", "Source not found");
-    return;
-  }
-
-  // Check destination parent exists
-  int lastSlash = dstPath.lastIndexOf('/');
-  if (lastSlash > 0) {
-    String parentPath = dstPath.substring(0, lastSlash);
-    if (!parentPath.isEmpty() && !Storage.exists(parentPath.c_str())) {
-      s.send(409, "text/plain", "Destination parent does not exist");
-      return;
-    }
-  }
-
-  bool dstExists = Storage.exists(dstPath.c_str());
-  if (dstExists && !overwrite) {
-    s.send(412, "text/plain", "Destination exists and Overwrite is F");
-    return;
-  }
-
-  if (dstExists) {
-    HalFile existing = Storage.open(dstPath.c_str());
-    if (!existing || existing.isDirectory()) {
-      s.send(409, "text/plain", "Destination cannot be replaced");
-      return;
-    }
-  }
-
-  // Keeps an existing destination until the move is done.
-  if (renamestate::movePathWithState(srcPath.c_str(), dstPath.c_str(), "DAV")) {
-    sleepImageChanged(dstPath.c_str());
-    s.send(dstExists ? 204 : 201);
-  } else {
-    s.send(500, "text/plain", "Move failed");
-  }
+  const davfiles::Reply reply = davfiles::move(srcPath.c_str(), dstPath.c_str(), overwrite);
+  if (reply.status < 300) sleepImageChanged(dstPath.c_str());
+  s.send(reply.status, "text/plain", reply.text);
 }
 
 // ── COPY ─────────────────────────────────────────────────────────────────────
