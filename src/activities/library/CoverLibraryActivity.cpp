@@ -489,22 +489,13 @@ bool CoverLibraryActivity::stepLibraryScan() {
     std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbH) + ".bmp";
     const uint32_t bookHash = static_cast<uint32_t>(std::hash<std::string>{}(book.path));
     const LibraryIndexEntry* indexed = findIndexEntry(bookHash);
-    // The index knows a thumb WAS produced; it cannot know the file is still there. Trusting the
-    // flag alone left three books on a test card with a cover the grid could never draw
-    // (idxOk=1, file absent) -- and because the shortcut below re-records its own claim, that
-    // state sustained itself across every later scan. Confirm with hasContent(), which still
-    // skips the expensive part this shortcut exists for: the header parse and payload-length
-    // check inside thumbHeightValid().
-    //
-    // hasContent() rather than exists() because a 0-byte file satisfied exists() and so let the
-    // index validate its own claim against a husk: the grid published thumb_[HEIGHT].bmp as the
-    // cover path, drawCoverThumbFilled() failed parseHeaders(), the placeholder was drawn, and
-    // recordIndexEntry() wrote the same flag back -- a wrong entry that kept itself alive with
-    // nothing logged. Generators no longer write such files, but cards already carry them.
+    // The index only records that a thumb was made, so check the file: a missing, empty or cut one must
+    // not pass, or this scan records the same flag again. hasCompleteBmp() opens it once,
+    // thumbHeightValid() twice.
     const bool indexSaysThumbOk = indexed && (indexed->flags & INDEX_FLAG_HAS_THUMB) && indexed->fileSize == bookSize &&
                                   indexed->modifiedStamp == bookStamp &&
                                   indexed->thumbHeight == static_cast<uint16_t>(thumbH) &&
-                                  FsHelpers::hasContent("LIB", thumbPath);
+                                  FsHelpers::hasCompleteBmp("LIB", thumbPath);
     const bool gridThumbOk = indexSaysThumbOk || CoverWorker::thumbHeightValid(thumbPath, thumbH);
     const std::string shelfThumbPath = cachePath + "/thumb_" + std::to_string(SHELF_THUMB_HEIGHT) + ".bmp";
     const bool shelfThumbOk = CoverWorker::thumbHeightValid(shelfThumbPath, SHELF_THUMB_HEIGHT);

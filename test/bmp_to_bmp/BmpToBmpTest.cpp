@@ -90,6 +90,27 @@ class BmpToBmpTest : public ::testing::Test {
   }
 };
 
+// Each write of the thumbnail fails once; the ones after it succeed.
+TEST_F(BmpToBmpTest, AThumbnailWithAFailedWriteIsNotReportedAsDone) {
+  class FailingOutput final : public Print {
+   public:
+    int writesUntilFailure = 0;
+    size_t write(uint8_t value) override { return write(&value, 1); }
+    size_t write(const uint8_t*, size_t count) override { return writesUntilFailure-- == 0 ? 0 : count; }
+  };
+  const auto bmp = splitBmp(8, 12, true, false);
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bmp.data()), bmp.size());
+  int failed = 0;
+  for (;; ++failed) {
+    HalFile source;
+    ASSERT_TRUE(source.open(path.c_str(), "rb"));
+    FailingOutput output;
+    output.writesUntilFailure = failed;
+    if (BmpToBmpConverter::bmpFileTo1BitBmpStreamWithSize(source, output, 4, 6)) break;
+  }
+  EXPECT_EQ(failed, 62 + 6);  // the header goes out byte by byte
+}
+
 TEST_F(BmpToBmpTest, UpscalesSmallImageToFillScreen) {
   for (const bool topDown : {false, true}) {
     const Output out = convert(splitBmp(10, 16, topDown, false), true);

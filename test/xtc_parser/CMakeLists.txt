@@ -15,6 +15,7 @@ add_executable(XtcCoverTest
   XtcCoverTest.cpp
   ${REPO_ROOT}/lib/Xtc/Xtc.cpp
   ${REPO_ROOT}/lib/Xtc/Xtc/XtcParser.cpp
+  ${REPO_ROOT}/lib/FsHelpers/CoverBmpFile.cpp
   ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
   ${REPO_ROOT}/lib/GfxRenderer/BitmapHelpers.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
