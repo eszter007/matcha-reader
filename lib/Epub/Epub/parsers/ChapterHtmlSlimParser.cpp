@@ -1072,12 +1072,12 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
 }
 
 void ChapterHtmlSlimParser::applyDropCap(const char* tagName, const std::string& classAttr) {
-  if (!cssParser || !embeddedStyle || !currentTextBlock || !currentTextBlock->isEmpty()) {
+  if (!currentTextBlock || !currentTextBlock->isEmpty()) {
     return;
   }
 
   CssLength firstLetterSize;
-  if (!cssParser->resolveFirstLetterFontSize(tagName, classAttr, &cssPath, firstLetterSize)) {
+  if (!styles.firstLetterFontSize(tagName, classAttr, firstLetterSize)) {
     return;
   }
 
@@ -1492,21 +1492,8 @@ ChapterHtmlSlimParser::TagAttributes ChapterHtmlSlimParser::readTagAttributes(co
   return tag;
 }
 
-CssStyle ChapterHtmlSlimParser::cascadeStyle(const char* name, const TagAttributes& tag) const {
-  CssStyle cssStyle = cssParser->resolveStyle(name, tag.classAttr, &cssPath);
-  if (!tag.styleAttr.empty()) {
-    cssStyle.applyOver(CssParser::parseInlineStyle(tag.styleAttr));
-  }
-  return cssStyle;
-}
-
 CssStyle ChapterHtmlSlimParser::resolveTagStyle(const char* name, const TagAttributes& tag) const {
-  CssStyle cssStyle;
-  if (cssParser) {
-    cssStyle = cascadeStyle(name, tag);
-    // Embedded Style off, Book Font on: the CSS is here only to say which font draws what.
-    if (!embeddedStyle) cssStyle = cssStyle.fontFamilyOnly();
-  }
+  CssStyle cssStyle = styles.resolve(name, tag.classAttr, tag.styleAttr);
 
   // Resolve explicit inheritance after the cascade, before this element changes the active style.
   switch (cssStyle.fontWeight) {
@@ -1527,13 +1514,12 @@ CssStyle ChapterHtmlSlimParser::resolveTagStyle(const char* name, const TagAttri
       break;
   }
 
-  if (parser_rules::isRootFontSize(name)) cssStyle.defined.fontSize = 0;
   return cssStyle;
 }
 
 void ChapterHtmlSlimParser::openInheritedScopes(const char* name, const CssStyle& cssStyle) {
   if (cssStyle.hasFontFamily() && fontFamilyScopeCount < MAX_FONT_FAMILY_SCOPES) {
-    fontFamilyScopes[fontFamilyScopeCount++] = {static_cast<uint16_t>(cssPath.depth()),
+    fontFamilyScopes[fontFamilyScopeCount++] = {static_cast<uint16_t>(styles.depth()),
                                                 bookfonts::fontIdForFamily(cssStyle.fontFamilyKey)};
   }
 
@@ -1541,7 +1527,7 @@ void ChapterHtmlSlimParser::openInheritedScopes(const char* name, const CssStyle
   const bool isPre = strcmp(name, "pre") == 0;
   if ((cssStyle.hasWhiteSpace() || isPre) && whitespaceScopeCount < MAX_WHITESPACE_SCOPES) {
     const CssWhiteSpace mode = cssStyle.hasWhiteSpace() ? cssStyle.whiteSpace() : CssWhiteSpace::Pre;
-    whitespaceScopes[whitespaceScopeCount++] = {static_cast<uint16_t>(cssPath.depth()), mode};
+    whitespaceScopes[whitespaceScopeCount++] = {static_cast<uint16_t>(styles.depth()), mode};
     preSpaceRun = 0;
     preJustOpened = isPre;
   }
@@ -1724,8 +1710,7 @@ bool ChapterHtmlSlimParser::startTableTag(const char* name, const char** atts, c
 }
 
 bool ChapterHtmlSlimParser::isImageHidden(const TagAttributes& tag) const {
-  if (!cssParser || !embeddedStyle) return false;
-  const CssStyle imgDisplayStyle = cascadeStyle("img", tag);
+  const CssStyle imgDisplayStyle = styles.resolve("img", tag.classAttr, tag.styleAttr);
   return imgDisplayStyle.hasDisplay() && imgDisplayStyle.display == CssDisplay::None;
 }
 
@@ -2762,7 +2747,7 @@ void ChapterHtmlSlimParser::countXPathElement(const char* name) {
 
 void ChapterHtmlSlimParser::passElement(const char* name, const char** atts, const bool insideLeftOut) {
   if (insideLeftOut) return;
-  cssPath.push(name);  // closeElement() pops it
+  styles.open(name);  // closeElement() pops it
   countXPathElement(name);
   readTagAttributes(name, atts);  // for its id
 }
@@ -2775,14 +2760,14 @@ bool ChapterHtmlSlimParser::openElement(const char* name, const char** atts) {
 
 void ChapterHtmlSlimParser::startTag(const char* name, const char** atts) {
   // Open this element on the CSS ancestor chain first: closeElement() pops it whatever happens here.
-  cssPath.push(name);
+  styles.open(name);
   countXPathElement(name);
 
   const TagAttributes tag = readTagAttributes(name, atts);
 
   // The chain entry for this element was pushed with its tag only; its classes are known
   // now, and a descendant selector needs them for the elements nested inside it.
-  cssPath.setTopClasses(tag.classAttr);
+  styles.setClasses(tag.classAttr);
 
   // Compute CSS style for this element early so display:none can short-circuit
   // before tag-specific branches emit any content or metadata.
@@ -3033,18 +3018,18 @@ void ChapterHtmlSlimParser::text(const std::string_view text, const uint32_t off
 }
 
 void ChapterHtmlSlimParser::closeElement(const char* name, const bool leftOut) {
-  if (fontFamilyScopeCount > 0 && fontFamilyScopes[fontFamilyScopeCount - 1].pathDepth == cssPath.depth()) {
+  if (fontFamilyScopeCount > 0 && fontFamilyScopes[fontFamilyScopeCount - 1].pathDepth == styles.depth()) {
     fontFamilyScopeCount--;
   }
 
-  if (whitespaceScopeCount > 0 && whitespaceScopes[whitespaceScopeCount - 1].pathDepth == cssPath.depth()) {
+  if (whitespaceScopeCount > 0 && whitespaceScopes[whitespaceScopeCount - 1].pathDepth == styles.depth()) {
     whitespaceScopeCount--;
     preSpaceRun = 0;
     preJustOpened = false;
   }
 
   // Before the early returns below, so that every element leaves the chain.
-  cssPath.pop();
+  styles.close();
 
   // Ruby text: </rt> distributes ruby to base words, </ruby> resets ruby state. Hidden ones take the
   // common path below, which closes their styles.

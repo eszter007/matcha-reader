@@ -18,7 +18,9 @@
 
 #include "AnchorTable.h"
 #include "BookFontMap.h"
+#include "ChapterCss.h"
 #include "ChapterHtml.h"
+#include "ElementStyles.h"
 #include "Epub/EpubLink.h"
 #include "Epub/RubyGlossary.h"
 #include "Epub/TableStructure.h"
@@ -35,6 +37,7 @@
 #include "ReaderFontScale.h"
 #include "SectionHeader.h"
 #include "TocAnchors.h"
+#include "css/VerticalBlockStyle.h"
 
 namespace {
 
@@ -184,7 +187,7 @@ namespace {
 // for an element the most specific wins for every property, and text-align: left and border: none clear what a weaker
 // rule set. font-size on <body> and <html> is ignored.
 // v180: no format change. Text hidden by display: none is not counted in text offsets.
-constexpr uint8_t VSECTION_FILE_VERSION = 180;
+constexpr uint8_t VSECTION_FILE_VERSION = 181;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -243,11 +246,8 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   static constexpr size_t MAX_PARAGRAPH_BYTES = 16 * 1024;
   static_assert(MAX_PARAGRAPH_BYTES < (1u << 16), "VerticalGlyph::byteOffset holds a place in a run");
 
-  // Styled-block detection: (selector -> vertical layout params) distilled from the CSS cache.
   // boxOpenedAtDepth is the reader.depth() of the styled element while inside one, else -1.
-  const std::vector<CssParser::VerticalBlockRule>* blockStyles = nullptr;
-  // Embedded Style. Off: a style="" counts for its font-family only, as blockStyles do.
-  bool embeddedStyle = true;
+  ElementStyles styles{nullptr, true};
   // The text-indent of the block elements open now, innermost last (CSS inherits it). Runs carry it
   // so the layout can indent each paragraph's first column.
   struct IndentLevel {
@@ -836,55 +836,34 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     }
   }
 
-  // The declarations of a style="". A function of its own, so its CssStyle takes stack only while it runs.
-  [[gnu::noinline]] CssParser::VerticalBlockStyle inlineStyle(const char* declarations) const {
-    const auto style = CssParser::verticalBlockStyleOf(CssParser::parseInlineStyle(declarations));
-    return embeddedStyle ? style : style.fontSlotOnly();
-  }
-
-  // What the book's CSS sets on this element itself, as horizontal text resolves it: for each property the most
-  // specific of its rules wins (tag.class over class over tag), then one for vertical text alone, then the later one.
-  // Its style="" goes over them.
-  CssParser::VerticalBlockStyle resolveStyle(const char* name, const char** atts) const {
-    CssParser::VerticalBlockStyle style;
-    if (blockStyles && !blockStyles->empty()) {
-      // The element's tag and class names, hashed once; rules match on the same hashes.
-      const uint32_t tagHash = CssParser::blockSelectorHash(name, strlen(name));
-      constexpr int MAX_CLASSES = 16;
-      uint32_t classHashes[MAX_CLASSES];
-      int classCount = 0;
-      parser_rules::forEachClass(atts, [&](const std::string_view cls) {
-        if (classCount < MAX_CLASSES) classHashes[classCount++] = CssParser::blockSelectorHash(cls.data(), cls.size());
-      });
-      CssParser::VerticalBlockStyle byRank[6];  // tag, .class, tag.class, each followed by its vertical-only twin
-      for (const auto& rule : *blockStyles) {
-        if (rule.tagHash != 0 && rule.tagHash != tagHash) continue;
-        if (rule.classHash != 0 &&
-            std::find(classHashes, classHashes + classCount, rule.classHash) == classHashes + classCount) {
-          continue;
-        }
-        const int specificity = rule.classHash == 0 ? 0 : rule.tagHash == 0 ? 1 : 2;
-        byRank[specificity * 2 + (rule.style.verticalScope ? 1 : 0)].apply(rule.style);
-      }
-      for (const auto& rules : byRank) style.apply(rules);
-    }
-    if (const char* own = parser_rules::attribute(atts, "style"); own && *own) style.apply(inlineStyle(own));
-    if (parser_rules::isRootFontSize(name)) style.fontScale32 = 0;
-    return style;
+  // Not inlined, so the CssStyle takes stack only while this runs.
+  [[gnu::noinline]] VerticalBlockStyle styleOf(const char* name, const char** atts) const {
+    const auto textOf = [&](const char* attribute) {
+      const char* value = parser_rules::attribute(atts, attribute);
+      return value ? std::string_view(value) : std::string_view();
+    };
+    return VerticalBlockStyle::of(styles.resolve(name, textOf("class"), textOf("style")));
   }
 
   // The layout params of an element with this style.
-  static VerticalBlockParams blockParamsOf(const CssParser::VerticalBlockStyle& style) {
+  static VerticalBlockParams blockParamsOf(const VerticalBlockStyle& style) {
     VerticalBlockParams params;
     params.startEm = style.startEm;
     params.beforeEm = style.beforeEm;
     params.afterEm = style.afterEm;
-    params.hangEm = std::max(0.0f, -style.indentEm);
+    params.hangEm = std::max(0.0f, -style.indentEm.value_or(0.0f));
     params.alignCenter = style.alignCenter;
     params.alignEnd = style.alignEnd;
-    if (style.blockAlign == CssParser::VERTICAL_BLOCK_CENTER)
-      params.blockAlign = VerticalBlockParams::BlockAlign::Center;
-    if (style.blockAlign == CssParser::VERTICAL_BLOCK_END) params.blockAlign = VerticalBlockParams::BlockAlign::End;
+    switch (style.blockAlign) {
+      case VerticalBlockStyle::BlockAlign::None:
+        break;
+      case VerticalBlockStyle::BlockAlign::Center:
+        params.blockAlign = VerticalBlockParams::BlockAlign::Center;
+        break;
+      case VerticalBlockStyle::BlockAlign::End:
+        params.blockAlign = VerticalBlockParams::BlockAlign::End;
+        break;
+    }
     params.borderEdges = style.borderEdges;
     return params;
   }
@@ -908,12 +887,15 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   }
 
   // A link to a part that is left out leads to the text after it.
-  void passElement(const char* name, const char** atts, bool /*insideLeftOut*/) override {
+  void passElement(const char* name, const char** atts, const bool insideLeftOut) override {
+    if (!insideLeftOut) styles.open(name);  // closeElement() closes it
     if (reader.insideBody()) noteAnchor(name, atts);
   }
 
   bool openElement(const char* name, const char** atts) override {
-    const CssParser::VerticalBlockStyle style = resolveStyle(name, atts);
+    styles.open(name);
+    if (const char* classes = parser_rules::attribute(atts, "class")) styles.setClasses(classes);
+    const VerticalBlockStyle style = styleOf(name, atts);
     noteAnchor(name, atts);
     if (style.hidden || parser_rules::attribute(atts, "hidden")) {
       if (inRuby && strcasecmp(name, "rt") == 0) pushBareRubyBase();
@@ -965,14 +947,14 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       flushParagraph();
       const bool ordered = strcasecmp(name, "ol") == 0;
       if (ordered || strcasecmp(name, "ul") == 0) {
-        listMarkers.open(reader.depth(), ordered, style.listType(), parser_rules::attribute(atts, "start"));
+        listMarkers.open(reader.depth(), ordered, style.listType, parser_rules::attribute(atts, "start"));
       } else if (strcasecmp(name, "li") == 0) {
-        openListItem(style.listType(), atts);
+        openListItem(style.listType, atts);
       }
       // Without a text-indent of its own the element keeps its parent's.
-      if (indentCount < MAX_INDENT_LEVELS && style.indentSet) {
+      if (indentCount < MAX_INDENT_LEVELS && style.indentEm) {
         // In quarter ems, capped at the 7 bits a character carries.
-        const auto quarters = static_cast<uint8_t>(std::clamp(style.indentEm * 4 + 0.5f, 0.0f, 127.0f));
+        const auto quarters = static_cast<uint8_t>(std::clamp(*style.indentEm * 4 + 0.5f, 0.0f, 127.0f));
         // Text before it keeps the indent it was written under.
         if (quarters != currentIndent()) flushCurrentText();
         indentLevels[indentCount++] = {reader.depth(), quarters};
@@ -997,15 +979,15 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       rubyAnnotation.reserve(RUBY_RESERVE_HINT);
     }
     // Annotation size is fixed relative to its base, so <rt> styles are ignored.
-    if (!inRt && fontScaleCount < MAX_STYLE_STACK && style.fontScale32 != 0) {
+    if (!inRt && fontScaleCount < MAX_STYLE_STACK && style.fontScale > 0) {
       // Before the change, so the run built so far keeps the OLD size.
       flushCurrentTextInline();
-      fontScales[fontScaleCount] = style.fontScaleOfParent ? currentFontScale() * style.fontScale() : style.fontScale();
+      fontScales[fontScaleCount] = style.fontScaleOfParent ? currentFontScale() * style.fontScale : style.fontScale;
       fontScaleOpenedAt[fontScaleCount] = reader.depth();
       fontScaleCount++;
     }
     // A <pre> keeps the spaces unless a rule says otherwise.
-    std::optional<CssWhiteSpace> whiteSpace = style.whiteSpace();
+    std::optional<CssWhiteSpace> whiteSpace = style.whiteSpace;
     if (!whiteSpace && strcasecmp(name, "pre") == 0) whiteSpace = CssWhiteSpace::Pre;
     if (!inRt && whiteSpaceCount < MAX_STYLE_STACK && whiteSpace) {
       whiteSpaces[whiteSpaceCount] = *whiteSpace;
@@ -1027,10 +1009,10 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       }
     }
     if (!inRt && weightCount < MAX_STYLE_STACK) {
-      if (const std::optional<bool> bold = style.bold()) {
+      if (style.bold) {
         // Before the change, so the run built so far keeps the OLD weight.
         flushCurrentTextInline();
-        weights[weightCount] = *bold;
+        weights[weightCount] = *style.bold;
         weightOpenedAt[weightCount] = reader.depth();
         weightCount++;
       }
@@ -1121,6 +1103,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   }
 
   void closeElement(const char* name, const bool leftOut) override {
+    styles.close();
     if (leftOut) return;
     const bool inTable = table.isOpen();
     if (table.depth() == 1 && TableStructure::isCell(name)) {
@@ -2590,18 +2573,8 @@ static_assert(HEADER_SIZE == 32, "The header changed: raise VSECTION_FILE_VERSIO
 
 }  // namespace
 
-// Largest block the styled-block table needs before it is attempted. The table is all-or-nothing
-// (a partial one silently drops whichever selectors sit late in the file), so it is skipped rather
-// than truncated.
-//
-// collectVerticalStyles() reserves its cap in ONE allocation, so the contiguous requirement is
-// exactly that reservation plus a little slack (it checks again right before reserving). The
-// working room the rest of the build needs is free heap, not part of the same block.
-constexpr size_t STYLED_BLOCK_TABLE_ENTRIES = 256;  // must match collectVerticalStyles()'s maxOut default
-constexpr uint32_t STYLED_BLOCK_TABLE_BYTES =
-    static_cast<uint32_t>(STYLED_BLOCK_TABLE_ENTRIES * sizeof(CssParser::VerticalBlockRule));
-constexpr uint32_t MIN_MAX_ALLOC_FOR_STYLED_BLOCKS = STYLED_BLOCK_TABLE_BYTES + 2 * 1024;
-constexpr uint32_t MIN_FREE_FOR_STYLED_BLOCKS = STYLED_BLOCK_TABLE_BYTES + 12 * 1024;
+// The heap that must be free beside the book's CSS rules for the rest of the build.
+constexpr uint32_t MIN_FREE_BESIDE_STYLES = 12 * 1024;
 
 namespace {
 uint32_t starvedGlyphCount(GfxRenderer& renderer) {
@@ -2622,6 +2595,12 @@ struct VerticalSection::BuildContext {
         layout(section.renderer, spec.fontId, spec.viewportWidth, spec.viewportHeight),
         sink(layout, out, section.pageOffsets_, *section.epub, section.renderer, this->chapterDir, this->imageBasePath,
              spec.viewportWidth, spec.viewportHeight) {}
+  ~BuildContext() { releaseStyles(); }
+  void releaseStyles() {
+    if (css) css->releasePools();
+    css = nullptr;
+    extractor.styles = ElementStyles(nullptr, spec.embeddedStyle);
+  }
   BuildContext(const BuildContext&) = delete;
   BuildContext& operator=(const BuildContext&) = delete;
 
@@ -2640,7 +2619,7 @@ struct VerticalSection::BuildContext {
   std::string imageBasePath;
   VerticalParsedText layout;
   LayoutPageSink sink;
-  std::vector<CssParser::VerticalBlockRule> blockStyles;
+  CssParser* css = nullptr;  // holds the rules while the chapter is parsed
   TextExtractor extractor;
   PageCountEstimate estimate;
 };
@@ -2857,70 +2836,48 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   anchorPageShown_ = false;
   anchorPageFn_ = nullptr;
 
-  // Styled blocks (borders, start offsets, hanging indents, centering, gaps): collect the
-  // vertical-relevant selectors. Streams the on-disk CSS cache -- does NOT materialize the
-  // rule map (heap!). The table lives for the whole build (~10-15KB for a full EBPAJ book),
-  // so under heap pressure it is bounded down or skipped entirely: correct TEXT layout beats
-  // styling fidelity on a tight (X3) heap, and the release below reclaims font memory first.
-  // With Embedded Style off only the rules that pick a publisher font count.
+  // The CSS rules this chapter can use. On a low heap the chapter is laid out without them: its text is complete, and
+  // it is kept until there is more room (see lastBuildUnstyledForHeap_). With Embedded Style off only the rules that
+  // pick a publisher font count.
   if (epub->getCssParser() && (spec.embeddedStyle || spec.bookFontsSignature != 0)) {
     if (ESP.getMaxAllocHeap() < 64 * 1024) {
       if (auto* fcm = renderer.getFontCacheManager()) {
-        LOG_INF("VSC", "Low heap before styled-block collect (maxAlloc=%u); releasing font memory",
-                ESP.getMaxAllocHeap());
+        LOG_INF("VSC", "Low heap before CSS load (maxAlloc=%u); releasing font memory", ESP.getMaxAllocHeap());
         fcm->releaseAllFontMemory();
       }
     }
-    // Binary decision, no partial cap: the collector fills in CACHE order, so a reduced cap
-    // silently drops whichever selectors happen to sit late in the file (confirmed earlier:
-    // .k-solid boxes vanishing at a 64-entry cap). Either the full table fits, or the build
-    // runs unstyled -- text-complete and still cached, see lastBuildUnstyledForHeap_.
-    const uint32_t maxAllocNow = ESP.getMaxAllocHeap();
-    const uint32_t freeNow = ESP.getFreeHeap();
-    LOG_DBG("VSC", "styled-block table needs %u bytes contiguous (%u entries x %u); maxAlloc=%u free=%u",
-            static_cast<unsigned>(MIN_MAX_ALLOC_FOR_STYLED_BLOCKS), static_cast<unsigned>(STYLED_BLOCK_TABLE_ENTRIES),
-            static_cast<unsigned>(sizeof(CssParser::VerticalBlockRule)), maxAllocNow, freeNow);
-    if (maxAllocNow < MIN_MAX_ALLOC_FOR_STYLED_BLOCKS || freeNow < MIN_FREE_FOR_STYLED_BLOCKS) {
-      LOG_ERR("VSC", "Heap too tight for styled blocks (maxAlloc=%u, free=%u); building unstyled", maxAllocNow,
-              freeNow);
-      lastBuildUnstyledForHeap_ = true;
-    } else {
-      const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(b.html.path(), b.localPath);
-      epub->getCssParser()->collectVerticalStyles(b.blockStyles, STYLED_BLOCK_TABLE_ENTRIES, &stylesheets);
-      // Saved now, the chapter would miss its styles for good. The next open tries again.
-      if (epub->getCssParser()->loadCanRetry()) {
-        LOG_ERR("VSC", "CSS cache not read; aborting section build for retry");
-        abandonBuild();
-        return false;
-      }
-      if (b.blockStyles.capacity() < STYLED_BLOCK_TABLE_ENTRIES) {
-        LOG_ERR("VSC", "Styled-block table refused at reserve (maxAlloc=%u); building unstyled", ESP.getMaxAllocHeap());
+    b.css = epub->getCssParser();
+    b.css->setVerticalText(true);
+    switch (chapter_css::load(*b.css, b.html.path(), epub->stylesheetFilterFor(b.html.path(), b.localPath))) {
+      case chapter_css::Result::Loaded:
+        if (ESP.getFreeHeap() < MIN_FREE_BESIDE_STYLES) lastBuildUnstyledForHeap_ = true;
+        break;
+      case chapter_css::Result::LowMemory:
         lastBuildUnstyledForHeap_ = true;
-      } else if (const size_t own = epub->getCssParser()->appendChapterVerticalStyles(b.html.path(), b.blockStyles)) {
-        // The chapter's own <style> blocks, after the book's stylesheets.
-        LOG_DBG("VSC", "%u styled-block selectors from the chapter's <style>", static_cast<unsigned>(own));
-      }
-      if (epub->getCssParser()->loadCanRetry()) {
-        LOG_ERR("VSC", "Chapter <style> not read; aborting section build for retry");
+        break;
+      case chapter_css::Result::HtmlUnreadable:
         b.html.readFailed();
+        [[fallthrough]];
+      case chapter_css::Result::Retry:
+        // Saved now, the chapter would miss its styles for good. The next open tries again.
+        LOG_ERR("VSC", "CSS not loaded; aborting section build for retry");
         abandonBuild();
         return false;
-      }
-      if (!spec.embeddedStyle) {
-        std::erase_if(b.blockStyles, [](const auto& rule) { return rule.style.fontSlot == 0; });
-        for (auto& rule : b.blockStyles) rule.style = rule.style.fontSlotOnly();
-      }
-      if (!b.blockStyles.empty()) {
-        LOG_DBG("VSC", "%u styled-block selectors active", static_cast<unsigned>(b.blockStyles.size()));
-      }
+    }
+    if (lastBuildUnstyledForHeap_) {
+      b.releaseStyles();
+      LOG_ERR("VSC", "Heap too tight for the CSS rules (maxAlloc=%u, free=%u); building unstyled",
+              ESP.getMaxAllocHeap(), ESP.getFreeHeap());
+    } else {
+      LOG_DBG("VSC", "%u CSS rules for the chapter; maxAlloc=%u free=%u", static_cast<unsigned>(b.css->ruleCount()),
+              ESP.getMaxAllocHeap(), ESP.getFreeHeap());
     }
   }
 
   b.extractor.sink = &b.sink;
   b.extractor.rubyHarvest = &b.sink.rubyHarvest;
   b.extractor.generatedRubyHidden = spec.furiganaEnabled && spec.generatedRubyHidden;
-  b.extractor.blockStyles = &b.blockStyles;
-  b.extractor.embeddedStyle = spec.embeddedStyle;
+  b.extractor.styles = ElementStyles(b.css, spec.embeddedStyle);
   buildAnchors_.clear();
   b.extractor.anchors = &buildAnchors_;
   b.extractor.tocAnchors = tocAnchorsOf(*epub, spineIndex);
@@ -3005,15 +2962,12 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
         break;
       case ChapterHtmlReader::Status::ReadError:
         b.html.readFailed();
-        // The scan of the chapter's <style> blocks may have met the same error.
-        if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
         parseOk = false;
         break;
       case ChapterHtmlReader::Status::Error:
-        // The unpacked HTML may be damaged, and the scan of its <style> blocks with it.
+        // The unpacked HTML may be damaged.
         LOG_ERR("VSC", "Deleting unparseable HTML %s", b.html.path().c_str());
         b.html.discard();
-        if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
         parseOk = false;
         break;
     }
@@ -3067,6 +3021,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
     LOG_ERR("VSC", "%u glyph(s) measured without ink data on low heap; layout is approximate", b.starvedInLayout);
     lastBuildDroppedForHeap_ = true;
   }
+  b.releaseStyles();
   // Persist harvested furigana pairs; runs after the parse buffers are freed, so the
   // transient merge buffer doesn't compete with layout's peak memory.
   RubyGlossary::merge(epub->getCachePath(), b.sink.rubyHarvest);

@@ -36,7 +36,5 @@ uint8_t slotForFamily(uint16_t familyKey);
 uint8_t slotForFontId(int fontId);
 // The font a slot draws with; 0 for slot 0 and READER_SLOT (the caller's own font).
 int fontIdForSlot(uint8_t slot);
-// Identifies the installed families as slotForFamily sees them: equal stamps map every key alike.
-uint64_t slotStamp();
 
 }  // namespace bookfonts

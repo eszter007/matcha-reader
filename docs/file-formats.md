@@ -110,60 +110,6 @@ if (parsedSize != fileSize) {
 }
 ```
 
-## `css_vstyles.cache`
-
-Lives beside `css_rules.cache` in the book's cache directory. It holds the vertical engine's styled-block
-table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
-scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
-
-### Version 7
-
-Same size. The hanging indent has no field of its own: it is a negative `indentEm`. New flags say whether a rule sets
-`text-indent`, `text-align`, `display`, a margin and the border, so `text-align: left`, `border: none` and `margin: 0` are kept. A full table gives up
-rules that only put back such a default, like those that only set `font-weight`.
-
-### Version 6
-
-Layout unchanged. Bits 5 and 6 of the list type byte hold `font-weight` + 1: 1 for normal, 2 for bold (`bold`,
-`bolder` or 700 and up), 0 when the rule does not set it. Bit 5 alone held bold before, so `font-weight: normal`
-was lost. A table that reaches its cap (256 rules) gives up the rules that only set `font-weight` to make room
-for others, so a book with many bold classes keeps its borders and margins.
-
-### Version 5
-
-Layout unchanged. The block alignment byte keeps the alignment in bits 0 and 1 and `white-space` in bits 2 and 3,
-and now holds the border edges in bits 4 to 7. The byte after it, which held the border edges, now holds
-`list-style-type` + 1 in bits 0 to 4, up to 17 (`CssListStyleType::UpperRoman`), and bit 5 is set when the rule
-makes text bold (`font-weight: bold`, `bolder` or 700 and up). `white-space` is `CssWhiteSpace` + 1: 1 for
-`normal`, 2 for `pre`, 3 for `pre-line`.
-
-### Version 4
-
-Layout unchanged. In the block alignment byte, the alignment takes bits 0 and 1 and `white-space` bits 2 and 3:
-0 when the rule does not set it, 1 for `normal`, `nowrap` and `pre-line`, 2 for `pre`, `pre-wrap` and
-`break-spaces`. `list-style-type` + 1 can also be one of the Japanese and Chinese types, up to 13
-(`CssListStyleType::KatakanaIroha`).
-
-### Version 3
-
-Layout unchanged. The block alignment byte of a rule keeps the alignment in its low half. Its high half is
-`list-style-type` + 1, 0 when the rule does not set it.
-
-### Version 1
-
-- `u8` version
-- `u32` size of `css_rules.cache` when this file was written. A different size means other rules, and the
-  file is ignored.
-- Up to 4 entries (`VSTYLES_MAX_ENTRIES`) until the end of the file, one per stylesheet filter:
-  - `u16` maxOut, `u8` 1 when every stylesheet applies, `u64` linked-stylesheet mask
-  - `u64` book-font slot stamp (`bookfonts::slotStamp()`)
-  - `u16` count, then count × 32-byte `CssParser::VerticalBlockRule`, stored as in memory (native
-    little-endian). Bump the
-    version if that struct changes.
-
-Only a complete scan is written. A read error or a low heap writes nothing, and a failed write removes the
-file.
-
 ## `pageglyphs.bin`
 
 PSRAM boards only. Lives in the book's cache directory and holds the TTF glyph bitmaps of the page the
@@ -949,6 +895,14 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 181
+
+No change to the records. Vertical text now reads the book's CSS in the same way as horizontal text. Rules for nested
+elements apply (`.note p`, `div > p`), and a chapter with many styles is no longer limited to 256 rules of the whole
+book. Font sizes are no longer rounded to 1/32. Cached chapters are laid out again. The file `css_vstyles.cache`
+beside `css_rules.cache` is not used any more. Books opened before can still have it, and it goes when the book's cache
+is cleared.
 
 ### Version 180
 

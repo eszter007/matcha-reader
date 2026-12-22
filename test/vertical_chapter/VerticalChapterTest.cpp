@@ -988,6 +988,35 @@ TEST_F(VerticalChapter, ACardErrorInsideAPageIsNotAPage) {
   EXPECT_EQ(images, 1);
 }
 
+// A rule can name the element around the one it styles, and its nesting ends where the element does.
+TEST_F(VerticalChapter, RulesForNestedElementsApply) {
+  constexpr const char* CSS = ".note p{margin-top:2em} div>p{margin-top:1em}";
+  build("<p>前</p><section class=\"note\"><p>一</p><p hidden=\"\">隠</p><p>二</p></section><p>三</p><div><p>四</p></div>",
+        CSS);
+  EXPECT_EQ(columns(), (Columns{"0:前", "2:一", "2:二", "0:三", "1:四"}));
+}
+
+// Without the memory for the CSS rules the chapter still has all of its text, and the file says that it can be better.
+TEST_F(VerticalChapter, LowMemoryLeavesOutTheStylesAndKeepsTheText) {
+  ReaderRenderSpec spec;
+  prepare("<p class=\"a\">一</p><p style=\"margin-top:2em\">二</p>", ".a{margin-top:3em}", VIEWPORT_W, UINT32_MAX,
+          spec);
+  ESP.maxAllocHeap = 3 * 1024;
+  const bool built = section->createSectionFile(spec);
+  ESP.maxAllocHeap = UINT32_MAX;
+  ASSERT_TRUE(built);
+  EXPECT_TRUE(styles->empty());
+  EXPECT_EQ(columns(), (Columns{"0:一", "2:二"}));
+  EXPECT_TRUE(std::filesystem::exists(epub->getCachePath() + "/vsections/0.bin.deg"));
+}
+
+// The reader keeps one rule table for the book: it is empty again after each build.
+TEST_F(VerticalChapter, ABuildReleasesTheRules) {
+  build("<p class=\"a\">一</p>", ".a{margin-top:1em}");
+  EXPECT_EQ(columns(), (Columns{"1:一"}));
+  EXPECT_TRUE(styles->empty());
+}
+
 TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {
   build(
       "<P>前</P><P ID=\"z\" CLASS=\"s\">後<A HREF=\"x.xhtml\">先</A></P><P STYLE=\"margin-top:2em\">下</P>"

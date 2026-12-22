@@ -17,12 +17,12 @@ bool heapLow() {
 Result loadRules(CssParser& css, const std::string& htmlPath, const CssClassFilter* classes,
                  const CssParser::StylesheetFilter& stylesheets, bool (*stopWhen)()) {
   if (!css.loadFromCache(classes, &stylesheets, stopWhen)) {
-    if (css.loadCanRetry()) return Result::Retry;
+    if (css.loadCanRetry()) return css.loadRanOutOfMemory() ? Result::LowMemory : Result::Retry;
     LOG_DBG("CSS", "No CSS cache; only the chapter's own rules apply");
   }
   css.loadStyleBlocks(htmlPath);
   if (css.loadCanRetry()) return Result::HtmlUnreadable;
-  return stopWhen && stopWhen() ? Result::Retry : Result::Loaded;
+  return stopWhen && stopWhen() ? Result::LowMemory : Result::Loaded;
 }
 
 }  // namespace
@@ -37,7 +37,7 @@ Result load(CssParser& css, const std::string& htmlPath, const CssParser::Styles
   }
   const bool many = names && *names > FEW_CLASSES;
   Result result = loadRules(css, htmlPath, classes.get(), stylesheets, many ? &heapLow : nullptr);
-  if (many && result == Result::Retry) {
+  if (many && result == Result::LowMemory) {
     LOG_ERR("CSS", "Rules of %u classes do not fit; loading those of the first %u", static_cast<unsigned>(*names),
             static_cast<unsigned>(FEW_CLASSES));
     css.releasePools();

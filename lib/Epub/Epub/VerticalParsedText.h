@@ -164,7 +164,7 @@ struct VerticalBoxRect {
 };
 
 // Distilled block-level layout parameters for the vertical engine (from CSS via
-// CssParser::collectVerticalStyles; plain floats here to avoid a CssParser include).
+// VerticalBlockStyle; plain floats here to avoid a CssParser include).
 struct VerticalBlockParams {
   float startEm = 0;         // every column of the block starts this many cells down
   float beforeEm = 0;        // extra gap before the block's first column

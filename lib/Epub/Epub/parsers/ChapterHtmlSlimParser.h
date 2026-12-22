@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "Epub/ElementStyles.h"
 #include "Epub/FootnoteEntry.h"
 #include "Epub/ListMarkers.h"
 #include "Epub/ParsedText.h"
@@ -206,11 +207,8 @@ class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
   bool furiganaEnabled;
   // See ReaderRenderSpec::generatedRubyHidden.
   bool generatedRubyHidden = false;
-  const CssParser* cssParser;
-  // Chain of open elements, for descendant (`.callout p`) and child (`div > p`) selectors.
-  // One push for each openElement() or outermost passElement(), one pop for its closeElement(). Fixed 12-entry inline
-  // storage, no heap: see CssElementPath.
-  CssElementPath cssPath;
+  // open() for each openElement() or outermost passElement(), close() for its closeElement().
+  ElementStyles styles;
   bool embeddedStyle;
   // "Book side margins" setting: honor the book's horizontal CSS margins/padding
   // (clamped per element) instead of zeroing them. See BlockStyle::fromCssStyle.
@@ -399,8 +397,6 @@ class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
   // Also hands an id to deferAnchor(), which can end the current page.
   TagAttributes readTagAttributes(const char* name, const char** atts);
   void deferAnchor(const char* name, const char* idValue);
-  // Stylesheet rules, then the style attribute. Needs a cssParser.
-  CssStyle cascadeStyle(const char* name, const TagAttributes& tag) const;
   CssStyle resolveTagStyle(const char* name, const TagAttributes& tag) const;
   void openInheritedScopes(const char* name, const CssStyle& cssStyle);
   void applyHtmlAttributes(const TagAttributes& tag, CssStyle& cssStyle) const;
@@ -481,7 +477,7 @@ class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
         furiganaEnabled(furiganaEnabled),
         completePageFn(completePageFn),
         popupFn(popupFn),
-        cssParser(cssParser),
+        styles(cssParser, embeddedStyle),
         embeddedStyle(embeddedStyle),
         honorBookInsets(honorBookInsets),
         imageRendering(imageRendering),

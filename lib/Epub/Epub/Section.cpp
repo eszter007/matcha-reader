@@ -639,6 +639,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
       }
       // Only the stylesheets the chapter links: rules from a stylesheet meant for other pages (an image page's centred
       // body) must not apply here.
+      ctx->cssParser->setVerticalText(false);
       const auto css =
           chapter_css::load(*ctx->cssParser, ctx->html.path(), epub->stylesheetFilterFor(ctx->html.path(), localPath));
       if (css != chapter_css::Result::Loaded) {
@@ -717,8 +718,6 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
       LOG_ERR("SCT", "Incremental build stopped by low memory or a card error");
       if (status == ChapterHtmlSlimParser::ParseStatus::ReadError) {
         build_->html.readFailed();
-        // The scan of the chapter's <style> blocks may have met the same error.
-        if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
       }
       abandonBuild(/*keepPartial=*/true);
       return false;
@@ -730,7 +729,6 @@ bool Section::buildSomeMore(const int maxPages, const uint32_t maxMillis, bool (
       // line 1 forever. Delete it so the next attempt re-extracts from the EPUB.
       LOG_ERR("SCT", "Deleting unparseable HTML %s", build_->html.path().c_str());
       build_->html.discard();
-      if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
       abandonBuild(/*keepPartial=*/false);
       return false;
     }

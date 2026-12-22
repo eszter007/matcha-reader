@@ -776,8 +776,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, BmpConvert
           LOG_ERR("EBP", "Failed to reload cache after CSS rebuild");
           return false;
         }
-        // Invalidate section caches so they are rebuilt with the new CSS -- vertical ones too,
-        // which apply the same rules through collectVerticalStyles().
+        // Invalidate section caches so they are rebuilt with the new CSS, the vertical ones too.
         Storage.removeDir((cachePath + "/sections").c_str());
         Storage.removeDir((cachePath + "/vsections").c_str());
       }

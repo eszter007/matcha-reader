@@ -50,10 +50,4 @@ uint8_t slotForFontId(const int fontId) {
 
 int fontIdForSlot(const uint8_t slot) { return slot >= 1 && slot <= familyCount ? ids[slot - 1] : 0; }
 
-uint64_t slotStamp() {
-  uint64_t stamp = 14695981039346656037ull ^ familyCount;
-  for (size_t i = 0; i < familyCount; ++i) stamp = (stamp ^ keys[i]) * 1099511628211ull;
-  return stamp;
-}
-
 }  // namespace bookfonts
