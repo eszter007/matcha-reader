@@ -35,6 +35,7 @@ inline bool failNextReplace = false;
 inline bool emptyOnFailedClose = false;  // the failed close also loses what was written
 inline int nextWriteTakes = -1;          // the next write stops after this many bytes; -1: never
 inline int readsUntilFailure = -1;       // -1: never
+inline int reads = 0;                    // HalFile::read() calls so far
 inline int seeksUntilFailure = -1;
 inline void reset() {
   failNextWrite = failNextClose = failNextReplace = emptyOnFailedClose = false;
@@ -71,6 +72,7 @@ class HalFile {
   }
 
   int read(void* buffer, size_t count) {
+    HalFileTest::reads++;
     if (HalFileTest::fails(HalFileTest::readsUntilFailure)) return 0;
     return file_ ? static_cast<int>(std::fread(buffer, 1, count, file_)) : -1;
   }

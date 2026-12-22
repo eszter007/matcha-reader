@@ -1572,6 +1572,15 @@ struct PodReadArchive {
     ok = serialization::readPod(file, v) && ok;
   }
 };
+// Reads fields from a record already in memory.
+struct MemoryReadArchive {
+  const uint8_t* at;
+  template <typename T>
+  void operator()(T& v) {
+    memcpy(&v, at, sizeof(T));
+    at += sizeof(T);
+  }
+};
 template <typename Sink>
 struct PodWriteArchive {
   Sink& file;
@@ -1583,7 +1592,7 @@ struct PodWriteArchive {
 
 // G is const on the write side, mutable on the read side.
 template <typename Ar, typename G>
-void visitGlyphFields(Ar& ar, G& g) {
+constexpr void visitGlyphFields(Ar& ar, G& g) {
   // The record keeps its full-width fields; VerticalGlyph packs some into bit-fields, which cannot
   // be bound to the archive's references, so they pass through locals.
   uint32_t codepoint = g.codepoint;
@@ -1746,16 +1755,18 @@ ReadResult readLinks(HalFile& file, std::vector<VerticalPageLink>& links) {
 struct PodSizeArchive {
   uint32_t bytes = 0;
   template <typename T>
-  void operator()(const T&) {
+  constexpr void operator()(const T&) {
     bytes += sizeof(T);
   }
 };
-uint32_t glyphRecordBytes() {
+constexpr uint32_t glyphRecordBytes() {
   PodSizeArchive size;
-  VerticalGlyph g;
+  const VerticalGlyph g;
   visitGlyphFields(size, g);
   return size.bytes;
 }
+constexpr uint32_t GLYPH_RECORD_BYTES = glyphRecordBytes();
+static_assert(GLYPH_RECORD_BYTES == 29, "The glyph record changed: raise VSECTION_FILE_VERSION");
 
 // A length that runs past the end of the file is a damaged record, whatever the heap holds.
 bool pastEndOfFile(const HalFile& file, const uint32_t bytes) {
@@ -1825,7 +1836,7 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   // more: the render draws from a REFERENCE and the page is freed/reused right after; a 4K
   // margin permanently starved mid-build page turns against a stable 13.3K hole.
   if (page.glyphs.capacity() < glyphCount && !fitsPageRead(glyphBytes)) {
-    if (pastEndOfFile(file, glyphCount * glyphRecordBytes())) {
+    if (pastEndOfFile(file, glyphCount * GLYPH_RECORD_BYTES)) {
       LOG_ERR("VSC", "Corrupt page record: %u glyphs past the end of the file", glyphCount);
       return ReadResult::Corrupt;
     }
@@ -1833,11 +1844,18 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   }
   page.glyphs.reserve(glyphCount);
 
-  for (uint32_t gi = 0; gi < glyphCount; gi++) {
-    VerticalGlyph g;
-    visitGlyphFields(ar, g);
-    if (!ar.ok) return cutShort("glyphs");
-    page.glyphs.push_back(g);
+  // Several records at a time: every read takes the storage lock.
+  constexpr uint32_t RECORDS_PER_READ = 6;
+  uint8_t records[RECORDS_PER_READ * GLYPH_RECORD_BYTES];
+  for (uint32_t left = glyphCount; left > 0;) {
+    const uint32_t count = std::min(left, RECORDS_PER_READ);
+    const auto bytes = count * GLYPH_RECORD_BYTES;
+    if (file.read(records, bytes) != static_cast<int>(bytes)) return cutShort("glyphs");
+    for (uint32_t i = 0; i < count; i++) {
+      MemoryReadArchive record{records + i * GLYPH_RECORD_BYTES};
+      visitGlyphFields(record, page.glyphs.emplace_back());
+    }
+    left -= count;
   }
 
   // Per-page text pool (v104). Out-of-range textIds render as "no text" (glyphText bounds-

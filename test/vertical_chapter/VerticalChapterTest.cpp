@@ -821,6 +821,20 @@ TEST_F(VerticalChapter, JunkAfterTheEndTagIsIgnored) {
   EXPECT_FALSE(section->createSectionFile(spec));
 }
 
+// Each read takes the storage lock, so a page turn must not need one for each field of each character.
+TEST_F(VerticalChapter, APageIsReadWithFewCardCalls) {
+  std::string text;
+  for (int i = 0; i < 400; i++) text += "あ";
+  viewportHeight = 600;
+  build("<p>" + text + "</p>");
+  HalFileTest::reads = 0;
+  const VerticalPage* page = section->getPage(0);
+  ASSERT_NE(page, nullptr);
+  ASSERT_EQ(page->glyphs.size(), 330u);
+  EXPECT_LE(HalFileTest::reads, 330 / 6 + 10);
+  RecordProperty("reads", HalFileTest::reads);
+}
+
 // The largest block a page read can use.
 struct LowHeap {
   explicit LowHeap(const size_t bytes = 1024) { fake::largestBlock = bytes; }
