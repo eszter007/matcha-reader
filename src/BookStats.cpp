@@ -155,12 +155,7 @@ bool BookStats::load(const char* path, const bool withServerCopy) {
 
 bool BookStats::loadLocal(const char* path) {
   bookPath = path ? path : "";
-  sessions = 0;
-  lookups = 0;
-  sentencesSaved = 0;
-  days.clear();
-  finished = {};
-  hasFinishCounts = false;
+  clear();
   if (bookPath.empty()) return false;
 
   const std::string file = filePathFor(path);
@@ -168,33 +163,56 @@ bool BookStats::loadLocal(const char* path) {
 
   HalFile f;
   if (!Storage.openFileForRead("BSTAT", file.c_str(), f)) return false;
+  bool cardError = false;
+  parse(f, file, cardError);
+  if (!cardError) return true;
+  LOG_ERR("BSTAT", "could not read %s", file.c_str());
+  clear();
+  return false;
+}
+
+void BookStats::clear() {
+  sessions = 0;
+  lookups = 0;
+  sentencesSaved = 0;
+  days.clear();
+  finished = {};
+  hasFinishCounts = false;
+}
+
+void BookStats::parse(HalFile& f, const std::string& file, bool& cardError) {
+  // False at the end of a file that was cut off, and on a card error. The first is final: what was read
+  // counts, and the next save writes the file whole. The second can work next time.
+  size_t left = f.size();
+  const auto get = [&](void* out, const size_t size) {
+    if (cardError || left < size) return false;
+    left -= size;
+    cardError = f.read(out, size) != static_cast<int>(size);
+    return !cardError;
+  };
 
   uint8_t head[HEADER_BYTES];
-  if (f.read(head, V2_HEADER_BYTES) != V2_HEADER_BYTES) return false;
-  if (memcmp(head, MAGIC, 4) != 0 || head[4] < 2 || head[4] > BOOKSTATS_VERSION) {
-    // Start clean rather than error: an unreadable stats cache must not leave the screen
-    // permanently blank. The next save takes the file over.
+  if (!get(head, V2_HEADER_BYTES) || memcmp(head, MAGIC, 4) != 0 || head[4] < 2 || head[4] > BOOKSTATS_VERSION) {
+    // Start clean: a damaged or older file must not stop the recording. The next save takes it over.
     LOG_DBG("BSTAT", "ignoring unreadable/old %s", file.c_str());
-    return true;
+    return;
   }
   const bool hasCounters = head[4] >= 3;
-  if (hasCounters && f.read(head + V2_HEADER_BYTES, HEADER_BYTES - V2_HEADER_BYTES) != HEADER_BYTES - V2_HEADER_BYTES) {
-    return false;
-  }
+  if (hasCounters && !get(head + V2_HEADER_BYTES, HEADER_BYTES - V2_HEADER_BYTES)) return;
   const uint32_t storedSessions = getU32(head + 5);
   const uint32_t dayCount = getU32(head + 9);
   const uint16_t pathLen = getU16(head + 13);
   if (pathLen > MAX_PATH_LEN) {
     LOG_ERR("BSTAT", "implausible header in %s", file.c_str());
-    return false;
+    return;
   }
 
   std::string storedPath(pathLen, '\0');
-  if (pathLen && f.read(reinterpret_cast<uint8_t*>(&storedPath[0]), pathLen) != pathLen) return false;
+  if (pathLen && !get(&storedPath[0], pathLen)) return;
   if (statsKey(storedPath) != statsKey(bookPath)) {
     // Hash collision: start clean rather than credit this book with another's history.
     LOG_ERR("BSTAT", "hash collision on %s", file.c_str());
-    return true;
+    return;
   }
 
   sessions = storedSessions;
@@ -204,16 +222,14 @@ bool BookStats::loadLocal(const char* path) {
   }
   // Keep the most recent MAX_DAYS. The skipped ones are still consumed: the finish day follows them.
   const size_t keep = std::min<size_t>(dayCount, MAX_DAYS);
+  uint8_t rec[DAY_RECORD_BYTES];
   for (size_t i = 0; i + keep < dayCount; i++) {
-    uint8_t discard[DAY_RECORD_BYTES];
-    if (f.read(discard, DAY_RECORD_BYTES) != DAY_RECORD_BYTES) break;
+    if (!get(rec, DAY_RECORD_BYTES)) break;
   }
   days.reserve(keep);
   bool complete = true;
   for (size_t i = 0; i < keep; i++) {
-    uint8_t rec[DAY_RECORD_BYTES];
-    // Truncated mid-write: keep what parsed; the next save rewrites the file whole.
-    if (f.read(rec, DAY_RECORD_BYTES) != DAY_RECORD_BYTES) {
+    if (!get(rec, DAY_RECORD_BYTES)) {
       complete = false;
       break;
     }
@@ -222,10 +238,10 @@ bool BookStats::loadLocal(const char* path) {
     days.push_back(d);
   }
   uint8_t fin[FINISH_BYTES];
-  if (complete && f.read(fin, FINISH_BYTES) == FINISH_BYTES && getU16(fin) >= 2020) {
+  if (complete && get(fin, FINISH_BYTES) && getU16(fin) >= 2020) {
     finished = statsrecords::getDate(fin);
     uint8_t counts[FINISH_COUNTS_BYTES];
-    if (f.read(counts, FINISH_COUNTS_BYTES) == FINISH_COUNTS_BYTES) {
+    if (get(counts, FINISH_COUNTS_BYTES)) {
       hasFinishCounts = true;
       finishLookups = getU32(counts);
       finishSentences = getU32(counts + 4);
@@ -234,7 +250,6 @@ bool BookStats::loadLocal(const char* path) {
   // save() trims by keeping the tail, so the order has to hold for a file we did not write.
   // Normally one comparison pass.
   if (!std::is_sorted(days.begin(), days.end(), byDate)) std::sort(days.begin(), days.end(), byDate);
-  return true;
 }
 
 bool BookStats::mergeDownloaded(bool& finishedOnServer) {

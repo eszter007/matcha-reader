@@ -1409,6 +1409,60 @@ TEST_F(StatsTest, TwoGoneBooksOfTheSameNameAreNotGuessed) {
 
 // --- Saves that fail or are cut off ----------------------------------------------------------
 
+namespace {
+constexpr const char* CUT_BOOK = "/Japanese/cut.epub";
+std::string historyFile(const char* path) { return testRoot() + BookStats::filePathFor(path); }
+
+uint32_t historyMinutes(const char* path) {
+  BookStats b;
+  return b.load(path) ? b.getTotalMinutes() : UINT32_MAX;
+}
+}  // namespace
+
+// Every length a cut-off file can have: recording goes on, with the days that are still whole.
+TEST_F(StatsTest, CutOffHistoryDoesNotStopRecording) {
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 5, 30));
+  const std::string file = historyFile(CUT_BOOK);
+  std::filesystem::copy_file(file, testRoot() + "/whole");
+  const auto size = std::filesystem::file_size(file);
+  for (size_t length = 0; length < size; length++) {
+    std::filesystem::copy_file(testRoot() + "/whole", file, std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::resize_file(file, length);
+    EXPECT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 6, 5)) << length;
+    EXPECT_EQ(historyMinutes(CUT_BOOK), 5u) << length;
+  }
+}
+
+TEST_F(StatsTest, HistoryWithAnImpossiblePathLengthDoesNotStopRecording) {
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 5, 30));
+  {
+    std::fstream f(historyFile(CUT_BOOK), std::ios::binary | std::ios::in | std::ios::out);
+    f.seekp(13);
+    f.write("\xFF\xFF", 2);
+  }
+  EXPECT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 6, 5));
+  EXPECT_EQ(historyMinutes(CUT_BOOK), 5u);
+}
+
+// A read that fails now can work next time: the file stays as it is.
+TEST_F(StatsTest, CardErrorLeavesTheHistoryAlone) {
+  BookStats finish;
+  ASSERT_TRUE(BookStats::addMinutes(CUT_BOOK, Y, M, 5, 30));
+  ASSERT_TRUE(BookStats::recordFinish(CUT_BOOK, Y, M, 6, true, finish));
+  for (int reads = 0; reads < 6; reads++) {  // header in two parts, path, day, finish day, counts
+    HalFileTest::readsUntilFailure = reads;
+    EXPECT_FALSE(BookStats::addMinutes(CUT_BOOK, Y, M, 7, 5)) << reads;
+    EXPECT_EQ(HalFileTest::readsUntilFailure, -1) << reads << ": the read did not happen";
+    HalFileTest::readsUntilFailure = -1;
+    BookStats b;
+    ASSERT_TRUE(b.load(CUT_BOOK));
+    EXPECT_EQ(b.getTotalMinutes(), 30u) << reads;
+    uint16_t year = 0;
+    uint8_t month = 0, day = 0;
+    EXPECT_TRUE(b.getFinishDay(year, month, day)) << reads;
+  }
+}
+
 // Without a finished temp file the previous stats come back, not an empty history.
 TEST_F(StatsTest, UnfinishedStatsTempGivesThePreviousStats) {
   auto& s = READING_STATS_STORE;
