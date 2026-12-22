@@ -189,8 +189,8 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 ### Version 137 (fork numbering)
 
 Binary layout unchanged. A chapter gets the CSS rules of all the classes it uses. With more than 64 different class
-names, or a name longer than 48 characters, rules were missing and the chapter was saved without them. Cached pages
-are rebuilt.
+names, or a name longer than 48 characters, rules were missing and the chapter was saved without them. When all of them
+leave too little memory for the layout, only the first 64 names count, as before. Cached pages are rebuilt.
 
 ### Version 136 (fork numbering)
 

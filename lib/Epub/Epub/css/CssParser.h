@@ -225,13 +225,13 @@ class CssParser {
   [[nodiscard]] bool wasHeapTruncated() const { return heapTruncated_; }
 
   /**
-   * True if the last loadFromCache() or collectVerticalStyles() failed although the cache file is
-   * there: a card read failed or the heap was too low. The chapter must not be saved without its
-   * styles; the next try can succeed. Do not delete the file: a full CSS re-parse needs more heap
-   * than the load and drops every saved chapter. A damaged file is found by validateCache() at the
-   * next book open.
+   * True if the last loadFromCache(), collectVerticalStyles(), loadStyleBlocks() or
+   * appendChapterVerticalStyles() failed although there may be rules: a card read failed or the
+   * heap was too low. The chapter must not be saved without its styles; the next try can succeed.
+   * Do not delete the cache file: a full CSS re-parse needs more heap than the load and drops every
+   * saved chapter. A damaged one is found by validateCache() at the next book open.
    */
-  [[nodiscard]] bool cacheLoadCanRetry() const { return cacheLoadCanRetry_; }
+  [[nodiscard]] bool loadCanRetry() const { return loadCanRetry_; }
 
   /**
    * Check if CSS rules cache file exists
@@ -259,9 +259,11 @@ class CssParser {
    * defines hundreds of utility-class variants per writing mode, and materializing all of them
    * (observed: the 1500-rule cap) cannot fit in a mid-session heap, while a single chapter uses
    * a few dozen. Tag-type selectors are always loaded.
+   * stopWhen (optional): asked before each rule that is kept; true ends the load as on a low heap.
    * @return true if cache was loaded successfully
    */
-  bool loadFromCache(const CssClassFilter* usedClasses = nullptr, const StylesheetFilter* stylesheets = nullptr);
+  bool loadFromCache(const CssClassFilter* usedClasses = nullptr, const StylesheetFilter* stylesheets = nullptr,
+                     bool (*stopWhen)() = nullptr);
 
   /**
    * Structurally validate the cache file WITHOUT materializing the rule map. Book open only
@@ -436,10 +438,12 @@ class CssParser {
   // not hold. Capped, so one chapter cannot take the heap.
   static constexpr size_t MAX_CHAPTER_STYLE_BYTES = 16 * 1024;
   // Adds the rules of htmlPath's <style> blocks to the loaded table (a horizontal chapter build),
-  // after the book's stylesheets so they win ties as they would in a browser. False when there are none.
+  // after the book's stylesheets so they win ties as they would in a browser. False when there are none or they
+  // could not be read (see loadCanRetry()).
   bool loadStyleBlocks(const std::string& htmlPath);
   // The same rules for the vertical engine, merged into `out` within its reserved capacity. Uses and
-  // then frees this parser's table: the vertical build keeps none. Returns how many were added.
+  // then frees this parser's table: the vertical build keeps none. Returns how many were added; 0 also when they could
+  // not be read (see loadCanRetry()).
   size_t appendChapterVerticalStyles(const std::string& htmlPath, std::vector<VerticalBlockRule>& out);
   // The chapter file scanned last is being replaced: the next build scans it again.
   void forgetChapterStyleScan() { chapterWithoutStyles_.clear(); }
@@ -449,7 +453,7 @@ class CssParser {
   /**
    * Stream the on-disk rules cache and collect a VerticalBlockRule for every selector with at
    * least one vertical-relevant property, without materializing the rule map. Returns the number
-   * collected (bounded by maxOut), or 0 when the cache could not be read (see cacheLoadCanRetry()).
+   * collected (bounded by maxOut), or 0 when the cache could not be read (see loadCanRetry()).
    */
   size_t collectVerticalStyles(std::vector<VerticalBlockRule>& out, size_t maxOut = 256,
                                const StylesheetFilter* stylesheets = nullptr) const;
@@ -511,9 +515,11 @@ class CssParser {
   // to any other. False when the rule holds nothing the vertical engine reads.
   static bool addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css,
                               size_t maxOut = SIZE_MAX);
-  // Copies every <style> block's contents from the HTML into cssPath. False when there is none.
-  // `scannedWhole`, when given, is set when the whole file was read (false on an open or read error).
-  static bool extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath, bool* scannedWhole = nullptr);
+  // Copies every <style> block's contents from the HTML into cssPath.
+  enum class StyleScan : uint8_t { None, Found, Failed };  // Failed: a card error
+  static StyleScan extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath);
+  // Reads the rules of those blocks into the table. Found only when all were read.
+  StyleScan readStyleBlocks(const std::string& htmlPath);
   // The last chapter whose <style> blocks add no vertical rules, so a rebuild skips the scan.
   mutable std::string chapterWithoutStyles_;
   uint64_t chapterWithoutStylesFontStamp_ = 0;
@@ -525,8 +531,8 @@ class CssParser {
   PoolResult internStyle(const CssStyle& style, uint16_t& indexOut);
   RuleInsertResult insertOrMerge(std::string_view selector, const CssStyle& style);
 
-  bool heapTruncated_ = false;              // see wasHeapTruncated()
-  mutable bool cacheLoadCanRetry_ = false;  // see cacheLoadCanRetry()
+  bool heapTruncated_ = false;         // see wasHeapTruncated()
+  mutable bool loadCanRetry_ = false;  // see loadCanRetry()
 
   // Set when a rule with that combinator is present. resolveStyle walks the ancestor chain
   // only when one is set, so a book with no compound selectors (the common case) does the

@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -138,6 +139,45 @@ TEST_F(SectionCache, ABuildUsesThePagesOfAStoppedOne) {
   ASSERT_TRUE(section.startBuild(spec));
   ASSERT_TRUE(section.buildSomeMore(1));
   EXPECT_EQ(section.getPageForVisibleTextOffset(late), std::optional<uint16_t>(lastPage));
+}
+
+// Whichever card read fails, the chapter is not saved without a part of its styles: those of the book, or its own.
+TEST_F(SectionCache, AFailedReadOfTheStylesSavesNoChapter) {
+  epub->html = "<html><head><style>.own{margin-top:90px}</style></head><body>";
+  for (int i = 0; i < 20; i++) epub->html += "<p class=\"book\">one</p><p class=\"own\">two</p>";
+  epub->html += "</body></html>";
+  CssParser css(epub->cachePath);
+  const std::string sheet = (dir.path() / "s.css").string();
+  std::ofstream(sheet) << ".book{margin-top:120px}";
+  {
+    HalFile in;
+    ASSERT_TRUE(in.open(sheet.c_str(), "rb"));
+    ASSERT_TRUE(css.loadFromStream(in));
+    ASSERT_TRUE(css.saveToCache());
+  }
+  epub->css = &css;
+  build();
+  Section whole(epub, 0, renderer);
+  ASSERT_TRUE(whole.loadSectionFile(spec));
+  int stopped = 0;
+  for (int n = 0;; n++) {
+    ASSERT_LT(n, 500);
+    std::filesystem::remove(path());
+    Section section(epub, 0, renderer);
+    HalFileTest::readsUntilFailure = n;
+    const bool built = section.createSectionFile(spec);
+    const bool noError = HalFileTest::failures == 0;
+    HalFileTest::reset();
+    if (built) {
+      EXPECT_EQ(section.pageCount, whole.pageCount) << n;
+    } else {
+      stopped++;
+      EXPECT_FALSE(saved()) << n;
+    }
+    if (noError) break;
+  }
+  EXPECT_GT(stopped, 0);
+  build();
 }
 
 TEST_F(SectionCache, AFileCutShortIsLaidOutAgain) {

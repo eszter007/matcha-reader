@@ -6,9 +6,9 @@
 
 #include "ParserRules.h"
 
-bool collectHtmlClasses(const std::string& path, CssClassFilter& out) {
+std::optional<size_t> collectHtmlClasses(const std::string& path, CssClassFilter& out, const size_t maxNames) {
   HalFile f;
-  if (!HalStorage::getInstance().openFileForRead("SCT", path, f)) return false;
+  if (!HalStorage::getInstance().openFileForRead("SCT", path, f)) return std::nullopt;
   constexpr char NEEDLE[] = "class=";
   constexpr size_t NLEN = sizeof(NEEDLE) - 1;
   constexpr size_t READ_CHUNK = 512;
@@ -19,24 +19,25 @@ bool collectHtmlClasses(const std::string& path, CssClassFilter& out) {
   auto buf = makeUniqueNoThrow<uint8_t[]>(READ_CHUNK);
   if (!buf) {
     LOG_ERR("SCT", "OOM: %u bytes for class scan", static_cast<unsigned>(READ_CHUNK));
-    return false;
+    return std::nullopt;
   }
+  size_t names = 0;
   size_t matched = 0;
   bool afterName = false;  // class= was read: a quote opens the value
   char quote = 0;          // the quote that ends the value being read, 0 outside one
   bool inName = false;
   uint32_t nameHash = CssClassFilter::HASH_START;
   const auto commit = [&]() {
-    if (inName) out.add(nameHash);
+    if (inName && out.add(nameHash)) names++;
     inName = false;
     nameHash = CssClassFilter::HASH_START;
   };
   // Signed: HalFile::read() returns -1 on a read error, and an unsigned n would turn
   // that into 0xFFFFFFFF -- passing the `> 0` test and sending the inner loop 4 GB
   // past a 512-byte buffer.
-  int n;
-  while ((n = f.read(buf.get(), READ_CHUNK)) > 0) {
-    for (int i = 0; i < n; i++) {
+  int n = 0;
+  while (names < maxNames && (n = f.read(buf.get(), READ_CHUNK)) > 0) {
+    for (int i = 0; i < n && names < maxNames; i++) {
       const char c = static_cast<char>(buf[i]);
       if (quote != 0) {
         if (c == quote) {
@@ -72,9 +73,9 @@ bool collectHtmlClasses(const std::string& path, CssClassFilter& out) {
       }
     }
   }
-  if (n < 0) {
+  if (n < 0 || (names < maxNames && f.position() < f.size())) {
     LOG_ERR("SCT", "class scan read failed: %s", path.c_str());
-    return false;
+    return std::nullopt;
   }
-  return true;
+  return names;
 }

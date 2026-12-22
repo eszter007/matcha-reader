@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <string_view>
 
 // The class names one chapter uses, in 512 bytes however many there are (a Bloom filter). mayContain() is true for
@@ -21,8 +20,14 @@ class CssClassFilter {
     return h;
   }
 
-  void add(const uint32_t nameHash) {
-    for (const uint32_t bit : {nameHash % BITS, nameHash / BITS % BITS}) words_[bit / 32] |= 1u << (bit % 32);
+  // Whether the name was not in the filter yet.
+  bool add(const uint32_t nameHash) {
+    const uint32_t first = nameHash % BITS;
+    const uint32_t second = nameHash / BITS % BITS;
+    if (isSet(first) && isSet(second)) return false;
+    words_[first / 32] |= 1u << (first % 32);
+    words_[second / 32] |= 1u << (second % 32);
+    return true;
   }
   [[nodiscard]] bool mayContain(const std::string_view name) const {
     const uint32_t h = hash(name);

@@ -1547,7 +1547,10 @@ bool CssParser::loadFromStream(HalFile& source) {
   char buffer[READ_BUFFER_SIZE];
   while (source.available()) {
     int bytesRead = source.read(buffer, sizeof(buffer));
-    if (bytesRead <= 0) break;
+    if (bytesRead <= 0) {
+      LOG_ERR("CSS", "Read error after %zu bytes", totalRead);
+      return false;
+    }
 
     totalRead += static_cast<size_t>(bytesRead);
 
@@ -2092,13 +2095,17 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
   return true;
 }
 
-bool CssParser::extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath, bool* scannedWhole) {
-  if (scannedWhole) *scannedWhole = false;
+CssParser::StyleScan CssParser::extractStyleBlocks(const std::string& htmlPath, const std::string& cssPath) {
   HalFile in;
-  if (!Storage.openFileForRead("CSS", htmlPath, in)) return false;
+  if (!Storage.openFileForRead("CSS", htmlPath, in)) return StyleScan::Failed;
   HalFile out;
   bool opened = false;
   size_t written = 0;
+  bool ok = true;
+  const auto put = [&](const char* text, const size_t len) {
+    ok = out.write(reinterpret_cast<const uint8_t*>(text), len) == len && ok;
+    written += len;
+  };
   // A small state machine over the stream: outside, inside a <style ...> start tag, or in its body.
   static constexpr char OPEN[] = "<style";
   static constexpr char CLOSE[] = "</style";
@@ -2133,73 +2140,63 @@ bool CssParser::extractStyleBlocks(const std::string& htmlPath, const std::strin
           if (match == sizeof(CLOSE) - 1) {
             state = State::Outside;
             match = 0;
-            if (opened && out.write(reinterpret_cast<const uint8_t*>("\n"), 1) == 1) written++;
+            if (opened) put("\n", 1);
           }
           continue;
         }
         if (!opened) {
-          if (!Storage.openFileForWrite("CSS", cssPath, out)) return false;
+          if (!Storage.openFileForWrite("CSS", cssPath, out)) return StyleScan::Failed;
           opened = true;
         }
         if (written + match + 1 > MAX_CHAPTER_STYLE_BYTES) {
           LOG_ERR("CSS", "Chapter <style> past %u bytes; the rest is not applied",
                   static_cast<unsigned>(MAX_CHAPTER_STYLE_BYTES));
-          return written > 0;
+          return ok ? StyleScan::Found : StyleScan::Failed;
         }
         if (match > 0) {
-          out.write(reinterpret_cast<const uint8_t*>(pending), match);
-          written += match;
+          put(pending, match);
           match = 0;
           if (lower == CLOSE[0]) {
             pending[match++] = c;
             continue;
           }
         }
-        out.write(reinterpret_cast<const uint8_t*>(&c), 1);
-        written++;
+        put(&c, 1);
       }
     }
   }
-  if (scannedWhole) *scannedWhole = n == 0;
-  return written > 0;
+  if (n < 0 || in.position() < in.size() || !ok) return StyleScan::Failed;
+  return opened ? StyleScan::Found : StyleScan::None;
 }
 
-bool CssParser::loadStyleBlocks(const std::string& htmlPath) {
+CssParser::StyleScan CssParser::readStyleBlocks(const std::string& htmlPath) {
   const std::string tmp = cachePath + "/.chapter.css";
-  if (!extractStyleBlocks(htmlPath, tmp)) {
-    Storage.remove(tmp.c_str());
-    return false;
+  StyleScan scan = extractStyleBlocks(htmlPath, tmp);
+  if (scan == StyleScan::Found) {
+    HalFile file;
+    if (!Storage.openFileForRead("CSS", tmp, file) || !loadFromStream(file)) scan = StyleScan::Failed;
   }
-  HalFile file;
-  const bool ok = Storage.openFileForRead("CSS", tmp, file) && loadFromStream(file);
-  file.close();
-  Storage.remove(tmp.c_str());
-  return ok;
+  if (Storage.exists(tmp.c_str())) Storage.remove(tmp.c_str());
+  loadCanRetry_ = scan == StyleScan::Failed;
+  if (loadCanRetry_) LOG_ERR("CSS", "Could not read the chapter's <style> blocks");
+  return scan;
 }
+
+bool CssParser::loadStyleBlocks(const std::string& htmlPath) { return readStyleBlocks(htmlPath) == StyleScan::Found; }
 
 size_t CssParser::appendChapterVerticalStyles(const std::string& htmlPath, std::vector<VerticalBlockRule>& out) {
+  loadCanRetry_ = false;
   const uint64_t fontStamp = bookfonts::slotStamp();
   if (htmlPath == chapterWithoutStyles_ && fontStamp == chapterWithoutStylesFontStamp_) return 0;
   chapterWithoutStyles_.clear();
   clear();
-  const std::string tmp = cachePath + "/.chapter.css";
-  bool scannedWhole = false;
-  const bool found = extractStyleBlocks(htmlPath, tmp, &scannedWhole);
-  if (!found) {
-    Storage.remove(tmp.c_str());
+  const StyleScan scan = readStyleBlocks(htmlPath);
+  if (scan != StyleScan::Found) {
     // Only a scan that read the whole file proves there is nothing; a read error must retry.
-    if (scannedWhole) {
+    if (scan == StyleScan::None) {
       chapterWithoutStyles_ = htmlPath;
       chapterWithoutStylesFontStamp_ = fontStamp;
     }
-    releasePools();
-    return 0;
-  }
-  HalFile file;
-  const bool loaded = Storage.openFileForRead("CSS", tmp, file) && loadFromStream(file);
-  file.close();
-  Storage.remove(tmp.c_str());
-  if (!loaded) {
     releasePools();
     return 0;
   }
@@ -2224,7 +2221,7 @@ size_t CssParser::appendChapterVerticalStyles(const std::string& htmlPath, std::
 size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, const size_t maxOut,
                                         const StylesheetFilter* stylesheets) const {
   out.clear();
-  cacheLoadCanRetry_ = false;
+  loadCanRetry_ = false;
   // Reserve the bounded worst case once. Without it the vector doubles its way to maxOut
   // (1, 2, 4 ... 256), and every step is an allocate-copy-free that both churns the heap and
   // raises the peak to ~1.5x the final table. Checked here, right before the reserve: reserve()
@@ -2255,7 +2252,7 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
 
   HalFile file;
   if (!Storage.openFileForRead("CSS", cachePath + rulesCache, file)) {
-    cacheLoadCanRetry_ = hasCache();
+    loadCanRetry_ = hasCache();
     return 0;
   }
   const size_t rulesSize = file.size();
@@ -2267,11 +2264,11 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     return out.size();
   }
 
-  cacheLoadCanRetry_ = true;  // until every record is read
+  loadCanRetry_ = true;  // until every record is read
   uint8_t version = 0;
   if (file.read(&version, 1) != 1) return 0;
   if (version != CssParser::CSS_CACHE_VERSION) {
-    cacheLoadCanRetry_ = false;
+    loadCanRetry_ = false;
     return 0;
   }
   uint16_t ruleCount = 0;
@@ -2310,7 +2307,7 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     out.clear();
     return 0;
   }
-  cacheLoadCanRetry_ = false;
+  loadCanRetry_ = false;
   file.close();
   saveVerticalStyles(key, rulesSize, out);
 #ifdef BOARD_HAS_PSRAM
@@ -2807,18 +2804,19 @@ bool CssParser::endCacheAppend(const bool discard) {
   return true;
 }
 
-bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const StylesheetFilter* stylesheets) {
-  cacheLoadCanRetry_ = false;
+bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const StylesheetFilter* stylesheets,
+                              bool (*stopWhen)()) {
+  loadCanRetry_ = false;
   if (cachePath.empty()) {
     return false;
   }
 
   HalFile file;
   if (!Storage.openFileForRead("CSS", cachePath + rulesCache, file)) {
-    cacheLoadCanRetry_ = hasCache();
+    loadCanRetry_ = hasCache();
     return false;
   }
-  cacheLoadCanRetry_ = true;  // until every record is read
+  loadCanRetry_ = true;  // until every record is read
 
   // Clear existing rules
   clear();
@@ -2827,7 +2825,7 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
   uint8_t version = 0;
   if (file.read(&version, 1) != 1) return false;
   if (version != CssParser::CSS_CACHE_VERSION) {
-    cacheLoadCanRetry_ = false;
+    loadCanRetry_ = false;
     LOG_DBG("CSS", "Cache version mismatch (got %u, expected %u), removing stale cache for rebuild", version,
             CssParser::CSS_CACHE_VERSION);
     // Explicitly close() file before calling Storage.remove()
@@ -2870,6 +2868,12 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
   // grow returns a result instead of aborting the process the way the old map's internal
   // operator new did under -fno-exceptions. The load stays streamed and chapter-filtered.
 
+  // One buffer for every selector. A std::string would restart the device when the heap is exhausted.
+  const auto selectorBuf = makeUniqueNoThrow<char[]>(MAX_SELECTOR_LENGTH);
+  if (!selectorBuf) {
+    LOG_ERR("CSS", "OOM: %u-byte selector buffer", static_cast<unsigned>(MAX_SELECTOR_LENGTH));
+    return false;
+  }
   uint16_t rulesPastLimit = 0;
   // Read each rule
   for (uint16_t i = 0; i < ruleCount; ++i) {
@@ -2904,24 +2908,11 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
       return false;
     }
 
-    // Read into a nothrow-allocated buffer first, not directly into a resized std::string:
-    // std::string::resize()'s internal allocator calls bare operator new, which aborts the
-    // process on OOM under -fno-exceptions instead of returning an error (see the identical
-    // fix applied to FontDecompressor::getBitmap() this session). selectorLen is bounded to
-    // MAX_SELECTOR_LENGTH above, so this is only reachable under genuine heap exhaustion
-    // (e.g. a large SD-card font's kern/advance tables competing for the same heap) -- in
-    // that case we want to fail this cache load gracefully, not crash the whole device.
-    auto selectorBuf = makeUniqueNoThrow<char[]>(selectorLen);
-    if (!selectorBuf) {
-      LOG_ERR("CSS", "OOM allocating %u-byte selector buffer during cache load", selectorLen);
-      clear();
-      return false;
-    }
     if (file.read(reinterpret_cast<uint8_t*>(selectorBuf.get()), selectorLen) != selectorLen) {
       clear();
       return false;
     }
-    std::string selector(selectorBuf.get(), selectorLen);
+    const std::string_view selector(selectorBuf.get(), selectorLen);
 
     uint8_t wire[RULE_FIXED_BYTES];
     if (file.read(wire, sizeof(wire)) != static_cast<int>(sizeof(wire))) {
@@ -2943,7 +2934,7 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
     // before compound keys existed) would test the nonexistent class "callout p" for
     // ".callout p" and drop every descendant rule the chapter needs.
     if (usedClasses != nullptr) {
-      std::string_view sel(selector);
+      std::string_view sel = selector;
       if (sel.size() >= 2 && sel[0] == 'h' && sel[1] == '|') sel.remove_prefix(2);
       // The pseudo-element hangs off the SUBJECT compound with no separator, so it would
       // otherwise be read as part of that compound's class name (".dropcap::first-letter"
@@ -2969,7 +2960,7 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
 
     // Check only when this rule will allocate. A filtered load may safely stream past hundreds
     // of irrelevant records even when there is not enough heap to materialize the whole cache.
-    if (ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_FOR_CSS_RULE) {
+    if (ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_FOR_CSS_RULE || (stopWhen && stopWhen())) {
       LOG_ERR("CSS", "Low heap (%u bytes) while loading CSS cache at rule %u/%u; aborting cache load",
               ESP.getMaxAllocHeap(), i, ruleCount);
       clear();
@@ -2999,7 +2990,7 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
   if (rulesPastLimit > 0) {
     LOG_ERR("CSS", "Chapter uses more styles than fit; %u rules are not applied", rulesPastLimit);
   }
-  cacheLoadCanRetry_ = false;
+  loadCanRetry_ = false;
   LOG_DBG("CSS", "Loaded %u rules from cache", ruleCount);
   return true;
 }

@@ -13,9 +13,9 @@
 #include <algorithm>
 #include <optional>
 
+#include "Epub/ChapterCss.h"
 #include "Epub/FootnoteHrefIo.h"
 #include "Epub/FootnoteTableIo.h"
-#include "Epub/HtmlClassScan.h"
 #include "Epub/RubyGlossary.h"
 #include "Epub/css/CssParser.h"
 #include "Page.h"
@@ -633,37 +633,18 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
           fcm->releaseAllFontMemory();
         }
       }
-      // Load only the rules this chapter can actually use: the HTML is already on disk, so
-      // scan its class attributes and filter the cache load on them. The full EBPAJ table
-      // (observed at the 1500-rule cap) cannot fit mid-session; a chapter's own vocabulary is
-      // a few dozen classes.
-      // Heap, not stack: the filter is 512 bytes, freed once the rules are loaded.
-      auto usedClasses = makeUniqueNoThrow<CssClassFilter>();
-      if (!usedClasses || !collectHtmlClasses(ctx->html.path(), *usedClasses)) {
-        LOG_ERR("SCT", "No class list for this chapter; loading the CSS unfiltered");
-        usedClasses.reset();
+      // Only the stylesheets the chapter links: rules from a stylesheet meant for other pages (an image page's centred
+      // body) must not apply here.
+      const auto css =
+          chapter_css::load(*ctx->cssParser, ctx->html.path(), epub->stylesheetFilterFor(ctx->html.path(), localPath));
+      if (css != chapter_css::Result::Loaded) {
+        LOG_ERR("SCT", "CSS not loaded; aborting section build for retry");
+        if (css == chapter_css::Result::HtmlUnreadable) ctx->html.readFailed();
+        file.close();
+        Storage.remove(binTmpPath().c_str());
+        return false;
       }
-      // ...and only the stylesheets it links: rules from a stylesheet meant for other pages (an
-      // image page's centred body) must not apply here.
-      const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(ctx->html.path(), localPath);
-      if (!ctx->cssParser->loadFromCache(usedClasses.get(), &stylesheets)) {
-        LOG_ERR("SCT", "Failed to load CSS from cache");
-        // The cache file is there, but a card read failed or the rules do not fit right now.
-        // Building anyway would save this chapter UNSTYLED for good. Abort; the next open retries.
-        // Without a cache file the chapter is built unstyled.
-        if (ctx->cssParser->cacheLoadCanRetry()) {
-          LOG_ERR("SCT", "CSS cache not read; aborting section build for retry");
-          ctx->cssParser->clear();
-          file.close();
-          Storage.remove(binTmpPath().c_str());
-          return false;
-        }
-      }
-      // The chapter's own <style> blocks, after the book's stylesheets.
-      if (ctx->cssParser->loadStyleBlocks(ctx->html.path())) {
-        LOG_DBG("SCT", "Chapter <style> blocks loaded (%u rules in all)",
-                static_cast<unsigned>(ctx->cssParser->ruleCount()));
-      }
+      LOG_DBG("SCT", "%u CSS rules for the chapter", static_cast<unsigned>(ctx->cssParser->ruleCount()));
     }
   }
 

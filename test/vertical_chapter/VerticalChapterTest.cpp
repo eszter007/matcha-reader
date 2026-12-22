@@ -113,10 +113,10 @@ using Columns = std::vector<std::string>;
 
 // Whichever card read fails, a chapter is never saved with a part of its styles missing.
 TEST_F(VerticalChapter, AFailedReadOfTheStylesSavesNoChapter) {
-  constexpr const char* BODY = "<p class=\"a\">一</p><p class=\"b\">二</p>";
-  constexpr const char* CSS = ".a{margin-top:2em} .b{margin-top:3em}";
+  constexpr const char* BODY = "<style>.b{margin-top:3em}</style><p class=\"a\">一</p><p class=\"b\">二</p>";
+  constexpr const char* CSS = ".a{margin-top:2em}";
   int failed = 0;
-  for (int reads = 0; reads < 60; reads++) {
+  for (int reads = 0; reads < 80; reads++) {
     SCOPED_TRACE(reads);
     cacheName = std::to_string(reads);
     ReaderRenderSpec spec;
@@ -131,7 +131,7 @@ TEST_F(VerticalChapter, AFailedReadOfTheStylesSavesNoChapter) {
     }
   }
   EXPECT_GT(failed, 0);
-  EXPECT_LT(failed, 60);
+  EXPECT_LT(failed, 80);
 }
 
 TEST_F(VerticalChapter, ListItemsHaveNumbersAndBullets) {

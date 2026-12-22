@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-// A book of one chapter: `html`.
+// A book of one chapter: `html`, styled by `css`.
 class Epub {
  public:
   struct SpineItem {
@@ -19,10 +19,11 @@ class Epub {
   std::string html;
   std::string cachePath;
   std::string language = "en";
+  CssParser* css = nullptr;
 
   const std::string& getLanguage() const { return language; }
   const std::string& getCachePath() const { return cachePath; }
-  CssParser* getCssParser() const { return nullptr; }
+  CssParser* getCssParser() const { return css; }
   SpineItem getSpineItem(int) const { return {"c.xhtml"}; }
   int getTocIndexForSpineIndex(int) const { return -1; }
   int getTocItemsCount() const { return 0; }

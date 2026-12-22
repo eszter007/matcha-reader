@@ -3071,7 +3071,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
       const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(b.html.path(), b.localPath);
       epub->getCssParser()->collectVerticalStyles(b.blockStyles, STYLED_BLOCK_TABLE_ENTRIES, &stylesheets);
       // Saved now, the chapter would miss its styles for good. The next open tries again.
-      if (epub->getCssParser()->cacheLoadCanRetry()) {
+      if (epub->getCssParser()->loadCanRetry()) {
         LOG_ERR("VSC", "CSS cache not read; aborting section build for retry");
         abandonBuild();
         return false;
@@ -3082,6 +3082,12 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
       } else if (const size_t own = epub->getCssParser()->appendChapterVerticalStyles(b.html.path(), b.blockStyles)) {
         // The chapter's own <style> blocks, after the book's stylesheets.
         LOG_DBG("VSC", "%u styled-block selectors from the chapter's <style>", static_cast<unsigned>(own));
+      }
+      if (epub->getCssParser()->loadCanRetry()) {
+        LOG_ERR("VSC", "Chapter <style> not read; aborting section build for retry");
+        b.html.readFailed();
+        abandonBuild();
+        return false;
       }
       if (!spec.embeddedStyle) {
         std::erase_if(b.blockStyles, [](const auto& rule) { return rule.style.fontSlot == 0; });

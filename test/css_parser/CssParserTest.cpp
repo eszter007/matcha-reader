@@ -563,7 +563,7 @@ TEST_F(CssParserTest, AChapterWithTooManyStylesLoadsWithTheFirstOnes) {
   }
   CssParser reader(cachePath());
   ASSERT_TRUE(reader.loadFromCache());
-  EXPECT_FALSE(reader.cacheLoadCanRetry());
+  EXPECT_FALSE(reader.loadCanRetry());
   EXPECT_EQ(reader.resolveStyle("p", "c1").marginLeft.value, 2.0f);
   EXPECT_EQ(reader.resolveStyle("p", "c255").marginLeft.value, 256.0f);
   EXPECT_FALSE(reader.resolveStyle("p", "c300").hasMarginLeft());
@@ -575,9 +575,9 @@ TEST_F(CssParserTest, AFailedCacheReadCanBeRetried) {
   CssParser missing(cachePath());
   std::vector<CssParser::VerticalBlockRule> vertical;
   EXPECT_FALSE(missing.loadFromCache());
-  EXPECT_FALSE(missing.cacheLoadCanRetry());
+  EXPECT_FALSE(missing.loadCanRetry());
   EXPECT_EQ(missing.collectVerticalStyles(vertical), 0u);
-  EXPECT_FALSE(missing.cacheLoadCanRetry());
+  EXPECT_FALSE(missing.loadCanRetry());
   {
     CssParser writer(cachePath());
     ASSERT_TRUE(loadCss(writer, ".a { margin-top: 1em; }\n.b { margin-top: 2em; }\n"));
@@ -591,19 +591,19 @@ TEST_F(CssParserTest, AFailedCacheReadCanBeRetried) {
     const bool loaded = reader.loadFromCache();
     HalFileTest::readsUntilFailure = -1;
     EXPECT_FALSE(loaded);
-    EXPECT_TRUE(reader.cacheLoadCanRetry());
+    EXPECT_TRUE(reader.loadCanRetry());
     EXPECT_TRUE(reader.empty());
 
     HalFileTest::readsUntilFailure = reads;
     EXPECT_EQ(reader.collectVerticalStyles(vertical), 0u) << "a part of the rules";
     HalFileTest::readsUntilFailure = -1;
-    EXPECT_TRUE(reader.cacheLoadCanRetry());
+    EXPECT_TRUE(reader.loadCanRetry());
   }
   CssParser reader(cachePath());
   ASSERT_TRUE(reader.loadFromCache());
-  EXPECT_FALSE(reader.cacheLoadCanRetry());
+  EXPECT_FALSE(reader.loadCanRetry());
   EXPECT_EQ(reader.collectVerticalStyles(vertical), 2u);
-  EXPECT_FALSE(reader.cacheLoadCanRetry());
+  EXPECT_FALSE(reader.loadCanRetry());
 }
 
 TEST_F(CssParserTest, StaleCacheVersionIsRejected) {
