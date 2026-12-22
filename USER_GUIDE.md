@@ -292,6 +292,7 @@ For the Wi-Fi modes, the device starts a small web server and shows an address. 
 
 * The web page lets you download files from the device, e.g. books or screenshots, without a cable.
 * The web server also supports **WebDAV**, so you can open the device as a network drive in your computer's file manager.
+* When you move or rename a book in the web file manager or over WebDAV, its reading position, bookmarks and clippings move with it.
 * When you have joined a network, the screen shows Wi-Fi signal bars.
 * To update an EPUB, TXT or Markdown book, upload the new version with the same file name, or copy it over the old one by USB or on the SD card. Your reading position, bookmarks and the book's own settings are kept; the book is prepared again the next time you open it. If chapters were added or removed before your place, the position can land in a different chapter.
 

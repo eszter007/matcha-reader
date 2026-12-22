@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "ClippingStore.h"
 #include "FakeHash.h"
 #include "KOReaderSyncClient.h"
 #include "RecentBooksStore.h"
@@ -248,10 +249,61 @@ TEST_F(BookWalkTest, AFailedStateMoveIsRolledBack) {
   fake::add("/f/b.epub");
   fake::add(bookCachePath("/f/a.epub") + "/progress.bin");
   fake::add(bookCachePath("/f/b.epub") + "/progress.bin");
-  fake::add(bookCachePath("/g/b.epub") + "/other.bin");  // b's new cache folder is taken
+  fake::add(bookCachePath("/g/a.epub") + "/other.bin");  // left by a deleted book
+  fake::failRenameFrom = bookCachePath("/f/b.epub");
   EXPECT_FALSE(renamestate::renamePathWithState("/f", "/g", "TEST"));
   EXPECT_TRUE(Storage.exists("/f/a.epub"));
   EXPECT_TRUE(Storage.exists((bookCachePath("/f/a.epub") + "/progress.bin").c_str()));
-  EXPECT_FALSE(Storage.exists(bookCachePath("/g/a.epub").c_str()));
-  EXPECT_TRUE(Storage.exists((bookCachePath("/g/b.epub") + "/other.bin").c_str()));
+  EXPECT_TRUE(Storage.exists((bookCachePath("/f/b.epub") + "/progress.bin").c_str()));
+  EXPECT_TRUE(Storage.exists((bookCachePath("/g/a.epub") + "/other.bin").c_str()));
+}
+
+TEST_F(BookWalkTest, BookmarksOfAnotherBookDoNotGiveWay) {
+  fake::add("/f/b.epub");
+  fake::add("/g/b.xtc");
+  fake::add(BookmarkUtil::getBookmarkPath("/f/b.epub"), "epub");
+  fake::add(BookmarkUtil::getBookmarkPath("/g/b.epub"), "xtc");  // on the device both books at /g/b use it
+  EXPECT_FALSE(renamestate::renamePathWithState("/f/b.epub", "/g/b.epub", "TEST"));
+  EXPECT_TRUE(Storage.exists("/f/b.epub"));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/f/b.epub").c_str()));
+}
+
+TEST_F(BookWalkTest, ARollbackLeavesStateThatItDidNotMove) {
+  fake::add("/f/a.epub");  // no bookmarks of its own
+  fake::add(BookmarkUtil::getBookmarkPath("/g/a.epub"), "another book's");
+  fake::failRenameFrom = "/f";
+  EXPECT_FALSE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/g/a.epub").c_str()));
+  EXPECT_FALSE(Storage.exists(BookmarkUtil::getBookmarkPath("/f/a.epub").c_str()));
+}
+
+TEST_F(BookWalkTest, ARollbackCutShortStillPutsBackTheBooksItReaches) {
+  for (const char* book : {"/f/s1/a.epub", "/f/s1/b.epub", "/f/s2/c.epub"}) fake::add(book);
+  fake::add(bookCachePath("/f/s2/c.epub") + "/progress.bin");
+  fake::failRenameFrom = "/f";
+  fake::onMoveBook = [] { fake::cutListingPath = "/f/s1"; };
+  EXPECT_FALSE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  fake::onMoveBook = nullptr;
+  EXPECT_TRUE(Storage.exists((bookCachePath("/f/s2/c.epub") + "/progress.bin").c_str()));
+}
+
+TEST_F(BookWalkTest, AMoveReplacesABookOnlyWhenItSucceeds) {
+  fake::add("/f/a.epub", "new");
+  fake::add("/g/a.epub", "old");
+  fake::add(bookCachePath("/f/a.epub") + "/progress.bin", "new");
+  fake::add(bookCachePath("/g/a.epub") + "/progress.bin", "old");
+  const auto bookAndPosition = [](const std::string& book) {
+    const auto& bytes = fake::files.at(book)->bytes;
+    const auto& position = fake::files.at(bookCachePath(book) + "/progress.bin")->bytes;
+    return std::string(bytes.begin(), bytes.end()) + "/" + std::string(position.begin(), position.end());
+  };
+  fake::failRenameFrom = "/f/a.epub";
+  EXPECT_FALSE(renamestate::movePathWithState("/f/a.epub", "/g/a.epub", "TEST"));
+  EXPECT_EQ(bookAndPosition("/f/a.epub"), "new/new");
+  EXPECT_EQ(bookAndPosition("/g/a.epub"), "old/old");
+
+  fake::failRenameFrom.clear();
+  EXPECT_TRUE(renamestate::movePathWithState("/f/a.epub", "/g/a.epub", "TEST"));
+  EXPECT_EQ(bookAndPosition("/g/a.epub"), "new/new");
+  EXPECT_FALSE(Storage.exists("/f/a.epub"));
 }

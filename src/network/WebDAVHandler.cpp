@@ -8,11 +8,10 @@
 #include <Logging.h>
 #include <SdCardFontRegistry.h>
 
-#include "ClippingStore.h"
 #include "ProtectedPaths.h"
 #include "util/BookCacheUtils.h"
-#include "util/BookInsights.h"
 #include "util/DeleteUtils.h"
+#include "util/RenameWithState.h"
 #include "util/TaskWatchdog.h"
 
 namespace {
@@ -570,24 +569,17 @@ void WebDAVHandler::handleMove(WebServer& s) {
     return;
   }
 
-  if (dstExists && !removeBookFile(dstPath.c_str())) {
-    s.send(500, "text/plain", "Failed to remove destination");
-    return;
+  if (dstExists) {
+    HalFile existing = Storage.open(dstPath.c_str());
+    if (!existing || existing.isDirectory()) {
+      s.send(409, "text/plain", "Destination cannot be replaced");
+      return;
+    }
   }
 
-  HalFile file = Storage.open(srcPath.c_str());
-  if (!file) {
-    s.send(500, "text/plain", "Failed to open source");
-    return;
-  }
-
-  clearBookCache(srcPath.c_str());
-  file.close();
-  const bool success = ClippingStore::moveBook(srcPath.c_str(), dstPath.c_str());
-
-  if (success) {
-    bookinsights::followMove(srcPath.c_str(), dstPath.c_str());
-    if (!dstExists) sleepImageChanged(dstPath.c_str());
+  // Keeps an existing destination until the move is done.
+  if (renamestate::movePathWithState(srcPath.c_str(), dstPath.c_str(), "DAV")) {
+    sleepImageChanged(dstPath.c_str());
     s.send(dstExists ? 204 : 201);
   } else {
     s.send(500, "text/plain", "Move failed");

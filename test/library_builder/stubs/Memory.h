@@ -3,6 +3,7 @@
 #include <memory>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "HalStorage.h"
 
@@ -18,4 +19,9 @@ template <typename T>
 std::unique_ptr<T> makeUniqueNoThrow(size_t count) {
   if (fake::fail(fake::failAlloc)) return nullptr;
   return std::make_unique<T>(count);
+}
+
+template <typename T>
+void shrinkToFit(std::vector<T>& v) {
+  v.shrink_to_fit();
 }
