@@ -653,6 +653,37 @@ TEST(VerticalSizedRuns, ASmallStopHangsBelowALargerCharacter) {
 
 // A <br> after the last character that fits a page, before one that may not start a column, and a Latin word or a
 // number later on. The layout ran forever: it runs in a process of its own that an alarm ends.
+TEST(VerticalSizedRuns, ACharacterPulledBackOverThePageBreakKeepsItsStyle) {
+  // The large え leaves room for a small っ below it, but the text at its size has already gone on: to the next
+  // column on a wide page, to the next page on one of five columns.
+  std::vector<VerticalParsedText::RubyRun> runs(3);
+  runs[0].baseText = fullPage("あいうえおかきく");
+  runs[1].baseText = "え";
+  runs[1].scale8 = 12;
+  runs[2].baseText = "っと";
+  runs[2].scale8 = 4;
+  runs[2].style = EpdFontFamily::BOLD;
+  runs[2].emphasis = true;
+  const auto pulledBack = [&](const uint16_t width) {
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, width, VIEWPORT_H);
+    text.addAnnotatedParagraph(runs);
+    const auto pages = text.layoutPages();
+    const VerticalGlyph* small = firstGlyphOf(pages[0], U'っ');
+    return small ? *small : VerticalGlyph{};
+  };
+  constexpr uint16_t FIVE_COLUMNS = 110;  // four of 20 px and one of 30
+  const VerticalGlyph overPage = pulledBack(FIVE_COLUMNS);
+  const VerticalGlyph overColumn = pulledBack(FIVE_COLUMNS + 20);
+  ASSERT_EQ(overPage.codepoint, static_cast<uint32_t>(U'っ'));
+  ASSERT_EQ(overColumn.codepoint, static_cast<uint32_t>(U'っ'));
+  EXPECT_EQ(overPage.column, 4);
+  EXPECT_EQ(overPage.style, static_cast<uint32_t>(EpdFontFamily::BOLD));
+  EXPECT_EQ(overPage.emphasis, 1u);
+  EXPECT_EQ(overPage.x + 20, overColumn.x);
+  EXPECT_EQ(overPage.y, overColumn.y);
+}
+
 TEST(VerticalPageBreakDeathTest, ABreakAtTheEndOfAPageEndsTheLayout) {
   const auto layoutAll = [] {
     alarm(10);

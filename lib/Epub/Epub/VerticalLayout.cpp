@@ -2003,37 +2003,7 @@ struct VerticalParsedText::LayoutCursor {
     const bool prevColumnHasRoom = !prevPage.glyphs.empty() && cellsFitFrom(nextTop) >= 1;
     if (prevColumnHasRoom && (hasHeadroom || ESP.getMaxAllocHeap() >= MIN_FREE_HEAP_FOR_RESERVE)) {
       const VerticalGlyph& prev = prevPage.glyphs.back();
-      VerticalGlyph g;
-      g.codepoint = pc.codepoint;
-      g.column = prev.column;
-      g.row = static_cast<uint16_t>(prev.row + 1);
-      int gx = base.columnLeftX(prev.column);
-      int gy = nextTop;
-      const int pullShift = Kinsoku::verticalShiftType(pc.codepoint);
-      if (pullShift == 1 || pullShift == 5) {
-        int qx = 0, qy = 0;
-        if (rightAlignedInk(face, o.fontOf(pc.fontSlot), inkMemo, geom, pc.codepoint, pc.style, gx, nextTop,
-                            pullShift == 1 ? InkVAlign::HalfEmHead : InkVAlign::CentreCell, &qx, &qy)) {
-          gx = qx;
-          gy = qy;
-        } else if (pullShift == 1) {
-          gx += geom.cellPx / 2;
-          gy = std::max(0, gy - geom.cellPx / 2);
-        }
-      }
-      g.x = static_cast<uint16_t>(gx);
-      g.y = static_cast<uint16_t>(gy);
-      g.renderKind = VerticalGlyph::Upright;
-      if (Kinsoku::needsVerticalRotation(pc.codepoint)) {
-        g.x = static_cast<uint16_t>(base.columnLeftX(prev.column));
-        g.y = static_cast<uint16_t>(nextTop);
-        g.renderKind = VerticalGlyph::RotatedPunct;
-      }
-      g.paragraphIndex = pc.paragraphIndex;
-      g.fontSlot = pc.fontSlot;
-      g.linkId = pc.linkId;
-      g.byteOffset = pc.byteOffset;
-      g.textOffsetLow = pc.visibleTextOffset;
+      VerticalGlyph g = uprightGlyph(pc, prev.column, static_cast<uint16_t>(prev.row + 1), nextTop);
       g.scale8 = static_cast<uint8_t>(scale8);
       if (o.prevPageColWidened_) g.x = static_cast<uint16_t>(std::max(0, g.x + o.columnXDelta(o.prevPageColW_, g)));
       lastCellTop = nextTop;
