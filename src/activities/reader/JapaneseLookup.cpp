@@ -13,8 +13,8 @@
 
 #include <algorithm>
 
+#include "RenderLock.h"
 #include "WordSelectionScan.h"
-#include "activities/RenderLock.h"
 
 namespace japanese_lookup {
 

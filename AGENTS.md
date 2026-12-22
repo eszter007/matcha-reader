@@ -602,7 +602,7 @@ void onExit()   { /* free: vTaskDelete, free buffer, close member FsFiles */ Act
 - Fonts stored in **Flash** (marked as `static const` in `lib/EpdFont/builtinFonts/`)
 - Font rendering data cached in **DRAM** when first used
 - `OMIT_FONTS` can reduce binary size for minimal builds
-- Font IDs defined in [src/fontIds.h](src/fontIds.h)
+- Font IDs defined in [lib/EpdFont/fontIds.h](lib/EpdFont/fontIds.h)
 
 **Usage**:
 
@@ -887,7 +887,7 @@ renderer.drawText(FONT_UI, x, y, tr(STR_LOADING), true);
 1. Place source fonts in `lib/EpdFont/fontsrc/` (gitignored)
 2. Run conversion script (see `lib/EpdFont/README`)
 3. Update the global font objects and `setupFonts()` in `src/FontSetup.cpp`
-4. Add font ID constant to `src/fontIds.h`
+4. Add font ID constant to `lib/EpdFont/fontIds.h`
 
 ---
 
@@ -1052,10 +1052,11 @@ rm -rf /path/to/sd/.crosspoint/epub_<hash>/sections/
 
 **Source**: `lib/Epub/Epub/Section.cpp`, `lib/Epub/Epub/BookMetadataCache.cpp`
 
-**Current Versions** (as of docs/file-formats.md):
+**Current versions**: the constants are the source of truth. `docs/file-formats.md` describes each version.
 
-- `book.bin`: **Version 7** (metadata structure)
-- `section.bin`: **Version 25** (layout structure)
+- `book.bin`: `BOOK_CACHE_VERSION` in `BookMetadataCache.cpp`
+- `section.bin` (horizontal chapters): `SECTION_FILE_VERSION` in `Section.cpp`
+- vertical chapters: `VSECTION_FILE_VERSION` in `VerticalSection.cpp`
 
 **Version Increment Rules**:
 
@@ -1067,7 +1068,7 @@ rm -rf /path/to/sd/.crosspoint/epub_<hash>/sections/
 
 ```cpp
 // lib/Epub/Epub/Section.cpp
-static constexpr uint8_t SECTION_FILE_VERSION = 26;  // Was 25, now 26
+constexpr uint8_t SECTION_FILE_VERSION = N + 1;  // was N
 
 // Add new field to structure
 struct PageLine {

@@ -32,7 +32,6 @@
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
 #include "MappedInputManager.h"
-#include "ProgressFile.h"
 #include "QrDisplayActivity.h"
 #include "ReaderUtils.h"
 #include "RecentBooksStore.h"
@@ -45,6 +44,7 @@
 #include "util/BookDictionary.h"
 #include "util/BookmarkUtil.h"
 #include "util/CjkScript.h"
+#include "util/ProgressFile.h"
 #include "util/RemoteProgress.h"
 #include "util/ScreenshotUtil.h"
 

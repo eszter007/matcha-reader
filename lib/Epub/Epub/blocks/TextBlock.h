@@ -3,6 +3,7 @@
 #include <EpdFontFamily.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
+#include <fontIds.h>
 
 #include <algorithm>
 #include <memory>
@@ -10,7 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include "../../../../src/fontIds.h"
 #include "../RubyText.h"
 #include "Block.h"
 #include "BlockStyle.h"

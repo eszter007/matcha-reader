@@ -13,7 +13,7 @@
 #include "CrossPointSettings.h"
 #include "DictionaryWordSelectActivity.h"
 #include "MappedInputManager.h"
-#include "activities/RenderLock.h"
+#include "RenderLock.h"
 #include "util/DictionaryRegistry.h"
 
 namespace {

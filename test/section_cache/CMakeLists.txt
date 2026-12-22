@@ -28,8 +28,6 @@ add_executable(SectionCacheTest
   ${REPO_ROOT}/lib/MiniBidi/BidiUtils.cpp
   ${REPO_ROOT}/lib/MiniBidi/minibidi.c
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
-  ${REPO_ROOT}/src/util/InflectionRules.cpp
-  ${REPO_ROOT}/src/util/KoreanInflection.cpp
 )
 
 # The stubs here come before the shared ones of the layout and parser tests.

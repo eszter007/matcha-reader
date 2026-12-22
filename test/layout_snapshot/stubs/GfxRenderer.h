@@ -8,7 +8,7 @@
 #include "../../chapter_html_slim_parser/stubs/GfxRenderer.h"
 #undef GfxRenderer
 
-#include "src/fontIds.h"
+#include "fontIds.h"
 
 class GfxRenderer : public FixedWidthRenderer {
  public:

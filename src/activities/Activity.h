@@ -2,6 +2,7 @@
 #include <Logging.h>
 
 #include <cassert>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -14,6 +15,21 @@ class ReaderActivity;
 #include "MappedInputManager.h"
 #include "RenderLock.h"
 #include "util/ScreenshotInfo.h"
+
+// The screens ActivityManager treats in a special way.
+enum class ScreenKind : uint8_t {
+  Other,
+  Home,
+  FileBrowser,
+  Library,
+  Plugins,
+  OpdsBrowser,
+  FileTransfer,
+  Settings,
+  NetworkModeSelection,
+  LightPanel,
+  Sleep
+};
 
 class Activity {
   friend class ActivityManager;
@@ -71,7 +87,7 @@ class Activity {
   // slab speeds up redraws of small screens; a screen that needs contiguous heap more (a book page,
   // Word Lookup) answers false. Applied by the render task before each render.
   virtual bool wantsGlyphSlab() const { return true; }
-  virtual bool isHomeActivity() const { return false; }
+  virtual ScreenKind kind() const { return ScreenKind::Other; }
   virtual bool handleHomeGesture() { return false; }
   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
 

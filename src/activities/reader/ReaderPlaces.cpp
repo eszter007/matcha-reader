@@ -16,8 +16,8 @@
 #include <utility>
 
 #include "CrossPointSettings.h"
+#include "RenderLock.h"
 #include "activities/ActivityResult.h"
-#include "activities/RenderLock.h"
 
 namespace {
 // The render task notes recent pages; the main loop reads them for the menu. One reader is open at a time.

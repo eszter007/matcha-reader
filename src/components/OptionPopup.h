@@ -9,7 +9,7 @@
 
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
-#include "activities/RenderLock.h"
+#include "RenderLock.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 

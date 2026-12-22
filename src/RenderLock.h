@@ -10,10 +10,12 @@ class RenderLock {
   // outermost lock -- see the constructors for why nesting happens at all.
   bool nested = false;
 
+ public:
+  // Called once, by the ActivityManager constructor, before any lock is taken.
+  static void createMutex();
   // True when the calling task is already the mutex holder (see the constructors).
   static bool heldByCurrentTask();
 
- public:
   // Tag for the non-blocking constructor below.
   struct Try {};
 

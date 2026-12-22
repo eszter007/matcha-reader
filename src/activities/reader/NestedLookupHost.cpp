@@ -5,7 +5,7 @@
 
 #include "MappedInputManager.h"
 #include "ReaderUtils.h"
-#include "activities/RenderLock.h"
+#include "RenderLock.h"
 
 namespace {
 constexpr unsigned long NOTICE_MS = 1500;

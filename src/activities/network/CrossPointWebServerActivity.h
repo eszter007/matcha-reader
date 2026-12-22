@@ -83,6 +83,7 @@ class CrossPointWebServerActivity final : public Activity {
   explicit CrossPointWebServerActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                        bool startInJoinNetwork = false)
       : Activity("FileTransfer", renderer, mappedInput), startInJoinNetwork(startInJoinNetwork) {}
+  ScreenKind kind() const override { return ScreenKind::FileTransfer; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

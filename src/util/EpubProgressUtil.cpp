@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-#include "activities/reader/ProgressFile.h"
+#include "util/ProgressFile.h"
 
 namespace EpubProgress {
 

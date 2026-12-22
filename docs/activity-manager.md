@@ -7,7 +7,7 @@ This document explains the refactoring from the original per-activity render tas
 | Aspect | Old Model | New Model |
 |--------|-----------|-----------|
 | Render task | One per activity (8KB stack each) | Single shared task in `ActivityManager` |
-| Render mutex | Per-activity `renderingMutex` | Single global mutex in `ActivityManager` |
+| Render mutex | Per-activity `renderingMutex` | Single global mutex in `src/RenderLock.cpp` |
 | `RenderLock` | Inner class of `Activity` | Standalone class, acquires global mutex |
 | Subactivities | `ActivityWithSubactivity` base class | Activity stack managed by `ActivityManager` |
 | Navigation | Free functions in `main.cpp` | `activityManager.goHome()`, `goToReader()`, etc. |
@@ -279,7 +279,7 @@ A single FreeRTOS mutex (`renderingMutex`) protects shared state between `loop()
 class RenderLock {
   bool isLocked = false;
 public:
-  explicit RenderLock();           // acquires activityManager.renderingMutex
+  explicit RenderLock();           // acquires the rendering mutex (src/RenderLock.cpp)
   explicit RenderLock(Activity&);  // same — Activity& param kept for compatibility
   ~RenderLock();                   // releases mutex if still held
   void unlock();                   // early release

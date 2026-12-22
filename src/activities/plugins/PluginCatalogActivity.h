@@ -44,6 +44,7 @@ class PluginCatalogActivity final : public CatalogActivity {
   explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool rootMode = false);
   ~PluginCatalogActivity() override;
 
+  ScreenKind kind() const override { return ScreenKind::Plugins; }
   void onEnter() override;
   void onExit() override;
 

@@ -5,12 +5,14 @@
 #include <GaijiText.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
+#include <LanguageTag.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <MemoryManager.h>
 #include <Utf8.h>
 #include <XmlParserUtils.h>
 #include <expat.h>
+#include <fontIds.h>
 
 #include <algorithm>
 #include <array>
@@ -20,8 +22,6 @@
 #include <iterator>
 #include <new>
 
-#include "../../../../src/fontIds.h"
-#include "../../../../src/util/InflectionRules.h"
 #include "Epub.h"
 #include "Epub/EpubLink.h"
 #include "Epub/Page.h"
@@ -523,10 +523,7 @@ void ChapterHtmlSlimParser::flushPartWordBuffer() {
     linkId = currentFootnoteLinkId;
   }
   if (frenchBookCache < 0) {
-    frenchBookCache =
-        (epub && InflectionRules::languageFromCode(epub->getLanguage().c_str()) == InflectionRules::Language::French)
-            ? 1
-            : 0;
+    frenchBookCache = epub && languageTagIs(epub->getLanguage(), "fr") ? 1 : 0;
   }
   const size_t firstNewWord = currentTextBlock->size();
   int frenchVerbLen = 0;

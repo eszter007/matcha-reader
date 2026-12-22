@@ -22,7 +22,7 @@
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
 #include "SdCardFontSystem.h"
-#include "activities/settings/SettingInfo.h"
+#include "SettingInfo.h"
 #include "components/UITheme.h"
 #include "util/DictionaryInstaller.h"
 #include "util/DictionaryRegistry.h"

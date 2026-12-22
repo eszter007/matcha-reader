@@ -24,6 +24,7 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
  public:
   explicit OpdsBookBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, OpdsServer server);
 
+  ScreenKind kind() const override { return ScreenKind::OpdsBrowser; }
   void onEnter() override;
   void onExit() override;
 

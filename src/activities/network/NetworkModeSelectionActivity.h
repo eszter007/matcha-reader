@@ -24,6 +24,7 @@ enum class NetworkMode { JOIN_NETWORK, CONNECT_CALIBRE, CREATE_HOTSPOT, USB_DRIV
 class NetworkModeSelectionActivity final : public UiListActivity {
  public:
   explicit NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  ScreenKind kind() const override { return ScreenKind::NetworkModeSelection; }
 
 #if FREEINK_CAP_USB_MSC
   static constexpr int MAX_ITEM_COUNT = 5;

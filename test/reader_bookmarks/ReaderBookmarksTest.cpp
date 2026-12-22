@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "ReaderBookmarks.h"
-#include "activities/RenderLock.h"
+#include "RenderLock.h"
 #include "util/BookmarkFile.h"
 
 // In-memory BookmarkFile: the saved lists by book, and how many saves and loads to refuse.

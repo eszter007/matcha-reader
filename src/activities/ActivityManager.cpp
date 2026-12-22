@@ -42,9 +42,38 @@
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
 
+namespace {
+// The Home entry to select when Home opens from this screen.
+HomeMenuItem homeItemFor(const ScreenKind kind) {
+  switch (kind) {
+    case ScreenKind::FileBrowser:
+      return HomeMenuItem::FILE_BROWSER;
+    case ScreenKind::Library:
+      return HomeMenuItem::LIBRARY;
+    case ScreenKind::Plugins:
+      return HomeMenuItem::PLUGINS;
+    case ScreenKind::OpdsBrowser:
+      return HomeMenuItem::OPDS_BROWSER;
+    case ScreenKind::FileTransfer:
+    case ScreenKind::NetworkModeSelection:
+      return HomeMenuItem::FILE_TRANSFER;
+    case ScreenKind::Settings:
+      return HomeMenuItem::SETTINGS_MENU;
+    default:
+      return HomeMenuItem::NONE;
+  }
+}
+
+// Screens where a tap on the status bar opens the light panel.
+bool opensLightPanelFromStatusBar(const ScreenKind kind) {
+  return kind == ScreenKind::Home || kind == ScreenKind::FileBrowser || kind == ScreenKind::Settings ||
+         kind == ScreenKind::NetworkModeSelection;
+}
+}  // namespace
+
 ActivityManager::ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : renderer(renderer), mappedInput(mappedInput), renderingMutex(xSemaphoreCreateMutex()) {
-  assert(renderingMutex != nullptr && "Failed to create rendering mutex");
+    : renderer(renderer), mappedInput(mappedInput) {
+  RenderLock::createMutex();
   stackActivities.reserve(10);
 }
 
@@ -141,7 +170,7 @@ void ActivityManager::loop() {
     if (auto* reader = foregroundReader(); reader && (mappedInput.wasAnyPressed() || mappedInput.wasTouchActivity())) {
       reader->interruptBackgroundWork();
     }
-    if (!currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
+    if (currentActivity->kind() != ScreenKind::Home && mappedInput.wasHomeGesture()) {
       if (currentActivity->handleHomeGesture()) {
         return;
       }
@@ -154,16 +183,14 @@ void ActivityManager::loop() {
     // panels' etched glass makes unreliable). The reader keeps its clean page
     // (no status bar there to tap). Touch boards only, like the swipe itself.
     bool statusBarTap = false;
-    if (mappedInput.hasTouch() && (currentActivity->name == "Home" || currentActivity->name == "FileBrowser" ||
-                                   currentActivity->name == "Settings" || currentActivity->name == "SettingsList" ||
-                                   currentActivity->name == "NetworkModeSelection")) {
+    if (mappedInput.hasTouch() && opensLightPanelFromStatusBar(currentActivity->kind())) {
       int tx = 0;
       int ty = 0;
       // The header back button shares this band; its taps stay Back.
       statusBarTap = mappedInput.wasScreenTapped(tx, ty) && ty < 44 && !HeaderBackTapTarget::contains(tx, ty);
     }
     const bool lightPanelRequested = statusBarTap || mappedInput.wasLightPanelGesture();
-    if (lightPanelRequested && currentActivity->name == "FrontlightPanel") {
+    if (lightPanelRequested && currentActivity->kind() == ScreenKind::LightPanel) {
       popActivity();
       return;
     }
@@ -352,7 +379,7 @@ void ActivityManager::noteReaderResidue(const Activity& next) {
   // but a key press drops that pass, so the first other screen after a book takes it instead,
   // unless a HALF/FULL pass already ran. Sleep and readers pick their own waveform.
   readerResidueOwed = readerResidueOwed || currentActivity->isReaderActivity();
-  if (!readerResidueOwed || next.name == "Home" || next.name == "Sleep") return;
+  if (!readerResidueOwed || next.kind() == ScreenKind::Home || next.kind() == ScreenKind::Sleep) return;
   if (!next.isReaderActivity() && renderer.panelHasResidue()) renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
   readerResidueOwed = false;
 }
@@ -497,22 +524,7 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   // plus repaints, against 502ms everywhere else.
   const bool leftReaderFrame = currentActivity && currentActivity->isReaderActivity();
 
-  if (initialMenuItem == HomeMenuItem::NONE && currentActivity) {
-    const auto& activityName = currentActivity->name;
-    if (activityName == "FileBrowser") {
-      initialMenuItem = HomeMenuItem::FILE_BROWSER;
-    } else if (activityName == "Library") {
-      initialMenuItem = HomeMenuItem::LIBRARY;
-    } else if (activityName == "PluginCatalog") {
-      initialMenuItem = HomeMenuItem::PLUGINS;
-    } else if (activityName == "OpdsBookBrowser") {
-      initialMenuItem = HomeMenuItem::OPDS_BROWSER;
-    } else if (activityName == "CrossPointWebServer") {
-      initialMenuItem = HomeMenuItem::FILE_TRANSFER;
-    } else if (activityName == "Settings" || activityName == "SettingsList") {
-      initialMenuItem = HomeMenuItem::SETTINGS_MENU;
-    }
-  }
+  if (initialMenuItem == HomeMenuItem::NONE && currentActivity) initialMenuItem = homeItemFor(currentActivity->kind());
   // Leaving a reader cleans on every board (upstream does so on the EEGO A4 alone: its gray page
   // ghosts in Home's dithered areas after a fast refresh).
   replaceActivity(
@@ -556,7 +568,7 @@ bool ActivityManager::isReaderActivity() const {
 }
 
 bool ActivityManager::isGoingHome() const {
-  return pendingAction == PendingAction::Replace && pendingActivity && pendingActivity->isHomeActivity();
+  return pendingAction == PendingAction::Replace && pendingActivity && pendingActivity->kind() == ScreenKind::Home;
 }
 
 ReaderActivity* ActivityManager::foregroundReader() const {
@@ -579,13 +591,13 @@ bool ActivityManager::remoteClick(const RemoteButton button) {
 }
 
 bool ActivityManager::isForegroundHomeShown() const {
-  return pendingAction == PendingAction::None && currentActivity && currentActivity->name == "Home" &&
+  return pendingAction == PendingAction::None && currentActivity && currentActivity->kind() == ScreenKind::Home &&
          paintedVisit.load(std::memory_order_acquire) == screenVisit;
 }
 
 bool ActivityManager::isOnlyHomeOrReader() const {
   return pendingAction == PendingAction::None && stackActivities.empty() && currentActivity &&
-         (currentActivity->name == "Home" || currentActivity->isReaderActivity());
+         (currentActivity->kind() == ScreenKind::Home || currentActivity->isReaderActivity());
 }
 
 namespace {
@@ -795,10 +807,9 @@ void ActivityManager::requestUpdateAndWait() {
   // Atomic section to perform checks
   taskENTER_CRITICAL(&activityManagerSpinlock);
   auto currTaskHandler = xTaskGetCurrentTaskHandle();
-  auto mutexHolder = xSemaphoreGetMutexHolder(renderingMutex);
   bool isRenderTask = (currTaskHandler == renderTaskHandle);
   bool alreadyWaiting = (waitingTaskHandle != nullptr);
-  bool holdingRenderLock = (mutexHolder == currTaskHandler);
+  bool holdingRenderLock = RenderLock::heldByCurrentTask();
   if (!alreadyWaiting && !isRenderTask && !holdingRenderLock) {
     waitingTaskHandle = currTaskHandler;
   }
@@ -816,74 +827,3 @@ void ActivityManager::requestUpdateAndWait() {
   xTaskNotify(renderTaskHandle, 1, eIncrement);
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 }
-
-// RenderLock
-
-// renderingMutex is a plain (non-recursive) mutex, so a task that already holds it and
-// constructs another RenderLock would block on ITSELF, forever. That is never what a nested
-// acquire wants -- the state the inner lock is protecting is already protected by the outer one
-// -- and the paths that nest are not locally visible: openWordLookupPanel() has to hold the lock
-// across the panel's construction (the section's page slot must not be re-faulted while the scan
-// copies out of it), and the constructor's
-// japanese_lookup::HeapCare::reclaimAtOpen() takes the lock in turn. So a nested
-// acquire is a no-op that owns nothing; the OUTERMOST RenderLock still does the single release.
-bool RenderLock::heldByCurrentTask() {
-  return xSemaphoreGetMutexHolder(activityManager.renderingMutex) == xTaskGetCurrentTaskHandle();
-}
-
-RenderLock::RenderLock() {
-  if (heldByCurrentTask()) {
-    nested = true;
-    return;
-  }
-  xSemaphoreTake(activityManager.renderingMutex, portMAX_DELAY);
-  isLocked = true;
-}
-
-RenderLock::RenderLock([[maybe_unused]] Activity&) {
-  if (heldByCurrentTask()) {
-    nested = true;
-    return;
-  }
-  xSemaphoreTake(activityManager.renderingMutex, portMAX_DELAY);
-  isLocked = true;
-}
-
-// held() is true when this task is already the holder: the caller's guarantee (nobody else is
-// rendering) holds, and a zero-timeout take by the holder would otherwise fail spuriously.
-RenderLock::RenderLock(Try) {
-  if (heldByCurrentTask()) {
-    nested = true;
-    return;
-  }
-  isLocked = (xSemaphoreTake(activityManager.renderingMutex, 0) == pdTRUE);
-}
-
-RenderLock::RenderLock(const TryFor wait) {
-  if (heldByCurrentTask()) {
-    nested = true;
-    return;
-  }
-  isLocked = (xSemaphoreTake(activityManager.renderingMutex, pdMS_TO_TICKS(wait.ms)) == pdTRUE);
-}
-
-RenderLock::~RenderLock() { unlock(); }
-
-// A nested lock owns nothing, so it only drops its claim -- releasing here would hand the mutex
-// away while the outer scope still relies on it.
-void RenderLock::unlock() {
-  if (isLocked) {
-    xSemaphoreGive(activityManager.renderingMutex);
-    isLocked = false;
-  }
-  nested = false;
-}
-
-/**
- *
- * Checks if renderingMutex is busy.
- *
- * @return true if renderingMutex is busy, otherwise false.
- *
- */
-bool RenderLock::peek() { return xQueuePeek(activityManager.renderingMutex, NULL, 0) != pdTRUE; };

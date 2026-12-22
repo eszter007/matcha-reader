@@ -354,6 +354,7 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
  public:
   explicit CoverLibraryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const int initialTab = 0)
       : Activity("RecentBooks", renderer, mappedInput), requestedTab(initialTab) {}
+  ScreenKind kind() const override { return ScreenKind::Library; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

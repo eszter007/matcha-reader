@@ -16,10 +16,10 @@
 
 #include "MappedInputManager.h"
 #include "NetworkModeSelectionActivity.h"
+#include "RenderLock.h"
 #include "SilentRestart.h"
 #include "WifiSelectionActivity.h"
 #include "WifiStart.h"
-#include "activities/RenderLock.h"
 #include "activities/network/CalibreConnectActivity.h"
 #include "components/HomeTabBar.h"
 #include "components/UITheme.h"

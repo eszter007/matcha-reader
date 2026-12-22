@@ -52,6 +52,7 @@ class SettingsActivity final : public UiListActivity, private SettingRowEditor::
  public:
   SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section,
                    StrId subCategory = StrId::STR_NONE_OPT, ControlsGroup controlsGroup = ControlsGroup::Root);
+  ScreenKind kind() const override { return ScreenKind::Settings; }
   void onEnter() override;
   void render(RenderLock&& lock) override;
 };
