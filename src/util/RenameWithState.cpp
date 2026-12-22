@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 #include "ClippingStore.h"
@@ -108,7 +109,19 @@ bool hasMangaTwin(const std::string& bookPath) {
                                              : bookPath + ".matcha");
 }
 
-// The state one rename has moved, as hashes of its new paths.
+// The bookmark name of a manga book ends at the last dot of the whole path. True if that dot is in the name of
+// a folder above the book: books in other folders can then have the same bookmark file, and no listing of one
+// folder finds them.
+bool bookmarkNameEndsInFolder(const std::string& bookPath) {
+  const std::string_view name = FsHelpers::stripMatchaExtension(bookPath);
+  const size_t dot = name.rfind('.');
+  return dot != std::string_view::npos && dot < name.rfind('/');
+}
+
+// Marks an old path in MovedStates: it can also be the new path of another book.
+constexpr const char* OLD_NAME = "old:";
+
+// The state one rename has moved, as hashes of its new paths, and of the old paths of bookmarks.
 class MovedStates {
   std::unique_ptr<uint32_t[]> hashes;
   size_t count = 0;
@@ -118,9 +131,9 @@ class MovedStates {
   uint32_t* find(const std::string& path) const { return std::find(hashes.get(), hashes.get() + count, hashOf(path)); }
 
  public:
-  // Makes room for the two states of a book. Call it before they move: false when memory is out.
+  // Makes room for the entries of one book. Call it before they move: false when memory is out.
   bool reserveBook() {
-    if (count + 2 <= capacity) return true;
+    if (count + 3 <= capacity) return true;
     const size_t grown = capacity ? capacity * 2 : 16;
     auto larger = makeUniqueNoThrow<uint32_t[]>(grown);
     if (!larger) return false;
@@ -204,10 +217,18 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
         // A shared cache stays with the other form of a manga book, unless that one is in the same moved folder.
         const bool cacheStays = isManga && bookPath == oldPath && hasMangaTwin(bookPath);
 
+        // The file under its old name now belongs to a book that was renamed before it.
+        const bool oldMarksTaken = moved.contains(oldMarks);
+
         bool ok = moved.reserveBook();
         if (!ok) LOG_ERR(logTag, "OOM: list of moved state");
         if ((isManga && !cacheStays && clash(oldCache, newCache) && hasMangaTwin(newBookPath)) ||
-            (clash(oldMarks, newMarks) && sharesBookmarks(newBookPath))) {
+            (clash(oldMarks, newMarks) &&
+             ((isManga && bookmarkNameEndsInFolder(newBookPath)) || sharesBookmarks(newBookPath))) ||
+            // Its bookmarks were set aside for another book of this rename.
+            (oldMarksTaken && Storage.exists((oldMarks + ASIDE_SUFFIX).c_str())) ||
+            // Another book of this rename has brought its own bookmarks to that name.
+            (moved.contains(newMarks) && !moved.contains(OLD_NAME + oldMarks) && Storage.exists(oldMarks.c_str()))) {
           LOG_ERR(logTag, "Another book uses the state of %s", newBookPath.c_str());
           ok = false;
         }
@@ -217,13 +238,16 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
           if (didMove) moved.add(newCache);
         }
         // FAT finds the bookmarks under the new letter case as they are.
-        if (ok && !caseChange && !moved.contains(newMarks)) {
+        if (ok && !caseChange && !oldMarksTaken && !moved.contains(newMarks)) {
           // The bookmark name of a manga folder ends at the last dot of the whole path, so books anywhere can share
           // it. For other books only the folder has to be looked at, and when that is moved, all of them move.
           const bool copy =
               Storage.exists(oldMarks.c_str()) && (isManga || (bookPath == oldPath && sharesBookmarks(bookPath)));
           ok = moveState(oldMarks, newMarks, copy, didMove, logTag);
-          if (didMove) moved.add(newMarks);
+          if (didMove) {
+            moved.add(newMarks);
+            moved.add(OLD_NAME + oldMarks);
+          }
         }
         if (!ok) allMoved = false;
         return ok;

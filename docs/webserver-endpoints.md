@@ -197,7 +197,8 @@ The reading position, bookmarks and clippings of a book, or of every book in a
 renamed folder, stay with it. A new name that differs only in letter case works.
 If another file or folder has the name, the request fails with `409`. If
 another book there uses the same stored state (`Book.txt` beside `Book.epub`
-shares its bookmarks), it fails with `500` and nothing changes.
+shares its bookmarks), it fails with `500` and nothing changes. This can also
+happen when a folder with manga gets a name with a dot, such as `Dr. Stone`.
 
 ### `POST /move`
 
