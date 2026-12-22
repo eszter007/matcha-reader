@@ -112,6 +112,8 @@ class TextBlock final : public Block {
 
  private:
   struct RubyDrawInfo;
+  // Pixels the line's baseline drops so its tallest sized word fits under the line top.
+  int sizedWordDrop(const GfxRenderer& renderer, int fontId) const;
   void layoutRuby(const GfxRenderer& renderer, int fontId, int x, std::vector<RubyDrawInfo>& rubies) const;
   BlockStyle blockStyle;
   static constexpr uint16_t NO_DISPLAY = 0xFFFF;
@@ -259,17 +261,30 @@ class TextBlock final : public Block {
   uint8_t focusBoundary(const uint16_t i) const { return focusPresent ? focusBoundaryArr[i] : 0; }
   uint16_t focusSplitX(const uint16_t i) const { return focusPresent ? focusSplitXArr[i] : 0; }
   bool hasRuby() const;
-  // Pixels the line's baseline drops so its tallest sized word fits under the line top.
-  int sizedWordDrop(const GfxRenderer& renderer, int fontId) const;
-  // Where render() draws each word: its left edge, the top of its line box, and its font. For
-  // a caller that needs a line's glyph positions without drawing it (the word-lookup cursor).
+  // A line as render() draws it. suppressRuby as for render().
+  struct LinePlacement {
+    int fontId;    // the block's font
+    int ascender;  // of that font
+    int x;
+    int y;  // top of the line box its words stand in, below the ruby and the room for enlarged words
+  };
+  LinePlacement linePlacement(const GfxRenderer& renderer, int baseFontId, int x, int y, bool suppressRuby) const;
+  // Where render() draws a word, for callers that need its position without drawing the line.
   struct WordPlacement {
     int16_t x;
-    int16_t y;
+    int16_t y;  // LinePlacement::y
     int fontId;
+    uint16_t scale;  // WORD_SCALE_ONE = unscaled
+    int16_t top;     // y for the word's own size, which puts it on the line's baseline
   };
+  WordPlacement wordPlacement(const GfxRenderer& renderer, const LinePlacement& line, uint16_t i) const;
   void wordPlacements(const GfxRenderer& renderer, int baseFontId, int x, int y, bool suppressRuby,
                       std::vector<WordPlacement>& out) const;
+  // The width drawWord() covers.
+  int wordWidth(const GfxRenderer& renderer, const WordPlacement& at, uint16_t i) const;
+  // The word's text alone, as render() draws it: no ruby, no underline.
+  void drawWord(const GfxRenderer& renderer, const LinePlacement& line, const WordPlacement& at, uint16_t i,
+                bool black) const;
   // Room above the line for its ruby; `scale` is the ruby scale (see RubySize.h).
   int getRubyShift(int ascender, uint16_t scale) const { return hasRuby() ? ruby::part(ascender, scale) : 0; }
   const std::vector<std::string>& getRubyTexts() const { return rubyTexts; }
