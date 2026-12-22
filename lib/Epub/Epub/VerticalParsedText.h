@@ -652,8 +652,8 @@ class VerticalParsedText {
   // Moves every glyph of a finished page to its column's real place.
   void resolveColumnX(VerticalPage& p) const;
   void spreadPageToFoot(VerticalPage& pg, uint16_t columns);
-  // The end of the chapter's last page, or of one that something else follows (an image page).
-  void closeLastPage(VerticalPage& page);
+  // Ends pendingPage_: the chapter's last page, or one that something else follows (an image page).
+  void closeLastPage();
   void clearColumnWidths();
   void alignBlockColumns(VerticalPage& p, uint16_t startCol, uint16_t endCol) const;
   static uint16_t lastBlockColumn(const VerticalPage& p, uint16_t startCol);

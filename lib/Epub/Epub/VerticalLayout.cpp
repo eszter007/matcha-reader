@@ -2368,7 +2368,7 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
   }
 
   if (isFinalFlush) {
-    closeLastPage(page);
+    closeLastPage();
     if (!page.glyphs.empty() || !anyPageEverProduced_) {
       pages.push_back(std::move(page));
       anyPageEverProduced_ = true;
@@ -2520,7 +2520,8 @@ void VerticalParsedText::spreadPageToFoot(VerticalPage& pg, const uint16_t colum
 
 // A block still open here ends with the page: its end marker sits past the last character, which the layout
 // loop never visits, and it would lose its rect and alignment.
-void VerticalParsedText::closeLastPage(VerticalPage& page) {
+void VerticalParsedText::closeLastPage() {
+  VerticalPage& page = pendingPage_;
   if (inBox_) {
     const uint16_t lastCol = lastBlockColumn(page, boxStartCol_);
     appendBoxRectToPage(page, boxStartCol_, lastCol, /*openLeft=*/false, /*openRight=*/boxContinuedFromPrevPage_);
@@ -2538,7 +2539,7 @@ bool VerticalParsedText::finalizePendingPage(VerticalPage& out) {
   if (!pendingPageValid_) return false;
   pendingPageValid_ = false;  // next layoutPages() call starts a fresh page either way
   if (pendingPage_.glyphs.empty()) return false;
-  closeLastPage(pendingPage_);
+  closeLastPage();
   out = std::move(pendingPage_);
   anyPageEverProduced_ = true;  // set, NOT reset -- see the header doc comment
   return true;

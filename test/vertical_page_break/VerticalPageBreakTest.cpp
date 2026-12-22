@@ -652,8 +652,6 @@ TEST(VerticalSizedRuns, ASmallStopHangsBelowALargerCharacter) {
   EXPECT_GE(stop->y, large->y + 36);  // the ink of 大 ends 4px above its cell's end
 }
 
-// A <br> after the last character that fits a page, before one that may not start a column, and a Latin word or a
-// number later on. The layout ran forever: it runs in a process of its own that an alarm ends.
 TEST(VerticalSizedRuns, ACharacterPulledBackOverThePageBreakKeepsItsStyle) {
   // The large え leaves room for a small っ below it, but the text at its size has already gone on: to the next
   // column on a wide page, to the next page on one of five columns.
@@ -707,6 +705,8 @@ TEST(VerticalPageBreak, TextAfterAnEllipsisIsMeasuredInItsOwnFont) {
   bookfonts::clear();
 }
 
+// A <br> after the last character that fits a page, before one that may not start a column, and a Latin word or a
+// number later on. The layout ran forever: it runs in a process of its own that an alarm ends.
 TEST(VerticalPageBreakDeathTest, ABreakAtTheEndOfAPageEndsTheLayout) {
   const auto layoutAll = [] {
     alarm(10);
