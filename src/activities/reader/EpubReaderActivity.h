@@ -35,6 +35,7 @@
 #include "ReaderMenuCursor.h"
 #include "ReaderPageLinks.h"
 #include "ReaderPanelControls.h"
+#include "ReaderPanelState.h"
 #include "ReaderPlaces.h"
 #include "ReaderToolbarUi.h"
 #include "RenderYield.h"
@@ -161,7 +162,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Toolbar reader menu (SETTINGS.readerMenuStyle == READER_MENU_TOOLBAR): drawn
   // over the page instead of pushing the full-screen list menu. Select opens the
   // dock; its tools open the Contents/Text/More bottom-sheet panels or translate the page.
-  enum class Overlay { None, Toolbar, Contents, Text, Page, More };
+  using Overlay = ReaderPanelState::Panel;
   // Each dock tool's panel; Translate is an action and has none.
   static constexpr Overlay kToolPanels[] = {Overlay::Contents, Overlay::Text, Overlay::Page, Overlay::None,
                                             Overlay::More};
@@ -169,11 +170,11 @@ class EpubReaderActivity final : public ReaderActivity {
   static_assert(kToolPanels[ReaderMenuCursor::kTranslateTool] == Overlay::None, "Translate has no panel");
   // The Text and Page panels: control rows instead of a list.
   static bool isControlPanel(const Overlay panel) { return panel == Overlay::Text || panel == Overlay::Page; }
-  bool controlPanelOpen() const { return isControlPanel(overlay); }
+  bool controlPanelOpen() const { return isControlPanel(panel_.panel()); }
   // The glyph slab only while a panel is up: page text is prewarmed and never uses it, and its
   // 24KB split the heap the page and Word Lookup need; panels keep their fast redraws.
-  bool wantsGlyphSlab() const override { return overlay != Overlay::None; }
-  Overlay overlay = Overlay::None;
+  bool wantsGlyphSlab() const override { return panel_.isOpen(); }
+  ReaderPanelState panel_;
   ReaderMenuCursor cursor_;
   // Panel list navigation: a tap steps one row, a hold jumps ReaderMenuCursor::kHoldRows rows
   // in one go (a contents list runs to hundreds of chapters). One jump per hold, not a repeat -- every
@@ -310,35 +311,12 @@ class EpubReaderActivity final : public ReaderActivity {
   static void buildNoticeThunk(void* ctx);
   // One slice of a vertical chapter build that render() left running; finishes it when done.
   void tickVerticalBuild();
-  // Overlay work the loop task handed to the render task because the render lock was taken (the
-  // render task holds it through a whole refresh). Taken once by the next render().
-  enum class OwedOverlayOp : uint8_t { None, PaintFirstOpen, PaintOver, Close };
-  std::atomic<uint8_t> owedOverlayOp_{static_cast<uint8_t>(OwedOverlayOp::None)};
-  // A first-open paint wins over a repaint: the snapshot must be taken of the bare page.
-  void oweOverlayPaint(bool firstOpen);
-  void oweOverlayClose() { owedOverlayOp_.store(static_cast<uint8_t>(OwedOverlayOp::Close)); }
-  OwedOverlayOp takeOwedOverlayOp() {
-    return static_cast<OwedOverlayOp>(owedOverlayOp_.exchange(static_cast<uint8_t>(OwedOverlayOp::None)));
-  }
-  // A close the render task was asked to do: from then on the page is drawn without the chrome and
-  // input goes to the page. overlay and toolbarUi stay as they are until the loop task, which owns
-  // them, applies the close (applyPendingOverlayClose()).
-  std::atomic<bool> overlayClosePending_{false};
-  // Input reached the page while the close was owed: render the page instead of the snapshot.
-  std::atomic<bool> closeSnapshotStale_{false};
-  // Set once the setup in openOverlay() is complete; the render task draws no chrome before that.
-  std::atomic<bool> overlayReady_{true};
-  // What the render task draws: an overlay that is set up and not being closed.
-  // overlayReady_ is read first (acquire): it orders the reads of overlay and toolbarUi after it.
-  bool overlayDrawn() const {
-    return overlayReady_.load(std::memory_order_acquire) && !overlayClosePending_ && overlay != Overlay::None;
-  }
   // The snapshot-and-chrome paint over the page in the framebuffer, with one fast refresh.
   void paintOverlayOnPage(bool firstOpen);
   // Restores the page under the chrome with the render lock held. True when the page is back on
   // screen; false when the caller must render the page.
   bool restorePageUnderOverlay();
-  // Loop task: drops overlay and toolbarUi once no render can be drawing them.
+  // Loop task: closes panel_ and drops toolbarUi once no render can be drawing them.
   void applyPendingOverlayClose();
   // The vertical chapter's layout: running, finished, and the page shown meanwhile.
   VerticalChapterLoad verticalLoad_;
@@ -427,7 +405,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool makeRoomForChapterBuild();
   static constexpr uint32_t BUILD_ROOM_WAIT_MS = 5000;
   static constexpr uint32_t BUILD_ROOM_STEP_MS = 50;
-  bool inputOverPage() const override { return overlay != Overlay::None || ReaderActivity::inputOverPage(); }
+  bool inputOverPage() const override { return panel_.isOpen() || ReaderActivity::inputOverPage(); }
   // "Connecting Bluetooth…" or "Bluetooth failed" in place of the status bar title.
   mutable LinkNoteTitle linkNoteTitle;
   // Heap floor for optional render-adjacent work (idle prewarm). Page
@@ -545,7 +523,7 @@ class EpubReaderActivity final : public ReaderActivity {
   const Epub* vocabularyMetadataBook = nullptr;
   using TextControl = panelcontrols::Control;
   // Which control panel is open; only for controlPanelOpen().
-  panelcontrols::Panel controlPanel() const { return controlPanel(overlay); }
+  panelcontrols::Panel controlPanel() const { return controlPanel(panel_.panel()); }
   static panelcontrols::Panel controlPanel(const Overlay panel) {
     return panel == Overlay::Text ? panelcontrols::Panel::Text : panelcontrols::Panel::Page;
   }
@@ -994,7 +972,7 @@ class EpubReaderActivity final : public ReaderActivity {
     // A vertical chapter build left running by render() advances one slice per loop pass: no delay
     // between passes, or the chapter takes several times as long to finish.
     // A lookup prescan runs in slices too; idle pacing would stretch a 2 s scan to minutes.
-    return overlay != Overlay::None || verticalLoad_.loading() || idleWork_.lookupScanRunning() ||
+    return panel_.isOpen() || verticalLoad_.loading() || idleWork_.lookupScanRunning() ||
            (backgroundBuildWanted() && !buildPolicy_.paused() &&
             (section->isPartial() || static_cast<int>(section->pageCount) < section->currentPage + BUILD_WINDOW_AHEAD));
   }
@@ -1002,7 +980,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool remoteShortcut(RemoteShortcut shortcut) override;
   // Auto page turn is reading without input, so it must not trip the sleep timeout. An open toolbar
   // panel pauses it.
-  bool preventAutoSleep() override { return autoTurn.keepsDeviceAwake(overlay == Overlay::None); }
+  bool preventAutoSleep() override { return autoTurn.keepsDeviceAwake(!panel_.isOpen()); }
   ScreenshotInfo getScreenshotInfo() const override;
   CrossPointPosition getCurrentPosition() const;
 };

@@ -325,7 +325,7 @@ int EpubReaderActivity::bookmarkPercent(const void* ctx, const BookmarkEntry& bo
 PageRest EpubReaderActivity::pageRest() const {
   // Never waits: the render task replaces the chapter, and a page it is drawing is not at rest.
   const RenderLock lock{RenderLock::Try{}};
-  return {!lock.held() || verticalLoad_.loading() || (section && section->isBuilding()), overlay != Overlay::None,
+  return {!lock.held() || verticalLoad_.loading() || (section && section->isBuilding()), panel_.isOpen(),
           lastRenderCompleteMs};
 }
 
@@ -430,7 +430,7 @@ void EpubReaderActivity::stepGlyphPrewarm() {
     return mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased() || pendingManualTurn != 0 ||
            ReaderUtils::buttonContactClosed() || (gpio.hasTouch() && gpio.isTouchHeldAt(touchX, touchY));
   };
-  if (lock.held() && section && !section->isBuilding() && renderer.hasFrameBuffer() && overlay == Overlay::None &&
+  if (lock.held() && section && !section->isBuilding() && renderer.hasFrameBuffer() && !panel_.isOpen() &&
       lastRenderCompleteMs != 0 && ESP.getFreeHeap() > RENDER_MIN_FREE_HEAP &&
       ESP.getMaxAllocHeap() > BACKGROUND_BUILD_MIN_MAX_ALLOC) {
     glyphWarm_.stepIdle(*section, currentSpineIndex, effectiveReaderFontId(), !useFurigana(), lastRenderCompleteMs,

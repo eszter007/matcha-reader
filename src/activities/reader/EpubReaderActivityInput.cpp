@@ -547,10 +547,8 @@ void EpubReaderActivity::readerLoop() {
   // Confirm/Back release.
   applyPendingOverlayClose();
   // Input while a close is owed goes to the page; a page it turns must be rendered, not the snapshot.
-  if (overlayClosePending_ && (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased())) {
-    closeSnapshotStale_ = true;
-  }
-  if (overlay != Overlay::None && !overlayClosePending_) {
+  if (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased()) panel_.noteInput();
+  if (panel_.takesInput()) {
     if (usesToolbarMenu()) {
       // Hold the interval at zero elapsed so closing the panel starts a fresh one.
       autoTurn.noteTurn();
@@ -561,7 +559,7 @@ void EpubReaderActivity::readerLoop() {
     // the More panel); fall back to the clean page.
     {
       RenderLock lock;  // the render task may be inside renderOverlay()
-      overlay = Overlay::None;
+      panel_.close();
       toolbarUi.reset();
     }
     discardOverlayPage();
@@ -655,7 +653,7 @@ void EpubReaderActivity::openReaderMenu() {
     // the toolbar on top. The in-reader fast path is openOverlay().
     // Build the toolbar before committing to it: a low heap here is routine (the
     // first visit to a page with an image has just spent tens of KB extracting and
-    // decoding it), and leaving overlay set with no toolbar would draw nothing.
+    // decoding it), and leaving the panel open with no toolbar would draw nothing.
     if (!toolbarUi) {
       toolbarUi = makeUniqueNoThrow<ReaderToolbarUi>(renderer);
       if (!toolbarUi) {
@@ -663,9 +661,9 @@ void EpubReaderActivity::openReaderMenu() {
         return;
       }
     }
-    overlay = Overlay::Toolbar;
     cursor_.reopenToolbar(!mappedInput.hasTouch());
     toolbarUi->begin();
+    panel_.show(Overlay::Toolbar);  // last: from here on a render draws it
     discardOverlayPage();
     requestUpdate();
     return;

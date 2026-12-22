@@ -138,7 +138,7 @@ bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
     if (renderer.frameBufferLoanCount() != earlyPageLoanCount_) earlyPageNeedsRepaint_ = true;
     // Marks the page could not show before the chapter was laid out. After an input, which can be a page turn, and
     // under an open panel, stepVerticalBuild() looks for them once the page rests.
-    if (yield_.turnRequested() || overlayDrawn()) {
+    if (yield_.turnRequested() || panel_.drawn()) {
       marksOwed_ = true;
     } else if (bookmarkMarkChanged() || verticalHighlightsChanged()) {
       earlyPageNeedsRepaint_ = true;
@@ -146,7 +146,7 @@ bool EpubReaderActivity::keepEarlyPage(const bool stillBuilding) {
     }
     // Under an open toolbar or panel the page and chrome on screen stay as they are; the status bar
     // catches up with the next page drawn.
-    if (!overlayDrawn() && !repaintEarlyPageIfNeeded()) return false;
+    if (!panel_.drawn() && !repaintEarlyPageIfNeeded()) return false;
     saveProgress(currentSpineIndex, verticalSection->currentPage, verticalSection->pageCount);
     LOG_DBG("ERS", "Keeping early-rendered page %d; skipping duplicate refresh", verticalSection->currentPage);
     markPageRendered();
@@ -658,7 +658,7 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
   pageBufferStale = renderer.frameBufferContentsStale();
 
   // Toolbar menu: overlay the toolbar / panel on top of the freshly rendered page.
-  const bool menuDrawn = overlayDrawn() && usesToolbarMenu();
+  const bool menuDrawn = panel_.drawn() && usesToolbarMenu();
   if (menuDrawn && pageBufferStale) {
     requestUpdate();  // opened while that build ran: the page must be drawn again first
   } else if (menuDrawn) {
@@ -677,7 +677,7 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
       storeOverlayPage();
     }
     renderOverlay();
-    owedOverlayOp_.store(static_cast<uint8_t>(OwedOverlayOp::None));  // painted: an owed paint would repeat it
+    panel_.dropOwed();  // painted: an owed paint would repeat it
     // An open option picker rides on top of the freshly drawn panel.
     if (overlayPopup.isActive()) overlayPopup.render(renderer);
     // FAST, same as openOverlay: HALF's inverting pass flashes the sheet
@@ -709,7 +709,7 @@ void EpubReaderActivity::runPostRenderTail(const uint16_t viewportWidth, const u
   // (device log: a tail running between slices left the build dropping text, 636 pages for 368).
   const bool chapterBuilding = verticalLoad_.loading();
   // Nor under an open toolbar or panel: the build lends the framebuffer the chrome is painted on.
-  if (!chapterBuilding && !overlayDrawn()) silentIndexNextChapterIfNeeded(viewportWidth, viewportHeight);
+  if (!chapterBuilding && !panel_.drawn()) silentIndexNextChapterIfNeeded(viewportWidth, viewportHeight);
   // That build lent the framebuffer. Put the page back for what is drawn over it next: the toolbar, or a
   // transparent sleep screen. Only with no refresh running, and before the warm, whose glyphs it would drop.
   if (keptEarlyPage && renderer.frameBufferContentsStale() && !yield_.turnRequested()) drawVerticalPageIntoBuffer();
@@ -860,7 +860,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   shownPageHasImages_ = pageHasImages;
   // Under the open toolbar the chrome's FAST push follows, and on Xteink panels
   // closing it re-renders the page with grays anyway: skip the gray pass here.
-  const bool underToolbar = overlayDrawn() && usesToolbarMenu() && ReaderUtils::xteinkClassPanel();
+  const bool underToolbar = panel_.drawn() && usesToolbarMenu() && ReaderUtils::xteinkClassPanel();
   const bool needsTextGrayscale = SETTINGS.textAntiAliasing && !underToolbar;
   if (pageHasImages) {
     showHorizontalImagePage(at, needsTextGrayscale, grayscaleRefineOnly);
@@ -1121,14 +1121,14 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   earlyPageNeedsRepaint_ = false;
   // An open toolbar or panel (a size change from the Text panel) stays on screen: snapshot the new
   // page under it for the panel steps that restore it, then draw the chrome into the same refresh.
-  if (overlayDrawn() && usesToolbarMenu() && toolbarUi) {
+  if (panel_.drawn() && usesToolbarMenu() && toolbarUi) {
     discardOverlayPage();
     if (HalMemory::hasPsram()) {
       storeOverlayPage();
     }
     renderOverlay();
     if (overlayPopup.isActive()) overlayPopup.render(renderer);
-    owedOverlayOp_.store(static_cast<uint8_t>(OwedOverlayOp::None));
+    panel_.dropOwed();
   }
   // A relayout in place owes the HALF pass (see reflowIfLayoutChanged()): the early page takes it, so
   // the page after the build is not drawn again only to clear the old layout.

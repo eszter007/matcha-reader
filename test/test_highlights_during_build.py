@@ -109,8 +109,10 @@ struct EpubReaderActivity {
 
   ClippingPage clippingPage(int page, uint16_t count) const { return {page, count}; }
   void updateBookmarkFlag() { bookmarks_.flag = onBookmark; }
-  bool overlay = false;
-  bool overlayDrawn() const { return overlay; }
+  struct {
+    bool open = false;
+    bool drawn() const { return open; }
+  } panel_;
   bool repaintEarlyPageIfNeeded() {
     repaints += earlyPageNeedsRepaint_;
     earlyPageNeedsRepaint_ = false;
@@ -157,7 +159,7 @@ int main() {
   {
     EpubReaderActivity a;  // nor under an open panel
     a.onBookmark = true;
-    a.overlay = true;
+    a.panel_.open = true;
     assert(a.openChapter() == 0 && a.marksOwed_);
   }
   {

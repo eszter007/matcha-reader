@@ -17,6 +17,7 @@ SOURCE = "\n".join(
 LINKS = (ROOT / "src/activities/reader/ReaderPageLinks.cpp").read_text()
 HEADER = (ROOT / "src/activities/reader/EpubReaderActivity.h").read_text()
 QUEUED_TURNS = ROOT / "src/activities/reader/QueuedTurns.h"
+PANEL_STATE = ROOT / "src/activities/reader/ReaderPanelState.h"
 
 
 def method(start, source=SOURCE):
@@ -89,6 +90,7 @@ harness = r"""
 #include <variant>
 #include <vector>
 #include QUEUED_TURNS_H
+#include PANEL_STATE_H
 #define LOG_ERR(...) ((void)0)
 template <typename... A>
 void logArgs(const A&...) {}
@@ -539,7 +541,7 @@ struct ReaderToolbarUi {
   explicit ReaderToolbarUi(int) {}
   void begin() {}
 };
-enum class Overlay { None, Toolbar };
+using Overlay = ReaderPanelState::Panel;
 struct Cursor {
   void reopenToolbar(bool) {}
 };
@@ -613,7 +615,7 @@ struct EpubReaderActivity : Activity {
   };
   std::unique_ptr<VerticalSection> verticalSection;
   std::unique_ptr<ReaderToolbarUi> toolbarUi;
-  Overlay overlay = Overlay::None;
+  ReaderPanelState panel_;
   Cursor cursor_;
   VerticalLoad verticalLoad_;
   mutable BookPageTotals bookTotals_;
@@ -1057,7 +1059,8 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = Path(directory) / "main_loop_lock.cpp"
     executable = Path(directory) / "main_loop_lock"
     cpp.write_text(harness)
-    command = ["c++", "-std=c++20", "-Wall", f'-DQUEUED_TURNS_H="{QUEUED_TURNS}"', str(cpp), "-o", str(executable)]
+    headers = [f'-DQUEUED_TURNS_H="{QUEUED_TURNS}"', f'-DPANEL_STATE_H="{PANEL_STATE}"']
+    command = ["c++", "-std=c++20", "-Wall", *headers, str(cpp), "-o", str(executable)]
     subprocess.run(command, check=True)
     subprocess.run([str(executable)], check=True)
 print("Reader main loop lock checks passed")
