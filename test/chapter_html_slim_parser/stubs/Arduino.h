@@ -10,5 +10,10 @@ struct EspHostStub {
 
 inline EspHostStub ESP;
 inline void vTaskDelay(uint32_t) {}
-inline uint32_t millis() { return 0; }
+// The clock stands still, or moves on by this much each time it is read.
+inline uint32_t hostMillisStep = 0;
+inline uint32_t millis() {
+  static uint32_t now = 0;
+  return now += hostMillisStep;
+}
 inline void delay(uint32_t) {}

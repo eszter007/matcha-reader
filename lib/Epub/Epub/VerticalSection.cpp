@@ -578,6 +578,7 @@ struct TextExtractor {
   // bold/italic was activated. On endElement, if we're leaving that
   // depth, pop and flush.
   int elementDepth = 0;
+  bool rootEnded = false;  // </html> was read
 
   static constexpr int MAX_STYLE_STACK = 8;
   // One inline style's nesting. This existed three times over -- three counters, three arrays,
@@ -1322,6 +1323,7 @@ struct TextExtractor {
     self->checkHeap("endElement", name);
     self->yieldIfSliceOver();
     self->elementDepth--;
+    if (self->elementDepth == 0) self->rootEnded = true;
     if (self->skipDepth > 0) {
       self->skipDepth--;
       if (self->skipDepth == 0) self->skipDepth = -1;
@@ -3280,16 +3282,22 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
     b.html.discard();
     if (auto* css = epub->getCssParser()) css->forgetChapterStyleScan();
   };
+  // Text after </html> does not parse, but the chapter is complete. Horizontal text ignores it too.
+  const auto onlyJunkLeft = [&] {
+    if (!b.extractor.rootEnded) return false;
+    LOG_DBG("VSC", "Ignoring trailing data after </html>: %s", XML_ErrorString(XML_GetErrorCode(b.parser)));
+    return true;
+  };
 
   bool parseOk = true;
   if (b.suspended) {
     const XML_Status status = XML_ResumeParser(b.parser);
     if (status == XML_STATUS_SUSPENDED) return inProgress();
     b.suspended = false;
-    if (status == XML_STATUS_ERROR) {
+    if (status == XML_STATUS_ERROR && !onlyJunkLeft()) {
       parseFailed();
       parseOk = false;
-    } else if (b.suspendedOnFinalBuffer) {
+    } else if (status == XML_STATUS_ERROR || b.suspendedOnFinalBuffer) {
       b.parseDone = true;
     }
   }
@@ -3333,7 +3341,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
       }
     }
     const XML_Status status = XML_ParseBuffer(b.parser, static_cast<int>(len), done);
-    if (status == XML_STATUS_ERROR) {
+    if (status == XML_STATUS_ERROR && !onlyJunkLeft()) {
       parseFailed();
       parseOk = false;
       break;
@@ -3343,7 +3351,7 @@ VerticalSection::BuildStep VerticalSection::buildSomeMore(const uint32_t maxMill
       b.suspendedOnFinalBuffer = done != 0;
       return inProgress();
     }
-    if (done) b.parseDone = true;
+    if (done || status == XML_STATUS_ERROR) b.parseDone = true;
   }
   accountStarved();
   return finishBuild(parseOk) ? BuildStep::Done : BuildStep::Failed;

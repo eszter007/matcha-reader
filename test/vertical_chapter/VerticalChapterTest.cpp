@@ -695,6 +695,42 @@ TEST_F(VerticalChapter, SourceLineEndsAreColumnsOnlyWhereWhiteSpaceIsKept) {
   EXPECT_EQ(columns(), (Columns{"0:one two", "0:three", "0:四"}));
 }
 
+TEST_F(VerticalChapter, JunkAfterTheEndTagIsIgnored) {
+  ReaderRenderSpec spec;
+  const auto buildWith = [&](const std::string& tail) {
+    cacheName += "x";
+    prepare("<p>前</p><p>後</p>", {}, VIEWPORT_W, UINT32_MAX, spec);
+    epub->html += tail;
+    return section->createSectionFile(spec);
+  };
+  for (const std::string tail : {"\n", "junk", "<p>more</p>", "</div>", "&nbsp;"}) {
+    ASSERT_TRUE(buildWith(tail)) << tail;
+    EXPECT_EQ(columns(), (Columns{"0:前", "0:後"})) << tail;
+  }
+  // Longer than the parse buffer, and in slices.
+  ASSERT_TRUE(buildWith(std::string(20000, 'x')));
+  EXPECT_EQ(columns(), (Columns{"0:前", "0:後"}));
+  // Stopped at any callback and resumed, </html> included.
+  for (uint32_t slice = 2; slice < 40; slice++) {
+    cacheName = "slice" + std::to_string(slice);
+    prepare("<p>前</p><p>後</p>", {}, VIEWPORT_W, UINT32_MAX, spec);
+    epub->html += "junk";
+    ASSERT_TRUE(section->startBuild(spec));
+    hostMillisStep = 1;
+    auto step = VerticalSection::BuildStep::InProgress;
+    for (int i = 0; i < 1000 && step == VerticalSection::BuildStep::InProgress; i++)
+      step = section->buildSomeMore(slice);
+    hostMillisStep = 0;
+    ASSERT_EQ(step, VerticalSection::BuildStep::Done) << slice;
+    EXPECT_EQ(columns(), (Columns{"0:前", "0:後"})) << slice;
+  }
+
+  // An error before </html> still fails.
+  cacheName += "bad";
+  prepare("<p>前</div>", {}, VIEWPORT_W, UINT32_MAX, spec);
+  EXPECT_FALSE(section->createSectionFile(spec));
+}
+
 // The largest block a page read can use.
 struct LowHeap {
   explicit LowHeap(const size_t bytes = 1024) { fake::largestBlock = bytes; }
