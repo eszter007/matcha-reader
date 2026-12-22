@@ -9,7 +9,10 @@
 #include <vector>
 
 namespace {
+constexpr int FONT = 1;
+constexpr int SCALED_FONT = 2;  // FONT at a fixed scale, as the built-in 16 and 18 pt sizes are
 constexpr uint8_t LIGHT = 1, DARK = 2, BLACK = 3;
+constexpr uint16_t SCALE = 288;  // 9/8
 
 // A 2-bit font of rectangles: each glyph is one level inside, with an optional other level at its top and left edges.
 class BoxFont {
@@ -59,16 +62,73 @@ class BoxFont {
   EpdFont font{&data};
 };
 
+struct Box {
+  int left = 9999, top = 9999, right = -1, bottom = -1;  // inclusive
+  int width() const { return right - left + 1; }
+  int height() const { return bottom - top + 1; }
+};
+
 class GfxRendererTest : public testing::Test {
  protected:
   void SetUp() override {
+    // Glyphs as wide as their advance: a word's ink is as long as the word is measured.
+    latin.add(' ', 0, 0, 8);
+    latin.add('A', 20, 24, 20);
+    latin.add('B', 16, 24, 16);
+    latin.add('a', 12, 12, 12);
+    latin.add('b', 8, 16, 8);
+    latin.add(0xFFFD, 20, 24, 20);
+    latin.add(0x05D0, 16, 16, 16);  // alef
     renderer.begin();
+    renderer.insertFont(FONT, latin.family());
+    renderer.insertFont(SCALED_FONT, latin.family());
+    renderer.setFaceScale(SCALED_FONT, SCALE, 256);
     renderer.clearScreen();
   }
 
+  Box ink() const {
+    Box box;
+    for (int y = 0; y < renderer.getScreenHeight(); y++) {
+      for (int x = 0; x < renderer.getScreenWidth(); x++) {
+        if (!renderer.readPixel(x, y)) continue;
+        box = {std::min(box.left, x), std::min(box.top, y), std::max(box.right, x), std::max(box.bottom, y)};
+      }
+    }
+    return box;
+  }
+  std::vector<uint8_t> frame() const {
+    return {renderer.getFrameBuffer(), renderer.getFrameBuffer() + renderer.getBufferSize()};
+  }
+
+  BoxFont latin{24};
   HalDisplay display;
   GfxRenderer renderer{display};
 };
+
+// U+05B8 (qamats) is in no font here. The replacement glyph must not be stamped over the letter.
+TEST_F(GfxRendererTest, MarkTheFontLacksIsLeftOut) {
+  for (const int font : {FONT, SCALED_FONT}) {
+    renderer.clearScreen();
+    renderer.drawText(font, 50, 50, "\xD7\x90");
+    const auto bare = frame();
+    renderer.clearScreen();
+    renderer.drawText(font, 50, 50, "\xD7\x90\xD6\xB8");
+    EXPECT_TRUE(frame() == bare) << "font " << font;
+  }
+}
+
+TEST_F(GfxRendererTest, ScaledTextDrawsAMarkFromAFallbackFont) {
+  BoxFont marks(24);
+  marks.add(0x05B8, 6, 2, 0, BLACK, -4);
+  const EpdFontFamily family = marks.family();
+  renderer.setFamilyFallback(SCALED_FONT, &family);
+  renderer.drawText(SCALED_FONT, 50, 50, "\xD7\x90");
+  const Box bare = ink();
+  renderer.clearScreen();
+  renderer.drawText(SCALED_FONT, 50, 50, "\xD7\x90\xD6\xB8");
+  EXPECT_GT(ink().bottom, bare.bottom);
+  EXPECT_EQ(ink().right, bare.right);
+}
 
 // The one-pass gray draw writes the planes that two separate passes write.
 TEST_F(GfxRendererTest, GrayPairMatchesSeparatePlanes) {

@@ -1502,8 +1502,11 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
     const bool isShapedGlyph = shapedText && shaping::isGlyphToken(cp);
     if (!isShapedGlyph && (utf8IsCombiningMark(cp) || BidiUtils::isTransparentMark(cp))) {
       if (!draw) continue;
-      const auto combiningGlyph = font.getGlyph(cp, style);
-      if (!combiningGlyph) continue;
+      EpdGlyph markScratch;
+      GlyphBitmapSource source;
+      const EpdGlyph* combiningGlyph = font.getGlyph(cp, markScratch, style, &source);
+      // A mark that no font has comes back as U+FFFD, which would be stamped over the base.
+      if (!combiningGlyph || !EpdFont(source.font).hasCodepoint(cp)) continue;
       const auto anchor = combiningMark::anchorFor(cp);
       const int raiseBy =
           combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
