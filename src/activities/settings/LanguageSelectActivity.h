@@ -28,11 +28,11 @@ class LanguageSelectActivity final : public UiListActivity {
   uint8_t updateRow = 0;
 
   void downloadPack(Language target);
+  void buildRows();
 
   // Row storage: totalItems is a compile-time constant, so a fixed-capacity
-  // array avoids any heap allocation for the row list. Built once in
-  // onEnter() — activateIndex() finishes the activity immediately on
-  // selection, so buildScreen() never needs to see a different "Selected"
-  // row within one visit.
+  // array avoids any heap allocation for the row list. Built in
+  // onEnter() and again after a cancelled download; the labels point into the
+  // current language's strings.
   freeink::ui::ListItem rowItems[totalItems + 1]{};
 };

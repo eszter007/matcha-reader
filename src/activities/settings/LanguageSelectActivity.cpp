@@ -2,6 +2,8 @@
 
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Logging.h>
+#include <Memory.h>
 
 #include <algorithm>
 #include <iterator>
@@ -27,9 +29,17 @@ void LanguageSelectActivity::onEnter() {
   const auto* begin = std::begin(SORTED_LANGUAGE_INDICES);
   const auto* end = std::end(SORTED_LANGUAGE_INDICES);
   const auto* it = std::find(begin, end, currentLang);
-  updateRow = LanguagePackDownloadActivity::hasInstalledPacks() ? 1 : 0;
+  buildRows();
   nav.selected = ((it != end) ? static_cast<int>(std::distance(begin, it)) : 0) + updateRow;
 
+  // The Chinese entries name themselves in characters the built-in CJK subset lacks (简, 體):
+  // bring the SD companion in for this list, as Home does for a Chinese title.
+  sdFontSystem.setUiCjkNeededForTitles(renderer, rowItems, [](const fui::ListItem& item) { return item.label; });
+}
+
+void LanguageSelectActivity::buildRows() {
+  const auto currentLang = static_cast<uint8_t>(I18N.getLanguage());
+  updateRow = LanguagePackDownloadActivity::hasInstalledPacks() ? 1 : 0;
   if (updateRow) {
     fui::ListItem item;
     item.label = tr(STR_UPDATE_LANGUAGE_PACKS);
@@ -37,9 +47,6 @@ void LanguageSelectActivity::onEnter() {
     rowItems[0] = item;
   }
 
-  // Built once here rather than every buildScreen() call: labels are static,
-  // and the "Selected" marker can't go stale mid-visit since activateIndex()
-  // finishes the activity immediately on selection.
   for (int i = 0; i < totalItems; ++i) {
     const auto lang = static_cast<Language>(SORTED_LANGUAGE_INDICES[i]);
     fui::ListItem item;
@@ -55,10 +62,6 @@ void LanguageSelectActivity::onEnter() {
     item.actionValue = static_cast<int16_t>(i + updateRow);
     rowItems[i + updateRow] = item;
   }
-
-  // The Chinese entries name themselves in characters the built-in CJK subset lacks (简, 體):
-  // bring the SD companion in for this list, as Home does for a Chinese title.
-  sdFontSystem.setUiCjkNeededForTitles(renderer, rowItems, [](const fui::ListItem& item) { return item.label; });
 }
 
 const char* LanguageSelectActivity::headerTitle() const { return tr(STR_LANGUAGE); }
@@ -95,17 +98,26 @@ void LanguageSelectActivity::activateIndex(const int index) {
 }
 
 void LanguageSelectActivity::downloadPack(const Language target) {
-  startActivityForResult(std::make_unique<LanguagePackDownloadActivity>(renderer, mappedInput, target),
-                         [this](const ActivityResult& result) {
-                           // Leaving the download screen normally restarts the device to free the
-                           // Wi-Fi heap, so this runs only when it did not. A switched language
-                           // leaves, as a direct pick does: the rows were built for the old one.
-                           if (result.isCancelled) {
-                             requestUpdate();
-                           } else {
-                             finish();
-                           }
-                         });
+  auto download = makeUniqueNoThrow<LanguagePackDownloadActivity>(renderer, mappedInput, target);
+  if (!download) {
+    LOG_ERR("LANG", "OOM: LanguagePackDownloadActivity");
+    return;
+  }
+  startActivityForResult(std::move(download), [this](const ActivityResult& result) {
+    // Leaving the download screen normally restarts the device to free the
+    // Wi-Fi heap, so this runs only when it did not. A switched language
+    // leaves, as a direct pick does: the rows were built for the old one.
+    if (result.isCancelled) {
+      // The download screen dropped the language pack these labels point into.
+      RenderLock lock(*this);
+      nav.selected = nav.selected - updateRow;
+      buildRows();
+      nav.selected = std::max(0, nav.selected + updateRow);
+      requestUpdate();
+    } else {
+      finish();
+    }
+  });
 }
 
 void LanguageSelectActivity::buildScreen(UiScreen& screen) {
