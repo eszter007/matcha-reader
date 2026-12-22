@@ -32,9 +32,7 @@ inline std::string percentEncode(const char* path) {
 }
 
 // "/a/b": absolute, "." and ".." resolved, no slash at the end. The root is "/".
-inline std::string absolute(const std::string& path) {
-  return "/" + FsHelpers::normalisePath(path.c_str());  // c_str(): a decoded NUL ends the path
-}
+inline std::string absolute(const char* path) { return "/" + FsHelpers::normalisePath(path); }
 
 // The card path a URL or its path part names. A "+" stays a "+": it means a space only in form data.
 inline std::string fromUrl(const char* url) {
@@ -42,7 +40,7 @@ inline std::string fromUrl(const char* url) {
     url = strchr(scheme + 3, '/');
     if (!url) return "/";
   }
-  return absolute(FsHelpers::decodeUriEscapes(url));
+  return absolute(FsHelpers::decodeUriEscapes(url).c_str());  // a decoded NUL ends the path
 }
 
 // True if a part of the path is one of the card's own bookkeeping folders, which no request may touch. With
