@@ -150,7 +150,7 @@ bool ClipSelectionActivity::extractWords() {
     return false;
   }
   rowCount = 0;
-  const bool needsFontPrewarm = renderer.isSdCardFont(fontId);
+  const bool needsFontPrewarm = renderer.measuresFromSdTable(fontId);
   bool paragraphStartPending = false;
 
   for (size_t pageOffset = 0; pageOffset < pages.size(); ++pageOffset) {

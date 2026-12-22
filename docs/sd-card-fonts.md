@@ -189,7 +189,9 @@ where the CJK companion font takes that place.
 
 A Japanese font without Latin letters, direct or `.cpfont`, draws the Japanese
 text of a Japanese book itself. Letters, digits and other characters it lacks come
-from the companion font. A book in a Latin-script language is shown in the built-in
+from a second font on the card that has both Japanese and Latin letters, such as
+NotoSansJP or NotoSerifJP. Install one of these beside it: without one, the letters
+come from the small built-in 12 pt set at every text size. A book in a Latin-script language is shown in the built-in
 Noto Serif when the selected font has no Latin letters.
 
 Direct fonts use the standard reader sizes: 12, 14, 16, and 18 pt. On devices

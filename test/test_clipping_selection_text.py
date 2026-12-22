@@ -93,7 +93,7 @@ struct Renderer {
   bool sdFont = false;
   mutable size_t coldMeasurements = 0;
   std::set<std::pair<uint8_t, uint32_t>> advances;
-  bool isSdCardFont(int) const { return sdFont; }
+  bool measuresFromSdTable(int) const { return sdFont; }
   int getFontAscenderSize(int) const { return 12; }
   int getTextAdvanceX(int, const char* text, EpdFontFamily::Style style, int8_t tracking = 0) const {
     if (sdFont) {

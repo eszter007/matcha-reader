@@ -167,6 +167,7 @@ class LatinlessFontTest : public GfxRendererTest {
   struct Loader {
     std::map<uint32_t, EpdGlyph> glyphs;
     int loads = 0;
+    int asked = 0;  // coverage questions
     EpdFontData data{};
     EpdFont font{&data};
 
@@ -185,7 +186,9 @@ class LatinlessFontTest : public GfxRendererTest {
         return &it->second;
       };
       data.coverageHandler = [](void* ctx, const uint32_t cp) {
-        return static_cast<Loader*>(ctx)->glyphs.count(cp) != 0;
+        auto* self = static_cast<Loader*>(ctx);
+        self->asked++;
+        return self->glyphs.count(cp) != 0;
       };
       if (vector) data.vectorBitmapHandler = [](void*, const EpdGlyph*) -> const uint8_t* { return nullptr; };
       return EpdFontFamily(14, &font);
@@ -256,6 +259,18 @@ TEST_F(LatinlessFontTest, TtfTakesLetterWidthsFromACpfont) {
   setCompanion(false);
   EXPECT_EQ(layoutWidth(), MIXED_WIDTH);
   EXPECT_EQ(letters.loads, 0);
+}
+
+// Above the BMP an SD font looks for a character on the card, so the companion's table answers first.
+TEST_F(LatinlessFontTest, ARareKanjiIsMeasuredWithoutAskingTheCard) {
+  useCpfont();
+  letters.add(0x20B9F, 28);
+  setCompanion(false);
+  constexpr char RARE[] = "\xF0\xA0\xAE\x9F";
+  renderer.ensureSdCardFontReady(KANA_FONT, RARE, 1);
+  kana.asked = letters.asked = 0;
+  EXPECT_EQ(renderer.getTextAdvanceX(KANA_FONT, RARE, EpdFontFamily::REGULAR), 28);
+  EXPECT_EQ(kana.asked + letters.asked, 0);
 }
 
 // The companion's table is not built for a font that has every character of the text.

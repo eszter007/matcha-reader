@@ -3311,12 +3311,20 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, cons
 
 int32_t GfxRenderer::borrowedAdvance(const EpdFontFamily& font, const uint32_t cp,
                                      const EpdFontFamily::Style style) const {
+  const auto fromCompanion = [&]() -> int32_t {
+    return fallbackSdFont_ ? fallbackSdFont_->getAdvance(cp, resolveSdCardStyle(*fallbackSdFont_, style)) : 0;
+  };
+  // Above the BMP an SD font looks up its coverage on the card, so ask the companion's table first.
+  const bool coverageOnCard = cp > UINT16_MAX;
+  if (coverageOnCard) {
+    if (const int32_t advance = fromCompanion()) return advance;
+  }
   // Same order as drawing: a glyph already in RAM, then the companion's advance table (RAM). Never
   // the on-demand SD loader, which costs a seek+read per glyph and cripples indexing.
   EpdGlyph scratch;
   const EpdGlyph* glyph = font.getGlyphResident(cp, scratch, style);
   if (glyph && glyph->advanceX != 0) return glyph->advanceX;
-  return fallbackSdFont_ ? fallbackSdFont_->getAdvance(cp, resolveSdCardStyle(*fallbackSdFont_, style)) : 0;
+  return coverageOnCard ? 0 : fromCompanion();
 }
 
 int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, const bool shapedText,
