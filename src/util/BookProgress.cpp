@@ -81,7 +81,7 @@ std::string bookCachePath(const std::string& path, const std::string& identityPa
   if (FsHelpers::hasReflowableBookExtension(path)) return Epub::makeCachePath(path, "/.crosspoint", identityPath);
   const std::string hash = std::to_string(std::hash<std::string>{}(path));
   if (FsHelpers::hasXtcExtension(path)) return "/.crosspoint/xtc_" + hash;
-  if (manga::MangaBook::isMangaFolder(path)) return manga::MangaBook::cachePathFor(path);
+  if (manga::MangaBook::isMangaFolder(identityPath)) return manga::MangaBook::cachePathFor(path);
   return {};
 }
 

@@ -29,7 +29,8 @@ void addWithState(const std::string& book, const std::string& bytes) {
 void expectBookWithState(const std::string& book, const std::string& bytes) {
   EXPECT_EQ(content(book), bytes);
   EXPECT_EQ(content(progressPath(book)), "progress of " + bytes);
-  EXPECT_EQ(content(BookmarkUtil::getBookmarkPath(book)), "bookmarks of " + bytes);
+  // A case change leaves the bookmark file as it is: the card finds it under both names.
+  EXPECT_EQ(content(fake::storedName(BookmarkUtil::getBookmarkPath(book))), "bookmarks of " + bytes);
 }
 
 // Bookmarks that gave way are kept: another book can share the file.
@@ -312,6 +313,17 @@ TEST_F(WebDAVFilesTest, AFailedCopyOfAFontKeepsTheOldFont) {
   EXPECT_EQ(fileCount(), 2u);
 }
 
+TEST_F(WebDAVFilesTest, AFailedCopyOfANewFontLeavesTheUsersBackupAlone) {
+  fake::add("/a/new.ttf", "new");
+  fake::add("/fonts/Serif.ttf.bak", "mine");
+  fake::failClosePath = "/fonts/Serif.ttf.part";
+  EXPECT_EQ(davfiles::copy("/a/new.ttf", "/fonts/Serif.ttf", true).status, 500);
+  fake::failRenameFrom = "/fonts/Serif.ttf.part";
+  EXPECT_EQ(davfiles::copy("/a/new.ttf", "/fonts/Serif.ttf", true).status, 500);
+  EXPECT_EQ(content("/fonts/Serif.ttf.bak"), "mine");
+  EXPECT_EQ(fileCount(), 2u);
+}
+
 TEST_F(WebDAVFilesTest, AFailedReplaceKeepsTheOnlyCopyLeft) {
   fake::add("/a/book.epub.davtmp", "new");
   davfiles::discardTemp("/a/book.epub", true);  // the old file is gone
@@ -376,17 +388,6 @@ TEST(ChunkedBodyTest, ABodyThatCannotBeReadIsRefused) {
   EXPECT_EQ(bodyRefusal("", ""), 411);
   EXPECT_EQ(bodyRefusal("chunked", "12"), 400);
   EXPECT_EQ(bodyRefusal("gzip, chunked", ""), 501);
-}
-
-TEST_F(WebDAVFilesTest, AFailedCopyOfANewFontLeavesTheUsersBackupAlone) {
-  fake::add("/a/new.ttf", "new");
-  fake::add("/fonts/Serif.ttf.bak", "mine");
-  fake::failClosePath = "/fonts/Serif.ttf.part";
-  EXPECT_EQ(davfiles::copy("/a/new.ttf", "/fonts/Serif.ttf", true).status, 500);
-  fake::failRenameFrom = "/fonts/Serif.ttf.part";
-  EXPECT_EQ(davfiles::copy("/a/new.ttf", "/fonts/Serif.ttf", true).status, 500);
-  EXPECT_EQ(content("/fonts/Serif.ttf.bak"), "mine");
-  EXPECT_EQ(fileCount(), 2u);
 }
 
 TEST_F(WebDAVFilesTest, AnUploadThatReplacesAFileKeepsTheUsersBackup) {
