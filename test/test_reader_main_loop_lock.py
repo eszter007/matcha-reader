@@ -11,7 +11,9 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "src/activities/reader/EpubReaderActivity.cpp").read_text()
+SOURCE = "\n".join(
+    path.read_text() for path in sorted((ROOT / "src/activities/reader").glob("EpubReaderActivity*.cpp"))
+)
 LINKS = (ROOT / "src/activities/reader/ReaderPageLinks.cpp").read_text()
 HEADER = (ROOT / "src/activities/reader/EpubReaderActivity.h").read_text()
 QUEUED_TURNS = ROOT / "src/activities/reader/QueuedTurns.h"
@@ -163,7 +165,6 @@ struct FootnoteEntry {
   std::string href = "notes.xhtml#a";
 };
 using SectionNotes = std::vector<std::pair<uint16_t, FootnoteEntry>>;
-bool inputHeld() { return false; }
 struct {
   int orientation = 0;
   bool touchReaderControls = true;
@@ -203,6 +204,7 @@ const PageLink* linkAtPoint(const std::vector<PageLink>& links, int, int, int, i
 }
 namespace ReaderUtils {
 bool isInTouchMenuZone(int, int, int) { return false; }
+bool inputHeld() { return false; }
 }  // namespace ReaderUtils
 
 struct Chapter {
@@ -566,6 +568,10 @@ struct SavedText {
   }
 };
 
+namespace EpubReaderUtils {
+int shownBookPercent(float percent) { return static_cast<int>(percent); }
+}  // namespace EpubReaderUtils
+
 struct EpubReaderActivity : Activity {
   Renderer renderer;
   MappedInput mappedInput;
@@ -686,7 +692,6 @@ struct EpubReaderActivity : Activity {
   }
   int bookPercentFor(const ChapterPosition&) const { return 25; }
   bool isAtEndOfBook() const { return false; }
-  int shownBookPercent(float percent) const { return static_cast<int>(percent); }
   std::string horizontalPageText() { return "text"; }  // takes the lock itself
   void requestVerticalBuildNotice() {}
   bool usesToolbarMenu() const { return false; }

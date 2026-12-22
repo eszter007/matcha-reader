@@ -3,12 +3,19 @@
 #include <Epub.h>
 #include <Logging.h>
 
+#include <algorithm>
 #include <optional>
 
 #include "FuriganaProgressByte.h"
 #include "ProgressFile.h"
 
 namespace EpubReaderUtils {
+
+// Book percent as shown and saved. 100 only at the book's end: rounding must not report a long
+// book finished early.
+inline int shownBookPercent(const float percent) {
+  return percent >= 100.0f ? 100 : std::clamp(static_cast<int>(percent + 0.5f), 0, 99);
+}
 
 // Persists reader progress for an EPUB to its cache directory. Returns true on success.
 inline bool saveProgress(const Epub& epub, int spineIndex, int pageNumber, int pageCount, int8_t verticalOverride,
