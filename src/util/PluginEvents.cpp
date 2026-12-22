@@ -2,8 +2,8 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <CardFiles.h>
 #include <HalStorage.h>
-#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <esp_random.h>
 #include <time.h>
@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "BookCacheUtils.h"
+#include "FileChanges.h"
 #include "PluginDrainBudget.h"
 #include "PluginHttp.h"
 #include "PluginLocations.h"
@@ -396,27 +396,13 @@ bool deliverLine(const DrainManifest& mf, const std::string& lineText, std::stri
           drainSubstituted(handler->req.body, tok, config, meta, vars, ts, id), headers, tmp.c_str(),
           MAX_EVENT_DOWNLOAD, shouldAbort);
       if (st >= 200 && st < 300) {
-        // rename won't overwrite an existing file, so park the old dest as a
-        // backup and restore it if the swap fails: a failed commit must not
-        // lose both the old file and the fresh download. -1 (local failure,
-        // same convention as pluginhttp) keeps the line queued for retry.
-        const std::string bak = dest + ".bak";
-        Storage.remove(bak.c_str());
-        const bool hadDest = Storage.exists(dest.c_str());
-        if (hadDest && !Storage.rename(dest.c_str(), bak.c_str())) {
+        // A failed commit must not lose both the old file and the fresh download. -1 (local
+        // failure, same convention as pluginhttp) keeps the line queued for retry.
+        if (!cardfiles::replaceFile(tmp, dest)) {
           Storage.remove(tmp.c_str());
           return -1;
         }
-        if (!Storage.rename(tmp.c_str(), dest.c_str())) {
-          Storage.remove(tmp.c_str());
-          if (hadDest && !Storage.rename(bak.c_str(), dest.c_str())) {
-            LOG_ERR("PEVT", "restore of %s failed", dest.c_str());
-          }
-          return -1;
-        }
-        Storage.remove(bak.c_str());
-        sleepImageChanged(dest.c_str());
-        if (library::isLibraryBookFile(dest)) library::markLibraryIndexDirty();
+        filechanges::written(dest.c_str());
       } else {
         Storage.remove(tmp.c_str());
       }

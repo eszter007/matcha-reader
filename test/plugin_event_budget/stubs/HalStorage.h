@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 struct HalFile {
   std::string* data = nullptr;
   bool isOpen() const { return data != nullptr; }
@@ -16,7 +17,16 @@ struct HalFile {
   }
   size_t write(const uint8_t* p, size_t n) { return write(reinterpret_cast<const char*>(p), n); }
   void flush() {}
-  void close() { data = nullptr; }
+  inline static bool failClose = false;  // the next close() fails
+  bool close() {
+    data = nullptr;
+    return !std::exchange(failClose, false);
+  }
+  // CardFiles.h names these; the drain does not get to them.
+  bool isDirectory() const { return false; }
+  size_t getName(char*, size_t) const { return 0; }
+  int available() const { return 0; }
+  int read(void*, size_t) { return -1; }
   uint64_t fileSize64() const { return data ? data->size() : 0; }
   size_t fileSize() const { return static_cast<size_t>(fileSize64()); }
   void truncate(uint64_t n) {
@@ -37,7 +47,8 @@ struct StorageStub {
     return true;
   }
   bool openFileForWrite(const char* t, const char* p, HalFile& f) { return openFileForWrite(t, std::string(p), f); }
-  HalFile open(const char* path, int) { return HalFile{&files[path]}; }
+  bool openFileForRead(const char*, const std::string&, HalFile&) { return false; }
+  HalFile open(const char* path, int = 0) { return HalFile{&files[path]}; }
   bool remove(const char* path) { return files.erase(path) != 0; }
   bool exists(const char* path) const { return files.find(path) != files.end(); }
   bool rename(const char* from, const char* to) {

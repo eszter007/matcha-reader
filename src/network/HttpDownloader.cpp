@@ -1,6 +1,7 @@
 #include "HttpDownloader.h"
 
 #include <Arduino.h>
+#include <CardFiles.h>
 #include <Logging.h>
 #include <ResumableFetch.h>
 
@@ -228,8 +229,8 @@ HttpDownloader::DownloadError HttpDownloader::postToFile(const std::string& url,
       },
       [cancelFlag] { return cancelFlag && *cancelFlag; });
   // Close before any remove() on the same path; DESTRUCTOR_CLOSES_FILE would
-  // otherwise close only after the remove.
-  if (file.isOpen()) file.close();
+  // otherwise close only after the remove. close() also writes the final size.
+  if (file.isOpen() && !file.close()) writeFailed = true;
 
   DownloadError result = OK;
   if (http.aborted()) {
@@ -250,7 +251,7 @@ HttpDownloader::DownloadError HttpDownloader::postToFile(const std::string& url,
     Storage.remove(partPath.c_str());
     return result;
   }
-  if (!Storage.replaceFile(partPath.c_str(), destPath.c_str())) {
+  if (!cardfiles::replaceFile(partPath, destPath)) {
     LOG_ERR("HTTP", "Failed to move download into place: %s", destPath.c_str());
     Storage.remove(partPath.c_str());
     return FILE_ERROR;
@@ -315,18 +316,23 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded, downgradeRedirectsToHttp, &client);
   // Close before any remove() on the same path; DESTRUCTOR_CLOSES_FILE would
   // otherwise close only after the remove. A failed rewind leaves no open handle.
-  if (file.isOpen()) file.close();
+  const bool closed = !file.isOpen() || file.close();  // writes the final size
 
   if (result != OK) {
     Storage.remove(partPath.c_str());
     return result;
+  }
+  if (!closed) {
+    LOG_ERR("HTTP", "Failed to finish %s", partPath.c_str());
+    Storage.remove(partPath.c_str());
+    return FILE_ERROR;
   }
   if (downloaded == 0) {
     LOG_ERR("HTTP", "no data received");
     Storage.remove(partPath.c_str());
     return HTTP_ERROR;
   }
-  if (!Storage.replaceFile(partPath.c_str(), destPath.c_str())) {
+  if (!cardfiles::replaceFile(partPath, destPath)) {
     LOG_ERR("HTTP", "Failed to move download into place: %s", destPath.c_str());
     Storage.remove(partPath.c_str());
     return FILE_ERROR;

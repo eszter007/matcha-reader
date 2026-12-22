@@ -1,11 +1,13 @@
 #include <ArduinoJson.h>
 #include <BookKey.h>
+#include <CardFiles.h>
 #include <Crypto.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <MD5Builder.h>
 #include <Memory.h>
 #include <ResumableFetch.h>
+#include <SdCardFontRegistry.h>
 #include <SecureHttpClient.h>
 #include <Utf8.h>
 #include <Util.h>
@@ -598,7 +600,11 @@ class PluginFetch {
     }
     if (file.isOpen()) {
       file.flush();
-      file.close();
+      if (!file.close()) {  // writes the final size: without it the file is not complete
+        sdFull = true;
+        result.complete = false;
+        segmentBoundary = false;
+      }
     }
     finish();
   }
@@ -730,6 +736,11 @@ class PluginFetch {
     result.complete = result.status >= 200 && result.status < 300 && http.responseComplete() && !sdFull;
   }
 
+  bool installPart() const {
+    if (SdCardFontRegistry::isInFontRoot(request.dest.c_str())) return SdCardFontRegistry::replaceFont(request.dest);
+    return cardfiles::replaceFile(part, request.dest);
+  }
+
   void finish() {
     const int status = result.status;
     const size_t totalExpected = result.total;
@@ -761,8 +772,9 @@ class PluginFetch {
       // The cap may have cut a UTF-8 character: drop its partial tail.
       errorBody.resize(utf8SafeTruncateBuffer(errorBody.data(), static_cast<int>(errorBody.size())));
       if (!errorBody.empty()) resp["body"] = errorBody;
-    } else if (complete && !Storage.replaceFile(part.c_str(), request.dest.c_str())) {
-      Storage.remove(part.c_str());
+    } else if (complete && !installPart()) {
+      // After an interrupted replace, the font scan needs the .part file to restore the old font.
+      if (!SdCardFontRegistry::isReplaceInterrupted(request.dest)) Storage.remove(part.c_str());
       complete = false;
       resp["error"] = "sd write failed";
     } else if (complete) {
@@ -883,7 +895,7 @@ void CrossPointWebServer::handlePluginFsUpload() {
       // An empty body must not replace existing credentials with nothing.
       if (st.bytes == 0) {
         fail(400, "empty body");
-      } else if (!Storage.replaceFile(st.tmp.c_str(), st.path.c_str())) {
+      } else if (!cardfiles::replaceFile(st.tmp, st.path)) {
         fail(500, "sd write failed");
       } else {
         filechanges::written(st.path.c_str());
