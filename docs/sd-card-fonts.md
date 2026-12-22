@@ -287,9 +287,9 @@ With **UI Font** set to **Default**:
   `三体 Vol.1` renders entirely in the SD font (including the Latin part). If
   that SD font is a `Mono` family, the Latin portion will appear half/full
   width.
-- If no SD font is selected (a built-in reading font is active), there is no
-  fallback and the UI again shows boxes for non-Latin text — pick an SD font
-  covering that script to restore it.
+- If a built-in reading font is active, Chinese and Japanese titles use an
+  installed font that has both that script and Latin letters. Korean and other
+  scripts show boxes until you select an SD font that covers them.
 
 ## Indic scripts
 

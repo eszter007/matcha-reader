@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <string>
 #include <vector>
 
 #include "BoxFont.h"
@@ -137,6 +138,70 @@ TEST_F(GfxRendererTest, AMarkFromAFallbackFontIsDrawnAtEverySize) {
     renderer.drawText(font, 50, 50, "\xD7\x90\xD6\xB8");
     EXPECT_GT(ink().bottom, bare.bottom) << "font " << font;
     EXPECT_EQ(ink().right, bare.right) << "font " << font;
+  }
+}
+
+// A superscript or small cap letter is drawn smaller, and so is its mark: as wide as half or 3/4 of it, centred over
+// the letter and one pixel above it.
+TEST_F(GfxRendererTest, AMarkIsAsSmallAsItsLetter) {
+  latin.add(0x0304, 12, 4, 0, BLACK, 25);  // a macron one pixel above 'A'
+  renderer.removeFont(FONT);
+  renderer.insertFont(FONT, latin.family());
+  struct Case {
+    EpdFontFamily::Style style;
+    const char* letter;
+    int markWidth, markHeight;
+  };
+  // "a" in small caps is the capital at 3/4 size; "A" stays a full capital.
+  for (const auto& [style, letter, markWidth, markHeight] :
+       {Case{EpdFontFamily::REGULAR, "A", 12, 4}, Case{EpdFontFamily::SUP, "A", 6, 2},
+        Case{EpdFontFamily::SUB, "A", 6, 2}, Case{EpdFontFamily::SMALL_CAPS, "a", 9, 3},
+        Case{EpdFontFamily::SMALL_CAPS, "A", 12, 4}}) {
+    renderer.clearScreen();
+    renderer.drawText(FONT, 50, 50, letter, true, style);
+    const Box bare = ink();
+    renderer.clearScreen();
+    renderer.drawText(FONT, 50, 50, (std::string(letter) + "\xCC\x84").c_str(), true, style);
+    const Box marked = ink();
+    EXPECT_EQ(bare.top - marked.top, markHeight + 1) << letter << " style " << int(style);
+    EXPECT_EQ(marked.bottom, bare.bottom);
+    int left = 9999, right = -1;
+    for (int x = 0; x < renderer.getScreenWidth(); x++) {
+      if (!renderer.readPixel(x, marked.top)) continue;
+      left = std::min(left, x);
+      right = x;
+    }
+    EXPECT_EQ(right - left + 1, markWidth) << letter << " style " << int(style);
+    EXPECT_NEAR(left - bare.left, bare.right - right, 1) << letter << " style " << int(style);
+  }
+}
+
+// The hints beside the side buttons are drawn upwards in a UI font: the same pixels as level text, turned.
+TEST_F(GfxRendererTest, TextTurnedClockwiseHasThePixelsOfLevelText) {
+  constexpr int UI_FONT = 5, UI_SMALL = 6;
+  BoxFont small(12);
+  small.add('A', 9, 11, 10);
+  small.add('b', 5, 8, 7);
+  renderer.insertFont(UI_FONT, latin.family());
+  renderer.insertFont(UI_SMALL, small.family());
+  for (const int id : {UI_FONT, UI_SMALL}) {
+    renderer.setFaceScale(id, 256, 256, /*sizeFallbacks=*/true);
+    renderer.clearScreen();
+    renderer.drawText(id, 50, 50, "Ab");
+    const Box level = ink();
+    std::vector<bool> pixels;
+    for (int x = level.left; x <= level.right; x++) {
+      for (int y = level.top; y <= level.bottom; y++) pixels.push_back(renderer.readPixel(x, y));
+    }
+    renderer.clearScreen();
+    renderer.drawTextRotated90CW(id, 100, 200, "Ab");
+    const Box turned = ink();
+    ASSERT_EQ(turned.height(), level.width());
+    ASSERT_EQ(turned.width(), level.height());
+    size_t next = 0;
+    for (int y = turned.bottom; y >= turned.top; y--) {
+      for (int x = turned.left; x <= turned.right; x++) ASSERT_EQ(renderer.readPixel(x, y), pixels[next++]);
+    }
   }
 }
 

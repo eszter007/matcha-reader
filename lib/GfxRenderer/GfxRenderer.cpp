@@ -446,7 +446,7 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
   const EpdFontFamily& fallback = fallbackIt->second;
   // Redirecting is all-or-nothing: every glyph is then looked up in the fallback family. What
   // that family lacks (a CJK-only SD font has no Latin) must land on a SIZE-MATCHED next stop,
-  // which SdCardFontSystem::registerUiFallbacks wires up -- without it the miss falls through
+  // which SdCardFontSystem::loadUiSizes wires up -- without it the miss falls through
   // to the global fallback, the companion loaded at the reader's point size, and a 12pt string
   // draws part of itself at 14pt.
   // A non-CJK gap is worth redirecting too -- the IPA in a dictionary pronunciation is the case
@@ -1280,6 +1280,17 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   int lastBaseWidth = 0;
   int lastBaseTop = 0;
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
+  // The size of the last letter, which its marks take too: half for SUP/SUB, 3/4 for a small cap.
+  const bool isSupSub = EpdFontFamily::isSupSub(style);
+  int scaleNum = isSupSub ? scaledGlyph::SUP_SUB_SCALE_NUM : 1;
+  int scaleDen = isSupSub ? scaledGlyph::SUP_SUB_SCALE_DEN : 1;
+  const auto drawGlyph = [&](const EpdFontFamily& font, const uint32_t cp, const int glyphX, const int glyphY) {
+    if (scaleDen != 1) {
+      renderCharScaled(*this, renderMode, font, cp, glyphX, glyphY, black, style, scaleNum, scaleDen);
+    } else {
+      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, glyphX, glyphY, black, style);
+    }
+  };
 
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
     fontCacheManager_->recordText(renderedText, resolvedFontId, style);
@@ -1315,11 +1326,14 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       const EpdGlyph* combiningGlyph = markGlyph(font, cp, style, markScratch);
       if (!combiningGlyph) continue;
       const auto anchor = combiningMark::anchorFor(cp);
-      const int raiseBy =
-          combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
-      const int combiningX = combiningMark::anchorOver(anchor, lastBaseX, lastBaseLeft, lastBaseWidth,
-                                                       combiningGlyph->left, combiningGlyph->width);
-      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, combiningX, yPos - raiseBy, black, style);
+      // Sizes and offsets as renderCharScaled() rounds them.
+      const auto offset = [&](const int value) { return value * scaleNum / scaleDen; };
+      const auto extent = [&](const int value) { return scaledGlyph::scaledExtent(value, scaleNum, scaleDen); };
+      const int raiseBy = combiningMark::raiseAboveBase(anchor, offset(combiningGlyph->top),
+                                                        extent(combiningGlyph->height), offset(lastBaseTop));
+      const int combiningX = combiningMark::anchorOver(anchor, lastBaseX, offset(lastBaseLeft), extent(lastBaseWidth),
+                                                       offset(combiningGlyph->left), extent(combiningGlyph->width));
+      drawGlyph(font, cp, combiningX, yPos - raiseBy);
       continue;
     }
 
@@ -1349,7 +1363,6 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     int dy = shaped.dy;
     shaped.reset();
 
-    const bool isSupSub = EpdFontFamily::isSupSub(style);
     if (isSupSub) {
       // Halve the advance so the cursor advances by the same amount the scaled glyph
       // actually occupies, keeping spacing correct without needing a separate smaller font.
@@ -1359,16 +1372,13 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
     }
 
     if (smallCap) prevAdvanceFP = smallCapAdvanceFP(prevAdvanceFP);
-
-    if (isSupSub) {
-      // yPos already carries the vertical offset applied by TextBlock::render().
-      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style);
-    } else if (smallCap) {
-      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style,
-                       scaledGlyph::SMALL_CAPS_SCALE_NUM, scaledGlyph::SMALL_CAPS_SCALE_DEN);
-    } else {
-      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style);
+    if (!isSupSub) {
+      scaleNum = smallCap ? scaledGlyph::SMALL_CAPS_SCALE_NUM : 1;
+      scaleDen = smallCap ? scaledGlyph::SMALL_CAPS_SCALE_DEN : 1;
     }
+
+    // For SUP/SUB, yPos already carries the vertical offset applied by TextBlock::render().
+    drawGlyph(font, cp, lastBaseX + dx, yPos + dy);
     prevCp = cp;
   }
 }
@@ -3613,88 +3623,7 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
 
   // Route non-Latin strings to the fallback font (see resolveTextFontId).
   const int resolvedFontId = resolveTextFontId(fontId, text, style);
-  if (const FaceScale face = faceScaleFor(resolvedFontId); !face.identity()) {
-    drawTextRotatedScaled(resolvedFontId, x, y, text, black, style, /*clockwise=*/true, face);
-    return;
-  }
-  // Redirected to the SD fallback: batch-load the string's glyphs so the draw
-  // loop below doesn't fault them in one SD read at a time (#2725).
-  if (resolvedFontId != fontId) {
-    ensureSdGlyphsResident(resolvedFontId, text, style, false);
-  }
-  const auto fontIt = fontMap.find(resolvedFontId);
-  if (fontIt == fontMap.end()) {
-    LOG_ERR("GFX", "Font %d not found", resolvedFontId);
-    return;
-  }
-  const auto& font = fontIt->second;
-  std::string visual;
-  const Utf8TextScan scan = utf8ScanText(text);
-  if (scan.tokenPlanes) text = replaceTokenPlanes(text, visual);
-  const VisualText visualText =
-      scan.complexScript ? resolveComplexText(text, visual, &font, style) : VisualText{text, false};
-  text = visualText.text;
-  // Redirected to the SD fallback: batch-load the string's glyphs so the draw
-  // loop below doesn't fault them in one SD read at a time (#2725).
-  if (resolvedFontId != fontId || font.hasGlyphFallback()) {
-    ensureSdGlyphsResident(resolvedFontId, text, style, false);
-  }
-
-  int lastBaseY = y;
-  int lastBaseLeft = 0;
-  int lastBaseWidth = 0;
-  int lastBaseTop = 0;
-  int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
-
-  uint32_t cp;
-  uint32_t prevCp = 0;
-  shaping::PendingGlyph shaped;
-  while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
-    if (visualText.shaped && shaped.consume(cp)) continue;
-    const bool isShapedGlyph = visualText.shaped && shaping::isGlyphToken(cp);
-    // RTL vowel marks (Hebrew niqqud, Arabic harakat) ride the combining-mark
-    // path: zero-advance overlays on the preceding base glyph (applyBidiVisual
-    // emits base-then-marks per UAX#9 L3). anchorFor pins position-sensitive
-    // niqqud (dagesh, shin/sin dots, holam) to their spot on the base; other
-    // marks stay centered, raised above the base or (kasra) at their
-    // font-native position. A mark that no font has is skipped.
-    if (!isShapedGlyph && (utf8IsCombiningMark(cp) || BidiUtils::isTransparentMark(cp))) {
-      EpdGlyph markScratch;
-      const EpdGlyph* combiningGlyph = markGlyph(font, cp, style, markScratch);
-      if (!combiningGlyph) continue;
-      const auto anchor = combiningMark::anchorFor(cp);
-      const int raiseBy =
-          combiningMark::raiseAboveBase(anchor, combiningGlyph->top, combiningGlyph->height, lastBaseTop);
-      const int combiningX = x - raiseBy;
-      const int combiningY = combiningMark::anchorOverRotated90CW(anchor, lastBaseY, lastBaseLeft, lastBaseWidth,
-                                                                  combiningGlyph->left, combiningGlyph->width);
-      renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, combiningX, combiningY, black, style);
-      continue;
-    }
-
-    if (!isShapedGlyph) cp = font.applyLigatures(cp, text, style);
-
-    // Differential rounding: snap (previous advance + current kern) as one unit,
-    // subtracting for the rotated coordinate direction.
-    if (prevCp != 0) {
-      const auto kernFP = kernUnlessShaped(font, prevCp, cp, style, visualText.shaped);  // 4.4 fixed-point kern
-      lastBaseY -= fp4::toPixel(prevAdvanceFP + kernFP);  // snap 12.4 fixed-point to nearest pixel
-    }
-
-    EpdGlyph solidFallback;
-    const EpdGlyph* glyph = font.getGlyphMetrics(cp, solidFallback, style);
-
-    lastBaseLeft = glyph ? glyph->left : 0;
-    lastBaseWidth = glyph ? glyph->width : 0;
-    lastBaseTop = glyph ? glyph->top : 0;
-    prevAdvanceFP = shaped.advanceOr(glyph ? glyph->advanceX : 0);  // 12.4 fixed-point
-
-    // Text x runs along screen -y and text y along screen +x.
-    renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, x + shaped.dy, lastBaseY - shaped.dx, black,
-                                              style);
-    shaped.reset();
-    prevCp = cp;
-  }
+  drawTextRotatedScaled(resolvedFontId, x, y, text, black, style, /*clockwise=*/true, faceScaleFor(resolvedFontId));
 }
 
 void GfxRenderer::drawTextRotated90CCW(const int fontId, const int x, const int y, const char* text, const bool black,

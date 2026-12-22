@@ -83,7 +83,6 @@ void FontCacheManager::releaseRenderMemory() {
 }
 
 void FontCacheManager::releaseAllFontMemory() {
-  if (releaseCb_) releaseCb_(releaseCtx_);
   clearCache();
   // The emergency path also surrenders the persistent advance tables (up to ~6KB per active
   // style per font since the 1536-entry cap): they are pure measurement caches that rebuild

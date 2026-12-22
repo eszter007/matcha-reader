@@ -14,7 +14,6 @@
 using combiningMark::Anchor;
 using combiningMark::anchorFor;
 using combiningMark::anchorOver;
-using combiningMark::anchorOverRotated90CW;
 using combiningMark::raiseAboveBase;
 
 TEST(AnchorFor, PositionSensitiveNiqqud) {
@@ -42,15 +41,6 @@ TEST(AnchorOver, HorizontalPlacementPerAnchor) {
   EXPECT_EQ(anchorOver(Anchor::LeftNative, 100, 1, 12, 2, 4), 101 - 2);
   // Right-aligned: mark bitmap ends at the base bitmap's right edge (113).
   EXPECT_EQ(anchorOver(Anchor::RightNative, 100, 1, 12, 2, 4), 109 - 2);
-}
-
-// The rotated coordinate system inverts every left/width term, so the mark's
-// offset from the base cursor must be the exact mirror of the unrotated one.
-TEST(AnchorOverRotated90CW, MirrorsUnrotatedOffsets) {
-  for (const Anchor anchor : {Anchor::CenterRaised, Anchor::CenterNative, Anchor::LeftNative, Anchor::RightNative}) {
-    const int offset = anchorOver(anchor, 100, 1, 12, 2, 4) - 100;
-    EXPECT_EQ(anchorOverRotated90CW(anchor, 100, 1, 12, 2, 4), 100 - offset);
-  }
 }
 
 TEST(RaiseAboveBase, NativeAnchorsKeepFontDesignedHeight) {

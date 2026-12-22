@@ -16,9 +16,9 @@
 
 #include "MappedInputManager.h"
 #include "NetworkModeSelectionActivity.h"
-#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "WifiSelectionActivity.h"
+#include "WifiStart.h"
 #include "activities/RenderLock.h"
 #include "activities/network/CalibreConnectActivity.h"
 #include "components/HomeTabBar.h"
@@ -165,6 +165,7 @@ void CrossPointWebServerActivity::onExit() {
     delay(30);
     silentRestart();
   }
+  wifistart::reloadFonts(renderer);
 
   LOG_DBG("WEBACT", "Free heap at onExit end: %d bytes", ESP.getFreeHeap());
 }
@@ -339,17 +340,13 @@ void CrossPointWebServerActivity::startWebServer() {
 
   // Repeat the release right before the allocation: the WiFi selection screen
   // rendered since onEnter(), and a CJK SSID repopulates the SD-font caches.
-  {
-    RenderLock lock;
-    LOG_DBG("WEBACT", "Free heap before font release: %d bytes", ESP.getFreeHeap());
-    // releaseAllResidentFonts(), not just the glyph caches: this screen renders no book text, and
-    // the resident SD families are the larger half -- a broad CJK face holds a multi-KB interval
-    // table plus its kern tables for the whole session. The web server starts with barely 30 KB
-    // free, and lwIP takes its send buffers from that same heap; the shortfall is what turns a
-    // large asset into a stalled socket. ensureLoaded() restores the fonts when text is rendered
-    // again, and the JP-fallback policy is untouched.
-    sdFontSystem.releaseAllResidentFonts(renderer);
-  }
+  LOG_DBG("WEBACT", "Free heap before font release: %d bytes", ESP.getFreeHeap());
+  // The fonts too, not just the glyph caches: this screen renders no book text, and
+  // the resident SD families are the larger half -- a broad CJK face holds a multi-KB interval
+  // table plus its kern tables for the whole session. The web server starts with barely 30 KB
+  // free, and lwIP takes its send buffers from that same heap; the shortfall is what turns a
+  // large asset into a stalled socket. onExit() loads the fonts again.
+  wifistart::releaseFonts(renderer);
   // The dictionary's resident caches go too: the miss memo is 8KB and each open dictionary holds
   // a coarse table plus a fine slice, none of which this screen reads. releaseCaches() also drops
   // the RESOLVED dictionary filenames, which matters beyond the memory -- a user who uploads or

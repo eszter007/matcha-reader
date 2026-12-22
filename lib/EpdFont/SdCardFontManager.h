@@ -30,8 +30,8 @@ class SdCardFontManager {
   // or loading failed.
   int loadFamilyExtraSize(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t pointSize);
 
-  // Whether a font of this physical size is resident.
-  bool hasSize(uint8_t pointSize) const;
+  // The resident font of this physical size, 0 when there is none.
+  int fontIdForSize(uint8_t pointSize) const;
   // Additively load the family's .cpfont at exactly `pointSize`, registered under `fontId`
   // (a UI font slot). Returns false when the size is not installed or
   // loading failed.
@@ -42,11 +42,8 @@ class SdCardFontManager {
   // never unloaded here. No-op for an unknown id.
   void unloadExtra(int fontId, GfxRenderer& renderer);
 
-  // Unload everything, unregister from renderer.
+  // Unload everything, unregister from renderer. The renderer's fallback mappings are the caller's.
   void unloadAll(GfxRenderer& renderer);
-  // unloadAll() without clearing the renderer's UI fallback mappings, for a manager whose fonts
-  // no mapping points at.
-  void unloadFonts(GfxRenderer& renderer);
   // Unload every size but the family's reader size (loadFamilyExtraSize() loads the others).
   void unloadExtras(GfxRenderer& renderer);
   size_t extraCount() const { return loaded_.empty() ? 0 : loaded_.size() - 1; }

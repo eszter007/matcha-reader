@@ -201,7 +201,7 @@ class GfxRenderer {
   int rawKerning(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style) const;
   bool rawGlyphMetrics(int fontId, uint32_t cp, EpdFontFamily::Style style, int* left, int* width, int* top,
                        int* height) const;
-  // Rotated draw of a FaceScale font: the scaled walk turned through 90 degrees.
+  // Rotated draw: the scaled walk turned through 90 degrees. Clockwise text always takes it.
   void drawTextRotatedScaled(int fontId, int x, int y, const char* text, bool black, EpdFontFamily::Style style,
                              bool clockwise, FaceScale scale) const;
 
@@ -233,8 +233,6 @@ class GfxRenderer {
   // fonts.
   void ensureSdGlyphsResident(int fontId, const char* text, EpdFontFamily::Style style, bool metadataOnly) const;
 
-  void renderChar(const EpdFontFamily& fontFamily, uint32_t cp, int* x, int* y, bool pixelState,
-                  EpdFontFamily::Style style) const;
   void freeBwBufferChunks();
   template <Color color>
   void drawPixelDither(int x, int y) const;
@@ -309,7 +307,6 @@ class GfxRenderer {
   // on-demand glyphMissHandler path made indexing do a seek+read per missing glyph.
   void setFallbackSdFont(SdCardFont* font) { fallbackSdFont_ = font; }
   SdCardFont* getFallbackSdFont() const { return fallbackSdFont_; }
-  void clearSdCardFonts() { sdCardFonts_.clear(); }
   const std::map<int, SdCardFont*>& getSdCardFonts() const { return sdCardFonts_; }
   bool isSdCardFont(int fontId) const { return sdCardFonts_.count(fontId) > 0; }
   // TTF (vector) fonts rendered via TtfEpdFont/FreeInkFont. Registered like an
@@ -369,10 +366,6 @@ class GfxRenderer {
     const auto it = faceScales_.find(fontId);
     return it == faceScales_.end() ? FaceScale{} : it->second;
   }
-  void clearFallbackFonts() {
-    fallbackFontMap_.clear();
-    fallbackScaleMap_.clear();
-  }
   void clearFallbackFont(int primaryFontId) {
     fallbackFontMap_.erase(primaryFontId);
     fallbackScaleMap_.erase(primaryFontId);
@@ -380,11 +373,6 @@ class GfxRenderer {
   FallbackScale fallbackScaleFor(int primaryFontId) const {
     const auto it = fallbackScaleMap_.find(primaryFontId);
     return it == fallbackScaleMap_.end() ? FallbackScale{} : it->second;
-  }
-  // The fallback font id registered for a primary, 0 when none.
-  int fallbackFontFor(int primaryFontId) const {
-    const auto it = fallbackFontMap_.find(primaryFontId);
-    return it == fallbackFontMap_.end() ? 0 : it->second;
   }
 
   // Ensure SD card font glyph data is loaded for the given text. Called from layout code
@@ -672,7 +660,8 @@ class GfxRenderer {
   std::vector<std::string> wrappedText(int fontId, const char* text, int maxWidth, int maxLines,
                                        EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
 
-  // Helper for drawing rotated text (90 degrees clockwise, for side buttons)
+  // Text turned 90 degrees clockwise, for short labels such as the side button hints. It leaves combining marks
+  // out, does not shape complex scripts, and does not batch-load SD glyphs: each missing one is a card read.
   void drawTextRotated90CW(int fontId, int x, int y, const char* text, bool black = true,
                            EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   void drawTextRotated90CCW(int fontId, int x, int y, const char* text, bool black = true,
