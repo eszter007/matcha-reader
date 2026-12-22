@@ -429,7 +429,7 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
                                     "Lock-Token",     "Timeout",          "If-None-Match", "Host",
                                     "Content-Length", "Transfer-Encoding"};
   server->collectHeaders(collectedHeaders, std::size(collectedHeaders));
-  if (auto* davHandler = new (std::nothrow) WebDAVHandler()) {
+  if (auto* davHandler = new (std::nothrow) WebDAVHandler(uploadCancelCheck)) {
     server->addHandler(davHandler);  // WebServer owns the handler after registration.
     LOG_DBG("WEB", "WebDAV handler initialized");
   } else {

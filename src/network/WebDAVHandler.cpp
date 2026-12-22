@@ -61,7 +61,7 @@ void WebDAVHandler::raw(WebServer& server, const String& uri, HTTPRaw& raw) {
     LOG_DBG("DAV", "PUT START: %s", _putPath.c_str());
 
   } else if (raw.status == RAW_WRITE) {
-    writePut(raw.buf, raw.currentSize);
+    if (!dropPutIfCancelled(server)) writePut(raw.buf, raw.currentSize);
 
   } else if (raw.status == RAW_END) {
     // WebServer takes a chunked body for an empty one: it is still waiting to be read.
@@ -112,6 +112,15 @@ davfiles::Reply WebDAVHandler::startPut(WebServer& s) {
   return {0, ""};
 }
 
+// Back on the reader ends the upload: WebServer's next read of the body fails. A cancel on the last chunk
+// is caught by the error set here.
+bool WebDAVHandler::dropPutIfCancelled(WebServer& s) {
+  if (!_uploadCancelled || !_uploadCancelled()) return false;
+  s.client().stop();
+  _putError = NO_PUT;
+  return true;
+}
+
 void WebDAVHandler::writePut(const uint8_t* data, const size_t length) {
   if (_putError.status || !_putFile) return;
   resetTaskWatchdogIfSubscribed();
@@ -140,6 +149,7 @@ bool WebDAVHandler::receiveChunkedPut(WebServer& s, HTTPRaw& raw) {
     lastData = millis();
     const size_t fileBytes = body.decode(raw.buf, static_cast<size_t>(count));
     raw.totalSize += fileBytes;
+    if (dropPutIfCancelled(s)) return false;
     if (fileBytes > 0) writePut(raw.buf, fileBytes);
   }
   return body.done();

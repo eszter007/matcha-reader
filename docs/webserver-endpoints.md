@@ -566,6 +566,8 @@ Notes:
   case and both names mean the same file.
 - A `MOVE` or `COPY` onto an existing folder answers `409`, and a `MOVE` of a
   folder into itself `403`.
+- **Back** on the device ends a running `PUT` and leaves File Transfer. The
+  connection closes and the file on the card does not change.
 - Names that start with a dot, `System Volume Information`, `XTCache` and the
   credential stores are rejected with `403`.
 - A `+` in a path is a plus sign. Links in a `PROPFIND` reply encode it as `%2B`.
