@@ -42,7 +42,7 @@ constexpr std::string_view IDEOGRAPHIC_SPACE = "\u3000";
 constexpr std::string_view DIALOGUE_CLOSERS[] = {"」", "』"};
 constexpr std::string_view DIALOGUE_OPENERS[] = {"「", "『"};
 
-// Byte offset just past a sentence end at text[i] and any closers after it; 0 when none at i.
+// Byte offset just past a sentence end at text[i], further marks (!?) and any closers after it; 0 when none at i.
 size_t endAt(std::string_view text, size_t i) {
   if (const size_t closer = markAt(text, i, DIALOGUE_CLOSERS)) {
     const size_t next = i + closer;
@@ -54,6 +54,7 @@ size_t endAt(std::string_view text, size_t i) {
   const size_t len = markAt(text, i, SENTENCE_ENDS);
   if (len == 0) return 0;
   i += len;
+  for (size_t more = markAt(text, i, SENTENCE_ENDS); more > 0; more = markAt(text, i, SENTENCE_ENDS)) i += more;
   for (size_t closer = markAt(text, i, CLOSERS); closer > 0; closer = markAt(text, i, CLOSERS)) i += closer;
   return i;
 }

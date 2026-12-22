@@ -99,6 +99,10 @@ TEST(SentenceMiningCsv, ClosingBracketStaysWithItsSentence) {
   EXPECT_EQ(sentenceHtml("", "行く", "よ。」と"), "<b>行く</b>よ。」");
 }
 
+TEST(SentenceMiningCsv, RepeatedMarksStayWithTheirSentence) {
+  EXPECT_EQ(sentenceHtml("本当!?まさか", "受験", "!?」次"), "まさか<b>受験</b>!?」");
+}
+
 TEST(SentenceMiningCsv, EnglishKeepsSpacesAroundTheWord) {
   EXPECT_EQ(sentenceHtml("It rained. Did ", "anyone", " see it? No."), "Did <b>anyone</b> see it?");
 }
