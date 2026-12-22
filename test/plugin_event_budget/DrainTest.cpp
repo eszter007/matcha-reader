@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "util/PluginEvents.h"
@@ -11,11 +10,9 @@
 #include "util/PluginLocations.h"
 
 uint32_t millis() { return freeink::fakeNow; }
-void sleepImageChanged(const char*) {}
-namespace library {
-bool isLibraryBookFile(std::string_view) { return false; }
-bool markLibraryIndexDirty() { return true; }
-}  // namespace library
+namespace filechanges {
+void written(const char*) {}
+}  // namespace filechanges
 namespace PluginLocations {
 std::vector<Entry> entries;
 std::vector<Entry> scanPlugins() { return entries; }
@@ -203,6 +200,27 @@ TEST(PluginDrainBudget, CompletedDownloadIsKeptAfterDeadline) {
   EXPECT_EQ(Storage.files["/frame.dat"], "replacement");
   EXPECT_FALSE(Storage.exists("/frame.dat.part"));
   EXPECT_FALSE(Storage.exists("/plugins/a/events.jsonl"));
+}
+
+TEST(PluginDrainBudget, ADownloadKeepsTheUsersBackup) {
+  setup({"a"}, download, line);
+  Storage.files["/frame.dat"] = "previous bytes";
+  Storage.files["/frame.dat.bak"] = "mine";
+  SecureHttpClient::replies = {{200, "replacement", 1}};
+  pluginevents::drain(nullptr, 4, {4, 5000});
+  EXPECT_EQ(Storage.files["/frame.dat"], "replacement");
+  EXPECT_EQ(Storage.files["/frame.dat.bak"], "mine");
+}
+
+TEST(PluginDrainBudget, ADownloadThatDoesNotCloseKeepsPreviousFile) {
+  setup({"a"}, download, line);
+  Storage.files["/frame.dat"] = "previous bytes";
+  SecureHttpClient::replies = {{200, "replacement", 1}};
+  HalFile::failClose = true;
+  pluginevents::drain(nullptr, 4, {4, 5000});
+  EXPECT_EQ(Storage.files["/frame.dat"], "previous bytes");
+  EXPECT_FALSE(Storage.exists("/frame.dat.part"));
+  EXPECT_EQ(Storage.files["/plugins/a/events.jsonl"], line);
 }
 
 TEST(PluginDrainBudget, CompletedRequestIsKeptAfterDeadline) {

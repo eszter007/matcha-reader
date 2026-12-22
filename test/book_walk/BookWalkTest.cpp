@@ -452,3 +452,71 @@ TEST_F(BookWalkTest, VolumesInAFolderWithADotEachKeepTheirBookmarks) {
   EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/Stone/Vol 1").c_str()));
   EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/Stone/Vol 2").c_str()));
 }
+
+TEST_F(BookWalkTest, AFolderNameWithADotDoesNotMixUpBookmarks) {
+  const char* const volumes[] = {"/Stone/Vol 1", "/Stone/Vol 2", "/Dr. Slump/Vol 1"};
+  for (const char* volume : volumes) fake::add(std::string(volume) + "/panels.idx");
+  const std::string slump = BookmarkUtil::getBookmarkPath("/Dr. Slump/Vol 1");
+  ASSERT_EQ(slump, BookmarkUtil::getBookmarkPath("/Dr. Stone/Vol 2"));
+  const auto contentOf = [](const std::string& path) {
+    const auto& bytes = fake::files.at(path)->bytes;
+    return std::string(bytes.begin(), bytes.end());
+  };
+
+  // A book in another folder has the bookmark file.
+  fake::add(slump, "slump");
+  fake::add(BookmarkUtil::getBookmarkPath("/Stone/Vol 1"), "one");
+  EXPECT_FALSE(renamestate::renamePathWithState("/Stone", "/Dr. Stone", "TEST"));
+  EXPECT_EQ(contentOf(slump), "slump");
+
+  // Two volumes with bookmarks of their own would get one file.
+  fake::files.erase(slump);
+  fake::add(BookmarkUtil::getBookmarkPath("/Stone/Vol 2"), "two");
+  EXPECT_FALSE(renamestate::renamePathWithState("/Stone", "/Dr. Stone", "TEST"));
+  EXPECT_FALSE(Storage.exists(slump.c_str()));
+  EXPECT_EQ(contentOf(BookmarkUtil::getBookmarkPath("/Stone/Vol 1")), "one");
+  EXPECT_EQ(contentOf(BookmarkUtil::getBookmarkPath("/Stone/Vol 2")), "two");
+  EXPECT_TRUE(Storage.exists("/Stone/Vol 2"));
+
+  // One of them can go along.
+  fake::files.erase(BookmarkUtil::getBookmarkPath("/Stone/Vol 2"));
+  EXPECT_TRUE(renamestate::renamePathWithState("/Stone", "/Dr. Stone", "TEST"));
+  EXPECT_EQ(contentOf(slump), "one");
+}
+
+TEST_F(BookWalkTest, AnOldBookmarkNameCanBeTheNewOneOfAnotherBook) {
+  // "/a/b_c.epub" had the file that "/a_b/c.epub" gets.
+  const std::string first = BookmarkUtil::getBookmarkPath("/a/b_c.epub");
+  ASSERT_EQ(first, BookmarkUtil::getBookmarkPath("/a_b/c.epub"));
+  fake::add("/a/b_c.epub");
+  fake::add("/a/c.epub");
+  fake::add(first, "{}");
+  fake::failRenameFrom = "/a";
+  EXPECT_FALSE(renamestate::renamePathWithState("/a", "/a_b", "TEST"));
+  EXPECT_TRUE(Storage.exists(first.c_str()));
+
+  fake::failRenameFrom.clear();
+  fake::add(BookmarkUtil::getBookmarkPath("/a/c.epub"), "{}");
+  EXPECT_TRUE(renamestate::renamePathWithState("/a", "/a_b", "TEST"));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/a_b/b_c.epub").c_str()));
+  EXPECT_TRUE(Storage.exists(first.c_str()));
+}
+
+TEST_F(BookWalkTest, ABookDoesNotTakeBookmarksThatJustGotItsOldName) {
+  // Listed first, a.epub gets the file name that b_a.epub had.
+  const std::string first = BookmarkUtil::getBookmarkPath("/a/a.epub");
+  const std::string second = BookmarkUtil::getBookmarkPath("/a/b_a.epub");
+  ASSERT_EQ(second, BookmarkUtil::getBookmarkPath("/a_b/a.epub"));
+  fake::add("/a/a.epub");
+  fake::add("/a/b_a.epub");
+  fake::add(first, "first");
+  fake::add(second, "second");
+  EXPECT_FALSE(renamestate::renamePathWithState("/a", "/a_b", "TEST"));
+  EXPECT_EQ(fake::files.at(first)->bytes.size(), 5u);
+  EXPECT_EQ(fake::files.at(second)->bytes.size(), 6u);
+
+  fake::files.erase(second);
+  EXPECT_TRUE(renamestate::renamePathWithState("/a", "/a_b", "TEST"));
+  EXPECT_EQ(fake::files.at(BookmarkUtil::getBookmarkPath("/a_b/a.epub"))->bytes.size(), 5u);
+  EXPECT_FALSE(Storage.exists(BookmarkUtil::getBookmarkPath("/a_b/b_a.epub").c_str()));
+}

@@ -73,9 +73,14 @@ inline bool copyFile(const std::string& from, const std::string& to, void (*each
 }
 
 // Moves the finished file `temp` to `path`. The old file waits under a free name until that is done and
-// comes back if it fails. Storage.replaceFile() uses "<path>.bak" instead, which can be the user's own.
+// comes back if it fails. A folder is not replaced. Storage.replaceFile() uses "<path>.bak" instead, which can be the
+// user's own.
 inline bool replaceFile(const std::string& temp, const std::string& path) {
   if (!Storage.exists(path.c_str())) return Storage.rename(temp.c_str(), path.c_str());
+  {
+    HalFile old = Storage.open(path.c_str());
+    if (!old || old.isDirectory()) return false;
+  }
   const std::string aside = freeNameBeside(path, "replaced");
   if (aside.empty() || !Storage.rename(path.c_str(), aside.c_str())) return false;
   if (!Storage.rename(temp.c_str(), path.c_str())) {

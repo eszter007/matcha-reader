@@ -516,11 +516,21 @@ void FileBrowserActivity::startRename() {
   });
 }
 
+void FileBrowserActivity::showRenameFailed() {
+  {
+    RenderLock lock(*this);  // held while the message is up, so nothing draws over it
+    GUI.drawPopup(renderer, tr(STR_MINING_SAVE_FAILED));
+    delay(1200);
+  }
+  requestUpdate(true);
+}
+
 void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const std::string& oldEntry,
                                              const std::string& newStem, const std::string& extension) {
   const std::string newEntry = newStem + extension;
   if (newStem.empty() || newEntry.size() >= NAME_BUFFER_SIZE || !FsHelpers::isSafePathComponent(newEntry)) {
     LOG_ERR("FileBrowser", "Invalid rename target: %s", newEntry.c_str());
+    showRenameFailed();
     return;
   }
   if (newEntry == utf8ComposeNfc(oldEntry)) return;
@@ -529,13 +539,17 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
   const std::string newPath = (parentPath == "/" ? parentPath : parentPath + "/") + newEntry;
   if (renamestate::isTaken(oldPath, newPath)) {
     LOG_ERR("FileBrowser", "Rename target already exists: %s", newPath.c_str());
+    showRenameFailed();
     return;
   }
 
   // One helper for both callers: the web file manager renames through the same code, so the
   // reading state cannot be preserved on one path and dropped on the other. It carries every
   // book under a folder, and puts everything back if any part fails.
-  if (!renamestate::renamePathWithState(oldPath, newPath, "FileBrowser")) return;
+  if (!renamestate::renamePathWithState(oldPath, newPath, "FileBrowser")) {
+    showRenameFailed();
+    return;
+  }
   filechanges::moved(oldPath.c_str(), newPath.c_str());
   if (APP_STATE.openEpubPath == oldPath) {
     APP_STATE.openEpubPath = newPath;

@@ -119,6 +119,38 @@ TEST_F(FontDownloadFlowTest, AFullCardKeepsTheOldFont) {
   EXPECT_FALSE(Storage.exists(IN_TRANSFER));
 }
 
+TEST_F(FontDownloadFlowTest, ADownloadOverAFileKeepsTheUsersBackup) {
+  constexpr char BOOK[] = "/Books/a.epub";
+  constexpr char BACKUP[] = "/Books/a.epub.bak";
+  const auto get = [&] { return HttpDownloader::downloadToFile("https://example.com/a.epub", BOOK, nullptr); };
+  fake::add(BOOK, "old");
+  fake::add(BACKUP, "mine");
+
+  fake::failRenameFrom = "/Books/a.epub.part";
+  EXPECT_EQ(get(), HttpDownloader::FILE_ERROR);
+  EXPECT_EQ(contentOf(BOOK), "old");
+  EXPECT_EQ(contentOf(BACKUP), "mine");
+  fake::failRenameFrom.clear();
+
+  // close() writes the final size: without it the new file is not complete.
+  fake::failClosePath = "/Books/a.epub.part";
+  EXPECT_EQ(get(), HttpDownloader::FILE_ERROR);
+  EXPECT_EQ(contentOf(BOOK), "old");
+  EXPECT_EQ(fake::notedWrites, 0u);
+
+  EXPECT_EQ(get(), HttpDownloader::OK);
+  EXPECT_EQ(contentOf(BOOK), newFont);
+  EXPECT_EQ(contentOf(BACKUP), "mine");
+  EXPECT_FALSE(Storage.exists("/Books/a.epub.part"));
+}
+
+TEST_F(FontDownloadFlowTest, ADownloadDoesNotReplaceAFolder) {
+  fake::add("/Books/a.epub", "old");
+  EXPECT_EQ(HttpDownloader::downloadToFile("https://example.com/a", "/Books", nullptr), HttpDownloader::FILE_ERROR);
+  EXPECT_EQ(contentOf("/Books/a.epub"), "old");
+  EXPECT_FALSE(Storage.exists("/Books.part"));
+}
+
 TEST_F(FontDownloadFlowTest, OtherBytesThanTheCatalogNamesAreRefused) {
   fakefetch::body = ttfBytes('x');
   HttpDownloader::DownloadError result{};

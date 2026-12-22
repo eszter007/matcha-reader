@@ -237,7 +237,7 @@ Files and folders whose names start with a dot are hidden. To show them, turn on
 * **Move through the list:** Use **Left** or **Side Up** to move up, and **Right** or **Side Down** to move down. Hold a button to jump a page at a time.
 * **Open:** Press **Confirm** to open a folder or start reading a book. A `.bmp` file opens in the image viewer. A manga folder or `.matcha` file opens as a book.
 * **Go back:** Press **Back** to go up one folder. Hold **Back** to jump to the top of the card.
-* **Delete or rename:** Hold **Confirm** on a file or folder for one second. A menu offers **Open**, **Delete** and **Rename**. The device asks before it deletes anything. Deleting a folder deletes everything in it.
+* **Delete or rename:** Hold **Confirm** on a file or folder for one second. A menu offers **Open**, **Delete** and **Rename**. The device asks before it deletes anything. Deleting a folder deletes everything in it. If a rename is not possible, for example because another file has the name, the message **Could not save** appears and nothing changes.
 
 In the cover Library (**Matcha Covers**), Browse Files opens from the folder button at the top right. On devices with buttons only, go up to the title and press **Right** to select the folder button, then **Confirm**. Press **Back** at the top of the card to return to the Library. Themes other than **Cover Grid** also keep **Browse Files** as its own entry on Home. The **CrossPoint List** Library has the same folder button (see [3.4](#34-library-screen)).
 
