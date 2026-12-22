@@ -38,6 +38,16 @@ inline bool xteinkClassPanel() {
   return gpio.isXteinkDevice() || BoardConfig::isX4Pro() || BoardConfig::isX4Classic() || BoardConfig::isEegoA4();
 }
 
+// A button contact is closed right now (HalGPIO::rawInputActive()). Input it cannot read stops the
+// build once the loop has debounced it.
+inline bool buttonContactClosed() { return gpio.rawInputActive(); }
+// A held button or finger: background work yields to it.
+inline bool inputHeld() {
+  float x = 0.0f;
+  float y = 0.0f;
+  return gpio.rawInputActive() || (gpio.hasTouch() && gpio.isTouchHeldAt(x, y));
+}
+
 // The page-based readers' (XTC, manga) share of Long-Press Menu: with it set to KOSync, true once
 // Confirm has been held long enough to start a sync. Same hold and conditions as the EPUB reader.
 inline bool confirmHoldStartsSync(MappedInputManager& input) {
