@@ -2,7 +2,6 @@
 #include <BookKey.h>
 #include <Crypto.h>
 #include <HalStorage.h>
-#include <LibraryBuilder.h>
 #include <Logging.h>
 #include <MD5Builder.h>
 #include <Memory.h>
@@ -27,7 +26,7 @@
 #include "WifiPowerSaveGuard.h"
 #include "html/PluginsPageHtml.generated.h"
 #include "html/RunnerPageHtml.generated.h"
-#include "util/BookCacheUtils.h"
+#include "util/FileChanges.h"
 #include "util/PluginHttp.h"
 #include "util/PluginLocations.h"
 #include "util/TaskWatchdog.h"
@@ -767,8 +766,7 @@ class PluginFetch {
       complete = false;
       resp["error"] = "sd write failed";
     } else if (complete) {
-      sleepImageChanged(request.dest.c_str());
-      if (library::isLibraryBookFile(request.dest)) library::markLibraryIndexDirty();
+      filechanges::written(request.dest.c_str());
     }
     resp["status"] = status;
     resp["bytes"] = written;
@@ -888,8 +886,7 @@ void CrossPointWebServer::handlePluginFsUpload() {
       } else if (!Storage.replaceFile(st.tmp.c_str(), st.path.c_str())) {
         fail(500, "sd write failed");
       } else {
-        sleepImageChanged(st.path.c_str());
-        if (library::isLibraryBookFile(st.path)) library::markLibraryIndexDirty();
+        filechanges::written(st.path.c_str());
       }
       return;
     case UPLOAD_FILE_ABORTED:

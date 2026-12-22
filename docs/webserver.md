@@ -103,8 +103,9 @@ The File Manager page can:
 Uploads do not replace a file that has the same name: the upload fails with
 "File already exists". API clients can replace a file with
 `POST /upload?overwrite=1` (see `webserver-endpoints.md`). When EPUB files are
-replaced, moved, renamed, or deleted through the web server, the matching book
-cache is cleared so stale metadata is not reused.
+replaced or deleted through the web server, the matching book cache is cleared so
+stale metadata is not reused. A replaced, moved or renamed book keeps its reading
+position.
 
 ### Settings
 

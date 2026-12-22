@@ -3,6 +3,7 @@
 #if CROSSPOINT_VECTOR_FONTS
 #include <FtFont.h>
 #endif
+#include <CardFiles.h>
 #include <DirListing.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -158,11 +159,31 @@ bool SdCardFontRegistry::prepareReplace(const std::string& fontPath) {
 
 bool SdCardFontRegistry::replaceFont(const std::string& fontPath) {
   const std::string part = fontPath + ".part";
-  if (Storage.replaceFile(part.c_str(), fontPath.c_str())) return true;
-  LOG_ERR("SDREG", "Font replace failed: %s", fontPath.c_str());
-  // The installed font can be stuck as .bak: the font scan restores it if the .part file is there too.
-  if (!Storage.exists((fontPath + ".bak").c_str())) Storage.remove(part.c_str());
-  return false;
+  const std::string backup = fontPath + ".bak";
+  // Storage.replaceFile() uses this name. A file there that is not from an interrupted replace is the user's.
+  std::string kept;
+  const bool installed = Storage.exists(fontPath.c_str());
+  if (installed && Storage.exists(backup.c_str()) && !isReplaceInterrupted(fontPath)) {
+    kept = cardfiles::freeNameBeside(backup, "kept");
+    if (kept.empty() || !Storage.rename(backup.c_str(), kept.c_str())) {
+      LOG_ERR("SDREG", "Failed to set aside: %s", backup.c_str());
+      Storage.remove(part.c_str());
+      return false;
+    }
+  }
+  // Without an installed font there is nothing to replace, and a .bak file stays what it is.
+  const bool replaced =
+      installed ? Storage.replaceFile(part.c_str(), fontPath.c_str()) : Storage.rename(part.c_str(), fontPath.c_str());
+  const bool stuck = Storage.exists(backup.c_str());
+  if (!replaced) {
+    LOG_ERR("SDREG", "Font replace failed: %s", fontPath.c_str());
+    // The installed font can be stuck as .bak: the font scan restores it if the .part file is there too.
+    if (!stuck) Storage.remove(part.c_str());
+  }
+  if (!kept.empty() && (stuck || !Storage.rename(kept.c_str(), backup.c_str()))) {
+    LOG_ERR("SDREG", "%s is now %s", backup.c_str(), kept.c_str());
+  }
+  return replaced;
 }
 
 bool SdCardFontRegistry::parseFilename(const char* filename, uint8_t& size, uint8_t& style) {

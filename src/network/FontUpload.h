@@ -38,6 +38,7 @@ class FontUpload {
   const char* failure = "";
   HalFile file;
   std::string fontPath;
+  bool replaces = false;              // a font is installed at fontPath
   std::unique_ptr<uint8_t[]> buffer;  // Batches the small network chunks into larger card writes
   size_t bufferPos = 0;
   bool isVector = false;

@@ -151,6 +151,8 @@ Notes:
   request fails with `400` "File already exists: <name>".
 - With `overwrite`, the upload is written to `<name>.part` and replaces the
   existing file only when it is complete, so a failed upload keeps the old file.
+  While it is replaced, the old file has another name, for example
+  `Book.replaced.epub`. A font in `/fonts` or `/.fonts` uses `<name>.bak`.
   The card needs free space for both copies while the upload runs. A file
   already named `<name>.part` is replaced. If a folder has the name, the
   request fails with `400` "A folder with this name already exists: <name>".
@@ -192,7 +194,10 @@ Form parameters:
 | `name` | Yes | New name, not a path |
 
 The reading position, bookmarks and clippings of a book, or of every book in a
-renamed folder, stay with it.
+renamed folder, stay with it. A new name that differs only in letter case works.
+If another file or folder has the name, the request fails with `409`. If
+another book there uses the same stored state (`Book.txt` beside `Book.epub`
+shares its bookmarks), it fails with `500` and nothing changes.
 
 ### `POST /move`
 

@@ -307,3 +307,148 @@ TEST_F(BookWalkTest, AMoveReplacesABookOnlyWhenItSucceeds) {
   EXPECT_EQ(bookAndPosition("/g/a.epub"), "new/new");
   EXPECT_FALSE(Storage.exists("/f/a.epub"));
 }
+
+TEST_F(BookWalkTest, ARenameOfOnlyTheLetterCaseTakesTheStateAlong) {
+  fake::ignoreCase = true;
+  fake::add("/f/book.epub", "text");
+  fake::add(bookCachePath("/f/book.epub") + "/progress.bin");
+  fake::add(BookmarkUtil::getBookmarkPath("/f/book.epub"), "{}");
+  ASSERT_TRUE(renamestate::renamePathWithState("/f/book.epub", "/f/Book.epub", "TEST"));
+  EXPECT_EQ(fake::files.count("/f/Book.epub"), 1u);
+  EXPECT_TRUE(Storage.exists((bookCachePath("/f/Book.epub") + "/progress.bin").c_str()));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/f/Book.epub").c_str()));
+  EXPECT_FALSE(Storage.exists(bookCachePath("/f/book.epub").c_str()));
+
+  // A folder, with the books inside.
+  ASSERT_TRUE(renamestate::renamePathWithState("/f", "/F", "TEST"));
+  EXPECT_EQ(fake::files.count("/F/Book.epub"), 1u);
+  EXPECT_TRUE(Storage.exists((bookCachePath("/F/Book.epub") + "/progress.bin").c_str()));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/F/Book.epub").c_str()));
+}
+
+TEST_F(BookWalkTest, AnotherNameInUseIsTaken) {
+  fake::ignoreCase = true;
+  fake::add("/f/a.epub");
+  fake::add("/f/b.epub");
+  EXPECT_TRUE(renamestate::isTaken("/f/a.epub", "/f/B.epub"));
+  EXPECT_FALSE(renamestate::isTaken("/f/a.epub", "/f/A.epub"));
+  fake::add("/f/a.epub ");  // FAT finds a.epub under this name
+  fake::openPathAliases["/f/a.epub "] = "/f/a.epub";
+  EXPECT_TRUE(renamestate::isTaken("/f/a.epub", "/f/a.epub "));
+  EXPECT_FALSE(renamestate::isTaken("/f/a.epub", "/f/c.epub"));
+  EXPECT_FALSE(renamestate::renamePathWithState("/f/a.epub", "/f/B.epub", "TEST"));
+  EXPECT_TRUE(Storage.exists("/f/a.epub"));
+}
+
+TEST_F(BookWalkTest, ARenameTakesTheStateOfMangaAndXtcBooksAlong) {
+  fake::add("/f/Manga/panels.idx");
+  fake::add("/f/c.xtc");
+  for (const char* book : {"/f/Manga", "/f/c.xtc"}) {
+    fake::add(bookCachePath(book) + "/progress.bin");
+    fake::add(BookmarkUtil::getBookmarkPath(book), "{}");
+  }
+  ASSERT_TRUE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  for (const char* book : {"/g/Manga", "/g/c.xtc"}) {
+    EXPECT_TRUE(Storage.exists((bookCachePath(book) + "/progress.bin").c_str())) << book;
+    EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath(book).c_str())) << book;
+  }
+}
+
+TEST_F(BookWalkTest, BookmarksSetAsideTwiceAreBothKept) {
+  const std::string marks = BookmarkUtil::getBookmarkPath("/g/a.epub");
+  for (const char* left : {"first", "second"}) {
+    fake::files.erase("/g/a.epub");
+    fake::add(marks, left);
+    fake::add("/f/a.epub");
+    fake::add(BookmarkUtil::getBookmarkPath("/f/a.epub"), "moved");
+    ASSERT_TRUE(renamestate::renamePathWithState("/f/a.epub", "/g/a.epub", "TEST"));
+    fake::files.erase(marks);
+  }
+  int kept = 0;
+  for (const auto& [path, node] : fake::files) {
+    if (path.starts_with(marks.substr(0, marks.size() - 5))) ++kept;
+  }
+  EXPECT_EQ(kept, 2);
+}
+
+TEST_F(BookWalkTest, ARollbackDoesNotBringBackAnOlderAside) {
+  const std::string marks = BookmarkUtil::getBookmarkPath("/g/a.epub");
+  fake::add("/f/a.epub");
+  fake::add(BookmarkUtil::getBookmarkPath("/f/a.epub"), "{}");
+  fake::add(marks + ".replaced", "older");
+  fake::failRenameFrom = "/f/a.epub";
+  EXPECT_FALSE(renamestate::renamePathWithState("/f/a.epub", "/g/a.epub", "TEST"));
+  EXPECT_FALSE(Storage.exists(marks.c_str()));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/f/a.epub").c_str()));
+}
+
+TEST_F(BookWalkTest, ARollbackCutShortTakesNoStateOfOtherBooks) {
+  for (const char* book : {"/f/s1/a.epub", "/f/s1/b.epub", "/f/s2/c.epub"}) fake::add(book);
+  const std::string left = bookCachePath("/g/s2/c.epub") + "/other.bin";
+  fake::add(left);
+  fake::failRenameFrom = "/f";
+  fake::onMoveBook = [] { fake::cutListingPath = "/f/s1"; };
+  EXPECT_FALSE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  fake::onMoveBook = nullptr;
+  EXPECT_TRUE(Storage.exists(left.c_str()));
+}
+
+TEST_F(BookWalkTest, TheOtherFormOfAMangaBookKeepsTheSharedPosition) {
+  fake::add("/f/Vol. 1/panels.idx");
+  fake::add("/f/Vol. 1.matcha/panels.idx");
+  const std::string position = bookCachePath("/f/Vol. 1") + "/progress.bin";
+  fake::add(position);
+  ASSERT_TRUE(renamestate::renamePathWithState("/f/Vol. 1", "/f/Band 1", "TEST"));
+  EXPECT_TRUE(Storage.exists(position.c_str()));
+
+  fake::add("/f/X/panels.idx");
+  fake::add(bookCachePath("/f/X") + "/progress.bin");
+  EXPECT_FALSE(renamestate::renamePathWithState("/f/X", "/f/Vol. 1", "TEST"));
+  EXPECT_TRUE(Storage.exists(position.c_str()));
+  EXPECT_TRUE(Storage.exists("/f/X"));
+}
+
+TEST_F(BookWalkTest, MangaVolumesThatShareBookmarksKeepThem) {
+  const std::string shared = BookmarkUtil::getBookmarkPath("/f/Vol. 1");
+  for (const char* volume : {"/f/Vol. 1", "/f/Vol. 2", "/f/Other"}) fake::add(std::string(volume) + "/panels.idx");
+  fake::add(shared, "shared");
+  fake::add(BookmarkUtil::getBookmarkPath("/f/Other"), "other");
+  // Vol. 2 still needs the file.
+  ASSERT_TRUE(renamestate::renamePathWithState("/f/Vol. 1", "/f/Band 1", "TEST"));
+  EXPECT_TRUE(Storage.exists(shared.c_str()));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/f/Band 1").c_str()));
+  EXPECT_FALSE(renamestate::renamePathWithState("/f/Other", "/f/Vol. 3", "TEST"));
+  EXPECT_TRUE(Storage.exists("/f/Other"));
+  // All of them move with their folder, and come back with it if that fails.
+  fake::failRenameFrom = "/f";
+  EXPECT_FALSE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  EXPECT_TRUE(Storage.exists(shared.c_str()));
+  fake::failRenameFrom.clear();
+  ASSERT_TRUE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/g/Vol. 2").c_str()));
+}
+
+TEST_F(BookWalkTest, ARollbackIsNotMisledByAPictureWithTheNameOfABook) {
+  fake::add("/f/Book.epub");
+  fake::add("/f/Book.JPG");  // listed first
+  const std::string marks = BookmarkUtil::getBookmarkPath("/f/Book.epub");
+  fake::add(marks, "{}");
+  fake::failRenameFrom = "/f";
+  EXPECT_FALSE(renamestate::renamePathWithState("/f", "/g", "TEST"));
+  EXPECT_TRUE(Storage.exists(marks.c_str()));
+}
+
+TEST_F(BookWalkTest, VolumesInAFolderWithADotEachKeepTheirBookmarks) {
+  for (const char* volume : {"/Dr. Stone/Vol 1", "/Dr. Stone/Vol 2"}) fake::add(std::string(volume) + "/panels.idx");
+  const std::string shared = BookmarkUtil::getBookmarkPath("/Dr. Stone/Vol 1");
+  ASSERT_EQ(shared, BookmarkUtil::getBookmarkPath("/Dr. Stone/Vol 2"));
+  fake::add(shared, "shared");
+  fake::failRenameFrom = "/Dr. Stone";
+  EXPECT_FALSE(renamestate::renamePathWithState("/Dr. Stone", "/Stone", "TEST"));
+  EXPECT_TRUE(Storage.exists(shared.c_str()));
+  EXPECT_FALSE(Storage.exists(BookmarkUtil::getBookmarkPath("/Stone/Vol 1").c_str()));
+  fake::failRenameFrom.clear();
+  ASSERT_TRUE(renamestate::renamePathWithState("/Dr. Stone", "/Stone", "TEST"));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/Stone/Vol 1").c_str()));
+  EXPECT_TRUE(Storage.exists(BookmarkUtil::getBookmarkPath("/Stone/Vol 2").c_str()));
+}

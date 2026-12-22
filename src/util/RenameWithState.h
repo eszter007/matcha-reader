@@ -21,7 +21,11 @@ namespace renamestate {
 // book's name. Returns false with nothing changed in that case.
 //
 // A cache or bookmarks that a deleted book left under a new name give way to those of the renamed book.
-// Bookmarks that another book still uses do not: the rename fails.
+// State that a second book at the new name
+// uses ("Book.txt" beside "Book.epub") does not: the rename fails.
+//
+// A new name that differs only in letter case works too: FAT finds the old name under it and refuses the
+// rename, so it goes through a free name ("Book.moving.epub"). Any other name in use is refused.
 //
 // `logTag` names the caller in log lines ("FileBrowser", "WEB").
 bool renamePathWithState(const std::string& oldPath, const std::string& newPath, const char* logTag);
@@ -31,12 +35,7 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
 // move fails, everything is put back. The two paths must not name the same file.
 bool movePathWithState(const std::string& oldPath, const std::string& newPath, const char* logTag);
 
-// A name next to `path` that nothing uses: "/a/Book.epub" gives "/a/Book.<mark>.epub". The extension stays,
-// so the reading state of a book is found under this name too. Empty if ten names are taken.
-std::string freeNameBeside(const std::string& path, const char* mark);
-
-// Renames a file or folder to its own name in another letter case. FAT finds the old name under the new
-// one and refuses the rename, so this goes through a free name ("Book.moving.epub").
-bool changeCaseWithState(const std::string& oldPath, const std::string& newPath, const char* logTag);
+// True if `newPath` belongs to another file or folder than `oldPath`, so a rename must be refused.
+bool isTaken(const std::string& oldPath, const std::string& newPath);
 
 }  // namespace renamestate

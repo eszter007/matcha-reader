@@ -24,6 +24,7 @@
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 #include "util/BookmarkUtil.h"
+#include "util/FileChanges.h"
 #include "util/RenameWithState.h"
 
 namespace fui = freeink::ui;
@@ -459,6 +460,7 @@ void FileBrowserActivity::deleteSelected() {
     }
 
     LOG_DBG("FileBrowser", "Attempting to delete: %s", fullPath.c_str());
+    sdFontSystem.noteFileChange(fullPath.c_str());  // a delete that fails can have removed some files
     if (!removeDirFile(fullPath)) {
       LOG_ERR("FileBrowser", "Failed to delete: %s", fullPath.c_str());
       return;
@@ -525,7 +527,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
 
   const std::string parentPath = FsHelpers::extractFolderPath(oldPath);
   const std::string newPath = (parentPath == "/" ? parentPath : parentPath + "/") + newEntry;
-  if (Storage.exists(newPath.c_str())) {
+  if (renamestate::isTaken(oldPath, newPath)) {
     LOG_ERR("FileBrowser", "Rename target already exists: %s", newPath.c_str());
     return;
   }
@@ -534,7 +536,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
   // reading state cannot be preserved on one path and dropped on the other. It carries every
   // book under a folder, and puts everything back if any part fails.
   if (!renamestate::renamePathWithState(oldPath, newPath, "FileBrowser")) return;
-  sleepImageChanged(newPath.c_str());
+  filechanges::moved(oldPath.c_str(), newPath.c_str());
   if (APP_STATE.openEpubPath == oldPath) {
     APP_STATE.openEpubPath = newPath;
     if (!APP_STATE.saveToFile()) LOG_ERR("FileBrowser", "Failed to save renamed open-book path");
