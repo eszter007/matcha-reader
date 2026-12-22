@@ -49,9 +49,9 @@ uint16_t bookMinutesOnDay(const void* ctx, const uint16_t year, const uint8_t mo
 
 void BookStatsActivity::onEnter() {
   Activity::onEnter();
-  stats.load(bookPath.c_str(), /*withServerCopy=*/true);
+  historyUnreadable = !stats.load(bookPath.c_str(), /*withServerCopy=*/true);
   // As Insights shows it: with "All devices" on, every device's history of the book. Never saved.
-  if (statsSync::insightsAccountKey() != 0) {
+  if (!historyUnreadable && statsSync::insightsAccountKey() != 0) {
     bookactivity::Book everyDevice;
     std::vector<BookDay> otherDays;
     if (bookactivity::find(bookPath, everyDevice, otherDays)) stats.showEveryDevice(everyDevice.started, otherDays);
@@ -155,8 +155,8 @@ void BookStatsActivity::render(RenderLock&&) {
   char dateLine[64] = {};
 
   // Four zeroes and a blank calendar read as a bug; say there is nothing yet instead.
-  if (stats.getSessions() == 0 && stats.getDaysRead() == 0) {
-    const char* msg = tr(STR_NO_READING_STATS_YET);
+  if (historyUnreadable || (stats.getSessions() == 0 && stats.getDaysRead() == 0)) {
+    const char* msg = historyUnreadable ? tr(STR_READING_HISTORY_UNREADABLE) : tr(STR_NO_READING_STATS_YET);
     const int mw = renderer.getTextWidth(SMALL_FONT_ID, msg);
     renderer.drawText(SMALL_FONT_ID, cardX + (cardW - mw) / 2, y + 40, msg, true);
     maxScrollOffset = 0;
