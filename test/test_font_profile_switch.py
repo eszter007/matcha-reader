@@ -233,6 +233,12 @@ int main() {
     assert(s.ttfLoads + s.companionTtfLoads + s.fallbackManager_.loads == loads);
     s.use(r, "KanaTtf", LATIN);
     assert(!s.hasCompanion() && r.uiFont == TTF_UI_ID);
+    // As releaseAllResidentFonts() after a word lookup: the companion goes, the TTF stays loaded.
+    s.use(r, "KanaTtf", JAPANESE);
+    if (!s.fallbackManager_.name.empty()) s.fallbackManager_.unloadAll(r);
+    r.uiFont = 0;
+    s.use(r, "KanaTtf", LATIN);
+    assert(!s.hasCompanion() && r.uiFont == TTF_UI_ID);
     // The two profiles use the font at different sizes.
     s.use(r, "KanaTtf", JAPANESE);
     SETTINGS.fontPointSize = 18;

@@ -408,6 +408,7 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
   if (!ttfFamily_.empty() && ttfFamily_ != wantedFamily) unloadTtf(renderer);
   // Nothing changed: going on would unload a .cpfont companion to make room for this font.
   if (!registryWasDirty && ttf_ && ttfPointSize_ == SETTINGS.fontPointSize && registry_.findFamily(wantedFamily)) {
+    setupUiFallbacks(renderer);  // releaseAllResidentFonts() clears the mapping and leaves this font loaded
     return;
   }
 #endif
