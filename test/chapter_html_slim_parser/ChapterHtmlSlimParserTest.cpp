@@ -2109,6 +2109,29 @@ class ChapterTableBorderTest : public ChapterPagingTest {
   }
 };
 
+// An inline-block box is as wide as its text, also when the last word is enlarged.
+TEST_F(ChapterTableBorderTest, AnInlineBlockBoxHoldsAnEnlargedLastWord) {
+  makeParser("div { display: inline-block; border: 1px solid black; } span { font-size: 200%; }\n");
+  open("div");
+  text("a ");
+  open("span");
+  text("big");
+  close("span");
+  close("div");
+  finish();
+  ASSERT_EQ(count(TAG_PageBox), 1);
+  int right = 0;
+  int wordRight = 0;
+  for (const auto& element : pageObjects[0]->elements) {
+    if (element->getTag() == TAG_PageBox) right = element->xPos + static_cast<const PageBox&>(*element).getWidth();
+    if (element->getTag() == TAG_PageLine) {
+      const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+      wordRight = element->xPos + block.wordXpos(block.wordCount() - 1) + 3 * 8 * 2;  // "big" at double size
+    }
+  }
+  EXPECT_GE(right, wordRight);
+}
+
 TEST_F(ChapterTableBorderTest, BorderAttributeFramesEveryCell) {
   makeParser("");
   table("1");
