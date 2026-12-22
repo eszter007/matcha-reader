@@ -13,10 +13,18 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #if __has_include(<Arduino.h>)
 #include <Arduino.h>
+#endif
+// A HalFile is a Print, as in the firmware, in the tests that have a Print.h.
+#if __has_include(<Print.h>)
+#include <Print.h>
+#define HAL_FILE_BASE : public Print
+#else
+#define HAL_FILE_BASE
 #endif
 
 // Prefix for every path. ctest runs each test as its own process, so a test that writes relative
@@ -32,19 +40,23 @@ namespace HalFileTest {
 inline bool failNextWrite = false;
 inline bool failNextClose = false;
 inline bool failNextReplace = false;
+inline bool failNextWriteOpen = false;   // leaves an empty file, as an open that ran out of memory can
+inline std::string onlyFor;              // failNextWrite, failNextClose and failNextWriteOpen wait for a path ending so
 inline bool emptyOnFailedClose = false;  // the failed close also loses what was written
 inline int nextWriteTakes = -1;          // the next write stops after this many bytes; -1: never
 inline int readsUntilFailure = -1;       // -1: never
 inline int reads = 0;                    // HalFile::read() calls so far
 inline int seeksUntilFailure = -1;
-inline bool keepFailing = false;  // after the first failure too
-inline int failures = 0;          // reads and seeks that failed
+inline bool keepFailing = false;   // after the first failure too
+inline int failures = 0;           // reads and seeks that failed
+inline int closesWithoutOpen = 0;  // close() on a file that never opened, an assert in the firmware
 inline void reset() {
-  failNextWrite = failNextClose = failNextReplace = emptyOnFailedClose = false;
+  failNextWrite = failNextClose = failNextReplace = failNextWriteOpen = emptyOnFailedClose = false;
+  onlyFor.clear();
   nextWriteTakes = -1;
   readsUntilFailure = seeksUntilFailure = -1;
   keepFailing = false;
-  failures = 0;
+  failures = closesWithoutOpen = 0;
 }
 inline bool fails(int& callsLeft) {
   if (callsLeft < 0) return false;
@@ -58,30 +70,34 @@ inline bool fails(int& callsLeft) {
 }
 }  // namespace HalFileTest
 
-class HalFile {
+class HalFile HAL_FILE_BASE {
  public:
   HalFile() = default;
-  explicit HalFile(std::FILE* file) : file_(file) {}
-  HalFile(DIR* dir, std::string path) : dir_(dir), dirPath_(std::move(path)) {}
+  explicit HalFile(std::FILE* file) : file_(file), opened_(file != nullptr) {}
+  HalFile(DIR* dir, std::string path) : dir_(dir), dirPath_(std::move(path)), opened_(true) {}
   HalFile(HalFile&& other) noexcept { *this = std::move(other); }
   HalFile& operator=(HalFile&& other) noexcept {
-    close();
+    release();
     file_ = std::exchange(other.file_, nullptr);
     dir_ = std::exchange(other.dir_, nullptr);
     dirPath_ = std::move(other.dirPath_);
+    failing_ = other.failing_;
+    opened_ = std::exchange(other.opened_, false);
     return *this;
   }
   HalFile(const HalFile&) = delete;
   HalFile& operator=(const HalFile&) = delete;
-  ~HalFile() { close(); }
+  ~HalFile() { release(); }
 
   bool open(const char* path, const char* mode) {
     attach(std::fopen(path, mode));
+    failing_ = std::string_view(path).ends_with(HalFileTest::onlyFor);
     return file_ != nullptr;
   }
   void attach(std::FILE* file) {
-    close();
+    release();
     file_ = file;
+    opened_ = opened_ || file;
   }
 
   int read(void* buffer, size_t count) {
@@ -91,7 +107,7 @@ class HalFile {
   }
   int read() { return file_ ? std::fgetc(file_) : -1; }
   size_t write(const void* buffer, size_t count) {
-    if (HalFileTest::failNextWrite) {
+    if (HalFileTest::failNextWrite && failing_) {
       HalFileTest::failNextWrite = false;
       return 0;
     }
@@ -125,6 +141,7 @@ class HalFile {
   }
   size_t fileSize() const { return size(); }
   uint64_t fileSize64() const { return size(); }
+  uint32_t modificationTime() const { return 0; }
   int available() const {
     const size_t total = size();
     const size_t pos = position();
@@ -132,22 +149,20 @@ class HalFile {
   }
 
   bool close() {
-    if (dir_) closedir(dir_);
-    dir_ = nullptr;
-    if (!file_) return true;
-    if (HalFileTest::failNextClose && HalFileTest::emptyOnFailedClose) truncate(0);
-    const bool ok = std::fclose(file_) == 0;
-    file_ = nullptr;
-    if (HalFileTest::failNextClose) {
-      HalFileTest::failNextClose = false;
-      return false;
-    }
-    return ok;
+    if (!opened_) HalFileTest::closesWithoutOpen++;
+    return release();
   }
   bool isOpen() const { return file_ != nullptr; }
   explicit operator bool() const { return file_ || dir_; }
 
   bool isDirectory() const { return dir_ != nullptr; }
+  void rewindDirectory() {
+    if (dir_) rewinddir(dir_);
+  }
+  // Only for an entry from openNextFile().
+  size_t getName(char* name, const size_t size) const {
+    return static_cast<size_t>(std::snprintf(name, size, "%s", dirPath_.substr(dirPath_.rfind('/') + 1).c_str()));
+  }
   // The next entry of a folder from HalStorage::open(): files open for reading, folders as folders.
   HalFile openNextFile() {
     if (!dir_) return HalFile();
@@ -156,15 +171,36 @@ class HalFile {
       if (name == "." || name == "..") continue;
       const std::string full = dirPath_ + "/" + name;
       if (DIR* sub = opendir(full.c_str())) return HalFile(sub, full);
-      if (std::FILE* file = std::fopen(full.c_str(), "rb")) return HalFile(file);
+      if (std::FILE* file = std::fopen(full.c_str(), "rb")) {
+        HalFile opened(file);
+        opened.dirPath_ = full;
+        return opened;
+      }
     }
     return HalFile();
   }
 
  private:
+  bool release() {
+    if (dir_) closedir(dir_);
+    dir_ = nullptr;
+    if (!file_) return true;
+    const bool fail = HalFileTest::failNextClose && failing_;
+    if (fail && HalFileTest::emptyOnFailedClose) truncate(0);
+    const bool ok = std::fclose(file_) == 0;
+    file_ = nullptr;
+    if (fail) {
+      HalFileTest::failNextClose = false;
+      return false;
+    }
+    return ok;
+  }
+
   std::FILE* file_ = nullptr;
   DIR* dir_ = nullptr;
   std::string dirPath_;
+  bool failing_ = true;  // the path ends with HalFileTest::onlyFor
+  bool opened_ = false;
 };
 
 class HalStorage {
@@ -183,7 +219,15 @@ class HalStorage {
   bool openFileForRead(const char* module, const std::string& path, HalFile& file) {
     return openFileForRead(module, path.c_str(), file);
   }
-  bool openFileForWrite(const char*, const char* path, HalFile& file) { return openFile(path, "w+b", file); }
+  bool openFileForWrite(const char*, const char* path, HalFile& file) {
+    if (HalFileTest::failNextWriteOpen && std::string_view(path).ends_with(HalFileTest::onlyFor)) {
+      HalFileTest::failNextWriteOpen = false;
+      openFile(path, "w+b", file);
+      file = HalFile();
+      return false;
+    }
+    return openFile(path, "w+b", file);
+  }
   bool openFileForWrite(const char* module, const std::string& path, HalFile& file) {
     return openFileForWrite(module, path.c_str(), file);
   }
