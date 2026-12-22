@@ -3220,11 +3220,6 @@ std::optional<uint32_t> VerticalSection::getVisibleTextOffsetForPage(const int p
   return offset;
 }
 
-std::optional<int> VerticalSection::getPageForSavedText(const uint32_t offset, const int savedPage) const {
-  if (getVisibleTextOffsetForPage(savedPage) == offset) return savedPage;
-  return getPageForVisibleTextOffset(offset);
-}
-
 bool VerticalSection::loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const {
   out.clear();
   if (build_ || linkTableOffset_ == 0 || pageCount == 0) return false;

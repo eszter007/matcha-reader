@@ -33,6 +33,12 @@ class PagedChapter {
   // The last page that starts at or before `offset`. Several pages can start at the same offset, since images have no
   // characters: preferFirstAtOffset gives the first of them.
   virtual std::optional<int> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false) const = 0;
+  // The page for a place saved as a text offset and a page number. An image page has the offset of the text page after
+  // it, so `savedPage` wins while it still starts at the offset.
+  std::optional<int> getPageForSavedText(const uint32_t offset, const int savedPage) const {
+    if (getVisibleTextOffsetForPage(savedPage) == offset) return savedPage;
+    return getPageForVisibleTextOffset(offset);
+  }
   // The page of the element with this id, or nullopt if it is not laid out yet or not in the chapter.
   virtual std::optional<int> findAnchor(const std::string& anchor) const = 0;
   // pages[i] is the page of anchors[i], or -1 if it is not laid out yet or not in the chapter.

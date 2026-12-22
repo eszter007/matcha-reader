@@ -213,9 +213,6 @@ class VerticalSection final : public PagedChapter {
   bool abandonBuildKeepingPage(int pageIndex, VerticalPage& page);
   // The page a mid-build turn asked for and the build has not served yet, or -1.
   int pendingPageRequest() const { return buildPageRequest_.load(std::memory_order_relaxed); }
-  // The page for a place saved as a text offset and a page number. An image page has the offset of the
-  // text page after it, so `savedPage` wins while it still starts at the offset.
-  std::optional<int> getPageForSavedText(uint32_t offset, int savedPage) const;
   // Frees the single-page read cache (getPage()); the next getPage() reads the page again.
   void releasePageCache() const {
     loadedPage_ = VerticalPage();  // move-assigning an empty page frees its buffers

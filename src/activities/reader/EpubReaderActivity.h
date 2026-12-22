@@ -567,8 +567,6 @@ class EpubReaderActivity final : public ReaderActivity {
   void openTextSettingsFromPanel();
   // The text on the page on screen, empty for an image-only page.
   std::string currentPageText();
-  // The same for a horizontal chapter.
-  std::string horizontalPageText();
   // Dock tools: Contents, Text, Page and More open their panel; Translate runs straight away.
   void openTool(int tool);
   // Closes the overlay and runs an action that leaves the page (a screen, a popup, a dialog).
@@ -602,6 +600,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // reach: how far around text still counts, in half lines (1 = the usual half line).
   // unknown: set when the page could not be checked in time (it is still drawing); returns false then.
   bool textAtPoint(int x, int y, int reach = 1, bool* unknown = nullptr);
+  // Whether a highlight or clipping covers this point of the page.
+  bool onClipping(int x, int y);
   PageTapText tapText_;
   // Vertical pages: the same selection over character cells (ClipSelectionActivity, vertical form).
   void startVerticalClipSelection(int initialX, int initialY, int dragX, int dragY);

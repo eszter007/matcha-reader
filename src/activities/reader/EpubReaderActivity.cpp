@@ -571,20 +571,11 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
     placeToOpen.forgetLayout();
     // The page is a hint until the text position resolves.
     const auto target = PlaceToOpen::atText(sync.visibleTextOffset, std::max(0, sync.page), sync.totalPages);
-    if (useVerticalText()) {
-      if (verticalSection && !verticalLoading() && currentSpineIndex == sync.spineIndex) {
-        const auto page = verticalSection->getPageForSavedText(sync.visibleTextOffset, sync.page);
-        verticalSection->currentPage = page.value_or(std::max(0, sync.page));
-      } else {
-        moveTo(sync.spineIndex, target);
-      }
-      requestUpdate();
-      return;
-    }
-    if (section && currentSpineIndex == sync.spineIndex) {
+    if (chapter() && !verticalLoading() && useVerticalText() == verticalChapterSeen() &&
+        currentSpineIndex == sync.spineIndex) {
       // Already in this chapter and laid out: resolve straight away, no reload.
-      const auto page = section->getPageForVisibleTextOffset(sync.visibleTextOffset);
-      section->currentPage = page.value_or(std::max(0, sync.page));
+      const auto page = chapter()->getPageForSavedText(sync.visibleTextOffset, sync.page);
+      chapter()->currentPage = page.value_or(std::max(0, sync.page));
     } else {
       // Different chapter: reload and let render() build to the offset before drawing.
       moveTo(sync.spineIndex, target);
@@ -621,13 +612,11 @@ void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
 
   if (currentSpineIndex != targetSpineIndex || !chapter() || verticalLoading()) {
     moveTo(targetSpineIndex, PlaceToOpen::atPage(targetPage));
-  } else if (verticalSection && verticalSection->currentPage != targetPage) {
-    // A page saved under another layout can be past this chapter's end.
-    verticalSection->currentPage = std::max(0, std::min(targetPage, verticalSection->pageCount - 1));
-  } else if (section && section->currentPage != targetPage) {
-    // As above, but a section that is not complete lays out the rest on demand.
-    const int lastPage = section->mayHaveMorePages() ? targetPage : section->pageCount - 1;
-    section->currentPage = std::max(0, std::min(targetPage, lastPage));
+  } else if (chapter()->currentPage != targetPage) {
+    // A page saved under another layout can be past this chapter's end. A chapter that is not complete lays out the
+    // rest on demand.
+    const int lastPage = chapter()->mayHaveMorePages() ? targetPage : chapter()->pageCount - 1;
+    chapter()->currentPage = std::max(0, std::min(targetPage, lastPage));
   }
   requestUpdate();
 }
@@ -1170,12 +1159,7 @@ bool EpubReaderActivity::addBookmark() {
     std::optional<uint32_t> offset;
     {
       RenderLock lock(*this);  // one lock, so that the text and its offset are from the same layout
-      if (verticalSection) {
-        if (const VerticalPage* page = verticalSection->getPage())
-          pageText = PageTextExtractor::fromVerticalPage(*page);
-      } else {
-        pageText = horizontalPageText();
-      }
+      pageText = currentPageText();
       offset = visibleOffsetForPage(currentPage);
     }
     BookmarkEntry entry;

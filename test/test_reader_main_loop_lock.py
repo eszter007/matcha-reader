@@ -240,9 +240,13 @@ struct Chapter {
     return false;
   }
   int pageCount = 4;
-  std::optional<int> getPageForVisibleTextOffset(uint32_t) const {
+  std::optional<int> getPageForSavedText(uint32_t, int) const {
     needLock();
     return 1;
+  }
+  std::string getTextFromSectionFile() {
+    needLock();
+    return "text";
   }
 };
 using PagedChapter = Chapter;
@@ -711,7 +715,6 @@ struct EpubReaderActivity : Activity {
   }
   int bookPercentFor(const ChapterPosition&) const { return 25; }
   bool isAtEndOfBook() const { return false; }
-  std::string horizontalPageText() { return "text"; }  // takes the lock itself
   void requestVerticalBuildNotice() {}
   bool usesToolbarMenu() const { return false; }
   void discardOverlayPage() {}

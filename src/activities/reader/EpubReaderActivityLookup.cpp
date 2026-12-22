@@ -327,6 +327,19 @@ bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, 
   return page && textAt(renderer, *page, fontId, top, left, !useFurigana(), x, y, reach);
 }
 
+bool EpubReaderActivity::onClipping(const int x, const int y) {
+  if (!chapterSeen() || !CLIPPINGS.hasClippings()) return false;
+  // The render task may drop the chapter, and measuring may load glyphs that it reads.
+  RenderLock lock(*this);
+  if (verticalSection) {
+    const VerticalPage* page = verticalSection->getPage();
+    return page && clippings_.indexAt(*page, verticalClippingPage(), x, y) >= 0;
+  }
+  if (!section) return false;
+  const auto page = section->loadPage(section->currentPage);
+  return page && clippings_.indexAt(*page, horizontalClippingPage(), x, y) >= 0;
+}
+
 ClippingSource EpubReaderActivity::clippingSource(const uint16_t pageNumber, const uint16_t pageCount) const {
   std::string chapterTitle;
   const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
@@ -671,19 +684,13 @@ void EpubReaderActivity::openTranslationPanel() {
 }
 
 std::string EpubReaderActivity::currentPageText() {
-  if (verticalChapterSeen()) {
-    // getPage() faults the page into the section's SINGLE shared page slot, which the render task
-    // re-faults too. The lock must span every use of the returned pointer.
-    RenderLock lock(*this);
-    const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
+  // The render task can drop the chapter, and it loads pages into the one page slot of a vertical chapter: the lock
+  // spans every use of that page.
+  RenderLock lock(*this);
+  if (verticalSection) {
+    const VerticalPage* page = verticalSection->getPage();
     return page ? PageTextExtractor::fromVerticalPage(*page) : std::string();
   }
-  return horizontalPageText();
-}
-
-std::string EpubReaderActivity::horizontalPageText() {
-  // As in openDictionaryWordSelect().
-  RenderLock lock(*this);
   return section ? section->getTextFromSectionFile() : std::string();
 }
 

@@ -278,32 +278,10 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
       // A long press on highlighted text removes that clipping; anywhere else it looks the word up,
       // or, when a tap already does that, starts a clipping with the finger still down.
       // Buzzed while the finger is still down, so the reader feels when a hold took over from a tap.
-      if (horizontalChapterSeen() && CLIPPINGS.hasClippings()) {
-        bool onClipping = false;
-        {
-          // The render task may drop the section, and measuring may load glyphs that it reads.
-          RenderLock lock(*this);
-          const auto page = section ? section->loadPage(section->currentPage) : nullptr;
-          onClipping = page && clippings_.indexAt(*page, horizontalClippingPage(), pressX, pressY) >= 0;
-        }
-        if (onClipping) {
-          haptic_feedback::touchAction(/*longPress=*/true);
-          startClipSelection(pressX, pressY);
-          return true;
-        }
-      }
-      if (verticalChapterSeen() && CLIPPINGS.hasClippings()) {
-        bool onClipping = false;
-        {
-          RenderLock lock(*this);
-          const VerticalPage* vpage = verticalSection ? verticalSection->getPage() : nullptr;
-          onClipping = vpage && clippings_.indexAt(*vpage, verticalClippingPage(), pressX, pressY) >= 0;
-        }
-        if (onClipping) {
-          haptic_feedback::touchAction(/*longPress=*/true);
-          startClipSelection(pressX, pressY);
-          return true;
-        }
+      if (onClipping(pressX, pressY)) {
+        haptic_feedback::touchAction(/*longPress=*/true);
+        startClipSelection(pressX, pressY);
+        return true;
       }
       if (tapLooksUp) {
         if (textAtPoint(pressX, pressY)) {
