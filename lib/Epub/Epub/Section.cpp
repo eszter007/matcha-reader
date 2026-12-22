@@ -332,6 +332,7 @@ constexpr uint32_t PARAGRAPH_LUT_SLOT = ANCHOR_MAP_SLOT + sizeof(uint32_t);
 constexpr uint32_t LIST_ITEM_LUT_SLOT = PARAGRAPH_LUT_SLOT + sizeof(uint32_t);
 constexpr uint32_t VISIBLE_LUT_SLOT = LIST_ITEM_LUT_SLOT + sizeof(uint32_t);
 constexpr uint32_t HEADER_SIZE = VISIBLE_LUT_SLOT + sizeof(uint32_t);
+static_assert(HEADER_SIZE == 51, "The header changed: raise SECTION_FILE_VERSION");
 }  // namespace
 
 // Out-of-line so the unique_ptr<ChapterHtmlSlimParser> in BuildContext can be

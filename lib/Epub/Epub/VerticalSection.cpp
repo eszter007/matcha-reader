@@ -2784,6 +2784,9 @@ constexpr uint32_t headerFieldBytes() {
 
 // The page count and what follows it in the header are written last, by a seek back to here.
 constexpr uint32_t PAGE_COUNT_SLOT = sizeof(VSECTION_FILE_VERSION) + headerFieldBytes();
+// Behind the slot: the page count, the index offset and the two text totals.
+constexpr uint32_t HEADER_SIZE = PAGE_COUNT_SLOT + sizeof(uint16_t) + 3 * sizeof(uint32_t);
+static_assert(HEADER_SIZE == 32, "The header changed: raise VSECTION_FILE_VERSION");
 
 }  // namespace
 
