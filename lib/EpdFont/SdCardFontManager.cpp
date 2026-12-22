@@ -108,16 +108,14 @@ int SdCardFontManager::loadFamilyExtraSize(const SdCardFontFamilyInfo& family, G
 
   // Reuse an already-loaded font of the same size (e.g. when a reader size
   // happens to match a UI size) instead of double-loading the file.
-  for (const auto& lf : loaded_) {
-    if (lf.size == pointSize) return lf.fontId;
-  }
-
-  return loadFile(family, *file, renderer);
+  const int resident = fontIdForSize(pointSize);
+  return resident != 0 ? resident : loadFile(family, *file, renderer);
 }
 
-bool SdCardFontManager::hasSize(const uint8_t pointSize) const {
-  return std::any_of(loaded_.begin(), loaded_.end(),
-                     [pointSize](const LoadedFont& lf) { return lf.size == pointSize; });
+int SdCardFontManager::fontIdForSize(const uint8_t pointSize) const {
+  const auto it =
+      std::find_if(loaded_.begin(), loaded_.end(), [pointSize](const LoadedFont& lf) { return lf.size == pointSize; });
+  return it == loaded_.end() ? 0 : it->fontId;
 }
 
 void SdCardFontManager::unloadExtras(GfxRenderer& renderer) {
@@ -156,12 +154,6 @@ void SdCardFontManager::unloadAll(GfxRenderer& renderer) {
   // the built-in fallback after a JP book's companion was unloaded on entering
   // a Latin book. removeFont() already erases both the font map and the
   // sdCardFonts_ streaming entry for each id this manager owns.
-  // Drop UI CJK fallbacks before the SD fonts they point at are freed.
-  renderer.clearFallbackFonts();
-  unloadFonts(renderer);
-}
-
-void SdCardFontManager::unloadFonts(GfxRenderer& renderer) {
   for (auto& lf : loaded_) {
     renderer.removeFont(lf.fontId);
     // The companion slot (renderer and font cache) is re-pointed only by the caller's next

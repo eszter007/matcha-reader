@@ -276,7 +276,7 @@ class SdCardFontSystem {
   // Families to try as the CJK companion, best match first.
   std::vector<const SdCardFontFamilyInfo*> companionCandidates(const std::string& selected) const;
   // True when `fam` now serves as the companion. False when it fails to load or lacks CJK or Latin.
-  bool tryCompanion(GfxRenderer& renderer, const SdCardFontFamilyInfo& fam, uint8_t loadPt, bool selectedHasCjk);
+  bool tryCompanion(GfxRenderer& renderer, const SdCardFontFamilyInfo& fam, uint8_t loadPt);
   void updateGlobalFallback(GfxRenderer& renderer);
   bool loadedFamilyCovers(const SdCardFontManager& mgr, const std::string& name, uint32_t cp) const;
   // The script the companion is wanted for: the open book's, else the UI's, else the one a Chinese
@@ -285,12 +285,17 @@ class SdCardFontSystem {
   // The codepoint a face must carry to count as covering that script.
   uint32_t cjkProbe() const { return cjk::probeCodepoint(activeCjkScript()); }
   bool cjkFallbackNeeded() const { return activeCjkScript() != CjkScript::None; }
-  // Register a loaded family's UI point sizes as the size-matched fallback of each built-in UI
-  // font, so list rows draw its glyphs at their own size rather than at the reader's.
-  void registerUiSizes(SdCardFontManager& mgr, const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
-  // Send every UI font to the companion's resident font (loaded at pointSize), scaled to the UI
-  // font's own size.
-  void lendCompanionToUiFonts(GfxRenderer& renderer, int sdFontId, uint8_t pointSize);
+  // Send each UI font to the loaded font that draws what the built-in lacks, at the UI font's size,
+  // or to none. Call it after every load and unload, and never while the render task may be drawing.
+  void updateUiFallbacks(GfxRenderer& renderer);
+  // Where the UI fonts get the glyphs of a selected .cpfont family: nowhere (it has no more scripts
+  // than the built-ins), its reader size scaled, or its own cuts at the UI sizes.
+  enum class UiGlyphs : uint8_t { None, ReaderSize, OwnSizes };
+  UiGlyphs selectedUiGlyphs(const GfxRenderer& renderer) const;
+  // Load the UI sizes of the selected .cpfont family, or unload them when its reader size serves the
+  // UI. Safe to call repeatedly: sizes already loaded are kept.
+  void loadUiSizes(GfxRenderer& renderer);
+  uint8_t companionPointSize() const;
 
   SdCardFontManager fallbackManager_;
   // The other Chinese script's cut, loaded for a dictionary session (see loadLookupVariant).
@@ -309,13 +314,6 @@ class SdCardFontSystem {
   void handleMissingFamily() const;
   // Re-scan when another task marked the registry dirty. True when it did.
   bool rediscoverIfDirty();
-  // Load the active SD family at the built-in UI point sizes and register each
-  // as a size-matched script fallback for the corresponding UI font, so book
-  // titles/list rows in scripts the built-ins lack (CJK, Greek, Cyrillic, ...)
-  // render at the same size as the surrounding Latin UI text. No-op when no SD
-  // family is loaded. Safe to call repeatedly (sizes already loaded are
-  // reused).
-  void setupUiFallbacks(GfxRenderer& renderer);
 
 #if CROSSPOINT_VECTOR_FONTS
   // --- Vector (.ttf/.otf) font path (FreeInkFont via TtfEpdFont) -------------
@@ -326,11 +324,10 @@ class SdCardFontSystem {
                      bool setupFallbacks = true);
   // Unregister + free the active TTF font (and its UI-size fallbacks), if any.
   void unloadTtf(GfxRenderer& renderer);
-  // Register the loaded TTF at each built-in UI size as a script fallback, so UI
-  // text (book titles, list rows, menus, status bar) in scripts the built-in
-  // fonts lack renders in the chosen TTF. Mirrors setupUiFallbacks for .cpfont.
-  void setupTtfUiFallbacks(GfxRenderer& renderer);
-  void clearTtfUiFallbacks(GfxRenderer& renderer);
+  // Load the TTF at each built-in UI size, so UI text (book titles, list rows, menus,
+  // status bar) in scripts the built-in fonts lack renders in the chosen TTF.
+  void loadTtfUiSizes(GfxRenderer& renderer);
+  void unloadTtfUiSizes(GfxRenderer& renderer);
   // Style source arrays hold 4 entries: 0=regular (required), 1=bold,
   // 2=italic, 3=bold-italic. The reader and UI can share the same slot.
   struct TtfSource;
@@ -398,15 +395,14 @@ class SdCardFontSystem {
     bool nonCjkFirst = false;
   };
   LookupFallbackSaved lookupFallbackSaved_[2];
-  // UI fonts lent the lookup panel's companion size for the session (see ensureWordLookupFallback).
-  // and what each was mapped to before, restored when the session ends. One per UI font.
-  bool lookupUiLent_ = false;
-  struct UiMapping {
+  // One font serving every UI size, scaled. latinPointSize: the size of the built-in it takes Latin from.
+  struct SharedUiFont {
     int fontId = 0;
-    uint16_t scale = 256;
-    uint16_t nonCjkScale = 256;
+    uint8_t pointSize = 0;
+    uint8_t latinPointSize = 0;
   };
-  UiMapping lookupUiPrevious_[3];
+  // The companion font lent to the UI fonts for the lookup session (see ensureWordLookupFallback).
+  SharedUiFont lookupUi_;
   // A custom UI font in the UI font slots (see applyUiFont).
   SdCardFontManager uiCpfonts_;
   const EpdFontFamily* builtinUiFonts_[3] = {};

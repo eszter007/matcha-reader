@@ -369,10 +369,6 @@ class GfxRenderer {
     const auto it = faceScales_.find(fontId);
     return it == faceScales_.end() ? FaceScale{} : it->second;
   }
-  void clearFallbackFonts() {
-    fallbackFontMap_.clear();
-    fallbackScaleMap_.clear();
-  }
   void clearFallbackFont(int primaryFontId) {
     fallbackFontMap_.erase(primaryFontId);
     fallbackScaleMap_.erase(primaryFontId);
@@ -380,11 +376,6 @@ class GfxRenderer {
   FallbackScale fallbackScaleFor(int primaryFontId) const {
     const auto it = fallbackScaleMap_.find(primaryFontId);
     return it == fallbackScaleMap_.end() ? FallbackScale{} : it->second;
-  }
-  // The fallback font id registered for a primary, 0 when none.
-  int fallbackFontFor(int primaryFontId) const {
-    const auto it = fallbackFontMap_.find(primaryFontId);
-    return it == fallbackFontMap_.end() ? 0 : it->second;
   }
 
   // Ensure SD card font glyph data is loaded for the given text. Called from layout code

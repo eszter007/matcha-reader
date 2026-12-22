@@ -121,13 +121,7 @@ bool BookFonts::usableIn(const Epub& epub) {
 uint32_t BookFonts::load(const Epub& epub, GfxRenderer& renderer, const uint8_t pointSize, const int readerFontId) {
   const uint32_t want =
       fnv(fnv(fnvString(2166136261u, epub.getPath()), pointSize), static_cast<uint32_t>(readerFontId));
-  if (want == loadedFor_) {
-    // The SD font system clears every fallback when it reloads; put ours back.
-    for (const auto& family : families_) {
-      if (family && readerFontId != 0) renderer.setFallbackFont(family->fontId, readerFontId);
-    }
-    return signature_;
-  }
+  if (want == loadedFor_) return signature_;
   unload(renderer);
   // Attempted once per book, size and fallback: a font that cannot load now is retried when the
   // book is opened again, not on every page.
@@ -236,6 +230,7 @@ void BookFonts::unload(GfxRenderer& renderer) {
     if (!family) continue;
     renderer.unregisterTtfFont(family->fontId);
     renderer.removeFont(family->fontId);
+    renderer.clearFallbackFont(family->fontId);
     family.reset();
   }
   signature_ = 0;

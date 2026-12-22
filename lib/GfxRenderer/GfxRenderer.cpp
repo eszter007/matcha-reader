@@ -446,7 +446,7 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
   const EpdFontFamily& fallback = fallbackIt->second;
   // Redirecting is all-or-nothing: every glyph is then looked up in the fallback family. What
   // that family lacks (a CJK-only SD font has no Latin) must land on a SIZE-MATCHED next stop,
-  // which SdCardFontSystem::registerUiFallbacks wires up -- without it the miss falls through
+  // which SdCardFontSystem::loadUiSizes wires up -- without it the miss falls through
   // to the global fallback, the companion loaded at the reader's point size, and a 12pt string
   // draws part of itself at 14pt.
   // A non-CJK gap is worth redirecting too -- the IPA in a dictionary pronunciation is the case

@@ -176,7 +176,7 @@ void snapFontPointSizeTo(const uint8_t availablePointSize) {
 // Built-in UI fonts and their physical point sizes (at 150 DPI, matching the
 // SD-font converter). Each is paired with a same-size SD fallback so UI text
 // in scripts the built-ins lack (CJK, Greek, Cyrillic, ...) matches the
-// surrounding Latin. See SdCardFontSystem::setupUiFallbacks.
+// surrounding Latin. See SdCardFontSystem::updateUiFallbacks.
 struct UiFontSize {
   int fontId;
   uint8_t pointSize;
@@ -189,7 +189,7 @@ constexpr UiFontSize kUiFontSizes[] = {
 // The size a companion is loaded at when only the UI needs it: the largest UI size, and the
 // smallest the CJK cuts ship.
 constexpr uint8_t UI_FALLBACK_POINT_SIZE = 12;
-static_assert(std::size(kUiFontSizes) == 3, "SdCardFontSystem::lookupUiPrevious_ holds one entry per UI font");
+static_assert(std::size(kUiFontSizes) == 3, "SdCardFontSystem::builtinUiFonts_ holds one entry per UI font");
 
 }  // namespace
 
@@ -216,6 +216,7 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
 
   ensureCjkFallback(renderer, SETTINGS.fontPointSize);
   updateGlobalFallback(renderer);
+  updateUiFallbacks(renderer);
 
   // The optional UI faces must fit alongside the saved reader font.
   applyUiFont(renderer, SETTINGS.uiFontFamilyName);
@@ -300,6 +301,7 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer, [[maybe_unused]] cons
   ensureSelectedLoaded(renderer, registryWasDirty);
   ensureCjkFallback(renderer, SETTINGS.fontPointSize);
   updateGlobalFallback(renderer);
+  updateUiFallbacks(renderer);
 
 #if CROSSPOINT_VECTOR_FONTS
   if (retryUnavailable && uiFontRecoveryPending_) {
@@ -408,7 +410,6 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
   if (!ttfFamily_.empty() && ttfFamily_ != wantedFamily) unloadTtf(renderer);
   // Nothing changed: going on would unload a .cpfont companion to make room for this font.
   if (!registryWasDirty && ttf_ && ttfPointSize_ == SETTINGS.fontPointSize && registry_.findFamily(wantedFamily)) {
-    setupUiFallbacks(renderer);  // releaseAllResidentFonts() clears the mapping and leaves this font loaded
     return;
   }
 #endif
@@ -457,9 +458,8 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
       // Vector (.ttf/.otf) families load through the FreeInkFont path. The .cpfont manager
       // below rejects them ("Invalid magic bytes") and the failure branch would clear the
       // user's selection on every boot; loadTtfFamily keeps it on transient failures and
-      // registers the UI fallbacks itself.
+      // loads the UI sizes itself.
       loadTtfFamily(*family, renderer, registryWasDirty);
-      setupUiFallbacks(renderer);  // a new size keeps the UI sizes, but the companion's unload cleared the mapping
       return;
     }
 #endif
@@ -471,7 +471,7 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
           std::find(rowSizes.begin(), rowSizes.end(), SETTINGS.fontPointSize) == rowSizes.end()) {
         snapFontPointSizeTo(manager_.currentPointSize());
       }
-      setupUiFallbacks(renderer);
+      loadUiSizes(renderer);
       LOG_DBG("SDFS", "Loaded SD font family: %s", wantedFamily.c_str());
     } else {
       LOG_ERR("SDFS", "Failed to load SD font family: %s%s", wantedFamily.c_str(),
@@ -495,29 +495,13 @@ void SdCardFontSystem::ensureSelectedLoaded(GfxRenderer& renderer, const bool re
   }
 }
 
-void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
-  const std::string& familyName = manager_.currentFamilyName();
-  if (familyName.empty()) {
-#if CROSSPOINT_VECTOR_FONTS
-    // A vector family keeps its UI sizes loaded; only the mapping can be gone.
-    for (size_t i = 0; i < ttfUi_.size(); ++i) {
-      for (const auto& ui : kUiFontSizes) {
-        if (ui.pointSize == ttfUi_[i]->pointSize()) renderer.setFallbackFont(ui.fontId, ttfUiIds_[i]);
-      }
-    }
-#endif
-    return;
-  }
-
-  const auto* family = registry_.findFamily(familyName);
-  if (!family) return;
-
+SdCardFontSystem::UiGlyphs SdCardFontSystem::selectedUiGlyphs(const GfxRenderer& renderer) const {
   // Probe the already-loaded reader-size font before paying for the UI sizes:
   // resolveTextFontId only redirects on codepoints the built-in UI fonts lack,
   // so a family with no coverage beyond theirs can never act as a fallback and
   // its UI sizes would be dead weight in RAM.
-  const auto readerIt = renderer.getFontMap().find(manager_.getFontId(familyName));
-  if (readerIt == renderer.getFontMap().end()) return;
+  const auto readerIt = renderer.getFontMap().find(manager_.getFontId(manager_.currentFamilyName()));
+  if (readerIt == renderer.getFontMap().end()) return UiGlyphs::None;
   // One representative codepoint per script the built-in fonts may lack,
   // matching the non-Latin interval presets the SD-font converter ships
   // (docs/sd-card-fonts.md).
@@ -548,10 +532,7 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
   hasFallbackScript = hasFallbackScript ||
                       std::any_of(std::begin(indic::SCRIPTS), std::end(indic::SCRIPTS),
                                   [&](const indic::ScriptInfo& s) { return readerIt->second.hasCodepoint(s.probe); });
-  if (!hasFallbackScript) {
-    LOG_DBG("SDFS", "%s has no fallback-script coverage - skipping UI fallback sizes", familyName.c_str());
-    return;
-  }
+  if (!hasFallbackScript) return UiGlyphs::None;
 
   // Each extra size of a CJK family is another 12-27 KB of resident tables, three of them for the
   // UI rows. In a book the page build needs that heap (it aborted with 7 KB free); on Home a cover
@@ -559,63 +540,101 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
   // A family without CJK keeps real UI cuts: its tables are small.
   const bool cjkFamily = readerIt->second.hasCodepoint(0x4E00) || readerIt->second.hasCodepoint(0x3042) ||
                          readerIt->second.hasCodepoint(0xAC00);
-  if (cjkScript_ != CjkScript::None || cjkFamily) {
-    if (manager_.extraCount() > 0) {
-      const uint32_t freeBefore = ESP.getFreeHeap();
-      const size_t extras = manager_.extraCount();
-      manager_.unloadExtras(renderer);
-      LOG_DBG("SDFS", "Dropped %u UI sizes of %s (free %u -> %u)", static_cast<unsigned>(extras), familyName.c_str(),
-              static_cast<unsigned>(freeBefore), static_cast<unsigned>(ESP.getFreeHeap()));
-    }
-    lendCompanionToUiFonts(renderer, manager_.getFontId(familyName), manager_.currentPointSize());
-    return;
-  }
-
-  registerUiSizes(manager_, *family, renderer);
+  return cjkScript_ != CjkScript::None || cjkFamily ? UiGlyphs::ReaderSize : UiGlyphs::OwnSizes;
 }
 
-void SdCardFontSystem::registerUiSizes(SdCardFontManager& mgr, const SdCardFontFamilyInfo& family,
-                                       GfxRenderer& renderer) {
+void SdCardFontSystem::loadUiSizes(GfxRenderer& renderer) {
+  const std::string& familyName = manager_.currentFamilyName();
+  const auto* family = familyName.empty() ? nullptr : registry_.findFamily(familyName);
+  if (!family) return;
+
+  switch (selectedUiGlyphs(renderer)) {
+    case UiGlyphs::None:
+      LOG_DBG("SDFS", "%s has no fallback-script coverage - skipping UI fallback sizes", familyName.c_str());
+      return;
+    case UiGlyphs::ReaderSize:
+      if (manager_.extraCount() > 0) {
+        const uint32_t freeBefore = ESP.getFreeHeap();
+        const size_t extras = manager_.extraCount();
+        manager_.unloadExtras(renderer);
+        LOG_DBG("SDFS", "Dropped %u UI sizes of %s (free %u -> %u)", static_cast<unsigned>(extras), familyName.c_str(),
+                static_cast<unsigned>(freeBefore), static_cast<unsigned>(ESP.getFreeHeap()));
+      }
+      return;
+    case UiGlyphs::OwnSizes:
+      break;
+  }
   for (size_t i = 0; i < std::size(kUiFontSizes); ++i) {
     const auto& ui = kUiFontSizes[i];
-    const int sdFontId = mgr.loadFamilyExtraSize(family, renderer, ui.pointSize);
-    if (sdFontId != 0) {
-      renderer.setFallbackFont(ui.fontId, sdFontId);
-      // ...and give that SD font the built-in family of the SAME size as its own next stop.
-      // Redirecting a string here is all-or-nothing, so whatever the SD font lacks (a CJK-only
-      // family like UDDigiKyokasho has no Latin) would otherwise fall through to the global
-      // fallback -- the companion loaded at the READER's point size. Device case: a 12pt Home
-      // title drew its kanji at 12pt and the ASCII "11" beside them at 14pt from a third
-      // typeface. With this, the miss lands on the matching built-in instead.
-      // Not the renderer's own entry for the UI font: applyUiFont() replaces that one.
-      renderer.setFamilyFallback(sdFontId, builtinUiFonts_[i]);
-    } else {
-      LOG_DBG("SDFS", "No %u pt SD glyphs for UI fallback in %s", ui.pointSize, family.name.c_str());
+    const int sdFontId = manager_.loadFamilyExtraSize(*family, renderer, ui.pointSize);
+    if (sdFontId == 0) {
+      LOG_DBG("SDFS", "No %u pt SD glyphs for UI fallback in %s", ui.pointSize, familyName.c_str());
+      continue;
     }
+    // Give that SD font the built-in family of the SAME size as its own next stop.
+    // Redirecting a string here is all-or-nothing, so whatever the SD font lacks (a CJK-only
+    // family like UDDigiKyokasho has no Latin) would otherwise fall through to the global
+    // fallback -- the companion loaded at the READER's point size. Device case: a 12pt Home
+    // title drew its kanji at 12pt and the ASCII "11" beside them at 14pt from a third
+    // typeface. With this, the miss lands on the matching built-in instead.
+    // Not the renderer's own entry for the UI font: applyUiFont() replaces that one.
+    renderer.setFamilyFallback(sdFontId, builtinUiFonts_[i]);
   }
 }
 
-void SdCardFontSystem::lendCompanionToUiFonts(GfxRenderer& renderer, const int sdFontId, const uint8_t pointSize) {
-  // The companion, or a selected CJK family, is resident at ONE size -- the reader's in a book,
-  // 12 pt for the UI alone -- and the CJK cuts ship nothing below 12 pt. Unmapped, an 8 or 10 pt UI font takes each
-  // glyph the built-in subset lacks from the global fallback at that size: a Chinese title, a
-  // menu row or a rare kanji in a chapter name draws half its characters larger than the rest.
-  // So every UI font is sent to the resident font, scaled to its own size: no second table in
-  // RAM, and one size across the string.
-  if (sdFontId == 0 || pointSize == 0) return;
+void SdCardFontSystem::updateUiFallbacks(GfxRenderer& renderer) {
+  // Worked out from what is loaded, like updateGlobalFallback(), so no load or unload has to repair it.
+  const std::string* selected = &manager_.currentFamilyName();
+#if CROSSPOINT_VECTOR_FONTS
+  if (selected->empty() && ttf_) selected = &ttfFamily_;
+#endif
+  // One resident font for every UI size, or else the selected font's own UI sizes.
+  SharedUiFont shared;
+  bool ownSizes = false;
+  if (lookupUi_.fontId != 0 && renderer.getFontMap().count(lookupUi_.fontId) != 0) {
+    shared = lookupUi_;
+  } else if (companionFontId() != 0 && (selected->empty() || !loadedFamilyCovers(manager_, *selected, cjkProbe()))) {
+    // The selected family serves the UI itself when it can draw the script; a built-in face or a
+    // Latin-only one (Literata) leaves the UI's hanzi to the companion.
+    shared = {companionFontId(), companionPointSize(), companionPointSize()};
+  } else if (!manager_.currentFamilyName().empty()) {
+    const UiGlyphs glyphs = selectedUiGlyphs(renderer);
+    ownSizes = glyphs == UiGlyphs::OwnSizes;
+    if (glyphs == UiGlyphs::ReaderSize) {
+      shared = {manager_.getFontId(*selected), manager_.currentPointSize(), manager_.currentPointSize()};
+    }
+  }
+
   for (const auto& ui : kUiFontSizes) {
-    const auto scale = static_cast<uint16_t>(ui.pointSize * 256u / pointSize);
-    renderer.setFallbackFont(ui.fontId, sdFontId, scale, scale);
+    // The shared font has the reader's size in a book, 12 pt for the UI alone, and the CJK cuts ship
+    // nothing below 12 pt: draw it scaled to the UI font's size. Unmapped, an 8 or 10 pt UI font takes
+    // each glyph the built-in subset lacks from the global fallback at that size: a Chinese title, a
+    // menu row or a rare kanji in a chapter name draws half its characters larger than the rest.
+    if (shared.fontId != 0 && shared.pointSize != 0) {
+      renderer.setFallbackFont(ui.fontId, shared.fontId, static_cast<uint16_t>(ui.pointSize * 256u / shared.pointSize),
+                               static_cast<uint16_t>(ui.pointSize * 256u / shared.latinPointSize));
+      continue;
+    }
+    int id = ownSizes ? manager_.fontIdForSize(ui.pointSize) : 0;
+#if CROSSPOINT_VECTOR_FONTS
+    for (size_t i = 0; i < ttfUi_.size(); ++i) {
+      if (ttfUi_[i]->pointSize() == ui.pointSize) id = ttfUiIds_[i];
+    }
+#endif
+    if (id != 0) {
+      renderer.setFallbackFont(ui.fontId, id);
+    } else {
+      renderer.clearFallbackFont(ui.fontId);
+    }
   }
 }
 
 void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
 #if CROSSPOINT_VECTOR_FONTS
-  // A streamed TTF keeps its file open. releaseAllResidentFonts() below then takes the companion
-  // out of the global fallback.
+  // A streamed TTF keeps its file open. releaseAllResidentFonts() below then takes both out of the
+  // fallbacks.
   unloadTtf(renderer);
   unloadCompanionTtf(renderer);
-  renderer.clearFallbackFonts();
 #endif
   releaseAllResidentFonts(renderer);
   applyUiFont(renderer, "");
@@ -655,8 +674,7 @@ bool SdCardFontSystem::applyUiFont(GfxRenderer& renderer, const char* want) {
   unloadUiTtf(renderer);
   uiTtfFailed_.store(false, std::memory_order_relaxed);
 #endif
-  // unloadFonts(), not unloadAll(): that would also clear the renderer's UI fallback mappings.
-  uiCpfonts_.unloadFonts(renderer);
+  uiCpfonts_.unloadAll(renderer);
   activeUiFontName_[0] = '\0';
   if (*want) {
     const auto* family = registry_.findFamily(want);
@@ -680,7 +698,7 @@ bool SdCardFontSystem::applyUiFont(GfxRenderer& renderer, const char* want) {
     unloadUiTtf(renderer);
     uiTtfFailed_.store(false, std::memory_order_relaxed);
 #endif
-    uiCpfonts_.unloadFonts(renderer);
+    uiCpfonts_.unloadAll(renderer);
   }
   restoreBuiltinUiFonts(renderer);
   return *want == '\0';
@@ -703,15 +721,9 @@ void SdCardFontSystem::rememberLookupMapping(const int primaryFontId, const int 
 
 void SdCardFontSystem::lendUiFontsForLookup(GfxRenderer& renderer, const int sdFontId, const uint8_t pointSize,
                                             const uint8_t latinPointSize) {
-  if (lookupUiLent_) return;
-  for (size_t i = 0; i < std::size(kUiFontSizes); i++) {
-    const auto& ui = kUiFontSizes[i];
-    const auto previous = renderer.fallbackScaleFor(ui.fontId);
-    lookupUiPrevious_[i] = {renderer.fallbackFontFor(ui.fontId), previous.cjk, previous.nonCjk};
-    renderer.setFallbackFont(ui.fontId, sdFontId, static_cast<uint16_t>(ui.pointSize * 256u / pointSize),
-                             static_cast<uint16_t>(ui.pointSize * 256u / latinPointSize));
-  }
-  lookupUiLent_ = true;
+  if (lookupUi_.fontId != 0) return;
+  lookupUi_ = {sdFontId, pointSize, latinPointSize};
+  updateUiFallbacks(renderer);
 }
 
 void SdCardFontSystem::borrowFamilyFallbackForLookup(GfxRenderer& renderer, const int sdFontId,
@@ -780,7 +792,7 @@ void SdCardFontSystem::ensureWordLookupFonts(GfxRenderer& renderer, const int pr
     }
   }
 
-  const bool wasResident = mgr.hasSize(pointSize);
+  const bool wasResident = mgr.fontIdForSize(pointSize) != 0;
   const int sdFontId = mgr.loadFamilyExtraSize(*family, renderer, pointSize);
   if (sdFontId == 0) {
     // No cut at the panel's size on the card: draw the resident reader size scaled to it, as the
@@ -847,7 +859,7 @@ void SdCardFontSystem::loadLookupVariant(GfxRenderer& renderer, const uint8_t po
   }
   const auto it = renderer.getFontMap().find(variantManager_.getFontId(variant->name));
   if (it == renderer.getFontMap().end()) {
-    variantManager_.unloadFonts(renderer);
+    variantManager_.unloadAll(renderer);
     return;
   }
   EpdFontFamily::setVariantFallback(&it->second);
@@ -857,7 +869,7 @@ void SdCardFontSystem::loadLookupVariant(GfxRenderer& renderer, const uint8_t po
 void SdCardFontSystem::unloadLookupVariant(GfxRenderer& renderer) {
   if (variantManager_.currentFamilyName().empty()) return;
   EpdFontFamily::setVariantFallback(nullptr);  // before the font it points at is freed
-  variantManager_.unloadFonts(renderer);
+  variantManager_.unloadAll(renderer);
 }
 
 void SdCardFontSystem::releaseWordLookupFallback(GfxRenderer& renderer) {
@@ -869,17 +881,7 @@ void SdCardFontSystem::releaseWordLookupFallback(GfxRenderer& renderer) {
   if (HalMemory::getPsramHeap().totalBytes == 0) releaseTtfLookup(renderer);
 #endif
   lookupVariantTried_ = false;
-  if (lookupUiLent_) {
-    for (size_t i = 0; i < std::size(kUiFontSizes); i++) {
-      if (lookupUiPrevious_[i].fontId != 0) {
-        renderer.setFallbackFont(kUiFontSizes[i].fontId, lookupUiPrevious_[i].fontId, lookupUiPrevious_[i].scale,
-                                 lookupUiPrevious_[i].nonCjkScale);
-      } else {
-        renderer.clearFallbackFont(kUiFontSizes[i].fontId);
-      }
-    }
-    lookupUiLent_ = false;
-  }
+  lookupUi_ = {};
   for (auto& saved : lookupFallbackSaved_) {
     // A font this session loaded is unloaded below; one that was resident gets its fallback back.
     if (saved.sdFontId != 0) renderer.setFamilyFallback(saved.sdFontId, saved.fallback, saved.nonCjkFirst);
@@ -893,6 +895,7 @@ void SdCardFontSystem::releaseWordLookupFallback(GfxRenderer& renderer) {
     if (extra.loaded) (extra.companion ? fallbackManager_ : manager_).unloadExtra(extra.sdFontId, renderer);
     extra = {};
   }
+  updateUiFallbacks(renderer);
 }
 
 int SdCardFontSystem::effectiveReaderFontId(const CjkScript script) const {
@@ -1191,8 +1194,7 @@ std::vector<const SdCardFontFamilyInfo*> SdCardFontSystem::companionCandidates(c
   return candidates;
 }
 
-bool SdCardFontSystem::tryCompanion(GfxRenderer& renderer, const SdCardFontFamilyInfo& fam, const uint8_t loadPt,
-                                    const bool selectedHasCjk) {
+bool SdCardFontSystem::tryCompanion(GfxRenderer& renderer, const SdCardFontFamilyInfo& fam, const uint8_t loadPt) {
   // Which size the companion will actually be asked for: findNearestSize() may land below the
   // point size the picker offered, which is the difference between a size change taking effect
   // and silently doing nothing.
@@ -1201,16 +1203,11 @@ bool SdCardFontSystem::tryCompanion(GfxRenderer& renderer, const SdCardFontFamil
           want ? want->pointSize : 0);
 #if CROSSPOINT_VECTOR_FONTS
   if (fam.vector) {
-    if (companionTtf_ && companionTtfFamily_ == fam.name && companionTtfPointSize_ == loadPt) {
-      // Unloading the previously selected font cleared the UI mappings.
-      if (!selectedHasCjk) lendCompanionToUiFonts(renderer, companionTtfFontId_, loadPt);
-      return true;
-    }
+    if (companionTtf_ && companionTtfFamily_ == fam.name && companionTtfPointSize_ == loadPt) return true;
     if (!fallbackManager_.currentFamilyName().empty()) fallbackManager_.unloadAll(renderer);
     if (loadCompanionTtf(fam, renderer, loadPt) && companionTtf_->coversCodepoint(cjkProbe()) &&
         companionTtf_->coversCodepoint('a')) {
       LOG_DBG("SDFS", "Companion fallback font (vector): %s", fam.name.c_str());
-      if (!selectedHasCjk) lendCompanionToUiFonts(renderer, companionTtfFontId_, loadPt);
       return true;
     }
     unloadCompanionTtf(renderer);
@@ -1220,12 +1217,7 @@ bool SdCardFontSystem::tryCompanion(GfxRenderer& renderer, const SdCardFontFamil
 #endif
   // Already loaded at the right size? Keep it.
   if (fallbackManager_.currentFamilyName() == fam.name) {
-    if (want && want->pointSize == fallbackManager_.currentPointSize()) {
-      if (!selectedHasCjk) {
-        lendCompanionToUiFonts(renderer, fallbackManager_.getFontId(fam.name), fallbackManager_.currentPointSize());
-      }
-      return true;
-    }
+    if (want && want->pointSize == fallbackManager_.currentPointSize()) return true;
   }
   // Make room before asking, the same way ensureSelectedLoaded() does for the selected family.
   // The companion's interval table is one contiguous block -- 26 KB for a broad CJK face at a
@@ -1248,15 +1240,6 @@ bool SdCardFontSystem::tryCompanion(GfxRenderer& renderer, const SdCardFontFamil
   if (loadedFamilyCovers(fallbackManager_, fam.name, cjkProbe()) &&
       loadedFamilyCovers(fallbackManager_, fam.name, 'a')) {
     LOG_DBG("SDFS", "Companion fallback font: %s", fam.name.c_str());
-    // Asked for by the UI with a built-in family selected: nothing else serves the list rows'
-    // own sizes, so let the companion (loaded at the UI size above). In a book the companion
-    // sits at the reader size and the global fallback serves the few UI glyphs; a second size
-    // table beside it is RAM a page build needs.
-    // The selected family serves the UI sizes itself when it can draw the script; a built-in
-    // face or a Latin-only one (Literata) leaves the UI's hanzi to the companion.
-    if (!selectedHasCjk) {
-      lendCompanionToUiFonts(renderer, fallbackManager_.getFontId(fam.name), fallbackManager_.currentPointSize());
-    }
     return true;
   }
   // Loaded fine but doesn't cover both scripts -- not a useful companion.
@@ -1309,9 +1292,8 @@ void SdCardFontSystem::ensureCjkFallback(GfxRenderer& renderer, const uint8_t po
       fallbackManager_.unloadAll(renderer);
       unloaded = true;
     }
-    // The UI rows were sent to the companion, or lost their registrations with it: put the selected
-    // family's back so list rows keep its glyphs after a companion comes and goes.
-    if (unloaded) setupUiFallbacks(renderer);
+    // A book with a companion dropped the selected family's UI sizes.
+    if (unloaded) loadUiSizes(renderer);
     return;
   }
 
@@ -1319,15 +1301,11 @@ void SdCardFontSystem::ensureCjkFallback(GfxRenderer& renderer, const uint8_t po
   const std::vector<const SdCardFontFamilyInfo*> candidates = companionCandidates(selected);
 
   // Asked for by the UI alone (Home, the file browser): only the list rows need it, so load the
-  // family at the UI size instead of the reader's. That is the one size registerUiSizes() wants
-  // anyway, and it keeps a 16pt interval table out of a screen that also holds cover thumbnails.
-  // The next book open asks again at the reader size and the family reloads at it.
+  // family at the UI size instead of the reader's. It keeps a 16pt interval table out of a screen that also holds cover
+  // thumbnails. The next book open asks again at the reader size and the family reloads at it.
   const uint8_t loadPt = cjkScript_ != CjkScript::None ? pointSize : UI_FALLBACK_POINT_SIZE;
   for (const auto* fam : candidates) {
-    if (!tryCompanion(renderer, *fam, loadPt, selectedHasCjk)) continue;
-    // Loading it can unload another companion, which clears the selected family's UI registrations.
-    if (selectedHasCjk) setupUiFallbacks(renderer);
-    return;
+    if (tryCompanion(renderer, *fam, loadPt)) return;
   }
 
   LOG_ERR("SDFS",
@@ -1338,7 +1316,6 @@ void SdCardFontSystem::ensureCjkFallback(GfxRenderer& renderer, const uint8_t po
   unloadCompanionTtf(renderer);
 #endif
   if (!fallbackManager_.currentFamilyName().empty()) fallbackManager_.unloadAll(renderer);
-  setupUiFallbacks(renderer);  // unloading a companion cleared the selected family's UI registrations too
 }
 
 void SdCardFontSystem::updateGlobalFallback(GfxRenderer& renderer) {
@@ -1386,6 +1363,8 @@ void SdCardFontSystem::setCjkFallbackNeeded(GfxRenderer& renderer, const CjkScri
   // A book decides from here on; the UI's own request is over until Home asks again.
   if (cjkScript_ == script && uiCjkScript_ == CjkScript::None) return;
   LOG_DBG("SDFS", "CJK fallback script: %d", static_cast<int>(script));
+  const bool leftWithoutCompanion =
+      cjkScript_ != CjkScript::None && script == CjkScript::None && companionFontId() == 0;
   cjkScript_ = script;
   uiCjkScript_ = CjkScript::None;
   // resolveSelectedFamily() reads this flag: a collapsed entry is the base plus a CJK companion
@@ -1394,9 +1373,12 @@ void SdCardFontSystem::setCjkFallbackNeeded(GfxRenderer& renderer, const CjkScri
   ensureSelectedLoaded(renderer, rediscoverIfDirty());
   // A book's saved font can load before its script is known, with the UI sizes beside it, and
   // stays resident when the script turns out to be CJK; drop those sizes now.
-  if (script != CjkScript::None && manager_.extraCount() > 0) setupUiFallbacks(renderer);
+  if (script != CjkScript::None && manager_.extraCount() > 0) loadUiSizes(renderer);
   ensureCjkFallback(renderer, SETTINGS.fontPointSize);
+  // After a book whose companion failed to load, nothing above brought those sizes back.
+  if (leftWithoutCompanion && manager_.extraCount() == 0) loadUiSizes(renderer);
   updateGlobalFallback(renderer);
+  updateUiFallbacks(renderer);
 }
 
 void SdCardFontSystem::setUiCjkNeeded(GfxRenderer& renderer, const CjkScript script) {
@@ -1406,6 +1388,7 @@ void SdCardFontSystem::setUiCjkNeeded(GfxRenderer& renderer, const CjkScript scr
   ensureSelectedLoaded(renderer, rediscoverIfDirty());
   ensureCjkFallback(renderer, SETTINGS.fontPointSize);
   updateGlobalFallback(renderer);
+  updateUiFallbacks(renderer);
 }
 
 bool SdCardFontSystem::builtinCjkCovers(const uint32_t cp) const {
@@ -1426,8 +1409,7 @@ void SdCardFontSystem::releaseAllResidentFonts(GfxRenderer& renderer) {
   const uint32_t freeBefore = ESP.getFreeHeap();
   const uint32_t maxBefore = ESP.getMaxAllocHeap();
 
-  // Drop the companion first, then the selected family. manager_.unloadAll() also removes the
-  // size-matched UI fallback registrations before deleting their backing SdCardFont objects.
+  // Drop the companion first, then the selected family.
   // cjkScript_ is deliberately left alone: it is policy ("this book wants a CJK companion"),
   // not residency, and ensureLoaded() reads it to decide what to restore. Clearing it here would
   // quietly demote a CJK book's fallback for any caller that only wanted the memory back.
@@ -1439,6 +1421,7 @@ void SdCardFontSystem::releaseAllResidentFonts(GfxRenderer& renderer) {
   if (!fallbackManager_.currentFamilyName().empty()) fallbackManager_.unloadAll(renderer);
   if (!manager_.currentFamilyName().empty()) manager_.unloadAll(renderer);
   updateGlobalFallback(renderer);
+  updateUiFallbacks(renderer);
 
   // Glyph slabs and hot groups are owned by FontCacheManager rather than either SD-font manager.
   // Release them too so the caller receives one coalesced block, not merely enough total bytes.
@@ -1454,6 +1437,13 @@ int SdCardFontSystem::companionFontId() const {
 #endif
   const std::string& fallback = fallbackManager_.currentFamilyName();
   return fallback.empty() ? 0 : fallbackManager_.getFontId(fallback);
+}
+
+uint8_t SdCardFontSystem::companionPointSize() const {
+#if CROSSPOINT_VECTOR_FONTS
+  if (companionTtfFontId_ != 0) return companionTtfPointSize_;
+#endif
+  return fallbackManager_.currentPointSize();
 }
 
 int SdCardFontSystem::borrowedReaderFontId(const CjkScript script) const {
@@ -1615,7 +1605,7 @@ void SdCardFontSystem::releaseTtfLookup(GfxRenderer& renderer) {
 void SdCardFontSystem::unloadTtf(GfxRenderer& renderer) {
   releaseTtfLookup(renderer);  // variants of ttf_: they borrow its FreeType faces
   if (ttfFamily_.empty() && ttfFontId_ == 0 && ttfUiIds_.empty()) return;
-  clearTtfUiFallbacks(renderer);
+  unloadTtfUiSizes(renderer);
   if (ttfFontId_ != 0) {
     renderer.unregisterTtfFont(ttfFontId_);
     renderer.removeFont(ttfFontId_);  // drop from the renderer's fontMap
@@ -1910,9 +1900,7 @@ void SdCardFontSystem::recoverUiFont(GfxRenderer& renderer) {
   applyUiFont(renderer, "");
 }
 
-void SdCardFontSystem::clearTtfUiFallbacks(GfxRenderer& renderer) {
-  if (ttfUiIds_.empty()) return;
-  renderer.clearFallbackFonts();
+void SdCardFontSystem::unloadTtfUiSizes(GfxRenderer& renderer) {
   for (const int id : ttfUiIds_) {
     renderer.unregisterTtfFont(id);
     renderer.removeFont(id);
@@ -1921,7 +1909,7 @@ void SdCardFontSystem::clearTtfUiFallbacks(GfxRenderer& renderer) {
   ttfUi_.clear();
 }
 
-void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
+void SdCardFontSystem::loadTtfUiSizes(GfxRenderer& renderer) {
   if (!ttf_ || ttfFamily_.empty() || !ttfUiIds_.empty()) return;
 
   const uint32_t contentKey = ttf_->contentKey();
@@ -1954,7 +1942,6 @@ void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
     const int id = computeTtfFontId(ttfFamily_.c_str(), contentKey, ui.pointSize, /*uiFallback=*/true);
     renderer.insertFont(id, f->family());
     renderer.registerTtfFont(id, f.get());
-    renderer.setFallbackFont(ui.fontId, id);
     ttfUiIds_.push_back(id);
     ttfUi_.push_back(std::move(f));
   }
@@ -2052,7 +2039,7 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
   ttfPointSize_ = size;
   LOG_DBG("SDFS", "Reader TTF face loaded (heap free %u, max block %u)", (unsigned)ESP.getFreeHeap(),
           (unsigned)ESP.getMaxAllocHeap());
-  if (setupFallbacks) setupTtfUiFallbacks(renderer);
+  if (setupFallbacks) loadTtfUiSizes(renderer);
   LOG_DBG("SDFS", "Loaded TTF font: %s @ %upt (id %d)", family.name.c_str(), size, ttfFontId_);
 }
 
