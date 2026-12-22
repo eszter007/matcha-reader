@@ -200,6 +200,20 @@ bool UITheme::getCoverThumbSize(const std::string& coverThumbPath, int* width, i
   return *width > 0 && *height > 0;
 }
 
+namespace {
+// Opens a thumbnail for drawing, from the cover cache or the card. When this size is missing it
+// opens one the same book has at another height, and drawBitmap() rescales it: a cover can convert
+// once and not again, so an older thumbnail may be the only artwork there is.
+bool openCoverThumb(const std::string& path, HalFile& file, const uint8_t*& cached, size_t& cachedSize) {
+  cached = CoverCache::get(path, cachedSize);
+  if (cached || Storage.openFileForRead("HOME", path, file)) return true;
+  const std::string sibling = UITheme::findSiblingCoverThumb(path);
+  // A sibling is chosen by its name alone, so verify the file is a whole BMP before trusting it.
+  return !sibling.empty() && FsHelpers::hasCompleteBmp("HOME", sibling) &&
+         Storage.openFileForRead("HOME", sibling, file);
+}
+}  // namespace
+
 bool UITheme::drawCoverThumbFilled(GfxRenderer& renderer, const std::string& coverThumbPath, const int x, const int y,
                                    const int boxWidth, const int boxHeight, const bool allowRawDecode) {
   if (coverThumbPath.empty() || boxWidth <= 0 || boxHeight <= 0) return false;
@@ -226,15 +240,8 @@ bool UITheme::drawCoverThumbFilled(GfxRenderer& renderer, const std::string& cov
 
   HalFile file;
   size_t cachedSize = 0;
-  const uint8_t* cached = CoverCache::get(coverThumbPath, cachedSize);
-  if (!cached && !Storage.openFileForRead("HOME", coverThumbPath, file)) {
-    // Same fallback as drawCoverThumb(): reuse a thumbnail this book has at another height rather
-    // than drawing a placeholder for artwork that exists. This is the LIBRARY's draw path -- the
-    // grid calls here, the home cards call drawCoverThumb(), and only fixing one of them leaves
-    // the cover showing on one screen and missing on the other, which is the reported symptom.
-    const std::string sibling = findSiblingCoverThumb(coverThumbPath);
-    if (sibling.empty() || !Storage.openFileForRead("HOME", sibling, file)) return false;
-  }
+  const uint8_t* cached = nullptr;
+  if (!openCoverThumb(coverThumbPath, file, cached, cachedSize)) return false;
   Bitmap bitmap = cached ? Bitmap(cached, cachedSize) : Bitmap(file);
   if (bitmap.parseHeaders() != BmpReaderError::Ok || bitmap.getHeight() <= 0) return false;
   // Crop the longer axis so the short one fills the box.
@@ -357,22 +364,8 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
 
   HalFile file;
   size_t cachedSize = 0;
-  const uint8_t* cached = CoverCache::get(coverThumbPath, cachedSize);
-  if (!cached && !Storage.openFileForRead("HOME", coverThumbPath, file)) {
-    // Nothing at this size -- reuse a thumbnail this book already has at another one. drawBitmap
-    // rescales (allowUpscale), so a sibling renders correctly at the requested height.
-    //
-    // Worth doing because a cover can be convertible ONCE and not again: a book whose cover image
-    // this build cannot decode still shows artwork wherever an older thumbnail survives, and
-    // without this the other screens draw a placeholder for a cover that is sitting right beside
-    // the one they asked for. Device report: home drew thumb_226.bmp while the library asked for
-    // thumb_207/54 and re-decoded the (undecodable) source on every pass.
-    const std::string sibling = findSiblingCoverThumb(coverThumbPath);
-    // A sibling is chosen by its name alone, so verify the file is a whole BMP before trusting it.
-    if (sibling.empty() || !FsHelpers::hasCompleteBmp("HOME", sibling) ||
-        !Storage.openFileForRead("HOME", sibling, file))
-      return 0;
-  }
+  const uint8_t* cached = nullptr;
+  if (!openCoverThumb(coverThumbPath, file, cached, cachedSize)) return 0;
   Bitmap bitmap = cached ? Bitmap(cached, cachedSize) : Bitmap(file);
   if (bitmap.parseHeaders() != BmpReaderError::Ok) return 0;
   const int drawWidth = (boxWidth > 0) ? boxWidth : bitmap.getWidth();
