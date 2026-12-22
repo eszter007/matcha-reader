@@ -5,18 +5,10 @@
 
 #include <algorithm>
 
-#include "ReaderClippings.h"
 #include "VerticalClipCells.h"
 #include "clippings/ClippingText.h"
-#include "clippings/ClippingWordFont.h"
+#include "clippings/LineWordBoxes.h"
 #include "components/themes/BaseTheme.h"
-
-namespace {
-int wordWidth(const GfxRenderer& renderer, const TextBlock& block, const uint16_t i, const int fontId) {
-  const auto style = static_cast<EpdFontFamily::Style>(block.wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-  return clippingWordWidth(renderer, clippingWordFont(block, i, fontId), block.laidOutWord(i), style);
-}
-}  // namespace
 
 void PageTapText::record(const GfxRenderer& renderer, const Page& page, const int fontId, const int marginTop,
                          const int marginLeft) {
@@ -39,14 +31,13 @@ void PageTapText::record(const GfxRenderer& renderer, const Page& page, const in
     }
     if (first < 0) continue;
     if (count == MAX_LINES) return;  // stays invalid
-    const auto wordRect = [&](const uint16_t i) {
-      return clippingWordRect(renderer, fontId, line, i, marginTop, marginLeft,
-                              std::max(wordWidth(renderer, *block, i, fontId), 0));
-    };
+    const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop);
+    const auto wordRect = [&](const uint16_t i) { return boxes.textBox(i, std::max(boxes.width(i), 0)); };
     const Rect a = wordRect(static_cast<uint16_t>(first));
     const Rect b = first == last ? a : wordRect(static_cast<uint16_t>(last));
-    lines[count++] = {static_cast<int16_t>(a.x), static_cast<int16_t>(a.y), static_cast<int16_t>(b.x + b.width),
-                      static_cast<int16_t>(a.y + a.height)};
+    lines[count++] = {static_cast<int16_t>(a.x), static_cast<int16_t>(std::min(a.y, b.y)),
+                      static_cast<int16_t>(b.x + b.width),
+                      static_cast<int16_t>(std::max(a.y + a.height, b.y + b.height))};
   }
   const auto halfLine = static_cast<int16_t>(renderer.getLineHeight(fontId) / 2);
   portENTER_CRITICAL(&mux);
@@ -81,11 +72,12 @@ bool textAt(const GfxRenderer& renderer, const Page& page, const int fontId, con
     const auto& line = static_cast<const PageLine&>(*element);
     const auto& block = line.getBlock();
     if (!block || !block->valid()) return false;
+    const LineWordBoxes boxes(renderer, line, fontId, marginLeft, marginTop);
     for (uint16_t i = 0; i < block->wordCount(); ++i) {
       if (!clippingText::hasVisibleText(block->wordText(i))) continue;
-      const int width = wordWidth(renderer, *block, i, fontId);
+      const int width = boxes.width(i);
       if (width <= 0) continue;
-      const Rect rect = clippingWordRect(renderer, fontId, line, i, marginTop, marginLeft, width);
+      const Rect rect = boxes.textBox(i, width);
       if (x >= rect.x - slop && x < rect.x + rect.width + slop && y >= rect.y - slop &&
           y < rect.y + rect.height + slop) {
         return true;

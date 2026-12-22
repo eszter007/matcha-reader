@@ -3,7 +3,6 @@
 #include <Arduino.h>
 #include <BoardConfig.h>
 #include <Epub/Page.h>
-#include <Epub/RubyText.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
 
@@ -13,8 +12,8 @@
 #include "VerticalClipCells.h"
 #include "activities/ActivityResult.h"
 #include "clippings/ClippingText.h"
-#include "clippings/ClippingWordFont.h"
 #include "clippings/ClippingsManager.h"
+#include "clippings/LineWordBoxes.h"
 #include "components/themes/BaseTheme.h"
 
 namespace {
@@ -56,40 +55,20 @@ int clippingIndexForCell(const VerticalClipMatch& m, const uint16_t cellIndex, c
 }
 }  // namespace
 
-Rect clippingWordRect(const GfxRenderer& renderer, const int fontId, const PageLine& line, const uint16_t i,
-                      const int top, const int left, const int wordWidth) {
-  const auto& block = line.getBlock();
-  const char* text = block->wordText(i);
-  const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-  const int skipX = clippingText::hasEmSpacePrefix(text)
-                        ? clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), "\xe2\x80\x83", style)
-                        : 0;
-  int width = wordWidth - skipX;
-  if (i + 1 < block->wordCount() && block->wordXpos(i + 1) > block->wordXpos(i)) {
-    width = std::min(width, static_cast<int>(block->wordXpos(i + 1) - block->wordXpos(i) - skipX));
-  }
-  return Rect{left + line.xPos + block->wordXpos(i) + skipX,
-              top + line.yPos +
-                  block->getRubyShift(renderer.getFontAscenderSize(fontId), ruby::horizontalScale(renderer, fontId)),
-              width, renderer.getLineHeight(fontId)};
-}
-
 int ReaderClippings::indexAt(const Page& page, const ClippingPage& at, const int x, const int y) const {
-  const int fontId = at.fontId;
   uint16_t wordIndex = 0;
   for (const auto& element : page.elements) {
     if (element->getTag() != TAG_PageLine) continue;
     const auto& line = static_cast<const PageLine&>(*element);
     const auto& block = line.getBlock();
     if (!block || !block->valid()) continue;
+    const LineWordBoxes boxes(renderer, line, at.fontId, at.marginLeft, at.marginTop);
     for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      const char* text = block->wordText(i);
-      if (!clippingText::hasVisibleText(text)) continue;
-      const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-      const int width = clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), block->laidOutWord(i), style);
+      if (!clippingText::hasVisibleText(block->wordText(i))) continue;
+      const int width = boxes.width(i);
       if (width <= 0) continue;
       const uint16_t index = wordIndex++;
-      const Rect rect = clippingWordRect(renderer, fontId, line, i, at.marginTop, at.marginLeft, width);
+      const Rect rect = boxes.textBox(i, width);
       if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) continue;
       const auto range = block->wordSourceRange(i);
       for (size_t j = 0; j < CLIPPINGS.clippingCount(); ++j) {
@@ -123,7 +102,6 @@ bool ReaderClippings::drawHighlights(const Page& page, const ClippingPage& at) c
 
   const auto started = millis();
   size_t highlightedWords = 0;
-  const int fontId = at.fontId;
   const auto isHighlighted = [&](const uint16_t wordIndex, const TextBlock::SourceRange range) {
     // ponytail: scan at most 256 C3 / 1024 S3 clippings per word; index by chapter if this becomes slow.
     for (size_t index = 0; index < CLIPPINGS.clippingCount(); ++index) {
@@ -154,14 +132,12 @@ bool ReaderClippings::drawHighlights(const Page& page, const ClippingPage& at) c
     const auto& line = static_cast<const PageLine&>(*element);
     const auto& block = line.getBlock();
     if (!block || !block->valid()) continue;
+    const LineWordBoxes boxes(renderer, line, at.fontId, at.marginLeft, at.marginTop);
     bool hasPreviousHighlight = false;
-    int previousHighlightX = 0;
-    int previousHighlightWidth = 0;
+    Rect previous;
     for (uint16_t i = 0; i < block->wordCount(); ++i) {
-      const char* text = block->wordText(i);
-      if (!clippingText::hasVisibleText(text)) continue;
-      const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-      int width = clippingWordWidth(renderer, clippingWordFont(*block, i, fontId), block->laidOutWord(i), style);
+      if (!clippingText::hasVisibleText(block->wordText(i))) continue;
+      const int width = boxes.width(i);
       if (width <= 0) continue;
       const uint16_t wordIndex = pageWordIndex++;
       if (!isHighlighted(wordIndex, block->wordSourceRange(i))) {
@@ -169,21 +145,19 @@ bool ReaderClippings::drawHighlights(const Page& page, const ClippingPage& at) c
         continue;
       }
 
-      const Rect rect = clippingWordRect(renderer, fontId, line, i, at.marginTop, at.marginLeft, width);
-      const int x = rect.x;
-      const int y = rect.y;
-      width = rect.width;
-      if (width > 0) {
-        const int highlightRight = x + width;
-        const int previousHighlightRight = previousHighlightX + previousHighlightWidth;
-        if (hasPreviousHighlight && previousHighlightRight < x) {
-          fillHighlight(previousHighlightRight, y, x - previousHighlightRight, renderer.getLineHeight(fontId));
-        } else if (hasPreviousHighlight && highlightRight < previousHighlightX) {
-          fillHighlight(highlightRight, y, previousHighlightX - highlightRight, renderer.getLineHeight(fontId));
+      const Rect rect = boxes.textBox(i, width);
+      if (rect.width > 0) {
+        // The gap between two words is as high as the lower one of them.
+        const Rect& lower = hasPreviousHighlight && previous.height < rect.height ? previous : rect;
+        const int previousRight = previous.x + previous.width;
+        const int right = rect.x + rect.width;
+        if (hasPreviousHighlight && previousRight < rect.x) {
+          fillHighlight(previousRight, lower.y, rect.x - previousRight, lower.height);
+        } else if (hasPreviousHighlight && right < previous.x) {
+          fillHighlight(right, lower.y, previous.x - right, lower.height);
         }
-        fillHighlight(x, y, width, renderer.getLineHeight(fontId));
-        previousHighlightX = x;
-        previousHighlightWidth = width;
+        fillHighlight(rect.x, rect.y, rect.width, rect.height);
+        previous = rect;
         hasPreviousHighlight = true;
         ++highlightedWords;
       } else {

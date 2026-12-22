@@ -32,5 +32,22 @@ class GfxRenderer : public ParserFixtureRenderer {
   mutable std::vector<Line> lines;
   void drawLine(int x1, int y1, int x2, int y2, bool) const { lines.push_back({x1, y1, x2, y2}); }
   using ParserFixtureRenderer::drawLine;
+  // Where a word was drawn, whichever way.
+  struct Word {
+    int x, y;
+    bool black;
+    int8_t tracking;
+    bool operator==(const Word&) const = default;
+  };
+  mutable std::vector<Word> drawnWords;
+  void drawText(int, int x, int y, const LaidOutText&, bool black, EpdFontFamily::Style, BidiUtils::BidiBaseDir,
+                int8_t tracking) const {
+    drawnWords.push_back({x, y, black, tracking});
+  }
+  void drawTextScaled(int, int x, int y, const char*, uint16_t, bool black, EpdFontFamily::Style,
+                      BidiUtils::BidiBaseDir, int8_t tracking) const {
+    drawnWords.push_back({x, y, black, tracking});
+  }
+  using ParserFixtureRenderer::drawText;
   void drawPixel(int, int, bool = true) const { ++pixels; }
 };

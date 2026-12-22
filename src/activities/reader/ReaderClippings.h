@@ -8,9 +8,7 @@
 
 class GfxRenderer;
 class Page;
-class PageLine;
 struct ClippingResult;
-struct Rect;
 struct VerticalPage;
 
 // The page that clippings are matched with, and where its text is drawn.
@@ -34,10 +32,6 @@ struct ClippingSource {
   std::string author;
   std::string chapterTitle;
 };
-
-// The rect of word `i` of a horizontal line, without a leading em space or the gap to the next word.
-Rect clippingWordRect(const GfxRenderer& renderer, int fontId, const PageLine& line, uint16_t i, int top, int left,
-                      int wordWidth);
 
 // The open book's clippings as the EPUB reader shows them: highlights, the selection in progress on
 // a vertical page, and the message after a change. The records themselves are in ClippingStore.
