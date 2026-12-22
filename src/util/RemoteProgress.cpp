@@ -285,12 +285,14 @@ bool Feed::begin(const uint32_t accountKey) {
 
 void Feed::loadKeptChanges() {
   const std::string path = changesPath();
-  if (!Storage.exists(path.c_str())) return;
+  // A power cut during a save can leave only the previous changes. If they cannot be put back now, the
+  // failed read below makes every book count as changed.
+  if (!Storage.exists(path.c_str()) && !Storage.exists((path + ".bak").c_str())) return;
   keptOnCard = true;
   HalFile f;
   uint8_t head[CHANGES_HEADER_BYTES] = {};
   const bool headRead =
-      Storage.openFileForRead("RPROG", path, f) && f.read(head, sizeof(head)) == static_cast<int>(sizeof(head));
+      StagedFile::openForRead("RPROG", path, f) && f.read(head, sizeof(head)) == static_cast<int>(sizeof(head));
   uint32_t keptAccount;
   uint16_t count;
   memcpy(&keptAccount, head + 1, sizeof(keptAccount));
@@ -320,9 +322,8 @@ void Feed::loadKeptChanges() {
 }
 
 bool Feed::writeKeptChanges() {
-  HalFile f;
-  if (!Storage.openFileForWrite("RPROG", changesPath(), f)) return false;
-  keptOnCard = true;
+  StagedFile f;
+  if (!f.open("RPROG", changesPath(), changesPath() + ".tmp")) return false;
   uint8_t head[CHANGES_HEADER_BYTES];
   const auto count = static_cast<uint16_t>(manyChanged ? 0 : changedKeys.size());
   head[0] = CHANGES_VERSION;
@@ -330,12 +331,13 @@ bool Feed::writeKeptChanges() {
   head[5] = manyChanged ? 1 : 0;
   head[6] = cutWalks;
   memcpy(head + 7, &count, sizeof(count));
-  if (f.write(head, sizeof(head)) != sizeof(head) ||
-      (count && f.write(reinterpret_cast<const uint8_t*>(changedKeys.data()), count * sizeof(uint32_t)) !=
-                    count * sizeof(uint32_t))) {
+  f.put(head, sizeof(head));
+  f.put(changedKeys.data(), count * sizeof(uint32_t));
+  if (!f.commit()) {
     LOG_ERR("RPROG", "Changed books not kept");
     return false;
   }
+  keptOnCard = true;
   keptCount = changedKeys.size();
   keptMany = manyChanged;
   return true;
@@ -355,7 +357,12 @@ void Feed::walkEnded(const bool sawWholeCard) {
 }
 
 void Feed::dropKeptChanges() {
-  if (keptOnCard && Storage.exists(changesPath().c_str())) Storage.remove(changesPath().c_str());
+  if (keptOnCard) {
+    // The backup first: alone it would be read as the kept changes.
+    for (const std::string& path : {changesPath() + ".bak", changesPath()}) {
+      if (Storage.exists(path.c_str())) Storage.remove(path.c_str());
+    }
+  }
   keptOnCard = false;
   keptCount = 0;
   keptMany = false;
