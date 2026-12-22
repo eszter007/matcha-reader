@@ -2327,7 +2327,7 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
   auto* rowBytes = rowScratch.get() + outputRowSize;
 
 #if CROSSPOINT_ACCELERATED_IMAGES
-  bool canPack = !isScaled;
+  bool canPack = !isScaled && !ditherGrays;  // the packed writer does not dither
 #ifdef BOARD_HAS_PSRAM
   canPack = canPack && !_grayPairMsb;
 #endif
