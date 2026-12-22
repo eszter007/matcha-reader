@@ -433,6 +433,37 @@ TEST_F(BookWalkTest, MangaVolumesTakeTheBookmarksTheyOnceShared) {
   EXPECT_EQ(fake::files.at(BookmarkUtil::getBookmarkPath("/g/Vol. 3"))->bytes.size(), 5u);
 }
 
+TEST_F(BookWalkTest, AVolumeKeepsTheOldBookmarksWhenTheirOwnerIsRenamed) {
+  for (const char* owner : {"/f/Vol.epub", "/f/Vol"}) {
+    SetUp();
+    fake::add(owner == std::string("/f/Vol") ? "/f/Vol/panels.idx" : owner);
+    fake::add("/f/Vol. 1/panels.idx");
+    fake::add("/f/Vol. 1.jpg");  // no book
+    fake::add(BookmarkUtil::getBookmarkPath(owner), "shared");
+    ASSERT_TRUE(renamestate::renamePathWithState(owner, "/f/Ten.epub", "TEST")) << owner;
+    EXPECT_EQ(fake::files.at(BookmarkUtil::getBookmarkPath("/f/Vol. 1"))->bytes.size(), 6u) << owner;
+    EXPECT_FALSE(Storage.exists(BookmarkUtil::getBookmarkPath("/f/Vol. 1.jpg").c_str()));
+  }
+}
+
+TEST_F(BookWalkTest, ABookRenamedToAnOldSharedNameDoesNotReplaceTheBookmarks) {
+  for (const char* volume : {"/f/Vol. 1", "/f/Vol. 2", "/f/Foo"}) fake::add(std::string(volume) + "/panels.idx");
+  fake::add(BookmarkUtil::getOldMangaBookmarkPath("/f/Vol. 1"), "shared");
+  fake::add(BookmarkUtil::getBookmarkPath("/f/Foo"), "foo");
+  ASSERT_TRUE(renamestate::renamePathWithState("/f/Foo", "/f/Vol", "TEST"));
+  EXPECT_EQ(fake::files.at(BookmarkUtil::getBookmarkPath("/f/Vol"))->bytes.size(), 3u);
+  EXPECT_EQ(fake::files.at(BookmarkUtil::getBookmarkPath("/f/Vol. 1"))->bytes.size(), 6u);
+  EXPECT_EQ(fake::files.at(BookmarkUtil::getBookmarkPath("/f/Vol. 2"))->bytes.size(), 6u);
+}
+
+TEST_F(BookWalkTest, ABookBesideAFolderWithADotLeavesItsVolumesTheirBookmarks) {
+  fake::add("/Dr.epub");
+  fake::add("/Dr. Stone/Vol 1/panels.idx");
+  fake::add(BookmarkUtil::getBookmarkPath("/Dr.epub"), "shared");
+  ASSERT_TRUE(renamestate::renamePathWithState("/Dr.epub", "/Doctor.epub", "TEST"));
+  EXPECT_EQ(fake::files.at(BookmarkUtil::getBookmarkPath("/Dr. Stone/Vol 1"))->bytes.size(), 6u);
+}
+
 TEST_F(BookWalkTest, AMangaFolderAndABookOfTheSameNameShareBookmarks) {
   fake::add("/f/Book/panels.idx");
   fake::add("/f/Book.epub");

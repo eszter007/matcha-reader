@@ -3,6 +3,7 @@ add_executable(WebDAVFilesTest
   ${REPO_ROOT}/src/network/WebDAVFiles.cpp
   ${REPO_ROOT}/src/util/BookWalk.cpp
   ${REPO_ROOT}/src/util/BookmarkUtil.cpp
+  ${REPO_ROOT}/src/util/MangaBookmarks.cpp
   ${REPO_ROOT}/src/util/RenameWithState.cpp
   ${REPO_ROOT}/lib/EpdFont/SdCardFontRegistry.cpp
   ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp

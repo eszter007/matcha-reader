@@ -22,6 +22,7 @@
 #include "util/BookProgress.h"
 #include "util/BookWalk.h"
 #include "util/BookmarkUtil.h"
+#include "util/MangaBookmarks.h"
 
 namespace renamestate {
 namespace {
@@ -108,17 +109,6 @@ bool hasMangaTwin(const std::string& bookPath) {
                                              : bookPath + ".matcha");
 }
 
-// Gives a manga book its own copy of the bookmark file older firmware let it share, so its bookmarks go along.
-bool ownBookmarks(const std::string& bookPath, const char* tag) {
-  const std::string old = BookmarkUtil::getOldMangaBookmarkPath(bookPath);
-  const std::string own = BookmarkUtil::getBookmarkPath(bookPath);
-  if (old.empty() || Storage.exists(own.c_str()) || !Storage.exists(old.c_str())) return true;
-  if (cardfiles::copyFile(old, own)) return true;
-  Storage.remove(own.c_str());
-  LOG_ERR(tag, "Failed to copy bookmarks: %s -> %s", old.c_str(), own.c_str());
-  return false;
-}
-
 // Marks an old path in MovedStates: it can also be the new path of another book.
 constexpr const char* OLD_NAME = "old:";
 
@@ -193,6 +183,17 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
   const bool caseChange = isCaseChange(oldPath, newPath);
   if (!caseChange && Storage.exists(newPath.c_str())) return false;
 
+  // Manga volumes that still read a bookmark file this rename moves or replaces get a copy first. The copies can
+  // stay if the rename fails.
+  bool copiesCutShort = false;
+  if (!bookwalk::forEachBook(
+          oldPath, 0, [&](const std::string& bookPath) { return mangabookmarks::takeOwnCopy(bookPath, logTag); },
+          &copiesCutShort) ||
+      copiesCutShort || !mangabookmarks::giveCopies(oldPath, logTag) || !mangabookmarks::giveCopies(newPath, logTag)) {
+    LOG_ERR(logTag, "Failed to copy shared bookmarks; not renaming %s", oldPath.c_str());
+    return false;
+  }
+
   // Pass 1: move every book's cache and bookmarks to the names the new path implies. Stops at the
   // first failure, and pass 1b puts back everything pass 1 moved -- all-or-nothing, so the card is
   // never left with a book's state filed under a name no book has.
@@ -223,7 +224,6 @@ bool renamePathWithState(const std::string& oldPath, const std::string& newPath,
 
         bool ok = moved.reserveBook();
         if (!ok) LOG_ERR(logTag, "OOM: list of moved state");
-        ok = ok && ownBookmarks(bookPath, logTag);
         if ((isManga && !cacheStays && clash(oldCache, newCache) && hasMangaTwin(newBookPath)) ||
             (clash(oldMarks, newMarks) && sharesBookmarks(newBookPath)) ||
             // Its bookmarks were set aside for another book of this rename.

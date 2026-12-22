@@ -252,6 +252,18 @@ void mangaVolumesHaveTheirOwnBookmarks() {
   assert(BookmarkFile::load(one, bookmarks) && bookmarks.size() == 2);
   assert(fake::files.contains(shared));
 
+  // The old file is also the one of another book. Its first save leaves the others a copy, later ones do not look.
+  fake::reset();
+  const std::string ten = "/Manga/Vol.epub";
+  fake::add(ten);
+  fake::add("/Manga/Vol. 1/panels.idx");
+  fake::add(shared, "{\"bookmarks\":[{\"xpath\":\"/old\"}]}");
+  assert(BookmarkFile::save(ten, {}));
+  assert(BookmarkFile::load(one, bookmarks) && bookmarks.size() == 1 && bookmarks[0].xpath == "/old");
+  fake::files.erase(BookmarkUtil::getBookmarkPath(one));
+  assert(BookmarkFile::save(ten, {bookmark("/new", false)}));
+  assert(!fake::files.contains(BookmarkUtil::getBookmarkPath(one)));
+
   assert(BookmarkUtil::getBookmarkPath("/a/Vol. 1.epub") == "/.crosspoint/bookmarks/a_Vol. 1.json");
   assert(BookmarkUtil::getOldMangaBookmarkPath("/a/Vol. 1.epub").empty());
   assert(BookmarkUtil::getOldMangaBookmarkPath("/a/Vol 1").empty());

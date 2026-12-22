@@ -2,6 +2,7 @@ add_executable(BookWalkTest
   BookWalkTest.cpp
   ${REPO_ROOT}/src/util/BookWalk.cpp
   ${REPO_ROOT}/src/util/BookmarkUtil.cpp
+  ${REPO_ROOT}/src/util/MangaBookmarks.cpp
   ${REPO_ROOT}/src/util/RemoteProgress.cpp
   ${REPO_ROOT}/src/util/RenameWithState.cpp
   ${REPO_ROOT}/src/util/SyncedPosition.cpp
