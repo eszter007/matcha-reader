@@ -3,6 +3,7 @@
 #include <Epub/RubySize.h>
 #include <Epub/VerticalParsedText.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <Utf8.h>
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -58,6 +59,24 @@ TEST(VerticalPageBreak, ParagraphAfterHangingFullStopStartsInFirstColumn) {
   ASSERT_NE(head, nullptr);
   EXPECT_EQ(head->column, 0);
   EXPECT_EQ(head->row, 0);
+}
+
+TEST(VerticalPageBreak, AFullInternalHeapDropsNothingWithPsram) {
+  const std::string text = fullPage(TEN) + fullPage(TEN) + TEN;
+  fake::largestBlock = 1024;
+  fake::psramBlock = size_t{1} << 20;
+  GfxRenderer renderer;
+  VerticalParsedText layoutOnPsram(renderer, 0, VIEWPORT_W, VIEWPORT_H);
+  layoutOnPsram.addParagraph(text);
+  const auto pages = layoutOnPsram.layoutPages();
+  fake::largestBlock = size_t{1} << 30;
+  fake::psramBlock = 0;
+  EXPECT_FALSE(layoutOnPsram.everDroppedForHeap());
+  EXPECT_FALSE(layoutOnPsram.everSplitForHeap());
+  ASSERT_EQ(pages.size(), 3u);
+  EXPECT_EQ(pages[0].glyphs.size(), 50u);
+  EXPECT_EQ(pages[1].glyphs.size(), 50u);
+  EXPECT_EQ(pages[2].glyphs.size(), 10u);
 }
 
 TEST(VerticalPageBreak, ParagraphMidPageStillStartsFreshColumn) {

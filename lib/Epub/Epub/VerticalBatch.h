@@ -23,4 +23,11 @@ inline constexpr size_t kScale = 1;
 
 inline uint32_t largestBlockFor(const size_t bytes) { return static_cast<uint32_t>(HalMemory::largestBlockFor(bytes)); }
 
+// Whether malloc can serve `bytes` and leave `margin` behind. It takes a small block from internal RAM first and from
+// PSRAM when internal RAM has none, so there the largest block of either counts.
+inline bool fitsHeap(const size_t bytes, const size_t margin) {
+  if (HalMemory::largestBlockFor(bytes) >= bytes + margin) return true;
+  return HalMemory::hasPsram() && HalMemory::getDefaultHeap().largestBlockBytes >= bytes + margin;
+}
+
 }  // namespace vertical_batch

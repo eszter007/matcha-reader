@@ -265,9 +265,10 @@ struct VerticalParsedText::LayoutCursor {
 
   // Can one more glyph be appended without a reallocation that the heap cannot serve?
   bool pageVectorCanTakeMore() const {
-    if (page.glyphs.size() + PAGE_GLYPH_HEADROOM <= page.glyphs.capacity()) return true;
-    const size_t growBytes = (page.glyphs.capacity() + PAGE_GLYPH_HEADROOM) * sizeof(VerticalGlyph);
-    return ESP.getMaxAllocHeap() >= growBytes;
+    return page.glyphs.size() + PAGE_GLYPH_HEADROOM <= page.glyphs.capacity() || canGrowGlyphs(page);
+  }
+  static bool canGrowGlyphs(const VerticalPage& p) {
+    return heapCanAfford((p.glyphs.capacity() + PAGE_GLYPH_HEADROOM) * sizeof(VerticalGlyph), 0);
   }
 
   void reservePageGlyphs(VerticalPage& p) const {
@@ -2002,7 +2003,7 @@ struct VerticalParsedText::LayoutCursor {
     // The previous page's last glyph is still the last one placed.
     const int nextTop = prevPage.glyphs.empty() ? 0 : lastCellTop + geomOf(prevPage.glyphs.back()).rowPitchPx;
     const bool prevColumnHasRoom = !prevPage.glyphs.empty() && cellsFitFrom(nextTop) >= 1;
-    if (prevColumnHasRoom && (hasHeadroom || ESP.getMaxAllocHeap() >= MIN_FREE_HEAP_FOR_RESERVE)) {
+    if (prevColumnHasRoom && (hasHeadroom || canGrowGlyphs(prevPage))) {
       const VerticalGlyph& prev = prevPage.glyphs.back();
       VerticalGlyph g = uprightGlyph(pc, prev.column, static_cast<uint16_t>(prev.row + 1), nextTop);
       g.scale8 = static_cast<uint8_t>(scale8);

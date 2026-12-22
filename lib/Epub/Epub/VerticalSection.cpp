@@ -1709,6 +1709,9 @@ bool writePage(Sink& file, const VerticalPage& page) {
 // cache and trigger an expensive rebuild loop.
 enum class ReadResult { Ok, HeapRefused, Corrupt };
 
+// A page is read, drawn and freed, so its buffers may be anywhere malloc finds room for them.
+bool fitsPageRead(const size_t bytes) { return vertical_batch::fitsHeap(bytes, TextExtractor::GROWTH_MARGIN); }
+
 ReadResult refuseRead(const char* what, const uint32_t bytes) {
   LOG_ERR("VSC", "Page %s need %u bytes, largest block %u; refusing read", what, bytes,
           vertical_batch::largestBlockFor(bytes));
@@ -1721,10 +1724,10 @@ ReadResult readLinks(HalFile& file, std::vector<VerticalPageLink>& links) {
   if (!serialization::readPod(file, count) || count > MAX_LINKS_PER_PAGE) return ReadResult::Corrupt;
   if (count == 0) return ReadResult::Ok;
   const uint32_t bytes = count * static_cast<uint32_t>(sizeof(VerticalPageLink));
-  if (links.capacity() < count && !TextExtractor::canAllocate(bytes)) return refuseRead("links", bytes);
+  if (links.capacity() < count && !fitsPageRead(bytes)) return refuseRead("links", bytes);
   links.reserve(count);
   for (uint8_t i = 0; i < count; i++) {
-    if (!TextExtractor::canAllocate(FOOTNOTE_HREF_LEN)) return refuseRead("link target", FOOTNOTE_HREF_LEN);
+    if (!fitsPageRead(FOOTNOTE_HREF_LEN)) return refuseRead("link target", FOOTNOTE_HREF_LEN);
     VerticalPageLink& link = links.emplace_back();
     uint8_t labelLen = 0;
     if (!serialization::readPod(file, link.id) || !serialization::readPod(file, link.continued) ||
@@ -1821,7 +1824,7 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   // build's serve slot) reads with zero allocation and must not be refused. 2K margin, not
   // more: the render draws from a REFERENCE and the page is freed/reused right after; a 4K
   // margin permanently starved mid-build page turns against a stable 13.3K hole.
-  if (page.glyphs.capacity() < glyphCount && !TextExtractor::canAllocate(glyphBytes)) {
+  if (page.glyphs.capacity() < glyphCount && !fitsPageRead(glyphBytes)) {
     if (pastEndOfFile(file, glyphCount * glyphRecordBytes())) {
       LOG_ERR("VSC", "Corrupt page record: %u glyphs past the end of the file", glyphCount);
       return ReadResult::Corrupt;
@@ -1849,7 +1852,7 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
   // -fno-exceptions, and a valid on-disk record read on a momentarily tight heap must come
   // back as HeapRefused (retry later), never a crash and never a cache invalidation.
   const uint32_t textVecBytes = static_cast<uint32_t>(textCount) * sizeof(std::string);
-  if (page.texts.capacity() < textCount && !TextExtractor::canAllocate(textVecBytes)) {
+  if (page.texts.capacity() < textCount && !fitsPageRead(textVecBytes)) {
     if (pastEndOfFile(file, textCount * static_cast<uint32_t>(sizeof(uint16_t)))) {
       LOG_ERR("VSC", "Corrupt page record: %u pool texts past the end of the file", textCount);
       return ReadResult::Corrupt;
@@ -1862,7 +1865,7 @@ ReadResult readPage(HalFile& file, VerticalPage& page) {
     if (!serialization::readPod(file, len)) return cutShort("text length");
     std::string t;
     if (len > 0) {
-      if (!TextExtractor::canAllocate(len)) {
+      if (!fitsPageRead(len)) {
         if (pastEndOfFile(file, len)) {
           LOG_ERR("VSC", "Corrupt page record: pool text %u past the end of the file", ti);
           return ReadResult::Corrupt;

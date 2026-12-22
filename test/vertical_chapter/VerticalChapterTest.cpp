@@ -785,18 +785,21 @@ struct LowHeap {
 TEST_F(VerticalChapter, APageIsReadIntoPsram) {
   std::string text;
   for (int i = 0; i < 250; i++) text += "あ";
-  build("<p>" + text + "</p><img src=\"a.png\"/>");
+  build("<p><a href=\"x.xhtml\">先</a><ruby>漢字<rt>かんじ</rt></ruby>" + text + "</p><img src=\"a.png\"/>");
   ASSERT_GE(section->pageCount, 3);
   {
     const LowHeap lowHeap;
     EXPECT_EQ(section->getPage(0), nullptr);
     EXPECT_TRUE(section->lastReadHeapRefused());
   }
-  ESP.maxAllocHeap = 1024;
+  // About 2 KB of glyphs: too little for malloc to ask PSRAM first, but it goes there when internal RAM is full.
+  const LowHeap lowHeap;
+  fake::psramBlock = size_t{1} << 20;
   const VerticalPage* page = section->getPage(0);
-  ESP.maxAllocHeap = UINT32_MAX;
+  fake::psramBlock = 0;
   ASSERT_NE(page, nullptr);
   EXPECT_GT(page->glyphs.size(), 50u);
+  EXPECT_LT(page->glyphs.size() * sizeof(VerticalGlyph), HalMemory::PSRAM_FIRST_BYTES);
 }
 
 // A count that runs past the end of the cache is damage, so the reader rebuilds the chapter instead of
