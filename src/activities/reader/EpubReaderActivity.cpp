@@ -1272,14 +1272,11 @@ int EpubReaderActivity::getProgressBasisPoints() const {
 std::optional<uint32_t> EpubReaderActivity::visibleOffsetForPage(const int page) const {
   // A layout in progress is read through its own file handle (vertical) or page table (horizontal).
   RenderLock lock;
-  if (verticalSection) {
-    if (showsAnchorPreview() && page == verticalSection->currentPage) return placeToOpen.text();
-    return page < verticalSection->pageCount ? verticalSection->getVisibleTextOffsetForPage(page) : std::nullopt;
-  }
+  if (verticalSection && showsAnchorPreview() && page == verticalSection->currentPage) return placeToOpen.text();
   if (page < 0 || page >= builtPageCount(0)) return std::nullopt;
   // The page on screen had its offset captured at load; reuse it rather than reopen the section file.
-  if (page == section->currentPage && currentPageVisibleOffset.has_value()) return currentPageVisibleOffset;
-  return section->getVisibleTextOffsetForPage(static_cast<uint16_t>(page));
+  if (section && page == section->currentPage && currentPageVisibleOffset.has_value()) return currentPageVisibleOffset;
+  return chapter()->getVisibleTextOffsetForPage(page);
 }
 
 int EpubReaderActivity::shownPage(const int fallback) const { return chapter() ? chapter()->currentPage : fallback; }

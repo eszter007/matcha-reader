@@ -983,7 +983,7 @@ void EpubReaderActivity::placeVerticalPage() {
   // A contents or footnote target inside the chapter.
   if (placeToOpen.is(PlaceToOpen::Target::Link)) {
     const char* link = placeToOpen.link().c_str();
-    if (const auto page = verticalSection->getPageForAnchor(placeToOpen.link())) {
+    if (const auto page = verticalSection->findAnchor(placeToOpen.link())) {
       LOG_DBG("ERS", "Resolved anchor '%s' to vertical page %d", link, *page);
       verticalSection->currentPage = *page;
     } else {

@@ -69,6 +69,8 @@ class Section final : public PagedChapter {
   // Opens the committed section file for the read-only probes, quietly when it is absent.
   // See the definition: a missing file is expected there, and the SDK logs unconditionally.
   bool openCommittedFile(HalFile& f) const;
+  // The same, with where its anchor table is.
+  bool openAnchorTable(HalFile& f, uint32_t& offset) const;
 
   std::unique_ptr<BuildContext> build_;
   bool buildComplete_ = false;
@@ -157,7 +159,7 @@ class Section final : public PagedChapter {
 
   // Resolve an anchor from the in-progress build first, then the on-disk anchor map
   // (covers finalized sections and partials from a previous session).
-  std::optional<uint16_t> findAnchor(const std::string& anchor) const;
+  std::optional<int> findAnchor(const std::string& anchor) const override;
 
   // findAnchor() for several ids in one pass over the anchor map: pages[i] is the page of
   // anchors[i], or -1 if it is not reached yet / not in the chapter.
@@ -168,7 +170,7 @@ class Section final : public PagedChapter {
   bool hasHtmlCache() const;
 
   // Look up the page number for an anchor id from the section cache file.
-  std::optional<uint16_t> getPageForAnchor(const std::string& anchor) const;
+  std::optional<int> getPageForAnchor(const std::string& anchor) const;
 
   // Look up an anchor among the pages built so far by the in-progress build, so an anchor jump
   // (TOC / chapter select, usually the chapter top = page 0) can resolve without laying out the
@@ -189,12 +191,12 @@ class Section final : public PagedChapter {
 
   // Exact zero-based visible Unicode-codepoint offset where a rendered page
   // starts. Available from both an active build and finalized/partial caches.
-  std::optional<uint32_t> getVisibleTextOffsetForPage(uint16_t page) const;
+  std::optional<uint32_t> getVisibleTextOffsetForPage(int page) const override;
 
   // Derive the local page containing an exact visible-text offset. When
   // preferFirstAtOffset is true, ties caused by zero-width content such as an
   // image-only page select the first page at that offset.
-  std::optional<uint16_t> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false) const;
+  std::optional<int> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false) const override;
 
   // True once the active build has laid out a page starting at or past `offset`, i.e.
   // getPageForVisibleTextOffset() can resolve it from the build without laying out more.

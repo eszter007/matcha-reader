@@ -138,7 +138,7 @@ TEST_F(SectionCache, ABuildUsesThePagesOfAStoppedOne) {
   const uint32_t late = section.getVisibleTextOffsetForPage(lastPage).value();
   ASSERT_TRUE(section.startBuild(spec));
   ASSERT_TRUE(section.buildSomeMore(1));
-  EXPECT_EQ(section.getPageForVisibleTextOffset(late), std::optional<uint16_t>(lastPage));
+  EXPECT_EQ(section.getPageForVisibleTextOffset(late), std::optional<int>(lastPage));
 }
 
 // Whichever card read fails, the chapter is not saved without a part of its styles: those of the book, or its own.

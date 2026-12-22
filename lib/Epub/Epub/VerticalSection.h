@@ -53,6 +53,8 @@ class VerticalSection final : public PagedChapter {
   // result; the render task is covered by the lock it renders under.
   mutable VerticalPage loadedPage_;
   mutable int loadedPageIndex_ = -1;
+  // The page for a place in the anchor table.
+  std::optional<int> pageOfAnchor(uint32_t place) const;
   void readNextPageStart(HalFile& file, int pageIndex, VerticalPage& page) const;
   // Set by getPage() when its last read failed because the glyph vector could not be reserved
   // on a low heap (the on-disk record is fine). Lets the reader retry later instead of clearing
@@ -238,18 +240,18 @@ class VerticalSection final : public PagedChapter {
   // table that loadSectionFile already keeps, which costs ~9 four-byte reads on a 500-page
   // chapter and, unlike a second index, nothing at all during the build -- where this layout
   // is already fighting for every contiguous KB.
-  std::optional<uint32_t> getVisibleTextOffsetForPage(int page) const;
+  std::optional<uint32_t> getVisibleTextOffsetForPage(int page) const override;
 
   // The page holding `offset`: the last page whose own offset is <= it. nullopt if the chapter
   // has no pages or the records cannot be read.
   // preferFirstAtOffset: of several pages starting exactly at `offset` (image pages add no
   // characters, so they share the start of the text page after them), the first instead.
-  std::optional<int> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false) const;
+  std::optional<int> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false) const override;
 
   // The page holding the element with this id (a TOC or footnote target), through the anchor table
   // written after the page index. nullopt if the chapter has no such anchor.
-  std::optional<int> getPageForAnchor(const std::string& anchor) const;
-  // getPageForAnchor() for several ids in one pass over the anchor table: pages[i] is the page of
+  std::optional<int> findAnchor(const std::string& anchor) const override;
+  // findAnchor() for several ids in one pass over the anchor table: pages[i] is the page of
   // anchors[i], or -1 if the chapter has no such anchor.
   void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const override;
   // The chapter's links with the page each starts on, as Section::loadSectionFootnotes(). False, and an

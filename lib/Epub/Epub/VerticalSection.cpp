@@ -16,6 +16,7 @@
 #include <cstring>
 #include <string>
 
+#include "AnchorTable.h"
 #include "BookFontMap.h"
 #include "ChapterHtml.h"
 #include "Epub/EpubLink.h"
@@ -3083,12 +3084,8 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   serialization::writePod(file, listedLinks);
   for (const uint16_t page : b.sink.listedLinkPages) serialization::writePod(file, page);
   anchorTableOffset_ = static_cast<uint32_t>(file.position());
-  const auto anchorCount = static_cast<uint16_t>(buildAnchors_.size());
-  serialization::writePod(file, anchorCount);
-  for (const auto& [id, offset] : buildAnchors_) {
-    serialization::writeString(file, id);
-    serialization::writePod(file, offset);
-  }
+  const auto anchorCount = static_cast<unsigned>(buildAnchors_.size());
+  anchor_table::write(file, buildAnchors_, [](uint32_t) { return true; });
   std::vector<std::pair<std::string, uint32_t>>().swap(buildAnchors_);
 
   pageCount = static_cast<uint16_t>(pageOffsets_.size());
@@ -3374,52 +3371,38 @@ bool VerticalSection::loadSectionFootnotes(std::vector<std::pair<uint16_t, Footn
   return false;
 }
 
-std::optional<int> VerticalSection::getPageForAnchor(const std::string& anchor) const {
+std::optional<int> VerticalSection::findAnchor(const std::string& anchor) const {
   if (anchor.empty() || anchorTableOffset_ == 0 || pageCount == 0) return std::nullopt;
-  HalFile file;
-  if (!Storage.openFileForRead("VSC", filePath, file) || !file.seek(anchorTableOffset_)) return std::nullopt;
-  // A short read is a truncated cache: fail rather than resolve the anchor to offset 0.
-  uint16_t count = 0;
-  if (!serialization::readPod(file, count)) return std::nullopt;
-  std::string id;
-  for (uint16_t i = 0; i < count; i++) {
-    uint32_t offset = 0;
-    if (!serialization::readString(file, id) || !serialization::readPod(file, offset)) return std::nullopt;
-    if (id == anchor) {
-      return getPageForVisibleTextOffset(offset & ~ANCHOR_BEFORE_IMAGE, (offset & ANCHOR_BEFORE_IMAGE) != 0);
-    }
+  std::optional<uint32_t> place;
+  {
+    HalFile file;
+    if (!Storage.openFileForRead("VSC", filePath, file)) return std::nullopt;
+    anchor_table::forEach<uint32_t>(file, anchorTableOffset_, [&](const std::string& id, const uint32_t offset) {
+      if (id == anchor) place = offset;
+      return !place;
+    });
   }
-  return std::nullopt;
+  return place ? pageOfAnchor(*place) : std::nullopt;
+}
+
+std::optional<int> VerticalSection::pageOfAnchor(const uint32_t place) const {
+  return getPageForVisibleTextOffset(place & ~ANCHOR_BEFORE_IMAGE, (place & ANCHOR_BEFORE_IMAGE) != 0);
 }
 
 void VerticalSection::findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const {
   pages.assign(anchors.size(), -1);
   if (anchors.empty() || anchorTableOffset_ == 0 || pageCount == 0) return;
-  // Offsets first, pages after: getPageForVisibleTextOffset() reads the file too.
-  std::vector<uint32_t> offsets(anchors.size(), UINT32_MAX);
+  // Places first, pages after: getPageForVisibleTextOffset() reads the file too.
+  std::vector<uint32_t> places(anchors.size(), UINT32_MAX);
   {
     HalFile file;
-    if (!Storage.openFileForRead("VSC", filePath, file) || !file.seek(anchorTableOffset_)) return;
-    uint16_t count = 0;
-    if (!serialization::readPod(file, count)) return;
-    std::string id;
-    size_t unresolved = anchors.size();
-    for (uint16_t n = 0; n < count && unresolved > 0; n++) {
-      uint32_t offset = 0;
-      if (!serialization::readString(file, id) || !serialization::readPod(file, offset)) break;
-      for (size_t i = 0; i < anchors.size(); i++) {
-        if (offsets[i] == UINT32_MAX && id == anchors[i]) {
-          offsets[i] = offset;
-          unresolved--;
-        }
-      }
-    }
+    if (!Storage.openFileForRead("VSC", filePath, file)) return;
+    anchor_table::forEach<uint32_t>(file, anchorTableOffset_, [&](const std::string& id, const uint32_t offset) {
+      return anchor_table::resolve(id, offset, anchors, places, UINT32_MAX) > 0;
+    });
   }
   for (size_t i = 0; i < anchors.size(); i++) {
-    if (offsets[i] == UINT32_MAX) continue;
-    const auto page =
-        getPageForVisibleTextOffset(offsets[i] & ~ANCHOR_BEFORE_IMAGE, (offsets[i] & ANCHOR_BEFORE_IMAGE) != 0);
-    if (page) pages[i] = *page;
+    if (places[i] != UINT32_MAX) pages[i] = pageOfAnchor(places[i]).value_or(-1);
   }
 }
 

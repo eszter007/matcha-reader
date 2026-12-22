@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <optional>
 
+#include "Epub/AnchorTable.h"
 #include "Epub/ChapterCss.h"
 #include "Epub/FootnoteHrefIo.h"
 #include "Epub/FootnoteTableIo.h"
@@ -762,12 +763,9 @@ std::optional<uint16_t> Section::findAnchorDuringBuild(const std::string& anchor
   return std::nullopt;
 }
 
-std::optional<uint16_t> Section::findAnchor(const std::string& anchor) const {
-  if (const auto page = findAnchorDuringBuild(anchor)) {
-    return page;
-  }
-  // Fall back to the on-disk anchor map: a finalized section, or a partial whose map
-  // covers everything up to its watermark (nullopt past it -- build further and retry).
+std::optional<int> Section::findAnchor(const std::string& anchor) const {
+  if (const auto page = findAnchorDuringBuild(anchor)) return page;
+  // The saved table: of the whole chapter, or of the pages that an interrupted build got to.
   return getPageForAnchor(anchor);
 }
 
@@ -775,39 +773,19 @@ void Section::findAnchorPages(const std::vector<std::string>& anchors, std::vect
   pages.assign(anchors.size(), -1);
   size_t unresolved = anchors.size();
   if (build_ && build_->parser) {
-    for (const auto& [key, page] : build_->parser->getAnchors()) {
-      for (size_t i = 0; i < anchors.size(); i++) {
-        if (pages[i] < 0 && key == anchors[i]) {
-          pages[i] = page;
-          unresolved--;
-        }
-      }
+    for (const auto& [id, page] : build_->parser->getAnchors()) {
+      if (unresolved == 0) return;
+      unresolved = anchor_table::resolve(id, page, anchors, pages, -1);
     }
   }
   if (unresolved == 0) return;
 
   HalFile f;
-  if (!openCommittedFile(f)) return;
-  const uint32_t fileSize = f.size();
-  f.seek(ANCHOR_MAP_SLOT);
-  uint32_t anchorMapOffset;
-  serialization::readPod(f, anchorMapOffset);
-  if (anchorMapOffset == 0 || anchorMapOffset >= fileSize) return;
-  f.seek(anchorMapOffset);
-  uint16_t count;
-  serialization::readPod(f, count);
-  std::string key;
-  for (uint16_t n = 0; n < count && unresolved > 0; n++) {
-    uint16_t page;
-    serialization::readString(f, key);
-    serialization::readPod(f, page);
-    for (size_t i = 0; i < anchors.size(); i++) {
-      if (pages[i] < 0 && key == anchors[i]) {
-        pages[i] = page;
-        unresolved--;
-      }
-    }
-  }
+  uint32_t table = 0;
+  if (!openAnchorTable(f, table)) return;
+  anchor_table::forEach<uint16_t>(f, table, [&](const std::string& id, const uint16_t page) {
+    return anchor_table::resolve(id, page, anchors, pages, -1) > 0;
+  });
 }
 
 uint16_t Section::estimatedTotalPages() const {
@@ -861,17 +839,8 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
   // Write anchor-to-page map for fragment navigation (e.g. footnote targets). For a
   // partial, skip anchors that landed on the incomplete trailing page the suspend drops.
   const uint32_t anchorMapOffset = file.position();
-  const auto& anchors = build_->parser->getAnchors();
-  uint16_t anchorCount = 0;
-  for (const auto& [anchor, page] : anchors) {
-    if (!asPartial || page < builtPageCount_) anchorCount++;
-  }
-  serialization::writePod(file, anchorCount);
-  for (const auto& [anchor, page] : anchors) {
-    if (asPartial && page >= builtPageCount_) continue;
-    serialization::writeString(file, anchor);
-    serialization::writePod(file, page);
-  }
+  anchor_table::write(file, build_->parser->getAnchors(),
+                      [&](const uint16_t page) { return !asPartial || page < builtPageCount_; });
 
   const uint32_t paragraphLutOffset = file.position();
   serialization::writePod(file, static_cast<uint16_t>(build_->lut.size()));
@@ -1243,34 +1212,21 @@ std::optional<uint16_t> Section::getCachedPageCount() const {
   return count;
 }
 
-std::optional<uint16_t> Section::getPageForAnchor(const std::string& anchor) const {
+bool Section::openAnchorTable(HalFile& f, uint32_t& offset) const {
+  return openCommittedFile(f) && f.seek(ANCHOR_MAP_SLOT) && serialization::readPod(f, offset) && offset != 0 &&
+         offset < f.size();
+}
+
+std::optional<int> Section::getPageForAnchor(const std::string& anchor) const {
   HalFile f;
-  if (!openCommittedFile(f)) {
-    return std::nullopt;
-  }
-
-  const uint32_t fileSize = f.size();
-  f.seek(ANCHOR_MAP_SLOT);
-  uint32_t anchorMapOffset;
-  serialization::readPod(f, anchorMapOffset);
-  if (anchorMapOffset == 0 || anchorMapOffset >= fileSize) {
-    return std::nullopt;
-  }
-
-  f.seek(anchorMapOffset);
-  uint16_t count;
-  serialization::readPod(f, count);
-  for (uint16_t i = 0; i < count; i++) {
-    std::string key;
-    uint16_t page;
-    serialization::readString(f, key);
-    serialization::readPod(f, page);
-    if (key == anchor) {
-      return page;
-    }
-  }
-
-  return std::nullopt;
+  uint32_t table = 0;
+  if (!openAnchorTable(f, table)) return std::nullopt;
+  std::optional<int> found;
+  anchor_table::forEach<uint16_t>(f, table, [&](const std::string& id, const uint16_t page) {
+    if (id == anchor) found = page;
+    return !found;
+  });
+  return found;
 }
 
 std::optional<uint16_t> Section::getPageForParagraphIndex(const uint16_t pIndex) const {
@@ -1398,8 +1354,9 @@ bool Section::loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry
   return openCommittedFile(f) && readFootnoteTable(f, out);
 }
 
-std::optional<uint32_t> Section::getVisibleTextOffsetForPage(const uint16_t page) const {
-  if (build_ && page < build_->lut.size()) {
+std::optional<uint32_t> Section::getVisibleTextOffsetForPage(const int page) const {
+  if (page < 0) return std::nullopt;
+  if (build_ && static_cast<size_t>(page) < build_->lut.size()) {
     return build_->lut[page].visibleTextOffset;
   }
 
@@ -1435,9 +1392,8 @@ std::optional<uint32_t> Section::getVisibleTextOffsetForPage(const uint16_t page
   return result;
 }
 
-std::optional<uint16_t> Section::getPageForVisibleTextOffset(const uint32_t offset,
-                                                             const bool preferFirstAtOffset) const {
-  const auto findInEntries = [offset, preferFirstAtOffset](const auto& entries) -> std::optional<uint16_t> {
+std::optional<int> Section::getPageForVisibleTextOffset(const uint32_t offset, const bool preferFirstAtOffset) const {
+  const auto findInEntries = [offset, preferFirstAtOffset](const auto& entries) -> std::optional<int> {
     if (entries.empty()) return std::nullopt;
     uint16_t result = 0;
     for (size_t i = 0; i < entries.size(); i++) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,6 +27,14 @@ class PagedChapter {
   virtual bool mayHaveMorePages() const = 0;
   // Exact once the chapter is laid out, an estimate from the HTML parsed so far while it is built.
   virtual uint16_t estimatedTotalPages() const = 0;
+  // Where a page starts in the chapter's text, in visible characters. Both layouts count them the same, so a place
+  // saved in one can be opened in the other.
+  virtual std::optional<uint32_t> getVisibleTextOffsetForPage(int page) const = 0;
+  // The last page that starts at or before `offset`. Several pages can start at the same offset, since images have no
+  // characters: preferFirstAtOffset gives the first of them.
+  virtual std::optional<int> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false) const = 0;
+  // The page of the element with this id, or nullopt if it is not laid out yet or not in the chapter.
+  virtual std::optional<int> findAnchor(const std::string& anchor) const = 0;
   // pages[i] is the page of anchors[i], or -1 if it is not laid out yet or not in the chapter.
   virtual void findAnchorPages(const std::vector<std::string>& anchors, std::vector<int>& pages) const = 0;
   // The chapter's footnotes with the page of each, in document order, from its saved file. False, and an

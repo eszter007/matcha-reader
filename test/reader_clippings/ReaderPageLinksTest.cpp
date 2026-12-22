@@ -29,6 +29,9 @@ struct FakeChapter final : PagedChapter {
   bool isBuilding() const override { return false; }
   bool mayHaveMorePages() const override { return false; }
   uint16_t estimatedTotalPages() const override { return 0; }
+  std::optional<uint32_t> getVisibleTextOffsetForPage(int) const override { return std::nullopt; }
+  std::optional<int> getPageForVisibleTextOffset(uint32_t, bool) const override { return std::nullopt; }
+  std::optional<int> findAnchor(const std::string&) const override { return std::nullopt; }
   void findAnchorPages(const std::vector<std::string>&, std::vector<int>&) const override {}
   bool loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const override {
     out = notes;

@@ -995,7 +995,7 @@ TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {
       ".s{margin-top:1em}", 200);
   EXPECT_EQ(columns(), (Columns{"0:前", "1:後先", "2:下", "[0:5]2:五", "[0:9]2:九"}));
   EXPECT_EQ(section->getPage(0)->links.size(), 1u);
-  EXPECT_EQ(section->getPageForAnchor("z"), std::optional<int>(0));
+  EXPECT_EQ(section->findAnchor("z"), std::optional<int>(0));
 }
 
 // Each character with the text offset that selection and highlights give it, on all pages.
@@ -1506,7 +1506,7 @@ TEST_F(VerticalChapter, ALinkToAHiddenElementLeadsToTheTextAfterIt) {
     build(body + "<p id=\"z\"/><div class=\"x\" id=\"a\"><h2 id=\"b\">隠</h2></div><p id=\"c\">後</p>",
           ".x{display:none}");
     ASSERT_EQ(section->getPage(section->pageCount - 1)->glyphs.back().codepoint, U'後');
-    for (const char* id : {"z", "a", "b", "c"}) EXPECT_EQ(section->getPageForAnchor(id), section->pageCount - 1) << id;
+    for (const char* id : {"z", "a", "b", "c"}) EXPECT_EQ(section->findAnchor(id), section->pageCount - 1) << id;
   }
 }
 
