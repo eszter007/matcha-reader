@@ -2215,6 +2215,65 @@ TEST_F(ChapterBreakSpacingTest, RepeatedSectionBreaksEachAddOneLine) {
   EXPECT_EQ(yOf("d") - yOf("c"), line + 2 * gap);
 }
 
+int lineY(const Page& page) {
+  const auto line = std::find_if(page.elements.begin(), page.elements.end(),
+                                 [](const auto& element) { return element->getTag() == TAG_PageLine; });
+  return line == page.elements.end() ? -1 : (*line)->yPos;
+}
+
+// A link is tapped where its word is drawn: on a line with an enlarged word that is lower, and an enlarged link is
+// covered in full.
+TEST_F(ChapterWidowOrphanTest, LinksFollowEnlargedWords) {
+  makeParser("span { font-size: 200%; }\n", 400);
+  const XML_Char* link[] = {"href", "notes.xhtml#n1", nullptr};
+  open("p");
+  text("one ");
+  ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+  text("two");
+  close("a");
+  text(" ");
+  open("span");
+  ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+  text("big");
+  close("a");
+  close("span");
+  close("p");
+  finish();
+  ASSERT_EQ(pageObjects.size(), 1u);
+  const Page& page = *pageObjects[0];
+  ASSERT_EQ(page.links.size(), 2u);
+  const int line = lineY(page);
+  // The enlarged word moves the line down by one ascender (12 px); lines are 16 px high here.
+  EXPECT_EQ(page.links[0].y, line + 12);
+  EXPECT_EQ(page.links[0].height, 16);
+  EXPECT_EQ(page.links[1].y, line);
+  EXPECT_EQ(page.links[1].height, 12 + 16);
+}
+
+TEST_F(ChapterWidowOrphanTest, LinksMakeRoomForFuriganaOnlyWhenItIsShown) {
+  for (const bool furigana : {true, false}) {
+    pageObjects.clear();
+    makeParser("", 400);
+    parser->furiganaEnabled = furigana;
+    open("p");
+    const XML_Char* link[] = {"href", "notes.xhtml#n1", nullptr};
+    ChapterHtmlSlimParser::startElement(parser.get(), "a", link);
+    open("ruby");
+    text("\u6F22");
+    open("rt");
+    text("\u304B");
+    close("rt");
+    close("ruby");
+    close("a");
+    close("p");
+    finish();
+    ASSERT_EQ(pageObjects.size(), 1u);
+    ASSERT_EQ(pageObjects[0]->links.size(), 1u);
+    // Half an ascender above the line.
+    EXPECT_EQ(pageObjects[0]->links[0].y, lineY(*pageObjects[0]) + (furigana ? 6 : 0)) << furigana;
+  }
+}
+
 // A lone first line that carries a footnote link is NOT moved: its link rectangle and footnote
 // were recorded against this page, so it gets an ordinary break and both stay consistent.
 TEST_F(ChapterWidowOrphanTest, OrphanWithFootnoteLinkIsNotCarried) {

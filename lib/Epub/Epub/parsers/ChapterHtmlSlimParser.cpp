@@ -3788,13 +3788,18 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
 
   // Apply horizontal left inset (margin + padding) as x position offset
   const int16_t xOffset = line->getBlockStyle().leftInset();
-  const int rubyShift =
-      line->getRubyShift(renderer.getFontAscenderSize(fontId), ruby::horizontalScale(renderer, fontId));
-  const int baseLineHeight = renderer.getLineHeight(fontId, lineCompression);
+  const TextBlock::LinePlacement placed =
+      line->linePlacement(renderer, fontId, xOffset, currentPageNextY, /*suppressRuby=*/!furiganaEnabled);
+  const int linkBottom = placed.y + renderer.getLineHeight(lineFontId, lineCompression);
   for (const auto& link : line->takeLinkSpans()) {
-    if (!currentPage->addLink(link.href, static_cast<int16_t>(xOffset + link.x),
-                              static_cast<int16_t>(currentPageNextY + rubyShift - link.topLift), link.width,
-                              static_cast<int16_t>(baseLineHeight + link.topLift))) {
+    int top = placed.y - link.topLift;
+    // An enlarged link starts above the line's own text.
+    for (uint16_t w = 0; w < line->wordCount(); ++w) {
+      if (line->wordXpos(w) < link.x || line->wordXpos(w) >= link.x + link.width) continue;
+      top = std::min<int>(top, line->wordPlacement(renderer, placed, w).top);
+    }
+    if (!currentPage->addLink(link.href, static_cast<int16_t>(xOffset + link.x), static_cast<int16_t>(top), link.width,
+                              static_cast<int16_t>(linkBottom - top))) {
       LOG_DBG("EHP", "Dropped page link: %.48s", link.href);
     }
   }

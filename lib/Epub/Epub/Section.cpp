@@ -276,7 +276,9 @@ namespace {
 // v135: a character the font lacks takes the width it has in the font that draws it. Lines move. The font key
 //       also covers the companion font of a reader font without Latin letters. Binary layout unchanged.
 // v136: a drop cap stores whether its letter starts the first word of the text ("T" + "HE") or is a word of its
-//       own ("A man"), one byte after the drop cap's style.
+//       own ("A man"), one byte after the drop cap's style. Letter spacing counts once in a word's width: lines
+//       move. The tap areas of links lie on their words with furigana off and beside enlarged words.
+//       An inline-block box holds an enlarged last word.
 constexpr uint8_t SECTION_FILE_VERSION = 136;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /

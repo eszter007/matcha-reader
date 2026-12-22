@@ -185,7 +185,12 @@ version when glyph rasterization or packing in `TtfEpdFont` changes.
 The drop cap trailer of every text block ends with a `u8`: 1 when the letter starts the first word of the text ("T" of
 "THE"), 0 when it is a word of its own ("A man") or the line has no drop cap. Dictionary lookup and clippings use it to
 put the letter back. The source range of a first word that was cut after its letter now ends at the end of the word;
-it was one character short. Cached pages are rebuilt.
+it was one character short.
+
+Text with letter spacing is laid out again: the spacing was counted almost twice in the width of a word, unless the
+font was an SD card font with its advance table loaded. The tap area of a link follows its word: it sat too low on a
+line with hidden furigana and too high on a line with an enlarged word. The frame of an inline-block element is wide
+enough for an enlarged last word. Cached pages are rebuilt.
 
 ### Version 135 (fork numbering)
 
