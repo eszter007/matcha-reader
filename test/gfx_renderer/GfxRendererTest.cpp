@@ -1,6 +1,8 @@
 // Text and picture drawing of the real GfxRenderer, read back pixel by pixel.
 
 #include <GfxRenderer.h>
+#include <SdCardFont.h>
+#include <TtfEpdFont.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -145,6 +147,138 @@ TEST_F(GfxRendererTest, AMarkFromAFallbackFontIsDrawnAtEverySize) {
     EXPECT_GT(ink().bottom, bare.bottom) << "font " << font;
     EXPECT_EQ(ink().right, bare.right) << "font " << font;
   }
+}
+
+// A Japanese font without Latin letters. Another font draws them, and its widths are the ones to lay out with.
+constexpr uint16_t KANA_ADVANCE = 30 << 4;
+constexpr uint32_t KANA = 0x3042;
+constexpr char MIXED[] =
+    "\xE3\x81\x82"
+    "ab a";  // あab a
+
+class LatinlessFontTest : public GfxRendererTest {
+ protected:
+  static constexpr int KANA_FONT = 3;
+  static constexpr int COMPANION = 4;
+  static constexpr int A_WIDTH = 11, B_WIDTH = 7, SPACE_WIDTH = 5;
+  static constexpr int MIXED_WIDTH = 30 + A_WIDTH + B_WIDTH + SPACE_WIDTH + A_WIDTH;
+
+  // What a TTF does: no table of glyphs, each one is made when asked for.
+  struct Loader {
+    std::map<uint32_t, EpdGlyph> glyphs;
+    int loads = 0;
+    int asked = 0;  // coverage questions
+    EpdFontData data{};
+    EpdFont font{&data};
+
+    void add(const uint32_t cp, const int advance) {
+      glyphs[cp].advanceX = static_cast<uint16_t>(fp4::fromPixel(advance));
+    }
+    EpdFontFamily family(const bool vector) {
+      data.ascender = 24;
+      data.advanceY = 30;
+      data.glyphMissCtx = this;
+      data.glyphMissHandler = [](void* ctx, const uint32_t cp) -> const EpdGlyph* {
+        auto* self = static_cast<Loader*>(ctx);
+        const auto it = self->glyphs.find(cp);
+        if (it == self->glyphs.end()) return nullptr;
+        self->loads++;
+        return &it->second;
+      };
+      data.coverageHandler = [](void* ctx, const uint32_t cp) {
+        auto* self = static_cast<Loader*>(ctx);
+        self->asked++;
+        return self->glyphs.count(cp) != 0;
+      };
+      if (vector) data.vectorBitmapHandler = [](void*, const EpdGlyph*) -> const uint8_t* { return nullptr; };
+      return EpdFontFamily(14, &font);
+    }
+  };
+
+  void SetUp() override {
+    GfxRendererTest::SetUp();
+    kana.add(KANA, 30);
+    letters.add('a', A_WIDTH);
+    letters.add('b', B_WIDTH);
+    letters.add(' ', SPACE_WIDTH);
+  }
+  void TearDown() override {
+    EpdFontFamily::setGlobalFallback(nullptr);
+    GfxRendererTest::TearDown();
+  }
+
+  void useCpfont() {
+    renderer.insertFont(KANA_FONT, kana.family(false));
+    kanaSd.glyphs[KANA] = KANA_ADVANCE;
+    renderer.registerSdCardFont(KANA_FONT, &kanaSd);
+  }
+  void useTtf() {
+    renderer.insertFont(KANA_FONT, kana.family(true));
+    renderer.registerTtfFont(KANA_FONT, &ttf);
+  }
+  void setCompanion(const bool vector) {
+    renderer.insertFont(COMPANION, letters.family(vector));
+    EpdFontFamily::setGlobalFallback(&renderer.getFontMap().at(COMPANION));
+    if (vector) return;
+    for (const auto& [cp, glyph] : letters.glyphs) lettersSd.glyphs[cp] = glyph.advanceX;
+    renderer.registerSdCardFont(COMPANION, &lettersSd);
+    renderer.setFallbackSdFont(&lettersSd);
+  }
+  int layoutWidth() {
+    if (renderer.measuresFromSdTable(KANA_FONT)) renderer.ensureSdCardFontReady(KANA_FONT, MIXED, 1);
+    return renderer.getTextAdvanceX(KANA_FONT, MIXED, EpdFontFamily::REGULAR);
+  }
+
+  Loader kana, letters;
+  SdCardFont kanaSd, lettersSd;
+  TtfEpdFont ttf;
+};
+
+TEST_F(LatinlessFontTest, CpfontTakesLetterWidthsFromATtf) {
+  useCpfont();
+  setCompanion(true);
+  EXPECT_EQ(layoutWidth(), MIXED_WIDTH);
+  EXPECT_EQ(renderer.getSpaceWidth(KANA_FONT), SPACE_WIDTH);
+}
+
+TEST_F(LatinlessFontTest, CpfontTakesLetterWidthsFromACpfont) {
+  useCpfont();
+  setCompanion(false);
+  EXPECT_EQ(layoutWidth(), MIXED_WIDTH);
+  EXPECT_EQ(letters.loads, 0);  // no read from the card for each letter
+}
+
+TEST_F(LatinlessFontTest, TtfTakesLetterWidthsFromATtf) {
+  useTtf();
+  setCompanion(true);
+  EXPECT_EQ(layoutWidth(), MIXED_WIDTH);
+}
+
+TEST_F(LatinlessFontTest, TtfTakesLetterWidthsFromACpfont) {
+  useTtf();
+  setCompanion(false);
+  EXPECT_EQ(layoutWidth(), MIXED_WIDTH);
+  EXPECT_EQ(letters.loads, 0);
+}
+
+// Above the BMP an SD font looks for a character on the card, so the companion's table answers first.
+TEST_F(LatinlessFontTest, ARareKanjiIsMeasuredWithoutAskingTheCard) {
+  useCpfont();
+  letters.add(0x20B9F, 28);
+  setCompanion(false);
+  constexpr char RARE[] = "\xF0\xA0\xAE\x9F";
+  renderer.ensureSdCardFontReady(KANA_FONT, RARE, 1);
+  kana.asked = letters.asked = 0;
+  EXPECT_EQ(renderer.getTextAdvanceX(KANA_FONT, RARE, EpdFontFamily::REGULAR), 28);
+  EXPECT_EQ(kana.asked + letters.asked, 0);
+}
+
+// The companion's table is not built for a font that has every character of the text.
+TEST_F(LatinlessFontTest, ACompleteFontLeavesTheCompanionAlone) {
+  useCpfont();
+  setCompanion(false);
+  renderer.ensureSdCardFontReady(KANA_FONT, "\xE3\x81\x82", 1);
+  EXPECT_FALSE(lettersSd.hasAdvanceTable());
 }
 
 // The one-pass gray draw writes the planes that two separate passes write.

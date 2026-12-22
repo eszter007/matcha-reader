@@ -2249,7 +2249,7 @@ int SdCardFont::fetchAdvancesForCodepoints(uint32_t* codepoints, uint32_t cpCoun
     // by the merge anyway. The renderer fast path tolerates missing entries
     // (returns 0); the slow path is still correct for those codepoints.
     if (advanceTableSize_[si] >= ADVANCE_CACHE_LIMIT) continue;
-    // Every codepoint already cached: skip the scratch buffers and the replacement-glyph lookup.
+    // Every codepoint already cached: skip the scratch buffers.
     if (std::all_of(codepoints, codepoints + cpCount,
                     [&](const uint32_t cp) { return advanceTableLookup(si, cp, nullptr); })) {
       continue;
@@ -2271,27 +2271,23 @@ int SdCardFont::fetchAdvancesForCodepoints(uint32_t* codepoints, uint32_t cpCoun
 
     uint32_t needCount = 0;
     uint32_t missedThisStyle = 0;
-    const int32_t replacementIdx = findGlobalGlyphIndex(s, REPLACEMENT_GLYPH);
     bool fullWidthProbePending = false;
     for (uint32_t i = 0; i < cpCount; i++) {
       const uint32_t cp = codepoints[i];
-      if (isUniformFullWidth(cp)) {
-        // One representative per style is enough -- getAdvance() serves the whole range from
-        // fullWidthAdvance_. Without this a Japanese chapter fetched thousands of per-kanji
-        // records (the dominant indexing cost measured on device).
-        if (fullWidthAdvance_[si] != 0 || fullWidthProbePending) continue;
-        fullWidthProbePending = true;  // let exactly this one through to the SD read below
-      }
+      const bool fullWidth = isUniformFullWidth(cp);
+      // One representative per style is enough -- getAdvance() serves the whole range from
+      // fullWidthAdvance_. Without this a Japanese chapter fetched thousands of per-kanji
+      // records (the dominant indexing cost measured on device).
+      if (fullWidth && (fullWidthAdvance_[si] != 0 || fullWidthProbePending)) continue;
       if (utf8IsInvisibleFormat(cp)) continue;            // zero advance, drawn as nothing
       if (advanceTableLookup(si, cp, nullptr)) continue;  // already cached
-      int32_t idx = findGlobalGlyphIndex(s, cp);
+      const int32_t idx = findGlobalGlyphIndex(s, cp);
       if (idx < 0) {
-        if (replacementIdx < 0) {
-          missedThisStyle++;
-          continue;
-        }
-        idx = replacementIdx;
+        // Another font draws it: the caller prices it there, not by this font's replacement glyph.
+        missedThisStyle++;
+        continue;
       }
+      if (fullWidth) fullWidthProbePending = true;  // let exactly this one through to the SD read below
       mappings[needCount].codepoint = cp;
       mappings[needCount].glyphIndex = idx;
       needCount++;
@@ -2436,8 +2432,8 @@ int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_
   // codepoints, which turned chapter indexing into ~100 open/seek/close cycles fetching 1-6
   // records each (measured on device). Front-loading the common Latin ranges into the FIRST
   // fetch turns that into one mostly-sequential bulk read; later calls find everything cached
-  // and return before touching the card. Seeds are filtered by actual coverage so a CJK-only
-  // font doesn't cache replacement-glyph advances for Latin it can't render.
+  // and return before touching the card. Seeds are filtered by actual coverage: a CJK-only font
+  // must not report Latin the text does not use as missing.
   if (advanceTableSize_[0] == 0 && !hitCap) {
     static constexpr struct {
       uint32_t first, last;

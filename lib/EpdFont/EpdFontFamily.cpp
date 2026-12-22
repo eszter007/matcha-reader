@@ -151,8 +151,12 @@ const EpdGlyph* EpdFontFamily::getGlyphResident(const uint32_t cp, EpdGlyph& scr
     const EpdFont* gf = globalFallback_->getFont(style);
     if (gf->hasGlyph(cp)) return glyphFrom(gf, cp, scratch, source);
     // Deliberately NO glyphMissHandler here.
-    // Covered but not in RAM: the caller prices it from the companion's advance table.
-    if (gf->hasCodepoint(cp)) return nullptr;
+    if (gf->hasCodepoint(cp)) {
+      // A vector face never has a resident table, and loading from it is not an SD glyph read.
+      if (gf->data->vectorBitmapHandler && !f->hasCodepoint(cp)) return glyphFrom(gf, cp, scratch, source);
+      // Covered but not in RAM: the caller prices it from the companion's advance table.
+      return nullptr;
+    }
   }
   if (f->hasCodepoint(cp)) return nullptr;
   if (const EpdGlyph* lastResort = lastResortGlyph(cp, style, scratch, source)) return lastResort;

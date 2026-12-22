@@ -59,6 +59,14 @@ struct ReaderRenderSpec {
   // Matcha: which publisher fonts were loaded for the book (BookFonts::load), 0 for none. Set by
   // the reader like fontId; a book laid out with and without them differs.
   uint32_t bookFontsSignature = 0;
+  // Matcha: the font that supplies the Latin letters fontId lacks, 0 when it has them. Their widths
+  // are in the saved pages. Set by the reader like fontId.
+  int companionFontId = 0;
+  // Cache key of the fonts beside fontId: equal to bookFontsSignature when there is no companion.
+  uint32_t extraFontsKey() const {
+    return companionFontId == 0 ? bookFontsSignature
+                                : (bookFontsSignature ^ static_cast<uint32_t>(companionFontId)) * 16777619u;
+  }
 
   bool operator==(const ReaderRenderSpec&) const = default;
 };
@@ -86,7 +94,7 @@ inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
   mix(spec.embeddedStyle);
   mix(spec.imageRendering);
   mix(spec.focusReadingEnabled);
-  if (spec.bookFontsSignature != 0) mix(spec.bookFontsSignature);
+  if (spec.extraFontsKey() != 0) mix(spec.extraFontsKey());
   if (spec.furiganaEnabled && spec.rubyScale != ruby::HALF) mix(0x10000u + spec.rubyScale);
   if (spec.furiganaEnabled && spec.generatedRubyHidden) mix(0x20000u);
   return signature == 0 ? 1 : signature;

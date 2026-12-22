@@ -141,6 +141,19 @@ bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
         ok = ok && stepOk;
       }
     }
+    // A .cpfont companion draws what the face lacks: load it once here, as for an SD font below. Always
+    // accumulate, as the face keeps its glyphs too: the next page must not evict this one's letters.
+    if (fallbackSdFont_) {
+      std::string missing;
+      const auto* p = reinterpret_cast<const unsigned char*>(utf8Text);
+      while (const uint32_t cp = utf8NextCodepoint(&p)) {
+        if (!tit->second->coversCodepoint(cp)) appendUtf8(missing, cp);
+      }
+      if (!missing.empty()) {
+        fallbackSdFont_->prewarm(missing.c_str(), styleMask, /*metadataOnly=*/false, /*loadKernLig=*/true,
+                                 /*accumulate=*/true);
+      }
+    }
     return ok;
   }
 #endif

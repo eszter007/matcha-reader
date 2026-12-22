@@ -140,7 +140,7 @@ class GfxRenderer {
     return letterSpacing;
   }
   int getSpaceAdvance(int, uint32_t, uint32_t, EpdFontFamily::Style, int8_t = 0) const { return 4; }
-  bool isSdCardFont(int) const { return false; }
+  bool measuresFromSdTable(int) const { return false; }
   void ensureSdCardFontReady(int, const char*, uint8_t = 0x0F) const {}
   // Packed variant: ParsedText hands the layout path whole WordStore chunks rather than
   // per-word strings, so the stub has to accept that shape too.

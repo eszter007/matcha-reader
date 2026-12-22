@@ -61,6 +61,8 @@ uint16_t getSdCardSpaceAdvance(SdCardFont& font, const EpdFontFamily::Style styl
   const uint16_t advance = font.getAdvance(' ', resolvedStyle);
   if (advance != 0) return advance;
 
+  // A font without a space must not answer with its replacement glyph.
+  if (!font.coversCodepoint(' ', resolvedStyle)) return 0;
   // Zero means uncached (full table, style not prewarmed, or failed
   // preparation): read the glyph, as the per-codepoint slow path does.
   const EpdFont* epdFont = font.getEpdFont(resolvedStyle);
@@ -190,47 +192,51 @@ bool GfxRenderer::sdAdvancesReady(const int fontId) const {
 }
 
 void GfxRenderer::ensureSdCardFontReady(int fontId, const char* utf8Text, uint8_t styleMask) const {
-  if (const auto font = sdFontForWarmup(fontId)) {
-    std::string shaped;
-    appendShapedRtlTokens(utf8Text, shaped);
-    int missed = font->buildAdvanceTable(utf8Text, styleMask, shaped.empty() ? nullptr : shaped.c_str());
-    if (missed > 0) {
-      LOG_DBG("GFX", "ensureSdCardFontReady: %d glyph(s) not found", missed);
-    }
-    return;
-  }
-  // TTF (vector) fonts need nothing here: getGlyph faults glyphs in on demand
-  // (glyphMissHandler), and the page's set is batch-warmed by the render scan's
-  // prewarmCache(). Pre-faulting a whole chapter's text during layout would just
-  // thrash the page-bounded cache, so it is intentionally omitted.
+  const size_t len = strlen(utf8Text);
+  warmAdvances(sdFontForWarmup(fontId), fontId, &utf8Text, &len, 1, false, false, styleMask);
 }
 
 void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* segments, const size_t* segmentLens,
                                         const size_t segmentCount, const bool includeSpace, const bool includeHyphen,
                                         const uint8_t styleMask) const {
-  auto it = sdCardFonts_.find(fontId);
-  if (it != sdCardFonts_.end()) {
-    // Augment the persistent advance-only table for layout measurement.
-    // The table survives across paragraphs/sections (capped per font), so
-    // repeated indexing of the same SD font amortizes glyph-metric SD reads.
-    std::string shaped;
-    for (size_t seg = 0; seg < segmentCount; seg++) {
-      const char* p = segments[seg];
-      const char* const end = p + segmentLens[seg];
-      while (p < end) {
-        appendShapedRtlTokens(p, shaped);
-        p += strlen(p) + 1;
-      }
+  const auto it = sdCardFonts_.find(fontId);
+  warmAdvances(it != sdCardFonts_.end() ? it->second : nullptr, fontId, segments, segmentLens, segmentCount,
+               includeSpace, includeHyphen, styleMask);
+}
+
+void GfxRenderer::warmAdvances(SdCardFont* font, const int fontId, const char* const* segments,
+                               const size_t* segmentLens, const size_t segmentCount, const bool includeSpace,
+                               const bool includeHyphen, const uint8_t styleMask) const {
+  // A TTF (vector) font needs no table: getGlyph faults glyphs in on demand (glyphMissHandler), and
+  // the page's set is batch-warmed by the render scan's prewarmCache(). Pre-faulting a whole
+  // chapter's text during layout would just thrash the page-bounded cache. What it lacks still
+  // comes from the companion's table.
+  SdCardFont* const companion = fallbackSdFont_ != font && (font || isVectorFont(fontId)) ? fallbackSdFont_ : nullptr;
+  if (!font && !companion) return;
+
+  // Augment the persistent advance-only table for layout measurement.
+  // The table survives across paragraphs/sections (capped per font), so
+  // repeated indexing of the same SD font amortizes glyph-metric SD reads.
+  std::string shaped;
+  for (size_t seg = 0; seg < segmentCount; seg++) {
+    const char* p = segments[seg];
+    const char* const end = p + segmentLens[seg];
+    while (p < end) {
+      appendShapedRtlTokens(p, shaped);
+      p += strlen(p) + 1;
     }
-    int missed = it->second->buildAdvanceTablePacked(segments, segmentLens, segmentCount, includeSpace, includeHyphen,
-                                                     styleMask, shaped.empty() ? nullptr : shaped.c_str());
-    if (missed > 0) {
-      LOG_DBG("GFX", "ensureSdCardFontReady: %d glyph(s) not found", missed);
-    }
-    return;
   }
-  // TTF (vector) fonts: nothing to do — glyphs fault in on demand at getGlyph
-  // and the page is batch-warmed by the render scan (see the other overload).
+  const char* const extra = shaped.empty() ? nullptr : shaped.c_str();
+  if (font) {
+    const int missed = font->buildAdvanceTablePacked(segments, segmentLens, segmentCount, includeSpace, includeHyphen,
+                                                     styleMask, extra);
+    if (missed <= 0) return;
+    LOG_DBG("GFX", "ensureSdCardFontReady: %d glyph(s) not found", missed);
+  }
+  if (companion) {
+    companion->buildAdvanceTablePacked(segments, segmentLens, segmentCount, includeSpace, includeHyphen, styleMask,
+                                       extra);
+  }
 }
 
 void GfxRenderer::begin() {
@@ -3303,6 +3309,24 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, cons
   return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode);
 }
 
+int32_t GfxRenderer::borrowedAdvance(const EpdFontFamily& font, const uint32_t cp,
+                                     const EpdFontFamily::Style style) const {
+  const auto fromCompanion = [&]() -> int32_t {
+    return fallbackSdFont_ ? fallbackSdFont_->getAdvance(cp, resolveSdCardStyle(*fallbackSdFont_, style)) : 0;
+  };
+  // Above the BMP an SD font looks up its coverage on the card, so ask the companion's table first.
+  const bool coverageOnCard = cp > UINT16_MAX;
+  if (coverageOnCard) {
+    if (const int32_t advance = fromCompanion()) return advance;
+  }
+  // Same order as drawing: a glyph already in RAM, then the companion's advance table (RAM). Never
+  // the on-demand SD loader, which costs a seek+read per glyph and cripples indexing.
+  EpdGlyph scratch;
+  const EpdGlyph* glyph = font.getGlyphResident(cp, scratch, style);
+  if (glyph && glyph->advanceX != 0) return glyph->advanceX;
+  return coverageOnCard ? 0 : fromCompanion();
+}
+
 int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, const bool shapedText,
                                    const EpdFontFamily::Style style, const int8_t tracking,
                                    const TextMeasureMode mode) const {
@@ -3343,15 +3367,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       cp = smallCapCodepoint(cp, style, smallCap);
       int32_t advFP = sdIt->second->getAdvance(cp, styleIdx);
       if (advFP == 0) {
-        // Missing from the selected SD font: price it from the companion's advance table
-        // (resident RAM), else any already-resident fallback glyph -- never the on-demand SD
-        // loader, which costs a seek+read per glyph and cripples indexing.
-        if (fallbackSdFont_) advFP = fallbackSdFont_->getAdvance(cp, styleIdx);
-        if (advFP == 0) {
-          EpdGlyph scratch;
-          const EpdGlyph* glyph = font.getGlyphResident(cp, scratch, style);
-          advFP = glyph ? glyph->advanceX : 0;
-        }
+        advFP = borrowedAdvance(font, cp, style);
       }
       if (smallCap) advFP = smallCapAdvanceFP(advFP);
       widthPx += fp4::toPixel(isSupSub ? (advFP + 1) / 2 : advFP);
@@ -3402,17 +3418,20 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     const bool vectorFace = isVectorFont(resolvedFontId);
     // Shaped glyphs carry their advance; only fetch the glyph when they don't.
     const bool shapedAdvance = isShapedGlyph && shaped.advanceFP >= 0;
-    EpdGlyph scratch;
-    const EpdGlyph* glyph = shapedAdvance ? nullptr
-                            : vectorFace  ? font.getGlyph(cp, scratch, style, nullptr)
-                                          : font.getGlyphResident(cp, scratch, style);
-    prevAdvanceFP = shaped.advanceOr(glyph ? glyph->advanceX : 0);
-    shaped.reset();
-    if (prevAdvanceFP == 0 && !shapedAdvance && !vectorFace && fallbackSdFont_) {
-      // Not resident anywhere: companion SD font's advance table (RAM), never the on-demand
-      // glyph loader -- measurement must not do per-glyph SD reads (indexing speed).
-      prevAdvanceFP = fallbackSdFont_->getAdvance(cp, 0);
+    int32_t glyphAdvanceFP = 0;
+    if (!shapedAdvance) {
+      // A .cpfont companion draws what a vector face lacks: its table saves an SD read per glyph.
+      if (!vectorFace || (fallbackSdFont_ && !font.hasCodepoint(cp, style))) {
+        glyphAdvanceFP = borrowedAdvance(font, cp, style);
+      }
+      if (vectorFace && glyphAdvanceFP == 0) {
+        EpdGlyph scratch;
+        const EpdGlyph* glyph = font.getGlyph(cp, scratch, style, nullptr);
+        glyphAdvanceFP = glyph ? glyph->advanceX : 0;
+      }
     }
+    prevAdvanceFP = shaped.advanceOr(glyphAdvanceFP);
+    shaped.reset();
 
     if (EpdFontFamily::isSupSub(style)) {
       prevAdvanceFP = (prevAdvanceFP + 1) / 2;

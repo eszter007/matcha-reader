@@ -4955,6 +4955,7 @@ CharCount EpubReaderActivity::statusBarCharCount(const uint8_t mode) const {
 ReaderRenderSpec EpubReaderActivity::readerSpec(const uint16_t viewportWidth, const uint16_t viewportHeight) const {
   ReaderRenderSpec spec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
   spec.fontId = effectiveReaderFontId();
+  spec.companionFontId = sdFontSystem.borrowedReaderFontId(bookSettings_.fontScript());
   spec.furiganaEnabled = useFurigana();
   spec.generatedRubyHidden = SETTINGS.furigana == CrossPointSettings::FURIGANA_BOOK;
   spec.furiganaSize = bookSettings_.furiganaSize();

@@ -2811,7 +2811,7 @@ constexpr size_t HEADER_PAGECOUNT_OFFSET = sizeof(uint8_t)      // version
                                            + sizeof(uint8_t)    // furiganaFlag
                                            + sizeof(int8_t)     // characterSpacing
                                            + sizeof(uint16_t)   // rightMarginPx
-                                           + sizeof(uint32_t);  // bookFontsSignature
+                                           + sizeof(uint32_t);  // extraFontsKey
 
 // The line spacing byte, with the top bit set when Embedded Style is off.
 uint8_t lineSpacingCacheByte(const ReaderRenderSpec& spec) {
@@ -3036,7 +3036,7 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
   serialization::writePod(b.out, furiganaFlag);
   serialization::writePod(b.out, spec.characterSpacing);
   serialization::writePod(b.out, spec.rightMarginPx);
-  serialization::writePod(b.out, spec.bookFontsSignature);
+  serialization::writePod(b.out, spec.extraFontsKey());
   const uint16_t pageCountPlaceholder = 0;
   const uint32_t indexOffsetPlaceholder = 0;
   serialization::writePod(b.out, pageCountPlaceholder);
@@ -3531,13 +3531,13 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
   serialization::readPod(file, cachedCharacterSpacing);
   uint16_t cachedRightMargin;
   serialization::readPod(file, cachedRightMargin);
-  uint32_t cachedBookFonts;
-  serialization::readPod(file, cachedBookFonts);
+  uint32_t cachedExtraFonts;
+  serialization::readPod(file, cachedExtraFonts);
 
   if (cachedFontId != fontId || cachedWidth != viewportWidth || cachedHeight != viewportHeight ||
       cachedLineSpacing != lineSpacingCacheByte(spec) || cachedFurigana != furiganaCacheByte(spec) ||
       cachedCharacterSpacing != spec.characterSpacing || cachedRightMargin != spec.rightMarginPx ||
-      cachedBookFonts != spec.bookFontsSignature) {
+      cachedExtraFonts != spec.extraFontsKey()) {
     file.close();
     LOG_DBG("VSC", "Parameter mismatch, clearing cache");
     clearCache();

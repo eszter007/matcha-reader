@@ -93,6 +93,10 @@ class GfxRenderer {
   // The SD font a string measured under `fontId` actually resolves to: that font, or the SD
   // fallback registered for a built-in primary. See the definition for why this matters.
   SdCardFont* sdFontForWarmup(int fontId) const;
+  // Fills the advance table of `font` (null for a vector fontId), then the companion's when `font`
+  // lacks a character of the text.
+  void warmAdvances(SdCardFont* font, int fontId, const char* const* segments, const size_t* segmentLens,
+                    size_t segmentCount, bool includeSpace, bool includeHyphen, uint8_t styleMask) const;
   SdCardFont* fallbackSdFont_ = nullptr;
   // TTF (vector) fonts: rebuilt per page by ensureSdCardFontReady(). Mutable for
   // the same reason as sdCardFonts_ (const layout path triggers a rebuild).
@@ -325,6 +329,11 @@ class GfxRenderer {
   // demand rather than held in a resident table. Measurement has to resolve those through
   // getGlyph() or it prices them from whatever fallback is resident instead.
   bool isVectorFont(const int fontId) const { return ttfFonts_.find(fontId) != ttfFonts_.end(); }
+  // Whether layout measures text in fontId through an SD advance table, its own or that of a .cpfont
+  // companion: ensureSdCardFontReady() must then see the text first.
+  bool measuresFromSdTable(const int fontId) const {
+    return isSdCardFont(fontId) || (fallbackSdFont_ != nullptr && isVectorFont(fontId));
+  }
   // Whether fontId's own face covers cp. Fallback fonts are left out: a cached layout is keyed by fontId
   // only, so it must not depend on them. Bitmap and SD fonts answer from coverage tables in RAM.
   bool ownFaceHasCodepoint(int fontId, uint32_t cp, EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
@@ -635,6 +644,8 @@ class GfxRenderer {
   // `shapedText`: `text` may hold shaping tokens; other text skips token handling.
   void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
                       EpdFontFamily::Style style, int8_t tracking) const;
+  // Advance (12.4) of a glyph the font's own table has none for, from the font that draws it; 0 when unknown.
+  int32_t borrowedAdvance(const EpdFontFamily& font, uint32_t cp, EpdFontFamily::Style style) const;
   int measureVisualText(int resolvedFontId, const char* text, bool shapedText, EpdFontFamily::Style style,
                         int8_t tracking, TextMeasureMode mode) const;
 
