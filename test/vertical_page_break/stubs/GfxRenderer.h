@@ -17,10 +17,11 @@ class GfxRenderer {
   void ensureSdCardFontReady(int, const char* const*, const size_t*, size_t, uint8_t = 0x0F) const {}
   int getTextAdvanceX(int, const char* text, EpdFontFamily::Style, int8_t = 0) const { return width(text); }
   int getRenderAdvanceX(int, const char* text, EpdFontFamily::Style) const { return width(text); }
-  bool getGlyphMetrics(int, uint32_t, EpdFontFamily::Style, int* left, int* width, int* top, int* height) const {
+  static constexpr int HIGH_INK_FONT = 77;  // a font whose ink starts 2px higher
+  bool getGlyphMetrics(int fontId, uint32_t, EpdFontFamily::Style, int* left, int* width, int* top, int* height) const {
     *left = 2;
     *width = 16;
-    *top = 16;
+    *top = fontId == HIGH_INK_FONT ? 18 : 16;
     *height = 16;
     return true;
   }

@@ -375,10 +375,11 @@ struct VerticalParsedText::LayoutCursor {
   // chapter hits this once per embedded word, number and ellipsis, often for the same few
   // characters (は、。 dominate). A tiny direct-mapped cache keeps the repeat lookups off the
   // card without holding a map. Deliberately small: this runs on the render task, and the
-  // project's stack budget for locals is 256 bytes total -- 16 entries is 96 bytes.
+  // project's stack budget for locals is 256 bytes total -- 16 entries is 128 bytes.
   struct InkOffsetCacheEntry {
     uint32_t key = 0;  // codepoint | style << 24 | scale8 << 26; 0 = empty (never a real key, cp 0 is unused)
     int16_t offset = 0;
+    uint8_t fontSlot = 0;
   };
   static constexpr size_t INK_CACHE_SLOTS = 16;
   InkOffsetCacheEntry inkOffsetCache[INK_CACHE_SLOTS];
@@ -426,7 +427,7 @@ struct VerticalParsedText::LayoutCursor {
     const uint32_t key = (next.codepoint & 0x00FFFFFFu) | (static_cast<uint32_t>(next.style & 3) << 24) |
                          (static_cast<uint32_t>(next.scale8) << 26);
     auto& slot = inkOffsetCache[key % INK_CACHE_SLOTS];
-    if (slot.key == key) return slot.offset;
+    if (slot.key == key && slot.fontSlot == next.fontSlot) return slot.offset;
 
     const auto nextStyle = static_cast<EpdFontFamily::Style>(next.style);
     // At its own size, which can differ from the run's.
@@ -457,7 +458,7 @@ struct VerticalParsedText::LayoutCursor {
     }
     // A miss is worth caching too -- it is the expensive case, and a glyph the font lacks
     // stays missing for the rest of the chapter.
-    slot = {key, static_cast<int16_t>(offset)};
+    slot = {key, static_cast<int16_t>(offset), static_cast<uint8_t>(next.fontSlot)};
     return offset;
   }
 

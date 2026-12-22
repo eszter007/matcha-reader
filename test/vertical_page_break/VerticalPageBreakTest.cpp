@@ -1,3 +1,4 @@
+#include <Epub/BookFontMap.h>
 #include <Epub/Kinsoku.h>
 #include <Epub/RubySize.h>
 #include <Epub/VerticalParsedText.h>
@@ -682,6 +683,28 @@ TEST(VerticalSizedRuns, ACharacterPulledBackOverThePageBreakKeepsItsStyle) {
   EXPECT_EQ(overPage.emphasis, 1u);
   EXPECT_EQ(overPage.x + 20, overColumn.x);
   EXPECT_EQ(overPage.y, overColumn.y);
+}
+
+TEST(VerticalPageBreak, TextAfterAnEllipsisIsMeasuredInItsOwnFont) {
+  const uint16_t family = 9;
+  const int font = GfxRenderer::HIGH_INK_FONT;
+  bookfonts::setFamilies(&family, &font, 1);
+  const auto gapAfterDots = [](const std::vector<VerticalParsedText::RubyRun>& runs) {
+    GfxRenderer renderer;
+    VerticalParsedText text(renderer, 0, VIEWPORT_W, VIEWPORT_H);
+    text.addAnnotatedParagraph(runs);
+    const auto pages = text.layoutPages();
+    const auto& glyphs = pages.back().glyphs;
+    return glyphs.back().y - glyphs[glyphs.size() - 2].y;
+  };
+  VerticalParsedText::RubyRun readerFont, bookFont;
+  readerFont.baseText = "…漢";
+  bookFont.baseText = "…漢";
+  bookFont.fontSlot = bookfonts::slotForFamily(family);
+  const int alone = gapAfterDots({bookFont});
+  EXPECT_GT(alone, gapAfterDots({readerFont}));
+  EXPECT_EQ(gapAfterDots({readerFont, bookFont}), alone);
+  bookfonts::clear();
 }
 
 TEST(VerticalPageBreakDeathTest, ABreakAtTheEndOfAPageEndsTheLayout) {

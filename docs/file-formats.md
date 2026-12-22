@@ -875,8 +875,10 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 ### Version 178
 
 No change to the records. On a page before an image page, a column that a mark or a bracket made shorter is spread to
-the foot, as on other pages. It could also loosen a short line at the top of the page after the image. Text offsets
-are the same as before. Cached chapters are laid out again.
+the foot, as on other pages. It could also loosen a short line at the top of the page after the image. A character
+that goes back to the page before keeps its bold and its emphasis dots, and a small kana its place at the right of
+the column. The gap after a Latin word or an ellipsis is measured in the font of the text after it, also when the
+same character came earlier in another publisher font. Text offsets are the same as before. Cached chapters are laid out again.
 
 ### Version 176
 
