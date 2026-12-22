@@ -20,6 +20,7 @@
 #include "PanelInput.h"
 #include "ReaderUtils.h"
 #include "SdCardFontSystem.h"
+#include "clippings/LineWordBoxes.h"
 #include "components/DictionaryPanel.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -623,17 +624,14 @@ void DictionaryDefinitionActivity::collectPageWords(std::vector<PanelWord>& out)
       const auto* line = static_cast<const PageLine*>(element.get());
       const auto* block = line->getBlock();
       if (!block || !block->valid()) continue;
-      const int lineFontId = block->getBlockStyle().resolveFontId(fontId);
+      const LineWordBoxes boxes(renderer, *line, fontId, body.x, body.y, /*hideRuby=*/false);
       for (uint16_t i = 0; i < block->wordCount(); i++) {
         const char* text = block->wordText(i);
         std::string word = trimToken(text, std::strlen(text));
         if (word.empty()) continue;
-        const int32_t wordFont = block->wordFont(i);
-        const int font = wordFont != 0 ? static_cast<int>(wordFont) : lineFontId;
-        out.push_back({static_cast<int16_t>(body.x + line->xPos + block->wordXpos(i)),
-                       static_cast<int16_t>(body.y + line->yPos),
-                       static_cast<int16_t>(renderer.getTextWidth(font, text, block->wordStyle(i))),
-                       static_cast<int16_t>(renderer.getLineHeight(font)), std::move(word)});
+        const Rect box = boxes.box(i, boxes.width(i));
+        out.push_back({static_cast<int16_t>(box.x), static_cast<int16_t>(box.y), static_cast<int16_t>(box.width),
+                       static_cast<int16_t>(box.height), std::move(word)});
       }
     }
     return;
