@@ -22,8 +22,9 @@
 #include "SdCardFontSystem.h"
 #include "SettingsSection.h"
 #include "SilentRestart.h"
+#include "activities/ActivityManager.h"
 #include "activities/SuccessAutoClose.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/network/WifiStart.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -59,13 +60,6 @@ constexpr size_t FONT_SCREEN_MIN_MAX_ALLOC = 12 * 1024;
 // first sized for -- so measure the requirement rather than restating it.
 constexpr size_t FONT_BUILD_HEADROOM = 12 * 1024;
 
-// Progress-render throttle, matching OpdsBookBrowserActivity. Rendering is not free
-// on this path: each repaint allocates while wolfSSL is shrinking and re-growing a
-// ~17.7KB TLS record buffer per record, and a repaint that lands in that hole leaves
-// the transfer with 35KB free and no block big enough -- the MEMORY_E (-125) seen
-// mid-download. Fewer repaints, fewer windows for the collision.
-constexpr int DOWNLOAD_PROGRESS_STEP_PERCENT = 5;
-constexpr unsigned long DOWNLOAD_PROGRESS_MIN_UPDATE_MS = 5000;
 // Holding Confirm this long on a family that is on the card asks to delete it.
 constexpr unsigned long DELETE_HOLD_MS = 1000;
 
@@ -176,35 +170,17 @@ void FontDownloadActivity::onEnter() {
   // Releasing only the glyph caches is not enough: reached from a book by way of
   // Text Settings, that path leaves ~41KB free where the manifest build needs
   // ~48KB, and the screen refuses itself. The resident SD font families are the
-  // rest of the difference, so release those as well.
-  {
-    RenderLock lock(*this);
-    sdFontSystem.releaseAllResidentFonts(renderer);
-  }
-
-  // esp_wifi_init claims tens of KB and reports OOM by returning an error that
-  // nothing here can act on late: once the heap is drained, the next newlib
-  // stdio lock (a single ~80-byte FreeRTOS mutex, taken on any log line) hits
-  // the abort() in lock_init_generic and panics the device. The manifest gates
-  // below all run after WiFi is already up, so they cannot catch this. Refuse
-  // the screen instead, while refusing is still possible.
-  std::unique_ptr<WifiSelectionActivity> wifiSelection;
-  if (ESP.getFreeHeap() < std::max<size_t>(FONT_SCREEN_MIN_FREE_HEAP, HttpDownloader::MIN_TLS_FREE_HEAP) ||
-      ESP.getMaxAllocHeap() < std::max<size_t>(FONT_SCREEN_MIN_MAX_ALLOC, HttpDownloader::MIN_TLS_MAX_ALLOC)) {
-    LOG_ERR("FONT", "Low heap before WiFi start (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-  } else {
-    wifiSelection = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
-    if (!wifiSelection) LOG_ERR("FONT", "OOM: Wi-Fi selection");
-  }
+  // rest of the difference, so makeScreen() releases those as well.
+  //
+  // The manifest gates below all run after Wi-Fi is already up, so this is the last point where
+  // the screen can still refuse.
+  constexpr wifistart::HeapFloor HEAP_FLOOR{
+      std::max<uint32_t>(FONT_SCREEN_MIN_FREE_HEAP, HttpDownloader::MIN_TLS_FREE_HEAP),
+      std::max<uint32_t>(FONT_SCREEN_MIN_MAX_ALLOC, HttpDownloader::MIN_TLS_MAX_ALLOC)};
+  auto wifiSelection = wifistart::makeScreen(renderer, mappedInput, "FONT", HEAP_FLOOR);
   if (!wifiSelection) {
     {
       RenderLock lock(*this);
-      // Put back what the reclaim above took. Every other exit from this screen
-      // brings WiFi up and leaves through onExit()'s silentRestart(), which
-      // reloads everything; this refusal does neither, so backing out would
-      // otherwise return to Text Settings and the reader with the selected
-      // family -- and a Japanese book's companion -- still unloaded.
-      sdFontSystem.ensureLoaded(renderer);
       errorMessage_ = tr(STR_LOW_MEMORY_RETRY);
       state_ = ERROR;
     }
@@ -226,8 +202,13 @@ void FontDownloadActivity::onExit() {
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
-    silentRestartToSettings(static_cast<int>(SettingsSection::Reader));
+    if (activityManager.isGoingHome()) {
+      silentRestart();
+    } else {
+      silentRestartToSettings(static_cast<int>(SettingsSection::Reader));
+    }
   }
+  wifistart::reloadFonts(renderer);
 }
 
 void FontDownloadActivity::onWifiSelectionComplete(const bool success) {
@@ -656,11 +637,11 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
 // --- Download ---
 
 void FontDownloadActivity::downloadAll() {
-  cancelRequested_ = false;
+  transfer_.begin();
   for (const int familyIndex : filteredIndices_) {
     if (families_[familyIndex].installed || !inBulkActions(families_[familyIndex])) continue;
     downloadFamily(families_[familyIndex]);
-    if (state_ == ERROR || cancelRequested_) return;
+    if (state_ == ERROR || transfer_.cancelled) return;
   }
 
   {
@@ -671,11 +652,11 @@ void FontDownloadActivity::downloadAll() {
 }
 
 void FontDownloadActivity::updateAll() {
-  cancelRequested_ = false;
+  transfer_.begin();
   for (const int familyIndex : filteredIndices_) {
     if (!families_[familyIndex].hasUpdate || !inBulkActions(families_[familyIndex])) continue;
     downloadFamily(families_[familyIndex]);
-    if (state_ == ERROR || cancelRequested_) return;
+    if (state_ == ERROR || transfer_.cancelled) return;
   }
 
   {
@@ -826,8 +807,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     downloadingFamilyIndex_ = static_cast<int>(&family - families_.data());
     fileProgress_ = 0;
     fileTotal_ = 0;
-    cancelRequested_ = false;
-    goHomeRequested_ = false;
+    transfer_.begin();
   }
   requestUpdateAndWait();
 
@@ -951,35 +931,14 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
     }
 #endif
 
-    int lastRenderedPercent = -1;
-    unsigned long lastProgressUpdateMs = 0;
+    transfer_.restartProgress();
     auto result = HttpDownloader::downloadToFile(
         downloadUrl_, stagedPath,
-        [this, &lastRenderedPercent, &lastProgressUpdateMs](size_t downloaded, size_t total) {
+        [this](size_t downloaded, size_t total) {
           fileProgress_ = downloaded;
           fileTotal_ = total;
-          mappedInput.update(true);
-          if (mappedInput.isPressed(MappedInputManager::Button::Back) ||
-              mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-            cancelRequested_ = true;
-          }
-          // Home cancels immediately; other configured actions are deferred to
-          // the next main-loop pass by the transfer input pump.
-          if (mappedInput.wasHomeGesture()) {
-            cancelRequested_ = true;
-            goHomeRequested_ = true;
-          }
-          // Input above is pumped every chunk so Back/Home stay responsive; only the
-          // repaint is throttled.
-          const int percent = total > 0 ? static_cast<int>(static_cast<uint64_t>(downloaded) * 100 / total) : 0;
-          const unsigned long now = millis();
-          if (percent >= 100 || lastRenderedPercent < 0 ||
-              percent >= lastRenderedPercent + DOWNLOAD_PROGRESS_STEP_PERCENT ||
-              now - lastProgressUpdateMs >= DOWNLOAD_PROGRESS_MIN_UPDATE_MS) {
-            lastRenderedPercent = percent;
-            lastProgressUpdateMs = now;
-            requestUpdate(true);
-          }
+          transfer_.poll(mappedInput);
+          if (transfer_.repaintDue(downloaded, total)) requestUpdate(true);
         },
         // Redirects stay on HTTPS: CRC32 (below) catches transmission errors
         // but not a deliberate substitution by an on-path attacker, who could
@@ -987,11 +946,11 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         // CRC32 to match. HAVE_MAX_FRAGMENT's 2KB TLS records already remove
         // most of the second TLS session's heap cost, so the C3 doesn't need
         // the HTTP downgrade to stay out of MEMORY_E territory here.
-        &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false, observer);
+        &transfer_.cancelled, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false, observer);
 
     if (result == HttpDownloader::ABORTED) {
       rereadFamilyFromCard(family);
-      if (goHomeRequested_) {
+      if (transfer_.goHome) {
         onGoHome();
         return;
       }
@@ -1530,11 +1489,7 @@ bool FontDownloadActivity::handleCustomInput() {
   }
 
   if (state_ == COMPLETE) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
-        successScreenExpired(completeAt_)) {
+    if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, completeAt_)) {
       {
         RenderLock lock(*this);
         state_ = FAMILY_LIST;

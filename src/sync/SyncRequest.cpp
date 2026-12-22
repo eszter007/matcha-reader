@@ -57,10 +57,6 @@ bool SyncRequest::send(const std::string& url, JsonDocument& doc, const bool upl
   return transfer(url, upload ? "PUT" : "GET", payloadSize, doc);
 }
 
-bool SyncRequest::sendBody(const std::string& url, const size_t length, JsonDocument& response) {
-  return length < BUFFER_SIZE && transfer(url, "PUT", length, response);
-}
-
 bool SyncRequest::transfer(const std::string& url, const char* method, const size_t payloadSize, JsonDocument& doc) {
   doc.clear();
   if (!http->begin(url)) {

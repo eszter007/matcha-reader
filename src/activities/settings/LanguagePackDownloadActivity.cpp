@@ -8,7 +8,7 @@
 #include <string>
 
 #include "CrossPointSettings.h"
-#include "SdCardFontSystem.h"
+#include "activities/network/WifiStart.h"
 #include "components/CatalogScreens.h"
 
 #ifndef CROSSPOINT_BASE_VERSION
@@ -37,6 +37,11 @@ bool shouldUpdate(const Language lang) {
   return needsPack(lang) &&
          (I18n::packState(lang) != I18n::PackState::Missing || static_cast<uint8_t>(lang) == SETTINGS.language);
 }
+
+void restoreLanguage() {
+  RenderLock lock;
+  I18N.setLanguage(static_cast<Language>(SETTINGS.language));
+}
 }  // namespace
 
 LanguagePackDownloadActivity::LanguagePackDownloadActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -58,22 +63,14 @@ void LanguagePackDownloadActivity::onEnter() {
   setResult(std::move(cancelled));
 
   // Reached four screens deep, with a pack language's ~15KB strings and the SD fonts resident, Wi-Fi
-  // cannot start. Drop both: leaving this screen after Wi-Fi restarts the device, which loads the
-  // selected language again, and downloadFinished() switches as soon as the new pack is in.
+  // cannot start. Drop both: onExit() brings them back, and downloadFinished() switches as soon as
+  // the new pack is in.
   {
     RenderLock lock(*this);
     I18N.setLanguage(Language::EN);
-    sdFontSystem.releaseAllResidentFonts(renderer);
   }
-  LOG_DBG("LANG", "Heap before Wi-Fi: %u free, %u max block", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-  if (ESP.getFreeHeap() < MIN_FREE_HEAP_BEFORE_WIFI || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_BEFORE_WIFI) {
-    LOG_ERR("LANG", "Low heap before Wi-Fi (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-    {
-      // No Wi-Fi was started, so no restart puts these back.
-      RenderLock lock(*this);
-      I18N.setLanguage(static_cast<Language>(SETTINGS.language));
-      sdFontSystem.ensureLoaded(renderer);
-    }
+  if (!wifistart::makeRoom(renderer, "LANG", {MIN_FREE_HEAP_BEFORE_WIFI, MIN_MAX_ALLOC_BEFORE_WIFI},
+                           wifistart::Release::AllFonts, &restoreLanguage)) {
     fail(StrId::STR_LOW_MEMORY_RETRY);
     return;
   }
@@ -82,6 +79,12 @@ void LanguagePackDownloadActivity::onEnter() {
   statusMessage = tr(STR_CHECKING_WIFI);
   requestUpdate();
   checkAndConnectWifi();
+}
+
+void LanguagePackDownloadActivity::onExit() {
+  // Before the base class loads the fonts again: the interface language can call for a companion.
+  if (!switched) restoreLanguage();
+  CatalogActivity::onExit();
 }
 
 HttpDownloader::DownloadError LanguagePackDownloadActivity::downloadPack(const Language lang) {
@@ -148,12 +151,7 @@ bool LanguagePackDownloadActivity::handleCustomInput() {
   if (CatalogActivity::handleCustomInput()) return true;
   if (state != State::DONE) return false;
 
-  int x = 0, y = 0;
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-      mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
-      doneExpired()) {
-    finish();
-  }
+  if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, doneAt)) finish();
   return true;
 }
 

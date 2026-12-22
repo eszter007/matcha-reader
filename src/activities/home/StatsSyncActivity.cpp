@@ -1,6 +1,5 @@
 #include "StatsSyncActivity.h"
 
-#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <KOReaderCredentialStore.h>
@@ -12,11 +11,10 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
-#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/SuccessAutoClose.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/network/WifiStart.h"
 #include "activities/settings/ClockSyncActivity.h"
 #include "activities/settings/SettingsSection.h"
 #include "components/HomeTabBar.h"
@@ -43,19 +41,10 @@ void StatsSyncActivity::onEnter() {
   }
   restartOnExit = true;
   // Resident SD fonts (a Japanese title on Home) leave too little heap for TLS once Wi-Fi is up:
-  // 89KB free before Wi-Fi left a 17KB block, and both requests were refused. The restart on
-  // exit loads them again.
-  {
-    RenderLock lock(*this);
-    sdFontSystem.releaseAllResidentFonts(renderer);
-    // A book left underneath keeps its glyph caches; they are the largest thing Wi-Fi can have back.
-    if (origin == Origin::ShortcutInReader) {
-      if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseAllFontMemory();
-    }
-  }
-  auto wifi = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
+  // 89KB free before Wi-Fi left a 17KB block, and both requests were refused.
+  auto wifi = wifistart::makeScreen(renderer, mappedInput, "STATS");
   if (!wifi) {
-    LOG_ERR("STATS", "OOM: WifiSelectionActivity");
+    failedDetail = tr(STR_LOW_MEMORY_RETRY);
     state = FAILED;
     requestUpdate();
     return;
@@ -75,20 +64,25 @@ void StatsSyncActivity::onExit() {
       WiFi.disconnect(false);
       delay(30);
     }
-    switch (origin) {
-      case Origin::Settings:
-        silentRestartToSettings(static_cast<int>(SettingsSection::Insights));
-        break;
-      case Origin::Insights:
-        silentRestartToHomeTab(static_cast<int>(HomeTab::Stats));
-        break;
-      case Origin::ShortcutInReader:
-        silentRestartToReader();
-        break;
-      case Origin::Shortcut:
-        silentRestart();
-        break;
+    if (activityManager.isGoingHome()) {
+      silentRestart();
+    } else {
+      switch (origin) {
+        case Origin::Settings:
+          silentRestartToSettings(static_cast<int>(SettingsSection::Insights));
+          break;
+        case Origin::Insights:
+          silentRestartToHomeTab(static_cast<int>(HomeTab::Stats));
+          break;
+        case Origin::ShortcutInReader:
+          silentRestartToReader();
+          break;
+        case Origin::Shortcut:
+          silentRestart();
+          break;
+      }
     }
+    wifistart::reloadFonts(renderer);
   }
 }
 
@@ -175,12 +169,7 @@ void StatsSyncActivity::loop() {
     runSync();
     return;
   }
-  int x = 0;
-  int y = 0;
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y) ||
-      (state == DONE && successScreenExpired(doneAt))) {
-    leave();
-  }
+  if (resultScreenClosed(mappedInput, ResultKeys::Back, state == DONE ? doneAt : 0)) leave();
 }
 
 void StatsSyncActivity::render(RenderLock&&) {
@@ -212,7 +201,7 @@ void StatsSyncActivity::render(RenderLock&&) {
       break;
     case FAILED:
       renderer.drawCenteredText(UI_12_FONT_ID, midY - 20, tr(STR_CLOCK_SYNC_FAIL), true, EpdFontFamily::BOLD);
-      renderer.drawCenteredText(UI_10_FONT_ID, midY + 10, tr(STR_TRY_AGAIN_LATER));
+      renderer.drawCenteredText(UI_10_FONT_ID, midY + 10, failedDetail ? failedDetail : tr(STR_TRY_AGAIN_LATER));
       break;
   }
   if (state != SYNCING && state != DONE) {

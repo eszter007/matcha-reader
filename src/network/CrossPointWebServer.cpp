@@ -188,8 +188,7 @@ String normalizeWebPath(const String& inputPath) { return webpath::absolute(inpu
 // Every part of the path counts: a protected folder's contents are just as off-limits.
 bool pathHasProtectedComponent(const String& path) { return webpath::isProtected(path.c_str(), /*dotNames=*/false); }
 
-// The change is in memory, but writing it to the card failed.
-constexpr const char* NOT_SAVED = "Could not save to the SD card. The change is lost when the reader restarts.";
+constexpr const char* NOT_SAVED = "Could not save to the SD card.";
 
 // True if key is one of the comma-separated names in list.
 bool listContainsKey(const String& list, const char* key) {
@@ -1898,6 +1897,7 @@ void CrossPointWebServer::handlePostSettings() {
   }
 
   int applied = 0;
+  bool saved = true;
   for (const auto& s : settings) {
     if (!s.key || s.webHidden) continue;
     if (!doc[s.key].is<JsonVariant>()) continue;
@@ -1920,7 +1920,7 @@ void CrossPointWebServer::handlePostSettings() {
           if (s.valuePtr) {
             SETTINGS.*(s.valuePtr) = stored;
           } else if (s.valueSetter) {
-            s.valueSetter(stored);
+            saved = s.valueSetter(stored) && saved;
           }
           applied++;
         }
@@ -1939,7 +1939,7 @@ void CrossPointWebServer::handlePostSettings() {
       case SettingType::STRING: {
         const std::string val = doc[s.key].as<std::string>();
         if (s.stringSetter) {
-          s.stringSetter(val);
+          saved = s.stringSetter(val) && saved;
         } else if (s.stringMaxLen > 0) {
           char* ptr = reinterpret_cast<char*>(&SETTINGS) + s.stringOffset;
           strncpy(ptr, val.c_str(), s.stringMaxLen - 1);
@@ -1953,7 +1953,8 @@ void CrossPointWebServer::handlePostSettings() {
     }
   }
 
-  if (!SETTINGS.saveToFile()) {
+  saved = SETTINGS.saveToFile() && saved;
+  if (!saved) {
     server->send(500, "text/plain", NOT_SAVED);
     return;
   }

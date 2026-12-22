@@ -555,8 +555,8 @@ bool ActivityManager::isReaderActivity() const {
          (currentActivity && currentActivity->isReaderActivity());
 }
 
-bool ActivityManager::isForegroundReader() const {
-  return pendingAction == PendingAction::None && currentActivity && currentActivity->isReaderActivity();
+bool ActivityManager::isGoingHome() const {
+  return pendingAction == PendingAction::Replace && pendingActivity && pendingActivity->isHomeActivity();
 }
 
 ReaderActivity* ActivityManager::foregroundReader() const {

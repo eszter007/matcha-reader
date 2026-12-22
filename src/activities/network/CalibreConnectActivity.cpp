@@ -11,7 +11,7 @@
 #include "MappedInputManager.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
-#include "WifiSelectionActivity.h"
+#include "WifiStart.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/TaskWatchdog.h"
@@ -35,17 +35,24 @@ void CalibreConnectActivity::onEnter() {
   lastCompleteAt = 0;
   lastProcessedCompleteAt = 0;
   exitRequested = false;
+  failedDetail = nullptr;
 
   if (WiFi.status() != WL_CONNECTED) {
-    startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
-                           [this](const ActivityResult& result) {
-                             if (!result.isCancelled) {
-                               const auto& wifi = std::get<WifiResult>(result.data);
-                               connectedIP = wifi.ip;
-                               connectedSSID = wifi.ssid;
-                             }
-                             onWifiSelectionComplete(!result.isCancelled);
-                           });
+    auto wifiScreen = wifistart::makeScreen(renderer, mappedInput, "CAL");
+    if (!wifiScreen) {
+      failedDetail = tr(STR_LOW_MEMORY_RETRY);
+      state = CalibreConnectState::ERROR;
+      requestUpdate();
+      return;
+    }
+    startActivityForResult(std::move(wifiScreen), [this](const ActivityResult& result) {
+      if (!result.isCancelled) {
+        const auto& wifi = std::get<WifiResult>(result.data);
+        connectedIP = wifi.ip;
+        connectedSSID = wifi.ssid;
+      }
+      onWifiSelectionComplete(!result.isCancelled);
+    });
   } else {
     connectedIP = WiFi.localIP().toString().c_str();
     connectedSSID = WiFi.SSID().c_str();
@@ -66,6 +73,7 @@ void CalibreConnectActivity::onExit() {
     delay(30);
     silentRestart();
   }
+  wifistart::reloadFonts(renderer);
 }
 
 void CalibreConnectActivity::onWifiSelectionComplete(const bool connected) {
@@ -111,6 +119,7 @@ void CalibreConnectActivity::startWebServer() {
 
   webServer = makeUniqueNoThrow<CrossPointWebServer>();
   if (!webServer) {
+    failedDetail = tr(STR_LOW_MEMORY_RETRY);
     LOG_ERR("CAL", "Not enough memory to start Calibre server");
     state = CalibreConnectState::ERROR;
     requestUpdate();
@@ -128,7 +137,8 @@ void CalibreConnectActivity::startWebServer() {
 }
 
 void CalibreConnectActivity::loop() {
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+  // On release, or the menu underneath gets the release and closes too.
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     exitRequested = true;
   }
 
@@ -147,7 +157,7 @@ void CalibreConnectActivity::loop() {
       }
       if ((i & 0x0F) == 0x0F) {
         yield();
-        if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+        if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
           exitRequested = true;
           break;
         }
@@ -219,6 +229,10 @@ void CalibreConnectActivity::render(RenderLock&&) {
     renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CALIBRE_STARTING));
   } else if (state == CalibreConnectState::ERROR) {
     renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CONNECTION_FAILED), true, EpdFontFamily::BOLD);
+    if (failedDetail) {
+      renderer.drawCenteredText(UI_10_FONT_ID, top + renderer.getLineHeight(UI_12_FONT_ID) + metrics.verticalSpacing,
+                                failedDetail);
+    }
   } else if (state == CalibreConnectState::SERVER_RUNNING) {
     const int headingHeight = renderer.getTextHeight(UI_12_FONT_ID) + metrics.verticalSpacing * 2;
     const int setupY = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing * 4;

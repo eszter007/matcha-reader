@@ -236,27 +236,11 @@ bool RecentBooksStore::saveBooksToPath(const std::vector<RecentBook>& books, con
     return false;
   }
 
-  const std::string backupPath = std::string(path) + ".bak";
-  if (!Storage.exists(path) && Storage.exists(backupPath.c_str()) && !Storage.rename(backupPath.c_str(), path)) {
-    LOG_ERR("RBS", "Failed to restore %s before replacing it", path);
-    Storage.remove(tmpPath.c_str());
-    return false;
-  }
-  Storage.remove(backupPath.c_str());
-  if (Storage.exists(path) && !Storage.rename(path, backupPath.c_str())) {
-    LOG_ERR("RBS", "Failed to back up %s before replacing it", path);
-    Storage.remove(tmpPath.c_str());
-    return false;
-  }
-  if (!Storage.rename(tmpPath.c_str(), path)) {
+  if (!Storage.replaceFile(tmpPath.c_str(), path)) {
     LOG_ERR("RBS", "Failed to replace %s", path);
-    if (Storage.exists(backupPath.c_str()) && !Storage.rename(backupPath.c_str(), path)) {
-      LOG_ERR("RBS", "Previous cache remains at %s", backupPath.c_str());
-    }
     Storage.remove(tmpPath.c_str());
     return false;
   }
-  Storage.remove(backupPath.c_str());
   return true;
 }
 

@@ -79,6 +79,8 @@ class SdCardFontSystem {
   /// companion's UI sizes then serve the list rows. Cleared by the next setCjkFallbackNeeded():
   /// once a book is open, the book decides. None releases a companion only the UI wanted.
   void setUiCjkNeeded(GfxRenderer& renderer, CjkScript script);
+  /// The script of the last setUiCjkNeeded(), None once a book or releaseAllResidentFonts() ended it.
+  CjkScript uiCjkNeeded() const { return uiCjkScript_; }
   /// setUiCjkNeeded() for a list screen: the first listed title the built-in subset cannot draw
   /// decides, a Latin-only list releases a companion only the UI wanted. titleOf(item) gives the
   /// UTF-8 text of one item.

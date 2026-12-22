@@ -305,7 +305,6 @@ struct ActivityManager {
     return queuedRemoteTurnVisit == screenVisit && queuedRemoteShortcut == RemoteShortcut::Bookmark;
   }
   bool isRemoteReaderContext() const { return context; }
-  bool isForegroundReader() const { return foregroundReaderShown; }
   ReaderActivity* foregroundReader() const { return foregroundReaderShown ? currentActivity.get() : nullptr; }
   bool remoteClick(RemoteButton button) { return mappedInput.injectRemoteClick(button); }
   void requestUpdate() {}

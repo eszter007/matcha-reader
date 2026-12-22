@@ -312,8 +312,10 @@ Applied 2 setting(s)
 ```
 
 If the settings cannot be written to the SD card, the request fails with `500`.
-The change is in use, but it is lost when the device restarts. The OPDS requests
-below answer the same way.
+A changed device or sync account setting is then in use, but it is lost when the
+device restarts. The translation key, model and custom language keep their old
+value. The OPDS requests below answer the same way: the change is in use until
+the device restarts.
 
 ## Font Management API
 

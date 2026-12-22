@@ -11,6 +11,7 @@
 
 #include "BookProgress.h"
 #include "ClippingStore.h"
+#include "components/CoverWorker.h"
 
 namespace {
 // Resolved while the book file still exists: the EPUB key includes its size and date.
@@ -46,6 +47,7 @@ void clearBookCache(const std::string& path) {
 }
 
 void clearBookContentCache(const std::string& path) {
+  CoverWorker::forget(path);
   if (!FsHelpers::hasReflowableBookExtension(path)) return clearBookCache(path);
   Epub(path, "/.crosspoint").clearContentCache();
 }

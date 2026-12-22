@@ -52,8 +52,6 @@ class UITheme {
   static void drawCoverGridHome(CoverGridHomeUi& home);
   void reload();
   void setTheme(CrossPointSettings::UI_THEME type);
-  static int getNumberOfItemsPerPage(const GfxRenderer& renderer, bool hasHeader, bool hasTabBar, bool hasButtonHints,
-                                     bool hasSubtitle, int extraReservedHeight = 0);
   static std::string getCoverThumbPath(std::string coverBmpPath, int coverHeight);
   // Any other thumb_<height>.bmp the same book already has, for when the requested size is
   // missing and cannot be regenerated. Empty when there is none. See drawCoverThumb().

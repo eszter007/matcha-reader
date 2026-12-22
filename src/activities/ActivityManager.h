@@ -158,9 +158,6 @@ class ActivityManager {
   bool preventAutoSleep() const;
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
-  // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and
-  // a page or chapter turn from a remote. False when no book in front took the turn.
-  bool isForegroundReader() const;
   // The book in front as a ReaderActivity, or null (also for screens that only act like a reader).
   ReaderActivity* foregroundReader() const;
   bool isRemoteReaderContext() const;
@@ -170,6 +167,10 @@ class ActivityManager {
   // Home or a book is the only screen: nothing underneath has exit work (such as a reboot) pending.
   bool isOnlyHomeOrReader() const;
   uint32_t visit() const { return screenVisit; }
+  // Home is what the current screen change leads to. For onExit(): a restart that ends a Wi-Fi
+  // session then goes there too, not to the screen it was opened from.
+  bool isGoingHome() const;
+  // A page or chapter turn from a remote. False when no book in front took the turn.
   bool remoteTurn(bool forward, bool chapter);
   // Replays what a remote sent while a page was still drawing: a click, a shortcut, or page turns.
   // Call every loop; true when something acted.

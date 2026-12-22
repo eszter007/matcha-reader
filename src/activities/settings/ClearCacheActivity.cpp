@@ -7,6 +7,7 @@
 #include <Logging.h>
 
 #include "MappedInputManager.h"
+#include "activities/SuccessAutoClose.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
@@ -146,11 +147,7 @@ void ClearCacheActivity::loop() {
   }
 
   if (state == SUCCESS || state == FAILED) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
-      goBack();
-    }
+    if (resultScreenClosed(mappedInput, ResultKeys::Back)) goBack();
     return;
   }
 }

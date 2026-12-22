@@ -10,7 +10,7 @@
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "activities/SuccessAutoClose.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/network/WifiStart.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/WifiPowerSaveGuard.h"
@@ -64,8 +64,17 @@ void KOReaderAuthActivity::onEnter() {
     return;
   }
 
-  // Launch WiFi selection
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+  auto wifi = wifistart::makeScreen(renderer, mappedInput, "KOAuth");
+  if (!wifi) {
+    {
+      RenderLock lock(*this);
+      state = FAILED;
+      errorMessage = tr(STR_LOW_MEMORY_RETRY);
+    }
+    requestUpdate();
+    return;
+  }
+  startActivityForResult(std::move(wifi),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 
@@ -77,6 +86,7 @@ void KOReaderAuthActivity::onExit() {
     delay(30);
     silentRestart();
   }
+  wifistart::reloadFonts(renderer);
 }
 
 void KOReaderAuthActivity::render(RenderLock&&) {
@@ -111,12 +121,6 @@ void KOReaderAuthActivity::render(RenderLock&&) {
 
 void KOReaderAuthActivity::loop() {
   if (state == SUCCESS || state == FAILED) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
-        (state == SUCCESS && successScreenExpired(successAt))) {
-      finish();
-    }
+    if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, state == SUCCESS ? successAt : 0)) finish();
   }
 }

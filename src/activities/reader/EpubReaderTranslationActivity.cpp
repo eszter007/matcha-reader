@@ -7,6 +7,7 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 #include <SdSystemDir.h>
 #include <SecureHttpClient.h>
 #include <WiFi.h>
@@ -17,6 +18,7 @@
 #include "PanelInput.h"
 #include "SilentRestart.h"
 #include "WifiCredentialStore.h"
+#include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/DictionaryPanel.h"
 #include "components/UITheme.h"
@@ -227,13 +229,20 @@ void EpubReaderTranslationActivity::pollQuickConnect() {
 }
 
 void EpubReaderTranslationActivity::startWifiSelection() {
+  auto wifi = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
+  if (!wifi) {
+    LOG_ERR("XLAT", "OOM: Wi-Fi selection");
+    errorMessage = tr(STR_TRANSLATION_LOW_MEMORY);
+    state = ERROR;
+    requestUpdate();
+    return;
+  }
   state = WIFI_SELECTION;
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
-                         [this](const ActivityResult& result) {
-                           // The list drew over the page behind the panel.
-                           restoreBackgroundPending = true;
-                           onWifiComplete(!result.isCancelled);
-                         });
+  startActivityForResult(std::move(wifi), [this](const ActivityResult& result) {
+    // The list drew over the page behind the panel.
+    restoreBackgroundPending = true;
+    onWifiComplete(!result.isCancelled);
+  });
 }
 
 void EpubReaderTranslationActivity::onExit() {
@@ -243,7 +252,11 @@ void EpubReaderTranslationActivity::onExit() {
   if (!hasPreTranslation && WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
-    silentRestartToReader();
+    if (activityManager.isGoingHome()) {
+      silentRestart();
+    } else {
+      silentRestartToReader();
+    }
   }
 }
 

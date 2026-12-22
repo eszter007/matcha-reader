@@ -10,9 +10,9 @@
 #include <cstdio>
 
 #include "CrossPointState.h"
-#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
+#include "activities/network/WifiStart.h"
 #include "activities/settings/SettingsSection.h"
 #include "components/CatalogScreens.h"
 #include "util/HyphenationPacks.h"
@@ -44,18 +44,8 @@ void HyphenationPackDownloadActivity::onEnter() {
   cancelled.isCancelled = true;
   setResult(std::move(cancelled));
 
-  // Wi-Fi cannot start beside the resident SD fonts on the C3. Leaving after Wi-Fi restarts the
-  // device, which loads them again.
-  {
-    RenderLock lock(*this);
-    sdFontSystem.releaseAllResidentFonts(renderer);
-  }
-  if (ESP.getFreeHeap() < MIN_FREE_HEAP_BEFORE_WIFI || ESP.getMaxAllocHeap() < MIN_MAX_ALLOC_BEFORE_WIFI) {
-    LOG_ERR("HYPH", "Low heap before Wi-Fi (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-    {
-      RenderLock lock(*this);
-      sdFontSystem.ensureLoaded(renderer);
-    }
+  // Wi-Fi cannot start beside the resident SD fonts on the C3.
+  if (!wifistart::makeRoom(renderer, "HYPH", {MIN_FREE_HEAP_BEFORE_WIFI, MIN_MAX_ALLOC_BEFORE_WIFI})) {
     fail(StrId::STR_LOW_MEMORY_RETRY);
     return;
   }
@@ -111,12 +101,7 @@ void HyphenationPackDownloadActivity::downloadFinished(const bool cancelled) {
 bool HyphenationPackDownloadActivity::handleCustomInput() {
   if (CatalogActivity::handleCustomInput()) return true;
   if (state != State::DONE) return false;
-  int x = 0, y = 0;
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-      mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
-      doneExpired()) {
-    leave();
-  }
+  if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, doneAt)) leave();
   return true;
 }
 

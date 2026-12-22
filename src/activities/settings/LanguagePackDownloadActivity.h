@@ -13,6 +13,7 @@ class LanguagePackDownloadActivity final : public CatalogActivity {
                                Language target = Language::_COUNT);
 
   void onEnter() override;
+  void onExit() override;
 
   // True when "update" has anything to fetch.
   static bool hasInstalledPacks();

@@ -14,12 +14,11 @@
 
 #include "CrossPointState.h"
 #include "MappedInputManager.h"
-#include "SdCardFontSystem.h"
 #include "SettingsSection.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
 #include "activities/SuccessAutoClose.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/network/WifiStart.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -34,8 +33,6 @@ constexpr uint32_t UNPACK_MIN_MAX_ALLOC = 33 * 1024;
 constexpr uint32_t UNPACK_MIN_FREE_HEAP = 56000;
 // Room kept free on the card beyond the zip and the unpacked files.
 constexpr uint64_t SPACE_MARGIN = 4ull * 1024 * 1024;
-constexpr int PROGRESS_STEP_PERCENT = 5;
-constexpr unsigned long PROGRESS_MIN_UPDATE_MS = 5000;
 
 std::string formatMegabytes(const uint64_t bytes) {
   char text[16];
@@ -53,16 +50,9 @@ DictionaryDownloadActivity::DictionaryDownloadActivity(GfxRenderer& renderer, Ma
 
 void DictionaryDownloadActivity::onEnter() {
   UiListActivity::onEnter();
-  {
+  auto wifi = wifistart::makeScreen(renderer, mappedInput, "DICTDL");
+  if (!wifi) {
     RenderLock lock(*this);
-    sdFontSystem.releaseAllResidentFonts(renderer);
-  }
-  // Wi-Fi start-up claims tens of KB and cannot fail gracefully once the heap is gone.
-  if (ESP.getFreeHeap() < HttpDownloader::MIN_TLS_FREE_HEAP ||
-      ESP.getMaxAllocHeap() < HttpDownloader::MIN_TLS_MAX_ALLOC) {
-    LOG_ERR("DICTDL", "Low heap before Wi-Fi (%u free, %u max block)", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
-    RenderLock lock(*this);
-    sdFontSystem.ensureLoaded(renderer);
     errorMessage_ = tr(STR_LOW_MEMORY_RETRY);
     state_ = ERROR;
     requestUpdate();
@@ -70,7 +60,7 @@ void DictionaryDownloadActivity::onEnter() {
   }
   wifiStarted_ = true;
   WiFi.mode(WIFI_STA);
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+  startActivityForResult(std::move(wifi),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 
@@ -82,7 +72,9 @@ void DictionaryDownloadActivity::onExit() {
   if (wifiStarted_) {
     if (WiFi.getMode() != WIFI_MODE_NULL) WiFi.disconnect(false);
     delay(30);
-    if (bookPath_.empty()) {
+    if (activityManager.isGoingHome()) {
+      silentRestart();
+    } else if (bookPath_.empty()) {
       silentRestartToSettings(static_cast<int>(SettingsSection::Reader));
     } else {
       if (APP_STATE.openEpubPath != bookPath_) {
@@ -91,6 +83,7 @@ void DictionaryDownloadActivity::onExit() {
       }
       silentRestartToReader();
     }
+    wifistart::reloadFonts(renderer);
   }
 }
 
@@ -225,19 +218,8 @@ void DictionaryDownloadActivity::fail(const char* message) {
 void DictionaryDownloadActivity::reportProgress(const uint64_t done, const uint64_t total) {
   progressDone_ = done;
   progressTotal_ = total;
-  mappedInput.update(true);
-  if (mappedInput.isPressed(MappedInputManager::Button::Back) ||
-      mappedInput.wasPressed(MappedInputManager::Button::Back)) {
-    cancelRequested_ = true;
-  }
-  const int percent = total > 0 ? static_cast<int>(done * 100 / total) : 0;
-  const unsigned long now = millis();
-  if (percent >= 100 || lastRenderedPercent_ < 0 || percent >= lastRenderedPercent_ + PROGRESS_STEP_PERCENT ||
-      now - lastProgressMs_ >= PROGRESS_MIN_UPDATE_MS) {
-    lastRenderedPercent_ = percent;
-    lastProgressMs_ = now;
-    requestUpdate(true);
-  }
+  transfer_.poll(mappedInput);
+  if (transfer_.repaintDue(done, total)) requestUpdate(true);
 }
 
 void DictionaryDownloadActivity::onUnpackProgress(void* ctx, const uint64_t done, const uint64_t total) {
@@ -254,8 +236,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
     state_ = DOWNLOADING;
     progressDone_ = 0;
     progressTotal_ = pack.size;
-    lastRenderedPercent_ = -1;
-    cancelRequested_ = false;
+    transfer_.begin();
   }
   requestUpdateAndWait();
 
@@ -280,9 +261,13 @@ void DictionaryDownloadActivity::install(const int packIndex) {
   Storage.remove(packTmp_.c_str());
   const auto result = HttpDownloader::downloadToFile(
       pack.url, packTmp_.c_str(), [this](size_t done, size_t total) { reportProgress(done, total); },
-      &cancelRequested_);
+      &transfer_.cancelled);
   if (result == HttpDownloader::ABORTED) {
     Storage.remove(packTmp_.c_str());
+    if (transfer_.goHome) {
+      onGoHome();
+      return;
+    }
     {
       RenderLock lock(*this);
       state_ = PACK_LIST;
@@ -315,7 +300,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
     state_ = UNPACKING;
     progressDone_ = 0;
     progressTotal_ = 0;
-    lastRenderedPercent_ = -1;
+    transfer_.restartProgress();
   }
   requestUpdateAndWait();
 
@@ -334,7 +319,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
   }
 
   const auto installed =
-      dictinstall::installFromZip(packTmp_.c_str(), pack, &onUnpackProgress, this, &cancelRequested_);
+      dictinstall::installFromZip(packTmp_.c_str(), pack, &onUnpackProgress, this, &transfer_.cancelled);
   Storage.remove(packTmp_.c_str());
   refreshMarker();
   switch (installed) {
@@ -349,7 +334,11 @@ void DictionaryDownloadActivity::install(const int packIndex) {
     }
     case dictinstall::Result::Cancelled:
       // Wi-Fi is off by now, so the list could not download anything: leave instead.
-      leave();
+      if (transfer_.goHome) {
+        onGoHome();
+      } else {
+        leave();
+      }
       return;
     case dictinstall::Result::BadArchive:
     case dictinstall::Result::Corrupt:
@@ -364,11 +353,7 @@ void DictionaryDownloadActivity::install(const int packIndex) {
 bool DictionaryDownloadActivity::handleCustomInput() {
   if (state_ == PACK_LIST) return false;
   if (state_ == COMPLETE || state_ == ERROR) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
-        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y) ||
-        (state_ == COMPLETE && successScreenExpired(completeAt_))) {
+    if (resultScreenClosed(mappedInput, ResultKeys::BackOrConfirm, state_ == COMPLETE ? completeAt_ : 0)) {
       // A completed install, an error before the list loaded, or one after Wi-Fi went off has
       // nothing to go back to.
       if (state_ == COMPLETE || packs_.empty() || radioOff_) {

@@ -6,9 +6,9 @@
 #include <WiFi.h>
 
 #include "MappedInputManager.h"
-#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
-#include "activities/network/WifiSelectionActivity.h"
+#include "activities/SuccessAutoClose.h"
+#include "activities/network/WifiStart.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/OtaUpdater.h"
@@ -78,11 +78,14 @@ void OtaUpdateActivity::onEnter() {
   Activity::onEnter();
 
   // The TLS handshake to GitHub needs a ~20KB block. With a Japanese title on Home the resident SD
-  // fonts left 12KB, and the check failed with MEMORY_E after a minute. Leaving this screen
-  // restarts the device whenever Wi-Fi was on, which loads the fonts again.
-  {
+  // fonts left 12KB, and the check failed with MEMORY_E after a minute.
+  auto wifi = wifistart::makeScreen(renderer, mappedInput, "OTA");
+  if (!wifi) {
     RenderLock lock(*this);
-    sdFontSystem.releaseAllResidentFonts(renderer);
+    failedDetail = tr(STR_LOW_MEMORY_RETRY);
+    state = FAILED;
+    requestUpdate();
+    return;
   }
 
   // Turn on WiFi immediately
@@ -91,7 +94,7 @@ void OtaUpdateActivity::onEnter() {
 
   // Launch WiFi selection subactivity
   LOG_DBG("OTA", "Launching WifiSelectionActivity...");
-  startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+  startActivityForResult(std::move(wifi),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
 
@@ -107,6 +110,7 @@ void OtaUpdateActivity::onExit() {
     delay(30);
     silentRestart();
   }
+  wifistart::reloadFonts(renderer);
 }
 
 void OtaUpdateActivity::render(RenderLock&&) {
@@ -243,21 +247,8 @@ void OtaUpdateActivity::loop() {
     return;
   }
 
-  if (state == FAILED) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
-      finish();
-    }
-    return;
-  }
-
-  if (state == NO_UPDATE) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
-      finish();
-    }
+  if (state == FAILED || state == NO_UPDATE) {
+    if (resultScreenClosed(mappedInput, ResultKeys::Back)) finish();
     return;
   }
 

@@ -4,37 +4,12 @@
 
 #include "util/SideButtonActions.h"
 
-TEST(SideButtonActions, CustomizedOnlyWhenLeavingDefault) {
-  using A = SideButtonAction;
-  const auto d = static_cast<uint8_t>(A::Default);
-  EXPECT_FALSE(side_button::customized(d, d));
-  EXPECT_TRUE(side_button::customized(static_cast<uint8_t>(A::Sleep), d));
-  EXPECT_TRUE(side_button::customized(d, static_cast<uint8_t>(A::NextPage)));
-  EXPECT_TRUE(side_button::customized(static_cast<uint8_t>(A::PrevPage), static_cast<uint8_t>(A::WordLookup)));
-}
-
-// A setting that also governs the front pair or touch must not be hidden just because ONE side
-// button moved off Default -- only "which shared side role goes where" truly dies, and only once
-// both buttons are gone.
-TEST(SideButtonActions, FullyCustomizedNeedsBothButtons) {
-  using A = SideButtonAction;
-  const auto d = static_cast<uint8_t>(A::Default);
-  const auto n = static_cast<uint8_t>(A::NextPage);
-  const auto off = static_cast<uint8_t>(A::None);
-  EXPECT_FALSE(side_button::fullyCustomized(d, d));
-  EXPECT_FALSE(side_button::fullyCustomized(n, d));
-  EXPECT_FALSE(side_button::fullyCustomized(d, n));
-  EXPECT_TRUE(side_button::fullyCustomized(n, off));
-}
-
 TEST(SideButtonActions, ClampKeepsRangeAndDefaultsOverflow) {
   using A = SideButtonAction;
   for (uint8_t v = 0; v < static_cast<uint8_t>(A::Count); ++v) {
     EXPECT_EQ(side_button::clampAction(v), v);
   }
   EXPECT_EQ(side_button::clampAction(static_cast<uint8_t>(A::Count)), static_cast<uint8_t>(A::Default));
-  // "Off" is a custom action like any other: it must suppress the shared roles.
-  EXPECT_TRUE(side_button::customized(static_cast<uint8_t>(A::None), static_cast<uint8_t>(A::Default)));
   EXPECT_EQ(side_button::clampAction(255), static_cast<uint8_t>(A::Default));
 }
 

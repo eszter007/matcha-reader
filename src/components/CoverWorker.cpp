@@ -11,35 +11,26 @@
 #include <Xtc.h>
 
 #include "CoverCache.h"
+#include "CoverJobHistory.h"
 
 namespace {
+// Shared by every CoverWorker: a book that failed in the Library is not tried again on Home.
+CoverJobHistory history;
+
 // Cover art is 2:3. Thumbs are checked against both dimensions, not just the height.
-constexpr size_t SESSION_FAILURE_SLOTS = 16;
-uint32_t sessionFailures[SESSION_FAILURE_SLOTS];
-size_t sessionFailureCount = 0;
-size_t sessionFailureNext = 0;
-
-uint32_t pathHash(const std::string& path) { return static_cast<uint32_t>(std::hash<std::string>{}(path)); }
-
 constexpr int COVER_ASPECT_NUM = 2;
 constexpr int COVER_ASPECT_DEN = 3;
 // The conversion path opens an EPUB (XML parse, zip inflate) on this stack.
 constexpr uint32_t COVER_WORKER_STACK = 8192;
 }  // namespace
 
-void CoverWorker::noteRetryableFailure(const std::string& path) {
-  if (failedThisSession(path)) return;
-  sessionFailures[sessionFailureNext] = pathHash(path);
-  sessionFailureNext = (sessionFailureNext + 1) % SESSION_FAILURE_SLOTS;
-  if (sessionFailureCount < SESSION_FAILURE_SLOTS) sessionFailureCount++;
-}
+bool CoverWorker::failedThisSession(const std::string& path) { return history.failed(path); }
+bool CoverWorker::knownCoverless(const std::string& path) { return history.coverless(path); }
+void CoverWorker::forget(const std::string& path) { history.forget(path); }
 
-bool CoverWorker::failedThisSession(const std::string& path) {
-  const uint32_t h = pathHash(path);
-  for (size_t i = 0; i < sessionFailureCount; i++) {
-    if (sessionFailures[i] == h) return true;
-  }
-  return false;
+void CoverWorker::consumeResult() {
+  if (result_.completed) history.record(result_.book.path, result_.hasGridThumb, result_.coverKnownAbsent);
+  result_.pending = false;
 }
 
 bool CoverWorker::thumbHeightValid(const std::string& thumbPath, const int h) {
