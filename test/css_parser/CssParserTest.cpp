@@ -525,6 +525,30 @@ TEST_F(CssParserTest, DiscardedAppendLeavesThePreviousCacheIntact) {
   EXPECT_TRUE(style.defined.textAlign);
 }
 
+// A chapter that uses more different styles than the store holds keeps the first ones. The later rules that repeat a
+// stored style still fit.
+TEST_F(CssParserTest, AChapterWithTooManyStylesLoadsWithTheFirstOnes) {
+  {
+    CssParser writer(cachePath());
+    std::string css;
+    for (int i = 0; i < 400; i++) {
+      css += ".c" + std::to_string(i) + " { margin-left: " + std::to_string(i + 1) + "px; }\n";
+    }
+    css += ".again { margin-left: 1px; }\n.c0 { margin-left: 999px; }\n";
+    ASSERT_TRUE(writer.beginCacheAppend());
+    ASSERT_TRUE(loadCss(writer, css));
+    ASSERT_TRUE(writer.appendRulesToCache());
+    ASSERT_TRUE(writer.endCacheAppend(false));
+  }
+  CssParser reader(cachePath());
+  ASSERT_TRUE(reader.loadFromCache());
+  EXPECT_FALSE(reader.cacheLoadFailedForHeap());
+  EXPECT_EQ(reader.resolveStyle("p", "c1").marginLeft.value, 2.0f);
+  EXPECT_EQ(reader.resolveStyle("p", "c255").marginLeft.value, 256.0f);
+  EXPECT_FALSE(reader.resolveStyle("p", "c300").hasMarginLeft());
+  EXPECT_EQ(reader.resolveStyle("p", "again").marginLeft.value, 1.0f);
+}
+
 TEST_F(CssParserTest, StaleCacheVersionIsRejected) {
   {
     CssParser writer(cachePath());

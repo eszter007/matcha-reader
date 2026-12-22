@@ -2869,6 +2869,7 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
   // grow returns a result instead of aborting the process the way the old map's internal
   // operator new did under -fno-exceptions. The load stays streamed and chapter-filtered.
 
+  uint16_t rulesPastLimit = 0;
   // Read each rule
   for (uint16_t i = 0; i < ruleCount; ++i) {
     // The RAM bound applies to EVERY load, filtered or not: a chapter touching enough classes
@@ -2989,7 +2990,7 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
     CssStyle style;
     decodeStyleWire(wire, style);
     const RuleInsertResult inserted = insertOrMerge(selector, style);
-    if (inserted == RuleInsertResult::Limit || inserted == RuleInsertResult::OutOfMemory) {
+    if (inserted == RuleInsertResult::OutOfMemory) {
       LOG_ERR("CSS", "Could not grow CSS rule store at rule %u/%u; aborting cache load", i, ruleCount);
       clear();
       // The cache file itself is VALID -- this is "not right now", so the caller must not
@@ -2997,9 +2998,18 @@ bool CssParser::loadFromCache(const std::vector<std::string>* usedClasses, const
       cacheLoadFailedForHeap_ = true;
       return false;
     }
+    // A fixed cap gives the same result on every load, so the chapter keeps the rules that fit. Later ones can still
+    // fit: a repeated style needs no room of its own.
+    if (inserted == RuleInsertResult::Limit) {
+      ++rulesPastLimit;
+      continue;
+    }
     noteCombinatorsIn(selector);
   }
 
+  if (rulesPastLimit > 0) {
+    LOG_ERR("CSS", "Chapter uses more styles than fit; %u rules are not applied", rulesPastLimit);
+  }
   LOG_DBG("CSS", "Loaded %u rules from cache", ruleCount);
   return true;
 }
