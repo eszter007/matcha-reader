@@ -1491,6 +1491,13 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
   const EpdFontData* ownData = font.getData(style);
   const int32_t ownEm =
       !faceScaled && (scale != 256 || faceScaleFor(resolvedFontId).matchOwnEm) ? ownFullWidthEm(font, style) : 0;
+  // A list title redirected to a font without Latin: `nonCjkScale` is for the letters of the global fallback, too.
+  // Text of the font itself (a book's words) keeps one scale, as its layout measured it.
+  const FaceScale ownFace = faceScaleFor(resolvedFontId);
+  const EpdFontFamily* const globalLetters =
+      nonCjkScale != scale && ownFace.own == 256 && ownFace.fallback == 256 && !faceScaled
+          ? EpdFontFamily::getGlobalFallback()
+          : nullptr;
   int lastBaseX = x;
   int lastBaseLeft = 0;
   int lastBaseWidth = 0;
@@ -1573,6 +1580,9 @@ int GfxRenderer::layoutTextScaled(const int resolvedFontId, const int x, const i
     } else if (ownEm > 0 && glyph && glyph->advanceX > 0 && FaceGlyphScale::fullWidth(cp) &&
                font.getDataForGlyph(cp, style) != ownData) {
       prevScale = static_cast<uint16_t>(static_cast<uint32_t>(scale) * ownEm / glyph->advanceX);
+    } else if (globalLetters && !FaceGlyphScale::fullWidth(cp) && globalLetters != &font &&
+               font.getDataForGlyph(cp, style) == globalLetters->getData(style)) {
+      prevScale = nonCjkScale;
     } else {
       prevScale = scale;
     }

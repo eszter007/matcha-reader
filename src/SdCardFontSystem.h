@@ -313,6 +313,7 @@ class SdCardFontSystem {
   CjkScript cjkScript_ = CjkScript::None;
   // Script the UI asked a companion for while no book is open (see setUiCjkNeeded).
   CjkScript uiCjkScript_ = CjkScript::None;
+  bool uiCjkFailed_ = false;  // no companion was loaded for uiCjkScript_
   bool loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
   void restoreBuiltinUiFonts(GfxRenderer& renderer);
   void handleMissingFamily() const;

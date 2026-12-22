@@ -216,6 +216,7 @@ struct SdCardFontSystem {
   bool readerFontUnavailable_ = false;
   bool lookupVariantTried_ = false;
   CjkScript cjkScript_ = CjkScript::None, uiCjkScript_ = CjkScript::None;
+  bool uiCjkFailed_ = false;
   const EpdFontFamily* defaultGlobalFallback_ = &builtinCjk;
   const EpdFontFamily* builtinUiFonts_[3] = {&builtinUi[0], &builtinUi[1], &builtinUi[2]};
   std::string companionName = "CompanionTtf";
@@ -380,6 +381,7 @@ struct SdCardFontSystem {
   }
 };
 constexpr uint8_t UI_FALLBACK_POINT_SIZE = 12;
+constexpr uint8_t BUILTIN_CJK_POINT_SIZE = 12;
 """ + "".join(body(s) for s in FUNCTIONS) + r"""
 // The end of File Transfer on a board that does not restart.
 SdCardFontSystem sdFontSystem;
@@ -427,10 +429,11 @@ bool uiFrom(const GfxRenderer& r, int base) {
   return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes),
                      [&](const UiFontSize& ui) { return r.fallbackFontFor(ui.fontId) == base + ui.pointSize; });
 }
-bool uiFromScaled(const GfxRenderer& r, int id, uint8_t size) {
+bool uiFromScaled(const GfxRenderer& r, int id, uint8_t size, uint8_t latinSize = 0) {
   return std::all_of(std::begin(kUiFontSizes), std::end(kUiFontSizes), [&](const UiFontSize& ui) {
     const auto scale = static_cast<uint16_t>(ui.pointSize * 256u / size);
-    return r.fallbackScaleFor(ui.fontId) == Mapping{id, scale, scale};
+    const auto latin = static_cast<uint16_t>(ui.pointSize * 256u / (latinSize ? latinSize : size));
+    return r.fallbackScaleFor(ui.fontId) == Mapping{id, scale, latin};
   });
 }
 bool uiFromNothing(const GfxRenderer& r) {
@@ -600,7 +603,8 @@ void uiMappingFollowsWhatIsLoaded() {
       return assert(uiFromScaled(r, s.companionId(), state.book != CjkScript::None ? 14 : 12));
     }
     if (font == "LatinTtf" || font == "KanaTtf") return assert(uiFrom(r, TTF_UI));
-    if (font == "KanaCp") return assert(uiFromScaled(r, s.readerId(), 14));
+    // Its letters come from the companion, or from the built-in 12 pt font.
+    if (font == "KanaCp") return assert(uiFromScaled(r, s.readerId(), 14, s.hasCompanion() ? s.companionPointSize() : 12));
     if (font != "GreekCp") return assert(uiFromNothing(r));
     // Its own sizes would take the heap a Japanese book needs.
     if (state.book != CjkScript::None) return assert(uiFromScaled(r, s.readerId(), 14) && s.manager_.extraCount() == 0);

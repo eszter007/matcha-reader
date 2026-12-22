@@ -189,6 +189,7 @@ constexpr UiFontSize kUiFontSizes[] = {
 // The size a companion is loaded at when only the UI needs it: the largest UI size, and the
 // smallest the CJK cuts ship.
 constexpr uint8_t UI_FALLBACK_POINT_SIZE = 12;
+constexpr uint8_t BUILTIN_CJK_POINT_SIZE = 12;  // defaultGlobalFallback_
 static_assert(std::size(kUiFontSizes) == 3, "SdCardFontSystem::builtinUiFonts_ holds one entry per UI font");
 
 }  // namespace
@@ -602,7 +603,11 @@ void SdCardFontSystem::updateUiFallbacks(GfxRenderer& renderer) {
     ownSizes = glyphs == UiGlyphs::OwnSizes;
     // Also for an own size that is not on the card or did not load on a low heap.
     if (glyphs != UiGlyphs::None) {
-      shared = {manager_.getFontId(*selected), manager_.currentPointSize(), manager_.currentPointSize()};
+      // Letters it lacks come from the companion or, without one, from the built-in CJK font.
+      const uint8_t latinPt = loadedFamilyCovers(manager_, *selected, 'a') ? manager_.currentPointSize()
+                              : companionFontId() != 0                     ? companionPointSize()
+                                                                           : BUILTIN_CJK_POINT_SIZE;
+      shared = {manager_.getFontId(*selected), manager_.currentPointSize(), latinPt};
     }
   }
 
@@ -1394,13 +1399,15 @@ void SdCardFontSystem::setCjkFallbackNeeded(GfxRenderer& renderer, const CjkScri
 }
 
 void SdCardFontSystem::setUiCjkNeeded(GfxRenderer& renderer, const CjkScript script) {
-  if (uiCjkScript_ == script) return;
+  if (uiCjkScript_ == script && !uiCjkFailed_) return;
   LOG_DBG("SDFS", "UI CJK script: %d", static_cast<int>(script));
   uiCjkScript_ = script;
   ensureSelectedLoaded(renderer, rediscoverIfDirty());
   ensureCjkFallback(renderer, SETTINGS.fontPointSize);
   updateGlobalFallback(renderer);
   updateUiFallbacks(renderer);
+  // A low heap can pass: the next request for the same script tries again.
+  uiCjkFailed_ = script != CjkScript::None && companionFontId() == 0;
 }
 
 bool SdCardFontSystem::builtinCjkCovers(const uint32_t cp) const {
