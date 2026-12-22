@@ -492,19 +492,13 @@ bool CoverLibraryActivity::stepLibraryScan() {
     // The index knows a thumb WAS produced; it cannot know the file is still there. Trusting the
     // flag alone left three books on a test card with a cover the grid could never draw
     // (idxOk=1, file absent) -- and because the shortcut below re-records its own claim, that
-    // state sustained itself across every later scan. Confirm with hasContent(), which still
-    // skips the expensive part this shortcut exists for: the header parse and payload-length
-    // check inside thumbHeightValid().
-    //
-    // hasContent() rather than exists() because a 0-byte file satisfied exists() and so let the
-    // index validate its own claim against a husk: the grid published thumb_[HEIGHT].bmp as the
-    // cover path, drawCoverThumbFilled() failed parseHeaders(), the placeholder was drawn, and
-    // recordIndexEntry() wrote the same flag back -- a wrong entry that kept itself alive with
-    // nothing logged. Generators no longer write such files, but cards already carry them.
+    // state sustained itself across every later scan. hasCompleteBmp() opens the file once and reads
+    // its header, where thumbHeightValid() opens it twice. An empty or cut file does not pass: the
+    // grid would draw a placeholder for it and record the same flag again.
     const bool indexSaysThumbOk = indexed && (indexed->flags & INDEX_FLAG_HAS_THUMB) && indexed->fileSize == bookSize &&
                                   indexed->modifiedStamp == bookStamp &&
                                   indexed->thumbHeight == static_cast<uint16_t>(thumbH) &&
-                                  FsHelpers::hasContent("LIB", thumbPath);
+                                  FsHelpers::hasCompleteBmp("LIB", thumbPath);
     const bool gridThumbOk = indexSaysThumbOk || CoverWorker::thumbHeightValid(thumbPath, thumbH);
     const std::string shelfThumbPath = cachePath + "/thumb_" + std::to_string(SHELF_THUMB_HEIGHT) + ".bmp";
     const bool shelfThumbOk = CoverWorker::thumbHeightValid(shelfThumbPath, SHELF_THUMB_HEIGHT);
