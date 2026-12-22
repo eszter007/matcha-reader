@@ -143,4 +143,26 @@ TEST_F(FontInstallerTest, AFamilyThatIsAlreadyGoneIsForgottenInTheSettings) {
   EXPECT_TRUE(Storage.exists(FONT));
 }
 
+TEST_F(FontInstallerTest, AFolderNameInAnotherCaseIsTheSameFamily) {
+  fake::reset();
+  fake::add("/.fonts/bitter/Bitter_14.cpfont", oldFont);
+  ASSERT_TRUE(registry.discover());
+  EXPECT_TRUE(installer.isFamilyInstalled("Bitter"));
+  EXPECT_TRUE(installer.isFamilyInstalled("bitter"));
+  EXPECT_FALSE(installer.isFamilyInstalled("Bitter Pro"));
+}
+TEST_F(FontInstallerTest, AFamilyIsMissingOnlyWhenTheCardReadsTheFontFolder) {
+  using OnCard = FontInstaller::OnCard;
+  EXPECT_EQ(FontInstaller::familyOnCard("Bitter"), OnCard::Present);
+  EXPECT_EQ(FontInstaller::familyOnCard("Lora"), OnCard::Missing);
+
+  // No font folder: the root decides.
+  fake::reset();
+  fake::add("/book.epub");
+  EXPECT_EQ(FontInstaller::familyOnCard("Lora"), OnCard::Missing);
+
+  // A card that reads nothing.
+  fake::reset();
+  EXPECT_EQ(FontInstaller::familyOnCard("Bitter"), OnCard::Unknown);
+}
 }  // namespace

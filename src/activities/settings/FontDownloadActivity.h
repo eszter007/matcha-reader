@@ -192,8 +192,8 @@ class FontDownloadActivity final : public UiListActivity {
   // manifest's. groupTags are the manifest's script group tags.
   bool appendExtraFamilies(const char* const* groupTags, size_t groupCount, size_t fileCapacity);
   bool findFamilyByName(const char* name) const;
-  // Free space on the card covers the files still to download.
-  bool hasRoomFor(const ManifestFamily& family) const;
+  // Free space on the card covers the files still to download. Reports both figures.
+  bool hasRoomFor(const ManifestFamily& family, uint64_t& needed, uint64_t& freeBytes) const;
   // "TTF, any size" or "cpfont, 8-18 pt", for the row subtitle.
   void formatTag(const ManifestFamily& family, std::string& out) const;
 #else

@@ -5,18 +5,27 @@
 #include <Logging.h>
 #include <esp_rom_crc.h>
 #include <strings.h>
-#if CROSSPOINT_VECTOR_FONTS
-#include <Arduino.h>
-#include <Memory.h>
-#include <mbedtls/sha256.h>
-#endif
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <string>
 
 namespace {
 uint32_t deletedFamilies = 0;
+
+#if CROSSPOINT_VECTOR_FONTS
+// A single font file named after the family directly in a fonts root, e.g. /fonts/Bookerly.ttf.
+bool findLooseFontFile(const char* familyName, char* out, const size_t outSize) {
+  for (const char* root : {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE}) {
+    for (const char* extension : {".ttf", ".otf", ".ttc"}) {
+      const int len = snprintf(out, outSize, "%s/%s%s", root, familyName, extension);
+      if (len > 0 && static_cast<size_t>(len) < outSize && Storage.exists(out)) return true;
+    }
+  }
+  return false;
+}
+#endif
 }  // namespace
 
 FontInstaller::FontInstaller(const SdCardFontRegistry& registry) : registry_(registry) {}
@@ -168,35 +177,6 @@ FontInstaller::Error FontInstaller::installStagedFile(const char* destPath, cons
 
 #if CROSSPOINT_VECTOR_FONTS
 namespace {
-bool computeFileSha256(const char* path, uint8_t (&out)[32]) {
-  // Multi-MB TrueType files: a 4KB buffer keeps the HalFile lock and SD round trips per byte low.
-  constexpr size_t BUF_SIZE = 4096;
-  auto buf = makeUniqueNoThrow<uint8_t[]>(BUF_SIZE);
-  if (!buf) {
-    LOG_ERR("FONT", "OOM: %zu byte hash buffer", BUF_SIZE);
-    return false;
-  }
-  HalFile f;
-  if (!Storage.openFileForRead("FONT", path, f)) return false;
-  const uint32_t startMs = millis();
-  mbedtls_sha256_context sha;
-  mbedtls_sha256_init(&sha);
-  mbedtls_sha256_starts(&sha, /*is224=*/0);
-  bool ok = true;
-  while (f.available()) {
-    const int n = f.read(buf.get(), BUF_SIZE);
-    if (n <= 0) {
-      ok = false;
-      break;
-    }
-    mbedtls_sha256_update(&sha, buf.get(), static_cast<size_t>(n));
-  }
-  mbedtls_sha256_finish(&sha, out);
-  mbedtls_sha256_free(&sha);
-  LOG_DBG("FONT", "SHA-256 of %s took %lu ms", path, static_cast<unsigned long>(millis() - startMs));
-  return ok;
-}
-
 // TrueType 1.0, "true" (Apple TrueType), "OTTO" (OpenType CFF) or "ttcf" (collection).
 bool hasVectorFontHeader(const char* path) {
   HalFile f;
@@ -213,11 +193,40 @@ bool hasVectorFontHeader(const char* path) {
 }
 }  // namespace
 
+FontInstaller::DownloadDigest::DownloadDigest() {
+  mbedtls_sha256_init(&context_);
+  mbedtls_sha256_starts(&context_, /*is224=*/0);
+}
+
+FontInstaller::DownloadDigest::~DownloadDigest() { mbedtls_sha256_free(&context_); }
+
+void FontInstaller::DownloadDigest::restart() {
+  mbedtls_sha256_free(&context_);
+  mbedtls_sha256_init(&context_);
+  mbedtls_sha256_starts(&context_, /*is224=*/0);
+}
+
+void FontInstaller::DownloadDigest::update(const uint8_t* data, const size_t len) {
+  mbedtls_sha256_update(&context_, data, len);
+}
+
+void FontInstaller::DownloadDigest::finish(uint8_t (&out)[32]) { mbedtls_sha256_finish(&context_, out); }
+
+HttpDownloader::BodyObserver FontInstaller::DownloadDigest::observer() {
+  HttpDownloader::BodyObserver out;
+  out.context = this;
+  out.onData = [](void* context, const uint8_t* data, const size_t len) {
+    static_cast<DownloadDigest*>(context)->update(data, len);
+  };
+  out.onRestart = [](void* context) { static_cast<DownloadDigest*>(context)->restart(); };
+  return out;
+}
+
 FontInstaller::Error FontInstaller::installStagedHashedFile(const char* destPath, const uint32_t size,
-                                                            const uint8_t (&sha256)[32], const bool fontFile) {
+                                                            const uint8_t (&expected)[32], const uint8_t (&actual)[32],
+                                                            const bool fontFile) {
   const std::string stagedPath = std::string(destPath) + ".part";
   Error error = Error::OK;
-  uint8_t actual[32] = {};
   size_t stagedSize = 0;
   {
     HalFile f;
@@ -226,10 +235,7 @@ FontInstaller::Error FontInstaller::installStagedHashedFile(const char* destPath
   if (stagedSize != size) {
     LOG_ERR("FONT", "Size mismatch for %s: got %zu expected %u", stagedPath.c_str(), stagedSize, size);
     error = Error::CHECKSUM_MISMATCH;
-  } else if (!computeFileSha256(stagedPath.c_str(), actual)) {
-    LOG_ERR("FONT", "Failed to read file for SHA-256 check: %s", stagedPath.c_str());
-    error = Error::SD_WRITE_ERROR;
-  } else if (memcmp(actual, sha256, sizeof(actual)) != 0) {
+  } else if (memcmp(actual, expected, sizeof(actual)) != 0) {
     LOG_ERR("FONT", "SHA-256 mismatch for %s", stagedPath.c_str());
     error = Error::CHECKSUM_MISMATCH;
   } else if (fontFile && !hasVectorFontHeader(stagedPath.c_str())) {
@@ -289,7 +295,30 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
   }
   // Already gone: the settings may still name it.
   if (!sawAny) LOG_DBG("FONT", "Family not found in any fonts root: %s", familyName);
+  forgetInSettings(familyName);
+  deletedFamilies++;
+  return Error::OK;
+}
 
+#if CROSSPOINT_VECTOR_FONTS
+FontInstaller::Error FontInstaller::deleteLooseFont(const char* familyName) const {
+  const SdCardFontFamilyInfo* family = registry_.findFamily(familyName);
+  if (!family || !family->loose) return Error::INVALID_FAMILY_NAME;
+  // The registry lists one row per name: /.fonts/Foo.ttf and /fonts/Foo.otf both go.
+  char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+  while (findLooseFontFile(familyName, path, sizeof(path))) {
+    if (!Storage.remove(path)) {
+      LOG_ERR("FONT", "Failed to remove font file: %s", path);
+      return Error::SD_WRITE_ERROR;
+    }
+  }
+  forgetInSettings(familyName);
+  deletedFamilies++;
+  return Error::OK;
+}
+#endif
+
+void FontInstaller::forgetInSettings(const char* familyName) {
   // FAT ignores case, so a setting that spells the name in another case named the removed folder too.
   // The live fields hold the profile in use; the others wait in their stored copies.
   bool clearedSetting = false;
@@ -314,12 +343,29 @@ FontInstaller::Error FontInstaller::deleteFamily(const char* familyName) {
     SETTINGS.saveToFile();
     LOG_DBG("FONT", "Cleared font settings naming deleted family: %s", familyName);
   }
-  deletedFamilies++;
-  return Error::OK;
 }
 
 uint32_t FontInstaller::deletionCount() { return deletedFamilies; }
 
+FontInstaller::OnCard FontInstaller::familyOnCard(const char* familyName) {
+  if (SdCardFontRegistry::findFamilyRoot(familyName)) return OnCard::Present;
+#if CROSSPOINT_VECTOR_FONTS
+  char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+  if (findLooseFontFile(familyName, path, sizeof(path))) return OnCard::Present;
+#endif
+  // Missing only if the card read a font folder, or the root when there is none.
+  for (const char* root : {SdCardFontRegistry::FONTS_DIR_HIDDEN, SdCardFontRegistry::FONTS_DIR_VISIBLE}) {
+    HalFile dir = Storage.open(root);
+    if (dir && dir.isDirectory()) return OnCard::Missing;
+  }
+  HalFile top = Storage.open("/");
+  return top && top.openNextFile() ? OnCard::Missing : OnCard::Unknown;
+}
+
 bool FontInstaller::isFamilyInstalled(const char* familyName) const {
-  return registry_.findFamily(familyName) != nullptr;
+  // FAT ignores case: a "literata-ttf" folder is where Literata-TTF installs.
+  const auto& families = registry_.getFamilies();
+  return std::any_of(families.begin(), families.end(), [familyName](const SdCardFontFamilyInfo& family) {
+    return strcasecmp(family.name.c_str(), familyName) == 0;
+  });
 }

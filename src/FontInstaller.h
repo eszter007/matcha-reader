@@ -5,6 +5,12 @@
 #include <cstddef>
 #include <cstdint>
 
+#if CROSSPOINT_VECTOR_FONTS
+#include <mbedtls/sha256.h>
+
+#include "network/HttpDownloader.h"
+#endif
+
 /// Shared utility for font installation (device download + browser upload).
 /// Handles directory creation, file validation, deletion, and registry refresh.
 class FontInstaller {
@@ -49,9 +55,29 @@ class FontInstaller {
   static Error installStagedFile(const char* destPath, uint32_t crc32);
 
 #if CROSSPOINT_VECTOR_FONTS
+  /// SHA-256 of a download, fed with the bytes while they arrive so the file is not read again.
+  class DownloadDigest {
+   public:
+    DownloadDigest();
+    ~DownloadDigest();
+    DownloadDigest(const DownloadDigest&) = delete;
+    DownloadDigest& operator=(const DownloadDigest&) = delete;
+    /// The download started again from byte 0.
+    void restart();
+    void update(const uint8_t* data, size_t len);
+    void finish(uint8_t (&out)[32]);
+    /// Feeds this digest from HttpDownloader::downloadToFile().
+    HttpDownloader::BodyObserver observer();
+
+   private:
+    mbedtls_sha256_context context_{};
+  };
+
   /// Check a downloaded file at "<destPath>.part" against its size and SHA-256 and move it to
-  /// destPath. A font file must also start with a TrueType, OpenType or TTC header.
-  static Error installStagedHashedFile(const char* destPath, uint32_t size, const uint8_t (&sha256)[32], bool fontFile);
+  /// destPath. `actual` is the SHA-256 of the downloaded bytes (DownloadDigest). A font file must
+  /// also start with a TrueType, OpenType or TTC header.
+  static Error installStagedHashedFile(const char* destPath, uint32_t size, const uint8_t (&expected)[32],
+                                       const uint8_t (&actual)[32], bool fontFile);
 #endif
 
   /// Remove a "<destPath>.part" left by a download that lost power.
@@ -69,18 +95,27 @@ class FontInstaller {
   /// Clears the reader and UI font settings that name the family, ignoring case, also when its
   /// folder is already gone.
   static Error deleteFamily(const char* familyName);
-  /// How many families deleteFamily() removed since start. A font name copied before this count
-  /// changed may name one of them: isFamilyOnCard() tells.
+#if CROSSPOINT_VECTOR_FONTS
+  /// Delete the single font files of a loose family (e.g. /fonts/Bookerly.ttf, in both fonts
+  /// roots) and clear the settings that name it, like deleteFamily().
+  Error deleteLooseFont(const char* familyName) const;
+#endif
+  /// How many families deleteFamily() and deleteLooseFont() removed since start. A font name copied
+  /// before this count changed may name one of them: familyOnCard() tells.
   static uint32_t deletionCount();
-  static bool isFamilyOnCard(const char* familyName) {
-    return SdCardFontRegistry::findFamilyRoot(familyName) != nullptr;
-  }
+  enum class OnCard { Present, Missing, Unknown };
+  /// Whether the family's folder, or its single font file, is on the card. Unknown when the card
+  /// does not read: an SD error makes every font look missing.
+  static OnCard familyOnCard(const char* familyName);
 
-  /// Check whether a family name already exists in the registry.
+  /// Check whether a family name already exists in the registry, ignoring case like FAT.
   bool isFamilyInstalled(const char* familyName) const;
 
  private:
   const SdCardFontRegistry& registry_;
+
+  // Clears the reader and UI font settings that name the family, ignoring case.
+  static void forgetInSettings(const char* familyName);
 
   static constexpr const char* CPFONT_MAGIC = "CPFONT\0";
   static constexpr size_t CPFONT_MAGIC_LEN = 8;

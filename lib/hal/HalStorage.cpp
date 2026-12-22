@@ -124,7 +124,18 @@ UsbDriveState HalStorage::usbDriveState() const {
   return SDCard.method(__VA_ARGS__);
 
 uint64_t HalStorage::sdTotalBytes() { HAL_STORAGE_WRAPPED_CALL(sdTotalBytes); }
-bool HalStorage::sdUsedBytes(uint64_t& usedBytes) { HAL_STORAGE_WRAPPED_CALL(sdUsedBytes, usedBytes); }
+bool HalStorage::sdUsedBytes(uint64_t& usedBytes) {
+  StorageLock lock;
+  usedSpace.beforeQuery(millis());
+  if (!SDCard.sdUsedBytes(usedBytes)) return false;
+  usedBytes += usedSpace.bytesNotCounted();
+  return true;
+}
+
+void HalStorage::noteWritten(const uint64_t bytes) {
+  StorageLock lock;
+  usedSpace.noteWritten(bytes);
+}
 
 String HalStorage::readFile(const char* path) { HAL_STORAGE_WRAPPED_CALL(readFile, path); }
 

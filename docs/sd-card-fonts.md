@@ -40,8 +40,9 @@ On devices with external RAM, each row says which format the family is:
 `cpfont, 8-18 pt` (pre-rendered sizes) or `TTF, any size`. A family that is
 not installed also shows its download size. The list also shows the families
 on the card that the catalog does not list, such as a TTF you copied by hand.
-A family in its own folder can be deleted there. A single font file directly in
-`/fonts/` or `/.fonts/` cannot: delete the file from the card.
+Hold **Confirm** on one of them to delete it. For a single font file directly
+in `/fonts/` or `/.fonts/`, only the font files with that name there are
+deleted.
 
 ### TrueType families from Google Fonts
 
@@ -59,8 +60,10 @@ do not show them.
   reader. Klee One has no Bold: its SemiBold file is used.
 - Each family folder also gets the font's `OFL.txt` license.
 - The files come from one fixed commit of google/fonts. The device checks the
-  size and SHA-256 of every file before it replaces anything on the card.
+  SHA-256 of every file while it downloads, and the file size on the card,
+  before it replaces anything on the card.
 - Before a download starts, the device checks that the card has room for it.
+  If not, it shows how much space the family needs and how much is free.
 - **Download All** and **Update All** fetch only `.cpfont` families. Download a
   TTF family from its own row.
 - Delete a TTF family the same way as a `.cpfont` family.
@@ -184,8 +187,9 @@ where the CJK companion font takes that place.
 
 Direct fonts use the standard reader sizes: 12, 14, 16, and 18 pt. On devices
 with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
-uploads as well as `.cpfont` files. To remove a loose font file, delete that
-file from the SD card. The Fonts page can delete families stored in subfolders.
+uploads as well as `.cpfont` files. To remove a loose font file, delete it in
+**Manage Fonts** or from the SD card. The Fonts page can delete families stored
+in subfolders.
 
 ## Menu Fonts
 

@@ -858,10 +858,16 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
   }
 
 #if CROSSPOINT_VECTOR_FONTS
-  if (family.ttfIndex >= 0 && !hasRoomFor(family)) {
+  uint64_t neededBytes = 0;
+  uint64_t freeBytes = 0;
+  if (family.ttfIndex >= 0 && !hasRoomFor(family, neededBytes, freeBytes)) {
+    // "Not enough space on the SD card" / "24.0 MB needed, 3.1 MB free"
+    char amounts[96];
+    snprintf(amounts, sizeof(amounts), tr(STR_SPACE_NEEDED_FREE), formatSize(static_cast<size_t>(neededBytes)).c_str(),
+             formatSize(static_cast<size_t>(freeBytes)).c_str());
     RenderLock lock(*this);
     state_ = ERROR;
-    errorMessage_ = tr(STR_DICT_NO_SPACE);
+    errorMessage_ = std::string(tr(STR_DICT_NO_SPACE)) + "\n" + amounts;
     return;
   }
 #endif
@@ -923,6 +929,28 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
       downloadUrl_.assign(baseUrl_).append(fileName);
     }
 
+    const HttpDownloader::BodyObserver* observer = nullptr;
+#if CROSSPOINT_VECTOR_FONTS
+    // A TTF file is hashed while it arrives: reading 25 MB back from the card would hold the
+    // screen at 100% for seconds.
+    std::unique_ptr<FontInstaller::DownloadDigest> digest;
+    HttpDownloader::BodyObserver hashObserver;
+    if (ttfFile) {
+      digest = makeUniqueNoThrow<FontInstaller::DownloadDigest>();
+      if (!digest) {
+        LOG_ERR("FONT", "OOM: download digest");
+        rereadFamilyFromCard(family);
+        RenderLock lock(*this);
+        currentFileIndex_ = firstFileIndex;
+        state_ = ERROR;
+        errorMessage_ = tr(STR_MEMORY_ERROR);
+        return;
+      }
+      hashObserver = digest->observer();
+      observer = &hashObserver;
+    }
+#endif
+
     int lastRenderedPercent = -1;
     unsigned long lastProgressUpdateMs = 0;
     auto result = HttpDownloader::downloadToFile(
@@ -959,7 +987,7 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         // CRC32 to match. HAVE_MAX_FRAGMENT's 2KB TLS records already remove
         // most of the second TLS session's heap cost, so the C3 doesn't need
         // the HTTP downgrade to stay out of MEMORY_E territory here.
-        &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false);
+        &cancelRequested_, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false, observer);
 
     if (result == HttpDownloader::ABORTED) {
       rereadFamilyFromCard(family);
@@ -984,7 +1012,9 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
       FontInstaller::Error installed;
 #if CROSSPOINT_VECTOR_FONTS
       if (ttfFile) {
-        installed = fontInstaller_.installStagedHashedFile(destPath, ttfFile->size, ttfFile->sha256,
+        uint8_t actual[32] = {};
+        digest->finish(actual);
+        installed = fontInstaller_.installStagedHashedFile(destPath, ttfFile->size, ttfFile->sha256, actual,
                                                            FontInstaller::isValidVectorFontFilename(ttfFile->saveAs));
       } else
 #endif
@@ -1030,8 +1060,8 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
 
 #if CROSSPOINT_VECTOR_FONTS
 bool FontDownloadActivity::isDeletable(const ManifestFamily& family) const {
-  // deleteFamily() removes folders with a plain name only.
-  if (family.cardOnly && (family.loose || !FontInstaller::isValidFamilyName(str(family.name)))) return false;
+  // deleteFamily() removes folders with a plain name only; a loose file goes by its own path.
+  if (family.cardOnly && !family.loose && !FontInstaller::isValidFamilyName(str(family.name))) return false;
   return family.installed;
 }
 
@@ -1053,9 +1083,9 @@ size_t FontDownloadActivity::countExtraFamilies(size_t& arenaBytes, size_t& file
 }
 
 bool FontDownloadActivity::findFamilyByName(const char* name) const {
-  // Exact, like SdCardFontRegistry::findFamily(), which decides the installed state.
+  // FAT ignores case: "literata-ttf" on the card is the Literata-TTF folder.
   return std::any_of(families_.begin(), families_.end(),
-                     [&](const ManifestFamily& family) { return std::strcmp(str(family.name), name) == 0; });
+                     [&](const ManifestFamily& family) { return strcasecmp(str(family.name), name) == 0; });
 }
 
 bool FontDownloadActivity::appendExtraFamilies(const char* const* groupTags, const size_t groupCount,
@@ -1135,8 +1165,8 @@ bool FontDownloadActivity::appendExtraFamilies(const char* const* groupTags, con
   return true;
 }
 
-bool FontDownloadActivity::hasRoomFor(const ManifestFamily& family) const {
-  uint64_t needed = TTF_FREE_SPACE_MARGIN;
+bool FontDownloadActivity::hasRoomFor(const ManifestFamily& family, uint64_t& needed, uint64_t& freeBytes) const {
+  needed = TTF_FREE_SPACE_MARGIN;
   for (uint32_t i = 0; i < family.fileCount; i++) {
     const ManifestFile& file = files_[family.fileStart + i];
     char path[128];
@@ -1146,10 +1176,9 @@ bool FontDownloadActivity::hasRoomFor(const ManifestFamily& family) const {
   }
   uint64_t used = 0;
   // Unknown free space does not block the download: the write fails cleanly if the card fills.
-  // The used figure can be up to 20 s old, with the same fallback.
   if (!Storage.sdUsedBytes(used)) return true;
   const uint64_t total = Storage.sdTotalBytes();
-  const uint64_t freeBytes = used < total ? total - used : 0;
+  freeBytes = used < total ? total - used : 0;
   if (freeBytes >= needed) return true;
   LOG_ERR("FONT", "Not enough space for %s: %llu free, %llu needed", str(family.name),
           static_cast<unsigned long long>(freeBytes), static_cast<unsigned long long>(needed));
@@ -1205,8 +1234,14 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
 
   const char* familyName = str(family.name);
   suspendFontsForMutation(familyName);
+#if CROSSPOINT_VECTOR_FONTS
+  const bool loose = family.loose;
+  auto deleted = loose ? fontInstaller_.deleteLooseFont(familyName) : fontInstaller_.deleteFamily(familyName);
+#else
+  constexpr bool loose = false;
   auto deleted = fontInstaller_.deleteFamily(familyName);
-  if (deleted != FontInstaller::Error::OK) {
+#endif
+  if (deleted != FontInstaller::Error::OK && !loose) {
     rereadFamilyFromCard(family);  // some files may be gone
     // No font left, so the folder went too: delete again to forget the family in the settings.
     if (!family.installed) deleted = fontInstaller_.deleteFamily(familyName);

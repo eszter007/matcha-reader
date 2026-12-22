@@ -31,8 +31,11 @@ constexpr uint8_t LANGUAGE_SNIFF_VERSION = 1;
 constexpr char LANGUAGE_FILE[] = "/language.bin";
 
 // FontInstaller::deleteFamily() clears the font settings, but not the copies held while a book is open.
+// A card that does not read is no proof the font is gone.
 void forgetDeletedFont(char* familyName) {
-  if (familyName[0] != '\0' && !FontInstaller::isFamilyOnCard(familyName)) familyName[0] = '\0';
+  if (familyName[0] != '\0' && FontInstaller::familyOnCard(familyName) == FontInstaller::OnCard::Missing) {
+    familyName[0] = '\0';
+  }
 }
 
 // Print sink for the language sniff: feeds the sample and stops the stream once it has enough.

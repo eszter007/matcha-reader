@@ -1,8 +1,11 @@
+#include <CrossPointSettings.h>
 #include <FontInstaller.h>
 #include <HalStorage.h>
 #include <gtest/gtest.h>
 #include <mbedtls/sha256.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <string>
 
 namespace {
@@ -40,9 +43,13 @@ class VectorFontInstallerTest : public ::testing::Test {
     fake::add(FONT, oldFont);
   }
   void TearDown() override { fake::reset(); }
+  // `expected` is the content the catalog describes; the digest of the staged bytes is what the
+  // download computed while they arrived.
   FontInstaller::Error install(const std::string& expected, const uint32_t size, const bool fontFile = true,
                                const char* path = FONT) {
-    return FontInstaller::installStagedHashedFile(path, size, digestOf(expected).bytes, fontFile);
+    const std::string staged = contentOf((std::string(path) + ".part").c_str());
+    return FontInstaller::installStagedHashedFile(path, size, digestOf(expected).bytes, digestOf(staged).bytes,
+                                                  fontFile);
   }
   void expectOldFontKept() {
     EXPECT_EQ(contentOf(FONT), oldFont);
@@ -95,6 +102,45 @@ TEST_F(VectorFontInstallerTest, LicenseTextNeedsNoFontHeader) {
   fake::add(std::string(LICENSE) + ".part", license);
   EXPECT_EQ(install(license, license.size(), /*fontFile=*/false, LICENSE), FontInstaller::Error::OK);
   EXPECT_EQ(contentOf(LICENSE), license);
+}
+
+TEST(DownloadDigestTest, ChunksAndARestartGiveTheDigestOfTheFinalBytes) {
+  const std::string font = ttfBytes('d');
+  FontInstaller::DownloadDigest digest;
+  const auto* bytes = reinterpret_cast<const uint8_t*>(font.data());
+  digest.update(bytes, 700);  // the server then ignores Range and starts over
+  digest.restart();
+  for (size_t at = 0; at < font.size(); at += 1000) digest.update(bytes + at, std::min<size_t>(1000, font.size() - at));
+  uint8_t out[32] = {};
+  digest.finish(out);
+  EXPECT_EQ(std::string(reinterpret_cast<char*>(out), 32),
+            std::string(reinterpret_cast<char*>(digestOf(font).bytes), 32));
+}
+
+TEST(LooseFontDeleteTest, RemovesOnlyThatFileAndForgetsItInTheSettings) {
+  fake::reset();
+  const char inspectable[12] = {'\x01', '\x90', '\0'};  // weight 400, as the FtFont stub reads it
+  fake::add("/fonts/Bookerly.ttf", std::string(inspectable, sizeof(inspectable)));
+  fake::add("/fonts/Other.ttf", std::string(inspectable, sizeof(inspectable)));
+  fake::add("/.fonts/Bookerly.otf", std::string(inspectable, sizeof(inspectable)));  // the same row
+  std::snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "%s", "bookerly");
+  SdCardFontRegistry registry;
+  ASSERT_TRUE(registry.discover());
+  ASSERT_NE(registry.findFamily("Bookerly"), nullptr);
+  const FontInstaller installer{registry};
+  const uint32_t deletionsBefore = FontInstaller::deletionCount();
+
+  EXPECT_EQ(installer.deleteLooseFont("Bookerly"), FontInstaller::Error::OK);
+  EXPECT_FALSE(Storage.exists("/fonts/Bookerly.ttf"));
+  EXPECT_FALSE(Storage.exists("/.fonts/Bookerly.otf"));
+  EXPECT_TRUE(Storage.exists("/fonts/Other.ttf"));
+  EXPECT_TRUE(Storage.exists("/fonts"));
+  EXPECT_STREQ(SETTINGS.sdFontFamilyName, "");
+  EXPECT_EQ(FontInstaller::deletionCount(), deletionsBefore + 1);
+  EXPECT_EQ(FontInstaller::familyOnCard("Other"), FontInstaller::OnCard::Present);
+  EXPECT_EQ(FontInstaller::familyOnCard("Bookerly"), FontInstaller::OnCard::Missing);
+  // Only a loose family goes this way.
+  EXPECT_EQ(installer.deleteLooseFont("Missing"), FontInstaller::Error::INVALID_FAMILY_NAME);
 }
 
 TEST_F(VectorFontInstallerTest, FailedMoveKeepsTheOldFont) {
