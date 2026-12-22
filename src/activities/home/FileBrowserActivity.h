@@ -21,6 +21,7 @@ class FileBrowserActivity final : public UiListActivity {
   void startRename();
   void renameSelectedFile(const std::string& oldPath, const std::string& oldEntry, const std::string& newStem,
                           const std::string& extension);
+  void showRenameFailed();
   void deleteSelected();
 
   Mode mode = Mode::Books;
