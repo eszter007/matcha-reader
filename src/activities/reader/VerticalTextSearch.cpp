@@ -153,11 +153,15 @@ Found find(const VerticalSection& section, const std::string_view text, const ui
   return Found::No;
 }
 
-Found correctRange(const VerticalSection& section, const std::string_view text, Range& saved) {
+Found correctRange(const VerticalSection& section, const std::string_view text, const bool textCut, Range& saved) {
   Range range;
   const Found found = find(section, text, saved.start, range);
   if (found != Found::Yes) return found;
-  if (range.start == saved.start) range.end = std::max(range.end, saved.end);
+  if (range.start == saved.start || textCut) {
+    // An offset that lay after its text had its end there too.
+    const uint32_t movedBack = saved.start > range.start ? saved.start - range.start : 0;
+    range.end = std::max(range.end, saved.end - std::min(movedBack, saved.end));
+  }
   saved = range;
   return found;
 }

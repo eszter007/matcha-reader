@@ -973,17 +973,26 @@ TEST_F(VerticalChapter, APartOfASplitPhraseHasItsOwnTextPosition) {
 
     // A highlight that older firmware saved for a later part had the offset of the phrase, or an end too early.
     verticalTextSearch::Range range{5, 14};
-    ASSERT_EQ(verticalTextSearch::correctRange(*section, "four five", range), Found::Yes);
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "four five", false, range), Found::Yes);
     EXPECT_EQ(range.start, 20u);
     EXPECT_EQ(range.end, 29u);
     range = {6, 9};
-    ASSERT_EQ(verticalTextSearch::correctRange(*section, "one two three", range), Found::Yes);
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "one two three", false, range), Found::Yes);
     EXPECT_EQ(range.start, 6u);
     EXPECT_EQ(range.end, 19u);
     // The saved text of a long highlight is cut short: its end stays.
     range = {0, 40};
-    ASSERT_EQ(verticalTextSearch::correctRange(*section, "あいう", range), Found::Yes);
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "あいう", false, range), Found::Yes);
     EXPECT_EQ(range.end, 40u);
+    // So does it when the start moves: forward to a later part, or back from an offset that also counted a <br>.
+    range = {6, 34};
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "four", true, range), Found::Yes);
+    EXPECT_EQ(range.start, 20u);
+    EXPECT_EQ(range.end, 34u);
+    range = {22, 34};
+    ASSERT_EQ(verticalTextSearch::correctRange(*section, "four", true, range), Found::Yes);
+    EXPECT_EQ(range.start, 20u);
+    EXPECT_EQ(range.end, 32u);
   }
 }
 

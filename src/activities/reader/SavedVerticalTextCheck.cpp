@@ -48,7 +48,8 @@ void SavedVerticalTextCheck::step(const VerticalSection& section, const int spin
     std::string text;
     if (!CLIPPINGS.readClippingText(i, text)) return stop();
     verticalTextSearch::Range range{clipping->startOffset, clipping->endOffset};
-    if (verticalTextSearch::correctRange(section, text, range) == Found::Unreadable) return stop();
+    const bool textCut = clipping->textLength >= CLIPPING_TEXT_MAX;
+    if (verticalTextSearch::correctRange(section, text, textCut, range) == Found::Unreadable) return stop();
     if (range.start != clipping->startOffset) {
       LOG_DBG("SVT", "Highlight %u moved from %u to %u", static_cast<unsigned>(i),
               static_cast<unsigned>(clipping->startOffset), static_cast<unsigned>(range.start));

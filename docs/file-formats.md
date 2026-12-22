@@ -1365,8 +1365,8 @@ split Latin phrase. Saved places mark offsets counted this way, so older ones ar
 - Clippings file version 5: `offsetsChecked` (see the clipping store below). When a vertical chapter is laid out
   with all its text, each unchecked clipping of it is looked for by its text within 2048 codepoints of its
   offset. Spaces are not compared. It moves to the nearest place when only one place is nearest. When its start is
-  right, it keeps its end, or gets the end of its text when that is later. It is then checked either way. A clipping
-  whose start or end changed is uploaded again.
+  right, or its text is as long as a clipping's text can be, it keeps its end unless the text ends later. It is then
+  checked either way. A clipping whose start or end changed is uploaded again.
 - Bookmarks JSON: `"oc": true` beside `"vo"` marks a checked offset. Bookmarks from older files and bookmarks
   received by sync have no `"oc"`, so they are unchecked. An unchecked one is looked for by its `summary` in
   the same way. One without a summary keeps its offset.
