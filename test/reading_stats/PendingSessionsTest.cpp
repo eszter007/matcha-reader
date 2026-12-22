@@ -122,8 +122,27 @@ TEST_F(PendingSessionsTest, AddKeepsTheSessionsOfACutOffRewrite) {
   EXPECT_EQ(minutesOnceNothingWaits(), 20u);
 }
 
-TEST_F(PendingSessionsTest, AddReportsAFailedClose) {
+// The caller adds the minutes again after a false.
+TEST_F(PendingSessionsTest, AFailedCloseCountsTheSessionOnce) {
   period = 1;
   HalFileTest::failNextClose = true;
+  if (!pendingsessions::add(now, 3, nullptr, "ja")) {
+    ASSERT_TRUE(pendingsessions::add(now, 3, nullptr, "ja"));
+  }
+  EXPECT_EQ(minutesOnceNothingWaits(), 3u);
+}
+
+TEST_F(PendingSessionsTest, AddReportsAFailedCloseThatLostTheSession) {
+  period = 1;
+  HalFileTest::failNextClose = HalFileTest::emptyOnFailedClose = true;
   EXPECT_FALSE(pendingsessions::add(now, 3, nullptr, "ja"));
+}
+
+TEST_F(PendingSessionsTest, AShortAppendDoesNotHideLaterSessions) {
+  period = 1;
+  ASSERT_TRUE(pendingsessions::add(now, 10, nullptr, "ja"));
+  HalFileTest::nextWriteTakes = 9;
+  EXPECT_FALSE(pendingsessions::add(now, 3, nullptr, "ja"));
+  ASSERT_TRUE(pendingsessions::add(now, 3, nullptr, "ja"));
+  EXPECT_EQ(minutesOnceNothingWaits(), 13u);
 }

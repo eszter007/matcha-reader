@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -31,10 +32,13 @@ namespace HalFileTest {
 inline bool failNextWrite = false;
 inline bool failNextClose = false;
 inline bool failNextReplace = false;
-inline int readsUntilFailure = -1;  // -1: never
+inline bool emptyOnFailedClose = false;  // the failed close also loses what was written
+inline int nextWriteTakes = -1;          // the next write stops after this many bytes; -1: never
+inline int readsUntilFailure = -1;       // -1: never
 inline int seeksUntilFailure = -1;
 inline void reset() {
-  failNextWrite = failNextClose = failNextReplace = false;
+  failNextWrite = failNextClose = failNextReplace = emptyOnFailedClose = false;
+  nextWriteTakes = -1;
   readsUntilFailure = seeksUntilFailure = -1;
 }
 inline bool fails(int& callsLeft) { return callsLeft >= 0 && callsLeft-- == 0; }
@@ -43,7 +47,7 @@ inline bool fails(int& callsLeft) { return callsLeft >= 0 && callsLeft-- == 0; }
 class HalFile {
  public:
   HalFile() = default;
-  explicit HalFile(std::FILE* file, std::string name = {}) : file_(file), name_(std::move(name)) {}
+  explicit HalFile(std::FILE* file) : file_(file) {}
   HalFile(DIR* dir, std::string path) : dir_(dir), dirPath_(std::move(path)) {}
   HalFile(HalFile&& other) noexcept { *this = std::move(other); }
   HalFile& operator=(HalFile&& other) noexcept {
@@ -51,7 +55,6 @@ class HalFile {
     file_ = std::exchange(other.file_, nullptr);
     dir_ = std::exchange(other.dir_, nullptr);
     dirPath_ = std::move(other.dirPath_);
-    name_ = std::move(other.name_);
     return *this;
   }
   HalFile(const HalFile&) = delete;
@@ -76,6 +79,9 @@ class HalFile {
     if (HalFileTest::failNextWrite) {
       HalFileTest::failNextWrite = false;
       return 0;
+    }
+    if (HalFileTest::nextWriteTakes >= 0) {
+      count = std::min(count, static_cast<size_t>(std::exchange(HalFileTest::nextWriteTakes, -1)));
     }
     return file_ ? std::fwrite(buffer, 1, count, file_) : 0;
   }
@@ -112,6 +118,7 @@ class HalFile {
     if (dir_) closedir(dir_);
     dir_ = nullptr;
     if (!file_) return true;
+    if (HalFileTest::failNextClose && HalFileTest::emptyOnFailedClose) truncate(0);
     const bool ok = std::fclose(file_) == 0;
     file_ = nullptr;
     if (HalFileTest::failNextClose) {
@@ -124,12 +131,6 @@ class HalFile {
   explicit operator bool() const { return file_ || dir_; }
 
   bool isDirectory() const { return dir_ != nullptr; }
-  // The name of a file from openNextFile(). 0 when it does not fit, as in SdFat.
-  size_t getName(char* name, size_t len) const {
-    if (name_.empty() || name_.size() >= len) return 0;
-    name[name_.copy(name, len - 1)] = '\0';
-    return name_.size();
-  }
   // The next entry of a folder from HalStorage::open(): files open for reading, folders as folders.
   HalFile openNextFile() {
     if (!dir_) return HalFile();
@@ -138,7 +139,7 @@ class HalFile {
       if (name == "." || name == "..") continue;
       const std::string full = dirPath_ + "/" + name;
       if (DIR* sub = opendir(full.c_str())) return HalFile(sub, full);
-      if (std::FILE* file = std::fopen(full.c_str(), "rb")) return HalFile(file, name);
+      if (std::FILE* file = std::fopen(full.c_str(), "rb")) return HalFile(file);
     }
     return HalFile();
   }
@@ -147,7 +148,6 @@ class HalFile {
   std::FILE* file_ = nullptr;
   DIR* dir_ = nullptr;
   std::string dirPath_;
-  std::string name_;
 };
 
 class HalStorage {

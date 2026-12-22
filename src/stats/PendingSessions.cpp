@@ -31,12 +31,7 @@ std::string tempPath() { return sdsystem::path("stats_pending.tmp"); }
 
 // Finishes a rewrite that a power cut stopped. The file before it must never come back later: some of its
 // sessions are in the stats already.
-void finishRewrite() {
-  const std::string path = pendingPath();
-  StagedFile::recover(path, tempPath(), nullptr);
-  const std::string backup = path + ".bak";
-  if (Storage.exists(path.c_str()) && Storage.exists(backup.c_str())) Storage.remove(backup.c_str());
-}
+void finishRewrite() { StagedFile::recover(pendingPath(), tempPath(), nullptr); }
 
 std::mutex& fileMutex() {
   static std::mutex m;
@@ -121,8 +116,17 @@ bool add(const int64_t epoch, const uint16_t minutes, const char* bookPath, cons
   const std::string rec = packSession(s);
   HalFile f;
   if (!Storage.openFileForAppend("PEND", pendingPath().c_str(), f)) return false;
-  const bool written = f.write(reinterpret_cast<const uint8_t*>(rec.data()), rec.size()) == rec.size();
-  return f.close() && written;
+  const size_t before = f.size();
+  // A short append is cut back off: a torn record would hide every session after it.
+  if (f.write(reinterpret_cast<const uint8_t*>(rec.data()), rec.size()) != rec.size()) {
+    f.truncate(before);
+    f.close();
+    return false;
+  }
+  if (f.close()) return true;
+  // The record can be on the card all the same; the caller would add its minutes again.
+  HalFile check;
+  return Storage.openFileForRead("PEND", pendingPath().c_str(), check) && check.size() == before + rec.size();
 }
 
 void flush() {

@@ -1432,7 +1432,7 @@ At boot and before a stats upload the sessions are written to the stats journal 
 list: shifted by the correction the sync measured (NVS `cptime/estd` for period `cptime/estp`), as
 they are when their period can no longer be measured, or after 14 days. The file is removed when
 nothing is left. The sessions that stay are written to `stats_pending.tmp`, which then replaces the file.
-When a power loss leaves only that temporary file, it is taken over.
+When a power loss leaves the temporary file but no `stats_pending.bin`, the temporary file is taken over.
 
 ## chars.bin
 
