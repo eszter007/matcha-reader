@@ -27,6 +27,8 @@ class Section final : public PagedChapter {
   GfxRenderer& renderer;
   std::string filePath;
   HalFile file;
+  // One try at loadSectionFile(). cardFailed is set when the card failed, so the file itself may be fine.
+  bool readSectionFile(const ReaderRenderSpec& spec, bool& cardFailed);
 
   void writeSectionFileHeader(const ReaderRenderSpec& spec);
   uint32_t onPageComplete(std::unique_ptr<Page> page);

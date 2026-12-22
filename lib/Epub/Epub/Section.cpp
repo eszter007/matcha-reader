@@ -389,10 +389,18 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
 }
 
 bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
+  // A build would write over the saved chapter, so a card error, which can pass, gets one more try first.
+  bool cardFailed = false;
+  return readSectionFile(spec, cardFailed) || (cardFailed && readSectionFile(spec, cardFailed));
+}
+
+bool Section::readSectionFile(const ReaderRenderSpec& spec, bool& cardFailed) {
+  cardFailed = false;
   // Missing cache file is the normal case for unbuilt chapters (the book-progress counter
   // probes every spine per page turn) -- check silently instead of logging per probe.
   if (!Storage.exists(filePath.c_str())) return false;
   if (!Storage.openFileForRead("SCT", filePath, file)) {
+    cardFailed = true;
     return false;
   }
 
@@ -408,6 +416,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     file.close();
     LOG_ERR("SCT", "Card error at the %s of the cache", what);
     pageCount = 0;
+    cardFailed = true;
     return false;
   };
 

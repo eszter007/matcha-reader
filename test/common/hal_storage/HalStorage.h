@@ -37,12 +37,25 @@ inline int nextWriteTakes = -1;          // the next write stops after this many
 inline int readsUntilFailure = -1;       // -1: never
 inline int reads = 0;                    // HalFile::read() calls so far
 inline int seeksUntilFailure = -1;
+inline bool keepFailing = false;  // after the first failure too
+inline int failures = 0;          // reads and seeks that failed
 inline void reset() {
   failNextWrite = failNextClose = failNextReplace = emptyOnFailedClose = false;
   nextWriteTakes = -1;
   readsUntilFailure = seeksUntilFailure = -1;
+  keepFailing = false;
+  failures = 0;
 }
-inline bool fails(int& callsLeft) { return callsLeft >= 0 && callsLeft-- == 0; }
+inline bool fails(int& callsLeft) {
+  if (callsLeft < 0) return false;
+  if (callsLeft > 0) {
+    callsLeft--;
+    return false;
+  }
+  failures++;
+  if (!keepFailing) callsLeft = -1;
+  return true;
+}
 }  // namespace HalFileTest
 
 class HalFile {

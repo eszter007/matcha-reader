@@ -755,27 +755,38 @@ TEST_F(VerticalChapter, ACardErrorOnOpenKeepsTheSavedChapter) {
   for (const bool retryDegraded : {false, true}) {
     ESP.maxAllocHeap = UINT32_MAX - 100 * 1024;
     for (int* const calls : {&HalFileTest::readsUntilFailure, &HalFileTest::seeksUntilFailure}) {
-      int failed = 0;
-      for (int n = 0;; n++) {
-        ASSERT_LT(n, 200);
-        VerticalSection opened(epub, 0, renderer);
-        *calls = n;
-        const bool loaded = opened.loadSectionFile(spec, retryDegraded);
-        const bool noError = *calls >= 0;
-        *calls = -1;
-        ASSERT_TRUE(std::filesystem::exists(path)) << n;
-        if (loaded) {
-          EXPECT_EQ(opened.pageCount, section->pageCount) << n;
-          EXPECT_EQ(opened.visibleChars, section->visibleChars) << n;
-        } else {
-          failed++;
+      // Once: a second try succeeds. From there on: no more than the second try.
+      for (const bool keepFailing : {false, true}) {
+        for (int n = 0;; n++) {
+          ASSERT_LT(n, 200);
+          VerticalSection opened(epub, 0, renderer);
+          HalFileTest::keepFailing = keepFailing;
+          *calls = n;
+          Storage.readOpens = 0;
+          const bool loaded = opened.loadSectionFile(spec, retryDegraded);
+          const bool noError = HalFileTest::failures == 0;
+          HalFileTest::reset();
+          ASSERT_TRUE(std::filesystem::exists(path)) << n;
+          EXPECT_LE(Storage.readOpens, retryDegraded ? 4 : 2) << n;
+          EXPECT_EQ(loaded, noError || !keepFailing) << n;
+          if (loaded) {
+            EXPECT_EQ(opened.pageCount, section->pageCount) << n;
+            EXPECT_EQ(opened.visibleChars, section->visibleChars) << n;
+          }
+          if (noError) break;
         }
-        if (noError) break;
       }
-      EXPECT_GT(failed, 0);
     }
     ESP.maxAllocHeap = UINT32_MAX;
   }
+  // A missing file and one of other settings are not tried twice.
+  Storage.readOpens = 0;
+  ReaderRenderSpec other = spec;
+  other.fontId++;
+  EXPECT_FALSE(VerticalSection(epub, 0, renderer).loadSectionFile(other));
+  EXPECT_EQ(Storage.readOpens, 1);
+  EXPECT_FALSE(VerticalSection(epub, 0, renderer).loadSectionFile(spec));
+  EXPECT_EQ(Storage.readOpens, 1);
   // A file that is really cut short is laid out again.
   for (const int bytes : {0, 1, 20, 31, 40}) {
     ASSERT_TRUE(section->createSectionFile(spec));

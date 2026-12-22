@@ -3461,6 +3461,14 @@ bool VerticalSection::finishBuild(const bool parseOk) {
 }
 
 bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool retryDegraded) {
+  // A build would write over the saved chapter, so a card error, which can pass, gets one more try first.
+  bool cardFailed = false;
+  return readSectionFile(spec, retryDegraded, cardFailed) ||
+         (cardFailed && readSectionFile(spec, retryDegraded, cardFailed));
+}
+
+bool VerticalSection::readSectionFile(const ReaderRenderSpec& spec, const bool retryDegraded, bool& cardFailed) {
+  cardFailed = false;
   // A missing cache file is the NORMAL case here, not an error: the book-progress counter probes
   // every spine's section on each page turn, and unbuilt chapters simply don't have one yet.
   // openFileForRead would print "File does not exist" per spine per probe -- pure log spam.
@@ -3486,6 +3494,7 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
   }
   HalFile file;
   if (!Storage.openFileForRead("VSC", filePath, file)) {
+    cardFailed = true;
     return false;
   }
 
@@ -3501,6 +3510,7 @@ bool VerticalSection::loadSectionFile(const ReaderRenderSpec& spec, const bool r
     pageOffsets_.clear();
     file.close();
     LOG_ERR("VSC", "Card error at the %s of the cache", what);
+    cardFailed = true;
     return false;
   };
 

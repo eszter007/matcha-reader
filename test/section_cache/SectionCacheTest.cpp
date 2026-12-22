@@ -34,30 +34,36 @@ class SectionCache : public testing::Test {
   void build() { ASSERT_TRUE(Section(epub, 0, renderer).createSectionFile(spec)); }
   bool load(const ReaderRenderSpec& with) { return Section(epub, 0, renderer).loadSectionFile(with); }
 
-  // Fails each read and each seek of an open in turn: the file must stay, and an open that succeeds must be right.
+  // Fails each read and each seek of an open in turn, once or from there on. One failure costs a second try, a card
+  // that keeps failing no more than that, and the file must stay.
   void failEachCall() {
     Section whole(epub, 0, renderer);
     ASSERT_TRUE(whole.loadSectionFile(spec));
     for (int* const calls : {&HalFileTest::readsUntilFailure, &HalFileTest::seeksUntilFailure}) {
-      int failed = 0;
-      for (int n = 0;; n++) {
-        ASSERT_LT(n, 200);
-        Section section(epub, 0, renderer);
-        *calls = n;
-        const bool loaded = section.loadSectionFile(spec);
-        const bool noError = *calls >= 0;
-        *calls = -1;
-        ASSERT_TRUE(saved()) << n;
-        if (loaded) {
+      for (const bool keepFailing : {false, true}) {
+        for (int n = 0;; n++) {
+          ASSERT_LT(n, 200);
+          Section section(epub, 0, renderer);
+          HalFileTest::keepFailing = keepFailing;
+          *calls = n;
+          Storage.readOpens = 0;
+          const bool loaded = section.loadSectionFile(spec);
+          const bool noError = HalFileTest::failures == 0;
+          HalFileTest::reset();
+          ASSERT_TRUE(saved()) << n;
+          if (noError) {
+            EXPECT_TRUE(loaded) << n;
+            EXPECT_EQ(Storage.readOpens, 1) << n;
+            break;
+          }
+          EXPECT_EQ(loaded, !keepFailing) << n;
+          EXPECT_EQ(Storage.readOpens, 2) << n;
+          if (!loaded) continue;
           EXPECT_EQ(section.pageCount, whole.pageCount) << n;
           EXPECT_EQ(section.visibleChars, whole.visibleChars) << n;
           EXPECT_EQ(section.readableChars, whole.readableChars) << n;
-        } else {
-          failed++;
         }
-        if (noError) break;
       }
-      EXPECT_GT(failed, 0);
     }
     EXPECT_TRUE(load(spec));
   }
@@ -96,6 +102,17 @@ TEST_F(SectionCache, AFileCutShortIsLaidOutAgain) {
     EXPECT_FALSE(load(spec)) << bytes;
     EXPECT_FALSE(saved()) << bytes;
   }
+}
+
+TEST_F(SectionCache, AMissingOrOldFileIsNotOpenedTwice) {
+  Storage.readOpens = 0;
+  EXPECT_FALSE(load(spec));
+  EXPECT_EQ(Storage.readOpens, 0);
+  build();
+  spec.fontId++;
+  Storage.readOpens = 0;
+  EXPECT_FALSE(load(spec));
+  EXPECT_EQ(Storage.readOpens, 1);
 }
 
 TEST_F(SectionCache, EachLayoutValueIsPartOfTheCacheKey) {
