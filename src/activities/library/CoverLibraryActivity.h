@@ -301,6 +301,9 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   const LibraryIndexEntry* findIndexEntry(uint32_t pathHash) const;
   void recordIndexEntry(const std::string& path, uint32_t fileSize, uint32_t modifiedStamp, int thumbHeight,
                         bool hasThumb, bool coverKnownAbsent = false);
+  // A title or author beyond the built-in CJK subset (Chinese, a rare kanji) needs a font from the card for the grid
+  // and shelf labels. Call with the RenderLock held whenever the list has changed.
+  void loadTitleFont();
   void prewarmBookText();
   void startLibraryScan();
   bool stepLibraryScan();  // one slice; returns true when the whole pass is done

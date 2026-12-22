@@ -71,6 +71,12 @@ bool writeExactChunked(HalFile& file, const void* input, const size_t length) {
 
 }  // namespace
 
+void CoverLibraryActivity::loadTitleFont() {
+  sdFontSystem.setUiCjkNeededForBooks(
+      renderer, recentBooks, [](const auto& book) { return book.title.c_str(); },
+      [](const auto& book) { return book.author.c_str(); });
+}
+
 // One SD pass for every CJK title/author on the screen; repaints then hit the resident tables
 // instead of re-reading per-string. Titles draw bold (see buildScreen), authors regular --
 // separate per-style prewarms. Getter form: no concatenated copy (a bare-new string append
@@ -358,6 +364,11 @@ bool CoverLibraryActivity::stepLibraryScan() {
           changed = true;
         }
         if (changed) {
+          // A book read for the first time shows its file name until here.
+          if (sdFontSystem.uiCjkNeeded() == CjkScript::None) {
+            sdFontSystem.addUiCjkNeededFor(renderer, live->title.c_str());
+            sdFontSystem.addUiCjkNeededFor(renderer, live->author.c_str());
+          }
           if (shelvesLoaded) loadShelves();
           lastRendered.valid = false;
         }
@@ -744,6 +755,7 @@ bool CoverLibraryActivity::applyLibraryScan() {
   recentBooks = std::move(scan_.results);
   buildGridItems();
   if (changed) {
+    loadTitleFont();
     markAllProgressPending();
     if (shelvesLoaded) loadShelves();
     lastRendered.valid = false;
@@ -759,6 +771,14 @@ bool CoverLibraryActivity::applyLibraryScan() {
 }
 
 void CoverLibraryActivity::finishLibraryScan() {
+  // The title font may not have fit in memory beside the scan.
+  bool titleFontLoaded = false;
+  {
+    RenderLock lock(*this);
+    titleFontLoaded = sdFontSystem.retryUiCjk(renderer);
+    if (titleFontLoaded) lastRendered.valid = false;
+  }
+  if (titleFontLoaded) requestUpdate();
   saveLibraryIndex();
   // After a scan cut short the list may be only the recent books: the saved one stays.
   if (!scan_.cutShort) RecentBooksStore::saveBooksToPath(recentBooks, LIBRARY_CACHE_JSON);
@@ -940,11 +960,7 @@ void CoverLibraryActivity::onEnter() {
   }
 
   loadRecentBooks();
-  // A title or author beyond the built-in CJK subset (Chinese, a rare kanji) needs the SD companion
-  // for the grid and shelf labels. This list is the whole last card scan, so one pass covers it.
-  sdFontSystem.setUiCjkNeededForBooks(
-      renderer, recentBooks, [](const auto& book) { return book.title.c_str(); },
-      [](const auto& book) { return book.author.c_str(); });
+  loadTitleFont();
   loadBookProgress();
   shelvesLoaded = false;
   coverWorker_.start("LibraryCover");

@@ -1222,8 +1222,9 @@ bool SdCardFontSystem::tryCompanion(GfxRenderer& renderer, const SdCardFontFamil
   if (fam.vector) {
     if (companionTtf_ && companionTtfFamily_ == fam.name && companionTtfPointSize_ == loadPt) return true;
     if (!fallbackManager_.currentFamilyName().empty()) fallbackManager_.unloadAll(renderer);
-    if (loadCompanionTtf(fam, renderer, loadPt) && companionTtf_->coversCodepoint(cjkProbe()) &&
-        companionTtf_->coversCodepoint('a')) {
+    if (!loadCompanionTtf(fam, renderer, loadPt)) {
+      companionLoadFailed_ = true;
+    } else if (companionTtf_->coversCodepoint(cjkProbe()) && companionTtf_->coversCodepoint('a')) {
       LOG_DBG("SDFS", "Companion fallback font (vector): %s", fam.name.c_str());
       return true;
     }
@@ -1250,6 +1251,7 @@ bool SdCardFontSystem::tryCompanion(GfxRenderer& renderer, const SdCardFontFamil
     }
   }
   if (!fallbackManager_.loadFamily(fam, renderer, loadPt)) {
+    companionLoadFailed_ = true;
     LOG_ERR("SDFS", "Companion %s failed to load at %u (free=%u largest=%u)", fam.name.c_str(), loadPt,
             static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap()));
     return false;
@@ -1321,6 +1323,7 @@ void SdCardFontSystem::ensureCjkFallback(GfxRenderer& renderer, const uint8_t po
   // family at the UI size instead of the reader's. It keeps a 16pt interval table out of a screen that also holds cover
   // thumbnails. The next book open asks again at the reader size and the family reloads at it.
   const uint8_t loadPt = cjkScript_ != CjkScript::None ? pointSize : UI_FALLBACK_POINT_SIZE;
+  companionLoadFailed_ = false;
   for (const auto* fam : candidates) {
     if (tryCompanion(renderer, *fam, loadPt)) return;
   }
@@ -1399,15 +1402,21 @@ void SdCardFontSystem::setCjkFallbackNeeded(GfxRenderer& renderer, const CjkScri
 }
 
 void SdCardFontSystem::setUiCjkNeeded(GfxRenderer& renderer, const CjkScript script) {
-  if (uiCjkScript_ == script && !uiCjkFailed_) return;
+  if (uiCjkScript_ == script) return;
   LOG_DBG("SDFS", "UI CJK script: %d", static_cast<int>(script));
   uiCjkScript_ = script;
   ensureSelectedLoaded(renderer, rediscoverIfDirty());
   ensureCjkFallback(renderer, SETTINGS.fontPointSize);
   updateGlobalFallback(renderer);
   updateUiFallbacks(renderer);
-  // A low heap can pass: the next request for the same script tries again.
-  uiCjkFailed_ = script != CjkScript::None && companionFontId() == 0;
+}
+
+bool SdCardFontSystem::retryUiCjk(GfxRenderer& renderer) {
+  if (uiCjkScript_ == CjkScript::None || !companionLoadFailed_ || companionFontId() != 0) return false;
+  ensureCjkFallback(renderer, SETTINGS.fontPointSize);
+  updateGlobalFallback(renderer);
+  updateUiFallbacks(renderer);
+  return companionFontId() != 0;
 }
 
 bool SdCardFontSystem::builtinCjkCovers(const uint32_t cp) const {
