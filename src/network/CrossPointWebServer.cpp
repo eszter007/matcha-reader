@@ -2340,17 +2340,7 @@ void CrossPointWebServer::startWsUpload(const uint8_t num, const String& msg) {
 
   // Zero-byte upload: complete immediately without waiting for BIN frames
   if (wsUploadSize == 0) {
-    // Explicit close() required: file-scope global persists beyond function scope
-    wsUploadFile.close();
-    wsLastCompleteName = wsUploadFileName;
-    wsLastCompleteSize = 0;
-    wsLastCompleteAt = millis();
-    LOG_DBG("WS", "Zero-byte upload complete: %s", filePath.c_str());
-    clearBookContentCache(filePath.c_str());
-    sleepImageChanged(filePath.c_str());
-    if (library::isLibraryBookFile(filePath.c_str())) library::markLibraryIndexDirty();
-    wsServer->sendTXT(num, "DONE");
-    wsLastProgressSent = 0;
+    finishWsUpload(num);
     return;
   }
 
@@ -2360,8 +2350,12 @@ void CrossPointWebServer::startWsUpload(const uint8_t num, const String& msg) {
 }
 
 void CrossPointWebServer::finishWsUpload(const uint8_t num) {
-  // Explicit close() required: file-scope global persists beyond function scope
-  wsUploadFile.close();
+  // close() writes the final size. Called explicitly since the file is a file-scope global.
+  if (!wsUploadFile.close()) {
+    abortWsUpload("WS");
+    wsServer->sendTXT(num, "ERROR:Write failed - disk full?");
+    return;
+  }
   wsUploadInProgress = false;
   wsUploadClientNum = 255;
 
