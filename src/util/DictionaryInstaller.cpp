@@ -7,14 +7,19 @@
 #include <Logging.h>
 #include <ZipFile.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
+#include <string_view>
 
 namespace dictinstall {
 namespace {
 
 constexpr int MANIFEST_VERSION = 1;
 constexpr size_t CHUNK_SIZE = 4096;
+constexpr size_t PATH_BYTES = 96;             // the folder, a name under 64 bytes and a suffix
+constexpr char NEW_SUFFIX[] = ".new";         // an unpacked file not moved in yet
 constexpr char OLD_SUFFIX[] = ".matcha-old";  // an installed file set aside during the swap
 // Nibble table for the zip CRC-32 (reflected polynomial 0xEDB88320): 64 bytes of flash.
 constexpr uint32_t CRC_TABLE[16] = {0x00000000, 0x1DB71064, 0x3B6E20C8, 0x26D930AC, 0x76DC4190, 0x6B6B51F4,
@@ -92,7 +97,7 @@ void folderPath(const char* folder, const char* name, const char* suffix, char* 
 void removeStaged(const char* folder, const std::vector<PackFile>& files, size_t count) {
   char path[128];
   for (size_t i = 0; i < count; i++) {
-    folderPath(folder, files[i].name.c_str(), ".new", path, sizeof(path));
+    folderPath(folder, files[i].name.c_str(), NEW_SUFFIX, path, sizeof(path));
     Storage.remove(path);
   }
 }
@@ -144,86 +149,237 @@ std::string ensureRootDir() {
   return "/dictionaries";
 }
 
-bool readMarker(const char* folder, Marker& out) {
-  char path[64];
-  folderPath(folder, MARKER_NAME, "", path, sizeof(path));
-  char text[MAX_ID_LEN + MAX_VERSION_LEN + 4] = {};
-  if (Storage.readFileToBuffer(path, text, sizeof(text)) == 0) return false;
+namespace {
+
+bool parseMarker(const char* text, Marker& out) {
   const char* space = std::strchr(text, ' ');
   if (!space) return false;
   const size_t idLength = static_cast<size_t>(space - text);
   if (idLength == 0 || idLength > MAX_ID_LEN) return false;
+  const size_t versionLength = std::strcspn(space + 1, " \r\n");
+  if (versionLength == 0 || versionLength > MAX_VERSION_LEN) return false;
   std::memcpy(out.id, text, idLength);
   out.id[idLength] = '\0';
-  size_t versionLength = std::strcspn(space + 1, " \r\n");
-  if (versionLength == 0 || versionLength > MAX_VERSION_LEN) return false;
   std::memcpy(out.version, space + 1, versionLength);
   out.version[versionLength] = '\0';
   return true;
 }
 
-bool recoverInterrupted(const char* folder) {
-  if (!knownFolder(folder)) return false;
-  char path[96];  // folder, a name under 64 bytes and OLD_SUFFIX
-  dictLanguageDir(folder, path, sizeof(path));
-  auto dir = Storage.open(path);
+// Unreadable: the file is there, but the card did not give its text.
+enum class MarkerState : uint8_t { None, Valid, Unreadable };
+
+MarkerState markerState(const char* folder, Marker& out) {
+  char path[64];
+  folderPath(folder, MARKER_NAME, "", path, sizeof(path));
+  if (!Storage.exists(path)) return MarkerState::None;
+  HalFile file;
+  if (!Storage.openFileForRead("DICTDL", path, file)) return MarkerState::Unreadable;
+  char text[MAX_ID_LEN + MAX_VERSION_LEN + 4] = {};
+  const size_t expected = std::min(file.size(), sizeof(text) - 1);
+  const int read = file.read(text, sizeof(text) - 1);
+  if (read < 0 || static_cast<size_t>(read) != expected) return MarkerState::Unreadable;
+  return parseMarker(text, out) ? MarkerState::Valid : MarkerState::None;
+}
+
+// What a cut-off install left of one pack file, besides or in place of the file itself.
+struct Leftover {
+  std::string name;
+  bool old = false;     // <name>.matcha-old
+  bool staged = false;  // <name>.new
+  bool final = false;   // <name>
+};
+
+bool exists(const char* folder, const std::string& name, const char* suffix) {
+  char path[PATH_BYTES];
+  folderPath(folder, name.c_str(), suffix, path, sizeof(path));
+  return Storage.exists(path);
+}
+
+void removeFile(const char* folder, const std::string& name, const char* suffix) {
+  char path[PATH_BYTES];
+  folderPath(folder, name.c_str(), suffix, path, sizeof(path));
+  if (Storage.exists(path)) Storage.remove(path);
+}
+
+bool renameFile(const char* folder, const std::string& name, const char* from, const char* to) {
+  char fromPath[PATH_BYTES];
+  char toPath[PATH_BYTES];
+  folderPath(folder, name.c_str(), from, fromPath, sizeof(fromPath));
+  folderPath(folder, name.c_str(), to, toPath, sizeof(toPath));
+  if (Storage.rename(fromPath, toPath)) return true;
+  LOG_ERR("DICTDL", "Cannot rename %s", fromPath);
+  return false;
+}
+
+// The old marker again, over what a cut-off write may have left of the new one.
+bool restoreMarker(const char* folder) {
+  if (!exists(folder, MARKER_NAME, OLD_SUFFIX)) return true;
+  removeFile(folder, MARKER_NAME, "");
+  return renameFile(folder, MARKER_NAME, OLD_SUFFIX, "");
+}
+
+// Lists the leftovers of the pack files; the marker's are not among them. False when the folder
+// cannot be read to its end.
+bool listLeftovers(const char* folder, std::vector<Leftover>& out) {
+  char name[PATH_BYTES];
+  dictLanguageDir(folder, name, sizeof(name));
+  auto dir = Storage.open(name);
   if (!dir || !dir.isDirectory()) return false;
-  // Listed before anything is renamed: a rename changes the folder being read.
-  std::vector<std::string> setAside;
-  bool markerSetAside = false;
   for (auto entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
     if (entry.isDirectory()) continue;
-    entry.getName(path, sizeof(path));
-    const size_t length = std::strlen(path);
-    constexpr size_t suffixLength = sizeof(OLD_SUFFIX) - 1;
-    if (length <= suffixLength || std::strcmp(path + length - suffixLength, OLD_SUFFIX) != 0) continue;
-    path[length - suffixLength] = '\0';
-    if (std::strcmp(path, MARKER_NAME) == 0) {
-      markerSetAside = true;
-    } else {
-      if (setAside.empty()) setAside.reserve(MAX_PACK_FILES);
-      setAside.emplace_back(path);
+    entry.getName(name, sizeof(name));
+    const std::string_view file(name);
+    const bool old = file.ends_with(OLD_SUFFIX);
+    if (!old && !file.ends_with(NEW_SUFFIX)) continue;
+    const std::string_view base = file.substr(0, file.size() - std::strlen(old ? OLD_SUFFIX : NEW_SUFFIX));
+    if (base.empty() || base == MARKER_NAME) continue;
+    auto known = std::find_if(out.begin(), out.end(), [base](const Leftover& l) { return l.name == base; });
+    if (known == out.end()) {
+      if (out.empty()) out.reserve(MAX_PACK_FILES);
+      out.push_back({std::string(base)});
+      known = out.end() - 1;
     }
+    (old ? known->old : known->staged) = true;
   }
   if (listingCutShort(dir)) {
     LOG_ERR("DICTDL", "Listing of %s cut short; not recovering", folder);
     return false;
   }
-  dir.close();
-  if (setAside.empty() && !markerSetAside) return false;
+  for (Leftover& l : out) l.final = exists(folder, l.name, "");
+  return true;
+}
 
-  // The marker is written last, so with one the new files are complete.
+// Takes back an index moved in without its data, or data without its index: alone it only hides the
+// dictionary the reader used before. Leaves names that had an old version.
+void takeBackHalfDictionaries(const char* folder, std::vector<Leftover>& files) {
+  static constexpr const char* PARTS[] = {".idx", ".dat", ".spx", ".spc", ".title"};
+  for (size_t i = 0, count = files.size(); i < count; i++) {
+    if (files[i].final || files[i].old || !files[i].staged) continue;
+    const std::string stem = files[i].name.substr(0, files[i].name.rfind('.'));
+    if (exists(folder, stem + ".idx", "") == exists(folder, stem + ".dat", "")) continue;
+    const bool hadOld = std::any_of(std::begin(PARTS), std::end(PARTS),
+                                    [&](const char* part) { return exists(folder, stem + part, OLD_SUFFIX); });
+    if (hadOld) continue;
+    for (const char* part : PARTS) {
+      const std::string name = stem + part;
+      if (!exists(folder, name, "") || exists(folder, name, NEW_SUFFIX)) continue;
+      if (renameFile(folder, name, "", NEW_SUFFIX)) files.push_back({name, false, true, false});
+    }
+  }
+}
+
+void removeLeftovers(const char* folder, const std::vector<Leftover>& files) {
+  for (const Leftover& l : files) {
+    if (l.old) removeFile(folder, l.name, OLD_SUFFIX);
+    if (l.staged) removeFile(folder, l.name, NEW_SUFFIX);
+  }
+}
+
+// Ends an install whose files are all in place.
+bool commitMarker(const char* folder) {
+  if (exists(folder, MARKER_NAME, NEW_SUFFIX)) {
+    removeFile(folder, MARKER_NAME, "");
+    if (!renameFile(folder, MARKER_NAME, NEW_SUFFIX, "")) return false;
+  }
+  removeFile(folder, MARKER_NAME, OLD_SUFFIX);
+  return true;
+}
+
+}  // namespace
+
+bool readMarker(const char* folder, Marker& out) { return markerState(folder, out) == MarkerState::Valid; }
+
+// The swap has two steps, so what it leaves tells how far it came:
+//   1. every installed file is set aside: <name> becomes <name>.matcha-old, <name>.new waits
+//   2. every new file is moved in, those with an old version first: <name>.new becomes <name>
+// Anything else on the card was put there by the user since.
+bool recoverInterrupted(const char* folder) {
+  if (!knownFolder(folder)) return false;
+  std::vector<Leftover> files;
+  if (!listLeftovers(folder, files)) return false;
+  const bool markerStaged = exists(folder, MARKER_NAME, NEW_SUFFIX);
+  if (files.empty() && !markerStaged && !exists(folder, MARKER_NAME, OLD_SUFFIX)) return false;
+
   Marker marker;
-  const bool complete = readMarker(folder, marker);
-  LOG_INF("DICTDL", "Interrupted install in %s: %s", folder, complete ? "removing old files" : "restoring old files");
-  char oldPath[96];
-  bool restored = true;
-  for (const std::string& name : setAside) {
-    folderPath(folder, name.c_str(), OLD_SUFFIX, oldPath, sizeof(oldPath));
-    if (complete) {
-      Storage.remove(oldPath);
-      continue;
-    }
-    folderPath(folder, name.c_str(), ".new", path, sizeof(path));
-    Storage.remove(path);
-    folderPath(folder, name.c_str(), "", path, sizeof(path));
-    Storage.remove(path);
-    if (!Storage.rename(oldPath, path)) {
-      LOG_ERR("DICTDL", "Cannot restore %s", path);
-      restored = false;
-    }
+  const MarkerState state = markerState(folder, marker);
+  if (state == MarkerState::Unreadable) {
+    LOG_ERR("DICTDL", "Cannot read the marker of %s; not recovering", folder);
+    return false;
   }
-  // The old marker goes back only over a complete old dictionary.
-  if (markerSetAside && restored) {
-    folderPath(folder, MARKER_NAME, OLD_SUFFIX, oldPath, sizeof(oldPath));
-    if (complete) {
-      Storage.remove(oldPath);
-    } else {
-      folderPath(folder, MARKER_NAME, "", path, sizeof(path));
-      Storage.remove(path);  // a cut-off write may have left part of the new one
-      Storage.rename(oldPath, path);
-    }
+  if (state == MarkerState::Valid) {  // before the swap or after it
+    removeFile(folder, MARKER_NAME, NEW_SUFFIX);
+    removeFile(folder, MARKER_NAME, OLD_SUFFIX);
+    removeLeftovers(folder, files);
+    return true;
   }
+
+  const auto any = [&files](bool (*test)(const Leftover&)) { return std::any_of(files.begin(), files.end(), test); };
+  if (any([](const Leftover& l) { return l.old; })) {
+    if (!any([](const Leftover& l) { return !l.final; })) {
+      // A complete dictionary: the new files, or, with one still waiting, a copy the user made.
+      LOG_INF("DICTDL", "Interrupted install in %s: files complete", folder);
+      if (any([](const Leftover& l) { return l.staged; })) {
+        removeFile(folder, MARKER_NAME, NEW_SUFFIX);
+        removeFile(folder, MARKER_NAME, OLD_SUFFIX);
+      } else if (!commitMarker(folder)) {
+        return false;
+      }
+      removeLeftovers(folder, files);
+      return true;
+    }
+    if (!any([](const Leftover& l) { return l.old && !l.final; })) {
+      // Every replaced file is there. The swap or the user can have put it there: leave them.
+      const size_t count = files.size();
+      takeBackHalfDictionaries(folder, files);
+      return files.size() > count;
+    }
+    if (any([](const Leftover& l) { return l.old && l.final && l.staged; })) return false;  // partly copied
+    if (any([](const Leftover& l) { return !l.old && l.final; })) {
+      // Step 1. A file not set aside may be the user's by now, so only the new files are sure to
+      // be of one version: go on with the swap.
+      if (any([](const Leftover& l) { return !l.staged; })) return false;
+      LOG_INF("DICTDL", "Interrupted install in %s: finishing it", folder);
+      for (Leftover& l : files) {
+        if (!l.final) continue;
+        if (!renameFile(folder, l.name, "", OLD_SUFFIX)) return false;
+        l.old = true;
+      }
+      for (const bool hadOld : {true, false}) {
+        for (Leftover& l : files) {
+          if (l.old != hadOld) continue;
+          if (!renameFile(folder, l.name, NEW_SUFFIX, "")) return false;
+          l.staged = false;
+        }
+      }
+      if (!commitMarker(folder)) return false;
+      removeLeftovers(folder, files);
+      return true;
+    }
+    // Step 2: every file with an old version has it set aside. Go back over both steps.
+    LOG_INF("DICTDL", "Interrupted install in %s: restoring old files", folder);
+    takeBackHalfDictionaries(folder, files);
+    for (Leftover& l : files) {
+      if (!l.old || !l.final) continue;
+      if (!renameFile(folder, l.name, "", NEW_SUFFIX)) return false;
+      l.staged = true;
+    }
+    for (Leftover& l : files) {
+      if (!l.old) continue;
+      if (!renameFile(folder, l.name, OLD_SUFFIX, "")) return false;
+      l.old = false;
+    }
+  } else if (markerStaged && files.empty()) {
+    return commitMarker(folder);  // nothing was replaced, everything is in
+  } else {
+    const size_t count = files.size();
+    takeBackHalfDictionaries(folder, files);
+    // Without the staged marker the unpacking itself was cut off: the next install starts it again.
+    const bool waiting = any([](const Leftover& l) { return !l.final; });
+    if (waiting && !markerStaged) return files.size() > count;
+  }
+  if (!restoreMarker(folder)) return false;
+  removeFile(folder, MARKER_NAME, NEW_SUFFIX);
+  removeLeftovers(folder, files);
   return true;
 }
 
@@ -284,7 +440,7 @@ Result installFromZip(const char* zipPath, const Pack& pack, ProgressFn progress
   for (size_t i = 0; i < files.size(); i++) {
     const PackFile& file = files[i];
     snprintf(entryPath, sizeof(entryPath), "%s%s", prefix, file.name.c_str());
-    folderPath(folder, file.name.c_str(), ".new", stagePath, sizeof(stagePath));
+    folderPath(folder, file.name.c_str(), NEW_SUFFIX, stagePath, sizeof(stagePath));
     HalFile out;
     if (!Storage.openFileForWrite("DICTDL", stagePath, out)) {
       removeStaged(folder, files, i);
@@ -312,75 +468,58 @@ Result installFromZip(const char* zipPath, const Pack& pack, ProgressFn progress
     }
   }
 
-  // Swap: set each installed file aside as "<name>.matcha-old", move the new ones in, and drop the
-  // old copies only once the marker is written. A failure on the way puts the old files back,
-  // so the folder is never left with a mix of the two versions.
-  char finalPath[128];
-  char oldPath[128];
-  char markerPath[64];
-  char markerOldPath[64];
-  folderPath(folder, MARKER_NAME, "", markerPath, sizeof(markerPath));
-  folderPath(folder, MARKER_NAME, OLD_SUFFIX, markerOldPath, sizeof(markerOldPath));
-  Storage.remove(markerOldPath);
-  const bool hadMarker = Storage.exists(markerPath);
-  // recoverInterrupted() takes a marker as proof of a finished install, so none may stay here.
-  if (hadMarker && !Storage.rename(markerPath, markerOldPath)) {
-    LOG_ERR("DICTDL", "Cannot set aside %s", markerPath);
-    removeStaged(folder, files, files.size());
-    return Result::WriteFailed;
-  }
-  bool setAside[MAX_PACK_FILES] = {};  // files.size() <= MAX_PACK_FILES, checked when listing the zip
-  size_t movedIn = 0;
-  const auto rollBack = [&] {
-    bool restored = true;
-    for (size_t i = 0; i < files.size(); i++) {
-      folderPath(folder, files[i].name.c_str(), "", finalPath, sizeof(finalPath));
-      folderPath(folder, files[i].name.c_str(), OLD_SUFFIX, oldPath, sizeof(oldPath));
-      if (i < movedIn) Storage.remove(finalPath);
-      if (setAside[i] && !Storage.rename(oldPath, finalPath)) {
-        LOG_ERR("DICTDL", "Cannot restore %s", finalPath);
-        restored = false;
-      }
-    }
-    removeStaged(folder, files, files.size());
-    Storage.remove(markerPath);  // a failed write may leave a partial marker
-    if (hadMarker && restored) Storage.rename(markerOldPath, markerPath);
-  };
-  for (size_t i = 0; i < files.size(); i++) {
-    folderPath(folder, files[i].name.c_str(), "", finalPath, sizeof(finalPath));
-    folderPath(folder, files[i].name.c_str(), OLD_SUFFIX, oldPath, sizeof(oldPath));
-    if (!Storage.exists(finalPath)) continue;
-    Storage.remove(oldPath);
-    if (!Storage.rename(finalPath, oldPath)) {
-      LOG_ERR("DICTDL", "Cannot set aside %s", finalPath);
-      rollBack();
-      return Result::WriteFailed;
-    }
-    setAside[i] = true;
-  }
-  for (; movedIn < files.size(); movedIn++) {
-    folderPath(folder, files[movedIn].name.c_str(), "", finalPath, sizeof(finalPath));
-    folderPath(folder, files[movedIn].name.c_str(), ".new", stagePath, sizeof(stagePath));
-    if (!Storage.rename(stagePath, finalPath)) {
-      LOG_ERR("DICTDL", "Cannot rename %s", stagePath);
-      rollBack();
+  // The marker waits like the files, and is moved in after them.
+  char markerNewPath[64];
+  folderPath(folder, MARKER_NAME, NEW_SUFFIX, markerNewPath, sizeof(markerNewPath));
+  {
+    char marker[MAX_ID_LEN + MAX_VERSION_LEN + 4];
+    snprintf(marker, sizeof(marker), "%s %s\n", pack.id.c_str(), pack.version.c_str());
+    if (!Storage.writeFile(markerNewPath, String(marker))) {
+      LOG_ERR("DICTDL", "Cannot write %s", markerNewPath);
+      Storage.remove(markerNewPath);
+      removeStaged(folder, files, files.size());
       return Result::WriteFailed;
     }
   }
 
-  char marker[MAX_ID_LEN + MAX_VERSION_LEN + 4];
-  snprintf(marker, sizeof(marker), "%s %s\n", pack.id.c_str(), pack.version.c_str());
-  if (!Storage.writeFile(markerPath, String(marker))) {
-    LOG_ERR("DICTDL", "Cannot write %s", markerPath);
+  // Swap: set the marker and each installed file aside as "<name>.matcha-old", move the new ones in,
+  // and drop the old copies only once the new marker is in place. A failure on the way puts the old
+  // files back. recoverInterrupted() reads the order of these steps from what a power loss leaves.
+  for (const PackFile& file : files) removeFile(folder, file.name, OLD_SUFFIX);
+  bool setAside[MAX_PACK_FILES] = {};  // files.size() <= MAX_PACK_FILES, checked when listing the zip
+  bool movedIn[MAX_PACK_FILES] = {};
+  const auto rollBack = [&] {
+    bool restored = true;
+    for (size_t i = 0; i < files.size(); i++) {
+      if (movedIn[i] && !renameFile(folder, files[i].name, "", NEW_SUFFIX)) restored = false;
+    }
+    for (size_t i = 0; i < files.size(); i++) {
+      if (setAside[i] && !renameFile(folder, files[i].name, OLD_SUFFIX, "")) restored = false;
+    }
+    if (!restored || !restoreMarker(folder)) return;  // recoverInterrupted() tries again
+    Storage.remove(markerNewPath);
+    removeStaged(folder, files, files.size());
+  };
+  removeFile(folder, MARKER_NAME, OLD_SUFFIX);
+  bool swapped = !exists(folder, MARKER_NAME, "") || renameFile(folder, MARKER_NAME, "", OLD_SUFFIX);
+  for (size_t i = 0; swapped && i < files.size(); i++) {
+    if (!exists(folder, files[i].name, "")) continue;
+    setAside[i] = swapped = renameFile(folder, files[i].name, "", OLD_SUFFIX);
+  }
+  // Files without an old version last: until then a power loss leaves nothing that cannot be told apart.
+  for (const bool hadOld : {true, false}) {
+    for (size_t i = 0; swapped && i < files.size(); i++) {
+      if (setAside[i] == hadOld) movedIn[i] = swapped = renameFile(folder, files[i].name, NEW_SUFFIX, "");
+    }
+  }
+  if (!swapped || !renameFile(folder, MARKER_NAME, NEW_SUFFIX, "")) {
     rollBack();
     return Result::WriteFailed;
   }
   for (size_t i = 0; i < files.size(); i++) {
-    if (!setAside[i]) continue;
-    folderPath(folder, files[i].name.c_str(), OLD_SUFFIX, oldPath, sizeof(oldPath));
-    Storage.remove(oldPath);
+    if (setAside[i]) removeFile(folder, files[i].name, OLD_SUFFIX);
   }
-  Storage.remove(markerOldPath);
+  removeFile(folder, MARKER_NAME, OLD_SUFFIX);
   LOG_INF("DICTDL", "Installed %s %s (%u files)", pack.id.c_str(), pack.version.c_str(),
           static_cast<unsigned>(files.size()));
   return Result::Ok;

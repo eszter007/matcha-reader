@@ -50,10 +50,13 @@ struct PowerLoss : std::runtime_error {
 inline void change() {
   if (++changes == powerLossAt) throw PowerLoss();
 }
+// This path exists but cannot be opened.
+inline std::string unreadable;
 inline std::string real(const std::string& path) { return (root / path.substr(path[0] == '/' ? 1 : 0)).string(); }
 inline void reset(const std::filesystem::path& base) {
   root = base;
   failWriteAt = writeCalls = failRenameAt = renameCalls = powerLossAt = changes = 0;
+  unreadable.clear();
 }
 }  // namespace fakesd
 
@@ -141,6 +144,7 @@ class HalStorage {
   }
   bool openFileForRead(const char*, const std::string& path, HalFile& file) {
     file.close();
+    if (path == fakesd::unreadable) return false;
     file.fp = std::fopen(fakesd::real(path).c_str(), "rb");
     return file.fp != nullptr;
   }
@@ -158,6 +162,7 @@ class HalStorage {
   }
   bool rename(const char* from, const char* to) {
     if (++fakesd::renameCalls == fakesd::failRenameAt) return false;
+    if (exists(to)) return false;  // as on the card
     fakesd::change();
     std::error_code error;
     std::filesystem::rename(fakesd::real(from), fakesd::real(to), error);
@@ -170,7 +175,7 @@ class HalStorage {
   }
   size_t readFileToBuffer(const char* path, char* buffer, size_t bufferSize, size_t = 0) {
     FILE* fp = std::fopen(fakesd::real(path).c_str(), "rb");
-    if (!fp || bufferSize == 0) return 0;
+    if (!fp || bufferSize == 0 || path == fakesd::unreadable) return 0;
     const size_t n = std::fread(buffer, 1, bufferSize - 1, fp);
     std::fclose(fp);
     buffer[n] = '\0';

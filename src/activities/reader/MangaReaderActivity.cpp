@@ -41,9 +41,9 @@
 #include "components/SyncedPositionPrompt.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/BookDictionary.h"
 #include "util/BookmarkUtil.h"
 #include "util/CjkScript.h"
-#include "util/DictionaryInstaller.h"
 #include "util/RemoteProgress.h"
 #include "util/ScreenshotUtil.h"
 
@@ -80,9 +80,7 @@ bool MangaReaderActivity::loadBook() {
   }
   // The converted dictionary lives in a per-language folder; pick the comic's before the first
   // DictIndex::isAvailable() decides whether Word Lookup is offered.
-  const char* dictFolder = cjk::dictFolderFor(book->getLanguage(), mangaScript(book.get()));
-  if (dictinstall::recoverInterrupted(dictFolder)) DictIndex::releaseCaches();
-  DictIndex::setLanguageFolder(DictIndex::installedFolderFor(dictFolder));
+  selectBookDictionary(cjk::dictFolderFor(book->getLanguage(), mangaScript(book.get())), /*recover=*/true);
   return true;
 }
 

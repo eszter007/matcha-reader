@@ -1,8 +1,10 @@
 #include <HalStorage.h>
 #include <gtest/gtest.h>
+#include <util/BookDictionary.h>
 #include <util/DictionaryInstaller.h>
 
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -232,7 +234,7 @@ TEST_F(DictionaryInstallerTest, FullCardDuringUnpackLeavesInstalledFilesAlone) {
 }
 
 // Renames during the swap: marker aside (1), vocab.idx aside (2), vocab.dat aside (3),
-// vocab.idx.new in (4), vocab.dat.new in (5).
+// vocab.idx.new in (4), vocab.dat.new in (5), marker in (6).
 class SwapFailureTest : public DictionaryInstallerTest, public ::testing::WithParamInterface<int> {};
 
 TEST_P(SwapFailureTest, PutsTheOldDictionaryBack) {
@@ -254,7 +256,7 @@ TEST_P(SwapFailureTest, PutsTheOldDictionaryBack) {
   EXPECT_STREQ(marker.version, "2.0");
 }
 
-INSTANTIATE_TEST_SUITE_P(EachRename, SwapFailureTest, ::testing::Values(1, 2, 3, 4, 5));
+INSTANTIATE_TEST_SUITE_P(EachRename, SwapFailureTest, ::testing::Values(1, 2, 3, 4, 5, 6));
 
 TEST_F(DictionaryInstallerTest, SuccessfulUpdateLeavesNoOldCopies) {
   put("dictionaries/jp/vocab.idx", "OLD-IDX");
@@ -269,45 +271,178 @@ TEST_F(DictionaryInstallerTest, SuccessfulUpdateLeavesNoOldCopies) {
   EXPECT_STREQ(marker.version, "2.1");
 }
 
-// Whatever change of the card a power loss cuts off, the next start ends with one complete
-// version: the old files, with their marker if they had one, or the new ones with theirs.
-TEST_F(DictionaryInstallerTest, PowerLossDuringTheSwapLeavesOneVersion) {
-  for (const bool fromPack : {true, false}) {
-    bool finished = false;
-    int losses = 0;
-    for (int at = 1; !finished; at++) {
-      SCOPED_TRACE(::testing::Message() << "change " << at << (fromPack ? " with" : " without") << " a marker");
-      std::filesystem::remove_all(card("dictionaries"));
-      put("dictionaries/jp/vocab.idx", "OLD-IDX");
-      put("dictionaries/jp/vocab.dat", "OLD-DAT");
-      put("dictionaries/jp/mydict.dat", "mine");
-      if (fromPack) put("dictionaries/jp/.matcha-dict", "jp 2.0\n");
-      put("dictionaries/.pack.zip", jpZip());
-      fakesd::reset(dir.path());
-      fakesd::powerLossAt = at;
-      try {
-        finished = dictinstall::installFromZip("/dictionaries/.pack.zip", jpPack(), nullptr, nullptr, nullptr) ==
-                   dictinstall::Result::Ok;
-        ASSERT_TRUE(finished);
-      } catch (const fakesd::PowerLoss&) {
-        losses++;
-      }
-      fakesd::reset(dir.path());
-      dictinstall::recoverInterrupted("jp");
+using Files = std::map<std::string, std::string>;
 
-      dictinstall::Marker marker;
-      const bool hasMarker = dictinstall::readMarker("jp", marker);
-      const bool isNew = hasMarker && std::string(marker.version) == "2.1";
-      EXPECT_EQ(hasMarker, fromPack || isNew);
-      EXPECT_EQ(get("dictionaries/jp/vocab.idx"), isNew ? "NEW-IDX" : "OLD-IDX");
-      EXPECT_EQ(get("dictionaries/jp/vocab.dat"), isNew ? std::string(10000, 'd') : "OLD-DAT");
-      EXPECT_EQ(get("dictionaries/jp/mydict.dat"), "mine");
-      for (const char* left : {"vocab.idx.matcha-old", "vocab.dat.matcha-old", ".matcha-dict.matcha-old"}) {
-        EXPECT_FALSE(has(std::string("dictionaries/jp/") + left)) << left;
-      }
-      EXPECT_FALSE(dictinstall::recoverInterrupted("jp"));
+// A card folder before an install, and how a cut-off install of vocab.dat, .idx and .title leaves it.
+class InterruptedInstallTest : public DictionaryInstallerTest {
+ protected:
+  static Files version(const std::string& name) {
+    return {{"vocab.dat", name + "-DAT"}, {"vocab.idx", name + "-IDX"}, {"vocab.title", name + "-TITLE"}};
+  }
+  static std::vector<Files> layouts() {
+    Files pack = version("OLD");
+    pack[".matcha-dict"] = "jp 2.0\n";
+    Files noTitle = pack;
+    noTitle.erase("vocab.title");
+    return {pack, version("OLD"), noTitle, {{"jmdict.dat", "OLD-DAT"}, {"jmdict.idx", "OLD-IDX"}}, {}};
+  }
+  void copy(const Files& files) {
+    for (const auto& [name, data] : files) put("dictionaries/jp/" + name, data);
+  }
+  Files folder() const {
+    Files out;
+    for (const auto& entry : std::filesystem::directory_iterator(card("dictionaries/jp"))) {
+      const std::string name = entry.path().filename().string();
+      out[name] = get("dictionaries/jp/" + name);
     }
-    EXPECT_GE(losses, fromPack ? 8 : 6);
+    return out;
+  }
+  // The files a reader uses: no leftovers, no markers.
+  Files dictionary() const {
+    Files out = folder();
+    std::erase_if(out, [](const auto& f) { return !f.first.starts_with("vocab.") || leftover(f.first); });
+    return out;
+  }
+  static bool leftover(const std::string& name) { return name.ends_with(".new") || name.ends_with(".matcha-old"); }
+  // Installs over `before` and loses power at change `at`. False when the install got to its end.
+  bool cutInstall(const Files& before, const int at) {
+    std::filesystem::remove_all(card("dictionaries"));
+    std::filesystem::create_directories(card("dictionaries/jp"));
+    copy(before);
+    std::vector<std::pair<std::string, std::string>> entries;
+    for (const auto& [name, data] : version("NEW")) entries.emplace_back("dictionaries/jp/" + name, data);
+    put("dictionaries/.pack.zip", buildZip(entries));
+    fakesd::reset(dir.path());
+    fakesd::powerLossAt = at;
+    bool cut = false;
+    try {
+      EXPECT_EQ(dictinstall::installFromZip("/dictionaries/.pack.zip", jpPack(), nullptr, nullptr, nullptr),
+                dictinstall::Result::Ok);
+    } catch (const fakesd::PowerLoss&) {
+      cut = true;
+    }
+    fakesd::reset(dir.path());
+    return cut;
+  }
+  // Recovers, with a second power loss at change `at` of the recovery (0: none).
+  void recover(const int at = 0) {
+    fakesd::powerLossAt = at;
+    try {
+      dictinstall::recoverInterrupted("jp");
+    } catch (const fakesd::PowerLoss&) {
+    }
+    fakesd::reset(dir.path());
+    dictinstall::recoverInterrupted("jp");
+  }
+  // Index and data of one version, or neither.
+  static bool usable(const Files& files) {
+    const auto idx = files.find("vocab.idx"), dat = files.find("vocab.dat");
+    if (idx == files.end() || dat == files.end()) return idx == files.end() && dat == files.end();
+    return idx->second.substr(0, 3) == dat->second.substr(0, 3);
+  }
+};
+
+// Whatever change of the card a power loss cuts off, also one in the recovery: the folder ends with
+// the old files and their marker, or the new ones with theirs, or in one case without.
+TEST_F(InterruptedInstallTest, EveryCutLeavesOneVersion) {
+  const auto before = layouts();
+  for (size_t layout = 0; layout < before.size(); layout++) {
+    for (int at = 1; cutInstall(before[layout], at); at++) {
+      for (int again = 0; again < 14; again++) {
+        SCOPED_TRACE(::testing::Message() << "layout " << layout << " change " << at << " again " << again);
+        ASSERT_TRUE(cutInstall(before[layout], at));
+        recover(again);
+        dictinstall::Marker marker;
+        const bool isNew = dictinstall::readMarker("jp", marker) && std::string(marker.version) == "2.1";
+        Files left = folder();
+        // Unpacked files nothing uses may wait for the next install.
+        if (again > 0 || !before[layout].count(".matcha-dict")) {
+          std::erase_if(left, [](const auto& f) { return f.first.ends_with(".new"); });
+        }
+        Files expected = before[layout];
+        if (isNew) {
+          for (const auto& [name, data] : version("NEW")) expected[name] = data;
+          expected[".matcha-dict"] = "jp 2.1\n";
+        } else if (left.count("vocab.idx") && left["vocab.idx"] == "NEW-IDX" && !before[layout].count("vocab.title")) {
+          // Every file with an old version is replaced and only the new title is missing. A copy made
+          // by hand looks the same, so it stays as it is.
+          EXPECT_EQ(dictionary(), (Files{{"vocab.dat", "NEW-DAT"}, {"vocab.idx", "NEW-IDX"}}));
+          continue;
+        }
+        EXPECT_EQ(left, expected);
+      }
+    }
+  }
+}
+
+// The user copies a dictionary by hand after the power loss: a zip has no marker.
+TEST_F(InterruptedInstallTest, ADictionaryCopiedSinceIsKept) {
+  const auto before = layouts();
+  for (size_t layout = 0; layout < before.size(); layout++) {
+    for (int at = 1; cutInstall(before[layout], at); at++) {
+      SCOPED_TRACE(::testing::Message() << "layout " << layout << " change " << at);
+      copy(version("USR"));
+      dictinstall::recoverInterrupted("jp");
+      EXPECT_EQ(dictionary(), version("USR"));
+      for (const auto& [name, data] : folder()) EXPECT_FALSE(leftover(name)) << name;
+    }
+  }
+}
+
+// Only some files copied since: the recovery changes nothing the reader uses, or leaves one version.
+TEST_F(InterruptedInstallTest, APartlyCopiedSetIsNeverMixed) {
+  const auto before = layouts();
+  const char* const names[] = {"vocab.dat", "vocab.idx", "vocab.title"};
+  for (size_t layout = 0; layout < before.size(); layout++) {
+    for (int at = 1; cutInstall(before[layout], at); at++) {
+      for (int subset = 1; subset < 7; subset++) {
+        SCOPED_TRACE(::testing::Message() << "layout " << layout << " change " << at << " subset " << subset);
+        ASSERT_TRUE(cutInstall(before[layout], at));
+        for (int k = 0; k < 3; k++) {
+          if (subset >> k & 1) copy({{names[k], version("USR")[names[k]]}});
+        }
+        const Files was = dictionary();
+        dictinstall::recoverInterrupted("jp");
+        const Files now = dictionary();
+        if (now != was) EXPECT_TRUE(usable(now));
+      }
+    }
+  }
+}
+
+// Leftovers of older firmware, which wrote the marker last and staged none.
+TEST_F(InterruptedInstallTest, LeftoversWithoutAStagedMarkerEndUsable) {
+  const auto before = layouts();
+  for (size_t layout = 0; layout < before.size(); layout++) {
+    for (int at = 1; cutInstall(before[layout], at); at++) {
+      SCOPED_TRACE(::testing::Message() << "layout " << layout << " change " << at);
+      std::filesystem::remove(card("dictionaries/jp/.matcha-dict.new"));
+      dictinstall::recoverInterrupted("jp");
+      EXPECT_TRUE(usable(dictionary()));
+      if (before[layout].count("vocab.idx")) EXPECT_TRUE(has("dictionaries/jp/vocab.idx"));
+    }
+  }
+}
+
+// A marker the card does not give is no proof of anything; an empty or cut one means not finished.
+TEST_F(InterruptedInstallTest, AnUnreadableMarkerChangesNothing) {
+  Files finished = version("NEW");
+  finished["vocab.dat.matcha-old"] = "OLD-DAT";
+  finished["vocab.idx.matcha-old"] = "OLD-IDX";
+  finished.erase("vocab.idx");
+  for (const char* marker : {"jp 2.1\n", "", "jp"}) {
+    SCOPED_TRACE(marker);
+    std::filesystem::remove_all(card("dictionaries/jp"));
+    finished[".matcha-dict"] = marker;
+    copy(finished);
+    fakesd::unreadable = "/dictionaries/jp/.matcha-dict";
+    EXPECT_FALSE(dictinstall::recoverInterrupted("jp"));
+    EXPECT_EQ(folder(), finished);
+    fakesd::unreadable.clear();
+    EXPECT_TRUE(dictinstall::recoverInterrupted("jp"));
+    const bool valid = std::string(marker) == "jp 2.1\n";
+    EXPECT_EQ(get("dictionaries/jp/vocab.dat"), valid ? "NEW-DAT" : "OLD-DAT");
+    EXPECT_FALSE(has("dictionaries/jp/vocab.idx.matcha-old"));
   }
 }
 
@@ -324,6 +459,24 @@ TEST_F(DictionaryInstallerTest, ReinstallAfterAPowerLossLeavesNoOldCopies) {
   EXPECT_EQ(get("dictionaries/jp/vocab.idx"), "NEW-IDX");
   EXPECT_FALSE(has("dictionaries/jp/vocab.idx.matcha-old"));
   EXPECT_FALSE(has("dictionaries/jp/vocab.dat.matcha-old"));
+}
+
+// A Cantonese book reads the Mandarin dictionary when its own is missing.
+TEST_F(DictionaryInstallerTest, OpeningABookRecoversTheDictionaryItFallsBackTo) {
+  for (const char* cut : {"yue", "zh", "jp"}) {
+    std::filesystem::remove_all(card("dictionaries"));
+    const std::string folder = std::string("dictionaries/") + cut + "/";
+    put(folder + "vocab.idx.matcha-old", "OLD-IDX");
+    put(folder + "vocab.dat.matcha-old", "OLD-DAT");
+    DictIndex::releases = 0;
+    selectBookDictionary(std::string(cut) == "jp" ? "jp" : "yue", /*recover=*/true);
+    EXPECT_EQ(DictIndex::selected, cut);
+    EXPECT_EQ(DictIndex::releases, 1);
+  }
+  std::filesystem::remove_all(card("dictionaries"));
+  put("dictionaries/jp/vocab.idx.matcha-old", "OLD-IDX");
+  selectBookDictionary("jp", /*recover=*/false);
+  EXPECT_FALSE(has("dictionaries/jp/vocab.idx"));
 }
 
 TEST_F(DictionaryInstallerTest, RejectsPathsOutsideTheFolder) {
