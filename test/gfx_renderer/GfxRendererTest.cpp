@@ -176,6 +176,35 @@ TEST_F(GfxRendererTest, AMarkIsAsSmallAsItsLetter) {
   }
 }
 
+// The hints beside the side buttons are drawn upwards in a UI font: the same pixels as level text, turned.
+TEST_F(GfxRendererTest, TextTurnedClockwiseHasThePixelsOfLevelText) {
+  constexpr int UI_FONT = 5, UI_SMALL = 6;
+  BoxFont small(12);
+  small.add('A', 9, 11, 10);
+  small.add('b', 5, 8, 7);
+  renderer.insertFont(UI_FONT, latin.family());
+  renderer.insertFont(UI_SMALL, small.family());
+  for (const int id : {UI_FONT, UI_SMALL}) {
+    renderer.setFaceScale(id, 256, 256, /*sizeFallbacks=*/true);
+    renderer.clearScreen();
+    renderer.drawText(id, 50, 50, "Ab");
+    const Box level = ink();
+    std::vector<bool> pixels;
+    for (int x = level.left; x <= level.right; x++) {
+      for (int y = level.top; y <= level.bottom; y++) pixels.push_back(renderer.readPixel(x, y));
+    }
+    renderer.clearScreen();
+    renderer.drawTextRotated90CW(id, 100, 200, "Ab");
+    const Box turned = ink();
+    ASSERT_EQ(turned.height(), level.width());
+    ASSERT_EQ(turned.width(), level.height());
+    size_t next = 0;
+    for (int y = turned.bottom; y >= turned.top; y--) {
+      for (int x = turned.left; x <= turned.right; x++) ASSERT_EQ(renderer.readPixel(x, y), pixels[next++]);
+    }
+  }
+}
+
 // A Japanese font without Latin letters. Another font draws them, and its widths are the ones to lay out with.
 constexpr uint16_t KANA_ADVANCE = 30 << 4;
 constexpr uint32_t KANA = 0x3042;

@@ -201,7 +201,7 @@ class GfxRenderer {
   int rawKerning(int fontId, uint32_t leftCp, uint32_t rightCp, EpdFontFamily::Style style) const;
   bool rawGlyphMetrics(int fontId, uint32_t cp, EpdFontFamily::Style style, int* left, int* width, int* top,
                        int* height) const;
-  // Rotated draw of a FaceScale font: the scaled walk turned through 90 degrees.
+  // Rotated draw: the scaled walk turned through 90 degrees. Clockwise text always takes it.
   void drawTextRotatedScaled(int fontId, int x, int y, const char* text, bool black, EpdFontFamily::Style style,
                              bool clockwise, FaceScale scale) const;
 
@@ -663,7 +663,8 @@ class GfxRenderer {
   std::vector<std::string> wrappedText(int fontId, const char* text, int maxWidth, int maxLines,
                                        EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
 
-  // Helper for drawing rotated text (90 degrees clockwise, for side buttons)
+  // Text turned 90 degrees clockwise, for short labels such as the side button hints. It leaves combining marks
+  // out, does not shape complex scripts, and does not batch-load SD glyphs: each missing one is a card read.
   void drawTextRotated90CW(int fontId, int x, int y, const char* text, bool black = true,
                            EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   void drawTextRotated90CCW(int fontId, int x, int y, const char* text, bool black = true,
