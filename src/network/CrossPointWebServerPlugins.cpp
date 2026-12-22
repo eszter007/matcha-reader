@@ -891,7 +891,11 @@ void CrossPointWebServer::handlePluginFsUpload() {
       return;
     case UPLOAD_FILE_END:
       if (st.errorStatus) return;
-      st.file.close();
+      // close() writes the final size: a failed close must not replace the old file.
+      if (!st.file.close()) {
+        fail(500, "sd write failed");
+        return;
+      }
       // An empty body must not replace existing credentials with nothing.
       if (st.bytes == 0) {
         fail(400, "empty body");
