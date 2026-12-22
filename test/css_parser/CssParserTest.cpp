@@ -563,11 +563,47 @@ TEST_F(CssParserTest, AChapterWithTooManyStylesLoadsWithTheFirstOnes) {
   }
   CssParser reader(cachePath());
   ASSERT_TRUE(reader.loadFromCache());
-  EXPECT_FALSE(reader.cacheLoadFailedForHeap());
+  EXPECT_FALSE(reader.cacheLoadCanRetry());
   EXPECT_EQ(reader.resolveStyle("p", "c1").marginLeft.value, 2.0f);
   EXPECT_EQ(reader.resolveStyle("p", "c255").marginLeft.value, 256.0f);
   EXPECT_FALSE(reader.resolveStyle("p", "c300").hasMarginLeft());
   EXPECT_EQ(reader.resolveStyle("p", "again").marginLeft.value, 1.0f);
+}
+
+// A cache that is there but could not be read is worth another try. One that is missing is not.
+TEST_F(CssParserTest, AFailedCacheReadCanBeRetried) {
+  CssParser missing(cachePath());
+  std::vector<CssParser::VerticalBlockRule> vertical;
+  EXPECT_FALSE(missing.loadFromCache());
+  EXPECT_FALSE(missing.cacheLoadCanRetry());
+  EXPECT_EQ(missing.collectVerticalStyles(vertical), 0u);
+  EXPECT_FALSE(missing.cacheLoadCanRetry());
+  {
+    CssParser writer(cachePath());
+    ASSERT_TRUE(loadCss(writer, ".a { margin-top: 1em; }\n.b { margin-top: 2em; }\n"));
+    ASSERT_TRUE(writer.saveToCache());
+  }
+  // version, rule count, stylesheet count, then four reads for each rule
+  for (int reads = 0; reads < 11; reads++) {
+    SCOPED_TRACE(reads);
+    CssParser reader(cachePath());
+    HalFileTest::readsUntilFailure = reads;
+    const bool loaded = reader.loadFromCache();
+    HalFileTest::readsUntilFailure = -1;
+    EXPECT_FALSE(loaded);
+    EXPECT_TRUE(reader.cacheLoadCanRetry());
+    EXPECT_TRUE(reader.empty());
+
+    HalFileTest::readsUntilFailure = reads;
+    EXPECT_EQ(reader.collectVerticalStyles(vertical), 0u) << "a part of the rules";
+    HalFileTest::readsUntilFailure = -1;
+    EXPECT_TRUE(reader.cacheLoadCanRetry());
+  }
+  CssParser reader(cachePath());
+  ASSERT_TRUE(reader.loadFromCache());
+  EXPECT_FALSE(reader.cacheLoadCanRetry());
+  EXPECT_EQ(reader.collectVerticalStyles(vertical), 2u);
+  EXPECT_FALSE(reader.cacheLoadCanRetry());
 }
 
 TEST_F(CssParserTest, StaleCacheVersionIsRejected) {

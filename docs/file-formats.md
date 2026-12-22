@@ -155,8 +155,8 @@ Layout unchanged. The block alignment byte of a rule keeps the alignment in its 
     little-endian). Bump the
     version if that struct changes.
 
-Only a complete scan is written. A read error or a heap-short stylesheet filter writes nothing, and a
-failed write removes the file.
+Only a complete scan is written. A read error or a low heap writes nothing, and a failed write removes the
+file.
 
 ## `pageglyphs.bin`
 

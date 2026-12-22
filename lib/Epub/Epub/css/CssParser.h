@@ -225,12 +225,13 @@ class CssParser {
   [[nodiscard]] bool wasHeapTruncated() const { return heapTruncated_; }
 
   /**
-   * True if the last loadFromCache() aborted because the heap was too low to hold the rule
-   * table -- the cache FILE itself is valid. Callers must treat this as "retry next open",
-   * NOT as a stale cache: deleting it triggers a full CSS re-parse (worse heap pressure than
-   * the load) plus a section-cache invalidation cascade on every subsequent boot.
+   * True if the last loadFromCache() or collectVerticalStyles() failed although the cache file is
+   * there: a card read failed or the heap was too low. The chapter must not be saved without its
+   * styles; the next try can succeed. Do not delete the file: a full CSS re-parse needs more heap
+   * than the load and drops every saved chapter. A damaged file is found by validateCache() at the
+   * next book open.
    */
-  [[nodiscard]] bool cacheLoadFailedForHeap() const { return cacheLoadFailedForHeap_; }
+  [[nodiscard]] bool cacheLoadCanRetry() const { return cacheLoadCanRetry_; }
 
   /**
    * Check if CSS rules cache file exists
@@ -389,7 +390,7 @@ class CssParser {
   /**
    * Stream the on-disk rules cache and collect a VerticalBlockRule for every selector with at
    * least one vertical-relevant property, without materializing the rule map. Returns the number
-   * collected (bounded by maxOut).
+   * collected (bounded by maxOut), or 0 when the cache could not be read (see cacheLoadCanRetry()).
    */
   size_t collectVerticalStyles(std::vector<VerticalBlockRule>& out, size_t maxOut = 256,
                                const StylesheetFilter* stylesheets = nullptr) const;
@@ -465,8 +466,8 @@ class CssParser {
   PoolResult internStyle(const CssStyle& style, uint16_t& indexOut);
   RuleInsertResult insertOrMerge(std::string_view selector, const CssStyle& style);
 
-  bool heapTruncated_ = false;           // see wasHeapTruncated()
-  bool cacheLoadFailedForHeap_ = false;  // see cacheLoadFailedForHeap()
+  bool heapTruncated_ = false;              // see wasHeapTruncated()
+  mutable bool cacheLoadCanRetry_ = false;  // see cacheLoadCanRetry()
 
   // Set when a rule with that combinator is present. resolveStyle walks the ancestor chain
   // only when one is set, so a book with no compound selectors (the common case) does the
@@ -503,11 +504,8 @@ class CssParser {
   static void writeRuleRecord(HalFile& file, uint8_t source, std::string_view selector, const CssStyle& style);
   // Reads the header's stylesheet table and returns `requested` widened to the stylesheets its
   // linked ones @import (transitively) and share rules with. The file must be positioned just
-  // after the rule count.
-  // `heapShort`, when given, is set and false returned if the import masks could not be
-  // allocated; without it the table falls back to applying every stylesheet.
-  static bool readStylesheetTable(HalFile& file, const StylesheetFilter* requested, StylesheetFilter& effective,
-                                  bool* heapShort = nullptr);
+  // after the rule count. False on a read error or when the import masks could not be allocated.
+  static bool readStylesheetTable(HalFile& file, const StylesheetFilter* requested, StylesheetFilter& effective);
   // Fixed-size style body in the cache record's byte order; `out` must hold RULE_FIXED_BYTES.
   static void encodeStyleWire(const CssStyle& style, uint8_t* out);
   // The style of a body encodeStyleWire() made. Values this build does not know become harmless ones.

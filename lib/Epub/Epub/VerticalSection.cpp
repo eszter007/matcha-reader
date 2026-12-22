@@ -3123,6 +3123,12 @@ bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
     } else {
       const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(b.html.path(), b.localPath);
       epub->getCssParser()->collectVerticalStyles(b.blockStyles, STYLED_BLOCK_TABLE_ENTRIES, &stylesheets);
+      // Saved now, the chapter would miss its styles for good. The next open tries again.
+      if (epub->getCssParser()->cacheLoadCanRetry()) {
+        LOG_ERR("VSC", "CSS cache not read; aborting section build for retry");
+        abandonBuild();
+        return false;
+      }
       if (b.blockStyles.capacity() < STYLED_BLOCK_TABLE_ENTRIES) {
         LOG_ERR("VSC", "Styled-block table refused at reserve (maxAlloc=%u); building unstyled", ESP.getMaxAllocHeap());
         lastBuildUnstyledForHeap_ = true;

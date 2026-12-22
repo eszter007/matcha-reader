@@ -648,12 +648,11 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
       const CssParser::StylesheetFilter stylesheets = epub->stylesheetFilterFor(ctx->html.path(), localPath);
       if (!ctx->cssParser->loadFromCache(usedClasses.get(), &stylesheets)) {
         LOG_ERR("SCT", "Failed to load CSS from cache");
-        // Low heap is the one failure where retrying can succeed: the cache file is VALID, the
-        // rule table just doesn't fit right now. Building anyway would persist this chapter
-        // UNSTYLED as a valid section -- permanent wrong layout. Abort; the next open retries.
-        // A genuinely missing/absent cache (flag false) still builds unstyled, as before.
-        if (ctx->cssParser->cacheLoadFailedForHeap()) {
-          LOG_ERR("SCT", "CSS cache didn't fit in heap; aborting section build for retry");
+        // The cache file is there, but a card read failed or the rules do not fit right now.
+        // Building anyway would save this chapter UNSTYLED for good. Abort; the next open retries.
+        // Without a cache file the chapter is built unstyled.
+        if (ctx->cssParser->cacheLoadCanRetry()) {
+          LOG_ERR("SCT", "CSS cache not read; aborting section build for retry");
           ctx->cssParser->clear();
           file.close();
           Storage.remove(binTmpPath().c_str());

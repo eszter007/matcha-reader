@@ -2225,6 +2225,7 @@ size_t CssParser::appendChapterVerticalStyles(const std::string& htmlPath, std::
 size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, const size_t maxOut,
                                         const StylesheetFilter* stylesheets) const {
   out.clear();
+  cacheLoadCanRetry_ = false;
   // Reserve the bounded worst case once. Without it the vector doubles its way to maxOut
   // (1, 2, 4 ... 256), and every step is an allocate-copy-free that both churns the heap and
   // raises the peak to ~1.5x the final table. Checked here, right before the reserve: reserve()
@@ -2254,7 +2255,10 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
 #endif
 
   HalFile file;
-  if (!Storage.openFileForRead("CSS", cachePath + rulesCache, file)) return 0;
+  if (!Storage.openFileForRead("CSS", cachePath + rulesCache, file)) {
+    cacheLoadCanRetry_ = hasCache();
+    return 0;
+  }
   const size_t rulesSize = file.size();
   if (loadVerticalStyles(key, rulesSize, out)) {
 #ifdef BOARD_HAS_PSRAM
@@ -2264,15 +2268,18 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     return out.size();
   }
 
+  cacheLoadCanRetry_ = true;  // until every record is read
   uint8_t version = 0;
-  if (file.read(&version, 1) != 1 || version != CssParser::CSS_CACHE_VERSION) return 0;
+  if (file.read(&version, 1) != 1) return 0;
+  if (version != CssParser::CSS_CACHE_VERSION) {
+    cacheLoadCanRetry_ = false;
+    return 0;
+  }
   uint16_t ruleCount = 0;
   if (file.read(&ruleCount, sizeof(ruleCount)) != sizeof(ruleCount)) return 0;
   if (ruleCount > MAX_CACHED_RULES) return 0;
   StylesheetFilter applied;
   if (!readStylesheetTable(file, stylesheets, applied)) return 0;
-  // A narrowed request that comes back as "every stylesheet" ran short of heap for the import masks.
-  const bool filterHeapShort = applied.all && stylesheets != nullptr && !stylesheets->all;
 
   std::string selector;
   uint16_t i = 0;
@@ -2298,15 +2305,18 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     LOG_ERR("CSS", "collectVerticalStyles hit the %u-entry cap; rules that only set font-weight gave way first",
             static_cast<unsigned>(maxOut));
   }
-  // Only a whole read is kept: a read error stops the loop before the last record.
-  const bool complete = i == ruleCount;
-  if (complete && !filterHeapShort) {
-    file.close();
-    saveVerticalStyles(key, rulesSize, out);
-#ifdef BOARD_HAS_PSRAM
-    rememberVerticalStyles(key, out);
-#endif
+  // Only a whole read counts: a read error stops the loop before the last record.
+  if (i < ruleCount) {
+    LOG_ERR("CSS", "Could not read vertical styles past rule %u/%u", i, ruleCount);
+    out.clear();
+    return 0;
   }
+  cacheLoadCanRetry_ = false;
+  file.close();
+  saveVerticalStyles(key, rulesSize, out);
+#ifdef BOARD_HAS_PSRAM
+  rememberVerticalStyles(key, out);
+#endif
   return out.size();
 }
 
@@ -2629,8 +2639,7 @@ std::vector<CssParser::FontFaceRule> CssParser::loadFontFaces(const std::string&
   return faces;
 }
 
-bool CssParser::readStylesheetTable(HalFile& file, const StylesheetFilter* requested, StylesheetFilter& effective,
-                                    bool* heapShort) {
+bool CssParser::readStylesheetTable(HalFile& file, const StylesheetFilter* requested, StylesheetFilter& effective) {
   uint8_t count = 0;
   if (file.read(&count, 1) != 1 || count > StylesheetFilter::MAX_TRACKED) return false;
   uint8_t aliases[StylesheetFilter::MAX_TRACKED];
@@ -2649,12 +2658,7 @@ bool CssParser::readStylesheetTable(HalFile& file, const StylesheetFilter* reque
   std::unique_ptr<uint64_t[]> imports = count > 0 ? makeUniqueNoThrow<uint64_t[]>(count) : nullptr;
   if (count > 0 && !imports) {
     LOG_ERR("CSS", "OOM: %u import masks", count);
-    if (heapShort) {
-      *heapShort = true;
-      return false;
-    }
-    // No way to report it: apply every stylesheet, the same fallback stylesheetFilterFor uses.
-    return file.seekCur(static_cast<int64_t>(count) * static_cast<int64_t>(sizeof(uint64_t)));
+    return false;
   }
   for (uint8_t i = 0; i < count; ++i) {
     if (file.read(&imports[i], sizeof(uint64_t)) != sizeof(uint64_t)) return false;
@@ -2805,22 +2809,26 @@ bool CssParser::endCacheAppend(const bool discard) {
 }
 
 bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const StylesheetFilter* stylesheets) {
-  cacheLoadFailedForHeap_ = false;
+  cacheLoadCanRetry_ = false;
   if (cachePath.empty()) {
     return false;
   }
 
   HalFile file;
   if (!Storage.openFileForRead("CSS", cachePath + rulesCache, file)) {
+    cacheLoadCanRetry_ = hasCache();
     return false;
   }
+  cacheLoadCanRetry_ = true;  // until every record is read
 
   // Clear existing rules
   clear();
 
   // Read and verify version
   uint8_t version = 0;
-  if (file.read(&version, 1) != 1 || version != CssParser::CSS_CACHE_VERSION) {
+  if (file.read(&version, 1) != 1) return false;
+  if (version != CssParser::CSS_CACHE_VERSION) {
+    cacheLoadCanRetry_ = false;
     LOG_DBG("CSS", "Cache version mismatch (got %u, expected %u), removing stale cache for rebuild", version,
             CssParser::CSS_CACHE_VERSION);
     // Explicitly close() file before calling Storage.remove()
@@ -2842,10 +2850,8 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
     return false;
   }
   StylesheetFilter applied;
-  bool heapShort = false;
-  if (!readStylesheetTable(file, stylesheets, applied, &heapShort)) {
+  if (!readStylesheetTable(file, stylesheets, applied)) {
     clear();
-    cacheLoadFailedForHeap_ = heapShort;  // a valid cache; only this load ran short
     return false;
   }
 
@@ -2968,7 +2974,6 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
       LOG_ERR("CSS", "Low heap (%u bytes) while loading CSS cache at rule %u/%u; aborting cache load",
               ESP.getMaxAllocHeap(), i, ruleCount);
       clear();
-      cacheLoadFailedForHeap_ = true;  // cache file is VALID -- caller must not delete/rebuild it
       return false;
     }
 
@@ -2981,9 +2986,6 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
     if (inserted == RuleInsertResult::OutOfMemory) {
       LOG_ERR("CSS", "Could not grow CSS rule store at rule %u/%u; aborting cache load", i, ruleCount);
       clear();
-      // The cache file itself is VALID -- this is "not right now", so the caller must not
-      // delete or rebuild it.
-      cacheLoadFailedForHeap_ = true;
       return false;
     }
     // A fixed cap gives the same result on every load, so the chapter keeps the rules that fit. Later ones can still
@@ -2998,6 +3000,7 @@ bool CssParser::loadFromCache(const CssClassFilter* usedClasses, const Styleshee
   if (rulesPastLimit > 0) {
     LOG_ERR("CSS", "Chapter uses more styles than fit; %u rules are not applied", rulesPastLimit);
   }
+  cacheLoadCanRetry_ = false;
   LOG_DBG("CSS", "Loaded %u rules from cache", ruleCount);
   return true;
 }

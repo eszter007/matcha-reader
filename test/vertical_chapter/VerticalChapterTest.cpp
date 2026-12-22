@@ -110,6 +110,29 @@ using Columns = std::vector<std::string>;
 
 }  // namespace
 
+// Whichever card read fails, a chapter is never saved with a part of its styles missing.
+TEST_F(VerticalChapter, AFailedReadOfTheStylesSavesNoChapter) {
+  constexpr const char* BODY = "<p class=\"a\">一</p><p class=\"b\">二</p>";
+  constexpr const char* CSS = ".a{margin-top:2em} .b{margin-top:3em}";
+  int failed = 0;
+  for (int reads = 0; reads < 60; reads++) {
+    SCOPED_TRACE(reads);
+    cacheName = std::to_string(reads);
+    ReaderRenderSpec spec;
+    prepare(BODY, CSS, VIEWPORT_W, UINT32_MAX, spec);
+    HalFileTest::readsUntilFailure = reads;
+    const bool built = section->createSectionFile(spec);
+    HalFileTest::readsUntilFailure = -1;
+    if (built) {
+      EXPECT_EQ(columns(), (Columns{"2:一", "3:二"}));
+    } else {
+      failed++;
+    }
+  }
+  EXPECT_GT(failed, 0);
+  EXPECT_LT(failed, 60);
+}
+
 TEST_F(VerticalChapter, ListItemsHaveNumbersAndBullets) {
   build("<p>前</p><ol><li>牛乳</li><li>本</li></ol><ul><li>梨</li></ul><p>後</p>");
   EXPECT_EQ(columns(), (Columns{"0:前", "[0:1]2:牛乳", "[0:2]2:本", "[0:•]1:梨", "0:後"}));
