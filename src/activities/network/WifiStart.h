@@ -22,9 +22,14 @@ enum class Release : uint8_t {
   GlyphCaches,  // keeps the fonts of the book underneath; for a session without TLS
 };
 
+// Largest block for a session without TLS: what the driver itself needs.
+inline constexpr uint32_t LARGEST_BLOCK_WITHOUT_TLS = 12 * 1024;
+
 // Frees font memory and checks the heap. False when there is too little: the fonts are loaded
-// again, and the screen shows its own message.
-bool makeRoom(GfxRenderer& renderer, const char* tag, HeapFloor floor = {}, Release release = Release::AllFonts);
+// again, and the screen shows its own message. beforeReload runs just before that, for what the
+// fonts depend on (the interface language).
+bool makeRoom(GfxRenderer& renderer, const char* tag, HeapFloor floor = {}, Release release = Release::AllFonts,
+              void (*beforeReload)() = nullptr);
 
 // makeRoom(), then the Wi-Fi screen for startActivityForResult(). Null when refused or out of
 // memory, with the fonts loaded again.
@@ -32,8 +37,10 @@ std::unique_ptr<WifiSelectionActivity> makeScreen(GfxRenderer& renderer, MappedI
                                                   const char* tag, HeapFloor floor = {},
                                                   Release release = Release::AllFonts);
 
-// Call at the end of onExit(), after the screen's silent restart. A board that ends Wi-Fi in place
-// returns from that call, and nothing else brings back the fonts for the screen underneath.
+// Loads the fonts again, with the CJK companion the list underneath had asked for. Call it at the
+// end of onExit(), after the screen's silent restart: a board that ends Wi-Fi in place returns from
+// that call, and nothing else brings the fonts back. Does nothing while Wi-Fi is on: a server that
+// is still running needs the heap.
 void reloadFonts(GfxRenderer& renderer);
 
 }  // namespace wifistart

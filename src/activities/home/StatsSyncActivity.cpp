@@ -44,6 +44,7 @@ void StatsSyncActivity::onEnter() {
   // 89KB free before Wi-Fi left a 17KB block, and both requests were refused.
   auto wifi = wifistart::makeScreen(renderer, mappedInput, "STATS");
   if (!wifi) {
+    failedDetail = tr(STR_LOW_MEMORY_RETRY);
     state = FAILED;
     requestUpdate();
     return;
@@ -196,7 +197,7 @@ void StatsSyncActivity::render(RenderLock&&) {
       break;
     case FAILED:
       renderer.drawCenteredText(UI_12_FONT_ID, midY - 20, tr(STR_CLOCK_SYNC_FAIL), true, EpdFontFamily::BOLD);
-      renderer.drawCenteredText(UI_10_FONT_ID, midY + 10, tr(STR_TRY_AGAIN_LATER));
+      renderer.drawCenteredText(UI_10_FONT_ID, midY + 10, failedDetail ? failedDetail : tr(STR_TRY_AGAIN_LATER));
       break;
   }
   if (state != SYNCING && state != DONE) {

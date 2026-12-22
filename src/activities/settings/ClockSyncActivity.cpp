@@ -41,16 +41,18 @@ void ClockSyncActivity::onExit() {
     } else {
       silentRestart();
     }
+    wifistart::reloadFonts(renderer);
   }
-  wifistart::reloadFonts(renderer);
 }
 
 void ClockSyncActivity::launchWifiSelection() {
   LOG_INF("CLK", "Manual sync requested without WiFi, launching WiFi selection");
   // Over a book its fonts stay loaded: NTP needs no TLS, and the glyph caches are rebuilt.
-  auto wifi = wifistart::makeScreen(renderer, mappedInput, "CLK", {},
-                                    returnToReader ? wifistart::Release::GlyphCaches : wifistart::Release::AllFonts);
+  auto wifi =
+      wifistart::makeScreen(renderer, mappedInput, "CLK", {.largestBlock = wifistart::LARGEST_BLOCK_WITHOUT_TLS},
+                            returnToReader ? wifistart::Release::GlyphCaches : wifistart::Release::AllFonts);
   if (!wifi) {
+    failedDetail = tr(STR_LOW_MEMORY_RETRY);
     state = FAILED;
     requestUpdate();
     return;
@@ -149,7 +151,7 @@ void ClockSyncActivity::render(RenderLock&&) {
       break;
     case FAILED:
       renderer.drawCenteredText(UI_12_FONT_ID, midY - 20, tr(STR_CLOCK_SYNC_FAIL), true, EpdFontFamily::BOLD);
-      renderer.drawCenteredText(UI_10_FONT_ID, midY + 10, tr(STR_CHECK_SERIAL_OUTPUT));
+      renderer.drawCenteredText(UI_10_FONT_ID, midY + 10, failedDetail ? failedDetail : tr(STR_CHECK_SERIAL_OUTPUT));
       break;
   }
 

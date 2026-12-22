@@ -35,10 +35,12 @@ void CalibreConnectActivity::onEnter() {
   lastCompleteAt = 0;
   lastProcessedCompleteAt = 0;
   exitRequested = false;
+  failedDetail = nullptr;
 
   if (WiFi.status() != WL_CONNECTED) {
     auto wifiScreen = wifistart::makeScreen(renderer, mappedInput, "CAL");
     if (!wifiScreen) {
+      failedDetail = tr(STR_LOW_MEMORY_RETRY);
       state = CalibreConnectState::ERROR;
       requestUpdate();
       return;
@@ -117,6 +119,7 @@ void CalibreConnectActivity::startWebServer() {
 
   webServer = makeUniqueNoThrow<CrossPointWebServer>();
   if (!webServer) {
+    failedDetail = tr(STR_LOW_MEMORY_RETRY);
     LOG_ERR("CAL", "Not enough memory to start Calibre server");
     state = CalibreConnectState::ERROR;
     requestUpdate();
@@ -226,6 +229,10 @@ void CalibreConnectActivity::render(RenderLock&&) {
     renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CALIBRE_STARTING));
   } else if (state == CalibreConnectState::ERROR) {
     renderer.drawCenteredText(UI_12_FONT_ID, top, tr(STR_CONNECTION_FAILED), true, EpdFontFamily::BOLD);
+    if (failedDetail) {
+      renderer.drawCenteredText(UI_10_FONT_ID, top + renderer.getLineHeight(UI_12_FONT_ID) + metrics.verticalSpacing,
+                                failedDetail);
+    }
   } else if (state == CalibreConnectState::SERVER_RUNNING) {
     const int headingHeight = renderer.getTextHeight(UI_12_FONT_ID) + metrics.verticalSpacing * 2;
     const int setupY = metrics.topPadding + metrics.headerHeight + metrics.tabBarHeight + metrics.verticalSpacing * 4;

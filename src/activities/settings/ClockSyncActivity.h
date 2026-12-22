@@ -31,6 +31,8 @@ class ClockSyncActivity final : public Activity {
   enum State { SYNCING, SUCCESS, NO_WIFI, FAILED };
   State state = SYNCING;
   char syncedTime[16] = {0};
+  // Why the sync failed, shown under the heading; nullptr for the general hint.
+  const char* failedDetail = nullptr;
   unsigned long successAt = 0;  // millis() when SUCCESS was entered
   bool shouldTearDownWifiOnExit = false;
   const bool returnToReader;

@@ -30,6 +30,8 @@ class CalibreConnectActivity final : public Activity {
   bool repaintPending = false;
   uint32_t serverScreenVisit = 0;
   bool exitRequested = false;
+  // Why the connection failed, shown under the heading; nullptr when unknown.
+  const char* failedDetail = nullptr;
 
   void renderServerRunning() const;
 
