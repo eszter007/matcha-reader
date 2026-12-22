@@ -4,6 +4,7 @@
 
 #include "BookCacheUtils.h"
 #include "SdCardFontSystem.h"
+#include "components/CoverWorker.h"
 
 namespace filechanges {
 
@@ -17,6 +18,7 @@ void written(const char* path) {
 void moved(const char* from, const char* to) {
   sdFontSystem.noteFileChange(from);
   sdFontSystem.noteFileChange(to);
+  CoverWorker::forget(to);
   sleepImageChanged(to);
 }
 

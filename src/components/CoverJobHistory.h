@@ -10,17 +10,18 @@
 class CoverJobHistory {
  public:
   void record(const std::string& path, const bool hasThumb, const bool coverKnownAbsent) {
+    if (hasThumb) return forget(path);
     Entry* entry = find(path);
-    if (hasThumb) {
-      // A new file at the same path can have the cover the old one lacked.
-      if (entry) *entry = Entry{};
-      return;
-    }
     if (!entry) {
       entry = &entries[next];
       next = (next + 1) % SLOTS;
     }
     *entry = Entry{hashOf(path), coverKnownAbsent ? Outcome::NoCover : Outcome::Failed};
+  }
+
+  // For a new file at the same path, which can have the cover the old one lacked.
+  void forget(const std::string& path) {
+    if (Entry* entry = find(path)) *entry = Entry{};
   }
 
   // No thumbnail and no permanent verdict (a protected book missing its key, a decode that did not fit).

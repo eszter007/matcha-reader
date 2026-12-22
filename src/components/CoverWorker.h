@@ -92,6 +92,8 @@ class CoverWorker {
   // A job this session found no cover to convert (Result::coverKnownAbsent). For Home, which has
   // no record of it; the Library keeps one in library.idx and needs its own job to write it.
   static bool knownCoverless(const std::string& path);
+  // Drops both answers: another file is at the path now.
+  static void forget(const std::string& path);
 
  private:
   static void trampoline(void* ctx);

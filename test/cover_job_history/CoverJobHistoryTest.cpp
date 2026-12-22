@@ -32,6 +32,16 @@ TEST(CoverJobHistory, AThumbnailClearsTheEntry) {
   EXPECT_FALSE(history.coverless("/a.epub"));
 }
 
+TEST(CoverJobHistory, AReplacedFileGetsANewJob) {
+  CoverJobHistory history;
+  history.record("/a.epub", false, true);
+  history.record("/b.epub", false, false);
+  history.forget("/a.epub");
+  history.forget("/c.epub");
+  EXPECT_FALSE(history.coverless("/a.epub"));
+  EXPECT_TRUE(history.failed("/b.epub"));
+}
+
 TEST(CoverJobHistory, KeepsTheLatestSixteen) {
   CoverJobHistory history;
   for (int i = 0; i < 17; i++) history.record("/" + std::to_string(i), false, false);

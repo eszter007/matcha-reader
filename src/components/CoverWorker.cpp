@@ -26,6 +26,7 @@ constexpr uint32_t COVER_WORKER_STACK = 8192;
 
 bool CoverWorker::failedThisSession(const std::string& path) { return history.failed(path); }
 bool CoverWorker::knownCoverless(const std::string& path) { return history.coverless(path); }
+void CoverWorker::forget(const std::string& path) { history.forget(path); }
 
 void CoverWorker::consumeResult() {
   if (result_.completed) history.record(result_.book.path, result_.hasGridThumb, result_.coverKnownAbsent);
