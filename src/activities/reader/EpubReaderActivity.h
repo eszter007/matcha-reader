@@ -600,7 +600,6 @@ class EpubReaderActivity final : public ReaderActivity {
   std::string moreRowValue(int row) const;
   void activateMoreRow(int row);
   void openFootnoteSelect(bool reopenMenuOnCancel);
-  void openDictionaryWordSelect();
   // initialX/Y selects the word there; dragX/Y (a lookup handle's press) keeps following the finger.
   void startClipSelection(int initialX = -1, int initialY = -1, int dragX = -1, int dragY = -1);
   // Result of a word-lookup panel: a drag on its word handles opens clip selection there.
