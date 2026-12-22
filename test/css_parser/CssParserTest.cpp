@@ -806,12 +806,13 @@ TEST_F(CssParserTest, ScopedFirstLetterRuleDoesNotLeakIntoTheElementCascade) {
   EXPECT_FLOAT_EQ(size.value, 300.0f);
 }
 
-// A full vertical rule table gives up rules that only set font-weight before any other rule.
-TEST_F(CssParserTest, WeightOnlyRulesMakeRoomInAFullVerticalTable) {
+// A full vertical rule table gives up rules that only set font-weight or a default before any other rule.
+TEST_F(CssParserTest, MinorRulesMakeRoomInAFullVerticalTable) {
   {
     CssParser writer(cachePath());
     std::string css = ".first { border: 1px solid; }\n";
-    for (int i = 0; i < 4; i++) css += ".b" + std::to_string(i) + " { font-weight: bold; }\n";
+    const char* minor[] = {"font-weight: bold", "text-align: left", "border: none", "font-weight: normal"};
+    for (int i = 0; i < 4; i++) css += ".b" + std::to_string(i) + " { " + minor[i] + "; }\n";
     css +=
         ".frame { border: 1px solid; }\n.mixed { font-weight: bold; margin-top: 1em; }\n.late { font-weight: bold; }\n";
     ASSERT_TRUE(loadCss(writer, css));
@@ -829,7 +830,7 @@ TEST_F(CssParserTest, WeightOnlyRulesMakeRoomInAFullVerticalTable) {
   EXPECT_TRUE(has("frame"));
   EXPECT_TRUE(has("mixed"));
   EXPECT_FALSE(has("late"));
-  // The rules keep their order: those that stayed are the earliest bold ones.
+  // The rules keep their order: those that stayed are the earliest minor ones.
   EXPECT_TRUE(has("b0"));
   EXPECT_EQ(vertical[0].classHash, CssParser::blockSelectorHash("first", 5));
   EXPECT_EQ(vertical[2].classHash, CssParser::blockSelectorHash("frame", 5));

@@ -180,7 +180,8 @@ namespace {
 // A mark at the foot stays clear of the sideways word before it, and a long Latin phrase is cut at a space.
 // v178: no format change. The columns of a page before an image are spread to the foot like those of any other page.
 // A character pulled back over a page break keeps its style, and a gap is measured in the next character's font.
-// v179: no format change. Of the CSS rules for an element the most specific wins for every property.
+// v179: no format change. Of the CSS rules for an element the most specific wins for every property, and
+// text-align: left and border: none clear what a weaker rule set.
 constexpr uint8_t VSECTION_FILE_VERSION = 179;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
@@ -923,7 +924,7 @@ struct TextExtractor {
     params.startEm = style.startEm;
     params.beforeEm = style.beforeEm;
     params.afterEm = style.afterEm;
-    params.hangEm = style.hangEm;
+    params.hangEm = std::max(0.0f, -style.indentEm);
     params.alignCenter = style.alignCenter;
     params.alignEnd = style.alignEnd;
     if (style.blockAlign == CssParser::VERTICAL_BLOCK_CENTER)
@@ -1007,9 +1008,9 @@ struct TextExtractor {
         self->openListItem(style.listType(), atts);
       }
       // Without a text-indent of its own the element keeps its parent's.
-      if (self->indentCount < MAX_INDENT_LEVELS && style.indentEm >= 0) {
+      if (self->indentCount < MAX_INDENT_LEVELS && style.indentSet) {
         // In quarter ems, capped at the 7 bits a character carries.
-        const auto quarters = static_cast<uint8_t>(std::min(127.0f, style.indentEm * 4 + 0.5f));
+        const auto quarters = static_cast<uint8_t>(std::clamp(style.indentEm * 4 + 0.5f, 0.0f, 127.0f));
         // Text before it keeps the indent it was written under.
         if (quarters != self->currentIndent()) self->flushCurrentText();
         self->indentLevels[self->indentCount++] = {self->elementDepth, quarters};

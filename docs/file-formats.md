@@ -116,6 +116,12 @@ Lives beside `css_rules.cache` in the book's cache directory. It holds the verti
 table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
 scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
 
+### Version 7
+
+Same size. The hanging indent has no field of its own: it is a negative `indentEm`. New flags say whether a rule sets
+`text-indent`, `text-align` and the border, so `text-align: left` and `border: none` are kept. A full table gives up
+rules that only put back such a default, like those that only set `font-weight`.
+
 ### Version 6
 
 Layout unchanged. Bits 5 and 6 of the list type byte hold `font-weight` + 1: 1 for normal, 2 for bold (`bold`,
@@ -895,8 +901,8 @@ its trailer only; the page records are written and read by `VerticalSection.cpp`
 ### Version 179
 
 No change to the records. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then the
-later one, for every property. Only `font-weight` followed that before; the others took the later rule. Cached chapters
-are laid out again.
+later one, for every property. Only `font-weight` followed that before; the others took the later rule. `text-align: left`,
+`start` or `justify` clears a centring rule and `border: none` a frame. Cached chapters are laid out again.
 
 ### Version 178
 

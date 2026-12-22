@@ -1994,15 +1994,20 @@ CssParser::VerticalBlockStyle CssParser::verticalBlockStyleOf(const CssStyle& cs
   if (css.defined.marginTop) vs.startEm = emOf(css.marginTop);
   if (css.defined.marginRight) vs.beforeEm = emOf(css.marginRight);
   if (css.defined.marginLeft) vs.afterEm = emOf(css.marginLeft);
-  if (css.defined.paddingTop && css.defined.textIndent && emOf(css.textIndent) < 0) {
-    vs.hangEm = emOf(css.paddingTop);
+  if (css.defined.textIndent) {
+    vs.indentSet = true;
+    vs.indentEm = emOf(css.textIndent);
+    if (vs.indentEm < 0) vs.indentEm = css.defined.paddingTop ? -std::max(0.0f, emOf(css.paddingTop)) : 0.0f;
   }
-  // A negative indent is the hanging form above, not a first-line indent.
-  if (css.defined.textIndent) vs.indentEm = std::max(0.0f, emOf(css.textIndent));
-  if (css.defined.textAlign && css.textAlign == CssTextAlign::Center) vs.alignCenter = true;
-  // text-align: right/end is the foot of a vertical column.
-  if (css.defined.textAlign && css.textAlign == CssTextAlign::Right) vs.alignEnd = true;
-  if (css.defined.border) vs.borderEdges = CssStyle::edgeMaskOf(css.borderEdges);
+  if (css.defined.textAlign) {
+    vs.alignSet = true;
+    vs.alignCenter = css.textAlign == CssTextAlign::Center;
+    vs.alignEnd = css.textAlign == CssTextAlign::Right;  // the foot of a vertical column
+  }
+  if (css.defined.border) {
+    vs.borderSet = true;
+    vs.borderEdges = CssStyle::edgeMaskOf(css.borderEdges);
+  }
   // Resolved as horizontal text resolves it, so %, em, px and keywords mean the same in both layouts.
   if (const float scale = cssFontSizeScale(css); scale > 0) {
     vs.fontScale32 = static_cast<uint8_t>(std::clamp<long>(std::lround(scale * 32), 1, 255));
@@ -2062,13 +2067,13 @@ bool CssParser::addVerticalRule(std::vector<VerticalBlockRule>& out, std::string
     return true;
   }
   // Within the capacity the caller reserved: growing it would need room for two copies. When full, the last
-  // rule that only sets font-weight makes room for any other rule; erasing it keeps the order of the rest.
+  // minor() rule makes room for any other rule; erasing it keeps the order of the rest.
   if (out.size() >= std::min(maxOut, out.capacity())) {
-    if (vs.weightOnly()) return true;
-    const auto weightOnly =
-        std::find_if(out.rbegin(), out.rend(), [](const VerticalBlockRule& entry) { return entry.style.weightOnly(); });
-    if (weightOnly == out.rend()) return true;
-    out.erase(std::next(weightOnly).base());
+    if (vs.minor()) return true;
+    const auto minor =
+        std::find_if(out.rbegin(), out.rend(), [](const VerticalBlockRule& entry) { return entry.style.minor(); });
+    if (minor == out.rend()) return true;
+    out.erase(std::next(minor).base());
   }
   out.push_back(rule);
   return true;
@@ -2264,7 +2269,7 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
 
   std::string selector;
   uint16_t i = 0;
-  // Read to the end even once the table is full: a later rule can still take the place of a weight-only one.
+  // Read to the end even once the table is full: a later rule can still take the place of a minor() one.
   for (; i < ruleCount; i++) {
     uint8_t source = 0;
     if (file.read(&source, 1) != 1) break;
@@ -2283,7 +2288,7 @@ size_t CssParser::collectVerticalStyles(std::vector<VerticalBlockRule>& out, con
     addVerticalRule(out, selector, css, maxOut);
   }
   if (out.size() >= maxOut) {
-    LOG_ERR("CSS", "collectVerticalStyles hit the %u-entry cap; rules that only set font-weight gave way first",
+    LOG_ERR("CSS", "collectVerticalStyles hit the %u-entry cap; minor rules gave way first",
             static_cast<unsigned>(maxOut));
   }
   // Only a whole read counts: a read error stops the loop before the last record.

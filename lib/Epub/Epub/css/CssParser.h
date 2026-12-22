@@ -307,13 +307,17 @@ class CssParser {
    * layout converts em -> cells). Populated from unscoped rules plus the EBPAJ "v|" scope.
    */
   struct VerticalBlockStyle {
-    float startEm = 0;             // v margin-top: every column of the block starts this many cells down
-    float beforeEm = 0;            // v margin-right: extra gap before the block's first column
-    float afterEm = 0;             // v margin-left: extra gap after the block's last column
-    float hangEm = 0;              // v padding-top + negative text-indent: hanging indent for wrapped lines
-    float indentEm = -1;           // text-indent: a paragraph's first column starts this far down; -1 = not set
+    float startEm = 0;   // v margin-top: every column of the block starts this many cells down
+    float beforeEm = 0;  // v margin-right: extra gap before the block's first column
+    float afterEm = 0;   // v margin-left: extra gap after the block's last column
+    // text-indent, when indentSet: a paragraph's first column starts this far down. Negative for a hanging indent
+    // (negative text-indent with a padding-top): the other columns start this far down instead.
+    float indentEm = 0;
+    bool indentSet : 1 = false;
+    bool alignSet : 1 = false;     // text-align, at the head of the column unless one of these is set:
     bool alignCenter : 1 = false;  // text-align: center -> column content vertically centered
     bool alignEnd : 1 = false;     // text-align: right/end -> each column ends at the foot
+    bool borderSet : 1 = false;    // border: borderEdges, which is 0 for `none`
     // font-size relative to the parent's size (em, %) rather than the body's (px, rem, keywords).
     bool fontScaleOfParent : 1 = false;
     // font-family as a bookfonts slot (0 = not set). Resolved when the rules are collected, which
@@ -338,29 +342,36 @@ class CssParser {
       return listTypePlus1 != 0 ? std::optional(static_cast<CssListStyleType>(listTypePlus1 - 1)) : std::nullopt;
     }
     [[nodiscard]] bool any() const {
-      return startEm > 0 || beforeEm > 0 || afterEm > 0 || hangEm > 0 || alignCenter || alignEnd || blockAlign != 0 ||
-             borderEdges != 0 || indentEm >= 0 || fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 ||
-             whiteSpacePlus1 != 0 || weightPlus1 != 0;
+      return startEm > 0 || beforeEm > 0 || afterEm > 0 || indentSet || alignSet || blockAlign != 0 || borderSet ||
+             fontScale32 != 0 || fontSlot != 0 || listTypePlus1 != 0 || whiteSpacePlus1 != 0 || weightPlus1 != 0;
     }
-    // Whether font-weight is all the style sets.
-    [[nodiscard]] bool weightOnly() const {
+    // Whether the style only sets font-weight or puts back a default (text-align: left, border: none).
+    [[nodiscard]] bool minor() const {
       VerticalBlockStyle rest = *this;
       rest.weightPlus1 = 0;
-      return weightPlus1 != 0 && !rest.any();
+      rest.alignSet = alignCenter || alignEnd;
+      rest.borderSet = borderEdges != 0;
+      return any() && !rest.any();
     }
     // Sets what `over` sets, on top of this style.
     void apply(const VerticalBlockStyle& over) {
       if (over.startEm > 0) startEm = over.startEm;
       if (over.beforeEm > 0) beforeEm = over.beforeEm;
       if (over.afterEm > 0) afterEm = over.afterEm;
-      if (over.hangEm > 0) hangEm = over.hangEm;
-      if (over.indentEm >= 0) indentEm = over.indentEm;
-      if (over.alignCenter || over.alignEnd) {
+      if (over.indentSet) {
+        indentSet = true;
+        indentEm = over.indentEm;
+      }
+      if (over.alignSet) {
+        alignSet = true;
         alignCenter = over.alignCenter;
         alignEnd = over.alignEnd;
       }
       if (over.blockAlign != 0) blockAlign = over.blockAlign;
-      if (over.borderEdges != 0) borderEdges = over.borderEdges;
+      if (over.borderSet) {
+        borderSet = true;
+        borderEdges = over.borderEdges;
+      }
       if (over.fontSlot != 0) fontSlot = over.fontSlot;
       if (over.listTypePlus1 != 0) listTypePlus1 = over.listTypePlus1;
       if (over.whiteSpacePlus1 != 0) whiteSpacePlus1 = over.whiteSpacePlus1;
@@ -470,8 +481,8 @@ class CssParser {
   [[nodiscard]] const CssStyle* findStyle(const std::string_view* pieces, size_t count) const;
   [[nodiscard]] std::unique_ptr<uint16_t[]> sourceOrder() const;
   // One rule into the vertical engine's table: v|-scoped or unscoped, tag/class selectors only. The
-  // table holds at most `maxOut` rules and its capacity; when it is full, a rule that only sets
-  // font-weight gives way to any other. False when the rule holds nothing the vertical engine reads.
+  // table holds at most `maxOut` rules and its capacity; when it is full, a minor() rule gives way
+  // to any other. False when the rule holds nothing the vertical engine reads.
   static bool addVerticalRule(std::vector<VerticalBlockRule>& out, std::string_view selector, const CssStyle& css,
                               size_t maxOut = SIZE_MAX);
   // Copies every <style> block's contents from the HTML into cssPath. False when there is none.
@@ -547,7 +558,8 @@ class CssParser {
   // book is reopened does not scan the whole rules cache again.
   // v6: bit 5 of the list type byte became a 2-bit font-weight (bits 5 and 6), so normal is kept too. A
   //     full table keeps other rules before those that only set font-weight.
-  static constexpr uint8_t VSTYLES_CACHE_VERSION = 6;
+  // v7: the hanging indent is a negative indentEm, and flags tell text-align: left and border: none from not set.
+  static constexpr uint8_t VSTYLES_CACHE_VERSION = 7;
   static constexpr uint8_t VSTYLES_MAX_ENTRIES = 4;
   // Reads the entry for `key` into `out` (reserved for key.maxOut). False on a miss.
   bool loadVerticalStyles(const VerticalStylesKey& key, size_t rulesSize, std::vector<VerticalBlockRule>& out) const;

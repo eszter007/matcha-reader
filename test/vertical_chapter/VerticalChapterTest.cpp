@@ -1412,6 +1412,21 @@ TEST_F(VerticalChapter, TheMostSpecificRuleWins) {
   EXPECT_EQ(columns(), (Columns{"3:一", "2:二", "1:三"}));
 }
 
+// text-align: left, start or justify takes an element out of a centring rule: it starts at the head of the column.
+TEST_F(VerticalChapter, TextAlignLeftClearsCentring) {
+  build("<p>一</p><p class=\"l\">二</p><p class=\"j\">三</p><p style=\"text-align:start\">四</p>",
+        "p{text-align:center} .l{text-align:left} .j{text-align:justify}");
+  const Columns got = columns();
+  ASSERT_EQ(got.size(), 4u);
+  EXPECT_NE(section->getPage(0)->glyphs[0].y, 0);
+  for (int i = 1; i < 4; i++) EXPECT_EQ(section->getPage(0)->glyphs[i].y, 0) << got[i];
+}
+
+TEST_F(VerticalChapter, BorderNoneClearsTheFrame) {
+  build("<p>一</p><p class=\"n\">二</p><p style=\"border:0\">三</p>", "p{border:1px solid} .n{border:none}");
+  EXPECT_EQ(section->getPage(0)->boxes.size(), 1u);
+}
+
 // A marker longer than a column goes on at the head of the next one, and the text after it.
 TEST_F(VerticalChapter, AMarkerLongerThanTheColumnWraps) {
   viewportHeight = 100;  // 5 cells
