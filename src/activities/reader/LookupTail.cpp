@@ -10,6 +10,17 @@
 
 namespace lookuptail {
 
+void appendWord(const std::string_view word, std::string& out) {
+  if (!out.empty() && !word.empty() && isAsciiWord(out.back()) && isAsciiWord(word.front())) out += ' ';
+  out += word;
+}
+
+void appendNextPage(const std::string_view next, const bool midWord, const std::string_view word, std::string& after) {
+  const std::string_view page = after.empty() ? word : std::string_view{after};
+  if (!midWord && !page.empty() && !next.empty() && isAsciiWord(page.back()) && isAsciiWord(next.front())) after += ' ';
+  after += next;
+}
+
 void reserve(std::string& lookup, std::string* const mining) {
   // Worst case 4 UTF-8 bytes per context character: one reserve instead of repeated growth.
   lookup.reserve(WordSelectionScan::kLookupContextChars * 4);
@@ -40,9 +51,6 @@ void append(const Page& next, std::string& lookup, std::string& mining) {
   // between two ASCII words, CJK runs concatenated -- so a split Japanese word still meets
   // its continuation. PageTextExtractor spaces EVERY word, which would break that; walking
   // the first few words directly also avoids building the whole next page's text.
-  auto isAsciiWord = [](unsigned char c) {
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
-  };
   int taken = 0;
   for (const auto& el : next.elements) {
     if (taken >= MINING_CHARS) break;
@@ -76,14 +84,32 @@ uint32_t append(const VerticalPage& next, std::string& lookup, std::string* cons
   const int limit = mining ? MINING_CHARS : WordSelectionScan::kLookupContextChars;
   uint32_t paragraph = 0;
   int taken = 0;
+  // Sideways words are not lookup text, but belong in a saved sentence. Those before the first other character wait
+  // until the paragraph is known.
+  size_t sideways = 0;
+  std::string first;
+  uint32_t firstParagraph = 0;
   for (const auto& g : next.glyphs) {
-    if (g.renderKind == VerticalGlyph::RotatedRun) continue;
+    if (g.renderKind == VerticalGlyph::RotatedRun) {
+      if (!mining || sideways >= static_cast<size_t>(MINING_CHARS)) continue;
+      const std::string& word = next.glyphTextStr(g);
+      if (taken == 0) {
+        if (g.paragraphIndex != firstParagraph) first.clear();
+        firstParagraph = g.paragraphIndex;
+        appendWord(word, first);
+      } else if (g.paragraphIndex == paragraph) {
+        appendWord(word, *mining);
+      }
+      sideways += word.size();
+      continue;
+    }
     // An upright run (21, !?) keeps its characters in the page's text pool and has codepoint 0.
     const std::string* run = g.renderKind == VerticalGlyph::UprightRun ? &next.glyphTextStr(g) : nullptr;
     if (run ? run->empty() : g.codepoint == 0) continue;
     if (taken == 0) paragraph = g.paragraphIndex;
     // One paragraph only: a word cannot span a paragraph break, and the scan would discard the rest.
     if (g.paragraphIndex != paragraph) break;
+    if (taken == 0 && !first.empty() && firstParagraph == paragraph) appendWord(first, *mining);
     size_t at = 0;
     do {
       const uint32_t cp = run ? utf8DecodeAt(*run, at) : g.codepoint;

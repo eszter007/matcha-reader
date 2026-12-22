@@ -17,6 +17,7 @@
 
 #include "Epub/Kinsoku.h"
 #include "Epub/Page.h"
+#include "LookupTail.h"
 #include "VerticalClipCells.h"
 #include "util/CjkScript.h"
 
@@ -211,9 +212,47 @@ uint16_t WordSelectionScan::keepRuby(const std::string& ruby) {
   return static_cast<uint16_t>(rubies_.size() - 1);
 }
 
+void WordSelectionScan::keepSideways(const std::string& text, const uint32_t paragraph) {
+  // Only a saved sentence needs these: without memory it goes without them, and the scan is still complete.
+  const size_t words = sidewaysWords_.size() < sidewaysWords_.capacity() ? 0 : sidewaysWords_.capacity() * 2 + 8;
+  const size_t length = sidewaysText_.size() + text.size();
+  const size_t chars = length <= sidewaysText_.capacity() ? 0 : length * 2;
+  if ((words && !fitsWithMargin(words * sizeof(SidewaysWord))) || (chars && !fitsWithMargin(chars))) return;
+  if (words) sidewaysWords_.reserve(words);
+  if (chars) sidewaysText_.reserve(chars);
+  sidewaysWords_.push_back({static_cast<uint32_t>(allGlyphs.size()), paragraph,
+                            static_cast<uint32_t>(sidewaysText_.size()), static_cast<uint32_t>(text.size())});
+  sidewaysText_ += text;
+}
+
+void WordSelectionScan::appendPageText(const size_t from, const size_t to, const uint32_t paragraph, const bool atEnds,
+                                       std::string& out) const {
+  auto word = std::lower_bound(sidewaysWords_.begin(), sidewaysWords_.end(), from + (atEnds ? 0 : 1),
+                               [](const SidewaysWord& w, const size_t at) { return w.at < at; });
+  bool afterWord = false;
+  for (size_t i = from; i <= to; i++) {
+    for (; word != sidewaysWords_.end() && word->at == i && (atEnds || i < to); ++word) {
+      if (word->paragraph != paragraph) continue;
+      lookuptail::appendWord(std::string_view(sidewaysText_).substr(word->offset, word->length), out);
+      afterWord = true;
+    }
+    if (i == to) break;
+    std::string cell;
+    encodeUtf8(allGlyphs[i].codepoint, cell);
+    if (afterWord) {
+      lookuptail::appendWord(cell, out);
+    } else {
+      out += cell;
+    }
+    afterWord = false;
+  }
+}
+
 void WordSelectionScan::reset() {
   allGlyphs.clear();
   rubies_.clear();
+  sidewaysWords_.clear();
+  sidewaysText_.clear();
   selectableGlyphs.clear();
   selectToAllIdx.clear();
   // Chinese and Cantonese both segment whole runs; Japanese keeps the deinflecting greedy scan.
@@ -227,6 +266,7 @@ void WordSelectionScan::reset() {
   scanTruncated = false;
   restoredCursorIndex = kNoRestoredCursor;
   contextStart = 0;
+  endsMidWord = false;
 }
 
 void WordSelectionScan::restartStepScan() {
@@ -260,7 +300,10 @@ void WordSelectionScan::initFromVerticalPage(const VerticalPage& page, const int
     // all in the run's cell, so they read as in the book. Other sideways runs are not lookup text.
     const std::string& runText = page.glyphTextStr(g);
     if (run && runText.empty()) continue;
-    if (g.renderKind == VerticalGlyph::RotatedRun && !isDigitCp(decodeFirst(runText))) continue;
+    if (g.renderKind == VerticalGlyph::RotatedRun && !isDigitCp(decodeFirst(runText))) {
+      keepSideways(runText, g.paragraphIndex);
+      continue;
+    }
     if (VerticalParsedText::isImageMarker(g.codepoint)) continue;  // an inline image, not text
     if (g.renderKind == VerticalGlyph::ListMarker) continue;
     const int x = g.column < columnX.size() && columnX[g.column] >= 0 ? columnX[g.column] : g.x;
@@ -418,9 +461,6 @@ void WordSelectionScan::initFromPage(const Page& page, const LineGeometry* geome
   // Horizontal mode: flatten the page's lines into one continuous character
   // stream (single paragraph). Latin words keep their separating spaces; CJK
   // runs are concatenated directly so dictionary lookups see contiguous text.
-  auto isAsciiWord = [](unsigned char c) {
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
-  };
   uint32_t lastCp = 0;
   bool oom = false;
   bool joinToPrevious = false;  // previous line ended on a layout hyphen; see below
@@ -467,8 +507,8 @@ void WordSelectionScan::initFromPage(const Page& page, const LineGeometry* geome
       if (joinHyphen) word.remove_suffix(1);
       // Insert a separating space only between two ASCII-word boundaries -- unless the previous
       // line ended mid-word, where a space is exactly what must not appear.
-      if (!joinToPrevious && lastCp && isAsciiWord(static_cast<unsigned char>(lastCp)) &&
-          isAsciiWord(static_cast<unsigned char>(word[0]))) {
+      if (!joinToPrevious && lastCp && lookuptail::isAsciiWord(static_cast<unsigned char>(lastCp)) &&
+          lookuptail::isAsciiWord(static_cast<unsigned char>(word[0]))) {
         if (!pushGlyphSafe(allGlyphs, GlyphRef{0, 0, column, 0, ' ', 0, 0, 0})) {
           oom = true;
           break;
@@ -509,6 +549,7 @@ void WordSelectionScan::initFromPage(const Page& page, const LineGeometry* geome
     if (!lineHadWord) joinToPrevious = false;
   }
   scanTruncated = oom;
+  endsMidWord = joinToPrevious && !oom;
   // No upfront reserve for selectableGlyphs: only ~5% of positions become selectable, so
   // reserving allGlyphs.size() entries pinned ~15KB for a dense page across the whole lookup
   // lifetime -- exactly the margin the font decompressor needed while rendering definitions

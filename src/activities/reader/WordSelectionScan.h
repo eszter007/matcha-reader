@@ -150,6 +150,12 @@ class WordSelectionScan {
   // First index in allGlyphs that is off-page lookup context (see appendLookupContext).
   // allGlyphs.size() when there is none, so it is always a valid "end of the page" bound.
   size_t contextStart = 0;
+  // A horizontal page ends with a hyphen of the layout: its last word goes on on the next page.
+  bool endsMidWord = false;
+
+  // Appends the page text of allGlyphs[from, to) to `out`, with the sideways words of `paragraph` that are not lookup
+  // text ("HELLO" in a vertical page). `atEnds` also takes those right before `from` and right before `to`.
+  void appendPageText(size_t from, size_t to, uint32_t paragraph, bool atEnds, std::string& out) const;
 
   // Where the walk currently sits in allGlyphs. Every cell's page position is known from
   // initFrom*(), but only segmented cells can be selected.
@@ -242,6 +248,16 @@ class WordSelectionScan {
  private:
   // Furigana strings of this page, indexed by GlyphRef::ruby. Small: one per annotated base.
   std::vector<std::string> rubies_;
+  // Sideways words of a vertical page: each stands before allGlyphs[at]. Their text is in sidewaysText_.
+  struct SidewaysWord {
+    uint32_t at;
+    uint32_t paragraph;
+    uint32_t offset;
+    uint32_t length;
+  };
+  std::vector<SidewaysWord> sidewaysWords_;
+  std::string sidewaysText_;
+  void keepSideways(const std::string& text, uint32_t paragraph);
   uint16_t keepRuby(const std::string& ruby);
   enum class Phase : uint8_t { Scan, Done };
   Phase phase = Phase::Scan;

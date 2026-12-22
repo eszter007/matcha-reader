@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 class Page;
 struct VerticalPage;
@@ -17,6 +18,18 @@ constexpr int MINING_CHARS = 120;
 
 // Space for both texts, before the next page is loaded.
 void reserve(std::string& lookup, std::string* mining);
+
+// A letter or digit of a word that is written with spaces.
+constexpr bool isAsciiWord(const unsigned char c) {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+
+// Appends a word, after a space if it and the text before it are both ASCII words.
+void appendWord(std::string_view word, std::string& out);
+
+// Finishes the sentence of `word` with the start of the next page. `after` is what follows the word on this page;
+// `midWord`: the page ends inside a hyphenated word.
+void appendNextPage(std::string_view next, bool midWord, std::string_view word, std::string& after);
 
 // Mining text for the StarDict word picker, a space between all words: it only serves books that
 // are not Japanese.
