@@ -52,22 +52,22 @@ bool EpubReaderActivity::usesToolbarMenu() const {
 }
 
 bool EpubReaderActivity::paintOwedOverlay() {
-  switch (const OwedOverlayOp owed = takeOwedOverlayOp()) {
-    case OwedOverlayOp::PaintFirstOpen:
-    case OwedOverlayOp::PaintOver: {
+  switch (const auto owed = panel_.takeOwed()) {
+    case ReaderPanelState::Owed::PaintFirst:
+    case ReaderPanelState::Owed::PaintOver: {
       // The page is still in the framebuffer: paint the chrome over it instead of rendering it.
-      const bool firstOpen = owed == OwedOverlayOp::PaintFirstOpen;
-      if (overlayDrawn() && toolbarUi && usesToolbarMenu() && chapter() && !pageBufferStale) {
+      const bool firstOpen = owed == ReaderPanelState::Owed::PaintFirst;
+      if (panel_.drawn() && toolbarUi && usesToolbarMenu() && chapter() && !pageBufferStale) {
         paintOverlayOnPage(firstOpen);
         return true;
       }
       break;
     }
-    case OwedOverlayOp::Close:
-      // The loop drops overlay and toolbarUi once this returns; draw the page back now.
+    case ReaderPanelState::Owed::Close:
+      // The loop closes panel_ and drops toolbarUi once this returns; draw the page back now.
       if (restorePageUnderOverlay()) return true;
       break;  // render() draws the clean page
-    case OwedOverlayOp::None:
+    case ReaderPanelState::Owed::None:
       break;
   }
   return false;
@@ -309,7 +309,7 @@ void EpubReaderActivity::openTextSettingsFromPanel() {
   applyPageDraft();  // first, or it would overwrite what the screen changes
   {
     RenderLock lock;  // the render task may be painting the panel; the picker paints the framebuffer next
-    overlay = Overlay::None;
+    panel_.close();
     overlayPopup.dismiss();
     discardOverlayPage();
     settleOverlayRefresh();
@@ -326,7 +326,7 @@ void EpubReaderActivity::openTextSettingsFromPanel() {
   startActivityForResult(std::move(textSettings), [this](const ActivityResult&) {
     followTextProfileChanges();
     applyReaderTextSettings();
-    overlay = Overlay::Text;  // back to the Text panel
+    panel_.show(Overlay::Text);  // back to the Text panel
     cursor_.setRow(0);
     if (toolbarUi) toolbarUi->begin();  // the picker drew its own FUI screen
     requestUpdate();                    // re-render page + Text panel
@@ -373,26 +373,15 @@ void EpubReaderActivity::settleOverlayRefresh() {
 void EpubReaderActivity::openOverlay(Overlay target) {
   mappedInput.resetHomeButtonInput();
   requestVerticalBuildNotice();
-  // The render task draws chrome only once overlayReady_ is true (overlayDrawn() reads it first, with
-  // acquire). It goes false before anything else changes, and the fence keeps the plain writes to
-  // overlay and toolbarUi below from moving ahead of it; the release store at the end publishes them.
-  overlayReady_.store(false, std::memory_order_release);
-  std::atomic_thread_fence(std::memory_order_seq_cst);
-  // Reopened before the loop applied an owed close: cancel the close. If its render already ran, the
-  // page on screen is bare and this is a first open.
-  bool pageBare = false;
-  if (overlayClosePending_) {
-    pageBare = takeOwedOverlayOp() != OwedOverlayOp::Close;
-    overlayClosePending_ = false;
-  }
+  const bool firstOpen = panel_.beginOpen();
   // While chrome is drawn the render task may be painting it: change it under the lock, held for the
-  // setup only. A first open takes the lock only if it is free, and otherwise relies on overlayReady_.
+  // setup only. A first open takes the lock only if it is free, and otherwise relies on beginOpen().
   // Contents and More still wait for it: they read the chapter.
   std::optional<RenderLock> setupLock;
-  if (overlay != Overlay::None && !pageBare) {
-    setupLock.emplace();
-  } else {
+  if (firstOpen) {
     setupLock.emplace(RenderLock::Try{});
+  } else {
+    setupLock.emplace();
   }
   // Same as openReaderMenu(): allocate first, and leave the overlay closed if the
   // heap cannot spare it. std::make_unique would abort() here instead -- with
@@ -401,13 +390,12 @@ void EpubReaderActivity::openOverlay(Overlay target) {
     toolbarUi = makeUniqueNoThrow<ReaderToolbarUi>(renderer);
     if (!toolbarUi) {
       LOG_ERR("ERS", "OOM: reader toolbar, staying on the page");
-      overlayReady_.store(true, std::memory_order_release);
+      panel_.endOpen();
       return;
     }
   }
-  const Overlay previous = pageBare ? Overlay::None : overlay;
-  overlay = target;
-  if (previous == Overlay::None) {
+  panel_.show(target);
+  if (firstOpen) {
     toolbarUi->begin();
     pageDraft_.drop();
     cursor_.setTranslateShown(gemini::hasKey());
@@ -438,7 +426,7 @@ void EpubReaderActivity::openOverlay(Overlay target) {
     default:
       break;
   }
-  overlayReady_.store(true, std::memory_order_release);
+  panel_.endOpen();
   setupLock.reset();
 
   // The page is already on screen and still in the framebuffer, so paint the
@@ -464,24 +452,15 @@ void EpubReaderActivity::openOverlay(Overlay target) {
   RenderLock lock{RenderLock::Try{}};
   // Read again: a render that just ended can have left the framebuffer white.
   if (lock.held() && !pageBufferStale) {
-    paintOverlayOnPage(previous == Overlay::None);
+    paintOverlayOnPage(firstOpen);
     return;
   }
-  oweOverlayPaint(previous == Overlay::None);
+  panel_.owePaint(firstOpen);
   requestUpdate();
 }
 
-void EpubReaderActivity::oweOverlayPaint(const bool firstOpen) {
-  const auto want = static_cast<uint8_t>(firstOpen ? OwedOverlayOp::PaintFirstOpen : OwedOverlayOp::PaintOver);
-  uint8_t current = owedOverlayOp_.load();
-  // PaintOver never replaces a first open; any paint replaces None or a cancelled close.
-  while (current != static_cast<uint8_t>(OwedOverlayOp::PaintFirstOpen) &&
-         !owedOverlayOp_.compare_exchange_weak(current, want)) {
-  }
-}
-
 void EpubReaderActivity::paintOverlayOnPage(const bool firstOpen) {
-  owedOverlayOp_.store(static_cast<uint8_t>(OwedOverlayOp::None));
+  panel_.dropOwed();
   settleOverlayRefresh();
   if (firstOpen) {
     // Snapshot the clean page so stepping back from a panel to the toolbar
@@ -507,17 +486,15 @@ void EpubReaderActivity::closeOverlayToPage() {
   if (canSaveTextSettings()) saveTextSettingsIfDirty();
   mappedInput.resetHomeButtonInput();
   // Never waits for the render task, which holds the lock through a whole refresh: a busy one draws
-  // the page back at the start of its next render(), and the loop drops the overlay after it.
+  // the page back at the start of its next render(), and the loop closes the panel after it.
   RenderLock lock{RenderLock::Try{}};
   if (!lock.held()) {
-    closeSnapshotStale_ = false;
-    overlayClosePending_ = true;
-    oweOverlayClose();
+    panel_.oweClose();
     requestUpdate();
     return;
   }
   const bool restored = restorePageUnderOverlay();
-  overlay = Overlay::None;
+  panel_.close();
   overlayPopup.dismiss();          // an option picker cannot outlive its panel
   toolbarUi.reset();               // ~1 KB of interaction table + props, only needed while open
   if (!restored) requestUpdate();  // redraw the clean page
@@ -525,11 +502,10 @@ void EpubReaderActivity::closeOverlayToPage() {
 
 void EpubReaderActivity::applyPendingOverlayClose() {
   // The close render has run once the owed op is taken; until then the chrome may still be drawn.
-  if (!overlayClosePending_ || static_cast<OwedOverlayOp>(owedOverlayOp_.load()) == OwedOverlayOp::Close) return;
+  if (!panel_.closeRendered()) return;
   RenderLock lock{RenderLock::Try{}};
   if (!lock.held()) return;  // the next loop frame
-  overlayClosePending_ = false;
-  overlay = Overlay::None;
+  panel_.close();
   overlayPopup.dismiss();
   toolbarUi.reset();
 }
@@ -539,9 +515,9 @@ bool EpubReaderActivity::restorePageUnderOverlay() {
   // restore AA; the EEGO restores it with a HALF pass, which also clears what its fast waveform
   // leaves behind. A build that finished or lent the framebuffer under the overlay needs the page
   // rendered again.
-  owedOverlayOp_.store(static_cast<uint8_t>(OwedOverlayOp::None));
+  panel_.dropOwed();
   const bool restore = (!ReaderUtils::xteinkClassPanel() || BoardConfig::isEegoA4()) && overlayPageStored &&
-                       !pageBufferStale && !verticalLoad_.finished() && !closeSnapshotStale_.exchange(false);
+                       !pageBufferStale && !verticalLoad_.finished() && !panel_.takePageChanged();
   if (restore) {
     settleOverlayRefresh();
     // No baseline resync: the glass shows the chrome, and erasing it needs
@@ -568,7 +544,7 @@ void EpubReaderActivity::renderOverlay() {
   activityManager.syncGlyphSlab();  // panels are drawn from the loop task too, not only render()
 
   // Read once: the loop task can change it during the paint (dismissPanel()).
-  const Overlay shown = overlay;
+  const Overlay shown = panel_.panel();
   ReaderToolbarUi::Model model;
   // The dock's button cursor is tap-first (same convention as the panel lists): it only
   // shows once a button has moved it. On a panel the open tool is underlined instead.
@@ -657,7 +633,7 @@ void EpubReaderActivity::renderOverlay() {
 void EpubReaderActivity::redrawOverlay() {
   RenderLock lock{RenderLock::Try{}};  // the render task shares the framebuffer
   if (!lock.held()) {
-    oweOverlayPaint(/*firstOpen=*/false);
+    panel_.owePaint(/*first=*/false);
     requestUpdate();
     return;
   }
@@ -761,9 +737,9 @@ void EpubReaderActivity::handleToolbarButtons() {
 EpubReaderActivity::PanelRows EpubReaderActivity::currentPanelRows() const {
   PanelRows rows;
   rows.textCount = controlPanelOpen() ? panelcontrols::list(controlPanel(), panelBook(), rows.textCtl) : 0;
-  rows.count = overlay == Overlay::Contents ? epub->getTocItemsCount()
-               : controlPanelOpen()         ? rows.textCount
-                                            : static_cast<int>(moreItems.size());
+  rows.count = panel_.panel() == Overlay::Contents ? epub->getTocItemsCount()
+               : controlPanelOpen()                ? rows.textCount
+                                                   : static_cast<int>(moreItems.size());
   rows.pageRows = std::max(1, toolbarUi->visibleRows());
   return rows;
 }
@@ -779,15 +755,15 @@ void EpubReaderActivity::activatePanelRow(const PanelRows& rows) {
     const TextControl control = rows.textCtl[row];
     if (control == TextControl::Size) {
       showSizePopup();
-    } else if (overlay == Overlay::Page && pageDraft_.active()) {
+    } else if (panel_.panel() == Overlay::Page && pageDraft_.active()) {
       // Applied on the way out: a vertical chapter re-lays out without the panel on top.
       closeOverlayToPage();
-    } else if (overlay == Overlay::Page && cursor_.shown()) {
+    } else if (panel_.panel() == Overlay::Page && cursor_.shown()) {
       // Buttons with nothing drafted: Left/Right choose, Confirm only applies.
     } else {
       changeTextControl(control, -1, 1);
     }
-  } else if (overlay == Overlay::Contents) {
+  } else if (panel_.panel() == Overlay::Contents) {
     applyPageDraft();
     const auto item = epub->getTocItem(row);
     if (item.spineIndex != -1) {
@@ -797,12 +773,12 @@ void EpubReaderActivity::activatePanelRow(const PanelRows& rows) {
     }
     {
       RenderLock lock;  // the render task may be inside renderOverlay()
-      overlay = Overlay::None;
+      panel_.close();
       toolbarUi.reset();
     }
     discardOverlayPage();
     requestUpdate();
-  } else if (overlay == Overlay::More) {
+  } else if (panel_.panel() == Overlay::More) {
     activateMoreRow(row);
   }
 }
@@ -818,14 +794,14 @@ void EpubReaderActivity::dismissPanel() {
   // renderOverlay()) and paints the toolbar next.
   RenderLock lock{RenderLock::Try{}};
   cursor_.leavePanel();
-  overlay = Overlay::Toolbar;
+  panel_.show(Overlay::Toolbar);
   // Restore the snapshotted page under the toolbar instead of re-rendering
   // it (2+ refreshes -> one FAST). Re-store right away so another panel
   // round-trip can restore again.
   if (overlayPageStored) {
     if (!lock.held()) {
       // The render task paints it next: snapshot restore and chrome, as below.
-      oweOverlayPaint(/*firstOpen=*/false);
+      panel_.owePaint(/*first=*/false);
       requestUpdate();
       return;
     }
@@ -914,7 +890,7 @@ void EpubReaderActivity::changeRowOrPanel(const PanelRows& rows, const bool next
   if (controlPanelOpen() && row >= 0 && row < rows.textCount) {
     const TextControl control = rows.textCtl[row];
     // Page rows: Left/Right draft the value; only the panel redraws until it is applied.
-    if (overlay == Overlay::Page) {
+    if (panel_.panel() == Overlay::Page) {
       cursor_.show();
       stepPageDraft(control, nextPanel ? 1 : -1);
       redrawOverlay();
@@ -1009,7 +985,7 @@ void EpubReaderActivity::handleOverlayInput() {
   // Touch first: FreeInkUI routes the frame against the tap targets the last
   // render registered and hands back the action it mapped to.
   const auto routed = toolbarUi->route(mappedInput);
-  if (overlay == Overlay::Toolbar) {
+  if (panel_.panel() == Overlay::Toolbar) {
     if (!handleToolbarTouch(routed)) handleToolbarButtons();
     return;
   }
@@ -1205,7 +1181,7 @@ void EpubReaderActivity::runOverlayLeafAction(const EpubReaderMenuActivity::Menu
   // tables go too: left allocated they split the heap the next screen or a chapter build needs.
   {
     RenderLock lock;  // the render task may be inside renderOverlay()
-    overlay = Overlay::None;
+    panel_.close();
     toolbarUi.reset();
   }
   if (action == MA::GO_TO_PERCENT && overlayPageStored) {

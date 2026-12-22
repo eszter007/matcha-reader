@@ -116,7 +116,7 @@ void EpubReaderActivity::showBuildPopup() {
 void EpubReaderActivity::stepPartialExtension() {
   RenderLock lock{RenderLock::Try{}};
   if (lock.held() && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
-      !buildPolicy_.givenUp(currentSpineIndex) && !bleturner::holdsHeap() && overlay == Overlay::None &&
+      !buildPolicy_.givenUp(currentSpineIndex) && !bleturner::holdsHeap() && !panel_.isOpen() &&
       section->currentPage + partialRebuildStartMargin(section->pageCount) >= static_cast<int>(section->pageCount) &&
       !buildHeapBelowFloors()) {
     // Reuse the last render's viewport so the extension paginates identically to the partial.
@@ -155,8 +155,8 @@ void EpubReaderActivity::stepVerticalBuild() {
     RenderLock lock{RenderLock::Try{}};
     const bool drawsNothing =
         verticalSection && verticalSection->pendingPageRequest() < 0 && !verticalSection->buildNoticePending();
-    if (lock.held() && (overlay == Overlay::None || drawsNothing)) {
-      const Overlay overlayBefore = overlay;
+    if (lock.held() && (!panel_.isOpen() || drawsNothing)) {
+      const bool underPanel = panel_.isOpen();
       const uint32_t loansBefore = renderer.frameBufferLoanCount();
       const int pageBefore = verticalLoad_.page();
       tickVerticalBuild();
@@ -164,7 +164,7 @@ void EpubReaderActivity::stepVerticalBuild() {
       if (verticalLoad_.page() > pageBefore) autoTurn.noteTurn();
       // An image probe that lent the framebuffer hands it back white. Under an overlay nothing is
       // repainted now: the page is redrawn when the overlay closes (closeOverlayToPage()).
-      if (overlayBefore != Overlay::None && renderer.frameBufferLoanCount() != loansBefore) {
+      if (underPanel && renderer.frameBufferLoanCount() != loansBefore) {
         pageBufferStale = true;
       }
     }
@@ -197,7 +197,7 @@ void EpubReaderActivity::stepSectionBuild() {
   // retained glyph buffers, invalidating a pre-lock reading.
   // Not under an open toolbar or panel: those repaint straight onto the page in the framebuffer.
   // A button is down: the next loop frames act on it first.
-  if (lock.held() && overlay == Overlay::None && backgroundBuildWanted() && !ReaderUtils::buttonContactClosed()) {
+  if (lock.held() && !panel_.isOpen() && backgroundBuildWanted() && !ReaderUtils::buttonContactClosed()) {
     if (buildTickHeapGate()) {
       // A build step can lend the framebuffer (image probes), which hands it back white while
       // the panel still shows the page; redraw so nothing is later painted over the blank buffer.
@@ -241,7 +241,7 @@ void EpubReaderActivity::stepSectionBuild() {
 // radio start.
 void EpubReaderActivity::stepParkedBuild() {
   RenderLock lock{RenderLock::Try{}};
-  if (!lock.held() || !section || overlay != Overlay::None || lastRenderCompleteMs == 0) return;
+  if (!lock.held() || !section || panel_.isOpen() || lastRenderCompleteMs == 0) return;
   const ParkedBuild build{.open = section->isBuilding(),
                           .gaveUp = buildPolicy_.backgroundFailedIn(currentSpineIndex),
                           .radioWaits = radioReleasedForBuild.load() || bleturner::holdsHeap(),
@@ -1137,7 +1137,7 @@ void EpubReaderActivity::tickVerticalBuild() {
   }
   // Under an open toolbar or panel the page on screen is already right; render() places the finished
   // chapter when the overlay closes, so the overlay is not repainted from under the reader.
-  if (!overlayDrawn()) requestUpdate();
+  if (!panel_.drawn()) requestUpdate();
 }
 
 void EpubReaderActivity::requestVerticalBuildNotice() {
