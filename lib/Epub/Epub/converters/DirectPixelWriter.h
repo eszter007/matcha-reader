@@ -157,6 +157,16 @@ struct DirectPixelWriter {
     if (colStart > colEnd) colStart = colEnd;
   }
 
+  // Black or white for one gray level: dark gray inks 12 of 16 pixels, light gray 4 of 16.
+  // The levels already carry a dither whose pattern repeats every 2 pixels, at a phase that
+  // depends on where the image was decoded. The 4 light and the 4 dark cells here each cover
+  // all four odd/even positions, so the result does not depend on that phase.
+  static constexpr bool ditheredInk(uint8_t pixelValue, int x, int y) {
+    static constexpr uint8_t CELL[4][4] = {{2, 1, 0, 1}, {0, 1, 2, 1}, {1, 0, 1, 2}, {1, 2, 1, 0}};
+    const uint8_t cell = CELL[y & 3][x & 3];  // 0 = inked by both grays, 1 = dark gray only, 2 = neither
+    return pixelValue == 0 || (pixelValue == 1 && cell < 2) || (pixelValue == 2 && cell == 0);
+  }
+
   // Write a single 2-bit dithered pixel value to the framebuffer.
   // Must be called after beginRow() for the current row.
   // No bounds checking — caller guarantees coordinates are valid.
@@ -173,10 +183,7 @@ struct DirectPixelWriter {
     switch (mode) {
       case GfxRenderer::BW:
         if (ditherBw) {
-          // 2x2 Bayer cell (0 2 / 3 1): dark gray inks 3 of 4 pixels, light gray 1 of 4.
-          static constexpr uint8_t BAYER[4] = {0, 2, 3, 1};
-          const uint8_t threshold = BAYER[((rowLogicalY & 1) << 1) | (logicalX & 1)];
-          state = pixelValue == 0 || (pixelValue == 1 && threshold < 3) || (pixelValue == 2 && threshold < 1);
+          state = ditheredInk(pixelValue, logicalX, rowLogicalY);
         } else {
           state = pixelValue < 3;
         }

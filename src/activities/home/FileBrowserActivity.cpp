@@ -3,6 +3,7 @@
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
+#include <HiddenItems.h>
 #include <I18n.h>
 #include <MangaPanel.h>  // manga::MangaBook::isMangaFolder
 #include <Memory.h>
@@ -95,8 +96,7 @@ void FileBrowserActivity::loadFiles() {
   for (auto file = root.openNextFile(); file; file = root.openNextFile()) {
     file.getName(fileNameBuffer.get(), NAME_BUFFER_SIZE);
     const bool isDirectory = file.isDirectory();
-    if ((!SETTINGS.showHiddenFiles && fileNameBuffer[0] == '.') ||
-        strcmp(fileNameBuffer.get(), "System Volume Information") == 0) {
+    if ((!SETTINGS.showHiddenFiles && fileNameBuffer[0] == '.') || FsHelpers::isHiddenItem(fileNameBuffer.get())) {
       continue;
     }
 
@@ -666,12 +666,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Content below the GUI.drawHeader band, above the button hints -- or above the tab bar that
   // replaces them in the Cover Grid theme, so the last row clears it instead of hiding behind it.
-  screen.setContentMarginFromScreen(
-      fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                  static_cast<int16_t>(hasTabBar() ? HomeTabBar::bottomInset()
-                                                   : UITheme::getInstance().getMetrics().buttonHintsHeight),
-                  0});
-  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
+  screen.setContentMarginFromScreen(fullWidthContentMargin(hasTabBar() ? HomeTabBar::bottomInset() : -1));
 
   // Full path band at the bottom: separator on top, left-truncated so the
   // deepest directory stays visible.
@@ -711,7 +706,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
     return;
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.rowProvider = &FileBrowserActivity::provideRow;
   props.rowProviderCtx = this;
   props.count = static_cast<uint16_t>(files.size());

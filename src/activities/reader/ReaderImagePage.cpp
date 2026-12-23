@@ -20,6 +20,13 @@ bool ReaderImagePage::cancel() {
   return wasQueued;
 }
 
+void ReaderImagePage::queueGrays(const uint32_t key, const bool grayTones) {
+  // A failed decode queues the idle step too, even without grays: requestQueued() has the page drawn again then.
+  if ((grayTones && renderer.grayscaleCapabilities().supported()) || ImageBlock::renderHadDecodeFailure()) {
+    queuedKey.store(key, std::memory_order_relaxed);
+  }
+}
+
 bool ReaderImagePage::requestQueued(const uint32_t key) {
   uint32_t expected = key;
   if (!queuedKey.compare_exchange_strong(expected, NONE, std::memory_order_relaxed)) return false;
@@ -87,10 +94,7 @@ void ReaderImagePage::present(const Spec& spec, const CallRef<void>& drawPage, c
   if (!retryRequested.exchange(false, std::memory_order_relaxed)) {
     retriedKey.store(NONE, std::memory_order_relaxed);
   }
-  // A failed decode queues the idle step too, even without grays: requestQueued() has the page drawn again then.
-  if ((grayTones && renderer.grayscaleCapabilities().supported()) || ImageBlock::renderHadDecodeFailure()) {
-    queuedKey.store(spec.key, std::memory_order_relaxed);
-  }
+  queueGrays(spec.key, grayTones);
   // Gray charge in the image region needs the HALF ghost-cleanup on the next page (#2190). An image
   // with no gray tones leaves none: normal cadence.
   if (grayTones) refresh.pagesUntilFull = 1;

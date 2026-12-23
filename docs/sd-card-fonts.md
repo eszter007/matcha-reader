@@ -183,6 +183,9 @@ file in the same family folder takes priority over TTF/OTF/TTC files, so keep
 the two formats in separate folders. If both font roots contain the same family
 name, the copy in `/.fonts/` takes priority.
 
+**Manage Fonts** shows a TTF/OTF family as installed when its name matches a
+downloadable `.cpfont` family, and does not offer an update for it.
+
 The dictionary panel falls back to the selected direct font at the panel's size
 for characters its built-in font lacks (IPA, rarer Latin), except in a CJK book,
 where the CJK companion font takes that place.
@@ -418,7 +421,7 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 | `vietnamese` | Vietnamese subset (ơ/ư and combining marks) |
 | `ipa-chars` | IPA Extensions + Spacing Modifier Letters (phonetic transcription) |
 | `punctuation` | General punctuation (U+2000–U+206F) |
-| `cjk` | CJK Unified Ideographs + Hiragana + Katakana + Fullwidth, plus kanbun marks ㆑, small katakana ㇰ, ㍉ ㎡, sesame dots ﹅﹆ and 𠮟 |
+| `cjk` | CJK Unified Ideographs + Hiragana + Katakana + Fullwidth, plus kanbun marks ㆑, small katakana ㇰ, enclosed ㈱ ㉑ ㋐, ㍉ ㎡, sesame dots ﹅﹆ and 𠮟 |
 | `hangul` | Korean Hangul syllables + Jamo + Compatibility Jamo |
 | `cherokee` | Cherokee (historic + supplement block) |
 | `tifinagh` | Tifinagh |

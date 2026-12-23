@@ -8,7 +8,7 @@
 
 #include "../Memory/Memory.h"
 
-struct BmpHeader;
+class Print;
 
 // Helper functions
 uint8_t quantize(int gray, int x, int y);
@@ -57,8 +57,9 @@ constexpr uint16_t THUMB_BMP_FORMAT = 2;
 
 enum class BmpRowOrder { BottomUp, TopDown };
 
-// Populates a 1-bit BMP header in the provided memory.
-void createBmpHeader(BmpHeader* bmpHeader, int width, int height, BmpRowOrder rowOrder);
+// Writes the headers and evenly spaced gray palette of a 1-bit or 2-bit BMP. `format` goes to bfReserved1:
+// THUMB_BMP_FORMAT for a cover thumbnail.
+bool writeBmpHeader(Print& out, int width, int height, int bitsPerPixel, BmpRowOrder rowOrder, uint16_t format = 0);
 
 // 1-bit Floyd-Steinberg dithering for cover thumbnails. Passes on the whole error, so pale and
 // photographic covers keep their midtones instead of breaking into clumps.

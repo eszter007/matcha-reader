@@ -164,7 +164,9 @@ class CrossPointWebServer {
   void handleDeleteWifiNetwork();
 
   // Missing or malformed JSON sends a 400 response and returns false.
-  bool readJsonBody(JsonDocument& out) const;
+  // How a bad body is reported: the settings pages show the text, plugins read the JSON.
+  enum class ErrorFormat : uint8_t { Json, Text };
+  bool readJsonBody(JsonDocument& out, ErrorFormat format = ErrorFormat::Json) const;
   void sendJson(const JsonDocument& doc) const;
   bool rejectIfPluginsDisabled() const;
   void handlePluginList() const;  // GET  /api/plugins   -> discovered plugins

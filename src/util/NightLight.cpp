@@ -50,21 +50,30 @@ bool nightActive() { return appliedPermille >= nightschedule::FULL_NIGHT / 2; }
 
 void holdLevels(const bool hold) { levelsHeld = hold; }
 
-void saveLevels(const uint8_t brightness, const uint8_t warmth, const bool night) {
+void saveBrightness(const uint8_t brightness, const bool night) {
   if (SETTINGS.nightLightMode == CrossPointSettings::NIGHT_LIGHT_OFF) {
     SETTINGS.frontlightBrightness = brightness;
-    SETTINGS.frontlightWarmth = warmth;
     return;
   }
   // Mid-ramp, store the value that keeps the light where it was left.
-  const int p = appliedPermille;
-  if (night) {
-    SETTINGS.nightLightBrightness = nightschedule::levelForShown(brightness, SETTINGS.frontlightBrightness, p, true);
-    SETTINGS.nightLightWarmth = nightschedule::levelForShown(warmth, SETTINGS.frontlightWarmth, p, true);
-  } else {
-    SETTINGS.frontlightBrightness = nightschedule::levelForShown(brightness, SETTINGS.nightLightBrightness, p, false);
-    SETTINGS.frontlightWarmth = nightschedule::levelForShown(warmth, SETTINGS.nightLightWarmth, p, false);
+  uint8_t& saved = night ? SETTINGS.nightLightBrightness : SETTINGS.frontlightBrightness;
+  const uint8_t other = night ? SETTINGS.frontlightBrightness : SETTINGS.nightLightBrightness;
+  saved = nightschedule::levelForShown(brightness, other, appliedPermille, night);
+}
+
+void saveWarmth(const uint8_t warmth, const bool night) {
+  if (SETTINGS.nightLightMode == CrossPointSettings::NIGHT_LIGHT_OFF) {
+    SETTINGS.frontlightWarmth = warmth;
+    return;
   }
+  uint8_t& saved = night ? SETTINGS.nightLightWarmth : SETTINGS.frontlightWarmth;
+  const uint8_t other = night ? SETTINGS.frontlightWarmth : SETTINGS.nightLightWarmth;
+  saved = nightschedule::levelForShown(warmth, other, appliedPermille, night);
+}
+
+void saveLevels(const uint8_t brightness, const uint8_t warmth, const bool night) {
+  saveBrightness(brightness, night);
+  saveWarmth(warmth, night);
 }
 
 #if FREEINK_CAP_FRONTLIGHT

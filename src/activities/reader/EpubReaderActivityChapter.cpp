@@ -2,7 +2,9 @@
 
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
+#include <Epub/ChapterHtml.h>
 #include <Epub/VerticalSection.h>
+#include <Epub/parsers/AnchorTextOffset.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
 #include <HalMemory.h>
@@ -181,6 +183,7 @@ void EpubReaderActivity::stepVerticalBuild() {
       if ((owed && bookmarkMarkChanged()) ||
           ((owed || savedVerticalText_.done(currentSpineIndex)) && verticalHighlightsChanged())) {
         pagesUntilFullRefresh = std::max(pagesUntilFullRefresh, 2);
+        imagePage_.cancel();  // this render draws the whole page, and queues its grays again
         requestUpdate();
       }
     }
@@ -482,6 +485,13 @@ bool EpubReaderActivity::loadHorizontalChapter(const ReaderRenderSpec& renderSpe
   return true;
 }
 
+std::optional<int> EpubReaderActivity::pageOfLink(const PagedChapter& laidOut, const std::string& id) const {
+  if (const auto page = laidOut.findAnchor(id)) return page;
+  // The chapter keeps no id of a <span> and only the first ids of a long list, so look in its HTML.
+  const auto offset = findAnchorTextOffset(ChapterHtml::cachedPath(epub->getCachePath(), currentSpineIndex), id);
+  return offset ? laidOut.getPageForVisibleTextOffset(*offset) : std::nullopt;
+}
+
 void EpubReaderActivity::placeHorizontalPage(const std::optional<uint32_t> textTarget) {
   // A page past the watermark of a still-building section is legitimate -- layOutPageToShow() lays
   // out the rest. Only a finished section can name its last page.
@@ -502,7 +512,7 @@ void EpubReaderActivity::placeHorizontalPage(const std::optional<uint32_t> textT
   if (placeToOpen.is(PlaceToOpen::Target::Link)) {
     // Resolve from the pages laid out so far and/or the on-disk map (finalized or partial).
     const char* link = placeToOpen.link().c_str();
-    if (const auto page = section->findAnchor(placeToOpen.link())) {
+    if (const auto page = pageOfLink(*section, placeToOpen.link())) {
       section->currentPage = *page;
       LOG_DBG("ERS", "Resolved anchor '%s' to page %d", link, *page);
     } else {
@@ -1015,7 +1025,7 @@ void EpubReaderActivity::placeVerticalPage() {
   // A contents or footnote target inside the chapter.
   if (placeToOpen.is(PlaceToOpen::Target::Link)) {
     const char* link = placeToOpen.link().c_str();
-    if (const auto page = verticalSection->findAnchor(placeToOpen.link())) {
+    if (const auto page = pageOfLink(*verticalSection, placeToOpen.link())) {
       LOG_DBG("ERS", "Resolved anchor '%s' to vertical page %d", link, *page);
       verticalSection->currentPage = *page;
     } else {

@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "ChapterXPathResolver.h"
-#include "VisibleTextStreamer.h"
 
 namespace {
 std::shared_ptr<Epub> epubWith(std::string xhtml) {
@@ -16,17 +15,15 @@ std::shared_ptr<Epub> epubWith(std::string xhtml) {
 }
 
 // The property that makes KOSync positions survive a round trip: an anchor produced from a visible
-// offset must resolve back to that same offset. The upload side (ChapterXPathResolver) and the
-// download side (ParagraphStreamer) are independent scanners, so this is the only thing that keeps
-// their counting rules honest.
+// offset must resolve back to that same offset.
 void expectRoundTrip(const std::string& xhtml, const uint32_t offset) {
   const auto epub = epubWith(xhtml);
   const std::string xpath = ChapterXPathResolver::findXPathForVisibleTextOffset(epub, 0, offset);
   ASSERT_FALSE(xpath.empty()) << "no anchor for offset " << offset;
 
-  const auto resolved = koreader_sync::resolveXPathVisibleOffset(xhtml, xpath);
+  const auto resolved = ChapterXPathResolver::findVisibleTextOffsetForXPath(epub, 0, xpath);
   ASSERT_TRUE(resolved.has_value()) << "anchor " << xpath << " did not resolve back";
-  EXPECT_EQ(*resolved, offset) << "anchor " << xpath;
+  EXPECT_EQ(resolved->visibleTextOffset, offset) << "anchor " << xpath;
 }
 }  // namespace
 
@@ -114,7 +111,7 @@ TEST(KOReaderRoundTrip, TextAfterEntities) {
     for (const uint32_t offset : {0u, 1u, 2u, 4u, 6u, 17u, 25u, 27u}) expectRoundTrip(doc, offset);
     // A, the space, b, the dash with its spaces, c, the unknown name as written, and the second paragraph's space.
     EXPECT_EQ(ChapterXPathResolver::findXPathForVisibleTextOffset(epubWith(doc), 0, 17), anchor);
-    EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epubWith(doc), 0, 3), "/body/DocFragment[1]/body/p[3]");
+    EXPECT_EQ(ChapterXPathResolver::findXPathForParagraph(epubWith(doc), 0, 3), "/body/DocFragment[1]/body/p[3].0");
     EXPECT_FALSE(ChapterXPathResolver::findXPathForProgress(epubWith(doc), 0, 1.0f).empty());
   }
 }

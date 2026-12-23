@@ -240,7 +240,6 @@ class ParsedText {
   // Base text behind a ruby group, for the same harvest (a group ruby spans several words).
   std::string_view wordAt(const size_t i) const { return wordStore.view(words[i]); }
   std::string getRubyTextAt(size_t index) const { return index < rubyTexts.size() ? rubyTexts[index] : std::string(); }
-  void ensureRubyCapacity();
   void setBlockStyle(const BlockStyle& blockStyle) { this->blockStyle = blockStyle; }
   void setDropCapWordIndex(const uint8_t wordIndex) { dropCapWordIndex = wordIndex; }
   void setHyphenationEnabled(const bool enabled) { hyphenationEnabled = enabled; }

@@ -88,17 +88,6 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     ORIENTATION_COUNT
   };
 
-  // Front button layout options (legacy)
-  // Default: Back, Confirm, Left, Right
-  // Swapped: Left, Right, Back, Confirm
-  enum FRONT_BUTTON_LAYOUT {
-    BACK_CONFIRM_LEFT_RIGHT = 0,
-    LEFT_RIGHT_BACK_CONFIRM = 1,
-    LEFT_BACK_CONFIRM_RIGHT = 2,
-    BACK_CONFIRM_RIGHT_LEFT = 3,
-    FRONT_BUTTON_LAYOUT_COUNT
-  };
-
   // Front button hardware identifiers (for remapping)
   enum FRONT_BUTTON_HARDWARE {
     FRONT_HW_BACK = 0,
@@ -409,8 +398,6 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t orientation = PORTRAIT;
   // Automatically rotate manga panels whose aspect ratio does not match the screen.
   uint8_t rotateMangaPanels = 1;
-  // Button layouts (front layout retained for migration only)
-  uint8_t frontButtonLayout = BACK_CONFIRM_LEFT_RIGHT;
   // X3/X4 only (see SettingsList): Upper = BTN_UP, Lower = BTN_DOWN.
   uint8_t upperSideButtonAction = SIDE_BTN_DEFAULT;
   uint8_t lowerSideButtonAction = SIDE_BTN_DEFAULT;
@@ -650,6 +637,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t nightLightBrightness = 30;
   uint8_t nightLightWarmth = 100;
   uint8_t nightLightSwitch = 0;  // also turn the light on at night start and off at its end
+  // Slide along the left/right screen edge to set frontlight brightness/warmth.
+  uint8_t edgeLightSwipes = 0;
   // What the slide switch controls (boards with one): frontlight on/off or
   // night mode. The switch's position is applied at boot and on each change.
   enum SLIDE_SWITCH_ACTION : uint8_t {

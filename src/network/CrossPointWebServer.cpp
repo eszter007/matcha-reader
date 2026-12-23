@@ -894,9 +894,8 @@ void CrossPointWebServer::handleFileListData() const {
     return;
   }
 
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
   ChunkedReply reply(*server);
+  if (!reply.begin()) return;
   reply.write("[");
   bool seenFirst = false;
   bool entryLost = false;
@@ -1660,9 +1659,8 @@ void CrossPointWebServer::handleGetStatsBooks() const {
     server->send(503, "text/plain", "Reading stats unavailable");
     return;
   }
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
   ChunkedReply reply(*server);
+  if (!reply.begin()) return;
   JsonDocument doc;
   const int32_t locked = statsEditor::lockedThroughDay();
   char date[11];
@@ -1702,9 +1700,8 @@ void CrossPointWebServer::handleGetStatsBook() const {
     server->send(404, "text/plain", "No stats for this book");
     return;
   }
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
   ChunkedReply reply(*server);
+  if (!reply.begin()) return;
   char line[64];
   snprintf(line, sizeof(line), "{\"sessions\":%lu,\"days\":[", static_cast<unsigned long>(book.getSessions()));
   reply.write(line);
@@ -1766,9 +1763,8 @@ void CrossPointWebServer::handleGetSettings() const {
   const String keys = server->arg("keys");
   const auto wants = [&keys](const char* key) { return key && (keys.isEmpty() || listContainsKey(keys, key)); };
 
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
   ChunkedReply reply(*server);
+  if (!reply.begin()) return;
   reply.write("[");
 
   bool seenFirst = false;
@@ -1866,18 +1862,8 @@ void CrossPointWebServer::handleGetSettings() const {
 }
 
 void CrossPointWebServer::handlePostSettings() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   std::vector<DictionaryEntry> dictionaries;
   DictionaryRegistry::discover(dictionaries);
@@ -1969,9 +1955,8 @@ void CrossPointWebServer::handleGetOpdsServers() const {
   const auto& servers = OPDS_STORE.getServers();
 
   // Stream JSON array incrementally to avoid allocating the full response in memory
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
   ChunkedReply reply(*server);
+  if (!reply.begin()) return;
   reply.write("[");
   JsonDocument doc;
 
@@ -2009,18 +1994,8 @@ void CrossPointWebServer::handleGetOpdsServers() const {
 }
 
 void CrossPointWebServer::handlePostOpdsServer() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   OpdsServer opdsServer;
   opdsServer.name = doc["name"] | std::string("");
@@ -2108,18 +2083,8 @@ void CrossPointWebServer::handlePostOpdsServer() {
 
 // Uses POST (not HTTP DELETE) because ESP32 WebServer doesn't support DELETE with body.
 void CrossPointWebServer::handleDeleteOpdsServer() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   if (!doc["index"].is<int>()) {
     server->send(400, "text/plain", "Missing index");
@@ -2146,14 +2111,11 @@ void CrossPointWebServer::handleGetWifiNetworks() const {
   const auto credentials = WIFI_STORE.getCredentialSummaries();
 
   // Stream JSON array incrementally to avoid allocating the full response in memory
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
-  server->sendContent("[");
+  ChunkedReply reply(*server);
+  if (!reply.begin()) return;
+  reply.write("[");
 
-  char output[320];
-  constexpr size_t outputSize = sizeof(output);
   JsonDocument doc;
-  bool seenFirst = false;
 
   for (size_t i = 0; i < credentials.size(); i++) {
     doc.clear();
@@ -2163,34 +2125,26 @@ void CrossPointWebServer::handleGetWifiNetworks() const {
     doc["hasPassword"] = credentials[i].hasPassword;
     doc["isLastConnected"] = credentials[i].isLastConnected;
 
-    const size_t written = serializeJson(doc, output, outputSize);
-    if (written >= outputSize) continue;
-
-    if (seenFirst) server->sendContent(",");
-    seenFirst = true;
-    server->sendContent(output);
+    if (doc.overflowed()) {
+      // Leave the JSON unterminated: the page edits entries by position, so a gap would change the wrong one.
+      LOG_ERR("WEB", "OOM: Wi-Fi network JSON");
+      reply.end();
+      return;
+    }
+    if (i > 0) reply.write(',');
+    serializeJson(doc, reply);
     yield();                          // Yield to allow WiFi and other tasks to process during a slow send
-    resetTaskWatchdogIfSubscribed();  // Reset watchdog: each sendContent() is a blocking network write
+    resetTaskWatchdogIfSubscribed();  // Reset watchdog: writing a full chunk blocks on the network
   }
 
-  server->sendContent("]");
-  server->sendContent("");
+  reply.write("]");
+  reply.end();
   LOG_DBG("WEB", "Served Wi-Fi credentials API (%zu network(s))", credentials.size());
 }
 
 void CrossPointWebServer::handlePostWifiNetwork() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   std::string ssid = doc["ssid"] | std::string("");
   if (ssid.empty()) {
@@ -2246,18 +2200,8 @@ void CrossPointWebServer::handlePostWifiNetwork() {
 
 // Uses POST (not HTTP DELETE) because ESP32 WebServer doesn't support DELETE with body.
 void CrossPointWebServer::handleDeleteWifiNetwork() {
-  if (!server->hasArg("plain")) {
-    server->send(400, "text/plain", "Missing JSON body");
-    return;
-  }
-
-  const String body = server->arg("plain");
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
-    return;
-  }
+  if (!readJsonBody(doc, ErrorFormat::Text)) return;
 
   if (!doc["index"].is<int>()) {
     server->send(400, "text/plain", "Missing index");

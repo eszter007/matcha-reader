@@ -108,7 +108,7 @@ TEST_F(BmpToBmpTest, AThumbnailWithAFailedWriteIsNotReportedAsDone) {
     output.writesUntilFailure = failed;
     if (BmpToBmpConverter::bmpFileTo1BitBmpStreamWithSize(source, output, 4, 6)) break;
   }
-  EXPECT_EQ(failed, 62 + 6);  // the header goes out byte by byte
+  EXPECT_EQ(failed, 1 + 6);  // the header, then the rows
 }
 
 TEST_F(BmpToBmpTest, UpscalesSmallImageToFillScreen) {

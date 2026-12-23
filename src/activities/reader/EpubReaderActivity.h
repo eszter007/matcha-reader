@@ -955,6 +955,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // of the chapter's, which may not hold the place to open.
   bool reopenOldPages(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
   bool reopenOldVerticalPages(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
+  // The page of the element with this id in the open chapter.
+  std::optional<int> pageOfLink(const PagedChapter& laidOut, const std::string& id) const;
   void placeHorizontalPage(std::optional<uint32_t> textTarget) NEEDS_RENDER_LOCK;
   bool buildWholeHorizontalChapter(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
   // Lays out just enough to show the page to open; loop() builds the rest behind it.

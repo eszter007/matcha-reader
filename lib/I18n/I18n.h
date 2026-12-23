@@ -55,10 +55,6 @@ class I18n {
   // an unknown tag would be labelled "English" instead of reported as unknown.
   static const char* languageNameForCode(const char* code);
 
-  // Get all unique characters used in a specific language
-  // Returns a sorted string of unique characters
-  static const char* getCharacterSet(Language lang);
-
  private:
   // The form of id for the count n, NUL-terminated in format (size > 0).
   void countForm(StrId id, int n, char* format, size_t size) const;

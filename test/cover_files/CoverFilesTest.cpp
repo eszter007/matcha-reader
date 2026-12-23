@@ -46,11 +46,7 @@ bool convertImage(HalFile& image, Print& out, const int width, const int height,
   uint8_t row[64] = {};
   size_t total = 0;
   for (int n; (n = image.read(row, sizeof(row))) > 0;) total += n;
-  BmpHeader header;
-  createBmpHeader(&header, width, height, BmpRowOrder::TopDown);
-  if (total == 0 || out.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header)) != sizeof(header)) {
-    return false;
-  }
+  if (total == 0 || !writeBmpHeader(out, width, height, 1, BmpRowOrder::TopDown, THUMB_BMP_FORMAT)) return false;
   const size_t rowBytes = (width + 31) / 32 * 4;
   for (int y = 0; y < height; y++) {
     if (shouldCancel && shouldCancel(cancelCtx)) return false;

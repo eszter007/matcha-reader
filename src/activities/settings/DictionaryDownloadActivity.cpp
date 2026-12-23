@@ -371,10 +371,7 @@ bool DictionaryDownloadActivity::handleCustomInput() {
 }
 
 void DictionaryDownloadActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
 
   rowItems_.clear();
   rowSubtitles_.clear();
@@ -395,11 +392,10 @@ void DictionaryDownloadActivity::buildScreen(UiScreen& screen) {
     rowItems_.push_back(item);
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;
   props.valueInset = 8;
   syncListViewport(screen, props);
   screen.list(props);

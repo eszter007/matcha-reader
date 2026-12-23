@@ -74,17 +74,13 @@ int SettingsListActivity::listCount() const {
 }
 
 void SettingsListActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
   // Content below the GUI.drawHeader band, above the tab bar or button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(HomeTabBar::bottomInset()), 0});
-  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
+  screen.setContentMarginFromScreen(fullWidthContentMargin(HomeTabBar::bottomInset()));
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(listCount());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   // Rows are as tall as a label plus a small second line, giving the icons air.
   const auto& theme = screen.theme();
   const int16_t textHeight = static_cast<int16_t>(screen.target().lineHeight(theme.bodyText.font) +

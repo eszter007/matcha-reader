@@ -2,10 +2,12 @@
 
 #include <BufferedFile.h>
 #include <HalStorage.h>
+#include <PathIndexEntry.h>
 
 #include <algorithm>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -74,16 +76,11 @@ class BookMetadataCache {
 
   // Index for fast href→spineIndex lookup. Exists only during the TOC pass; a bare deque member
   // would hold its first node for every open book.
-  struct SpineHrefIndexEntry {
-    uint64_t hrefHash;  // FNV-1a 64-bit hash
-    uint16_t hrefLen;   // length for collision reduction
-    int16_t spineIndex;
-  };
-  std::unique_ptr<std::deque<SpineHrefIndexEntry>> spineHrefIndex;
+  std::unique_ptr<std::deque<PathIndexEntry>> spineHrefIndex;
   // Without the index: the spine entry the file is positioned at, and the last match, which
   // TOC entries for several anchors in one document repeat.
   uint16_t sequentialSpineCursor = 0;
-  SpineHrefIndexEntry lastTocMatch{0, 0, -1};
+  std::optional<PathIndexEntry> lastTocMatch;
 
   static constexpr uint16_t LARGE_SPINE_THRESHOLD = 400;
   // The TOC pass resolves every entry's href to a spine index. Without the hash index each entry
@@ -93,16 +90,6 @@ class BookMetadataCache {
   // Caps the index at 8 KB. Above it createTocEntry scans the spine file from the previous match;
   // an uncapped index took 86 KB for 5,000 items, and a deque growth failure aborts the device.
   static constexpr uint16_t MAX_SPINE_HREF_INDEX_ENTRIES = 512;
-
-  // FNV-1a 64-bit hash function
-  static uint64_t fnvHash64(const std::string& s) {
-    uint64_t hash = 14695981039346656037ull;
-    for (char c : s) {
-      hash ^= static_cast<uint8_t>(c);
-      hash *= 1099511628211ull;
-    }
-    return hash;
-  }
 
   uint32_t writeSpineEntry(HalFile& file, const SpineEntry& entry) const;
   uint32_t writeTocEntry(HalFile& file, const TocEntry& entry) const;

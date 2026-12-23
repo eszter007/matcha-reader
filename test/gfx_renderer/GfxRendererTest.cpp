@@ -1,5 +1,6 @@
 // Text and picture drawing of the real GfxRenderer, read back pixel by pixel.
 
+#include <DirectPixelWriter.h>
 #include <GfxRenderer.h>
 #include <SdCardFont.h>
 #include <TtfEpdFont.h>
@@ -428,6 +429,31 @@ TEST_F(GfxRendererTest, DitheredPictureKeepsItsGraysInEveryOrientation) {
       }
       EXPECT_EQ(count, inked[level]) << "orientation " << orientation << " level " << int(level);
     }
+  }
+}
+
+// A stored picture carries a dither of its own that repeats every 2 pixels. Drawn one row or column
+// away from where it was decoded, it must come out equally dark.
+TEST(DitheredInk, EveryPhaseOfAStoredDitherIsEquallyDark) {
+  const auto inked = [](const uint8_t most, const uint8_t oneInFour, const int phaseX, const int phaseY) {
+    int count = 0;
+    for (int y = 0; y < 16; ++y) {
+      for (int x = 0; x < 16; ++x) {
+        const bool odd = (x + phaseX) % 2 == 0 && (y + phaseY) % 2 == 0;
+        count += DirectPixelWriter::ditheredInk(odd ? oneInFour : most, x, y);
+      }
+    }
+    return count;
+  };
+  for (int phase = 0; phase < 4; ++phase) {
+    SCOPED_TRACE(phase);
+    const int x = phase & 1, y = phase >> 1;
+    EXPECT_EQ(inked(0, 0, x, y), 256);
+    EXPECT_EQ(inked(1, 1, x, y), 192);
+    EXPECT_EQ(inked(1, 0, x, y), 208);  // the dark gray of a dark picture area
+    EXPECT_EQ(inked(2, 2, x, y), 64);
+    EXPECT_EQ(inked(2, 3, x, y), 48);
+    EXPECT_EQ(inked(3, 3, x, y), 0);
   }
 }
 }  // namespace

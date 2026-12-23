@@ -611,10 +611,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
     }
     family.fileCount = fileEntryCount_ - family.fileStart;
 
-    family.installed = fontInstaller_.isFamilyInstalled(str(family.name));
-
-    family.hasUpdate = family.installed && hasMissingOrChangedFile(family);
-
+    readInstalledState(family);
     families_.push_back(family);
   }
 
@@ -784,10 +781,17 @@ bool FontDownloadActivity::hasMissingOrChangedFile(const ManifestFamily& family)
   return false;
 }
 
+void FontDownloadActivity::readInstalledState(ManifestFamily& family) const {
+  const auto* onCard = fontInstaller_.findFamily(str(family.name));
+  family.installed = onCard != nullptr;
+  family.loose = onCard && onCard->loose;
+  // Fonts of the other kind only share the name: the download does not update them.
+  family.hasUpdate = onCard && onCard->vector == family.vector && hasMissingOrChangedFile(family);
+}
+
 void FontDownloadActivity::rereadFamilyFromCard(ManifestFamily& family) {
   sdFontSystem.refreshRegistry();
-  family.installed = fontInstaller_.isFamilyInstalled(str(family.name));
-  family.hasUpdate = family.installed && hasMissingOrChangedFile(family);
+  readInstalledState(family);
   if (!family.installed) fontInstaller_.removeEmptyFamilyDir(str(family.name));
 }
 
@@ -1093,8 +1097,7 @@ bool FontDownloadActivity::appendExtraFamilies(const char* const* groupTags, con
       files_[fileEntryCount_++] = file;
       family.totalSize += file.size;
     }
-    family.installed = fontInstaller_.isFamilyInstalled(entry.name);
-    family.hasUpdate = family.installed && hasMissingOrChangedFile(family);
+    readInstalledState(family);
     if (!add(family)) return false;
   }
 
@@ -1212,8 +1215,7 @@ void FontDownloadActivity::onDeleteConfirmationResult(const ActivityResult& resu
     errorMessage_ = tr(STR_DICT_WRITE_FAILED);
   } else {
     sdFontSystem.refreshRegistry();
-    family.installed = false;
-    family.hasUpdate = false;
+    readInstalledState(family);  // a loose file with the same name can be left
     // Unlike the other family_ mutations, this one stays in FAMILY_LIST (no
     // state_ transition to hang the rebuild off), so it must set the flag
     // directly.
@@ -1377,11 +1379,8 @@ void FontDownloadActivity::activateSelected() {
 }
 
 void FontDownloadActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
   // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
 
   if (state_ == FAMILY_LIST && filteredIndices_.empty()) {
     screen.centeredText(tr(STR_NO_FONTS_AVAILABLE), screen.theme().bodyText);
@@ -1393,7 +1392,7 @@ void FontDownloadActivity::buildScreen(UiScreen& screen) {
     rowsDirty_ = false;
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;

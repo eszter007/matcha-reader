@@ -92,6 +92,18 @@ TEST_F(ReaderImagePageTest, APageWithoutGraysQueuesNothing) {
   EXPECT_TRUE(ReaderImagePage::hasGrayTones("mono.png"));
 }
 
+TEST_F(ReaderImagePageTest, APageDrawnElsewhereGetsItsGraysToo) {
+  images.queueGrays(PAGE, /*grayTones=*/true);
+  EXPECT_TRUE(images.requestQueued(PAGE));
+  EXPECT_EQ(refine(), "page " + PLANES + " gray B resync");
+  images.queueGrays(PAGE, /*grayTones=*/false);
+  EXPECT_FALSE(images.pending());
+  fake.decodeFailed = true;  // the page must be drawn again
+  images.queueGrays(PAGE, /*grayTones=*/false);
+  EXPECT_TRUE(images.requestQueued(PAGE));
+  EXPECT_FALSE(images.takeRequest(PAGE));
+}
+
 TEST_F(ReaderImagePageTest, APressEndsTheRefineAndForgetsIt) {
   show({});
   EXPECT_TRUE(images.cancel());

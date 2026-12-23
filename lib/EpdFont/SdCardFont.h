@@ -147,17 +147,6 @@ class SdCardFont {
   // True once after a loaded font first hits a corrupt glyph entry, so the UI can tell the user.
   static bool takeCorruptGlyphNotice() { return corruptGlyphNotice_.exchange(false); }
 
-  struct Stats {
-    uint32_t prewarmTotalMs = 0;
-    uint32_t sdReadTimeMs = 0;
-    uint32_t seekCount = 0;
-    uint32_t uniqueGlyphs = 0;
-    uint32_t bitmapBytes = 0;
-  };
-  void logStats(const char* label = "SDCF");
-  void resetStats();
-  const Stats& getStats() const { return stats_; }
-
   // Content hash of the file header + style TOC entries + shaping blobs (computed during load).
   // Used to generate deterministic font IDs for section cache invalidation.
   uint32_t contentHash() const { return contentHash_; }
@@ -430,7 +419,6 @@ class SdCardFont {
   // advance table for styleIdx, preserving sort order; cap-truncates the tail.
   void mergeIntoAdvanceTable(uint8_t styleIdx, const AdvanceEntry* sortedNew, uint32_t newCount);
 
-  Stats stats_;
   uint32_t contentHash_ = 0;
   uint32_t fileSize_ = 0;  // bounds glyph bitmap offsets (glyphEntryValid)
   uint8_t corruptGlyphsLogged_ = 0;
@@ -528,15 +516,14 @@ class SdCardFont {
                                                       bool& metadataOnly);
   static void buildMiniIntervals(PerStyle& s, const CpGlyphMapping* mappings, uint32_t validCount);
   bool readMiniGlyphs(HalFile& file, PerStyle& s, uint8_t styleIdx, const CpGlyphMapping* mappings,
-                      const uint32_t* readOrder, uint32_t validCount, uint32_t& seekCount);
+                      const uint32_t* readOrder, uint32_t validCount);
   // TooLarge: the style's mini data is freed.
   // MetadataFreed: the bitmap is reserved, but the glyph metadata is gone and the file closed; prewarm again.
   enum class ArenaStatus : uint8_t { Ready, TooLarge, MetadataFreed };
   // Frees `readOrder` before the bitmap grows, so the caller may have to rebuild it.
   ArenaStatus prepareMiniBitmap(HalFile& file, PerStyle& s, uint8_t styleIdx, std::unique_ptr<uint32_t[]>& readOrder,
                                 uint32_t totalBitmapSize);
-  bool readMiniBitmaps(HalFile& file, PerStyle& s, uint8_t styleIdx, const uint32_t* readOrder, uint32_t validCount,
-                       uint32_t& seekCount);
+  bool readMiniBitmaps(HalFile& file, PerStyle& s, uint8_t styleIdx, const uint32_t* readOrder, uint32_t validCount);
   void publishMiniData(PerStyle& s, uint8_t styleIdx, bool withKernLig);
 
   // Global helpers

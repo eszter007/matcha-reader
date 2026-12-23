@@ -170,6 +170,14 @@ void ActivityManager::loop() {
     if (auto* reader = foregroundReader(); reader && (mappedInput.wasAnyPressed() || mappedInput.wasTouchActivity())) {
       reader->interruptBackgroundWork();
     }
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+    // Reading screens only.
+    if (SETTINGS.edgeLightSwipes && mappedInput.hasTouch() && Frontlight.present() && foregroundReader()) {
+      edgeLightSlide.update(mappedInput, renderer);
+    } else {
+      edgeLightSlide.cancel(mappedInput);
+    }
+#endif
     if (currentActivity->kind() != ScreenKind::Home && mappedInput.wasHomeGesture()) {
       if (currentActivity->handleHomeGesture()) {
         return;
@@ -216,6 +224,12 @@ void ActivityManager::loop() {
     // cppcheck-suppress knownConditionTrueFalse ; activity callbacks above can set pendingAction
     if (pendingAction == PendingAction::None) currentActivity->loop();
   }
+
+#if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
+  // A screen change or sleep ends a slide in progress and saves its level,
+  // including a change the activity requested in this pass.
+  if (pendingAction != PendingAction::None) edgeLightSlide.cancel(mappedInput);
+#endif
 
   while (pendingAction != PendingAction::None) {
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown

@@ -48,6 +48,9 @@ class ReaderImagePage {
   void present(const Spec& spec, const CallRef<void>& drawPage, const CallRef<void>& drawPlanes,
                const CallRef<bool>& wantsGray, const Refresh& refresh);
 
+  // Render task: the page is on the glass in B/W. Queues its grays if it has any, or the redraw after a failed
+  // decode. present() does this itself; for a page drawn without it.
+  void queueGrays(uint32_t key, bool grayTones);
   // The page whose grays are queued, or NONE.
   uint32_t queued() const { return queuedKey.load(std::memory_order_relaxed); }
   // Main loop: the queued page has rested. False when a press or a render came first; otherwise the

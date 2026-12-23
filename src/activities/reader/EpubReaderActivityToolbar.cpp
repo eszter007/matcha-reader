@@ -24,6 +24,7 @@
 #include "ReaderToolbarUi.h"
 #include "ReaderUtils.h"
 #include "SdCardFontSystem.h"
+#include "SettingLabels.h"
 #include "activities/ActivityManager.h"
 #include "activities/settings/TextSettingsActivity.h"
 #include "util/GeminiConfig.h"
@@ -1065,13 +1066,10 @@ std::string EpubReaderActivity::moreRowName(int row) const {
 
 std::string EpubReaderActivity::moreRowValue(int row) const {
   using MA = EpubReaderMenuActivity::MenuAction;
-  static constexpr StrId kOrient[] = {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW, StrId::STR_ORIENTATION_INVERTED,
-                                      StrId::STR_LANDSCAPE_CCW};
-  static_assert(std::size(kOrient) == CrossPointSettings::ORIENTATION_COUNT, "orientation labels");
   if (row < 0 || row >= static_cast<int>(moreItems.size())) return "";
   switch (moreItems[row].action) {
     case MA::ROTATE_SCREEN:
-      return I18N.get(kOrient[SETTINGS.orientation % CrossPointSettings::ORIENTATION_COUNT]);
+      return I18N.get(ORIENTATION_IDS[SETTINGS.orientation % CrossPointSettings::ORIENTATION_COUNT]);
     case MA::AUTO_PAGE_TURN:
       return (autoTurnOption == 0 || autoTurnOption >= static_cast<int>(AutoPageTurn::OPTION_COUNT))
                  ? std::string(tr(STR_STATE_OFF))

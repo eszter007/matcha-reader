@@ -98,6 +98,10 @@ A listing the device cannot finish (low memory, a folder that does not open)
 ends without the closing `]`. Treat a reply that does not parse as a failed
 request, not as an empty folder.
 
+Without enough memory to start the reply, the device answers
+`503 {"error":"out of memory"}`. The settings, fonts, OPDS, Wi-Fi and reading
+stats lists do the same.
+
 Hidden dotfiles are omitted unless the device setting `showHiddenFiles` is
 enabled. `System Volume Information` and `XTCache` are always hidden and
 protected, in any letter case. Everything else the listing shows can be deleted.

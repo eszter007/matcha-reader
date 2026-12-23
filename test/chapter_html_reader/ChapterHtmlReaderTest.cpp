@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Epub/ParserRules.h"
+#include "Epub/parsers/AnchorTextOffset.h"
 #include "Epub/parsers/ChapterHtmlReader.h"
 #include "test/ScopedTempDir.h"
 
@@ -127,6 +128,21 @@ TEST_F(ChapterHtmlReaderTest, NoSliceEndsInTheProlog) {
   } while (status == Status::More || status == Status::Suspended);
   EXPECT_EQ(status, Status::Done);
   EXPECT_EQ(reader.textOffset(), 1u);
+}
+
+// Links to a <span id> open the page of the first character drawn at or after it.
+TEST_F(ChapterHtmlReaderTest, FindsTheTextOffsetOfAnId) {
+  const std::string path = (dir.path() / "notes.html").string();
+  std::ofstream(path, std::ios::binary)
+      << "<html><head><title>x</title></head><body>ab<span id=\"fn1\">\n <p>c&nbsp;d</p></span>"
+         "<p hidden=\"\">zz<i id=\"gone\"/></p><span id=\"fn2\">\xEF\xBB\xBF"
+         "e</span><span id=\"end\"/></body></html>";
+  EXPECT_EQ(findAnchorTextOffset(path, "fn1"), 4u);
+  EXPECT_EQ(findAnchorTextOffset(path, "fn2"), 8u);
+  EXPECT_EQ(findAnchorTextOffset(path, "gone"), 8u);
+  EXPECT_FALSE(findAnchorTextOffset(path, "end").has_value());
+  EXPECT_FALSE(findAnchorTextOffset(path, "missing").has_value());
+  EXPECT_FALSE(findAnchorTextOffset(path + ".none", "fn1").has_value());
 }
 
 }  // namespace

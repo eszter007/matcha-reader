@@ -27,8 +27,9 @@ namespace parser_rules {
 inline constexpr size_t MAX_ANCHORS_PER_CHAPTER = 1024;
 
 // Whether the id of a `tag` element is kept as a link target, with `recorded` ids kept so far. Not on a
-// <span>: converters (Kobo KePub, Calibre) put one on every text fragment, thousands per chapter, and they are
-// never link targets. Ids that the table of contents links to are always kept.
+// <span>: converters (Kobo KePub, Calibre) put one on every text fragment, thousands per chapter. The reader looks
+// up a link to one in the chapter's HTML (AnchorTextOffset.h). Ids that the table of contents links to are always
+// kept.
 inline bool keepsAnchor(const char* tag, const char* id, const size_t recorded,
                         const std::vector<std::string>& tocAnchors) {
   return (strcasecmp(tag, "span") != 0 && recorded < MAX_ANCHORS_PER_CHAPTER) ||

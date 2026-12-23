@@ -1,6 +1,7 @@
 #include <Epub/CjkBreaks.h>
 #include <Epub/ParsedText.h>
 #include <Epub/blocks/TextBlock.h>
+#include <Epub/hyphenation/Hyphenator.h>
 #include <GfxRenderer.h>
 #include <gtest/gtest.h>
 
@@ -140,4 +141,12 @@ TEST(EmDashLineBreaking, SpanishParentheticalEmDashBreaksBeforeWordNotBeforePeri
   const auto lines = layout({"hola—dijo—."}, /*hyphenation=*/false, 50);
   const std::vector<std::vector<std::string>> expected{{"hola—"}, {"dijo—."}};
   EXPECT_EQ(wordsOf(lines), expected);
+}
+
+TEST(HyphenatedLayout, DecomposedAccentsBreakLikeComposed) {
+  Hyphenator::setPreferredLanguage("fr", false);
+  const auto composed = layout({"d\u00E9veloppement"}, /*hyphenation=*/true, 72);
+  const auto decomposed = layout({"de\u0301veloppement"}, /*hyphenation=*/true, 72);
+  ASSERT_GT(composed.size(), 1u);
+  EXPECT_EQ(wordsOf(decomposed), wordsOf(composed));
 }
