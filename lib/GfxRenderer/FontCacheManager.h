@@ -45,8 +45,6 @@ class FontCacheManager {
   // per-glyph on-demand SD loader on every page turn.
   void setFallbackSdFont(SdCardFont* font) { fallbackSdFont_ = font; }
   SdCardFont* getFallbackSdFont() const { return fallbackSdFont_; }
-  void logStats(const char* label = "render");
-  void resetStats();
 
   // Scan-mode API: called by GfxRenderer::drawText() during scan pass
   bool isScanning() const;

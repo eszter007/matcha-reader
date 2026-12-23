@@ -9,19 +9,6 @@
 
 #include "ChapterXPathResolver.h"
 #include "Epub/Section.h"
-#include "Epub/VisibleTextUtils.h"
-#include "Epub/htmlEntities.h"
-#include "Utf8.h"
-#include "VisibleTextStreamer.h"
-
-namespace {
-using namespace koreader_sync;
-
-bool streamSpine(const std::shared_ptr<Epub>& epub, int spineIndex, ParagraphStreamer& s) {
-  const auto href = epub->getSpineItem(spineIndex).href;
-  return !href.empty() && epub->readItemContentsToStream(href, s, 1024);
-}
-}  // namespace
 
 SavedProgressPosition ProgressMapper::toSavedProgress(const std::shared_ptr<Epub>& epub,
                                                       const CrossPointPosition& pos) {
@@ -45,12 +32,12 @@ SavedProgressPosition ProgressMapper::toSavedProgress(const std::shared_ptr<Epub
       result.xpath = std::move(paragraphXPath);
     }
   }
-  // Fall back to progress-based XPath, then synthetic progress mapping.
   if (result.xpath.empty()) {
     result.xpath = ChapterXPathResolver::findXPathForProgress(epub, pos.spineIndex, intra);
   }
+  // Reached when the chapter cannot be read or has no text or paragraph to anchor.
   if (result.xpath.empty()) {
-    result.xpath = generateXPath(epub, pos.spineIndex, intra);
+    result.xpath = "/body/DocFragment[" + std::to_string(pos.spineIndex + 1) + "]/body";
   }
   LOG_DBG("PM", "-> Progress: spine=%d page=%d/%d %.2f%% %s", pos.spineIndex, pos.pageNumber, pos.totalPages,
           static_cast<double>(result.percentage * 100), result.xpath.c_str());
@@ -136,17 +123,7 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
   const float clampedPercentage = std::max(0.0f, std::min(1.0f, koPos.percentage));
   const size_t targetBytes = static_cast<size_t>(static_cast<float>(bookSize) * clampedPercentage);
 
-  const int docFrag = parseIndex(koPos.xpath, "/body/DocFragment[");
-  const int xpathP = parseIndex(koPos.xpath, "/p[", true);
-  const int xpathChar = parseCharOffset(koPos.xpath);
-  const int xpathTextNode = parseTextNodeIndex(koPos.xpath);
-  const int xpathSpine = (docFrag >= 1) ? (docFrag - 1) : -1;
-
-  XPathStep xpathSteps[MAX_XPATH_DEPTH];
-  const int xpathStepCount = parseXPathSteps(koPos.xpath, xpathSteps);
-  // Use ancestry mode whenever the XPath has a structured path (always more accurate than global counting).
-  const bool useAncestry = xpathStepCount > 0;
-  const bool useBodyText = !useAncestry && isBodyTextXPath(koPos.xpath);
+  const int xpathSpine = ChapterXPathResolver::spineIndexForXPath(koPos.xpath);
 
   if (xpathSpine >= 0 && xpathSpine < spineCount) {
     result.spineIndex = xpathSpine;
@@ -180,64 +157,17 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
   }
 
   float intra = 0.0f;
-  if (useAncestry) {
-    const auto applyResolvedXPath = [&](const ParagraphStreamer& s) {
-      result.visibleTextOffset =
-          static_cast<uint32_t>(std::min<size_t>(s.getTargetVisChars(), static_cast<size_t>(UINT32_MAX)));
-      result.hasVisibleTextOffset = true;
-      const int pAtMatch = s.getParagraphAtMatch();
-      if (pAtMatch > 0) {
-        result.paragraphIndex = static_cast<uint16_t>(pAtMatch);
-        result.hasParagraphIndex = true;
-      }
-      if (xpathStepCount > 0 && strcasecmp(xpathSteps[xpathStepCount - 1].tag, "li") == 0) {
-        const int liAtMatch = s.getListItemAtMatch();
-        if (liAtMatch > 0) {
-          result.liIndex = static_cast<uint16_t>(liAtMatch);
-          result.hasLiIndex = true;
-        }
-      }
-      const char* anchorId = s.getCapturedAnchorId();
-      if (anchorId) {
-        strncpy(result.xpathAnchorId, anchorId, sizeof(result.xpathAnchorId) - 1);
-      }
-      LOG_DBG("PM", "XPath ancestry(%s[%d])/text()[%d]+%d -> %.1f%% (target=%zu total=%zu p~%d li~%d anchor=%s)",
-              xpathSteps[xpathStepCount - 1].tag, xpathSteps[xpathStepCount - 1].siblingIndex, xpathTextNode, xpathChar,
-              s.progress() * 100, s.getTargetVisChars(), s.getTotalVisChars(), pAtMatch,
-              result.hasLiIndex ? static_cast<int>(result.liIndex) : 0, anchorId ? anchorId : "none");
-    };
-
-    ParagraphStreamer strict(xpathSteps, xpathStepCount, xpathChar, xpathTextNode);
-    if (streamSpine(epub, result.spineIndex, strict) && strict.found()) {
-      applyResolvedXPath(strict);
-    } else {
-      // Some KOReader producers omit an unindexed wrapper from the ancestry
-      // (the compatibility case covered by PR #2777). Retry only after the
-      // structurally exact path fails, allowing the first step at any body depth.
-      ParagraphStreamer relaxed(xpathSteps, xpathStepCount, xpathChar, xpathTextNode, true);
-      if (streamSpine(epub, result.spineIndex, relaxed) && relaxed.found()) {
-        applyResolvedXPath(relaxed);
-      }
-    }
-  } else if (useBodyText) {
-    ParagraphStreamer s(true, xpathChar, xpathTextNode);
-    if (streamSpine(epub, result.spineIndex, s) && s.found()) {
-      result.visibleTextOffset =
-          static_cast<uint32_t>(std::min<size_t>(s.getTargetVisChars(), static_cast<size_t>(UINT32_MAX)));
-      result.hasVisibleTextOffset = true;
-      LOG_DBG("PM", "XPath body/text()[%d]+%d -> offset=%u", xpathTextNode, xpathChar, result.visibleTextOffset);
-    }
-  } else if (xpathP > 0) {
-    ParagraphStreamer s(xpathP, xpathChar, xpathTextNode);
-    if (streamSpine(epub, result.spineIndex, s) && s.found()) {
-      result.visibleTextOffset =
-          static_cast<uint32_t>(std::min<size_t>(s.getTargetVisChars(), static_cast<size_t>(UINT32_MAX)));
-      result.hasVisibleTextOffset = true;
-      LOG_DBG("PM", "XPath p[%d]/text()[%d]+%d -> %.1f%% (target=%zu total=%zu)", xpathP, xpathTextNode, xpathChar,
-              s.progress() * 100, s.getTargetVisChars(), s.getTotalVisChars());
-    }
+  if (const auto located = ChapterXPathResolver::findVisibleTextOffsetForXPath(epub, result.spineIndex, koPos.xpath)) {
+    result.visibleTextOffset = located->visibleTextOffset;
+    result.hasVisibleTextOffset = true;
+    result.paragraphIndex = located->paragraphIndex;
+    result.hasParagraphIndex = located->paragraphIndex > 0;
+    result.liIndex = located->listItemIndex;
+    result.hasLiIndex = located->listItemIndex > 0;
+    strncpy(result.xpathAnchorId, located->anchorId.c_str(), sizeof(result.xpathAnchorId) - 1);
   }
-  if (!result.hasVisibleTextOffset && xpathSpine >= 0 && xpathSpine < spineCount && isChapterStartXPath(koPos.xpath)) {
+  if (!result.hasVisibleTextOffset && xpathSpine >= 0 && xpathSpine < spineCount &&
+      ChapterXPathResolver::isChapterStart(koPos.xpath)) {
     // Only fall back to "chapter start" when no intra-chapter offset was resolved above --
     // otherwise a resolved deep position (e.g. body/div[3]/text().0) would be clobbered to page 0.
     result.visibleTextOffset = 0;
@@ -246,8 +176,7 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
   }
   if (result.hasVisibleTextOffset) {
     Section tempSection(epub, result.spineIndex, renderer);
-    const bool imageAnchor = useAncestry && (strcasecmp(xpathSteps[xpathStepCount - 1].tag, "img") == 0 ||
-                                             strcasecmp(xpathSteps[xpathStepCount - 1].tag, "image") == 0);
+    const bool imageAnchor = ChapterXPathResolver::targetsImage(koPos.xpath);
     if (const auto offsetPage = tempSection.getPageForVisibleTextOffset(result.visibleTextOffset, imageAnchor)) {
       result.pageNumber = *offsetPage;
       result.totalPages = std::max(result.totalPages, result.pageNumber + 1);
@@ -326,19 +255,4 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
     }
   }
   return result;
-}
-
-std::string ProgressMapper::generateXPath(const std::shared_ptr<Epub>& epub, int spineIndex, float intra) {
-  const std::string base = "/body/DocFragment[" + std::to_string(spineIndex + 1) + "]/body";
-  if (intra <= 0.0f) return base;
-
-  size_t spineSize = 0;
-  const auto href = epub->getSpineItem(spineIndex).href;
-  if (href.empty() || !epub->getItemSize(href, &spineSize) || spineSize == 0) return base;
-
-  ParagraphStreamer s(static_cast<size_t>(spineSize * std::min(intra, 1.0f)));
-  if (!streamSpine(epub, spineIndex, s)) return base;
-
-  const int p = s.paragraphCount();
-  return (p > 0) ? base + "/p[" + std::to_string(p) + "]" : base;
 }

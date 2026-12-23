@@ -55,16 +55,21 @@ const char* pluginContentType(const String& file) {
 
 }  // namespace
 
-bool CrossPointWebServer::readJsonBody(JsonDocument& out) const {
+bool CrossPointWebServer::readJsonBody(JsonDocument& out, const ErrorFormat format) const {
+  const bool text = format == ErrorFormat::Text;
   if (!server->hasArg("plain")) {
-    server->send(400, "application/json", "{\"error\":\"missing body\"}");
+    server->send(400, text ? "text/plain" : "application/json",
+                 text ? "Missing JSON body" : "{\"error\":\"missing body\"}");
     return false;
   }
-  if (deserializeJson(out, server->arg("plain")) != DeserializationError::Ok) {
+  const DeserializationError err = deserializeJson(out, server->arg("plain"));
+  if (!err) return true;
+  if (text) {
+    server->send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
+  } else {
     server->send(400, "application/json", "{\"error\":\"bad json\"}");
-    return false;
   }
-  return true;
+  return false;
 }
 
 void CrossPointWebServer::sendJson(const JsonDocument& doc) const {

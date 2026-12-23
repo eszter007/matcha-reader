@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+using BmpConvertCancelFn = bool (*)(void* ctx);
+
 class Epub {
  public:
   struct SpineItem {
@@ -25,7 +27,9 @@ class Epub {
     return {"chapter" + std::to_string(spineIndex) + ".xhtml"};
   }
 
-  bool readItemContentsToStream(const std::string& itemHref, Print& out, const size_t chunkSize, bool = false) const {
+  bool readItemContentsToStream(const std::string& itemHref, Print& out, const size_t chunkSize,
+                                const bool allowEarlyStop = false, const BmpConvertCancelFn shouldCancel = nullptr,
+                                void* cancelCtx = nullptr) const {
     for (int spineIndex = 0; spineIndex < getSpineItemsCount(); spineIndex++) {
       if (itemHref != getSpineItem(spineIndex).href) {
         continue;
@@ -34,8 +38,9 @@ class Epub {
       const auto& contents = spineContents[spineIndex];
       size_t offset = 0;
       while (offset < contents.size()) {
+        if (shouldCancel && shouldCancel(cancelCtx)) return false;
         const size_t size = std::min(chunkSize, contents.size() - offset);
-        out.write(reinterpret_cast<const uint8_t*>(contents.data() + offset), size);
+        if (out.write(reinterpret_cast<const uint8_t*>(contents.data() + offset), size) != size) return allowEarlyStop;
         offset += size;
       }
       return true;

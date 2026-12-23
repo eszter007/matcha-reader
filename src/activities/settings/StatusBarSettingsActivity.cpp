@@ -9,6 +9,7 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "SettingLabels.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
@@ -54,21 +55,11 @@ const StrId menuNames[FULL_MENU_ITEMS] = {
 constexpr int TIME_LEFT_ITEMS = 3;
 const StrId timeLeftNames[TIME_LEFT_ITEMS] = {StrId::STR_CHAPTER, StrId::STR_BOOK, StrId::STR_HIDE};
 
-constexpr int PROGRESS_BAR_ITEMS = 3;
-const StrId progressBarNames[PROGRESS_BAR_ITEMS] = {StrId::STR_BOOK, StrId::STR_CHAPTER, StrId::STR_HIDE};
-
-constexpr int PROGRESS_BAR_THICKNESS_ITEMS = 3;
-const StrId progressBarThicknessNames[PROGRESS_BAR_THICKNESS_ITEMS] = {
-    StrId::STR_PROGRESS_BAR_THIN, StrId::STR_PROGRESS_BAR_MEDIUM, StrId::STR_PROGRESS_BAR_THICK};
-
-constexpr int TITLE_ITEMS = 3;
-const StrId titleNames[TITLE_ITEMS] = {StrId::STR_BOOK, StrId::STR_CHAPTER, StrId::STR_HIDE};
-
-constexpr int XTC_STATUS_BAR_ITEMS = 3;
-const StrId xtcStatusBarNames[XTC_STATUS_BAR_ITEMS] = {StrId::STR_HIDE, StrId::STR_BOTTOM, StrId::STR_TOP};
-
+constexpr int PROGRESS_BAR_ITEMS = CrossPointSettings::STATUS_BAR_PROGRESS_BAR_COUNT;
+constexpr int PROGRESS_BAR_THICKNESS_ITEMS = CrossPointSettings::STATUS_BAR_PROGRESS_BAR_THICKNESS_COUNT;
+constexpr int TITLE_ITEMS = CrossPointSettings::STATUS_BAR_TITLE_COUNT;
+constexpr int XTC_STATUS_BAR_ITEMS = CrossPointSettings::XTC_STATUS_BAR_MODE_COUNT;
 constexpr int STATUS_BAR_CLOCK_ITEMS = CrossPointSettings::STATUS_BAR_CLOCK_MODE_COUNT;
-const StrId statusBarClockNames[STATUS_BAR_CLOCK_ITEMS] = {StrId::STR_HIDE, StrId::STR_DIR_RIGHT, StrId::STR_DIR_LEFT};
 
 const int verticalPreviewTextPadding = 40;
 }  // namespace
@@ -154,21 +145,21 @@ void StatusBarSettingsActivity::handleSelection() {
                        });
       return;
     case ITEM_PROGRESS_BAR:
-      optionPopup.show(StrId::STR_PROGRESS_BAR, progressBarNames, PROGRESS_BAR_ITEMS, SETTINGS.statusBarProgressBar,
+      optionPopup.show(StrId::STR_PROGRESS_BAR, PROGRESS_BAR_IDS, PROGRESS_BAR_ITEMS, SETTINGS.statusBarProgressBar,
                        [this](int idx) {
                          SETTINGS.statusBarProgressBar = idx;
                          SETTINGS.saveToFile();
                        });
       return;
     case ITEM_PROGRESS_BAR_THICKNESS:
-      optionPopup.show(StrId::STR_PROGRESS_BAR_THICKNESS, progressBarThicknessNames, PROGRESS_BAR_THICKNESS_ITEMS,
+      optionPopup.show(StrId::STR_PROGRESS_BAR_THICKNESS, PROGRESS_BAR_THICKNESS_IDS, PROGRESS_BAR_THICKNESS_ITEMS,
                        SETTINGS.statusBarProgressBarThickness, [this](int idx) {
                          SETTINGS.statusBarProgressBarThickness = idx;
                          SETTINGS.saveToFile();
                        });
       return;
     case ITEM_TITLE:
-      optionPopup.show(StrId::STR_TITLE, titleNames, TITLE_ITEMS, SETTINGS.statusBarTitle, [this](int idx) {
+      optionPopup.show(StrId::STR_TITLE, STATUS_BAR_TITLE_IDS, TITLE_ITEMS, SETTINGS.statusBarTitle, [this](int idx) {
         SETTINGS.statusBarTitle = idx;
         SETTINGS.saveToFile();
       });
@@ -177,7 +168,7 @@ void StatusBarSettingsActivity::handleSelection() {
       SETTINGS.statusBarBattery = (SETTINGS.statusBarBattery + 1) % 2;
       break;
     case ITEM_XTC_STATUS_BAR:
-      optionPopup.show(StrId::STR_XTC_STATUS_BAR, xtcStatusBarNames, XTC_STATUS_BAR_ITEMS, SETTINGS.xtcStatusBarMode,
+      optionPopup.show(StrId::STR_XTC_STATUS_BAR, XTC_STATUS_BAR_IDS, XTC_STATUS_BAR_ITEMS, SETTINGS.xtcStatusBarMode,
                        [this](int idx) {
                          SETTINGS.xtcStatusBarMode = idx;
                          SETTINGS.saveToFile();
@@ -221,17 +212,17 @@ std::string StatusBarSettingsActivity::rowValueText(const int index) {
     case ITEM_CHARACTER_COUNT:
       return I18N.get(timeLeftNames[SETTINGS.statusBarCharCount]);
     case ITEM_PROGRESS_BAR:
-      return I18N.get(progressBarNames[SETTINGS.statusBarProgressBar]);
+      return I18N.get(PROGRESS_BAR_IDS[SETTINGS.statusBarProgressBar]);
     case ITEM_PROGRESS_BAR_THICKNESS:
-      return I18N.get(progressBarThicknessNames[SETTINGS.statusBarProgressBarThickness]);
+      return I18N.get(PROGRESS_BAR_THICKNESS_IDS[SETTINGS.statusBarProgressBarThickness]);
     case ITEM_TITLE:
-      return I18N.get(titleNames[SETTINGS.statusBarTitle]);
+      return I18N.get(STATUS_BAR_TITLE_IDS[SETTINGS.statusBarTitle]);
     case ITEM_BATTERY:
       return SETTINGS.statusBarBattery ? tr(STR_SHOW) : tr(STR_HIDE);
     case ITEM_XTC_STATUS_BAR:
-      return I18N.get(xtcStatusBarNames[SETTINGS.xtcStatusBarMode]);
+      return I18N.get(XTC_STATUS_BAR_IDS[SETTINGS.xtcStatusBarMode]);
     case ITEM_CLOCK:
-      return I18N.get(statusBarClockNames[SETTINGS.statusBarClock]);
+      return I18N.get(STATUS_BAR_CLOCK_IDS[SETTINGS.statusBarClock]);
     default:
       return tr(STR_HIDE);
   }
@@ -246,9 +237,7 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
   const int statusBarHeight = UITheme::getInstance().getStatusBarHeight();
   const auto previewFooter =
       static_cast<int16_t>(statusBarHeight + verticalPreviewTextPadding + metrics.verticalSpacing);
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight + previewFooter), 0});
-  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
+  screen.setContentMarginFromScreen(fullWidthContentMargin(metrics.buttonHintsHeight + previewFooter));
 
   // rowItems_'s labels/actionValue were set once in onEnter(); only the live
   // value text needs refreshing here, by assigning into the existing
@@ -266,11 +255,10 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
     rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_;
   props.count = static_cast<uint16_t>(visibleItemCount);
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;               // air between the value and the row edge
   applySwitchStyle(props);
   props.labelText = screen.theme().smallText;

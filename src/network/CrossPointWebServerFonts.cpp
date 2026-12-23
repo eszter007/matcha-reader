@@ -64,9 +64,8 @@ void CrossPointWebServer::handleFontList() const {
 
   // Serialize one family at a time: with many families, the whole document plus
   // its serialized copy does not fit in the heap of a DRAM-only board.
-  server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server->send(200, "application/json", "");
   ChunkedReply reply(*server);
+  if (!reply.begin()) return;
   char head[80];
   // Vector (.ttf/.otf) fonts need PSRAM to stay resident; DRAM-only boards
   // only take pre-rendered .cpfont uploads.

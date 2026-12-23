@@ -346,24 +346,25 @@ void EpubReaderActivity::handleMenuRequest(const bool touchMenu) {
 }
 
 bool EpubReaderActivity::handleShortcutButtons(const bool endOfBookMenuOpen) {
+  // The end-of-book menu owns every button while it is up.
+  if (endOfBookMenuOpen) return false;
+
   if (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::CREATE_CLIPPING && mappedInput.wasPowerSingleClick() &&
       !mappedInput.wasReleased(MappedInputManager::Button::Down)) {
     startClipSelection();
     return true;
   }
 
-  // auto [prevTriggered, nextTriggered] = ReaderUtils::detectPageTurn(mappedInput);
-
-  if (!endOfBookMenuOpen && mappedInput.sideActionFired(CrossPointSettings::SIDE_BTN_CREATE_CLIPPING)) {
+  if (mappedInput.sideActionFired(CrossPointSettings::SIDE_BTN_CREATE_CLIPPING)) {
     startClipSelection();
     return true;
   }
 
   // Handle short power button press for footnotes
-  if ((!endOfBookMenuOpen && mappedInput.homeButtonAction() == HomeButtonAction::Footnotes) ||
+  if (mappedInput.homeButtonAction() == HomeButtonAction::Footnotes ||
       (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FOOTNOTES && mappedInput.wasPowerSingleClick() &&
        !gpio.wasReleased(HalGPIO::BTN_DOWN)) ||
-      (!endOfBookMenuOpen && mappedInput.sideActionFired(CrossPointSettings::SIDE_BTN_FOOTNOTES))) {
+      mappedInput.sideActionFired(CrossPointSettings::SIDE_BTN_FOOTNOTES)) {
     toggleFootnotes();
     return true;
   }

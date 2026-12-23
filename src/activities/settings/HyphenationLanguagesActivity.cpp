@@ -86,19 +86,12 @@ void HyphenationLanguagesActivity::confirmRemove(const Row& row) {
 }
 
 void HyphenationLanguagesActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight),
-      static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
-      static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height)), static_cast<int16_t>(safe.x)});
-  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
+  screen.setContentMarginFromScreen(safeAreaContentMargin(renderer));
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = items.data();
   props.count = static_cast<uint16_t>(items.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncListViewport(screen, props);

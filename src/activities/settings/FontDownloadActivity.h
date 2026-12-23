@@ -200,6 +200,8 @@ class FontDownloadActivity final : public UiListActivity {
   // After a failed download or delete: keeps every font file that is left, reads the family's
   // state again from the card and removes its folder if no font is left.
   void rereadFamilyFromCard(ManifestFamily& family);
+  // Sets installed, loose and hasUpdate from the font registry.
+  void readInstalledState(ManifestFamily& family) const;
   bool showDownloadAllRow() const;
   bool showUpdateAllRow() const;
   int specialRowCount() const;

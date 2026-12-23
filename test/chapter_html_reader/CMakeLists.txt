@@ -1,5 +1,6 @@
 add_executable(ChapterHtmlReaderTest
   ChapterHtmlReaderTest.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/AnchorTextOffset.cpp
   ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlReader.cpp
   ${REPO_ROOT}/lib/Epub/Epub/htmlEntities.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp

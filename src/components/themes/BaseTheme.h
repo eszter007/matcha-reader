@@ -69,12 +69,6 @@ struct ThemeMetrics {
   int headerSidePadding;    // title text inset
   int headerUnderlineSize;  // bottom rule thickness (Lyra), 0 = none
   int headerTitleAlign;     // 0 = left, 1 = center, 2 = right (fui::TextAlign order)
-  int headerBatterySide;    // 0 = right edge, 1 = left edge
-  // Header status positioning is shared across built-in themes.
-  // These legacy metrics no longer determine clock visibility or placement.
-  bool headerShowsClock = true;
-  // Ignored: the clock stays in the top-left corner until a user setting exists.
-  bool headerClockCentered = false;
   int menuRowHeight;
   int menuSpacing;
 
@@ -107,7 +101,6 @@ struct ThemeMetrics {
   bool keyboardCenteredText;
   int keyboardVerticalOffset;
   int keyboardTextFieldWidthPercent;
-  int keyboardWidthPercent;
 
   float popupTopOffsetRatio;
   int popupMarginX;
@@ -199,9 +192,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .headerSidePadding = 18,
                                  .headerUnderlineSize = 0,
                                  .headerTitleAlign = 1,  // centered
-                                 .headerBatterySide = 0,
-                                 // Corner clock: a centered clock would collide with the centered title.
-                                 .headerClockCentered = false,
                                  .menuRowHeight = 45,
                                  .menuSpacing = 8,
                                  .tabSpacing = 10,
@@ -225,7 +215,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .keyboardCenteredText = false,
                                  .keyboardVerticalOffset = -13,
                                  .keyboardTextFieldWidthPercent = 85,
-                                 .keyboardWidthPercent = 94,
                                  .popupTopOffsetRatio = 0.075f,
                                  .popupMarginX = 15,
                                  .popupMarginY = 15,

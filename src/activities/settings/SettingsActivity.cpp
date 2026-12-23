@@ -170,7 +170,7 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
     case ControlsGroup::Touch:
       return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
              field == &CrossPointSettings::tiltPageTurn || field == &CrossPointSettings::previousPageGesture ||
-             field == &CrossPointSettings::showReaderMenu;
+             field == &CrossPointSettings::showReaderMenu || field == &CrossPointSettings::edgeLightSwipes;
     case ControlsGroup::Root:
       return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
              !belongsToControlsGroup(setting, ControlsGroup::Front) &&
@@ -630,9 +630,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
   // Pages with a help line (settingHelp) keep a band free for it.
   const bool hasHelp = subCategory == StrId::STR_DICTIONARY_SETTINGS || subCategory == StrId::STR_CAT_LIGHT_SCHEDULE;
   const int helpBand = hasHelp ? SettingRowEditor::helpBandHeight(renderer) : 0;
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight + helpBand), 0});
-  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
+  screen.setContentMarginFromScreen(fullWidthContentMargin(metrics.buttonHintsHeight + helpBand));
 
   // rowItems_ (label/actionValue) was built by rebuildRowItems(); only the
   // live value text needs refreshing here, by assigning into the existing
@@ -661,11 +659,10 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     }
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;               // air between the value and the row edge
   applySwitchStyle(props);            // pill switches, as everywhere else
   // Touch uses the standard list sizing, as in Bluetooth; buttons keep compact labels.

@@ -117,6 +117,7 @@ bool SettingRowEditor::launchSharedAction(const SettingAction action) {
   auto rebuildOnReturn = [this](const ActivityResult&) { host.commitSettingChange(nullptr); };
 
   switch (action) {
+#if FREEINK_CAP_TOUCH  // the touch controller reports the Home key
     case SettingAction::HomeButton: {
       // Activities must outlive this call and are owned by the activity stack.
       auto next = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
@@ -127,6 +128,7 @@ bool SettingRowEditor::launchSharedAction(const SettingAction action) {
       activity.startActivityForResult(std::move(next), [this](const ActivityResult&) { activity.requestUpdate(); });
       return true;
     }
+#endif
     case SettingAction::RemapFrontButtons:
       open(makeUniqueNoThrow<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
       return true;

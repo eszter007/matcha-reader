@@ -29,10 +29,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .headerSidePadding = 18,
                                  .headerUnderlineSize = 0,
                                  .headerTitleAlign = 0,  // left
-                                 .headerBatterySide = 0,
-                                 // The header clock always stays in Lyra's top-left slot; RoundedRaff
-                                 // keeps its own title styling below that slot.
-                                 .headerShowsClock = true,
                                  .menuRowHeight = 42,  // not authoritative: getMenuRowHeight() derives the drawn height
                                  .menuSpacing = 6,
                                  .tabSpacing = 10,
@@ -62,7 +58,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .keyboardCenteredText = false,
                                  .keyboardVerticalOffset = 0,
                                  .keyboardTextFieldWidthPercent = 85,
-                                 .keyboardWidthPercent = 94,
                                  .popupTopOffsetRatio = 0.12f,
                                  .popupMarginX = 20,
                                  .popupMarginY = 14,

@@ -42,6 +42,31 @@
 // The lambdas marked NO_LOCK_CHECK in this file are handed on through CallRef, where Clang cannot see that
 // the lock is held. They run before the method that makes them returns.
 
+namespace {
+// Images: Black & White draws them as a dot pattern in the B/W pass, and text keeps its usual anti-aliasing. Night
+// Mode does the same on panels that skip the gray pass after an inverted page: an image would keep only its B/W
+// base, where both grays are black.
+class ImageDither {
+ public:
+  explicit ImageDither(GfxRenderer& renderer)
+      : on(SETTINGS.imageRendering == CrossPointSettings::IMAGES_DISPLAY_BW ||
+           (display.isInverted() && !renderer.grayscaleCapabilities().supported())),
+        renderer(renderer),
+        before(renderer.imagesDitheredInBw()) {
+    renderer.setDitherImagesInBw(on);
+  }
+  ~ImageDither() { renderer.setDitherImagesInBw(before); }
+  ImageDither(const ImageDither&) = delete;
+  ImageDither& operator=(const ImageDither&) = delete;
+
+  const bool on;
+
+ private:
+  GfxRenderer& renderer;
+  const bool before;
+};
+}  // namespace
+
 // TODO: Failure handling
 void EpubReaderActivity::render(RenderLock&& lock) {
   // Recorded on every exit, after any vertical build this render starts has set its flag.
@@ -256,6 +281,7 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalImagePage(
   struct PxcSlotGuard {
     ~PxcSlotGuard() { ImageBlock::releaseRenderCache(); }
   } pxcSlotGuard;
+  const ImageDither dither(renderer);
 
   // NOT releasing font memory here: measured, it returns ~2.7KB (and 0 when the caches are
   // already cold), nowhere near the ~65KB the slot's gate needs, while costing a glyph and
@@ -296,7 +322,7 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalImagePage(
     drawImagePage();
     renderStatusBar();
   };
-  const auto wantsGray = [&] { return ReaderImagePage::hasGrayTones(vpage.imagePath); };
+  const auto wantsGray = [&] { return !dither.on && ReaderImagePage::hasGrayTones(vpage.imagePath); };
   imagePage_.present(spec, CallRef<void>(drawPage), CallRef<void>(drawImagePage), CallRef<bool>(wantsGray),
                      {pagesUntilFullRefresh, forcedRefreshPending});
   return {.picturesShown = true, .refreshRunning = refreshRunning};
@@ -304,6 +330,7 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalImagePage(
 
 EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalTextPage(const VerticalPage& vpage) {
   const bool hasImages = VerticalTextBlock(vpage).hasImages();
+  const ImageDither dither(renderer);
   ShownVerticalPage shown;
   ReaderImagePage::Spec spec;
   spec.key = imageRefineKey(verticalSection->currentPage);
@@ -324,7 +351,7 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalTextPage(c
     const auto drawPlanes = [&]() NO_LOCK_CHECK {
       renderVerticalPageBody(vpage, /*glyphsAlreadyWarm=*/true, /*imagesOnly=*/!SETTINGS.textAntiAliasing);
     };
-    const auto wantsGray = [] { return true; };
+    const auto wantsGray = [&] { return !dither.on || SETTINGS.textAntiAliasing; };
     imagePage_.present(spec, CallRef<void>(drawPage), CallRef<void>(drawPlanes), CallRef<bool>(wantsGray),
                        {pagesUntilFullRefresh, forcedRefreshPending});
     ImageBlock::releaseRenderCache();
@@ -845,15 +872,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     tapText_.record(renderer, *page, fontId, orientedMarginTop, orientedMarginLeft, !useFurigana());
   times.prewarm = millis();
 
-  // Black & White images: the page turns as plain B/W, images dither in the
-  // B/W pass and text keeps its usual anti-aliasing.
-  const bool imageGrayscale = SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW;
-  struct DitherScope {
-    GfxRenderer& renderer;
-    ~DitherScope() { renderer.setDitherImagesInBw(false); }
-  } ditherScope{renderer};
-  renderer.setDitherImagesInBw(!imageGrayscale);
-  const bool pageHasImages = imageGrayscale && page->hasImages();
+  const ImageDither dither(renderer);
+  const bool pageHasImages = !dither.on && page->hasImages();
   // Images keep every gray level on panels that otherwise render the text
   // overlay with fewer.
   struct FullToneScope {
@@ -1009,6 +1029,7 @@ void EpubReaderActivity::showHorizontalTextPage(const PlacedPage& at, const bool
 
 void EpubReaderActivity::renderVerticalPageBody(const VerticalPage& vpage, const bool glyphsAlreadyWarm,
                                                 const bool imagesOnly) {
+  const ImageDither dither(renderer);
   if (!imagesOnly && !glyphsAlreadyWarm) glyphWarm_.load(vpage, effectiveReaderFontId());
   // Same origin derivation as render(): vertical text only needs the top-left corner, but
   // getOrientedViewableTRBL fills all four edges -- right/bottom are intentionally unused here.
@@ -1362,6 +1383,7 @@ bool EpubReaderActivity::repaintPageForPanel() {
     if (restorePageSnapshot()) {
       drew = true;
     } else if (const auto page = section->loadPage(section->currentPage)) {
+      const ImageDither dither(renderer);
       page->render(renderer, effectiveReaderFontId(), pageLinks_.marginLeft(), pageLinks_.marginTop(), !useFurigana());
       drew = true;
     }

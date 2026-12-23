@@ -2284,9 +2284,6 @@ bool ChapterHtmlSlimParser::startRubyTag(const char* name, const char** atts) {
     rubyStartWordIndex = currentTextBlock ? static_cast<int>(currentTextBlock->size()) : 0;
     rubyHiddenBaseEnd = -1;
     resetRubyCompound();
-    if (currentTextBlock) {
-      currentTextBlock->ensureRubyCapacity();
-    }
     rubyTextBuffer.clear();
     return true;
   }

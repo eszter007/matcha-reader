@@ -362,10 +362,11 @@ FontInstaller::OnCard FontInstaller::familyOnCard(const char* familyName) {
   return top && top.openNextFile() ? OnCard::Missing : OnCard::Unknown;
 }
 
-bool FontInstaller::isFamilyInstalled(const char* familyName) const {
+const SdCardFontFamilyInfo* FontInstaller::findFamily(const char* familyName) const {
   // FAT ignores case: a "literata-ttf" folder is where Literata-TTF installs.
   const auto& families = registry_.getFamilies();
-  return std::any_of(families.begin(), families.end(), [familyName](const SdCardFontFamilyInfo& family) {
+  const auto found = std::find_if(families.begin(), families.end(), [familyName](const SdCardFontFamilyInfo& family) {
     return strcasecmp(family.name.c_str(), familyName) == 0;
   });
+  return found == families.end() ? nullptr : &*found;
 }

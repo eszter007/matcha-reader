@@ -21,9 +21,9 @@ inline bool isNonVisibleElement(const std::string_view name) {
 }
 
 // The subtrees left out of visibleTextOffset: the HTML hidden attribute and the page numbers of the
-// printed book. ChapterHtmlReader produces the offsets for both layouts. The KOSync XPath resolver and
-// the reverse streamer have to agree with it, or an anchor drifts by the length of the skipped text; they do not
-// know the book's CSS and count what display: none hides. Attribute names are case-insensitive in HTML; values are
+// printed book. ChapterHtmlReader produces the offsets for both layouts. The KOSync XPath resolver
+// has to agree with it, or an anchor drifts by the length of the skipped text; it does not
+// know the book's CSS and counts what display: none hides. Attribute names are case-insensitive in HTML; values are
 // compared exactly.
 
 // role="doc-pagebreak" or epub:type="pagebreak".
@@ -50,6 +50,28 @@ inline bool isPageBreak(const char* const* atts) {
   }
   return false;
 }
+
+// Which text counts toward a visible-text offset, for a reader that is not a ChapterHtmlReader. Takes expat's own
+// element names and attributes.
+class Scope {
+ public:
+  void enterElement(const char* name, const char* const* atts) {
+    if (equalsTag(name, "body")) insideBody = true;
+    if (insideBody && (hiddenDepth > 0 || isNonVisibleElement(name) || skipsSubtree(atts))) hiddenDepth++;
+  }
+
+  void leaveElement(const char* name) {
+    if (hiddenDepth > 0) hiddenDepth--;
+    if (equalsTag(name, "body")) insideBody = false;
+  }
+
+  bool inBody() const { return insideBody; }
+  bool counts() const { return insideBody && hiddenDepth == 0; }
+
+ private:
+  bool insideBody = false;
+  uint16_t hiddenDepth = 0;
+};
 
 // The reader's character count: every visible codepoint except whitespace. Furigana (<rt>) is
 // left out by the callers.

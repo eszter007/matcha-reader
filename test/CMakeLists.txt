@@ -33,6 +33,7 @@ target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/EpdFont
+  ${REPO_ROOT}/lib/Fnv1a
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -81,6 +82,7 @@ add_subdirectory(recent_pages)
 add_subdirectory(night_schedule)
 add_subdirectory(opds_feed_error)
 add_subdirectory(html_to_plain_text)
+add_subdirectory(fnv1a)
 add_subdirectory(library_text)
 add_subdirectory(library_format)
 add_subdirectory(library_index_file)
@@ -178,6 +180,7 @@ add_subdirectory(finished_book_folder)
 add_subdirectory(plugin_catalog_paging)
 add_subdirectory(plugin_event_budget)
 add_subdirectory(plugin_fetch_request)
+add_subdirectory(chunked_reply)
 add_subdirectory(font_manifest_reader)
 add_subdirectory(font_upload)
 add_subdirectory(footnote_table)
@@ -187,6 +190,7 @@ add_subdirectory(protected_paths)
 add_subdirectory(webdav_files)
 add_subdirectory(web_path)
 add_subdirectory(ota_version)
+add_subdirectory(edge_light_slide)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)

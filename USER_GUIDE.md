@@ -120,12 +120,13 @@ The X4 Pro and the M5Stack Paper Mono have a built-in light. On the X4 Pro you c
 * **Open the panel:** Swipe down from the top edge of the screen. This works on almost every screen, including Home, Browse Files and a book. Tapping the status bar at the top also opens it.
 * **Adjust the light:** Drag the **Brightness** and **Warmth** sliders. The light changes as you drag.
 * **Turn the light on or off:** Tap the **Light** button in the row of quick buttons, or press **Confirm**. The same row has **Dark**, **Refresh**, **Rotate** and **Touch**, and on devices with Bluetooth a **Bluetooth** button for the page turner. Each icon shows the current state, and a black button means the setting is on. For example, **Dark** shows a moon when dark mode is on and a sun when it is off, and **Rotate** shows the current orientation. With **Touch** off, a tap in the middle of a page no longer opens the reader menu; swipe down from the top edge to turn touch back on.
+* **Slide along the screen edge:** Turn on **Edge Swipes for Light** in **Settings → Controls → Taps and gestures** (off by default). While reading with the light on, slide a finger up or down along the left edge of the screen to change the brightness. On devices with warmth, the right edge changes the warmth. Start away from the top and bottom of the screen.
 * **Use the buttons:** While the panel is open, **Side Up**/**Side Down**, **Left**/**Right** and the page-turn buttons change the brightness. Hold a button to keep changing it. On devices with side buttons on the edge, the upper button always makes the light brighter.
 * **Close the panel:** Swipe up, tap below the panel, or press **Back**.
 * **Quick on/off (X4 Pro only):** Double-click **Power**. This shortcut is **Double click** in **Settings → Controls → Power button** and is set to **Frontlight** by default.
 
 > [!NOTE]
-> The daytime brightness and warmth are not in **[Display Settings](#362-display)** on purpose. The pull-down panel is the only place to change them. The night levels are also in **Light Schedule** below.
+> The daytime brightness and warmth are not in **[Display Settings](#362-display)** on purpose. Change them in the pull-down panel or with the edge swipes above. The night levels are also in **Light Schedule** below.
 
 If the light stays off after the device wakes from sleep, check **Restore Light on Wake** in **Settings → Sleep**. It is on by default. Turn it off if you want the light to stay off after waking until you switch it on yourself. A [Light Schedule](#light-schedule) can still turn it on when a night starts.
 
@@ -402,7 +403,7 @@ any profile of **Settings → Reader → Text Settings**.
 
 - **Refresh Frequency**: How often the whole screen flashes black and white while you read. A full refresh clears the
   faint leftovers of earlier pages (ghosting). Choose every **1**, **5**, **10**, **15** (default) or **30** pages, or
-  **Never**. In manga each panel step counts as a page. On the EEGO A4 the menus follow it too: after that many screen
+  **Never**, which turns these regular full refreshes off. In manga each panel step counts as a page. On the EEGO A4 the menus follow it too: after that many screen
   changes they get one full refresh, because its menus otherwise slowly turn grey.
 
 - **UI Theme**: The look of the menus.
@@ -422,7 +423,8 @@ any profile of **Settings → Reader → Text Settings**.
 - **Light Schedule** (devices with a frontlight): turns the light on dim, and warm where supported, at night, and off
   in the morning. See [Light Schedule](#light-schedule).
 
-- **Night Mode** (off by default): White text on black, on every screen.
+- **Night Mode** (off by default): White text on black, on every screen. On screens that cannot show gray in Night
+  Mode, pictures in EPUB books are drawn as a dot pattern, as with **Images → Black & White**.
 
 - **Show Hidden Files** (off by default): Shows files and folders whose names start with a dot (`.`) in the file
   browser.
@@ -652,6 +654,7 @@ to that book only.
   - **Placeholder**: shows only the picture's description text.
   - **Suppress**: leaves them out.
   - **Black & White**: draws them as a black-and-white dot pattern, so pages with pictures turn as fast as text pages.
+    This also applies to vertical text.
 
 - **Reader Menu Style**: How the reader menu looks: **List** (default), a full-screen list, or **Toolbar**, a dock
   at the bottom of the page.
@@ -674,8 +677,9 @@ The rows are grouped by the control they change. Each one is described further d
   Browser**, **Page turn long press** and **Menu long press**.
 - **Side buttons**: **Upper Side Button in Reader**, **Lower Side Button in Reader** and **Page turn long press**.
   **Page turn long press** is the same setting in both groups.
-- **Taps and gestures**: **Touch Reader Controls**, the page-turn gestures, **Show Reader Menu** and **Tilt Page
-  Turn** (devices with a motion sensor, e.g. the X3).
+- **Taps and gestures**: **Touch Reader Controls**, the page-turn gestures, **Show Reader Menu**,
+  **Edge Swipes for Light** (touch devices with a frontlight) and **Tilt Page Turn** (devices with a motion sensor,
+  e.g. the X3).
 - The other rows, such as **Haptic Feedback** and **Slide Switch** (BOOX Picco), stay directly in Controls.
 
 - **Remap Front Buttons** (button devices, in Front buttons): Choose what each button below the screen does.
@@ -789,6 +793,10 @@ The rows are grouped by the control they change. Each one is described further d
   on devices with a Home key, **Swipe Up**. With **Off** you can still open it by swiping down from the top edge,
   with the Home key, or with a button set to open it.
 
+- **Edge Swipes for Light** (touch devices with a frontlight, off by default): While reading with the light on, slide
+  a finger along the left edge of the screen for brightness and along the right edge for warmth. See
+  [Control Center and frontlight](#control-center-and-frontlight).
+
 - **Tap to look up** (no setting of its own): When neither page direction uses taps, or **Touch Reader Controls** is off, a
   short tap on a word looks it up, and holding a word starts a clipping that you drag out with your finger. Tapping a link still follows it, and
   tapping empty space in the centre opens the reader menu. In the centre, a tap up to a line away from text still
@@ -879,6 +887,8 @@ Good to know:
 - Saved passwords are never shown again. A password field marked **(unchanged)** already has one stored.
 - To keep a stored password while editing, leave the password field empty.
 - You can save a hidden network here. Whether the device can then connect to it depends on the device's own Wi-Fi connection screen.
+- If the **Wi-Fi Networks** card says **Failed to load Wi-Fi networks**, press **Retry**. You can add a network once
+  the list has loaded.
 
 **Insights:** the **Edit Insights** tab of the same web page lists every book with recorded reading time. Pick a book
 to see its reading days, change a day's minutes (0 removes the day), or add a missing day. Your totals,

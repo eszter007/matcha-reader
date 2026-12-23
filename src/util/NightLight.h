@@ -34,12 +34,15 @@ bool refresh();
 // True while the levels are nearer the night pair; brightness and warmth edits then change it.
 bool nightActive();
 
-// While held (the frontlight panel is open), checks leave the levels alone.
+// While held (the frontlight panel is open, or an edge slide sets a level), checks leave the levels alone.
 void holdLevels(bool hold);
 
 // Stores levels picked on the frontlight panel into the night pair when `night`, else the daytime
 // pair, so that the light stays at them even partway through a change. Does not save.
 void saveLevels(uint8_t brightness, uint8_t warmth, bool night);
+// The same for one of the two levels.
+void saveBrightness(uint8_t brightness, bool night);
+void saveWarmth(uint8_t warmth, bool night);
 
 // Value text for the Light Schedule row: "Off", "20:00–06:00", or tonight's sunset and sunrise.
 void formatSummary(char* buf, size_t size);

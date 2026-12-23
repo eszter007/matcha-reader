@@ -172,6 +172,27 @@ class StopTrackingPrint final : public Print {
   Print& output;
 };
 
+// The TXT/MD converter always runs to the end and reports a short write as an error. After an allowed
+// early stop, this drops the rest instead.
+class EarlyStopSink final : public Print {
+ public:
+  EarlyStopSink(Print& out, const bool allowEarlyStop) : out(out), allowEarlyStop(allowEarlyStop) {}
+
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* buffer, size_t size) override {
+    if (stopped) return size;
+    const size_t written = out.write(buffer, size);
+    if (written == size || !allowEarlyStop) return written;
+    stopped = true;
+    return size;
+  }
+
+ private:
+  Print& out;
+  const bool allowEarlyStop;
+  bool stopped = false;
+};
+
 // Drops a present-but-incomplete artifact so the conversion that follows retries instead of
 // inheriting the partial file. Absent paths are a no-op.
 bool bmpCacheIsUsable(const char* moduleName, const std::string& path) {
@@ -1373,13 +1394,14 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
   }
 
   if (Txt::isTxtOrMd(filepath)) {
+    EarlyStopSink sink(out, allowEarlyStop);
     // Through the same cancellation wrapper as a zip entry: background work on a TXT book must
     // stop on a key press just like it does for an EPUB.
     if (shouldCancel) {
-      CancellablePrint cancellable(out, shouldCancel, cancelCtx);
+      CancellablePrint cancellable(sink, shouldCancel, cancelCtx);
       return Txt::streamTxtToHtml(filepath, cancellable);
     }
-    return Txt::streamTxtToHtml(filepath, out);
+    return Txt::streamTxtToHtml(filepath, sink);
   }
 
   const std::string path = FsHelpers::normalisePath(itemHref);

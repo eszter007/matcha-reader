@@ -1,19 +1,16 @@
 #include "BookCharCounts.h"
 
+#include <ChapterXPathResolver.h>
 #include <Epub.h>
 #include <HalStorage.h>
 #include <Logging.h>
-#include <Memory.h>
-#include <VisibleTextStreamer.h>
 
 #include <algorithm>
 #include <cstring>
-#include <new>
 
 namespace {
-// Bump when the counting rules change (VisibleTextUtils::isReadableCodepoint, the streamer's
-// filters): older counts are then discarded instead of trusted.
-constexpr uint8_t kVersion = 2;
+// Bump when the counting rules change (VisibleTextUtils): older counts are then discarded instead of trusted.
+constexpr uint8_t kVersion = 3;
 // version (1) + spine count (2) + book size (4), then 4 bytes per spine.
 constexpr size_t kHeaderSize = 7;
 constexpr int kBlock = 64;
@@ -88,15 +85,5 @@ void BookCharCounts::save(const Epub& epub) {
 
 bool BookCharCounts::count(const std::shared_ptr<Epub>& epub, const int spine, bool (*cancel)(void*), void* ctx,
                            uint32_t& out) {
-  const auto href = epub->getSpineItem(spine).href;
-  if (href.empty()) return false;
-  // A few hundred bytes of scanner state; on the heap, off the loop task's stack.
-  auto streamer = makeUniqueNoThrow<koreader_sync::ParagraphStreamer>(SIZE_MAX);
-  if (!streamer) {
-    LOG_ERR("CHARS", "OOM: streamer");
-    return false;
-  }
-  if (!epub->readItemContentsToStream(href, *streamer, 1024, false, cancel, ctx)) return false;
-  out = streamer->getReadableChars();
-  return true;
+  return ChapterXPathResolver::countReadableChars(epub, spine, cancel, ctx, out);
 }

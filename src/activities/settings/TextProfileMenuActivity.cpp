@@ -28,14 +28,8 @@ int TextProfileMenuActivity::listCount() const { return static_cast<int>(std::si
 const char* TextProfileMenuActivity::headerTitle() const { return tr(STR_TEXT_SETTINGS); }
 
 void TextProfileMenuActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
   // Content: the safe area minus the header band GUI.drawHeader paints.
-  screen.setContentMarginFromScreen(fui::Insets{
-      static_cast<int16_t>(safe.y + metrics.topPadding + metrics.headerHeight),
-      static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
-      static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height)), static_cast<int16_t>(safe.x)});
-  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
+  screen.setContentMarginFromScreen(safeAreaContentMargin(renderer));
   if (items_.empty()) {
     items_.reserve(std::size(MENU_PROFILES));
     for (int i = 0; i < listCount(); i++) {
@@ -45,11 +39,10 @@ void TextProfileMenuActivity::buildScreen(UiScreen& screen) {
       items_.push_back(item);
     }
   }
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = items_.data();
   props.count = static_cast<uint16_t>(items_.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncListViewport(screen, props);

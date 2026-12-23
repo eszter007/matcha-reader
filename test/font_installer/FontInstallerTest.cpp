@@ -147,9 +147,9 @@ TEST_F(FontInstallerTest, AFolderNameInAnotherCaseIsTheSameFamily) {
   fake::reset();
   fake::add("/.fonts/bitter/Bitter_14.cpfont", oldFont);
   ASSERT_TRUE(registry.discover());
-  EXPECT_TRUE(installer.isFamilyInstalled("Bitter"));
-  EXPECT_TRUE(installer.isFamilyInstalled("bitter"));
-  EXPECT_FALSE(installer.isFamilyInstalled("Bitter Pro"));
+  EXPECT_NE(installer.findFamily("Bitter"), nullptr);
+  EXPECT_NE(installer.findFamily("bitter"), nullptr);
+  EXPECT_EQ(installer.findFamily("Bitter Pro"), nullptr);
 }
 TEST_F(FontInstallerTest, AFamilyIsMissingOnlyWhenTheCardReadsTheFontFolder) {
   using OnCard = FontInstaller::OnCard;

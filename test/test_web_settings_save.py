@@ -104,6 +104,8 @@ struct Server {
   void send(int code, const char*, const String&) { status = code; }
 };
 struct CrossPointWebServer {
+  enum class ErrorFormat : uint8_t { Json, Text };
+  bool readJsonBody(JsonDocument& doc, ErrorFormat) const { return !deserializeJson(doc, server->arg("plain")); }
   Server* server;
   void handlePostSettings();
 };

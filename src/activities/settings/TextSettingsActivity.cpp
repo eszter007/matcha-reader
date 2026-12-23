@@ -21,6 +21,7 @@
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
 #include "SdCardFontSystem.h"
+#include "SettingLabels.h"
 #include "TextSettingsPreview.h"
 #include "activities/ActivityManager.h"
 #include "components/UITheme.h"
@@ -66,9 +67,6 @@ constexpr StrId WORD_SPACING_IDS[] = {StrId::STR_SPACING_50_PERCENT,  StrId::STR
                                       StrId::STR_SPACING_100_PERCENT, StrId::STR_SPACING_125_PERCENT,
                                       StrId::STR_SPACING_150_PERCENT, StrId::STR_SPACING_175_PERCENT,
                                       StrId::STR_SPACING_200_PERCENT};
-constexpr StrId CHARACTER_SPACING_IDS[] = {StrId::STR_SPACING_MINUS_2, StrId::STR_SPACING_MINUS_1,
-                                           StrId::STR_SPACING_ZERO, StrId::STR_SPACING_PLUS_1,
-                                           StrId::STR_SPACING_PLUS_2};
 // Furigana picker rows, in display order, and the stored value each one sets.
 constexpr StrId FURIGANA_IDS[] = {StrId::STR_FURIGANA_ALL, StrId::STR_FURIGANA_BOOK, StrId::STR_STATE_OFF};
 constexpr uint8_t FURIGANA_VALUES[] = {CrossPointSettings::FURIGANA_ALL, CrossPointSettings::FURIGANA_BOOK,
@@ -83,8 +81,6 @@ int furiganaRow(const uint8_t value) {
 }
 
 constexpr StrId VERTICAL_TEXT_IDS[] = {StrId::STR_VERTICAL_AUTOMATIC, StrId::STR_STATE_ON, StrId::STR_STATE_OFF};
-constexpr StrId ALIGNMENT_IDS[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
-                                   StrId::STR_BOOK_S_STYLE};
 // A Furigana Size index as the percentage it is labelled with.
 unsigned furiganaSizePercent(const int index) {
   return (ruby::scaleForSize(static_cast<uint8_t>(index)) * 100 + 128) / 256;
@@ -394,11 +390,10 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
     rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;               // air between the value and the row edge
   applySwitchStyle(props);
   // Titles match the value's font size (smallText) so both sides of a row

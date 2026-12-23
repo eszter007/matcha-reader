@@ -108,8 +108,8 @@ class FontInstaller {
   /// does not read: an SD error makes every font look missing.
   static OnCard familyOnCard(const char* familyName);
 
-  /// Check whether a family name already exists in the registry, ignoring case like FAT.
-  bool isFamilyInstalled(const char* familyName) const;
+  /// The installed family with this name, ignoring case like FAT, or nullptr. A registry rescan invalidates it.
+  const SdCardFontFamilyInfo* findFamily(const char* familyName) const;
 
  private:
   const SdCardFontRegistry& registry_;

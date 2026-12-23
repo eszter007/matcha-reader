@@ -120,10 +120,7 @@ void TranslationSettingsActivity::activateIndex(const int index) {
 }
 
 void TranslationSettingsActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                                                static_cast<int16_t>(metrics.buttonHintsHeight), 0});
-  screen.spacer(static_cast<int16_t>(UITheme::gapBelowHeader()));
+  screen.setContentMarginFromScreen(fullWidthContentMargin());
 
   rowValues_[IDX_KEY] = gemini::maskedKey();
   if (rowValues_[IDX_KEY].empty()) rowValues_[IDX_KEY] = tr(STR_NOT_SET);
@@ -132,11 +129,10 @@ void TranslationSettingsActivity::buildScreen(UiScreen& screen) {
   rowValues_[IDX_TARGET] = gemini::targetLanguageLabel(SETTINGS.translationTarget);
   for (int i = 0; i < MENU_ITEMS; i++) rowItems_[i].value = rowValues_[i].c_str();
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_;
   props.count = static_cast<uint16_t>(MENU_ITEMS);
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;

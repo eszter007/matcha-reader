@@ -115,7 +115,7 @@ TEST_F(FontDecompressorTest, ReaderPrewarmMatchesHotGroup) {
     }
     decoder.clearCache();
     ASSERT_EQ(decoder.prewarmCache(font, text), 0);
-    const auto misses = decoder.getStats().cacheMisses;
+    failAllocation = true;  // a glyph the prewarm left out could not be decompressed
     for (size_t i = 0; text[i]; ++i) {
       EpdGlyph scratch;
       uint32_t index = 0;
@@ -126,7 +126,7 @@ TEST_F(FontDecompressorTest, ReaderPrewarmMatchesHotGroup) {
       ASSERT_NE(bits, nullptr);
       EXPECT_EQ(std::vector<uint8_t>(bits, bits + glyph.dataLength), expected[i]);
     }
-    EXPECT_EQ(decoder.getStats().cacheMisses, misses);
+    failAllocation = false;
   }
 }
 

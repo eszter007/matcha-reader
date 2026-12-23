@@ -4,10 +4,12 @@
 #include <Epub.h>
 #include <HalMemory.h>
 #include <HalPowerManager.h>
+#include <InflateStream.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <ResidentFiles.h>
 
+#include <algorithm>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -148,13 +150,16 @@ bool ReaderIdleWork::stepCharCount(const PageRest& rest, const std::shared_ptr<E
                                    bool (*inputHeld)()) {
   constexpr unsigned long COUNT_REST_MS = 3000;
   constexpr int SAVE_EVERY = 8;
-  // Decompressing a file needs a 32 KB window plus chunk buffers in one block.
+  // Decompressing a file needs a 32 KB window in one block, and besides it the decompressor's state, the chunk
+  // buffers and the XML parser.
   constexpr size_t COUNT_MIN_ALLOC = 34 * 1024;
+  const size_t countMinFree = COUNT_MIN_ALLOC + InflateStream::stateBytes() + 8 * 1024;
   if (!rest.lastedFor(COUNT_REST_MS, millis()) || RenderLock::peek() || inputHeld() ||
       charCountErrors > epub->getSpineItemsCount()) {
     return false;
   }
-  if (ESP.getFreeHeap() <= minFreeHeap || ESP.getMaxAllocHeap() <= COUNT_MIN_ALLOC) return false;
+  if (ESP.getFreeHeap() <= std::max(minFreeHeap, countMinFree) || ESP.getMaxAllocHeap() <= COUNT_MIN_ALLOC)
+    return false;
   const int spine = charCounts.nextUnknown(nextCharCountSpine);
   if (spine < 0) {
     if (unsavedCharCounts == 0) return false;

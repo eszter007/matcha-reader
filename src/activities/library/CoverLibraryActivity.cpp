@@ -676,10 +676,7 @@ void CoverLibraryActivity::scanDirectoryEntry() {
 
   file.getName(scan_.nameBuf.data(), scan_.nameBuf.size());
   const char* name = scan_.nameBuf.data();
-  if (name[0] == '.' || std::any_of(std::begin(FsHelpers::HIDDEN_ITEMS), std::end(FsHelpers::HIDDEN_ITEMS),
-                                    [name](const char* item) { return strcmp(name, item) == 0; })) {
-    return;
-  }
+  if (name[0] == '.' || FsHelpers::isHiddenItem(name)) return;
 
   std::string fullPath = scan_.activeDirPath;
   if (fullPath.back() != '/') fullPath += '/';

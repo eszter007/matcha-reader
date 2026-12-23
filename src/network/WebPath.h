@@ -2,7 +2,6 @@
 
 #include <FsHelpers.h>
 #include <HiddenItems.h>
-#include <strings.h>
 
 #include <cstdio>
 #include <cstring>
@@ -55,10 +54,7 @@ inline bool isProtected(const char* path, const bool dotNames) {
     while (first < last && *first == ' ') first++;
     if (dotNames && first < last && *first == '.') return true;
     while (last > first && (last[-1] == '.' || last[-1] == ' ')) last--;
-    const auto length = static_cast<size_t>(last - first);
-    for (const char* item : FsHelpers::HIDDEN_ITEMS) {
-      if (strlen(item) == length && strncasecmp(first, item, length) == 0) return true;
-    }
+    if (FsHelpers::isHiddenItem({first, static_cast<size_t>(last - first)})) return true;
     path = *end ? end + 1 : end;
   }
   return false;
