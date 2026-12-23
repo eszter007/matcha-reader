@@ -243,11 +243,10 @@ class HalStorage {
     struct stat info{};
     return stat(testRootPath(path).c_str(), &info) == 0;
   }
-  // True when the folder exists afterwards.
+  // As SdFat: false when the folder exists already.
   bool mkdir(const char* path, bool = true) {
     std::error_code error;
-    std::filesystem::create_directories(testRootPath(path), error);
-    return !error;
+    return std::filesystem::create_directories(testRootPath(path), error) && !error;
   }
   bool remove(const char* path) { return std::remove(testRootPath(path).c_str()) == 0; }
   bool remove(const std::string& path) { return remove(path.c_str()); }

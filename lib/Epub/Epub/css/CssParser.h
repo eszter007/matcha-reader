@@ -414,6 +414,9 @@ class CssParser {
   class RuleWriter;
   // The one reader of rule files. With `copy` the chosen rules of both directions go there and none are loaded.
   bool readRules(const std::string& path, const RuleChoice& choice, RuleWriter* copy);
+  // Writes the loaded rules in source order and clears them. False when there is no memory for the order.
+  bool moveRulesTo(RuleWriter& writer);
+  RuleWriter* styleBlockWriter_ = nullptr;  // where the rules go while saveChapterRules() reads the <style> blocks
   static void writeRuleRecord(HalFile& file, uint8_t source, std::string_view selector, const CssStyle& style);
   // Reads the header's stylesheet table and returns `requested` widened to the stylesheets its
   // linked ones @import (transitively) and share rules with. The file must be positioned just

@@ -69,6 +69,9 @@ constexpr size_t MAX_UNIQUE_STYLES = 256;
 // 1500.
 constexpr size_t MAX_CACHED_RULES = 4000;
 
+// The rules of a chapter's <style> blocks that are held at once while its rule file is written: about 15 KB.
+constexpr size_t STYLE_BLOCK_FLUSH_RULES = 64;
+
 // Headroom for one selector-map insertion. Cache loads are streamed, so requiring enough
 // contiguous heap for the entire book-wide rule table rejects safe chapter-filtered loads.
 constexpr size_t MIN_MAX_ALLOC_FOR_CSS_RULE = 4 * 1024;
@@ -1309,6 +1312,11 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
     clear();
   }
 
+  if (styleBlockWriter_ && ruleCount() >= STYLE_BLOCK_FLUSH_RULES && !moveRulesTo(*styleBlockWriter_)) {
+    heapTruncated_ = true;
+    return;
+  }
+
   // Check if we've reached the rule limit before processing
   if (ruleCount() >= MAX_RULES) {
     LOG_DBG("CSS", "Reached max rules limit (%zu), stopping CSS parsing", MAX_RULES);
@@ -2486,9 +2494,10 @@ class CssParser::RuleWriter {
     put(header, sizeof(header));
     return true;
   }
-  // False on a card error. Rules past the limit of a rule file are left out.
+  // False on a card error. Rules past the limits of a rule file are left out.
   bool add(const std::string_view selector, const uint8_t* const style) {
-    if (count_ >= MAX_CACHED_RULES) return ok_;
+    // The stored form of `:first-letter` is one character longer than the shortest spelling.
+    if (count_ >= MAX_CACHED_RULES || selector.size() > MAX_SELECTOR_LENGTH) return ok_;
     const auto length = static_cast<uint16_t>(selector.size());
     put(&SOURCE_UNKNOWN, 1);
     put(&length, sizeof(length));
@@ -2728,6 +2737,18 @@ std::string CssParser::chapterRulesPath(const int spineIndex) const {
   return cachePath + chapterRulesDir + "/" + std::to_string(spineIndex) + ".bin";
 }
 
+bool CssParser::moveRulesTo(RuleWriter& writer) {
+  const auto order = sourceOrder();
+  if (!order) return false;
+  for (uint16_t i = 0; i < entryCount_; ++i) {
+    uint8_t wire[RULE_FIXED_BYTES];
+    encodeStyleWire(styleAt(order[i]), wire);
+    writer.add(selectorAt(order[i]), wire);  // finish() reports a card error
+  }
+  clear();
+  return true;
+}
+
 bool CssParser::saveChapterRules(const std::string& file, const std::string& htmlPath, const CssClassFilter& classes,
                                  const StylesheetFilter& stylesheets) {
   releasePools();
@@ -2736,13 +2757,16 @@ bool CssParser::saveChapterRules(const std::string& file, const std::string& htm
   if (cachePath.empty()) return false;
   const std::string tmp = file + ".tmp";
   HalFile out;
-  if (!Storage.mkdir((cachePath + chapterRulesDir).c_str()) || !Storage.openFileForWrite("CSS", tmp, out)) return false;
+  // mkdir() is false for a folder that exists; the open fails when there is none.
+  Storage.mkdir((cachePath + chapterRulesDir).c_str());
+  if (!Storage.openFileForWrite("CSS", tmp, out)) return false;
   const auto fail = [&](const bool outOfMemory) {
     LOG_ERR("CSS", "Chapter rules not saved: %s", outOfMemory ? "low heap" : "card error");
     if (out) out.close();
     if (Storage.exists(tmp.c_str())) Storage.remove(tmp.c_str());
     releasePools();
     heapTruncated_ = false;
+    styleBlockWriter_ = nullptr;
     loadRanOutOfMemory_ = outOfMemory;
     loadCanRetry_ = true;
     return false;
@@ -2755,24 +2779,23 @@ bool CssParser::saveChapterRules(const std::string& file, const std::string& htm
   // A book without a rule cache has only the chapter's own rules.
   if (!readRules(cachePath + rulesCache, choice, &writer) && loadCanRetry_) return fail(loadRanOutOfMemory_);
 
+  // Written in parts as they are read, so that they need not all fit in memory.
   heapTruncated_ = false;
-  if (loadStyleBlocks(htmlPath)) {
-    const auto order = sourceOrder();
-    if (heapTruncated_ || (!order && entryCount_ > 1)) return fail(true);
-    for (uint16_t i = 0; i < entryCount_; ++i) {
-      const uint16_t entry = order ? order[i] : i;
-      uint8_t wire[RULE_FIXED_BYTES];
-      encodeStyleWire(styleAt(entry), wire);
-      if (!writer.add(selectorAt(entry), wire)) return fail(false);
-    }
-  } else if (loadCanRetry_) {
-    return fail(heapTruncated_);
-  }
+  styleBlockWriter_ = &writer;
+  loadStyleBlocks(htmlPath);
+  if (loadCanRetry_ || heapTruncated_) return fail(heapTruncated_);
+  if (!moveRulesTo(writer)) return fail(true);
+  styleBlockWriter_ = nullptr;
   releasePools();
   loadCanRetry_ = true;
   if (!writer.finish() || !out.close()) return fail(false);
   if (Storage.exists(file.c_str())) Storage.remove(file.c_str());
-  if (!Storage.rename(tmp.c_str(), file.c_str())) return fail(false);
+  if (!Storage.rename(tmp.c_str(), file.c_str())) {
+    // An error halfway can leave both names on the same data: removing one would free it.
+    if (!Storage.exists(file.c_str())) return fail(false);
+    LOG_ERR("CSS", "Chapter rules not renamed");
+    return false;
+  }
   loadCanRetry_ = false;
   LOG_DBG("CSS", "Saved %u rules for the chapter", writer.count());
   return true;

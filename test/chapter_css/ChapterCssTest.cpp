@@ -163,13 +163,14 @@ TEST_F(ChapterCss, TheRuleFileNeedsLittleHeap) {
   EXPECT_TRUE(has(css, 240));
 }
 
-// A chapter's rules that ran out of heap while its own <style> was read must not be saved.
-TEST_F(ChapterCss, AStyleBlockThatDoesNotFitIsNotSavedInPart) {
+// The rules of a long <style> block need not fit in memory together to be saved. If they are refused, nothing is saved.
+TEST_F(ChapterCss, ALongStyleBlockIsSavedWholeInLittleHeap) {
   std::string own = "<style>";
   for (int i = 0; i < 300; i++) own += ".own" + std::to_string(i) + "{margin-top:" + std::to_string(i + 1) + "px}";
+  own += ".own0{margin-top:999px}";  // a later rule for the same class wins
   makeBook(3, own + "</style>");
   int refused = 0;
-  for (size_t heap = 6 * KB; heap < 90 * KB; heap += KB) {
+  for (size_t heap = 6 * KB; heap < 60 * KB; heap += KB) {
     SCOPED_TRACE(heap / KB);
     std::filesystem::remove_all(dir_.path() / "chapter_css");
     CssParser css(dir_.path().string());
@@ -180,14 +181,36 @@ TEST_F(ChapterCss, AStyleBlockThatDoesNotFitIsNotSavedInPart) {
     fakeheap::restarted = false;
     if (result != Result::Loaded) {
       refused++;
+      EXPECT_LT(heap, 32 * KB);
       EXPECT_EQ(result, Result::LowMemory);
       EXPECT_FALSE(std::filesystem::exists(css.chapterRulesPath(0)));
       continue;
     }
     ASSERT_EQ(chapter_css::load(css, 0, html(), false), Result::Loaded);
+    EXPECT_FLOAT_EQ(css.resolveStyle("p", "own0").marginTop.value, 999.0f);
     EXPECT_TRUE(css.resolveStyle("p", "own200").hasMarginTop());
   }
   EXPECT_GT(refused, 0);
+}
+
+TEST_F(ChapterCss, EveryChapterOfABookGetsItsFile) {
+  makeBook(2);
+  CssParser css(dir_.path().string());
+  for (int chapter = 0; chapter < 3; chapter++) {
+    ASSERT_EQ(chapter_css::save(css, chapter, html(), {}), Result::Loaded) << chapter;
+    ASSERT_EQ(chapter_css::load(css, chapter, html(), false), Result::Loaded) << chapter;
+    EXPECT_TRUE(has(css, 1));
+  }
+}
+
+// `:first-letter` is stored with two colons, which is longer than what the stylesheet says.
+TEST_F(ChapterCss, TheLongestSelectorDoesNotSpoilTheFile) {
+  const std::string pseudo = ":first-letter";
+  makeBook(1,
+           "<style>." + std::string(255 - pseudo.size(), 'x') + pseudo + "{font-size:2em}.own{margin-top:1em}</style>");
+  CssParser css(dir_.path().string());
+  ASSERT_EQ(layOut(css), Result::Loaded);
+  EXPECT_TRUE(css.resolveStyle("p", "own").hasMarginTop());
 }
 
 // A new layout reads the rule file and nothing else.

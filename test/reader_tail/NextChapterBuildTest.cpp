@@ -72,6 +72,12 @@ TEST_P(NextChapterBuildTest, ATightHeapWaitsBeforeTheNextTry) {
   EXPECT_EQ(run(), (Chapters{SPINE + 1}));
 }
 
+TEST_P(NextChapterBuildTest, AnUnpackedHorizontalChapterNeedsLess) {
+  fake.unpacked = true;
+  fake.maxAlloc = 48 * 1024;
+  EXPECT_EQ(run().empty(), GetParam());
+}
+
 TEST_P(NextChapterBuildTest, InputCancelsABuildWhichIsTriedAgainLater) {
   yield.inputArrived();  // before the build: does not count
   fake.onBuildStep = [this] { yield.inputArrived(); };

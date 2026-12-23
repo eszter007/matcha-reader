@@ -23,6 +23,7 @@ class Section {
     fake.built.push_back(spine);
     return !fake.buildsFail;
   }
+  bool hasHtmlCache() const { return fake.unpacked; }
   bool isBuildComplete() const { return steps == fake.buildSteps; }
   bool buildSomeMore(int, uint32_t) {
     if (fake.onBuildStep) fake.onBuildStep();

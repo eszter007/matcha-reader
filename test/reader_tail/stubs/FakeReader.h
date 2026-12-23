@@ -20,6 +20,7 @@ struct FakeReader {
   // Building chapters
   std::set<int> partial;   // laid out only in part
   std::vector<int> built;  // every chapter a build was started for
+  bool unpacked = false;   // the HTML of every chapter is on the card
   bool buildsFail = false;
   int buildSteps = 3;
   std::function<void()> onBuildStep;
