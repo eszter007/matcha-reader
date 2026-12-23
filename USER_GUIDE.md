@@ -771,8 +771,8 @@ The rows are grouped by the control they change. Each one is described further d
   - **Sync Clock**: sets the clock from the internet.
   - **Home**: returns to Home.
   - **Confirm** (touch devices only): works like a Confirm button.
-  - **Bookmark**, **KOSync** and **Reader Menu** (touch devices without a Home key): add or remove a bookmark, start
-    a sync, or open the reader menu.
+  - **Bookmark**, **KOSync** and **Reader Menu** (touch devices without a Home key, and the EEGO A4): add or remove a
+    bookmark, start a sync, or open the reader menu.
 
 - **Tilt Page Turn** (devices with a motion sensor): Tilt the device to turn pages: **Off** (default), **Normal** or
   **Inverted**.

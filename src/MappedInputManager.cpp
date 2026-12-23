@@ -547,7 +547,8 @@ bool MappedInputManager::wasHomeGesture() const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (remoteInput.button == RemoteButton::Home) return true;
 #endif
-  return homeAction == HomeButtonAction::Home || wasBottomEdgeUpSwipe();
+  // With a Home key the bottom edge is free for the reader menu.
+  return homeAction == HomeButtonAction::Home || (!gpio.hasHomeKey() && wasBottomEdgeUpSwipe());
 }
 
 bool MappedInputManager::wasLightPanelGesture() const { return wasTopEdgeDownSwipe(); }

@@ -44,7 +44,8 @@ struct HalGPIO {
   unsigned long getHeldTime() const { return 900; }
   unsigned long getPowerButtonHeldTime() const { return powerHeldMs; }
   bool wasCapacitivePagePressed() const { return false; }
-  bool hasHomeKey() const { return false; }
+  bool homeKey = false;
+  bool hasHomeKey() const { return homeKey; }
   bool wasHomeKeyTapped() const { return false; }
   bool wasHomeKeyLongPressed() const { return false; }
   bool wasHomeKeyPressed() const { return false; }
@@ -90,7 +91,8 @@ inline bool hasTouch() { return false; }
 bool MappedInputManager::mapButton(Button b, bool (HalGPIO::*fn)(uint8_t) const) const {
   return (gpio.*fn)(static_cast<uint8_t>(b));
 }
-bool MappedInputManager::wasBottomEdgeUpSwipe() const { return false; }
+bool bottomSwipe = false;
+bool MappedInputManager::wasBottomEdgeUpSwipe() const { return bottomSwipe; }
 bool MappedInputManager::wasBackGesture() const { return false; }
 MappedInputManager::SwipeDir MappedInputManager::wasSwipe(int*, int*) const { return SwipeDir::None; }
 """ + "\n".join(methods) + r"""
@@ -106,6 +108,19 @@ int main() {
   input.update();
   assert(!input.wasHomeGesture());
 #endif
+  // With a Home key the bottom edge belongs to Show Reader Menu: Swipe Up. The Home action works either way.
+  for (bool homeKey : {false, true}) {
+    gpio.homeKey = homeKey;
+    input.update();
+    bottomSwipe = true;
+    assert(input.wasHomeGesture() == !homeKey);
+    bottomSwipe = false;
+    assert(!input.wasHomeGesture());
+    input.setHomeButtonAction(HomeButtonAction::Home);
+    assert(input.wasHomeGesture());
+    input.setHomeButtonAction(HomeButtonAction::Ignore);
+  }
+  gpio.homeKey = false;
   struct Mapping { RemoteButton remote; Button button; Button other; };
   for (const auto mapping : {
       Mapping{RemoteButton::Confirm, Button::Confirm, Button::Back},
