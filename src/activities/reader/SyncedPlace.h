@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "ProgressFile.h"
+#include "util/ProgressFile.h"
 
 class Epub;
 class GfxRenderer;

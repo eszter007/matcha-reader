@@ -153,6 +153,7 @@ class ReaderSettingsActivity final : public UiTabListActivity, private SettingRo
         mangaMode(mangaMode),
         submenuCategory(submenuCategory),
         hideMangaOnlySettings(hideMangaOnlySettings) {}
+  ScreenKind kind() const override { return ScreenKind::Settings; }
   void onEnter() override;
   void onExit() override;
   void render(RenderLock&& lock) override;

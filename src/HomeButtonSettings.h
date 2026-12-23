@@ -3,7 +3,7 @@
 #include <I18n.h>
 
 #include "CrossPointSettings.h"
-#include "activities/settings/SettingInfo.h"
+#include "SettingInfo.h"
 
 namespace home_button {
 inline constexpr StrId ACTION_LABELS[] = {

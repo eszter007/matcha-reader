@@ -5,7 +5,7 @@
 
 #include "CrossPointPosition.h"
 #include "GfxRenderer.h"
-#include "activities/RenderLock.h"
+#include "RenderLock.h"
 
 class Epub;
 

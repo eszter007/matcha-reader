@@ -7,7 +7,7 @@
 #include <optional>
 
 #include "FuriganaProgressByte.h"
-#include "ProgressFile.h"
+#include "util/ProgressFile.h"
 
 namespace EpubReaderUtils {
 

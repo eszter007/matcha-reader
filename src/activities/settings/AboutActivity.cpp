@@ -13,7 +13,7 @@
 #include <cstdio>
 
 #include "MappedInputManager.h"
-#include "activities/RenderLock.h"
+#include "RenderLock.h"
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;

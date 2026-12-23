@@ -34,6 +34,7 @@ methods = "".join(
 
 harness = r"""
 #undef NDEBUG
+#include "EarlyPage.h"
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -101,9 +102,9 @@ struct EpubReaderActivity {
   struct {
     uint32_t frameBufferLoanCount() const { return 0; }
   } renderer;
-  uint32_t earlyPageLoanCount_ = 0, shownHighlights_ = 0;
-  bool earlyPageNeedsRepaint_ = false, onBookmark = false;
-  std::atomic<bool> marksOwed_{false};
+  EarlyPage earlyPage_;
+  uint32_t shownHighlights_ = 0;
+  bool onBookmark = false;
   int currentSpineIndex = 0, repaints = 0, snapshotsDropped = 0;
   void invalidatePageSnapshot() { ++snapshotsDropped; }
 
@@ -114,8 +115,7 @@ struct EpubReaderActivity {
     bool drawn() const { return open; }
   } panel_;
   bool repaintEarlyPageIfNeeded() {
-    repaints += earlyPageNeedsRepaint_;
-    earlyPageNeedsRepaint_ = false;
+    repaints += earlyPage_.takeRepaint();
     return true;
   }
   void saveProgress(int, int, int) {}
@@ -154,13 +154,13 @@ int main() {
     EpubReaderActivity a;  // not under a page turn: once the page rests
     a.clippings_.early = 0;
     a.yield_.turn = true;
-    assert(a.openChapter() == 0 && a.marksOwed_);
+    assert(a.openChapter() == 0 && a.earlyPage_.marksOwed());
   }
   {
     EpubReaderActivity a;  // nor under an open panel
     a.onBookmark = true;
     a.panel_.open = true;
-    assert(a.openChapter() == 0 && a.marksOwed_);
+    assert(a.openChapter() == 0 && a.earlyPage_.marksOwed());
   }
   {
     EpubReaderActivity a;  // the bookmark mark
@@ -179,6 +179,6 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = Path(directory) / "early_page.cpp"
     executable = Path(directory) / "early_page"
     cpp.write_text(harness)
-    subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(executable)], check=True)
+    subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'src/activities/reader'}", str(cpp), "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
 print("Highlights of a page drawn during the layout: checks passed")

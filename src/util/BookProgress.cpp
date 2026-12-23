@@ -13,8 +13,8 @@
 
 #include "RemoteProgress.h"
 #include "SyncedPosition.h"
-#include "activities/home/EpubProgressUtil.h"
-#include "activities/reader/ProgressFile.h"
+#include "util/EpubProgressUtil.h"
+#include "util/ProgressFile.h"
 
 namespace {
 uint32_t readLe32(const uint8_t* p) {

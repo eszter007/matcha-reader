@@ -1,9 +1,9 @@
 #include "InflectionRules.h"
 
+#include <LanguageTag.h>
 #include <Utf8.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cstring>
 
 #include "KoreanInflection.h"
@@ -481,14 +481,9 @@ void addRuleVariants(const Rule* rules, size_t ruleCount, uint8_t maxSuffix, con
 }  // namespace
 
 Language languageFromCode(const char* code) {
-  if (!code || code[0] == '\0' || code[1] == '\0') return Language::Generic;
-  // Compare the primary subtag only: "fr", "fr-FR" and "fr_CA" are one language.
-  const char first = static_cast<char>(std::tolower(static_cast<unsigned char>(code[0])));
-  const char second = static_cast<char>(std::tolower(static_cast<unsigned char>(code[1])));
-  const char third = code[2];
-  if (third != '\0' && third != '-' && third != '_' && third != '/') return Language::Generic;
-  if (first == 'f' && second == 'r') return Language::French;
-  if (first == 'k' && second == 'o') return Language::Korean;
+  if (!code) return Language::Generic;
+  if (languageTagIs(code, "fr")) return Language::French;
+  if (languageTagIs(code, "ko")) return Language::Korean;
   return Language::Generic;
 }
 

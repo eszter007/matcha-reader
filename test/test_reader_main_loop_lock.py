@@ -18,6 +18,8 @@ LINKS = (ROOT / "src/activities/reader/ReaderPageLinks.cpp").read_text()
 HEADER = (ROOT / "src/activities/reader/EpubReaderActivity.h").read_text()
 QUEUED_TURNS = ROOT / "src/activities/reader/QueuedTurns.h"
 PANEL_STATE = ROOT / "src/activities/reader/ReaderPanelState.h"
+EARLY_PAGE = ROOT / "src/activities/reader/EarlyPage.h"
+THREAD_SAFETY = ROOT / "src/ThreadSafety.h"
 
 
 def method(start, source=SOURCE):
@@ -69,7 +71,7 @@ methods = "".join(
         "void EpubReaderActivity::updateBookmarkFlag()",
     )
 ) + menu_case("GO_TO_PERCENT")
-methods += HEADER[HEADER.index("  void requestChapterReload() {") : HEADER.index("  void dropVerticalSection() {")].replace(
+methods += HEADER[HEADER.index("  void requestChapterReload() {") : HEADER.index("  void dropVerticalSection() NEEDS_RENDER_LOCK {")].replace(
     "  void requestChapterReload()", "void EpubReaderActivity::requestChapterReload()"
 )
 methods += method("bool ReaderPageLinks::hrefAt(", LINKS) + method("int ReaderPageLinks::buildPanelList(", LINKS)
@@ -91,6 +93,8 @@ harness = r"""
 #include <vector>
 #include QUEUED_TURNS_H
 #include PANEL_STATE_H
+#include EARLY_PAGE_H
+#include THREAD_SAFETY_H
 #define LOG_ERR(...) ((void)0)
 template <typename... A>
 void logArgs(const A&...) {}
@@ -236,9 +240,13 @@ struct Chapter {
     return false;
   }
   int pageCount = 4;
-  std::optional<int> getPageForVisibleTextOffset(uint32_t) const {
+  std::optional<int> getPageForSavedText(uint32_t, int) const {
     needLock();
     return 1;
+  }
+  std::string getTextFromSectionFile() {
+    needLock();
+    return "text";
   }
 };
 using PagedChapter = Chapter;
@@ -303,6 +311,11 @@ struct VerticalLoad {
   bool takeFinished() { return std::exchange(isFinished, false); }
   bool dropped() const { return false; }
   int page() const { return shown; }
+  template <typename F>
+  bool whileLoading(F&& use) {
+    if (isLoading) use();
+    return isLoading;
+  }
   template <typename F>
   bool turnForward(F&& request) {
     asked = shown + 1;
@@ -614,6 +627,14 @@ struct EpubReaderActivity : Activity {
     }
   };
   std::unique_ptr<VerticalSection> verticalSection;
+  bool chapterSeen() const { return section || verticalSection; }
+  bool verticalChapterSeen() const { return verticalSection != nullptr; }
+  template <typename F>
+  bool withLoadingChapter(F&& use) {
+    return verticalLoad_.whileLoading([&] {
+      if (verticalSection) use(*verticalSection);
+    });
+  }
   std::unique_ptr<ReaderToolbarUi> toolbarUi;
   ReaderPanelState panel_;
   Cursor cursor_;
@@ -646,7 +667,7 @@ struct EpubReaderActivity : Activity {
   bool textSettingsDirty = false;
   SavedText savedVerticalText_;
   int pagesUntilFullRefresh = 1;
-  std::atomic<bool> marksOwed_{false};
+  EarlyPage earlyPage_;
   bool bookmarkMarkChanged() {
     needLock();
     return false;
@@ -694,7 +715,6 @@ struct EpubReaderActivity : Activity {
   }
   int bookPercentFor(const ChapterPosition&) const { return 25; }
   bool isAtEndOfBook() const { return false; }
-  std::string horizontalPageText() { return "text"; }  // takes the lock itself
   void requestVerticalBuildNotice() {}
   bool usesToolbarMenu() const { return false; }
   void discardOverlayPage() {}
@@ -999,9 +1019,9 @@ int main() {
     a.pagesUntilFullRefresh = 1;
     a.stepVerticalBuild();  // nothing left to look at
     assert(a.pagesUntilFullRefresh == 1);
-    a.marksOwed_ = true;  // a page kept while an input waited
+    a.earlyPage_.oweMarks();  // a page kept while an input waited
     a.stepVerticalBuild();
-    assert(a.pagesUntilFullRefresh == 2 && !a.marksOwed_ && locks == 0);
+    assert(a.pagesUntilFullRefresh == 2 && !a.earlyPage_.marksOwed() && locks == 0);
   }
   {
     EpubReaderActivity a;
@@ -1059,7 +1079,12 @@ with tempfile.TemporaryDirectory() as directory:
     cpp = Path(directory) / "main_loop_lock.cpp"
     executable = Path(directory) / "main_loop_lock"
     cpp.write_text(harness)
-    headers = [f'-DQUEUED_TURNS_H="{QUEUED_TURNS}"', f'-DPANEL_STATE_H="{PANEL_STATE}"']
+    headers = [
+        f'-DQUEUED_TURNS_H="{QUEUED_TURNS}"',
+        f'-DPANEL_STATE_H="{PANEL_STATE}"',
+        f'-DEARLY_PAGE_H="{EARLY_PAGE}"',
+        f'-DTHREAD_SAFETY_H="{THREAD_SAFETY}"',
+    ]
     command = ["c++", "-std=c++20", "-Wall", *headers, str(cpp), "-o", str(executable)]
     subprocess.run(command, check=True)
     subprocess.run([str(executable)], check=True)

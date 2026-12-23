@@ -34,6 +34,7 @@ class LibraryListActivity final : public UiTabListActivity {
   // initialTab: Recent, Title or Author (the Files tab is the file browser).
   LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, int initialTab = 0);
 
+  ScreenKind kind() const override { return ScreenKind::Library; }
   void onEnter() override;
   void onExit() override;
 

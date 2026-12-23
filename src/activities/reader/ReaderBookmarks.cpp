@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-#include "activities/RenderLock.h"
+#include "RenderLock.h"
 #include "util/BookmarkFile.h"
 
 void ReaderBookmarks::clear() {

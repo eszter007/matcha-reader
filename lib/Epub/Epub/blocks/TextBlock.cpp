@@ -7,11 +7,11 @@
 #include <MemoryManager.h>
 #include <Serialization.h>
 #include <Utf8.h>
+#include <fontIds.h>
 
 #include <cstring>
 #include <string_view>
 
-#include "../../../../src/fontIds.h"
 #include "../CjkBreaks.h"
 #include "../PageReadHeap.h"
 

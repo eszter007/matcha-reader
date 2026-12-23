@@ -11,8 +11,8 @@
 #include <utility>
 
 #include "SyncEngine.h"
-#include "activities/reader/ProgressFile.h"
 #include "stats/StatsSync.h"
+#include "util/ProgressFile.h"
 
 namespace {
 struct SleepBook {

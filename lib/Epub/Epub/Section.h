@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ChapterHtml.h"
+#include "ChapterSource.h"
 #include "Epub.h"
 #include "FootnoteEntry.h"
 #include "PageCountEstimate.h"
@@ -47,12 +48,12 @@ class Section final : public PagedChapter {
   // doubling past 1024 pages needs 24 KB contiguous, and a failed allocation aborts. The deque
   // (like the parser's anchor list) takes one ~0.5 KB node as soon as the build starts.
   struct BuildContext {
-    ChapterHtml html;  // before the parser, which holds the file open
+    ChapterHtml html;                       // before the parser, which holds the file open
+    chapter_source::ChapterRules cssRules;  // before the parser, which reads them
     std::unique_ptr<ChapterHtmlSlimParser> parser;
     std::deque<PageLutEntry> lut;
     std::string contentBase;
     std::string imageBasePath;
-    CssParser* cssParser = nullptr;
     // HTML byte progress, for estimating the section's total page count while it's still building.
     uint32_t bytesConsumed = 0;
     uint32_t totalBytes = 0;
@@ -69,6 +70,8 @@ class Section final : public PagedChapter {
   // Opens the committed section file for the read-only probes, quietly when it is absent.
   // See the definition: a missing file is expected there, and the SDK logs unconditionally.
   bool openCommittedFile(HalFile& f) const;
+  // The same, with where its anchor table is.
+  bool openAnchorTable(HalFile& f, uint32_t& offset) const;
 
   std::unique_ptr<BuildContext> build_;
   bool buildComplete_ = false;
@@ -96,10 +99,6 @@ class Section final : public PagedChapter {
  public:
   // Constructor and destructor are out-of-line: BuildContext holds a unique_ptr to the
   // forward-declared ChapterHtmlSlimParser, whose full definition is only visible in the .cpp.
-  // Below this largest block a build inflates its chapter in the lent framebuffer (32KB window plus
-  // tinfl's ~11KB state), which leaves the framebuffer white afterwards.
-  static constexpr uint32_t INFLATE_HEAP_NEEDED = 48 * 1024;
-
   explicit Section(const std::shared_ptr<Epub>& epub, int spineIndex, GfxRenderer& renderer);
   ~Section();
   bool loadSectionFile(const ReaderRenderSpec& spec);
@@ -124,7 +123,7 @@ class Section final : public PagedChapter {
   // false on error (the build is abandoned). Sets isBuildComplete() when finished.
   // maxMillis (0 = no limit) ends the call once that much wall time has passed, checked between
   // parse steps: background ticks run on the loop task, so a call's cost is how long input waits.
-  // yieldNow, when given, is asked after every parse step (1 KB of HTML); true ends the call early
+  // yieldNow, when given, is asked after every parse step (4 KB of HTML); true ends the call early
   // so the caller can serve input. Either way the build keeps its state and resumes next call.
   bool buildSomeMore(int maxPages, uint32_t maxMillis = 0, bool (*yieldNow)() = nullptr);
   bool isBuilding() const override { return static_cast<bool>(build_); }
@@ -157,7 +156,7 @@ class Section final : public PagedChapter {
 
   // Resolve an anchor from the in-progress build first, then the on-disk anchor map
   // (covers finalized sections and partials from a previous session).
-  std::optional<uint16_t> findAnchor(const std::string& anchor) const;
+  std::optional<int> findAnchor(const std::string& anchor) const override;
 
   // findAnchor() for several ids in one pass over the anchor map: pages[i] is the page of
   // anchors[i], or -1 if it is not reached yet / not in the chapter.
@@ -168,7 +167,7 @@ class Section final : public PagedChapter {
   bool hasHtmlCache() const;
 
   // Look up the page number for an anchor id from the section cache file.
-  std::optional<uint16_t> getPageForAnchor(const std::string& anchor) const;
+  std::optional<int> getPageForAnchor(const std::string& anchor) const;
 
   // Look up an anchor among the pages built so far by the in-progress build, so an anchor jump
   // (TOC / chapter select, usually the chapter top = page 0) can resolve without laying out the
@@ -189,12 +188,12 @@ class Section final : public PagedChapter {
 
   // Exact zero-based visible Unicode-codepoint offset where a rendered page
   // starts. Available from both an active build and finalized/partial caches.
-  std::optional<uint32_t> getVisibleTextOffsetForPage(uint16_t page) const;
+  std::optional<uint32_t> getVisibleTextOffsetForPage(int page) const override;
 
   // Derive the local page containing an exact visible-text offset. When
   // preferFirstAtOffset is true, ties caused by zero-width content such as an
   // image-only page select the first page at that offset.
-  std::optional<uint16_t> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false) const;
+  std::optional<int> getPageForVisibleTextOffset(uint32_t offset, bool preferFirstAtOffset = false) const override;
 
   // True once the active build has laid out a page starting at or past `offset`, i.e.
   // getPageForVisibleTextOffset() can resolve it from the build without laying out more.

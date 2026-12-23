@@ -7,7 +7,7 @@
 
 #include "EpubReaderUtils.h"
 #include "ProgressMapper.h"
-#include "activities/RenderLock.h"
+#include "RenderLock.h"
 #include "util/SyncedPosition.h"
 
 namespace syncedplace {

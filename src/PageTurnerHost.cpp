@@ -15,9 +15,9 @@
 #include "DeviceShortcuts.h"
 #include "Globals.h"
 #include "KOReaderCredentialStore.h"
+#include "RenderLock.h"
 #include "SilentRestart.h"
 #include "activities/ActivityManager.h"
-#include "activities/RenderLock.h"
 
 namespace pageturner {
 namespace {

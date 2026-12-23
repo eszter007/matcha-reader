@@ -586,6 +586,8 @@ to that book only.
       languages have no hyphenation until you download the rules, and each book's pages are laid out again the first
       time you open it.
     - **Embedded Style** (on by default): uses the book's own formatting (its CSS), in horizontal and vertical text.
+      This includes rules for an element inside another one, such as a paragraph inside a note. Text that the book
+      hides with its CSS is not shown. When this is off, that text is shown.
     - **Text Anti-Aliasing** (on by default): smooth grey edges on letters, furigana included. The grey appears
       about half a second after a page turns. Turning pages faster than that skips it.
   - The Japanese and Chinese profiles list only **Embedded Style** and **Text Anti-Aliasing**
@@ -1342,7 +1344,7 @@ Clippings are also added to `My Clippings.txt` in the main folder of the SD card
 
 If you use a CrossPoint Sync server, turn on **Sync Clippings** in the KOReader Sync settings. Your clippings then sync together with **Sync Progress**. With an ordinary KOSync server (**Server Type: KoSync**) the setting is ignored.
 
-**Vertical text.** Selection works the same way on vertical pages, but it moves one character at a time. A run of Latin letters or digits counts as one character. The side buttons move along a column, and **Left** and **Right** jump between columns. **Left** moves forward, in reading direction. On touch, the handles sit above and below the selection. A vertical selection can't go past the current page. Highlights and bookmarks saved in vertical text by an older version are checked once, by their text, the first time you open their chapter in vertical text. Highlights from a sync are checked too. Until then, these highlights are not shown in vertical text. If the text is not found nearby, the highlight stays where it was: delete it and select the text again.
+**Vertical text.** Selection works the same way on vertical pages, but it moves one character at a time. A run of Latin letters or digits counts as one character. The side buttons move along a column, and **Left** and **Right** jump between columns. **Left** moves forward, in reading direction. On touch, the handles sit above and below the selection. A vertical selection can't go past the current page. Highlights and bookmarks saved in vertical text by an older version are checked once, by their text, the first time you open their chapter in vertical text. Highlights from a sync are checked too. Until then, these highlights are not shown in vertical text. If the text is not found nearby, the highlight stays where it was: delete it and select the text again. Text that the book hides with its CSS is no longer counted in vertical text. In a chapter with such text, a highlight, bookmark or reading position saved before the update can land later in the chapter. If a highlight is in the wrong place, delete it and select the text again.
 ## 6. Language Learning Features
 
 Matcha Reader adds tools for learning a language while you read. They were built first for **Japanese** and

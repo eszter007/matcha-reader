@@ -2,7 +2,11 @@ add_executable(VerticalChapterTest
   VerticalChapterTest.cpp
   PagedChapterTest.cpp
   ${REPO_ROOT}/test/layout_snapshot/LayoutLinkStubs.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/ChapterCss.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/ChapterSource.cpp
   ${REPO_ROOT}/lib/Epub/Epub/ChapterHtml.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/HtmlClassScan.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlReader.cpp
   ${REPO_ROOT}/lib/Epub/Epub/VerticalSection.cpp
   ${REPO_ROOT}/lib/Epub/Epub/htmlEntities.cpp
   ${REPO_ROOT}/lib/Epub/Epub/VerticalParsedText.cpp
@@ -15,6 +19,7 @@ add_executable(VerticalChapterTest
   ${REPO_ROOT}/lib/Epub/Epub/converters/ImageDimsProbe.cpp
   ${REPO_ROOT}/lib/Epub/Epub/converters/ImageToFramebufferDecoder.cpp
   ${REPO_ROOT}/lib/Epub/Epub/css/CssParser.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/css/VerticalBlockStyle.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
   ${REPO_ROOT}/src/activities/reader/VerticalClipCells.cpp
   ${REPO_ROOT}/src/activities/reader/VerticalTextSearch.cpp

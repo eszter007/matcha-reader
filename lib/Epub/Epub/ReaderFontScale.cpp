@@ -1,13 +1,12 @@
 #include "ReaderFontScale.h"
 
 #include <Logging.h>
+#include <fontIds.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iterator>
-
-#include "../../../src/fontIds.h"
 
 namespace {
 

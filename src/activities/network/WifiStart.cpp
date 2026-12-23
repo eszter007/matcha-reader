@@ -8,8 +8,8 @@
 #include <WiFi.h>
 
 #include "DeepSleep.h"
+#include "RenderLock.h"
 #include "SdCardFontSystem.h"
-#include "activities/RenderLock.h"
 #include "components/UiAppHelpers.h"
 
 namespace {

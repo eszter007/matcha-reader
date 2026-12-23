@@ -69,7 +69,7 @@ TEST_F(PagedChapterTest, ALaidOutChapterAnswersAsItsOwnClass) {
 
   std::vector<int> pages;
   chapter.findAnchorPages({"n1", "missing"}, pages);
-  const auto notePage = section->getPageForAnchor("n1");
+  const auto notePage = section->findAnchor("n1");
   ASSERT_TRUE(notePage.has_value());
   EXPECT_GE(*notePage, 2);
   EXPECT_EQ(pages, (std::vector<int>{*notePage, -1}));

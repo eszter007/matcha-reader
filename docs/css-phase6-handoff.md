@@ -94,7 +94,7 @@ for 6 declarations.**
 1. **Framing constants.** `CSS_LEADING_ENUM_BYTES` / `CSS_LENGTH_FIELD_COUNT` /
    `CSS_TRAILING_ENUM_BYTES` / `RULE_FIXED_BYTES` are defined once at file scope
    in `CssParser.cpp` (~line 53) and shared by `writeRuleRecord`,
-   `validateCache`, `loadFromCache` and `collectVerticalStyles`. They must match
+   `validateCache` and `loadFromCache`. They must match
    the serialiser exactly. **State the verified fixed-byte count in your report.**
    (It was 82 after Phase 5; Phase 6's parse side may have changed it — verify,
    don't assume.)

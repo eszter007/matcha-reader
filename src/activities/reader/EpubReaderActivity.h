@@ -16,6 +16,7 @@
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
+#include "EarlyPage.h"
 #include "EpubReaderMenuActivity.h"
 #include "LinkNoteTitle.h"
 #include "NextChapterBuild.h"
@@ -51,25 +52,38 @@ struct TouchPageTurn;
 
 class EpubReaderActivity final : public ReaderActivity {
   std::shared_ptr<Epub> epub;
-  std::unique_ptr<Section> section = nullptr;
-  std::unique_ptr<VerticalSection> verticalSection = nullptr;
+  std::unique_ptr<Section> section GUARDED_BY_RENDER_LOCK = nullptr;
+  std::unique_ptr<VerticalSection> verticalSection GUARDED_BY_RENDER_LOCK = nullptr;
   // The open chapter in either direction, null when none is. At most one of the two is open.
-  PagedChapter* chapter() const {
+  PagedChapter* chapter() const NEEDS_RENDER_LOCK {
     if (verticalSection) return verticalSection.get();
     return section.get();
   }
+  // Which chapter is open, without the render lock: the render task can drop or replace it right after. Only
+  // to choose a path; code that then uses the chapter takes the lock and looks again.
+  bool chapterSeen() const NO_LOCK_CHECK { return section || verticalSection; }
+  bool horizontalChapterSeen() const NO_LOCK_CHECK { return section != nullptr; }
+  bool verticalChapterSeen() const NO_LOCK_CHECK { return verticalSection != nullptr; }
+  // Runs use(section) while a vertical chapter loads, without the render lock: the layout can hold that for
+  // seconds. dropVerticalSection() waits until it is done. False when no chapter is loading.
+  template <typename Use>
+  bool withLoadingChapter(Use&& use) {
+    return verticalLoad_.whileLoading([&]() NO_LOCK_CHECK {
+      if (verticalSection) use(*verticalSection);
+    });
+  }
   // Position in the active layout (vertical or horizontal); `fallback` when no chapter is loaded.
-  int shownPage(int fallback) const;
+  int shownPage(int fallback) const NEEDS_RENDER_LOCK;
   // Pages laid out so far; while a horizontal chapter builds, only up to its build watermark.
-  int builtPageCount(int fallback) const;
+  int builtPageCount(int fallback) const NEEDS_RENDER_LOCK;
   // The chapter's page total: estimated while the chapter builds, exact otherwise.
-  int chapterPageTotal(int fallback) const;
+  int chapterPageTotal(int fallback) const NEEDS_RENDER_LOCK;
   // Every page of the loaded chapter is laid out, so its last built page is its last one.
-  bool chapterLaidOut() const;
+  bool chapterLaidOut() const NEEDS_RENDER_LOCK;
   // Content offset of a page of the current chapter in the active layout; nullopt past the built pages.
   std::optional<uint32_t> visibleOffsetForPage(int page) const;
   // Saves the page on screen while a vertical chapter loads: the autosave starts once it has loaded.
-  void savePageOfUnfinishedLoad();
+  void savePageOfUnfinishedLoad() NEEDS_RENDER_LOCK;
   // Before a vertical chapter that failed to load is dropped: the next try opens the page on screen.
   void keepPageOfFailedLoad();
   // Before the vertical chapter is dropped to be loaded again: it opens on this page.
@@ -216,16 +230,16 @@ class EpubReaderActivity final : public ReaderActivity {
 
   // After a page is fully displayed, the pictures of the pages around it are prepared for their turn.
   ReaderImageWarm imageWarm_{renderer};
-  void warmNextPageImageCache(uint16_t viewportWidth, uint16_t viewportHeight);
+  void warmNextPageImageCache(uint16_t viewportWidth, uint16_t viewportHeight) NEEDS_RENDER_LOCK;
   // Everything after a page reached the panel, vertical or horizontal: sync-error notice, panel
   // hand-off, screenshot, popups, image warm, and the toolbar redrawn over the new page.
-  void finishPageRender(uint16_t viewportWidth, uint16_t viewportHeight);
+  void finishPageRender(uint16_t viewportWidth, uint16_t viewportHeight) NEEDS_RENDER_LOCK;
   // Shared tail of both render paths: next-chapter index, neighbour-page glyph warm, progress
   // save. `vertical` selects the section type; the margins are used by the horizontal warm only.
   // Safe to call inside an async refresh window -- nothing here touches the framebuffer.
   // Except with `keptEarlyPage`: the page was already on the panel and no refresh is running.
   void runPostRenderTail(uint16_t viewportWidth, uint16_t viewportHeight, bool vertical, int marginLeft, int marginTop,
-                         bool keptEarlyPage = false);
+                         bool keptEarlyPage = false) NEEDS_RENDER_LOCK;
   // Viewport of the last render(), captured so loop()'s lazy partial-extension start
   // builds with IDENTICAL layout parameters to the pages already rendered (a mismatch
   // would paginate differently than the partial being extended). 0 = no render yet.
@@ -262,29 +276,31 @@ class EpubReaderActivity final : public ReaderActivity {
     unsigned long display = 0;
   };
   void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginLeft,
-                      bool glyphsAlreadyWarm = false, bool grayscaleRefineOnly = false);
+                      bool glyphsAlreadyWarm = false, bool grayscaleRefineOnly = false) NEEDS_RENDER_LOCK;
   // The two page kinds of renderContents(), which has the glyphs loaded and the image settings applied.
-  void showHorizontalImagePage(const PlacedPage& at, bool textGrays, bool refineOnly);
-  void showHorizontalTextPage(const PlacedPage& at, bool textGrays, uint32_t inputStamp, PageRenderTimes& times);
+  void showHorizontalImagePage(const PlacedPage& at, bool textGrays, bool refineOnly) NEEDS_RENDER_LOCK;
+  void showHorizontalTextPage(const PlacedPage& at, bool textGrays, uint32_t inputStamp,
+                              PageRenderTimes& times) NEEDS_RENDER_LOCK;
   // Puts a page shown without image grays into the framebuffer. True when it may have clipping highlights.
-  bool drawHorizontalTextPage(const PlacedPage& at);
+  bool drawHorizontalTextPage(const PlacedPage& at) NEEDS_RENDER_LOCK;
   // Draws one gray plane of the page.
-  void drawHorizontalGrayPlane(const PlacedPage& at, bool absolute, bool withText);
-  void renderStatusBar() const;
+  void drawHorizontalGrayPlane(const PlacedPage& at, bool absolute, bool withText) NEEDS_RENDER_LOCK;
+  void renderStatusBar() const NEEDS_RENDER_LOCK;
   // Glyphs of the page the book closes on, kept in its cache for a faster reopen.
-  void savePageGlyphSnapshot();
+  void savePageGlyphSnapshot() NEEDS_RENDER_LOCK;
   void restorePageGlyphSnapshot();
   // Draws one vertical TEXT page into the framebuffer; shared by the normal render path and
   // the early-first-render hook. Does not touch the display. glyphsAlreadyWarm skips the
   // prewarm when the page's glyphs were pre-loaded during idle (see ReaderGlyphWarm).
   // imagesOnly: just the page's inline images, for their grayscale refine while the text stays B/W.
-  void renderVerticalPageBody(const VerticalPage& vpage, bool glyphsAlreadyWarm = false, bool imagesOnly = false);
+  void renderVerticalPageBody(const VerticalPage& vpage, bool glyphsAlreadyWarm = false,
+                              bool imagesOnly = false) NEEDS_RENDER_LOCK;
   // Makes the page's links tappable and listable.
-  void collectVerticalPageLinks(const VerticalPage& vpage);
+  void collectVerticalPageLinks(const VerticalPage& vpage) NEEDS_RENDER_LOCK;
   // Gray planes of the vertical text page over its B/W base, then the gray waveform: the text when
   // anti-aliasing is on, the inline images always. Reads the page afresh (the post-render tail's
   // warm reuses the single-page cache). Cancelled by input; controller RAM is re-synced either way.
-  void renderVerticalGrayPlanes(bool withText, bool withImages);
+  void renderVerticalGrayPlanes(bool withText, bool withImages) NEEDS_RENDER_LOCK;
 
   ReaderGrayPass grayPass_{renderer};
   ReaderImagePage imagePage_{renderer, yield_, grayPass_};
@@ -305,17 +321,17 @@ class EpubReaderActivity final : public ReaderActivity {
   // page is laid out (and again for every mid-build page-turn request), so text is on screen
   // seconds into a ~17s whole-chapter build and the user can keep turning pages while the
   // rest of the chapter builds.
-  static void earlyRenderVerticalPageThunk(void* ctx, const VerticalPage& page, int pageIndex);
+  static void earlyRenderVerticalPageThunk(void* ctx, const VerticalPage& page, int pageIndex) NEEDS_RENDER_LOCK;
   // Loading notice for UI actions waiting behind a running build. Called between pages on the
   // render task, so it shares the framebuffer with the page render rather than racing it.
-  static void buildNoticeThunk(void* ctx);
+  static void buildNoticeThunk(void* ctx) NEEDS_RENDER_LOCK;
   // One slice of a vertical chapter build that render() left running; finishes it when done.
-  void tickVerticalBuild();
+  void tickVerticalBuild() NEEDS_RENDER_LOCK;
   // The snapshot-and-chrome paint over the page in the framebuffer, with one fast refresh.
-  void paintOverlayOnPage(bool firstOpen);
-  // Restores the page under the chrome with the render lock held. True when the page is back on
+  void paintOverlayOnPage(bool firstOpen) NEEDS_RENDER_LOCK;
+  // Restores the page under the chrome. True when the page is back on
   // screen; false when the caller must render the page.
-  bool restorePageUnderOverlay();
+  bool restorePageUnderOverlay() NEEDS_RENDER_LOCK;
   // Loop task: closes panel_ and drops toolbarUi once no render can be drawing them.
   void applyPendingOverlayClose();
   // The vertical chapter's layout: running, finished, and the page shown meanwhile.
@@ -328,7 +344,7 @@ class EpubReaderActivity final : public ReaderActivity {
   }
   // Drops the vertical section with all its loading state. The only way the verticalSection member
   // may be dropped.
-  void dropVerticalSection() {
+  void dropVerticalSection() NEEDS_RENDER_LOCK {
     verticalLoad_.drop();  // first: a turn still handing its page to the section finishes before it goes
     verticalSection.reset();
     lowHeapReadSinceMs_ = 0;
@@ -338,29 +354,19 @@ class EpubReaderActivity final : public ReaderActivity {
   uint32_t verticalTickBusyMs_ = 0;
   uint32_t verticalTickWallStartMs_ = 0;
   void requestVerticalBuildNotice();
-  void earlyRenderVerticalPage(const VerticalPage& page, int pageIndex);
-  // The kept early page must be drawn again when its build ends; see repaintEarlyPageIfNeeded().
-  bool earlyPageNeedsRepaint_ = false;
-  std::atomic<bool> marksOwed_{false};  // the kept early page may miss a highlight or bookmark mark
-  uint32_t shownHighlights_ = 0;        // ReaderClippings::drawHighlights() of the vertical page drawn last
+  void earlyRenderVerticalPage(const VerticalPage& page, int pageIndex) NEEDS_RENDER_LOCK;
+  // The page shown before the chapter is laid out.
+  EarlyPage earlyPage_;
+  uint32_t shownHighlights_ = 0;  // ReaderClippings::drawHighlights() of the vertical page drawn last
   // False when the page could not be read: nothing was drawn, and the caller draws it as any other page.
-  bool repaintEarlyPageIfNeeded();
+  bool repaintEarlyPageIfNeeded() NEEDS_RENDER_LOCK;
   // The current vertical page with its status bar, without a refresh. False when it could not be read.
-  bool drawVerticalPageIntoBuffer();
+  bool drawVerticalPageIntoBuffer() NEEDS_RENDER_LOCK;
   // True when the page currently on the panel drew images. Overlays opened on top
   // of it need a HALF pass to scrub the charge a FAST diff leaves behind.
   bool shownPageHasImages_ = false;
-  uint32_t earlyPageLoanCount_ = 0;  // renderer.frameBufferLoanCount() when the early page was drawn
-  // Anchored relayout after a size change (see render()): the preview page's identity, and the
-  // real index of that page once the full build reaches it.
-  bool anchorPreviewBuild_ = false;
-  std::atomic<bool> anchorPreviewShown_{false};
-  std::atomic<int> anchorRealPage_{-1};
-  int anchorSeedPage_ = -1;  // the estimated index the preview was drawn at
-  uint32_t anchorPreviewStart_ = 0;
-  size_t anchorPreviewGlyphs_ = 0;
-  static void anchorPageThunk(void* ctx, int pageIndex);
-  void silentIndexNextChapterIfNeeded(uint16_t viewportWidth, uint16_t viewportHeight);
+  static void anchorPageThunk(void* ctx, int pageIndex) NEEDS_RENDER_LOCK;
+  void silentIndexNextChapterIfNeeded(uint16_t viewportWidth, uint16_t viewportHeight) NEEDS_RENDER_LOCK;
   // fallbackOffset: the content offset to record when the page has no layout to read one from.
   bool saveProgress(int spineIndex, int currentPage, int pageCount,
                     std::optional<uint32_t> fallbackOffset = std::nullopt);
@@ -386,18 +392,19 @@ class EpubReaderActivity final : public ReaderActivity {
   // any single allocation can actually have it. 16 KB also keeps the advance-table
   // batch path (16 KB scratch) viable during builds.
   static constexpr size_t BACKGROUND_BUILD_MIN_MAX_ALLOC = 16 * 1024;
-  // Requires the render lock; heap admission is checked separately by the build tick.
-  bool backgroundBuildWanted() const;
+  // Heap admission is checked separately by the build tick.
+  bool backgroundBuildWanted() const NEEDS_RENDER_LOCK;
   // Gate for a background build tick: true when the heap can take parse allocations.
   bool buildTickHeapGate();
   // True when the heap is below the floors a background build tick needs.
   static bool buildHeapBelowFloors();
   // Every build of `section` starts here: Section::startBuild() empties the font caches, so the
   // prewarmed-page claims go with them.
-  bool startSectionBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn = nullptr);
+  bool startSectionBuild(const ReaderRenderSpec& spec,
+                         const std::function<void()>& popupFn = nullptr) NEEDS_RENDER_LOCK;
   // Suspends `section`'s build. When the commit failed and no pages are left, drops the section so
   // render() lays the chapter out again rather than showing it empty. Returns whether `section` is still there.
-  bool suspendSectionBuild();
+  bool suspendSectionBuild() NEEDS_RENDER_LOCK;
   SectionBuildPolicy buildPolicy_;
   // Bluetooth page turner: every chapter build stops the radio until the chapter is built and its
   // page is shown. False: the radio still holds or is taking the heap, and the build must not run.
@@ -456,11 +463,11 @@ class EpubReaderActivity final : public ReaderActivity {
   // Map the cached content position into the rebuilt section (used after a
   // settings change re-paginates a chapter). Returns true if currentPage moved.
   // No-op while the section is still building or when the pagination is unchanged (plain resume).
-  bool applyDeferredReposition();
+  bool applyDeferredReposition() NEEDS_RENDER_LOCK;
   // Every move to a page that is not loaded: unloads the current one, and the next render loads
-  // spineIndex and lands on `place`, which replaces any target still open. Needs the RenderLock and a
-  // render request.
-  void moveTo(int spineIndex, PlaceToOpen place = {});
+  // spineIndex and lands on `place`, which replaces any target still open. Needs a render
+  // request.
+  void moveTo(int spineIndex, PlaceToOpen place = {}) NEEDS_RENDER_LOCK;
   // Followed links, Jump Back and Recent Pages.
   ReaderPlaces places_;
   SavedVerticalTextCheck savedVerticalText_;
@@ -480,7 +487,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
   // Live section position, or the values cached before a child screen
   // released the section.
-  ChapterPosition chapterPosition() const;
+  ChapterPosition chapterPosition() const NEEDS_RENDER_LOCK;
   int bookPercentFor(const ChapterPosition& position) const;
   // Book percentage of a page in a chapter, on the status bar's page model; -1 without one.
   int bookPercentForPage(int spineIndex, int page, int pageCount) const;
@@ -512,7 +519,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void dismissPanel();
   void scrubToSpine(int target);
   void redrawOverlay();
-  void renderOverlay();
+  void renderOverlay() NEEDS_RENDER_LOCK;
   std::string currentChapterTitle() const;
   int currentTocIndex() const;
   // What a lookup screen needs from the book: the card's book fields, and where the word is for
@@ -560,8 +567,6 @@ class EpubReaderActivity final : public ReaderActivity {
   void openTextSettingsFromPanel();
   // The text on the page on screen, empty for an image-only page.
   std::string currentPageText();
-  // The same for a horizontal chapter.
-  std::string horizontalPageText();
   // Dock tools: Contents, Text, Page and More open their panel; Translate runs straight away.
   void openTool(int tool);
   // Closes the overlay and runs an action that leaves the page (a screen, a popup, a dialog).
@@ -595,15 +600,18 @@ class EpubReaderActivity final : public ReaderActivity {
   // reach: how far around text still counts, in half lines (1 = the usual half line).
   // unknown: set when the page could not be checked in time (it is still drawing); returns false then.
   bool textAtPoint(int x, int y, int reach = 1, bool* unknown = nullptr);
+  // Whether a highlight or clipping covers this point of the page.
+  bool onClipping(int x, int y);
   PageTapText tapText_;
   // Vertical pages: the same selection over character cells (ClipSelectionActivity, vertical form).
   void startVerticalClipSelection(int initialX, int initialY, int dragX, int dragY);
-  void drawVerticalClippingHighlights(const VerticalPage& vpage, int orientedMarginTop, int orientedMarginLeft);
-  // The shown page as clippings are matched with it. Render lock held.
-  ClippingPage horizontalClippingPage() const;
-  ClippingPage verticalClippingPage() const;
-  // Whether the shown page now has other highlights or another bookmark mark than it was drawn with. Render lock held.
-  bool verticalHighlightsChanged() const;
+  void drawVerticalClippingHighlights(const VerticalPage& vpage, int orientedMarginTop,
+                                      int orientedMarginLeft) NEEDS_RENDER_LOCK;
+  // The shown page as clippings are matched with it.
+  ClippingPage horizontalClippingPage() const NEEDS_RENDER_LOCK;
+  ClippingPage verticalClippingPage() const NEEDS_RENDER_LOCK;
+  // Whether the shown page now has other highlights or another bookmark mark than it was drawn with.
+  bool verticalHighlightsChanged() const NEEDS_RENDER_LOCK;
   bool bookmarkMarkChanged();
   void openClippings();
   void applyProgressChange(const ProgressChangeResult& progress);
@@ -648,11 +656,11 @@ class EpubReaderActivity final : public ReaderActivity {
                            const std::string& selectionText = "");
   // The next page's opening characters as lookup context (and, when asked, the longer mining
   // tail); returns their paragraph. Callers hold the render lock (getPage() re-faults the slot).
-  uint32_t verticalLookupTail(std::string& lookupTail, std::string* miningTail);
+  uint32_t verticalLookupTail(std::string& lookupTail, std::string* miningTail) NEEDS_RENDER_LOCK;
   // The next page's opening characters, flattened as initFromPage() flattens a page.
   void horizontalLookupTail(int pageIndex, std::string& lookupTail, std::string& miningTail);
-  // The page on screen as Word Lookup's panel would scan it. Called with the render lock held.
-  static bool fillLookupScan(void* ctx, int page, WordSelectionScan& scan);
+  // The page on screen as Word Lookup's panel would scan it.
+  static bool fillLookupScan(void* ctx, int page, WordSelectionScan& scan) NEEDS_RENDER_LOCK;
   // Dictionary indexes, Word Lookup's page scan and character counts, made while the reader rests on
   // a page. Each step gets a new pageRest().
   ReaderIdleWork idleWork_{mappedInput};
@@ -674,8 +682,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // panel's select view, which owns no page of its own -- a VerticalPage copy would cost ~15KB,
   // the same headroom the scan and the dictionary caches need. Called from the panel's render(),
   // i.e. under the render lock, which is what the section's shared single-page slot requires.
-  static bool repaintPageForPanelThunk(void* ctx);
-  bool repaintPageForPanel();
+  static bool repaintPageForPanelThunk(void* ctx) NEEDS_RENDER_LOCK;
+  bool repaintPageForPanel() NEEDS_RENDER_LOCK;
   // A copy of the last text-page body, either direction (PSRAM boards only), so closing a lookup or clip
   // panel puts the page back without laying it out again. Used only while armed: a panel opened
   // from that page, with nothing on it changed since.
@@ -685,9 +693,9 @@ class EpubReaderActivity final : public ReaderActivity {
   uint32_t pageSnapshotSignature_ = 0;
   bool pageSnapshotArmed_ = false;
   uint32_t pageSnapshotSignature() const;
-  int pageSnapshotIndex() const;
-  void savePageSnapshot();
-  bool restorePageSnapshot();
+  int pageSnapshotIndex() const NEEDS_RENDER_LOCK;
+  void savePageSnapshot() NEEDS_RENDER_LOCK;
+  bool restorePageSnapshot() NEEDS_RENDER_LOCK;
   void invalidatePageSnapshot() {
     pageSnapshotSpine_ = -1;
     pageSnapshotArmed_ = false;
@@ -707,7 +715,7 @@ class EpubReaderActivity final : public ReaderActivity {
     int page;
     int count;
   };
-  SectionPageSpan sectionPageSpan() const;
+  SectionPageSpan sectionPageSpan() const NEEDS_RENDER_LOCK;
   // Page of the ToC chapter (1-based), its page count, and book progress in percent, as the
   // status bar and the toolbar show them.
   struct ChapterPageInfo {
@@ -715,12 +723,12 @@ class EpubReaderActivity final : public ReaderActivity {
     int count;
     float bookPercent;
   };
-  ChapterPageInfo chapterPageInfo() const;
+  ChapterPageInfo chapterPageInfo() const NEEDS_RENDER_LOCK;
   // The status bar's span when a lookup dropped the vertical build; see lookupPage_.
   SectionPageSpan lookupSpan_{1, 1};
   int pageBasedPercent(int spineIndex, int sectionPage) const;  // sectionPage is 1-based
   void stepCharCount();
-  CharCount statusBarCharCount(uint8_t mode) const;
+  CharCount statusBarCharCount(uint8_t mode) const NEEDS_RENDER_LOCK;
   mutable uint16_t lastViewportWidth = 0;
   mutable uint16_t lastViewportHeight = 0;
   // The font the book is actually laid out and rendered in. Normally the user's selection;
@@ -765,7 +773,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // back in a different layout. Failed builds and Word Lookup set placeToOpen themselves.
   void dropSectionsKeepingPosition();
 
-  bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
+  bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop,
+                              int orientedMarginLeft) const NEEDS_RENDER_LOCK;
   // The orientation the current layout was built for. The control center's
   // orientation tile can move SETTINGS.orientation while this reader sits on
   // the activity stack, and Pop restores it without onEnter(), so the drift has
@@ -801,7 +810,7 @@ class EpubReaderActivity final : public ReaderActivity {
     return bookSettings_.language().empty() ? epub->getLanguage().c_str() : bookSettings_.language().c_str();
   }
   void onReaderEnter() override;
-  void onReaderExit() override;
+  void onReaderExit() NEEDS_RENDER_LOCK override;
   void onLeaving() override;
   // True once this reader is about to be replaced. From any task.
   static bool leavingReader();
@@ -850,16 +859,16 @@ class EpubReaderActivity final : public ReaderActivity {
   // Wi-Fi join + SNTP for a loan whose date could not be verified, then a
   // clean re-open of the book.
   void beginLoanTimeSync();
-  int getProgressBasisPoints() const override;
-  bool hasTextProgress() const override { return textProgress() >= 0.0f; }
-  int32_t charsReadInFile(int& file) const override;
+  int getProgressBasisPoints() const NEEDS_RENDER_LOCK override;
+  bool hasTextProgress() const NEEDS_RENDER_LOCK override { return textProgress() >= 0.0f; }
+  int32_t charsReadInFile(int& file) const NEEDS_RENDER_LOCK override;
   // Character counts feed the status bar's count and its time left (the reading speed).
   static bool wantCharCounts() {
     return SETTINGS.statusBarCharCount != CrossPointSettings::CHAR_COUNT_HIDE ||
            SETTINGS.statusBarTimeLeft != CrossPointSettings::TIME_LEFT_HIDE;
   }
   // Book progress (0-1) at the top of the page on screen, by share of text; -1 while unknown.
-  float textProgress() const;
+  float textProgress() const NEEDS_RENDER_LOCK;
 
  public:
   explicit EpubReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
@@ -869,18 +878,19 @@ class EpubReaderActivity final : public ReaderActivity {
   // snapshot, so the activity cannot be destroyed with the framebuffer half-painted.
   ~EpubReaderActivity() override;
   void prepareForSleep() override;
-  void render(RenderLock&& lock) override;
+  void render(RenderLock&& lock) NEEDS_RENDER_LOCK override;
   // Does the overlay work the loop task handed over. True when that is all this render has to do.
-  bool paintOwedOverlay();
+  bool paintOwedOverlay() NEEDS_RENDER_LOCK;
   // Drops the open chapter, keeping the position, when its layout settings changed. True when that was a
   // vertical chapter.
-  bool reflowIfLayoutChanged(const ReaderRenderSpec& renderSpec);
+  bool reflowIfLayoutChanged(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
   // The two page paths of render(): load the chapter if needed, draw the page, then the work after it.
   void renderVerticalPage(uint16_t viewportWidth, uint16_t viewportHeight, int orientedMarginLeft,
-                          int orientedMarginTop, bool reflowingInPlace);
-  void renderHorizontalPage(const ReaderRenderSpec& renderSpec, int orientedMarginTop, int orientedMarginLeft);
+                          int orientedMarginTop, bool reflowingInPlace) NEEDS_RENDER_LOCK;
+  void renderHorizontalPage(const ReaderRenderSpec& renderSpec, int orientedMarginTop,
+                            int orientedMarginLeft) NEEDS_RENDER_LOCK;
   // True when the page drawn during the chapter build stays on screen and this render is over.
-  bool keepEarlyPage(bool stillBuilding);
+  bool keepEarlyPage(bool stillBuilding) NEEDS_RENDER_LOCK;
   // What drawing a vertical page already put on the panel.
   struct ShownVerticalPage {
     bool picturesShown = false;   // a page with pictures is on the panel; a text page is still to be shown
@@ -889,74 +899,75 @@ class EpubReaderActivity final : public ReaderActivity {
   };
   // Draws a page that is one picture and starts its refresh.
   ShownVerticalPage drawVerticalImagePage(const VerticalPage& vpage, uint16_t viewportWidth, uint16_t viewportHeight,
-                                          int orientedMarginLeft, int orientedMarginTop);
+                                          int orientedMarginLeft, int orientedMarginTop) NEEDS_RENDER_LOCK;
   // Draws a text page; one with pictures in the text also starts its refresh.
-  ShownVerticalPage drawVerticalTextPage(const VerticalPage& vpage);
+  ShownVerticalPage drawVerticalTextPage(const VerticalPage& vpage) NEEDS_RENDER_LOCK;
   // Puts a page without pictures on the panel (one with pictures is already there), then runs the work
   // after it.
-  void presentVerticalPage(const ShownVerticalPage& shown, uint16_t viewportWidth, uint16_t viewportHeight);
+  void presentVerticalPage(const ShownVerticalPage& shown, uint16_t viewportWidth,
+                           uint16_t viewportHeight) NEEDS_RENDER_LOCK;
   // A message in place of the page, with the status bar.
-  void showChapterNotice(const char* text);
+  void showChapterNotice(const char* text) NEEDS_RENDER_LOCK;
   // The page could not be read: tries again, then lays the chapter out anew, and shows an error when that
   // does not help.
-  void handleVerticalPageReadFailure();
-  void handleHorizontalPageReadFailure(bool lowHeap);
+  void handleVerticalPageReadFailure() NEEDS_RENDER_LOCK;
+  void handleHorizontalPageReadFailure(bool lowHeap) NEEDS_RENDER_LOCK;
   // Their common part: frees memory or reads the page once more, or gives up. False when the saved pages
   // are damaged and have to be laid out again. canReadAgain: false when a second read cannot help.
-  bool keepChapterAfterFailedRead(bool lowHeap, bool canReadAgain);
+  bool keepChapterAfterFailedRead(bool lowHeap, bool canReadAgain) NEEDS_RENDER_LOCK;
   // The message for a page that still cannot be read.
-  void giveUpOnPage(bool lowHeap);
+  void giveUpOnPage(bool lowHeap) NEEDS_RENDER_LOCK;
   // Loads or builds the current vertical chapter and puts it on placeToOpen. False when this render is
   // over: the load failed, the reader is leaving, or the page is on screen and the rest of the chapter
   // follows between frames.
   bool loadVerticalChapter(uint16_t viewportWidth, uint16_t viewportHeight, bool finishedBetweenFrames,
-                           bool reflowingInPlace);
+                           bool reflowingInPlace) NEEDS_RENDER_LOCK;
   // Its steps. openVerticalSection(): false without memory for the section.
-  bool openVerticalSection();
+  bool openVerticalSection() NEEDS_RENDER_LOCK;
   // Lays the chapter out until the page to open is on screen. False as in loadVerticalChapter().
-  bool buildVerticalChapter(uint16_t viewportWidth, uint16_t viewportHeight, bool reflowingInPlace);
+  bool buildVerticalChapter(uint16_t viewportWidth, uint16_t viewportHeight, bool reflowingInPlace) NEEDS_RENDER_LOCK;
   // Lays out and shows only the page that starts at the saved text. False when the reader is leaving.
-  bool previewAnchoredPage(uint16_t viewportWidth, uint16_t viewportHeight);
+  bool previewAnchoredPage(uint16_t viewportWidth, uint16_t viewportHeight) NEEDS_RENDER_LOCK;
   // Lays out until the page to open has been drawn, and briefly the page after it. earlyTarget: that page,
   // -1 to lay out the whole chapter.
-  VerticalSection::BuildStep layOutUntilPageShown(uint16_t viewportWidth, uint16_t viewportHeight, int earlyTarget);
-  void placeVerticalPage();
+  VerticalSection::BuildStep layOutUntilPageShown(uint16_t viewportWidth, uint16_t viewportHeight,
+                                                  int earlyTarget) NEEDS_RENDER_LOCK;
+  void placeVerticalPage() NEEDS_RENDER_LOCK;
   // Places a chapter that finished between frames ahead of the render that would, so a turn counts from its page.
-  // The caller holds the RenderLock.
-  void placeFinishedChapter();
+  void placeFinishedChapter() NEEDS_RENDER_LOCK;
   // Loads the current horizontal chapter, or builds it up to the page to open, and puts it on
   // placeToOpen. False when the load failed and the error is already on screen.
-  bool loadHorizontalChapter(const ReaderRenderSpec& renderSpec);
+  bool loadHorizontalChapter(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
   // The part of loadHorizontalChapter() that runs without a complete cache. `textTarget`: lay out until
   // this text has a page. `textPastPartial`: a partial cache ends before the text to open.
   // Leaves a partial cache as it is when that already has the page. False as in loadHorizontalChapter().
   bool buildHorizontalChapter(const ReaderRenderSpec& renderSpec, std::optional<uint32_t> textTarget,
-                              bool textPastPartial);
+                              bool textPastPartial) NEEDS_RENDER_LOCK;
   // The steps of both. openHorizontalSection(): false without memory for the section.
-  bool openHorizontalSection();
+  bool openHorizontalSection() NEEDS_RENDER_LOCK;
   // Moves placeToOpen into the pages of the loaded cache.
-  void settlePlaceInCache(bool textPastPartial);
-  void placeHorizontalPage(std::optional<uint32_t> textTarget);
-  bool buildWholeHorizontalChapter(const ReaderRenderSpec& renderSpec);
+  void settlePlaceInCache(bool textPastPartial) NEEDS_RENDER_LOCK;
+  void placeHorizontalPage(std::optional<uint32_t> textTarget) NEEDS_RENDER_LOCK;
+  bool buildWholeHorizontalChapter(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
   // Lays out just enough to show the page to open; loop() builds the rest behind it.
   bool buildToLandingPage(const ReaderRenderSpec& renderSpec, std::optional<uint32_t> textTarget, bool anchorJump,
-                          int target);
-  bool landingBuildIsSlow(bool anchorJump, int target) const;
+                          int target) NEEDS_RENDER_LOCK;
+  bool landingBuildIsSlow(bool anchorJump, int target) const NEEDS_RENDER_LOCK;
   // Builds the open horizontal chapter on until section->currentPage exists, or clamps it to the last
   // page. False as in loadHorizontalChapter().
-  bool layOutPageToShow(const ReaderRenderSpec& renderSpec);
+  bool layOutPageToShow(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
   // layOutPageToShow() failed. After a turn the reader goes back to lastReadable, the last page there was before it;
   // the next forward turn tries again. Shows `message`, or the page load error.
-  void giveUpLayingOutPage(int lastReadable, const char* message = nullptr);
+  void giveUpLayingOutPage(int lastReadable, const char* message = nullptr) NEEDS_RENDER_LOCK;
   // Pages for the next build step towards `page`. After a failure only the missing ones, so a later page that
   // cannot be laid out does not cost this one.
-  int buildStepTo(int page) const;
+  int buildStepTo(int page) const NEEDS_RENDER_LOCK;
   // Set by giveUpLayingOutPage() on the render task: the loop drops the turns queued behind the failed one.
   std::atomic<bool> dropQueuedTurns_{false};
   // The chapter could not be built; `message` replaces the default text.
   void showBuildError(const char* message = nullptr);
   // The chapter failed earlier in this visit, or there is no memory to open it.
-  void showPageLoadError();
+  void showPageLoadError() NEEDS_RENDER_LOCK;
   // Full CPU speed + fast loop ticks while a section build runs: at the low-power
   // frequency a giant chapter's background rebuild stretches from ~40s to many
   // minutes, so the reader exits before it can finalize and the next open restarts
@@ -966,9 +977,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // Only for a build that stepSectionBuild() advances: after a failed background build the
   // next one parks (isBuilding() stays true, no step runs), so keying only on isBuilding()
   // would spin at full clock indefinitely while idle on a page and block idle light-sleep.
-  // A first-open build needs it only until its look-ahead window is laid out. Read unlocked like the other power
-  // heuristics (setPowerSaving/lightSleep): a stale read costs at most one loop pass either way.
-  bool skipLoopDelay() override {
+  // A first-open build needs it only until its look-ahead window is laid out.
+  bool skipLoopDelay() NEEDS_RENDER_LOCK override {
     // A vertical chapter build left running by render() advances one slice per loop pass: no delay
     // between passes, or the chapter takes several times as long to finish.
     // A lookup prescan runs in slices too; idle pacing would stretch a 2 s scan to minutes.

@@ -23,11 +23,11 @@
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
 #include "MappedInputManager.h"
-#include "ProgressFile.h"
 #include "ReaderUtils.h"
 #include "SdCardFontSystem.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/ProgressFile.h"
 #include "util/ScreenshotUtil.h"
 
 bool XtcReaderActivity::loadBook() {

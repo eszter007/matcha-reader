@@ -104,7 +104,7 @@ struct VerticalGlyph {
   uint32_t lineHeadFlush : 1 = 0;
   uint32_t byteOffset : 16 = 0;  // UTF-8 byte offset into that paragraph's text
   // The low bits of the glyph's text offset (its first character's place in the chapter, see
-  // TextExtractor::visibleTextOffset). textOffsetNear() gives the whole offset back.
+  // ChapterHtmlReader::textOffset()). textOffsetNear() gives the whole offset back.
   static constexpr int TEXT_OFFSET_BITS = 16;
   uint32_t textOffsetLow : TEXT_OFFSET_BITS = 0;
   uint16_t x = 0;  // logical screen-space draw position
@@ -164,7 +164,7 @@ struct VerticalBoxRect {
 };
 
 // Distilled block-level layout parameters for the vertical engine (from CSS via
-// CssParser::collectVerticalStyles; plain floats here to avoid a CssParser include).
+// VerticalBlockStyle; plain floats here to avoid a CssParser include).
 struct VerticalBlockParams {
   float startEm = 0;         // every column of the block starts this many cells down
   float beforeEm = 0;        // extra gap before the block's first column
@@ -296,8 +296,7 @@ class VerticalParsedText {
     uint8_t style = 0;
     bool emphasis = false;
     // Codepoint index, within the chapter's visible character data, of this run's FIRST base
-    // character. Counted by the extractor over the same rule the horizontal parser uses
-    // (VisibleTextUtils::isNonVisibleElement), so the number means the same thing in both
+    // character. Counted by ChapterHtmlReader for both layouts, so the number means the same thing in both
     // layouts -- that shared meaning is the whole point: it is what lets a reading position
     // survive a vertical/horizontal switch. See VerticalPage::visibleTextOffset.
     uint32_t visibleTextOffset = 0;
@@ -314,9 +313,6 @@ class VerticalParsedText {
     // False for a gaiji's replacement, which is not the book's text: its characters all take the offset of
     // the text after it.
     bool textCounted = true;
-    // Text that the book's CSS hides lies before this run. A sideways word or a number ends there: its glyph holds
-    // the offset of its first character only.
-    bool afterHidden = false;
   };
   // Cells a marker takes along the column: a number or letter keeps an empty one after it, or it would read
   // as one with a letter or digit that starts the text.
@@ -550,9 +546,8 @@ class VerticalParsedText {
     uint32_t codepoint : 24 = 0;  // a character, or an image or list marker
     uint32_t listRows : 8 = 0;    // see RubyRun::listRows
     uint32_t paragraphIndex : 18 = 0;
-    uint32_t fontSlot : 5 = 0;     // see VerticalGlyph::fontSlot
-    uint32_t linkId : 8 = 0;       // see VerticalGlyph::linkId
-    uint32_t afterHidden : 1 = 0;  // see RubyRun::afterHidden
+    uint32_t fontSlot : 5 = 0;  // see VerticalGlyph::fontSlot
+    uint32_t linkId : 8 = 0;    // see VerticalGlyph::linkId
     uint32_t byteOffset{};
     uint8_t style{};
     uint8_t emphasis : 1 = 0;
@@ -574,13 +569,6 @@ class VerticalParsedText {
   // carriedRunTail_ across the reset between batches.
   std::string rubyPool_;
   std::string carriedRubyPool_;
-  // A run after hidden text was added: the next character pushed is PendingChar::afterHidden.
-  bool afterHidden_ = false;
-  bool takeAfterHidden() {
-    const bool after = afterHidden_;
-    afterHidden_ = false;
-    return after;
-  }
   std::string rubyOf(const PendingChar& pc) const {
     return pc.rubyLen ? rubyPool_.substr(pc.rubyOffset, pc.rubyLen) : std::string();
   }

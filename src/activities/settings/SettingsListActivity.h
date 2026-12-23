@@ -28,6 +28,7 @@ class SettingsListActivity final : public UiListActivity {
  public:
   explicit SettingsListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                 SettingsSection openSection = SettingsSection::End);
+  ScreenKind kind() const override { return ScreenKind::Settings; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

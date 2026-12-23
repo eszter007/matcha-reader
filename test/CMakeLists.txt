@@ -32,6 +32,7 @@ add_library(crosspoint_test_common INTERFACE)
 target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
+  ${REPO_ROOT}/lib/EpdFont
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -43,6 +44,7 @@ enable_testing()
 include(GoogleTest)
 
 add_subdirectory(chapter_html)
+add_subdirectory(chapter_html_reader)
 add_subdirectory(footnote_text)
 add_subdirectory(content_cache)
 add_subdirectory(gemini_config)
@@ -64,6 +66,7 @@ add_subdirectory(manga_page_geometry)
 add_subdirectory(vertical_chapter)
 add_subdirectory(vertical_chapter_load)
 add_subdirectory(page_rest)
+add_subdirectory(early_page)
 add_subdirectory(reader_panel_state)
 add_subdirectory(book_page_totals)
 add_subdirectory(reader_gray_pass)

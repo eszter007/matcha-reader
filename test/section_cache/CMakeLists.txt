@@ -2,9 +2,11 @@ add_executable(SectionCacheTest
   SectionCacheTest.cpp
   ${REPO_ROOT}/test/layout_snapshot/LayoutLinkStubs.cpp
   ${REPO_ROOT}/lib/Epub/Epub/ChapterCss.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/ChapterSource.cpp
   ${REPO_ROOT}/lib/Epub/Epub/ChapterHtml.cpp
   ${REPO_ROOT}/lib/Epub/Epub/HtmlClassScan.cpp
   ${REPO_ROOT}/lib/Epub/Epub/Section.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlReader.cpp
   ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
   ${REPO_ROOT}/lib/Epub/Epub/ParsedText.cpp
   ${REPO_ROOT}/lib/Epub/Epub/BookFontMap.cpp
@@ -28,8 +30,6 @@ add_executable(SectionCacheTest
   ${REPO_ROOT}/lib/MiniBidi/BidiUtils.cpp
   ${REPO_ROOT}/lib/MiniBidi/minibidi.c
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
-  ${REPO_ROOT}/src/util/InflectionRules.cpp
-  ${REPO_ROOT}/src/util/KoreanInflection.cpp
 )
 
 # The stubs here come before the shared ones of the layout and parser tests.

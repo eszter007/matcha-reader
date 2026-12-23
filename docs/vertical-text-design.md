@@ -15,6 +15,10 @@ follow for a feature that shares almost none of its logic), this adds a
 parallel, much simpler layout engine purpose-built for column-fill CJK
 text:
 
+- `parsers/ChapterHtmlReader.{h,cpp}` -- shared with horizontal text: reads the
+  chapter's HTML, decides what is never shown and counts the text offsets.
+  `ChapterHtmlSlimParser` and the `TextExtractor` in `VerticalSection.cpp`
+  are its two handlers.
 - `Kinsoku.{h,cpp}` -- character classification (line-start/line-end
   prohibitions, "always upright" CJK ranges, "needs sideways rotation"
   Latin/digit ranges).
@@ -74,12 +78,6 @@ desktop `g++`.**
 
 ## What's explicitly deferred (don't be surprised it's missing)
 
-- **Inline styling and images in vertical mode.** v1 operates on plain
-  paragraph text extracted per chapter. Bold/italic/underline runs and
-  embedded `<img>` are not consumed by `VerticalParsedText::addParagraph()`
-  as written. Most Japanese fiction/light-novel content is lightly styled,
-  so this is a reasonable v1 gap, but it does mean a heavily-styled EPUB
-  will read fine but lose its emphasis formatting in vertical mode.
 - **Punctuation positioning.** Real tategaki typesetting shifts commas,
   periods, and the small `っ/ゃ/ゅ/ょ` upward and to the side within their
   cell rather than centering them on the baseline like every other
@@ -88,10 +86,6 @@ desktop `g++`.**
   that the current `.cpfont` binary format likely doesn't carry (it wasn't
   designed with vertical metrics in mind) -- worth checking before
   investing in this polish.
-- **Ruby/furigana.** Not handled at all; `<rt>`/`<rb>` would currently just
-  fall through the normal HTML tag handling untouched (or get stripped,
-  depending on how `ChapterHtmlSlimParser` treats unrecognized tags --
-  verify against the actual parser before assuming either way).
 - **Full JIS X 4051 kinsoku.** The rule set in `Kinsoku.cpp` covers the
   punctuation/kana you'll hit constantly in real prose, not edge cases like
   prohibiting a break between a numeral and its counter suffix.

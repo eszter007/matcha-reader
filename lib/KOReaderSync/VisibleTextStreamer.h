@@ -7,7 +7,7 @@
 //
 // It lives in its own header so the round trip can be tested on the host: ProgressMapper.cpp
 // itself pulls in Epub, Section and the renderer, none of which a counting test needs. The rules
-// here must stay in step with ChapterHtmlSlimParser (which produces the offsets) and
+// here must stay in step with ChapterHtmlReader (which produces the offsets) and
 // ChapterXPathResolver (which produces the anchors) -- see VisibleTextUtils.
 
 #include <Epub/VisibleTextUtils.h>

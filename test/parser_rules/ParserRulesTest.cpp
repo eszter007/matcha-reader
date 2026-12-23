@@ -102,11 +102,13 @@ TEST(ParserRules, TextCountsCodepointsAndLeavesWhiteSpaceOutOfTheReadableCount) 
 }
 
 TEST(ParserRules, SpanIdsAndIdsPastTheCapAreNotKept) {
-  EXPECT_TRUE(keepsAnchor("p", 0));
-  EXPECT_TRUE(keepsAnchor("aside", MAX_ANCHORS_PER_CHAPTER - 1));
-  EXPECT_FALSE(keepsAnchor("p", MAX_ANCHORS_PER_CHAPTER));
-  EXPECT_FALSE(keepsAnchor("span", 0));
-  EXPECT_FALSE(keepsAnchor("SPAN", 0));
+  const std::vector<std::string> toc = {"chapter-1", "chapter-2"};
+  EXPECT_TRUE(keepsAnchor("p", "x", 0, toc));
+  EXPECT_TRUE(keepsAnchor("aside", "x", MAX_ANCHORS_PER_CHAPTER - 1, toc));
+  EXPECT_FALSE(keepsAnchor("p", "x", MAX_ANCHORS_PER_CHAPTER, toc));
+  EXPECT_FALSE(keepsAnchor("span", "x", 0, toc));
+  EXPECT_FALSE(keepsAnchor("SPAN", "x", 0, toc));
+  EXPECT_TRUE(keepsAnchor("span", "chapter-2", MAX_ANCHORS_PER_CHAPTER, toc));
 }
 
 TEST(ParserRules, HtmlSpace) {

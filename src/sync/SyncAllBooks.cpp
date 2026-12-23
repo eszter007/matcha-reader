@@ -5,8 +5,8 @@
 #include <Logging.h>
 #include <Memory.h>
 
+#include "RenderLock.h"
 #include "SyncEngine.h"
-#include "activities/RenderLock.h"
 
 bool syncEngine::syncAllBooks(GfxRenderer& renderer, const BookProgressFn onBook, void* const context) {
   // The index and its record stay off the stack; one book is loaded at a time.

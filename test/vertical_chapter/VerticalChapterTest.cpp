@@ -988,6 +988,48 @@ TEST_F(VerticalChapter, ACardErrorInsideAPageIsNotAPage) {
   EXPECT_EQ(images, 1);
 }
 
+// A rule can name the element around the one it styles, and its nesting ends where the element does.
+TEST_F(VerticalChapter, RulesForNestedElementsApply) {
+  constexpr const char* CSS = ".note p{margin-top:2em} div>p{margin-top:1em}";
+  build(
+      "<p>前</p><section class=\"note\"><p>一</p><p hidden=\"\">隠</p><p>二</p></section><p>三</p><div><p>四</p></div>",
+      CSS);
+  EXPECT_EQ(columns(), (Columns{"0:前", "2:一", "2:二", "0:三", "1:四"}));
+}
+
+// With too little memory for the CSS rules the chapter keeps all of its text, and its file is marked to be built again.
+TEST_F(VerticalChapter, LowMemoryLeavesOutTheStylesAndKeepsTheText) {
+  ReaderRenderSpec spec;
+  prepare("<p class=\"a\">一</p><p style=\"margin-top:2em\">二</p>", ".a{margin-top:3em}", VIEWPORT_W, UINT32_MAX,
+          spec);
+  ESP.maxAllocHeap = 3 * 1024;
+  const bool built = section->createSectionFile(spec);
+  ESP.maxAllocHeap = UINT32_MAX;
+  ASSERT_TRUE(built);
+  EXPECT_TRUE(styles->empty());
+  EXPECT_EQ(columns(), (Columns{"0:一", "2:二"}));
+  EXPECT_TRUE(std::filesystem::exists(epub->getCachePath() + "/vsections/0.bin.deg"));
+}
+
+// Rules that leave too little heap for the rest of the layout are given up, also when they fit.
+TEST_F(VerticalChapter, RulesMustLeaveRoomForTheLayout) {
+  ReaderRenderSpec spec;
+  prepare("<p class=\"a\">一</p>", ".a{margin-top:3em}", VIEWPORT_W, UINT32_MAX, spec);
+  fake::largestBlock = 20 * 1024;
+  const bool built = section->createSectionFile(spec);
+  fake::largestBlock = size_t{1} << 30;
+  ASSERT_TRUE(built);
+  EXPECT_EQ(columns(), (Columns{"0:一"}));
+  EXPECT_TRUE(std::filesystem::exists(epub->getCachePath() + "/vsections/0.bin.deg"));
+}
+
+// The reader keeps one rule table for the book: it is empty again after each build.
+TEST_F(VerticalChapter, ABuildReleasesTheRules) {
+  build("<p class=\"a\">一</p>", ".a{margin-top:1em}");
+  EXPECT_EQ(columns(), (Columns{"1:一"}));
+  EXPECT_TRUE(styles->empty());
+}
+
 TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {
   build(
       "<P>前</P><P ID=\"z\" CLASS=\"s\">後<A HREF=\"x.xhtml\">先</A></P><P STYLE=\"margin-top:2em\">下</P>"
@@ -995,7 +1037,7 @@ TEST_F(VerticalChapter, AttributeNamesInCapitalsAreRead) {
       ".s{margin-top:1em}", 200);
   EXPECT_EQ(columns(), (Columns{"0:前", "1:後先", "2:下", "[0:5]2:五", "[0:9]2:九"}));
   EXPECT_EQ(section->getPage(0)->links.size(), 1u);
-  EXPECT_EQ(section->getPageForAnchor("z"), std::optional<int>(0));
+  EXPECT_EQ(section->findAnchor("z"), std::optional<int>(0));
 }
 
 // Each character with the text offset that selection and highlights give it, on all pages.
@@ -1506,7 +1548,7 @@ TEST_F(VerticalChapter, ALinkToAHiddenElementLeadsToTheTextAfterIt) {
     build(body + "<p id=\"z\"/><div class=\"x\" id=\"a\"><h2 id=\"b\">隠</h2></div><p id=\"c\">後</p>",
           ".x{display:none}");
     ASSERT_EQ(section->getPage(section->pageCount - 1)->glyphs.back().codepoint, U'後');
-    for (const char* id : {"z", "a", "b", "c"}) EXPECT_EQ(section->getPageForAnchor(id), section->pageCount - 1) << id;
+    for (const char* id : {"z", "a", "b", "c"}) EXPECT_EQ(section->findAnchor(id), section->pageCount - 1) << id;
   }
 }
 
@@ -1533,71 +1575,29 @@ std::vector<std::string> placedText(const VerticalSection& section) {
   return out;
 }
 
-// Hidden text is counted: the text after it has the offset it would have if it were shown.
-TEST_F(VerticalChapter, TextAfterHiddenTextKeepsItsOffset) {
+// Hidden text is not counted, and the text around it is joined.
+TEST_F(VerticalChapter, HiddenTextIsNotCounted) {
   build(
       "<p>一<span class=\"x\">隠<b>れた</b>&amp;<rp>外</rp><i hidden=\"\">外</i></span>二</p>"
-      "<p>ab<i class=\"x\">隠</i>cd 12<i class=\"x\">隠</i>34</p><p class=\"x\">隠</p><p>三</p><p class=\"x\">隠す</p>",
+      "<p>ab<i class=\"x\">隠</i>cd 12<i class=\"x\">隠</i>34</p><p class=\"x\">隠<ruby>漢<rt>かん</rt></ruby></p>"
+      "<p>三</p><p class=\"x\">隠す</p>",
       ".x{display:none}");
-  EXPECT_EQ(placedText(*section), (Columns{"0:一", "5:二", "6:ab", "9:cd 12", "15:34", "18:三"}));
-  EXPECT_EQ(section->visibleChars, 21u);
+  EXPECT_EQ(placedText(*section), (Columns{"0:一", "1:二", "2:abcd 1234", "11:三"}));
+  EXPECT_EQ(section->visibleChars, 12u);
+  EXPECT_EQ(section->readableChars, 11u);
 }
 
-// Hidden text inside a ruby base: the base keeps its reading over all of it, and each character its offset.
-TEST_F(VerticalChapter, HiddenTextInARubyBaseMovesNoOffset) {
-  const std::string css = ".x{display:none}";
-  build("<p>一<ruby>漢<span class=\"x\">隠す</span>字<b class=\"x\">隠</b>語<rt>かんじご</rt></ruby>二</p>", css);
-  EXPECT_EQ(placedText(*section), (Columns{"0:一", "1:漢", "4:字", "6:語", "11:二"}));
-  const VerticalPage* page = section->getPage(0);
-  EXPECT_NE(page->glyphTextStr(page->glyphs[1]), "");
-  for (int i = 2; i < 4; i++) EXPECT_TRUE(page->glyphs[i].style & EpdFontFamily::RUBY_CONTINUE) << i;
-
-  // Before the base, and in a base of a compound.
-  cacheName = "edges";
-  build("<p><ruby><i class=\"x\">隠</i>漢<rt>か</rt>字<i class=\"x\">隠</i>典<rt>じ</rt></ruby>二</p>", css);
-  EXPECT_EQ(placedText(*section), (Columns{"1:漢", "3:字", "5:典", "7:二"}));
-
-  // Much hidden text ends the base.
-  cacheName = "much";
-  std::string much;
-  for (int i = 0; i < 100; i++) much += "隠";
-  build("<p><ruby>漢<span class=\"x\">" + much + "</span>字<rt>じ</rt></ruby>二</p>", css);
-  EXPECT_EQ(placedText(*section), (Columns{"0:漢", "101:字", "103:二"}));
-}
-
-// However much is hidden, on one page, before a page or before an image page.
-TEST_F(VerticalChapter, TextAfterMuchHiddenTextKeepsItsOffset) {
-  std::string notes;
-  for (int i = 0; i < 20000; i++) notes += "注";
-  notes = "<div class=\"x\">" + notes + "</div>";
-  build("<p>一</p>" + notes + "<p>二</p>" + notes + "<img src=\"a.png\"/>" + notes + "<p>三</p>" + notes,
-        ".x{display:none}", 40);
-  EXPECT_EQ(placedText(*section), (Columns{"0:一", "20001:二", "60002:三"}));
-  ASSERT_EQ(section->pageCount, 4);
-  EXPECT_EQ(section->getVisibleTextOffsetForPage(1), 20001u);
-  EXPECT_EQ(section->getVisibleTextOffsetForPage(2), 40002u);
-  EXPECT_EQ(section->getVisibleTextOffsetForPage(3), 60002u);
-  EXPECT_EQ(section->visibleChars, 80003u);
-  cacheName = "one";
-  build("<p>一" + notes + "二</p>", ".x{display:none}");
-  EXPECT_EQ(placedText(*section), (Columns{"0:一", "20001:二"}));
-}
-
-// The offsets do not depend on whether the book's CSS is used.
-TEST_F(VerticalChapter, EmbeddedStyleChangesNoOffset) {
-  const std::string body =
-      "<p>一<span class=\"x\">隠</span>二</p><p class=\"x\">隠<ruby>漢<rt>かん</rt></ruby></p><p>三</p>";
-  build(body, ".x{display:none}");
-  const Columns styled = placedText(*section);
-  const uint32_t chars = section->visibleChars;
-  const uint32_t readable = section->readableChars;
+// Hidden text inside a ruby base leaves the base and its reading as they are without it.
+TEST_F(VerticalChapter, HiddenTextInARubyBaseChangesNothing) {
+  build("<p>一<ruby>漢<span class=\"x\">隠す</span>字<b class=\"x\">隠</b>語<rt>かんじご</rt></ruby>二</p>",
+        ".x{display:none}");
+  const Columns hidden = placedText(*section);
+  const std::string reading = section->getPage(0)->glyphTextStr(section->getPage(0)->glyphs[1]);
   cacheName = "plain";
-  build(body);
-  const Columns plain = placedText(*section);
-  EXPECT_EQ(plain.size(), styled.size() + 3);
-  for (const std::string& text : styled) EXPECT_NE(std::find(plain.begin(), plain.end(), text), plain.end()) << text;
-  EXPECT_EQ(section->visibleChars, chars);
-  EXPECT_EQ(section->readableChars, readable);
+  build("<p>一<ruby>漢字語<rt>かんじご</rt></ruby>二</p>");
+  EXPECT_EQ(hidden, placedText(*section));
+  EXPECT_EQ(reading, section->getPage(0)->glyphTextStr(section->getPage(0)->glyphs[1]));
+  EXPECT_NE(reading, "");
 }
 
 // A marker longer than a column goes on at the head of the next one, and the text after it.

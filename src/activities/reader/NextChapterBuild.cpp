@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <Epub.h>
+#include <Epub/ChapterSource.h>
 #include <Epub/ReaderRenderSpec.h>
 #include <Epub/Section.h>
 #include <Epub/VerticalSection.h>
@@ -99,7 +100,12 @@ void NextChapterBuild::run(const Job& job, RenderYield& yield, ReaderGlyphWarm& 
   constexpr uint32_t BACKOFF_MS = 1500;  // well under WINDOW * a turn (~600 ms)
   // Horizontal: below this the build would inflate in the lent framebuffer, leaving it white under
   // the page this tail has just drawn. The foreground build on arrival lends safely instead.
-  const uint32_t minAlloc = job.vertical ? VERTICAL_MIN_ALLOC : Section::INFLATE_HEAP_NEEDED;
+  // Less will do when the chapter is unpacked already.
+  constexpr uint32_t UNPACKED_MIN_ALLOC = 48 * 1024;
+  const auto horizontalMinAlloc = [&] {
+    return Section(job.epub, next, renderer).hasHtmlCache() ? UNPACKED_MIN_ALLOC : chapter_source::INFLATE_HEAP_NEEDED;
+  };
+  const uint32_t minAlloc = job.vertical ? VERTICAL_MIN_ALLOC : horizontalMinAlloc();
   if (ESP.getMaxAllocHeap() < minAlloc) {
     LOG_DBG("ERS", "Silent index skipped, heap too tight (maxAlloc=%u)", ESP.getMaxAllocHeap());
     backoffUntilMs = millis() + BACKOFF_MS;

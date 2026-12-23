@@ -39,6 +39,7 @@ class VerticalChapterLoad {
 
   // The layout ended and the caller places the chapter itself; page() stays readable.
   void stop() {
+    const std::lock_guard<StaticMutex> guard(turnMutex());  // see whileLoading()
     State expected = State::Loading;
     state.compare_exchange_strong(expected, State::Idle, std::memory_order_relaxed);
   }
@@ -92,6 +93,15 @@ class VerticalChapterLoad {
     turnTarget = shown + 1;
     turned.store(true, std::memory_order_relaxed);
     request(turnTarget);
+    return true;
+  }
+
+  // Runs use() if a chapter is loading; until it returns, neither stop() nor drop() does. False otherwise.
+  template <typename Use>
+  bool whileLoading(Use&& use) {
+    const std::lock_guard<StaticMutex> guard(turnMutex());
+    if (!loading()) return false;
+    use();
     return true;
   }
 

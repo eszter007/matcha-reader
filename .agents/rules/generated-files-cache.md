@@ -42,7 +42,7 @@ remains included. Consult [i18n.md](../../docs/i18n.md) for metadata/build seman
 
 Built-in source fonts live in ignored `lib/EpdFont/fontsrc/`; conversion is
 documented in `lib/EpdFont/README`. Update the built-in definition, registration
-in `src/FontSetup.cpp`, and `src/fontIds.h` when adding one.
+in `src/FontSetup.cpp`, and `lib/EpdFont/fontIds.h` when adding one.
 
 SD fonts use [sd-card-fonts.md](../../docs/sd-card-fonts.md). Catalog
 `scriptGroups` and family `scripts` belong in `lib/EpdFont/scripts/sd-fonts.yaml`;

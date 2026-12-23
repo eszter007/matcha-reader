@@ -44,7 +44,7 @@ void EpubReaderActivity::openDictionaryWordSelect(const bool pageOnScreen, const
   std::vector<std::string> dictionaryFolders;
   ReaderIdleWork::dictionaryFolders(bookSettings_.language(), dictionaryFolders);
   // The StarDict picker only reads horizontal pages, so in vertical text it counts as no dictionary.
-  if (dictionaryFolders.empty() || verticalSection) {
+  if (dictionaryFolders.empty() || verticalChapterSeen()) {
     // No usable dictionary for this language: a hold on a word is then a clipping on that word, finger
     // still down so it can be dragged out at once, rather than a message that leads nowhere.
     if (lookupAtX >= 0 && lookupAtY >= 0 && lookupText.empty()) {
@@ -100,7 +100,7 @@ void EpubReaderActivity::onLookupPanelResult(const ActivityResult& result) {
   }
   if (const auto* clip = std::get_if<ClipStartResult>(&result.data); clip && !result.isCancelled) {
     // No section: the lookup dropped a running build; render() rebuilds it and the clip is lost.
-    if (!chapter()) {
+    if (!chapterSeen()) {
       requestUpdate();
       return;
     }
@@ -111,7 +111,7 @@ void EpubReaderActivity::onLookupPanelResult(const ActivityResult& result) {
 }
 
 void EpubReaderActivity::startClipSelection(const int initialX, const int initialY, const int dragX, const int dragY) {
-  if (verticalSection) {
+  if (verticalChapterSeen()) {
     startVerticalClipSelection(initialX, initialY, dragX, dragY);
     return;
   }
@@ -298,7 +298,7 @@ void EpubReaderActivity::offerDictionaryDownload(const bool unusableInstalled) {
 
 bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, bool* const unknown) {
   if (unknown) *unknown = false;
-  if (!verticalSection) {
+  if (!verticalChapterSeen()) {
     // The lines recorded when the page was drawn, so a tap during its refresh still counts. A
     // fingertip is not a stylus: up to half a line around a line of text is still on it, and the
     // word-select screen then picks the nearest word.
@@ -327,6 +327,19 @@ bool EpubReaderActivity::textAtPoint(const int x, const int y, const int reach, 
   return page && textAt(renderer, *page, fontId, top, left, !useFurigana(), x, y, reach);
 }
 
+bool EpubReaderActivity::onClipping(const int x, const int y) {
+  if (!chapterSeen() || !CLIPPINGS.hasClippings()) return false;
+  // The render task may drop the chapter, and measuring may load glyphs that it reads.
+  RenderLock lock(*this);
+  if (verticalSection) {
+    const VerticalPage* page = verticalSection->getPage();
+    return page && clippings_.indexAt(*page, verticalClippingPage(), x, y) >= 0;
+  }
+  if (!section) return false;
+  const auto page = section->loadPage(section->currentPage);
+  return page && clippings_.indexAt(*page, horizontalClippingPage(), x, y) >= 0;
+}
+
 ClippingSource EpubReaderActivity::clippingSource(const uint16_t pageNumber, const uint16_t pageCount) const {
   std::string chapterTitle;
   const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
@@ -342,7 +355,7 @@ ClippingSource EpubReaderActivity::clippingSource(const uint16_t pageNumber, con
 
 void EpubReaderActivity::startVerticalClipSelection(const int initialX, const int initialY, const int dragX,
                                                     const int dragY) {
-  if (!verticalSection || !epub) return;
+  if (!verticalChapterSeen() || !epub) return;
   // The page is copied below; a running build could still replace the section underneath.
   if (verticalLoad_.loading()) {
     LOG_ERR("CLIP", "Vertical chapter still building; clipping selection refused");
@@ -472,7 +485,7 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
   }
   // The scan-result cache path lets a re-open of the same page skip the dictionary scan.
   const std::string scanCachePath = epub->getCachePath() + "/wlscan.bin";
-  if (verticalSection) {
+  if (verticalChapterSeen()) {
     // Page geometry for the panel's word cursor, captured BEFORE the font release below:
     // verticalCellPx probes the reference glyph out of the reader font, and a released SD font
     // answers with the line height instead -- a cell that disagrees with the pixels on screen.
@@ -569,7 +582,7 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
       }
       requestUpdate();  // a dropped build restarts from render()
     }
-  } else if (section) {
+  } else if (chapterSeen()) {
     // loadPage(), not loadPageAt(): with the incremental build the current page often lives only
     // in the in-progress .part file, and loadPageAt() reads the COMMITTED file -- it returned
     // nullptr and Word Lookup silently did nothing in horizontal mode while vertical (which has
@@ -671,19 +684,13 @@ void EpubReaderActivity::openTranslationPanel() {
 }
 
 std::string EpubReaderActivity::currentPageText() {
+  // The render task can drop the chapter, and it loads pages into the one page slot of a vertical chapter: the lock
+  // spans every use of that page.
+  RenderLock lock(*this);
   if (verticalSection) {
-    // getPage() faults the page into the section's SINGLE shared page slot, which the render task
-    // re-faults too. The lock must span every use of the returned pointer.
-    RenderLock lock(*this);
-    const VerticalPage* page = verticalSection ? verticalSection->getPage() : nullptr;
+    const VerticalPage* page = verticalSection->getPage();
     return page ? PageTextExtractor::fromVerticalPage(*page) : std::string();
   }
-  return horizontalPageText();
-}
-
-std::string EpubReaderActivity::horizontalPageText() {
-  // As in openDictionaryWordSelect().
-  RenderLock lock(*this);
   return section ? section->getTextFromSectionFile() : std::string();
 }
 

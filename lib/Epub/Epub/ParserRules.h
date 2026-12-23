@@ -7,7 +7,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "VisibleTextUtils.h"
 #include "css/CssSelector.h"
@@ -26,9 +28,11 @@ inline constexpr size_t MAX_ANCHORS_PER_CHAPTER = 1024;
 
 // Whether the id of a `tag` element is kept as a link target, with `recorded` ids kept so far. Not on a
 // <span>: converters (Kobo KePub, Calibre) put one on every text fragment, thousands per chapter, and they are
-// never link targets. TOC targets are kept whatever this says.
-inline bool keepsAnchor(const char* tag, const size_t recorded) {
-  return strcasecmp(tag, "span") != 0 && recorded < MAX_ANCHORS_PER_CHAPTER;
+// never link targets. Ids that the table of contents links to are always kept.
+inline bool keepsAnchor(const char* tag, const char* id, const size_t recorded,
+                        const std::vector<std::string>& tocAnchors) {
+  return (strcasecmp(tag, "span") != 0 && recorded < MAX_ANCHORS_PER_CHAPTER) ||
+         std::find(tocAnchors.begin(), tocAnchors.end(), id) != tocAnchors.end();
 }
 
 inline constexpr const char* HEADER_TAGS[] = {"h1", "h2", "h3", "h4", "h5", "h6"};
@@ -48,8 +52,7 @@ inline constexpr const char* BOLD_TAGS[] = {"b", "strong"};
 inline constexpr const char* ITALIC_TAGS[] = {"i", "em"};
 inline constexpr const char* IMAGE_TAGS[] = {"img", "image"};
 
-// Whether `name` is one of `tags`. Upper and lower case count as the same here. The horizontal reader makes
-// the name lower case first.
+// Whether `name` is one of `tags`. Upper and lower case count as the same here.
 template <size_t N>
 bool isTagIn(const char* name, const char* const (&tags)[N]) {
   return std::any_of(std::begin(tags), std::end(tags), [name](const char* tag) { return strcasecmp(name, tag) == 0; });

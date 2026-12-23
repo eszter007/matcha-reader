@@ -1418,10 +1418,7 @@ struct VerticalParsedText::LayoutCursor {
     if (!isBangOrQuestion(o.stream_[idx].codepoint)) return false;
     const bool prevAlnum = idx > 0 && isAsciiAlnum(o.stream_[idx - 1].codepoint);
     size_t markEnd = idx;
-    while (markEnd < limit && isBangOrQuestion(o.stream_[markEnd].codepoint) &&
-           (markEnd == idx || !o.stream_[markEnd].afterHidden)) {
-      markEnd++;
-    }
+    while (markEnd < limit && isBangOrQuestion(o.stream_[markEnd].codepoint)) markEnd++;
     const bool nextAlnum = markEnd < o.stream_.size() && isAsciiAlnum(o.stream_[markEnd].codepoint);
     if (markEnd - idx != 2 || prevAlnum || nextAlnum) return false;
     placeTcyPairAt(idx);
@@ -1430,9 +1427,8 @@ struct VerticalParsedText::LayoutCursor {
 
   // A run is one glyph, so it takes one link: the first one its characters are in. False when the
   // character at `at` is in another, which ends the run that starts at `start`. Plain text never does: a note number
-  // stays joined to its word. Hidden text before the character ends the run too.
+  // stays joined to its word.
   bool joinsRun(const size_t start, const size_t at, uint8_t& runLink) const {
-    if (at > start && o.stream_[at].afterHidden) return false;
     const auto link = static_cast<uint8_t>(o.stream_[at].linkId);
     if (link == 0 || link == runLink) return true;
     if (runLink != 0) return false;

@@ -107,6 +107,7 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
 
  public:
   explicit FrontlightPanelActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  ScreenKind kind() const override { return ScreenKind::LightPanel; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

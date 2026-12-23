@@ -7,7 +7,7 @@ This document explains the refactoring from the original per-activity render tas
 | Aspect | Old Model | New Model |
 |--------|-----------|-----------|
 | Render task | One per activity (8KB stack each) | Single shared task in `ActivityManager` |
-| Render mutex | Per-activity `renderingMutex` | Single global mutex in `ActivityManager` |
+| Render mutex | Per-activity `renderingMutex` | Single global mutex in `src/RenderLock.cpp` |
 | `RenderLock` | Inner class of `Activity` | Standalone class, acquires global mutex |
 | Subactivities | `ActivityWithSubactivity` base class | Activity stack managed by `ActivityManager` |
 | Navigation | Free functions in `main.cpp` | `activityManager.goHome()`, `goToReader()`, etc. |
@@ -279,7 +279,7 @@ A single FreeRTOS mutex (`renderingMutex`) protects shared state between `loop()
 class RenderLock {
   bool isLocked = false;
 public:
-  explicit RenderLock();           // acquires activityManager.renderingMutex
+  explicit RenderLock();           // acquires the rendering mutex (src/RenderLock.cpp)
   explicit RenderLock(Activity&);  // same — Activity& param kept for compatibility
   ~RenderLock();                   // releases mutex if still held
   void unlock();                   // early release
@@ -443,6 +443,8 @@ Child calls: setResult(MyResult{...}); finish();
 **Modifying shared state without `RenderLock`**: If `render()` reads a variable and `loop()` writes it, the write must be under a `RenderLock`. Without it, `render()` could see a half-written value (e.g., a partially updated string or struct).
 
 **Creating background tasks that outlive the activity**: Any FreeRTOS task created in `onEnter()` must be deleted in `onExit()` before the activity is destroyed. The `ActivityManager` does not track or clean up background tasks.
+
+**Annotations the compiler checks**: Mark a member that both tasks use with `GUARDED_BY_RENDER_LOCK`, and a function whose caller must hold the lock with `NEEDS_RENDER_LOCK` (both in `src/RenderLock.h`). Clang then reports each use without the lock when the simulator is built with CMake (`-Wthread-safety`). GCC, which builds the firmware, ignores them. `EpubReaderActivity` does this for the open chapter. An override does not inherit the annotation, and a lambda is checked as a function of its own. `NO_LOCK_CHECK` turns the check off for one function; say why next to it.
 
 **Holding `RenderLock` across blocking calls**: The render task is blocked on the mutex while you hold the lock. Keep critical sections short — acquire, mutate state, release, then do blocking work.
 

@@ -87,6 +87,7 @@ class FileBrowserActivity final : public UiListActivity {
  public:
   explicit FileBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string initialPath = "/",
                                Mode mode = Mode::Books, bool fromLibrary = false);
+  ScreenKind kind() const override { return ScreenKind::FileBrowser; }
   void onEnter() override;
   void onExit() override;
   void render(RenderLock&& lock) override;

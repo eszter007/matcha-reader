@@ -110,60 +110,6 @@ if (parsedSize != fileSize) {
 }
 ```
 
-## `css_vstyles.cache`
-
-Lives beside `css_rules.cache` in the book's cache directory. It holds the vertical engine's styled-block
-table (`CssParser::collectVerticalStyles()`), so a vertical chapter build after reopening a book does not
-scan the whole rules cache again. It is deleted whenever `css_rules.cache` is written or removed.
-
-### Version 7
-
-Same size. The hanging indent has no field of its own: it is a negative `indentEm`. New flags say whether a rule sets
-`text-indent`, `text-align`, `display`, a margin and the border, so `text-align: left`, `border: none` and `margin: 0` are kept. A full table gives up
-rules that only put back such a default, like those that only set `font-weight`.
-
-### Version 6
-
-Layout unchanged. Bits 5 and 6 of the list type byte hold `font-weight` + 1: 1 for normal, 2 for bold (`bold`,
-`bolder` or 700 and up), 0 when the rule does not set it. Bit 5 alone held bold before, so `font-weight: normal`
-was lost. A table that reaches its cap (256 rules) gives up the rules that only set `font-weight` to make room
-for others, so a book with many bold classes keeps its borders and margins.
-
-### Version 5
-
-Layout unchanged. The block alignment byte keeps the alignment in bits 0 and 1 and `white-space` in bits 2 and 3,
-and now holds the border edges in bits 4 to 7. The byte after it, which held the border edges, now holds
-`list-style-type` + 1 in bits 0 to 4, up to 17 (`CssListStyleType::UpperRoman`), and bit 5 is set when the rule
-makes text bold (`font-weight: bold`, `bolder` or 700 and up). `white-space` is `CssWhiteSpace` + 1: 1 for
-`normal`, 2 for `pre`, 3 for `pre-line`.
-
-### Version 4
-
-Layout unchanged. In the block alignment byte, the alignment takes bits 0 and 1 and `white-space` bits 2 and 3:
-0 when the rule does not set it, 1 for `normal`, `nowrap` and `pre-line`, 2 for `pre`, `pre-wrap` and
-`break-spaces`. `list-style-type` + 1 can also be one of the Japanese and Chinese types, up to 13
-(`CssListStyleType::KatakanaIroha`).
-
-### Version 3
-
-Layout unchanged. The block alignment byte of a rule keeps the alignment in its low half. Its high half is
-`list-style-type` + 1, 0 when the rule does not set it.
-
-### Version 1
-
-- `u8` version
-- `u32` size of `css_rules.cache` when this file was written. A different size means other rules, and the
-  file is ignored.
-- Up to 4 entries (`VSTYLES_MAX_ENTRIES`) until the end of the file, one per stylesheet filter:
-  - `u16` maxOut, `u8` 1 when every stylesheet applies, `u64` linked-stylesheet mask
-  - `u64` book-font slot stamp (`bookfonts::slotStamp()`)
-  - `u16` count, then count × 32-byte `CssParser::VerticalBlockRule`, stored as in memory (native
-    little-endian). Bump the
-    version if that struct changes.
-
-Only a complete scan is written. A read error or a low heap writes nothing, and a failed write removes the
-file.
-
 ## `pageglyphs.bin`
 
 PSRAM boards only. Lives in the book's cache directory and holds the TTF glyph bitmaps of the page the
@@ -184,7 +130,26 @@ All values little-endian.
 A section whose font is not loaded, or whose content key, size or bit depth differs, is skipped. Bump the
 version when glyph rasterization or packing in `TtfEpdFont` changes.
 
+## `chapter_css/<spine>.bin`
+
+The CSS rules that one chapter can use, so that a new layout after a change of text size does not read the whole
+stylesheets and the chapter's HTML again. The format and version are those of `css_rules.cache`, with no stylesheet
+table. The rules of the book's stylesheets come first, then those of the chapter's own `<style>` blocks. Rules for both
+text directions are in the file. It does not depend on any setting.
+
+The file is written at the first layout of the chapter, through a temp file that is renamed. A damaged file or one of
+another version is written again. The folder is deleted before a new `css_rules.cache` is put in place. Nothing is saved
+when the memory runs out or a card read fails.
+
 ## `section.bin`
+
+### Version 138 (fork numbering)
+
+No change to the records. A printed page number (`role="doc-pagebreak"`, `epub:type="pagebreak"`) is left out everywhere,
+also in a table cell or when it is a picture, and is not counted in text offsets. An element with the `hidden` attribute
+that has other elements inside it no longer splits the word before it. A place saved
+before, after such a page number in a table, now points too far on by the length of the number. Cached pages are
+rebuilt.
 
 ### Version 137 (fork numbering)
 
@@ -646,7 +611,7 @@ import std.core;
 
 // PARTIAL_VERSION comes first: ImHex expands macros in the order they are defined.
 #define PARTIAL_VERSION (0xFE - (EXPECTED_VERSION - 28))
-#define EXPECTED_VERSION 137
+#define EXPECTED_VERSION 138
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -943,13 +908,35 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 181
+
+No change to the records. Vertical text now reads the book's CSS in the same way as horizontal text. Rules for nested
+elements apply (`.note p`, `div > p`). Before, one table of at most 256 rules served the book. Now each chapter loads
+the rules that it can use, up to 1500 with 256 different styles (see `chapter_css`). Several rules for one element are
+combined before the block values are read from them, so a hanging indent can take its padding from another rule. Font
+sizes are no longer rounded to 1/32. Cached chapters are laid out again.
+
+The file `css_vstyles.cache` beside `css_rules.cache` is not used any more. A book opened with older firmware can still
+have it. It is deleted when the book's cache is cleared.
+
+### Version 180
+
+No change to the records. Text that `display: none` hides is not counted in text offsets, as in horizontal text. Before,
+it was counted in vertical text only. A bookmark, highlight or reading position saved before in a vertical chapter now
+points too far on, by the length of the hidden text before it. As in horizontal text, the offsets of such a chapter now depend on
+**Embedded Style**, and a position synced with KOReader is off by the length of the hidden text, since the sync does not
+read the CSS. Cached chapters are laid out again.
+
+The anchor table also has the ids of printed page numbers and of elements with the `hidden` attribute, except on a
+`<span>` that the table of contents does not link to. Links to them lead to the place where the element stands.
+
 ### Version 179
 
 A glyph record's `byteOffset` field (u32) holds the byte offset in bits 0 to 15 and the low 16 bits of the glyph's text
 offset in bits 16 to 31 (20 and 12 bits before). A glyph now starts less than 65280 codepoints after the one before it.
 
 `display: none` hides an element, also from `style=""`. It was shown before. Its text is not on the page but still counts
-in text offsets, so saved places and KOReader positions do not move and do not depend on **Embedded Style**. Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then
+in text offsets (until version 180). Of the CSS rules for an element the most specific one wins (`p.x` over `.x` over `p`), then
 one written for vertical text (`.vrtl`), then the later one, for every property. Only `font-weight` followed that before; the others took the later rule. `text-align: left`,
 `start` or `justify` clears a centring rule, `border: none` a frame and `margin: 0` a margin. A `font-size` on `<body>` or `<html>` is ignored, as in horizontal
 text: the reader's font size is the size of the body text. Cached chapters are laid out again.

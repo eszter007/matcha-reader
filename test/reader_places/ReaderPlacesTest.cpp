@@ -9,8 +9,8 @@
 
 #include "CrossPointSettings.h"
 #include "ReaderPlaces.h"
+#include "RenderLock.h"
 #include "activities/ActivityResult.h"
-#include "activities/RenderLock.h"
 
 namespace {
 int renderLocks = 0;
