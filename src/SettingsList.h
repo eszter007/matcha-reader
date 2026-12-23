@@ -355,13 +355,15 @@ inline SettingInfo buildLongPressMenuSetting() {
 
 // Side-button and Power + Up/Down actions, indexed by stored SIDE_BUTTON_ACTION value.
 inline std::vector<StrId> sideButtonActionLabels() {
-  return {StrId::STR_DEFAULT_VALUE, StrId::STR_SLEEP,
-          StrId::STR_PREVIOUS_PAGE, StrId::STR_NEXT_PAGE_OPT,
-          StrId::STR_FORCE_REFRESH, StrId::STR_FOOTNOTES,
-          StrId::STR_WORD_LOOKUP,   StrId::STR_STATE_OFF,
-          StrId::STR_SAVE_CLIPPING, StrId::STR_SYNC_STATS_CLOCK,
-          StrId::STR_CLOCK_SYNC,    StrId::STR_EOB_HOME,
-          StrId::STR_CONFIRM,       StrId::STR_SCREENSHOT_BUTTON};
+  static constexpr StrId LABELS[] = {StrId::STR_DEFAULT_VALUE, StrId::STR_SLEEP,
+                                     StrId::STR_PREVIOUS_PAGE, StrId::STR_NEXT_PAGE_OPT,
+                                     StrId::STR_FORCE_REFRESH, StrId::STR_FOOTNOTES,
+                                     StrId::STR_WORD_LOOKUP,   StrId::STR_STATE_OFF,
+                                     StrId::STR_SAVE_CLIPPING, StrId::STR_SYNC_STATS_CLOCK,
+                                     StrId::STR_CLOCK_SYNC,    StrId::STR_EOB_HOME,
+                                     StrId::STR_CONFIRM,       StrId::STR_SCREENSHOT_BUTTON};
+  static_assert(std::size(LABELS) == CrossPointSettings::SIDE_BUTTON_ACTION_COUNT);
+  return {std::begin(LABELS), std::end(LABELS)};
 }
 
 // Default first where offered, then Off. Default (the side buttons' page turn) is not a role
@@ -406,10 +408,13 @@ inline std::vector<uint8_t> shortPowerButtonOrder() {
 
 // Short power click labels, indexed by stored SHORT_PWRBTN value.
 inline std::vector<StrId> shortPowerButtonLabels() {
-  return {StrId::STR_STATE_OFF,        StrId::STR_SLEEP,           StrId::STR_NEXT_PAGE_OPT, StrId::STR_FORCE_REFRESH,
-          StrId::STR_FOOTNOTES,        StrId::STR_WORD_LOOKUP,     StrId::STR_CONFIRM,       StrId::STR_PREVIOUS_PAGE,
-          StrId::STR_SAVE_CLIPPING,    StrId::STR_BOOKMARK_OPTION, StrId::STR_KOSYNC,        StrId::STR_READER_MENU,
-          StrId::STR_SYNC_STATS_CLOCK, StrId::STR_CLOCK_SYNC,      StrId::STR_FRONTLIGHT,    StrId::STR_EOB_HOME};
+  static constexpr StrId LABELS[] = {
+      StrId::STR_STATE_OFF,        StrId::STR_SLEEP,           StrId::STR_NEXT_PAGE_OPT, StrId::STR_FORCE_REFRESH,
+      StrId::STR_FOOTNOTES,        StrId::STR_WORD_LOOKUP,     StrId::STR_CONFIRM,       StrId::STR_PREVIOUS_PAGE,
+      StrId::STR_SAVE_CLIPPING,    StrId::STR_BOOKMARK_OPTION, StrId::STR_KOSYNC,        StrId::STR_READER_MENU,
+      StrId::STR_SYNC_STATS_CLOCK, StrId::STR_CLOCK_SYNC,      StrId::STR_FRONTLIGHT,    StrId::STR_EOB_HOME};
+  static_assert(std::size(LABELS) == CrossPointSettings::SHORT_PWRBTN_COUNT);
+  return {std::begin(LABELS), std::end(LABELS)};
 }
 
 // Power double click (hasPowerDoubleClick()): the short-click actions plus Frontlight where there is one.

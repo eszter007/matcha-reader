@@ -253,11 +253,7 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
   // Labels stay indexed BY STORED VALUE; withEnumOrder() only decides what the menu offers
   // first. Previous Page sits at 7 because appending was the only safe place for it, and
   // reading it seven rows below Next Page was confusing -- so the two are offered together.
-  emit(SettingInfo::Enum(StrId::STR_SHORT_PWR_BTN, &CrossPointSettings::shortPwrBtn,
-                         {StrId::STR_STATE_OFF, StrId::STR_SLEEP, StrId::STR_NEXT_PAGE_OPT, StrId::STR_FORCE_REFRESH,
-                          StrId::STR_FOOTNOTES, StrId::STR_WORD_LOOKUP, StrId::STR_CONFIRM, StrId::STR_PREVIOUS_PAGE,
-                          StrId::STR_SAVE_CLIPPING, StrId::STR_BOOKMARK_OPTION, StrId::STR_KOSYNC,
-                          StrId::STR_READER_MENU, StrId::STR_SYNC_STATS_CLOCK, StrId::STR_CLOCK_SYNC},
+  emit(SettingInfo::Enum(StrId::STR_SHORT_PWR_BTN, &CrossPointSettings::shortPwrBtn, shortPowerButtonLabels(),
                          "shortPwrBtn", StrId::STR_CAT_SHORTCUTS)
            .withEnumOrder(shortPowerButtonOrder()));
   // Erased below unless the QMI8658 IMU is present (X3).
