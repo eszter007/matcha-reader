@@ -111,6 +111,18 @@ TEST(ParserRules, SpanIdsAndIdsPastTheCapAreNotKept) {
   EXPECT_TRUE(keepsAnchor("span", "chapter-2", MAX_ANCHORS_PER_CHAPTER, toc));
 }
 
+TEST(ParserRules, GaijiIsAWordOfItsOwnInTheClass) {
+  for (const char* cls : {"gaiji", "Gaiji", "gaiji-line", "gaiji01", "img_gaiji", "inline gaiji", "gaijin gaiji"}) {
+    const char* atts[] = {"src", "g.png", "CLASS", cls, nullptr};
+    EXPECT_TRUE(isGaiji(atts)) << cls;
+  }
+  for (const char* cls : {"", "gaij", "gaijin", "nogaiji", "photo"}) {
+    const char* atts[] = {"class", cls, nullptr};
+    EXPECT_FALSE(isGaiji(atts)) << cls;
+  }
+  EXPECT_FALSE(isGaiji(nullptr));
+}
+
 TEST(ParserRules, HtmlSpace) {
   for (const char c : {' ', '\t', '\n', '\r'}) EXPECT_TRUE(isHtmlSpace(c)) << static_cast<int>(c);
   for (const char c : {'a', '\0', '\x0b', static_cast<char>(0xA0)}) EXPECT_FALSE(isHtmlSpace(c)) << static_cast<int>(c);

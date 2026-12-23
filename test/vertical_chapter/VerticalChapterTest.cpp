@@ -1211,6 +1211,13 @@ TEST_F(VerticalChapter, AGaijiTakesNoTextPosition) {
   EXPECT_EQ(range.end, 2u);
 }
 
+// The class can say more than gaiji, as in horizontal text: such a picture gets no page of its own.
+TEST_F(VerticalChapter, AGaijiCanHaveALongerClassName) {
+  build("<p>一<img class=\"gaiji-line\" src=\"g.png\" alt=\"甲\"/>二</p>");
+  EXPECT_EQ(section->pageCount, 1);
+  EXPECT_EQ(columns(), (Columns{"0:一甲二"}));
+}
+
 // A gaiji that ends a page holds no text either: it does not take the next page's first character.
 TEST_F(VerticalChapter, AGaijiAtTheEndOfAPageTakesNoTextPosition) {
   std::string full = "<p>";

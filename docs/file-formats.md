@@ -143,6 +143,19 @@ when the memory runs out or a card read fails.
 
 ## `section.bin`
 
+### Version 139 (fork numbering)
+
+No change to the records. A picture counts as a gaiji (a picture of a rare character inside the text) when its class
+contains `gaiji`, in upper or lower case, with no letter (A-Z) directly before or after it: `gaiji`, `gaiji-line`,
+`gaiji01`, `img_gaiji`. Before, any class with `gaiji` in lower case counted, also `gaijin`. Vertical text uses the same
+rule (version 182). Cached pages are rebuilt.
+
+`sections/<name>.bin.deg` and `vsections/<spine>.bin.deg` mark a chapter that was saved on low memory without all of its
+CSS. In vertical text some characters can also be missing. The file holds one u32: the largest free memory block, in
+bytes, measured before the chapter was laid out. For a horizontal chapter laid out in the background it is at most
+24 KB. When the reader opens the chapter with at least 16 KB more, it lays the chapter out again. A complete layout
+deletes the file. Horizontal chapters have this file since this version.
+
 ### Version 138 (fork numbering)
 
 No change to the records. A printed page number (`role="doc-pagebreak"`, `epub:type="pagebreak"`) is left out everywhere,
@@ -611,7 +624,7 @@ import std.core;
 
 // PARTIAL_VERSION comes first: ImHex expands macros in the order they are defined.
 #define PARTIAL_VERSION (0xFE - (EXPECTED_VERSION - 28))
-#define EXPECTED_VERSION 138
+#define EXPECTED_VERSION 139
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -907,6 +920,12 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 182
+
+No change to the records. A picture counts as a gaiji by the same rule as in horizontal text (`section.bin` version
+139). Before, only the class name `gaiji` itself counted, and a picture with the class `gaiji-line` got a page of its
+own in the middle of a sentence. Cached chapters are laid out again.
 
 ### Version 181
 

@@ -74,6 +74,8 @@ TEST_F(ReaderPlacesTest, LinksReturnNewestFirstAndDropTheOldest) {
   expectLink(places.popLink(), 3, 30);
   expectLink(places.popLink(), 2, 20);
   EXPECT_FALSE(places.hasLink());
+  places.pushLink({1, 2, 345});
+  EXPECT_EQ(places.popLink()->text, std::optional<uint32_t>(345));
 }
 
 TEST_F(ReaderPlacesTest, NothingToKeepWritesNoFile) {

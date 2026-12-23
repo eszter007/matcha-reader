@@ -17,6 +17,7 @@
 #include <string>
 
 #include "AnchorTable.h"
+#include "BestEffortMark.h"
 #include "BookFontMap.h"
 #include "ChapterHtml.h"
 #include "ChapterSource.h"
@@ -188,7 +189,9 @@ namespace {
 // rule set. font-size on <body> and <html> is ignored.
 // v180: no format change. Text hidden by display: none is not counted in text offsets.
 // v181: no format change. CSS rules for nested elements apply, and font sizes are not rounded to 1/32.
-constexpr uint8_t VSECTION_FILE_VERSION = 181;
+// v182: no format change. A picture is a gaiji when "gaiji" is a word of its own in its class (gaiji, gaiji-line,
+// img_gaiji), as in horizontal text.
+constexpr uint8_t VSECTION_FILE_VERSION = 182;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -1046,7 +1049,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     if (parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS)) {
       const char* src = parser_rules::imageSource(atts);
       const char* alt = parser_rules::attribute(atts, "alt");
-      if (parser_rules::hasClass(atts, "gaiji")) {
+      if (parser_rules::isGaiji(atts)) {
         // Gaiji: a tiny inline image standing in for a rare glyph mid-sentence.
         // Routing it through onImage would split the paragraph and insert a
         // near-empty full image page per gaiji; keep the text flowing with
@@ -3013,9 +3016,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   // which never wins while a large SD CJK font is resident.
   if (lastBuildUnstyledForHeap_ && !lastBuildDroppedForHeap_) {
     LOG_INF("VSC", "Chapter cached without block styling (text complete); styled rebuild when heap allows");
-    HalFile deg;
-    const uint32_t headroom = lastLoadMaxAlloc_ ? lastLoadMaxAlloc_ : lastBuildStartMaxAlloc_;
-    if (Storage.openFileForWrite("VSC", degradedPath(), deg)) serialization::writePod(deg, headroom);
+    best_effort_mark::write("VSC", filePath, lastLoadMaxAlloc_ ? lastLoadMaxAlloc_ : lastBuildStartMaxAlloc_);
   }
 
   // A build that dropped content on low heap produced sparse pages. Keep the file usable for
@@ -3033,9 +3034,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
     // Kept best-effort, but not for good: record the headroom this attempt had, measured where
     // the next open measures it (the cache load that precedes a build), and retry once an open
     // finds clearly more. A retry that degrades again records its own, higher, figure.
-    HalFile deg;
-    const uint32_t headroom = lastLoadMaxAlloc_ ? lastLoadMaxAlloc_ : lastBuildStartMaxAlloc_;
-    if (Storage.openFileForWrite("VSC", degradedPath(), deg)) serialization::writePod(deg, headroom);
+    best_effort_mark::write("VSC", filePath, lastLoadMaxAlloc_ ? lastLoadMaxAlloc_ : lastBuildStartMaxAlloc_);
     // The retry ALSO dropped. Comparing the retry's headroom against the failed build's was tried
     // and reverted: on a repeatable path (open book, switch to vertical) the heap is IDENTICAL each
     // time, so "did the heap improve" answered no forever and every open rebuilt the chapter --
@@ -3045,9 +3044,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   }
   file.close();
   build_.reset();
-  if (!lastBuildDroppedForHeap_ && !lastBuildUnstyledForHeap_ && Storage.exists(degradedPath().c_str())) {
-    Storage.remove(degradedPath().c_str());
-  }
+  if (!lastBuildDroppedForHeap_ && !lastBuildUnstyledForHeap_) best_effort_mark::remove(filePath);
 
   // The horizontal build logs the same number: both layouts count the text of a chapter the same.
   const auto lastStart = getVisibleTextOffsetForPage(static_cast<int>(pageCount) - 1);
@@ -3069,21 +3066,10 @@ bool VerticalSection::readSectionFile(const ReaderRenderSpec& spec, const bool r
   if (!Storage.exists(filePath.c_str())) return false;
   // A best-effort cache from a low-heap build: rebuild once this open has clearly more room than
   // the build that produced it had at the same point.
-  if (retryDegraded && Storage.exists(degradedPath().c_str())) {
-    uint32_t degradedAt = 0;
-    bool known = false;
-    {
-      HalFile deg;
-      // Empty when the build was interrupted: then the figure is 0, and any open has more room.
-      known = Storage.openFileForRead("VSC", degradedPath(), deg) &&
-              (deg.fileSize() < sizeof(degradedAt) || serialization::readPod(deg, degradedAt));
-    }
-    if (known && lastLoadMaxAlloc_ >= degradedAt + DEGRADED_RETRY_MARGIN) {
-      LOG_INF("VSC", "Best-effort cache built at maxAlloc=%u; now %u, rebuilding", degradedAt, lastLoadMaxAlloc_);
-      rebuildingFromStale_ = true;  // a retry that degrades again is kept, with its own figure
-      clearCache();
-      return false;
-    }
+  if (retryDegraded && best_effort_mark::worthRetry("VSC", filePath, lastLoadMaxAlloc_)) {
+    rebuildingFromStale_ = true;  // a retry that degrades again is kept, with its own figure
+    clearCache();
+    return false;
   }
   HalFile file;
   if (!Storage.openFileForRead("VSC", filePath, file)) {
@@ -3172,7 +3158,7 @@ bool VerticalSection::readSectionFile(const ReaderRenderSpec& spec, const bool r
 }
 
 bool VerticalSection::clearCache() const {
-  if (Storage.exists(degradedPath().c_str())) Storage.remove(degradedPath().c_str());
+  best_effort_mark::remove(filePath);
   if (!Storage.exists(filePath.c_str())) {
     return true;
   }
@@ -3185,7 +3171,7 @@ bool VerticalSection::clearCache() const {
 }
 
 bool VerticalSection::textMayBeIncomplete() const {
-  return lastBuildDroppedForHeap_ || Storage.exists(degradedPath().c_str());
+  return lastBuildDroppedForHeap_ || best_effort_mark::exists(filePath);
 }
 
 std::optional<uint32_t> VerticalSection::getVisibleTextOffsetForPage(const int page) const {

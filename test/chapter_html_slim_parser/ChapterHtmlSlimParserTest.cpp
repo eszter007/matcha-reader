@@ -590,6 +590,25 @@ class DropCapTest : public ::testing::Test {
   }
 };
 
+// A gaiji's text goes on in the word around it. A class that only starts with the same letters is an ordinary picture.
+TEST_F(DropCapTest, AGaijiStaysInItsWord) {
+  for (const auto& [classAttr, inWord] : {std::pair{"gaiji-line", true}, {"Gaiji", true}, {"gaijin", false}}) {
+    makeParser("");
+    lines.clear();
+    openParagraph();
+    ChapterHtmlReader::characterData(&parser->reader_, "a", 1);
+    const XML_Char* attributes[] = {"class", classAttr, "alt", "X", nullptr};
+    ChapterHtmlReader::startElement(&parser->reader_, "img", attributes);
+    ChapterHtmlReader::endElement(&parser->reader_, "img");
+    feedWord("b");
+    layout();
+    ASSERT_FALSE(stubLineWords.empty()) << classAttr;
+    std::string line;
+    for (const auto& part : stubLineWords[0]) line += part;
+    EXPECT_EQ(line == "aXb", inWord) << classAttr << ": " << line;
+  }
+}
+
 // The reserved column is N line ADVANCES tall, and the advance is the font's leading times the
 // reader's line-spacing factor. Sizing the glyph against the raw leading made it taller than the
 // lines it reserved, so its foot ran through the first full-width line below them.

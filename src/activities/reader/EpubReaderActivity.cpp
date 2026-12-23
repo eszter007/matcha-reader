@@ -1050,7 +1050,8 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
     if (savePosition) {
       // A child screen (menu, footnote list) may have released the section;
       // placeToOpen then holds the page it was on.
-      places_.pushLink({currentSpineIndex, shownPage(placeToOpen.page())});
+      const int page = shownPage(placeToOpen.page());
+      places_.pushLink({currentSpineIndex, page, chapter() ? visibleOffsetForPage(page) : placeToOpen.text()});
     }
     moveTo(targetSpineIndex, PlaceToOpen::atLink(std::move(anchor)));
   }
@@ -1064,7 +1065,7 @@ void EpubReaderActivity::restoreSavedPosition() {
 
   {
     RenderLock lock(*this);
-    moveTo(link->spineIndex, PlaceToOpen::atPage(link->page));
+    moveTo(link->spineIndex, PlaceToOpen::saved(link->page, /*total=*/0, link->text));
   }
   requestUpdate();
 }

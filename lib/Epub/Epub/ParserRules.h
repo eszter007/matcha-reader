@@ -106,6 +106,22 @@ inline bool hasClass(const char* const* atts, const std::string_view name) {
   return found;
 }
 
+// Whether the class of an image marks it as a gaiji: a picture of a rare character inside the text. Books name the
+// class gaiji, or add to it (gaiji-line, gaiji01, img_gaiji). A longer word such as gaijin does not count.
+inline bool isGaiji(const char* const* atts) {
+  const char* value = attribute(atts, "class");
+  const std::string_view classAttr = value ? value : "";
+  static constexpr std::string_view GAIJI = "gaiji";
+  const auto isLetter = [](const char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+  for (size_t at = 0; at + GAIJI.size() <= classAttr.size(); ++at) {
+    const size_t end = at + GAIJI.size();
+    if (strncasecmp(classAttr.data() + at, GAIJI.data(), GAIJI.size()) == 0 &&
+        (at == 0 || !isLetter(classAttr[at - 1])) && (end == classAttr.size() || !isLetter(classAttr[end])))
+      return true;
+  }
+  return false;
+}
+
 // The text of an entity reference that expat hands over unexpanded (an HTML name such as &nbsp;): its value,
 // or the reference itself when the name is unknown. Both readers lay it out and count it in text offsets.
 // Empty for anything that is not a reference.

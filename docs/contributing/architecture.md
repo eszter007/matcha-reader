@@ -160,6 +160,7 @@ Typical persisted areas on SD:
     html/*.html
     sections/*.bin
     vsections/*.bin
+    sections/*.bin.deg, vsections/*.bin.deg (chapter saved on low memory)
     img_* cache files
   settings.json
   state.json

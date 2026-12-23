@@ -29,6 +29,7 @@ class ReaderPlaces {
   struct Link {
     int spineIndex = 0;
     int page = 0;
+    std::optional<uint32_t> text;  // where the page starts: finds it again when the chapter is laid out anew
   };
   bool hasLink() const { return linkDepth > 0; }
   // When full, the oldest link is dropped, so popLink() always returns the newest.
