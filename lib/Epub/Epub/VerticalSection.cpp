@@ -2668,6 +2668,12 @@ bool VerticalSection::createSectionFile(const ReaderRenderSpec& spec) {
 }
 
 bool VerticalSection::startBuild(const ReaderRenderSpec& spec) {
+  if (beginBuild(spec)) return true;
+  oldPages_.buildFailed();
+  return false;
+}
+
+bool VerticalSection::beginBuild(const ReaderRenderSpec& spec) {
   abandonBuild();
   const int fontId = spec.fontId;
   const uint8_t lineSpacing = spec.lineSpacingLevel;
@@ -2942,6 +2948,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
 
   if (!parseOk) {
     abandonBuild();
+    oldPages_.buildFailed();
     return false;
   }
   if (b.extractor.reader.done()) b.html.readToEnd();  // a cancelled build stops before the end
@@ -2964,6 +2971,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   }
   if (b.sink.failed) {
     abandonBuild();
+    oldPages_.buildFailed();
     return false;
   }
 
@@ -3002,6 +3010,7 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   pageCount = static_cast<uint16_t>(pageOffsets_.size());
   if (!file.seek(PAGE_COUNT_SLOT)) {
     abandonBuild();
+    oldPages_.buildFailed();
     return false;
   }
   serialization::writePod(file, pageCount);
@@ -3044,6 +3053,8 @@ bool VerticalSection::finishBuild(const bool parseOk) {
   }
   file.close();
   build_.reset();
+  // Before the mark goes: old pages that come back after a power loss still need it.
+  oldPages_.discard();
   if (!lastBuildDroppedForHeap_ && !lastBuildUnstyledForHeap_) best_effort_mark::remove(filePath);
 
   // The horizontal build logs the same number: both layouts count the text of a chapter the same.
@@ -3063,12 +3074,13 @@ bool VerticalSection::readSectionFile(const ReaderRenderSpec& spec, const bool r
   // every spine's section on each page turn, and unbuilt chapters simply don't have one yet.
   // openFileForRead would print "File does not exist" per spine per probe -- pure log spam.
   lastLoadMaxAlloc_ = ESP.getMaxAllocHeap();
+  if (retryDegraded) oldPages_.recover();
   if (!Storage.exists(filePath.c_str())) return false;
   // A best-effort cache from a low-heap build: rebuild once this open has clearly more room than
   // the build that produced it had at the same point.
-  if (retryDegraded && best_effort_mark::worthRetry("VSC", filePath, lastLoadMaxAlloc_)) {
+  if (retryDegraded && best_effort_mark::worthRetry("VSC", filePath, lastLoadMaxAlloc_) &&
+      oldPages_.setAside(lastLoadMaxAlloc_)) {
     rebuildingFromStale_ = true;  // a retry that degrades again is kept, with its own figure
-    clearCache();
     return false;
   }
   HalFile file;
@@ -3158,7 +3170,7 @@ bool VerticalSection::readSectionFile(const ReaderRenderSpec& spec, const bool r
 }
 
 bool VerticalSection::clearCache() const {
-  best_effort_mark::remove(filePath);
+  oldPages_.cacheCleared();
   if (!Storage.exists(filePath.c_str())) {
     return true;
   }
@@ -3171,7 +3183,7 @@ bool VerticalSection::clearCache() const {
 }
 
 bool VerticalSection::textMayBeIncomplete() const {
-  return lastBuildDroppedForHeap_ || best_effort_mark::exists(filePath);
+  return lastBuildDroppedForHeap_ || (!oldPages_.held() && best_effort_mark::exists(filePath));
 }
 
 std::optional<uint32_t> VerticalSection::getVisibleTextOffsetForPage(const int page) const {

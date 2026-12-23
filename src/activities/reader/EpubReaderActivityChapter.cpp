@@ -85,7 +85,7 @@ bool EpubReaderActivity::suspendSectionBuild() {
   buildPolicy_.suspended();
   if (pagesLeft) return true;
   LOG_ERR("ERS", "Suspended build kept no pages; laying the chapter out again");
-  placeToOpen.setPage(section->currentPage);
+  if (!keepTextForOldPages(section->currentPage)) placeToOpen.setPage(section->currentPage);
   section.reset();
   requestChapterReload();
   return false;
@@ -212,7 +212,7 @@ void EpubReaderActivity::stepSectionBuild() {
       if (!built) {
         LOG_ERR("ERS", "Background section build failed");
         buildPolicy_.backgroundFailed(currentSpineIndex);
-        placeToOpen.setPage(section->currentPage);
+        if (!keepTextForOldPages(section->currentPage)) placeToOpen.setPage(section->currentPage);
         section.reset();
         requestChapterReload();
       } else if (section->isBuildComplete() && applyDeferredReposition()) {
@@ -427,6 +427,24 @@ void EpubReaderActivity::settlePlaceInCache(const bool textPastPartial) {
   }
 }
 
+bool EpubReaderActivity::reopenOldPages(const ReaderRenderSpec& renderSpec) {
+  if (!section->hasOldPages()) return false;
+  section.reset();  // puts them back
+  if (!openHorizontalSection() || !section->loadSectionFile(renderSpec) || section->isPartial()) return false;
+  LOG_INF("ERS", "Chapter not laid out again; showing its old pages");
+  if (!placeToOpen.is(PlaceToOpen::Target::Text)) settlePlaceInCache(/*textPastPartial=*/false);
+  return true;
+}
+
+bool EpubReaderActivity::reopenOldVerticalPages(const ReaderRenderSpec& renderSpec) {
+  if (!verticalSection->hasOldPages()) return false;
+  dropVerticalSection();          // puts them back
+  verticalLoad_.renderStarted();  // this render draws the chapter after all
+  if (!openVerticalSection() || !verticalSection->loadSectionFile(renderSpec)) return false;
+  LOG_INF("ERS", "Chapter not laid out again; showing its old pages");
+  return true;
+}
+
 bool EpubReaderActivity::loadHorizontalChapter(const ReaderRenderSpec& renderSpec) {
   if (!openHorizontalSection()) return false;
 
@@ -547,6 +565,7 @@ bool EpubReaderActivity::buildWholeHorizontalChapter(const ReaderRenderSpec& ren
     if (renderer.hasFrameBuffer()) GUI.drawPopup(renderer, tr(STR_INDEXING));
   };
   if (!makeRoomForChapterBuild()) {
+    if (reopenOldPages(renderSpec)) return true;
     section.reset();
     showBuildError(tr(STR_BT_BUILD_REFUSED));
     return false;
@@ -556,8 +575,9 @@ bool EpubReaderActivity::buildWholeHorizontalChapter(const ReaderRenderSpec& ren
   GfxRenderer::FrameBufferLoan loan(renderer);
   if (!section->createSectionFile(renderSpec, popupFn)) {
     LOG_ERR("ERS", "Failed to persist page data to SD");
-    section.reset();
     loan.end();  // restore before anything draws
+    if (reopenOldPages(renderSpec)) return true;
+    section.reset();
     showBuildError();
     return false;
   }
@@ -620,7 +640,7 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
   };
   if (!makeRoomForChapterBuild()) {
     buildPopupPending = false;
-    if (pageSaved()) return true;
+    if (pageSaved() || reopenOldPages(renderSpec)) return true;
     section.reset();
     showBuildError(tr(STR_BT_BUILD_REFUSED));
     return false;
@@ -642,6 +662,7 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
       buildPolicy_.extensionStartFailed();
       return true;
     }
+    if (reopenOldPages(renderSpec)) return true;
     failedSectionSpineIndex = currentSpineIndex;
     section.reset();
     showBuildError();
@@ -666,11 +687,12 @@ bool EpubReaderActivity::buildToLandingPage(const ReaderRenderSpec& renderSpec,
     const bool knownPage = !anchorJump && !textTarget.has_value();
     if (!section->buildSomeMore(knownPage ? buildStepTo(target) : SectionBuildPolicy::PAGES_PER_CHUNK)) {
       LOG_ERR("ERS", "Failed during incremental section build");
+      buildPopupPending = false;
+      if (reopenOldPages(renderSpec)) return true;
       failedSectionSpineIndex = currentSpineIndex;
       // The page that failed may be one behind the page to open: the next try builds only up to that page.
       buildPolicy_.openingFailed(currentSpineIndex);
       section.reset();
-      buildPopupPending = false;
       showBuildError();
       return false;
     }
@@ -690,10 +712,18 @@ void EpubReaderActivity::giveUpLayingOutPage(const int lastReadable, const char*
   // Further than one page is a jump: its target stays the place to open.
   const bool turned = lastReadable >= 0 && section->currentPage == lastReadable + 1;
   const int page = turned ? lastReadable : section->currentPage;
+  if (section->hasOldPages() && !section->isBuilding()) {
+    // The next render shows them.
+    if (!turned || !keepTextForOldPages(page)) placeToOpen.setPage(page);
+    section.reset();
+    dropQueuedTurns_.store(true, std::memory_order_relaxed);
+    requestChapterReload();
+    return;
+  }
   if (section->isPartial() && page < static_cast<int>(section->pageCount)) {
     section->currentPage = page;
   } else {
-    placeToOpen.setPage(page);
+    if (!turned || !keepTextForOldPages(page)) placeToOpen.setPage(page);
     section.reset();
   }
   showBuildError(message ? message : tr(STR_PAGE_LOAD_ERROR));
@@ -876,6 +906,7 @@ bool EpubReaderActivity::buildVerticalChapter(const uint16_t viewportWidth, cons
   }
 
   verticalLoad_.begin(earlyTarget);
+  earlyPageText_.reset();
   verticalTickCount_ = 0;
   verticalTickBusyMs_ = 0;
   // Lay out only until the reader's page is on screen (the early render fires inside a
@@ -909,6 +940,7 @@ bool EpubReaderActivity::buildVerticalChapter(const uint16_t viewportWidth, cons
   const bool built = step == VerticalSection::BuildStep::Done;
   if (!built) {
     keepPageOfFailedLoad();
+    if (reopenOldVerticalPages(readerSpec(viewportWidth, viewportHeight))) return true;
     verticalLoad_.stop();
     LOG_ERR("ERS", "Failed to build vertical section");
     failedVerticalSpineIndex = currentSpineIndex;
@@ -1080,7 +1112,16 @@ void EpubReaderActivity::keepPageOfFailedLoad() {
 
 // The next try lays the chapter out in the same way, so the page number still holds.
 void EpubReaderActivity::keepVerticalPage(const int page) {
-  placeToOpen.settleOn(page, /*keepText=*/showsAnchorPreview() || verticalLoad_.strayedTo(page));
+  const bool keepText = showsAnchorPreview() || verticalLoad_.strayedTo(page);
+  if (keepText || !keepTextForOldPages(page)) placeToOpen.settleOn(page, keepText);
+}
+
+bool EpubReaderActivity::keepTextForOldPages(const int page) {
+  const bool oldPages = section ? section->hasOldPages() : verticalSection && verticalSection->hasOldPages();
+  const auto& text = section ? currentPageVisibleOffset : earlyPageText_;
+  if (!oldPages || !text) return false;
+  placeToOpen.remember(page, /*total=*/0, text);  // a link not reached yet stays the target
+  return true;
 }
 
 bool EpubReaderActivity::showsAnchorPreview() const { return verticalLoad_.loading() && earlyPage_.previewShown(); }
@@ -1115,10 +1156,11 @@ void EpubReaderActivity::tickVerticalBuild() {
           static_cast<unsigned>(verticalTickBusyMs_), static_cast<unsigned>(millis() - verticalTickWallStartMs_));
   if (step == VerticalSection::BuildStep::Failed) {
     LOG_ERR("ERS", "Failed to build vertical section");
-    failedVerticalSpineIndex = currentSpineIndex;
+    // Old pages are shown by the next render.
+    if (!verticalSection->hasOldPages()) failedVerticalSpineIndex = currentSpineIndex;
     keepPageOfFailedLoad();
     dropVerticalSection();
-    requestUpdate();
+    requestChapterReload();
     return;
   }
   // As after a build that ran to the end inside render(): the page the user read to is the truth

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -1009,6 +1010,74 @@ TEST_F(VerticalChapter, LowMemoryLeavesOutTheStylesAndKeepsTheText) {
   EXPECT_TRUE(styles->empty());
   EXPECT_EQ(columns(), (Columns{"0:一", "2:二"}));
   EXPECT_TRUE(std::filesystem::exists(epub->getCachePath() + "/vsections/0.bin.deg"));
+}
+
+// The pages to be replaced stay until the new ones are saved, and a layout that fails waits for more memory.
+TEST_F(VerticalChapter, AFailedLayoutKeepsTheOldPages) {
+  ReaderRenderSpec spec;
+  prepare("<p>一</p><p>二</p>", {}, VIEWPORT_W, UINT32_MAX, spec);
+  ASSERT_TRUE(section->createSectionFile(spec));
+  constexpr uint32_t ROOM = 100 * 1024;
+  constexpr uint32_t MARGIN = best_effort_mark::RETRY_MARGIN;
+  const std::string path = epub->getCachePath() + "/vsections/0.bin";
+  const std::string old = path + ".old";
+  const auto open = [&](VerticalSection& chapter) { return chapter.loadSectionFile(spec, true); };
+  const auto pagesAreBack = [&] {
+    EXPECT_FALSE(std::filesystem::exists(old));
+    EXPECT_TRUE(VerticalSection(epub, 0, renderer).loadSectionFile(spec));
+  };
+
+  enum class End { NotStarted, Interrupted, Preview, PowerLoss, StartFails, ReadFails };
+  for (const End end :
+       {End::NotStarted, End::Interrupted, End::Preview, End::PowerLoss, End::StartFails, End::ReadFails}) {
+    SCOPED_TRACE(static_cast<int>(end));
+    best_effort_mark::write("T", path, ROOM - MARGIN);
+    ESP.maxAllocHeap = ROOM;
+    if (end == End::PowerLoss) {
+      std::filesystem::rename(path, old);
+      std::ofstream(path) << "unfinished";
+      ESP.maxAllocHeap = ROOM - 1;
+      VerticalSection chapter(epub, 0, renderer);
+      EXPECT_TRUE(open(chapter));
+      pagesAreBack();
+      continue;
+    }
+    {
+      VerticalSection chapter(epub, 0, renderer);
+      ASSERT_FALSE(open(chapter));
+      ASSERT_TRUE(chapter.hasOldPages());
+      if (end == End::Interrupted) {
+        ASSERT_TRUE(chapter.startBuild(spec));
+      } else if (end == End::Preview) {
+        chapter.setAnchor(0, /*previewOnly=*/true, nullptr);
+        ASSERT_TRUE(chapter.startBuild(spec));
+        ASSERT_EQ(chapter.buildSomeMore(0), VerticalSection::BuildStep::Failed);
+      } else if (end == End::StartFails) {
+        HalFileTest::onlyFor = "0.bin";
+        HalFileTest::failNextWriteOpen = true;
+        ASSERT_FALSE(chapter.startBuild(spec));
+      } else if (end == End::ReadFails) {
+        ASSERT_TRUE(chapter.startBuild(spec));
+        HalFileTest::keepFailing = true;
+        HalFileTest::readsUntilFailure = 0;
+        ASSERT_EQ(chapter.buildSomeMore(0), VerticalSection::BuildStep::Failed);
+      }
+      HalFileTest::reset();
+    }
+    pagesAreBack();
+    const bool failed = end == End::StartFails || end == End::ReadFails;
+    VerticalSection again(epub, 0, renderer);
+    EXPECT_EQ(open(again), failed);
+  }
+
+  best_effort_mark::write("T", path, ROOM - MARGIN);
+  VerticalSection chapter(epub, 0, renderer);
+  ASSERT_FALSE(open(chapter));
+  EXPECT_TRUE(chapter.createSectionFile(spec));
+  EXPECT_FALSE(chapter.hasOldPages());
+  EXPECT_FALSE(best_effort_mark::exists(path));
+  ESP.maxAllocHeap = UINT32_MAX;
+  pagesAreBack();
 }
 
 // Rules that leave too little heap for the rest of the layout are given up, also when they fit.

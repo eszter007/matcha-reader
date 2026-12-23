@@ -8,6 +8,7 @@
 
 #include "Epub.h"
 #include "FootnoteEntry.h"
+#include "OldChapterPages.h"
 #include "PagedChapter.h"
 #include "ReaderRenderSpec.h"
 #include "VerticalParsedText.h"
@@ -29,6 +30,7 @@ class VerticalSection final : public PagedChapter {
   const int spineIndex;
   GfxRenderer& renderer;
   std::string filePath;
+  OldChapterPages oldPages_{filePath};
 
   // File offset of each serialized page record within the cache file.
   std::vector<uint32_t> pageOffsets_;
@@ -107,6 +109,7 @@ class VerticalSection final : public PagedChapter {
   struct BuildContext;
   std::unique_ptr<BuildContext> build_;
   bool finishBuild(bool parseOk);
+  bool beginBuild(const ReaderRenderSpec& spec);
 
  public:
   // Both out of line: BuildContext is only complete in the .cpp. The destructor abandons a build
@@ -181,8 +184,8 @@ class VerticalSection final : public PagedChapter {
 
   // furiganaEnabled is part of the cache key: the column gap only has to clear ruby when ruby is
   // drawn, so turning furigana off tightens the columns and the chapter must be re-laid out.
-  // retryDegraded: the foreground open may discard a best-effort cache for a rebuild (see
-  // BestEffortMark.h); probes and background warms leave it alone.
+  // retryDegraded: the foreground open may set a best-effort cache aside for a rebuild (see
+  // BestEffortMark.h, OldChapterPages.h); probes and background warms leave it alone.
   // The same spec the horizontal Section takes. The values that vertical text reads are the cache key.
   bool loadSectionFile(const ReaderRenderSpec& spec, bool retryDegraded = false);
   // A whole chapter in one call: startBuild(), then buildSomeMore() until it is done.
@@ -218,6 +221,8 @@ class VerticalSection final : public PagedChapter {
     loadedPageIndex_ = -1;
   }
   bool clearCache() const;
+  // Pages of an earlier layout wait to be replaced. When the new layout fails, dropping this section puts them back.
+  bool hasOldPages() const { return oldPages_.held(); }
   // One try at loadSectionFile(). cardFailed is set when the card failed, so the file itself may be fine.
   bool readSectionFile(const ReaderRenderSpec& spec, bool retryDegraded, bool& cardFailed);
   // The chapter may miss text: this build dropped some on a low heap, or a best-effort cache was loaded.

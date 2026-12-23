@@ -1079,6 +1079,7 @@ void EpubReaderActivity::earlyRenderVerticalPageThunk(void* ctx, const VerticalP
 void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const int pageIndex) {
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto start = millis();
+  earlyPageText_ = page.visibleTextOffset;
   // Update the shown-page index BEFORE drawing (the render takes 0.7-3s): a button press
   // during the render should target the page AFTER this one, not re-request this one
   // (observed on device as the same page rendering twice back-to-back).

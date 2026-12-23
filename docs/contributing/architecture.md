@@ -161,6 +161,7 @@ Typical persisted areas on SD:
     sections/*.bin
     vsections/*.bin
     sections/*.bin.deg, vsections/*.bin.deg (chapter saved on low memory)
+    sections/*.bin.old, vsections/*.bin.old (old pages, kept while the chapter is laid out again)
     img_* cache files
   settings.json
   state.json

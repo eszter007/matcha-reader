@@ -409,15 +409,15 @@ bool Section::readSectionFile(const ReaderRenderSpec& spec, const bool retryDegr
   // A build in the background has released the fonts, so its own figure could be out of reach for an open. The
   // smallest block that loads all styles stands in for it.
   lastLoadMaxAlloc_ = retryDegraded ? ESP.getMaxAllocHeap() : chapter_css::MIN_LARGEST_BLOCK;
+  if (retryDegraded) oldPages_.recover();
   // Missing cache file is the normal case for unbuilt chapters (the book-progress counter
   // probes every spine per page turn) -- check silently instead of logging per probe.
   if (!Storage.exists(filePath.c_str())) return false;
   // Saved with only some of its styles: laid out again once there is clearly more room than that build had. Also a
   // partial file, whose pages would not match those of a styled build that goes on from it.
-  if (retryDegraded && best_effort_mark::worthRetry("SCT", filePath, lastLoadMaxAlloc_)) {
-    clearCache();
+  if (retryDegraded && best_effort_mark::worthRetry("SCT", filePath, lastLoadMaxAlloc_) &&
+      oldPages_.setAside(lastLoadMaxAlloc_))
     return false;
-  }
   if (!Storage.openFileForRead("SCT", filePath, file)) {
     cardFailed = true;
     return false;
@@ -510,7 +510,7 @@ bool Section::readSectionFile(const ReaderRenderSpec& spec, const bool retryDegr
 
 // Your updated class method (assuming you are using the 'SD' object, which is a wrapper for a specific filesystem)
 bool Section::clearCache() const {
-  best_effort_mark::remove(filePath);
+  oldPages_.cacheCleared();
   const std::string tmpBin = binTmpPath();
   if (Storage.exists(tmpBin.c_str())) {
     Storage.remove(tmpBin.c_str());
@@ -545,6 +545,12 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     LOG_ERR("SCT", "startBuild called while a build is already active");
     return false;
   }
+  if (beginBuild(spec, popupFn)) return true;
+  oldPages_.buildFailed();
+  return false;
+}
+
+bool Section::beginBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {
   // Reclaim rebuildable font caches before CSS and layout allocations. Upstream calls
   // releaseSdFontCaches() here; this fork renamed and widened that to releaseAllFontMemory(),
   // which additionally surrenders the FontDecompressor glyph slab (~24KB) -- strictly more of
@@ -888,6 +894,10 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
     Storage.remove(binTmpPath().c_str());
     return false;
   }
+  // Pages set aside wait for the whole chapter.
+  if (asPartial && oldPages_.held()) return true;
+  // Before the mark goes: old pages that come back after a power loss still need it.
+  oldPages_.discard();
   if (!build_->stylesIncomplete) best_effort_mark::remove(filePath);
   return true;
 }
@@ -916,7 +926,8 @@ bool Section::finalizeBuild() {
   const bool committed = commitBuildFile(SECTION_FILE_VERSION, 0, 0);
   build_.reset();
   if (!committed) {
-    // commitBuildFile removed filePath before the failed swap, so nothing valid remains.
+    // commitBuildFile removed filePath before the failed swap, so only pages set aside remain.
+    oldPages_.buildFailed();
     partial_ = false;
     partialPageCount_ = 0;
     pageCount = 0;
@@ -968,6 +979,7 @@ bool Section::suspendBuild() {
     Storage.remove(binTmpPath().c_str());
   }
   build_.reset();
+  if (worthKeeping && !committed) oldPages_.buildFailed();
   buildComplete_ = false;
   pageCount = partial_ ? partialPageCount_ : 0;
   builtPageCount_ = 0;
@@ -988,6 +1000,7 @@ void Section::abandonBuild(const bool keepPartial) {
     Storage.remove(filePath.c_str());
   }
   build_.reset();
+  oldPages_.buildFailed();
   buildComplete_ = false;
   if (!keepPartial) {
     partial_ = false;

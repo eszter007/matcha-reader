@@ -740,6 +740,10 @@ struct EpubReaderActivity : Activity {
   // These take the lock themselves.
   CrossPointPosition getCurrentPosition() const { return {}; }
   std::optional<uint32_t> visibleOffsetForPage(int) const { return 7; }
+  bool keepTextForOldPages(int) {
+    needLock();
+    return false;
+  }
   void jumpToPercent(int) {}
   template <typename F>
   void startActivityForResult(std::unique_ptr<EpubReaderPercentSelectionActivity> activity, F&&) {

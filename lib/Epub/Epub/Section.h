@@ -13,6 +13,7 @@
 #include "ChapterSource.h"
 #include "Epub.h"
 #include "FootnoteEntry.h"
+#include "OldChapterPages.h"
 #include "PageCountEstimate.h"
 #include "PagedChapter.h"
 #include "ReaderRenderSpec.h"
@@ -27,6 +28,7 @@ class Section final : public PagedChapter {
   const int spineIndex;
   GfxRenderer& renderer;
   std::string filePath;
+  OldChapterPages oldPages_{filePath};
   HalFile file;
   // One try at loadSectionFile(). cardFailed is set when the card failed, so the file itself may be fine.
   bool readSectionFile(const ReaderRenderSpec& spec, bool retryDegraded, bool& cardFailed);
@@ -88,6 +90,7 @@ class Section final : public PagedChapter {
   uint32_t partialBytesConsumed_ = 0;
   uint32_t partialTotalBytes_ = 0;
   bool finalizeBuild();
+  bool beginBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn);
   // Write the LUTs/anchor map (and, for a partial, the watermark trailer), patch the
   // header, stamp the version byte, and swap the tmp .bin over filePath.
   bool commitBuildFile(uint8_t version, uint32_t bytesConsumed, uint32_t totalBytes);
@@ -103,10 +106,12 @@ class Section final : public PagedChapter {
   // forward-declared ChapterHtmlSlimParser, whose full definition is only visible in the .cpp.
   explicit Section(const std::shared_ptr<Epub>& epub, int spineIndex, GfxRenderer& renderer);
   ~Section();
-  // retryDegraded: the foreground open may discard a chapter saved without all of its styles, to lay it out again
-  // (see BestEffortMark.h). Probes and background builds leave it alone.
+  // retryDegraded: the foreground open may set a chapter saved without all of its styles aside, to lay it out again
+  // (see BestEffortMark.h, OldChapterPages.h). Probes and background builds leave it alone.
   bool loadSectionFile(const ReaderRenderSpec& spec, bool retryDegraded = false);
   bool clearCache() const;
+  // Pages of an earlier layout wait to be replaced. When the new layout fails, dropping this section puts them back.
+  bool hasOldPages() const { return oldPages_.held(); }
   // Reads the section-wide footnote table (v32+): (pageIndex, entry) in document order.
   // Returns false (empty out) for pre-table files or on any read error.
   bool loadSectionFootnotes(std::vector<std::pair<uint16_t, FootnoteEntry>>& out) const override;
