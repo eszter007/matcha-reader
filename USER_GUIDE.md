@@ -220,6 +220,8 @@ On a device with buttons only, the cursor moves in one loop through the whole sc
 * **Confirm** on a bottom tab opens that screen. **Confirm** on the tab you are already on sends the cursor back to the first top tab.
 * **Back** leaves the screen. Hold **Back** to go to Home.
 
+On the File Transfer address screen and on Calibre Wireless, the File Transfer tab stays filled. Tapping it, or pressing **Confirm** on it, goes back to the File Transfer menu. In the OPDS catalog, tapping it does the same.
+
 A grey outline shows where the cursor is, whether on a cover, a row or a tab.
 
 When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.

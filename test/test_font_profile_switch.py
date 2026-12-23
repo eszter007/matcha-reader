@@ -405,6 +405,8 @@ void reloadFonts(GfxRenderer& renderer);
 CjkScript releasedUiScript = CjkScript::None;
 bool isDeepSleepStarted() { return sleeping; }
 void silentRestart() { if (!sleeping) WiFi.mode = WIFI_MODE_NULL; }
+void silentRestartToHomeTab(int) { silentRestart(); }
+enum class HomeTab { Count };
 void delay(int) {}
 void stopDnsServer() {}
 enum class WebServerActivityState { SHUTTING_DOWN };
@@ -414,6 +416,7 @@ struct CrossPointWebServerActivity : Activity {
   std::unique_ptr<int> webServer{};
   WebServerActivityState state{};
   bool mdnsActive = false, isApMode = false;
+  HomeTab exitTab = HomeTab::Count;
   explicit CrossPointWebServerActivity(GfxRenderer& r) : renderer(r) {}
   void onExit();
 };

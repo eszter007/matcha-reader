@@ -72,7 +72,19 @@ class HomeTabBar {
   static Input route(const MappedInputManager& input, const GfxRenderer& renderer, HomeTab current, int& focus,
                      bool allowButtons = true);
 
+  // route() for a screen one level below its tab's first screen (File Transfer's server and
+  // Calibre screens): its own tab is a destination too, leading back to that first screen.
+  // `opened` receives the tab switched to, so a Wi-Fi screen that reboots on exit can reboot into it.
+  static Input routeBelowRoot(const MappedInputManager& input, const GfxRenderer& renderer, HomeTab own, int& focus,
+                              HomeTab& opened);
+
   // Replace the current activity with the tab's screen. Re-entering the tab you are already in
   // is a no-op, so tapping it does not tear down and rebuild the screen under your finger.
   static void activate(HomeTab tab, HomeTab current);
+
+ private:
+  // `current` places the button cursor's first stop; `activeAs` is the tab activate() treats as
+  // already open (HomeTab::Count makes every tab a destination).
+  static Input routeAs(const MappedInputManager& input, const GfxRenderer& renderer, HomeTab current, HomeTab activeAs,
+                       int& focus, bool allowButtons, HomeTab* opened);
 };
