@@ -156,7 +156,7 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   // cover) requests no redraw of its own.
   // The content highlight is drawn only while the content holds the cursor: with it in the
   // bottom bar, a second highlight on the last cover would read as two selections.
-  bool contentCursorShown() const { return selectorVisible && tabFocus < 0; }
+  bool contentCursorShown() const { return selectorVisible && lastRendered.tabFocus < 0; }
   void hideSelector() {
     if (!selectorVisible) return;
     selectorVisible = false;
@@ -209,8 +209,8 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
   // render is required (scroll, data reload, first render).
   bool tryPartialSelectionRedraw();
 
-  // What the framebuffer currently shows; compared by tryPartialSelectionRedraw() and refreshed
-  // after every render. valid=false whenever the frame may not match this state anymore (data
+  // What the framebuffer shows, or what the running full render is drawing; compared by
+  // tryPartialSelectionRedraw(). valid=false whenever the frame may not match this state anymore (data
   // reloads, sub-activity overlays like the delete confirmation).
   struct RenderedState {
     bool valid = false;
@@ -220,11 +220,12 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
     int scrollRow = -1;
     int shelfContentIndex = -1;
     int shelfScrollRow = -1;
+    bool shelfHeaderFocus = false;
     int tabFocus = -1;
   };
   RenderedState lastRendered;
-  // The one place that snapshots what the frame on screen shows. Both render paths call it, so a
-  // new piece of view state cannot be added to the renderer and forgotten here.
+  // Called before a full render draws. The renderers take the selection and focus from here, because
+  // loop() can change the live ones while they draw, and store the scroll they settle on.
   void rememberRendered() {
     lastRendered.valid = true;
     lastRendered.openShelf = openShelfIndex;
@@ -233,6 +234,7 @@ class CoverLibraryActivity final : public Activity, public TabRing::Host {
     lastRendered.scrollRow = scrollRow;
     lastRendered.shelfContentIndex = shelfContentIndex;
     lastRendered.shelfScrollRow = shelfScrollRow;
+    lastRendered.shelfHeaderFocus = shelfHeaderFocus;
     lastRendered.tabFocus = tabFocus;
   }
 

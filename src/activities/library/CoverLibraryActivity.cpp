@@ -1640,7 +1640,7 @@ void CoverLibraryActivity::renderBooksTab(int contentTop, int contentHeight) {
   const int visibleRows = getVisibleRows(cellHeight, contentHeight);
   const int bookCount = static_cast<int>(gridItems.size());
   const int totalRows = (bookCount + GRID_COLS - 1) / GRID_COLS;
-  const int selectedItem = contentIndex - 1;
+  const int selectedItem = lastRendered.contentIndex - 1;
 
   // Only the key selector drags the viewport with it. After a swipe the scroll position is
   // the user's, and snapping it back to wherever the selection happens to sit would undo the
@@ -1651,6 +1651,7 @@ void CoverLibraryActivity::renderBooksTab(int contentTop, int contentHeight) {
     if (selectedRow >= scrollRow + visibleRows) scrollRow = selectedRow - visibleRows + 1;
   }
   scrollRow = std::clamp(scrollRow, 0, std::max(0, totalRows - visibleRows));
+  lastRendered.scrollRow = scrollRow;
 
   // One extra row peeks behind the button bar as a "more below" hint (covers and badges show;
   // the hint bar overdraws the bottom). Its titles sit fully under the hints, so they are
@@ -1727,12 +1728,14 @@ void CoverLibraryActivity::renderShelfBooksView(int contentTop, int contentHeigh
   // Same rule as renderBooksTab: only the key selector drags the viewport with it. After a
   // swipe the scroll position is the user's, and snapping it back to the selection would undo
   // the gesture on the very next frame.
-  const int selectedRow = shelfContentIndex >= 0 ? shelfContentIndex / GRID_COLS : 0;
+  const int selectedIdx = lastRendered.shelfContentIndex;
+  const int selectedRow = selectedIdx >= 0 ? selectedIdx / GRID_COLS : 0;
   if (selectorVisible) {
     if (selectedRow < shelfScrollRow) shelfScrollRow = selectedRow;
     if (selectedRow >= shelfScrollRow + visibleRows) shelfScrollRow = selectedRow - visibleRows + 1;
   }
   shelfScrollRow = std::clamp(shelfScrollRow, 0, std::max(0, totalRows - visibleRows));
+  lastRendered.shelfScrollRow = shelfScrollRow;
 
   // See renderBooksTab: one peek row, no titles on it, badges filled synchronously.
   const int renderRows = std::min(totalRows - shelfScrollRow, visibleRows + 1);
@@ -1760,7 +1763,7 @@ void CoverLibraryActivity::renderShelfBooksView(int contentTop, int contentHeigh
     const int cellY = contentTop + row * rowStride;
     const int pct = idx < static_cast<int>(shelfBookProgress.size()) ? shelfBookProgress[idx].percent : -1;
     drawGridCell(cellX, cellY, cellWidth, cellHeight, shelfBooks[idx].coverBmpPath, shelfBooks[idx].title, pct,
-                 contentCursorShown() && !shelfHeaderFocus && idx == shelfContentIndex,
+                 contentCursorShown() && !lastRendered.shelfHeaderFocus && idx == selectedIdx,
                  /*drawTitle=*/idx <= titledLastIdx);
   }
 
@@ -1780,7 +1783,8 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
     return false;
   }
   // A cursor entering or leaving the bottom bar repaints the bar too, which this path does not.
-  if (tabFocus != lastRendered.tabFocus) return false;
+  if (tabFocus >= 0 || lastRendered.tabFocus >= 0) return false;
+  if (detailOpen() && (shelfHeaderFocus || lastRendered.shelfHeaderFocus)) return false;
 
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
@@ -1804,6 +1808,9 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
     // The move must not scroll (renderShelfBooksView would adjust shelfScrollRow).
     const int newRow = newIdx / GRID_COLS;
     if (newRow < shelfScrollRow || newRow >= shelfScrollRow + visibleRows) return false;
+    // A swipe can have scrolled the old one away.
+    const int oldRow = oldIdx / GRID_COLS;
+    if (oldRow < shelfScrollRow || oldRow >= shelfScrollRow + visibleRows) return false;
     if (shelfScrollRow != lastRendered.shelfScrollRow) return false;
 
     // The border ring never overlaps cell content, so the move is just erase + draw.
@@ -1814,6 +1821,7 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
       const int cellY = contentTop + (row - shelfScrollRow) * rowStride;
       drawGridSelectionBorder(cellX, cellY, cellWidth, cellHeight, idx == newIdx);
     }
+    lastRendered.shelfContentIndex = newIdx;
     return true;
   }
 
@@ -1835,6 +1843,9 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
   // The move must not scroll (renderBooksTab would adjust scrollRow).
   const int newRow = (newIdx - 1) / GRID_COLS;
   if (newRow < scrollRow || newRow >= scrollRow + visibleRows) return false;
+  // A swipe can have scrolled the old one away.
+  const int oldRow = (oldIdx - 1) / GRID_COLS;
+  if (oldRow < scrollRow || oldRow >= scrollRow + visibleRows) return false;
   if (scrollRow != lastRendered.scrollRow) return false;
 
   // The border ring never overlaps cell content, so the move is just erase + draw.
@@ -1845,31 +1856,36 @@ bool CoverLibraryActivity::tryPartialSelectionRedraw() {
     const int cellY = contentTop + (row - scrollRow) * rowStride;
     drawGridSelectionBorder(cellX, cellY, cellWidth, cellHeight, idx == newIdx - 1);
   }
+  lastRendered.contentIndex = newIdx;
   return true;
 }
 
 void CoverLibraryActivity::render(RenderLock&&) {
   // The popup is a self-contained modal drawn over the frame underneath, same as the list
   // library's: while it is up it owns the screen and the grid must not repaint beneath it.
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(renderer, mappedInput)) {
+    lastRendered.valid = false;  // the popup covers the grid
+    return;
+  }
   // Stepping the cursor between two bottom-tab slots changes nothing but the band, which draw()
   // clears and repaints itself: paint it over the frame already on screen instead of clearing
   // and re-reading every visible cover off the SD card for each step.
   if (lastRendered.valid && HomeTabBar::enabled() && lastRendered.tabFocus >= 0 && tabFocus >= 0 &&
       lastRendered.tabFocus != tabFocus && lastRendered.openShelf == openShelfIndex &&
-      lastRendered.openSeries == openSeriesName && lastRendered.contentIndex == contentIndex) {
-    HomeTabBar::draw(renderer, HomeTab::Library, tabFocus);
+      lastRendered.openSeries == openSeriesName && lastRendered.contentIndex == contentIndex &&
+      lastRendered.scrollRow == scrollRow && lastRendered.shelfScrollRow == shelfScrollRow) {
     lastRendered.tabFocus = tabFocus;
+    HomeTabBar::draw(renderer, HomeTab::Library, lastRendered.tabFocus);
     renderer.displayBuffer();
     return;
   }
   if (tryPartialSelectionRedraw()) {
-    lastRendered.contentIndex = contentIndex;
-    lastRendered.shelfContentIndex = shelfContentIndex;
     renderer.displayBuffer();
     return;
   }
 
+  // Before drawing: a key press during this slow draw moves the live selection.
+  rememberRendered();
   renderer.clearScreen();
 
   const auto pageWidth = renderer.getScreenWidth();
@@ -1879,10 +1895,12 @@ void CoverLibraryActivity::render(RenderLock&&) {
   const bool shelfOpen = openShelfIndex >= 0 && openShelfIndex < static_cast<int>(shelves.size());
   if (shelfOpen || !openSeriesName.empty()) {
     if (shelfOpen) {
-      GUI.drawMenuHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
-                         shelves[openShelfIndex].folderName.c_str(), HomeTabBar::showsBackButton(true),
-                         shelfHeaderFocus && tabFocus < 0 && selectorVisible && ringHeaderButton() < 0, &headerHits,
-                         shelfHeaderFocus && tabFocus < 0 && selectorVisible && ringHeaderButton() == 0);
+      GUI.drawMenuHeader(
+          renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
+          shelves[openShelfIndex].folderName.c_str(), HomeTabBar::showsBackButton(true),
+          lastRendered.shelfHeaderFocus && lastRendered.tabFocus < 0 && selectorVisible && ringHeaderButton() < 0,
+          &headerHits,
+          lastRendered.shelfHeaderFocus && lastRendered.tabFocus < 0 && selectorVisible && ringHeaderButton() == 0);
     } else {
       headerHits = BaseTheme::MenuHeaderHits();
       GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, openSeriesName.c_str());
@@ -1894,33 +1912,33 @@ void CoverLibraryActivity::render(RenderLock&&) {
     renderShelfBooksView(contentTop, contentHeight);
 
     if (HomeTabBar::enabled()) {
-      HomeTabBar::draw(renderer, HomeTab::Library, tabFocus);
+      HomeTabBar::draw(renderer, HomeTab::Library, lastRendered.tabFocus);
     } else {
       const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
       GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     }
 
-    rememberRendered();
     renderer.displayBuffer();
     return;
   }
 
-  GUI.drawMenuHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_LIBRARY_ALL_BOOKS),
-                     HomeTabBar::showsBackButton(true),
-                     contentIndex == 0 && tabFocus < 0 && selectorVisible && ringHeaderButton() < 0, &headerHits,
-                     contentIndex == 0 && tabFocus < 0 && selectorVisible && ringHeaderButton() == 0);
+  GUI.drawMenuHeader(
+      renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_LIBRARY_ALL_BOOKS),
+      HomeTabBar::showsBackButton(true),
+      lastRendered.contentIndex == 0 && lastRendered.tabFocus < 0 && selectorVisible && ringHeaderButton() < 0,
+      &headerHits,
+      lastRendered.contentIndex == 0 && lastRendered.tabFocus < 0 && selectorVisible && ringHeaderButton() == 0);
   const int contentTop = contentTopFor(metrics);
   const int contentHeight = pageHeight - contentTop - HomeTabBar::bottomInset() - metrics.verticalSpacing;
 
   renderBooksTab(contentTop, contentHeight);
 
   if (HomeTabBar::enabled()) {
-    HomeTabBar::draw(renderer, HomeTab::Library, tabFocus);
+    HomeTabBar::draw(renderer, HomeTab::Library, lastRendered.tabFocus);
   } else {
     const auto labels = mappedInput.mapLabels(tr(STR_HOME), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
 
-  rememberRendered();
   renderer.displayBuffer();
 }
