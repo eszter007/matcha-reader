@@ -46,13 +46,18 @@ namespace {
 // Images: Black & White draws them as a dot pattern in the B/W pass, and text keeps its usual anti-aliasing. Night
 // Mode does the same on panels that skip the gray pass after an inverted page: an image would keep only its B/W
 // base, where both grays are black.
+bool imagesDithered(const GfxRenderer& renderer) {
+  return SETTINGS.imageRendering == CrossPointSettings::IMAGES_DISPLAY_BW ||
+         (display.isInverted() && !renderer.grayscaleCapabilities().supported());
+}
+
+// Whether a vertical text page with images has anything for the gray pass.
+bool textPageWantsGray(const GfxRenderer& renderer) { return !imagesDithered(renderer) || SETTINGS.textAntiAliasing; }
+
 class ImageDither {
  public:
   explicit ImageDither(GfxRenderer& renderer)
-      : on(SETTINGS.imageRendering == CrossPointSettings::IMAGES_DISPLAY_BW ||
-           (display.isInverted() && !renderer.grayscaleCapabilities().supported())),
-        renderer(renderer),
-        before(renderer.imagesDitheredInBw()) {
+      : on(imagesDithered(renderer)), renderer(renderer), before(renderer.imagesDitheredInBw()) {
     renderer.setDitherImagesInBw(on);
   }
   ~ImageDither() { renderer.setDitherImagesInBw(before); }
@@ -351,7 +356,7 @@ EpubReaderActivity::ShownVerticalPage EpubReaderActivity::drawVerticalTextPage(c
     const auto drawPlanes = [&]() NO_LOCK_CHECK {
       renderVerticalPageBody(vpage, /*glyphsAlreadyWarm=*/true, /*imagesOnly=*/!SETTINGS.textAntiAliasing);
     };
-    const auto wantsGray = [&] { return !dither.on || SETTINGS.textAntiAliasing; };
+    const auto wantsGray = [&] { return textPageWantsGray(renderer); };
     imagePage_.present(spec, CallRef<void>(drawPage), CallRef<void>(drawPlanes), CallRef<bool>(wantsGray),
                        {pagesUntilFullRefresh, forcedRefreshPending});
     ImageBlock::releaseRenderCache();
@@ -417,6 +422,11 @@ void EpubReaderActivity::renderVerticalPage(const uint16_t viewportWidth, const 
     if (const auto* vpage = verticalSection->getPage()) {
       forgetPageReadFailures();
       collectVerticalPageLinks(*vpage);
+      // The early render shows pictures in B/W only: their grays follow once the reader rests, as on any page.
+      shownPageHasImages_ = VerticalTextBlock(*vpage).hasImages();
+      if (shownPageHasImages_ && !panel_.drawn()) {
+        imagePage_.queueGrays(imageRefineKey(verticalSection->currentPage), textPageWantsGray(renderer));
+      }
     }
     // The page is up and the chapter complete: the idle work starts, as after any page drawn.
     lastRenderCompleteMs = millis();
@@ -1125,6 +1135,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   pageBufferStale = false;
   glyphWarm_.setBuildPaused(true);  // the build is paused mid-layout; prewarm keeps its high floor
   const bool skipPrewarm = !ReaderGlyphWarm::fitsBesideBuild(page);
+  ImageBlock::clearRenderFailures();
   // glyphsAlreadyWarm only skips the prewarm; unwarmed glyphs then load on demand.
   renderVerticalPageBody(page, /*glyphsAlreadyWarm=*/skipPrewarm);
   glyphWarm_.setBuildPaused(false);

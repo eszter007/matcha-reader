@@ -23,6 +23,7 @@ target_include_directories(GfxRendererTest PRIVATE
   ${REPO_ROOT}/test/common/hal_storage
   ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/EpdFont
+  ${REPO_ROOT}/lib/Epub/Epub/converters
   ${REPO_ROOT}/lib/GfxRenderer
   ${REPO_ROOT}/lib/ImageOps/include
   ${REPO_ROOT}/lib/Memory

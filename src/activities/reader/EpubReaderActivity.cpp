@@ -398,6 +398,8 @@ void EpubReaderActivity::onReaderExit() {
 bool EpubReaderActivity::stepImageRefine() {
   constexpr unsigned long IMAGE_REFINE_IDLE_MS = 150;
   if (autoTurn.due()) return false;  // the page is about to go
+  // The refine drives no B/W pixels: a missing mark has to be drawn first (stepVerticalBuild()).
+  if (verticalChapterSeen() && earlyPage_.marksOwed()) return false;
   const uint32_t queued = imagePage_.queued();
   // Held back while a vertical chapter still builds between frames: the refine decodes the image
   // again in the heap the layout needs. It runs once the chapter is done.

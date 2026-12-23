@@ -183,6 +183,7 @@ void EpubReaderActivity::stepVerticalBuild() {
       if ((owed && bookmarkMarkChanged()) ||
           ((owed || savedVerticalText_.done(currentSpineIndex)) && verticalHighlightsChanged())) {
         pagesUntilFullRefresh = std::max(pagesUntilFullRefresh, 2);
+        imagePage_.cancel();  // this render draws the whole page, and queues its grays again
         requestUpdate();
       }
     }
