@@ -1531,7 +1531,6 @@ int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, 
   styleMask = resolveStyleMask(styleMask);
   if (styleMask == 0) return 0;
 
-
   const uint32_t cpBudget = !metadataOnly && textCount > 1 ? prewarmCodepointBudget(styleMask) : MAX_PAGE_GLYPHS;
   if (cpBudget == 0) return -1;
 
@@ -2005,7 +2004,6 @@ int SdCardFont::prewarmStyle(uint8_t styleIdx, const uint32_t* codepoints, uint3
     return static_cast<int>(cpCount);
   }
 
-
   if (!readMiniGlyphs(file, s, styleIdx, mappings.get(), readOrder.get(), validCount)) {
     return static_cast<int>(cpCount);
   }
@@ -2335,7 +2333,6 @@ int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_
   if (!loaded_) return -1;
   styleMask = resolveStyleMask(styleMask);
   if (styleMask == 0) return 0;
-
 
   // +2 reserved slots for space and hyphen injected after the main scan.
   static constexpr uint32_t MAX_UNIQUE_CODEPOINTS = 4096;

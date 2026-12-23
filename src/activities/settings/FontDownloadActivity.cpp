@@ -784,9 +784,14 @@ bool FontDownloadActivity::hasMissingOrChangedFile(const ManifestFamily& family)
 void FontDownloadActivity::readInstalledState(ManifestFamily& family) const {
   const auto* onCard = fontInstaller_.findFamily(str(family.name));
   family.installed = onCard != nullptr;
+#if CROSSPOINT_VECTOR_FONTS
   family.loose = onCard && onCard->loose;
   // Fonts of the other kind only share the name: the download does not update them.
-  family.hasUpdate = onCard && onCard->vector == family.vector && hasMissingOrChangedFile(family);
+  const bool sameKind = onCard && onCard->vector == family.vector;
+#else
+  const bool sameKind = onCard != nullptr;
+#endif
+  family.hasUpdate = sameKind && hasMissingOrChangedFile(family);
 }
 
 void FontDownloadActivity::rereadFamilyFromCard(ManifestFamily& family) {
