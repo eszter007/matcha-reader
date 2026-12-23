@@ -552,7 +552,9 @@ void EpubReaderActivity::openWordLookupPanel(const bool pageOnScreen, const int 
           LOG_ERR("ERS", "Word lookup: page %d not readable after dropping the build", pageIndex);
         }
         // The preview's page number is a guess; its text position is exact.
-        placeToOpen.settleOn(pageIndex, /*keepText=*/showsAnchorPreview());
+        if (showsAnchorPreview() || !keepTextForOldPages(pageIndex)) {
+          placeToOpen.settleOn(pageIndex, /*keepText=*/showsAnchorPreview());
+        }
         dropVerticalSection();
         glyphWarm_.releaseAll();
         LOG_INF("ERS", "Word lookup: dropped the vertical build at page %d (maxAlloc=%u)", pageIndex,

@@ -85,9 +85,12 @@ class EpubReaderActivity final : public ReaderActivity {
   // Saves the page on screen while a vertical chapter loads: the autosave starts once it has loaded.
   void savePageOfUnfinishedLoad() NEEDS_RENDER_LOCK;
   // Before a vertical chapter that failed to load is dropped: the next try opens the page on screen.
-  void keepPageOfFailedLoad();
+  void keepPageOfFailedLoad() NEEDS_RENDER_LOCK;
   // Before the vertical chapter is dropped to be loaded again: it opens on this page.
-  void keepVerticalPage(int page);
+  void keepVerticalPage(int page) NEEDS_RENDER_LOCK;
+  // Before a chapter with old pages (Section::hasOldPages()) is dropped: they have other page numbers, so the text on
+  // screen marks the place. False when there are none or the text is unknown.
+  bool keepTextForOldPages(int page) NEEDS_RENDER_LOCK;
   // The page on screen is the preview drawn after a size change; currentPage is still its old number.
   bool showsAnchorPreview() const;
   // Spine index whose vertical section last failed to build (e.g. transient low-heap allocation
@@ -357,7 +360,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void earlyRenderVerticalPage(const VerticalPage& page, int pageIndex) NEEDS_RENDER_LOCK;
   // The page shown before the chapter is laid out.
   EarlyPage earlyPage_;
-  uint32_t shownHighlights_ = 0;  // ReaderClippings::drawHighlights() of the vertical page drawn last
+  std::optional<uint32_t> earlyPageText_;  // where the page shown last during this layout starts
+  uint32_t shownHighlights_ = 0;           // ReaderClippings::drawHighlights() of the vertical page drawn last
   // False when the page could not be read: nothing was drawn, and the caller draws it as any other page.
   bool repaintEarlyPageIfNeeded() NEEDS_RENDER_LOCK;
   // The current vertical page with its status bar, without a refresh. False when it could not be read.
@@ -947,6 +951,10 @@ class EpubReaderActivity final : public ReaderActivity {
   bool openHorizontalSection() NEEDS_RENDER_LOCK;
   // Moves placeToOpen into the pages of the loaded cache.
   void settlePlaceInCache(bool textPastPartial) NEEDS_RENDER_LOCK;
+  // A new layout failed or was refused: opens the pages it was to replace. False when there were none, or only a part
+  // of the chapter's, which may not hold the place to open.
+  bool reopenOldPages(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
+  bool reopenOldVerticalPages(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
   void placeHorizontalPage(std::optional<uint32_t> textTarget) NEEDS_RENDER_LOCK;
   bool buildWholeHorizontalChapter(const ReaderRenderSpec& renderSpec) NEEDS_RENDER_LOCK;
   // Lays out just enough to show the page to open; loop() builds the rest behind it.

@@ -232,8 +232,10 @@ TEST_F(SectionCache, AChapterWithoutAllItsStylesIsLaidOutAgainWithMoreMemory) {
     EXPECT_TRUE(load(spec));
     Section again(epub, 0, renderer);
     EXPECT_FALSE(again.loadSectionFile(spec, true));
-    EXPECT_FALSE(std::filesystem::exists(mark));
+    EXPECT_TRUE(again.hasOldPages());
     EXPECT_TRUE(again.createSectionFile(spec));
+    EXPECT_FALSE(again.hasOldPages());
+    EXPECT_FALSE(std::filesystem::exists(path() + ".old"));
     EXPECT_EQ(again.pageCount, styled.pageCount);
     EXPECT_FALSE(std::filesystem::exists(mark));
     ESP.maxAllocHeap = UINT32_MAX;
@@ -255,6 +257,84 @@ TEST_F(SectionCache, AChapterWithoutAllItsStylesIsLaidOutAgainWithMoreMemory) {
   EXPECT_TRUE(Section(epub, 0, renderer).loadSectionFile(spec, true));
   ESP.maxAllocHeap = 40 * 1024;
   EXPECT_FALSE(Section(epub, 0, renderer).loadSectionFile(spec, true));
+  ESP.maxAllocHeap = UINT32_MAX;
+}
+
+// The pages to be replaced stay until the new ones are saved, and a layout that fails waits for more memory.
+TEST_F(SectionCache, AFailedLayoutKeepsTheOldPages) {
+  build();
+  constexpr uint32_t ROOM = 100 * 1024;
+  constexpr uint32_t MARGIN = best_effort_mark::RETRY_MARGIN;
+  const std::string old = path() + ".old";
+  best_effort_mark::write("T", path(), ROOM - MARGIN);
+  ESP.maxAllocHeap = ROOM;
+
+  // Only interrupted: the next open tries again.
+  EXPECT_FALSE(Section(epub, 0, renderer).loadSectionFile(spec, true));
+  EXPECT_TRUE(saved());
+  EXPECT_FALSE(std::filesystem::exists(old));
+
+  // A power loss, here also with a new file beside the old one.
+  for (const bool newFile : {false, true}) {
+    std::filesystem::rename(path(), old);
+    if (newFile) std::ofstream(path()) << "unfinished";
+    ESP.maxAllocHeap = ROOM - 1;
+    EXPECT_TRUE(Section(epub, 0, renderer).loadSectionFile(spec, true)) << newFile;
+    EXPECT_FALSE(std::filesystem::exists(old)) << newFile;
+    ESP.maxAllocHeap = ROOM;
+  }
+
+  for (const bool started : {false, true}) {
+    SCOPED_TRACE(started);
+    best_effort_mark::write("T", path(), ROOM - MARGIN);
+    {
+      Section section(epub, 0, renderer);
+      ASSERT_FALSE(section.loadSectionFile(spec, true));
+      ASSERT_TRUE(section.hasOldPages());
+      if (started) {
+        ASSERT_TRUE(section.startBuild(spec));
+        section.abandonBuild(/*keepPartial=*/false);
+      } else {
+        HalFileTest::onlyFor = ".part";
+        HalFileTest::failNextWriteOpen = true;
+        ASSERT_FALSE(section.startBuild(spec));
+        HalFileTest::reset();
+      }
+    }
+    EXPECT_TRUE(saved());
+    EXPECT_TRUE(Section(epub, 0, renderer).loadSectionFile(spec, true));
+    ESP.maxAllocHeap = ROOM + MARGIN;
+    EXPECT_FALSE(Section(epub, 0, renderer).loadSectionFile(spec, true));
+    ESP.maxAllocHeap = ROOM;
+  }
+
+  // Neither do the first pages of a layout that was stopped take their place.
+  best_effort_mark::write("T", path(), ROOM - MARGIN);
+  {
+    Section section(epub, 0, renderer);
+    ASSERT_FALSE(section.loadSectionFile(spec, true));
+    ASSERT_TRUE(section.startBuild(spec));
+    ASSERT_TRUE(section.buildSomeMore(2));
+    ASSERT_TRUE(section.isBuilding());
+    ASSERT_TRUE(section.suspendBuild());
+    EXPECT_TRUE(section.isPartial());
+    EXPECT_TRUE(section.hasOldPages());
+  }
+  Section whole(epub, 0, renderer);
+  EXPECT_TRUE(whole.loadSectionFile(spec));
+  EXPECT_FALSE(whole.isPartial());
+
+  // New pages that cannot be read: the old ones come back, and wait for more memory.
+  {
+    Section section(epub, 0, renderer);
+    ASSERT_FALSE(section.loadSectionFile(spec, true));
+    EXPECT_TRUE(section.clearCache());
+  }
+  Section kept(epub, 0, renderer);
+  EXPECT_TRUE(kept.loadSectionFile(spec, true));
+  EXPECT_TRUE(kept.clearCache());
+  EXPECT_FALSE(saved());
+  EXPECT_FALSE(best_effort_mark::exists(path()));
   ESP.maxAllocHeap = UINT32_MAX;
 }
 

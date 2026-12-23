@@ -156,6 +156,11 @@ bytes, measured before the chapter was laid out. For a horizontal chapter laid o
 24 KB. When the reader opens the chapter with at least 16 KB more, it lays the chapter out again. A complete layout
 deletes the file. Horizontal chapters have this file since this version.
 
+While such a chapter is laid out again, its old file is renamed to `sections/<name>.bin.old` or
+`vsections/<spine>.bin.old`. It is deleted once the whole new chapter is saved. It gets its name back when the layout
+fails or stops before the end, or, after a power loss, when the reader next opens the chapter. After a failed layout,
+the `.deg` file holds the largest free block measured before that layout.
+
 ### Version 138 (fork numbering)
 
 No change to the records. A printed page number (`role="doc-pagebreak"`, `epub:type="pagebreak"`) is left out everywhere,
