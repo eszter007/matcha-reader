@@ -331,6 +331,7 @@ struct PlaceToOpen {
   int page_ = 0;
   int page() const { return page_; }
   int buildTarget() const { return page_; }
+  std::optional<uint32_t> text() const { return std::nullopt; }
   int total() const { return 0; }
   void forgetLayout() { needLock(); }
   void setPage(int) {}
@@ -419,6 +420,7 @@ struct Places {
   struct Link {
     int spineIndex = 0;
     int page = 0;
+    std::optional<uint32_t> text;
   };
   Link pushed;
   void pushLink(const Link& link) {

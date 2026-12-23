@@ -3,6 +3,7 @@
 #include <Epub/Page.h>
 #include <Epub/Section.h>
 #include <GfxRenderer.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <gtest/gtest.h>
 
@@ -178,6 +179,83 @@ TEST_F(SectionCache, AFailedReadOfTheStylesSavesNoChapter) {
   }
   EXPECT_GT(stopped, 0);
   build();
+}
+
+// On a low heap a chapter with many classes is saved with the styles of only the first ones, and marked. The reader
+// lays it out again once there is clearly more memory; other opens use it as it is.
+TEST_F(SectionCache, AChapterWithoutAllItsStylesIsLaidOutAgainWithMoreMemory) {
+  epub->html = "<html><body>";
+  std::string rules;
+  for (int i = 0; i < 100; i++) rules += ".c" + std::to_string(i) + "{margin-top:90px}";
+  for (int i = 0; i < 1000; i++) epub->html += "<p class=\"c" + std::to_string(i % 100) + "\">one two three</p>";
+  epub->html += "</body></html>";
+  CssParser css(epub->cachePath);
+  const std::string sheet = (dir.path() / "s.css").string();
+  std::ofstream(sheet) << rules;
+  {
+    HalFile in;
+    ASSERT_TRUE(in.open(sheet.c_str(), "rb"));
+    ASSERT_TRUE(css.loadFromStream(in));
+    ASSERT_TRUE(css.saveToCache());
+  }
+  epub->css = &css;
+  build();
+  Section styled(epub, 0, renderer);
+  ASSERT_TRUE(styled.loadSectionFile(spec));
+  const std::string mark = path() + ".deg";
+  EXPECT_FALSE(std::filesystem::exists(mark));
+
+  constexpr uint32_t LOW = 100 * 1024;
+  for (const bool stopped : {false, true}) {
+    SCOPED_TRACE(stopped);
+    ASSERT_TRUE(styled.clearCache());
+    ESP.maxAllocHeap = LOW;
+    fake::largestBlock = 20 * 1024;
+    {
+      Section section(epub, 0, renderer);
+      EXPECT_FALSE(section.loadSectionFile(spec, true));
+      if (stopped) {
+        EXPECT_TRUE(section.startBuild(spec));
+        EXPECT_TRUE(section.buildSomeMore(3));
+        EXPECT_TRUE(section.isBuilding());
+      } else {
+        EXPECT_TRUE(section.createSectionFile(spec));
+        EXPECT_LT(section.pageCount, styled.pageCount);
+      }
+    }
+    fake::largestBlock = size_t{1} << 30;
+    EXPECT_TRUE(std::filesystem::exists(mark));
+
+    ESP.maxAllocHeap = LOW + 16 * 1024 - 1;
+    EXPECT_TRUE(Section(epub, 0, renderer).loadSectionFile(spec, true));
+    ESP.maxAllocHeap = LOW + 16 * 1024;
+    EXPECT_TRUE(load(spec));
+    Section again(epub, 0, renderer);
+    EXPECT_FALSE(again.loadSectionFile(spec, true));
+    EXPECT_FALSE(std::filesystem::exists(mark));
+    EXPECT_TRUE(again.createSectionFile(spec));
+    EXPECT_EQ(again.pageCount, styled.pageCount);
+    EXPECT_FALSE(std::filesystem::exists(mark));
+    ESP.maxAllocHeap = UINT32_MAX;
+    EXPECT_TRUE(Section(epub, 0, renderer).loadSectionFile(spec, true));
+  }
+
+  // Built in the background, with the font memory released: the reader tries again when all styles are likely to fit.
+  ASSERT_TRUE(styled.clearCache());
+  ESP.maxAllocHeap = LOW;
+  fake::largestBlock = 20 * 1024;
+  {
+    Section section(epub, 0, renderer);
+    EXPECT_FALSE(section.loadSectionFile(spec));
+    EXPECT_TRUE(section.createSectionFile(spec));
+  }
+  fake::largestBlock = size_t{1} << 30;
+  EXPECT_TRUE(load(spec));
+  ESP.maxAllocHeap = 40 * 1024 - 1;
+  EXPECT_TRUE(Section(epub, 0, renderer).loadSectionFile(spec, true));
+  ESP.maxAllocHeap = 40 * 1024;
+  EXPECT_FALSE(Section(epub, 0, renderer).loadSectionFile(spec, true));
+  ESP.maxAllocHeap = UINT32_MAX;
 }
 
 TEST_F(SectionCache, AFileCutShortIsLaidOutAgain) {

@@ -434,7 +434,7 @@ bool EpubReaderActivity::loadHorizontalChapter(const ReaderRenderSpec& renderSpe
   // previous session) serves its pages instantly too, but a build must still run to lay
   // out the rest -- it re-parses from the top in the background (HTML already cached,
   // pages are deterministic) and finalizes, so the partial machinery retires itself.
-  const bool cacheLoaded = section->loadSectionFile(renderSpec);
+  const bool cacheLoaded = section->loadSectionFile(renderSpec, /*retryDegraded=*/true);
   const bool exactText = placeToOpen.is(PlaceToOpen::Target::Text);
   // The text looked for lies past the pages of a partial cache: only a build can find its page.
   bool textPastPartial = false;

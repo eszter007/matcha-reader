@@ -2227,7 +2227,7 @@ void ChapterHtmlSlimParser::startImage(const char** atts, const TagAttributes& t
   // Emitting it through the image path would end the paragraph around it;
   // append replacement text to the current word instead (see
   // gaijiReplacementText for the alt/filename/geta-mark order).
-  if (tag.classAttr.find("gaiji") != std::string::npos) {
+  if (parser_rules::isGaiji(atts)) {
     const std::string repl = gaijiReplacementText(src, alt);
     for (const char c : repl) {
       if (partWordBufferIndex < MAX_WORD_SIZE) {

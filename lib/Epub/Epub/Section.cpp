@@ -12,6 +12,7 @@
 #include <optional>
 
 #include "Epub/AnchorTable.h"
+#include "Epub/BestEffortMark.h"
 #include "Epub/ChapterSource.h"
 #include "Epub/FootnoteHrefIo.h"
 #include "Epub/FootnoteTableIo.h"
@@ -283,7 +284,9 @@ namespace {
 //       classes. Lines move. Binary layout unchanged.
 // v138: printed page numbers in table cells, and pictures marked as one, are left out. A hidden element with others
 //       inside it no longer splits the word before it. Lines and text offsets move. Binary layout unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 138;
+// v139: a picture is a gaiji when "gaiji" is a word of its own in its class (gaiji, gaiji-line, img_gaiji), as in
+//       vertical text. Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 139;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -301,6 +304,7 @@ constexpr uint8_t SECTION_FILE_INCOMPLETE_VERSION = 0;
 // only fails (noisily, via the block-decode error path) when a page is loaded.
 // Derived so the pairing can't be forgotten: 0xFE for v28, 0xFD for v29, ...
 constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xFE - (SECTION_FILE_VERSION - 28);
+static_assert(SECTION_FILE_PARTIAL_VERSION != SECTION_FILE_VERSION, "A partial file would pass as a whole one");
 
 // The layout values of the header, in file order (see SectionHeader.h).
 template <typename Visit>
@@ -396,15 +400,24 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for visible-offset LUT (patched later)
 }
 
-bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
-  return section_header::withRetry([&](bool& cardFailed) { return readSectionFile(spec, cardFailed); });
+bool Section::loadSectionFile(const ReaderRenderSpec& spec, const bool retryDegraded) {
+  return section_header::withRetry([&](bool& cardFailed) { return readSectionFile(spec, retryDegraded, cardFailed); });
 }
 
-bool Section::readSectionFile(const ReaderRenderSpec& spec, bool& cardFailed) {
+bool Section::readSectionFile(const ReaderRenderSpec& spec, const bool retryDegraded, bool& cardFailed) {
   cardFailed = false;
+  // A build in the background has released the fonts, so its own figure could be out of reach for an open. The
+  // smallest block that loads all styles stands in for it.
+  lastLoadMaxAlloc_ = retryDegraded ? ESP.getMaxAllocHeap() : chapter_css::MIN_LARGEST_BLOCK;
   // Missing cache file is the normal case for unbuilt chapters (the book-progress counter
   // probes every spine per page turn) -- check silently instead of logging per probe.
   if (!Storage.exists(filePath.c_str())) return false;
+  // Saved with only some of its styles: laid out again once there is clearly more room than that build had. Also a
+  // partial file, whose pages would not match those of a styled build that goes on from it.
+  if (retryDegraded && best_effort_mark::worthRetry("SCT", filePath, lastLoadMaxAlloc_)) {
+    clearCache();
+    return false;
+  }
   if (!Storage.openFileForRead("SCT", filePath, file)) {
     cardFailed = true;
     return false;
@@ -497,6 +510,7 @@ bool Section::readSectionFile(const ReaderRenderSpec& spec, bool& cardFailed) {
 
 // Your updated class method (assuming you are using the 'SD' object, which is a wrapper for a specific filesystem)
 bool Section::clearCache() const {
+  best_effort_mark::remove(filePath);
   const std::string tmpBin = binTmpPath();
   if (Storage.exists(tmpBin.c_str())) {
     Storage.remove(tmpBin.c_str());
@@ -543,6 +557,8 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   // Pages from a loaded partial stay readable (from filePath) while this build writes
   // to the tmp .bin, so availability never drops below the partial's watermark.
   pageCount = partial_ ? partialPageCount_ : 0;
+  // A build that goes on from a partial file can start long after the load, with less memory.
+  lastLoadMaxAlloc_ = std::min<uint32_t>(lastLoadMaxAlloc_, ESP.getMaxAllocHeap());
 
   // Remove a stale tmp .bin from a crash-interrupted build; this build recreates it.
   {
@@ -592,6 +608,8 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     return false;
   }
   ctx->cssRules = std::move(styles.rules);
+  ctx->stylesIncomplete = styles.result == chapter_css::Result::LoadedInPart;
+  if (ctx->stylesIncomplete) LOG_ERR("SCT", "Heap too tight for all CSS rules; building with some");
 
   // The parser stores the HTML path/contentBase/imageBasePath by reference, so they must
   // live in the BuildContext (which outlives the parser). The page-complete callback
@@ -846,6 +864,9 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
   // Explicit close() required: member variable persists beyond function scope
   file.close();
 
+  // Before the swap, so that a power loss cannot leave such a chapter without its mark.
+  if (build_->stylesIncomplete) best_effort_mark::write("SCT", filePath, lastLoadMaxAlloc_);
+
   // Swap into place. A crash between remove and rename loses the old file but keeps a
   // fully-committed tmp; the next build just removes it and rebuilds.
   //
@@ -867,6 +888,7 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
     Storage.remove(binTmpPath().c_str());
     return false;
   }
+  if (!build_->stylesIncomplete) best_effort_mark::remove(filePath);
   return true;
 }
 

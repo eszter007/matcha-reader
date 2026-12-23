@@ -29,7 +29,8 @@ class Section final : public PagedChapter {
   std::string filePath;
   HalFile file;
   // One try at loadSectionFile(). cardFailed is set when the card failed, so the file itself may be fine.
-  bool readSectionFile(const ReaderRenderSpec& spec, bool& cardFailed);
+  bool readSectionFile(const ReaderRenderSpec& spec, bool retryDegraded, bool& cardFailed);
+  uint32_t lastLoadMaxAlloc_ = 0;  // for a best_effort_mark
 
   void writeSectionFileHeader(const ReaderRenderSpec& spec);
   uint32_t onPageComplete(std::unique_ptr<Page> page);
@@ -58,7 +59,8 @@ class Section final : public PagedChapter {
     uint32_t bytesConsumed = 0;
     uint32_t totalBytes = 0;
     PageCountEstimate estimate;
-    bool writePosLost = false;  // a card error left the file away from its end: nothing more may be written
+    bool stylesIncomplete = false;  // low heap: only some of the CSS rules were loaded
+    bool writePosLost = false;      // a card error left the file away from its end: nothing more may be written
     // Held for the whole build, not per tick. Laying out pages is not "idle" just because no
     // button was pressed: the main loop drops the CPU to LOW_POWER_FREQ after
     // IDLE_POWER_SAVING_MS of no input (10 MHz, or 80 with a USB host, against 160 on the C3). A per-tick lock let the
@@ -101,7 +103,9 @@ class Section final : public PagedChapter {
   // forward-declared ChapterHtmlSlimParser, whose full definition is only visible in the .cpp.
   explicit Section(const std::shared_ptr<Epub>& epub, int spineIndex, GfxRenderer& renderer);
   ~Section();
-  bool loadSectionFile(const ReaderRenderSpec& spec);
+  // retryDegraded: the foreground open may discard a chapter saved without all of its styles, to lay it out again
+  // (see BestEffortMark.h). Probes and background builds leave it alone.
+  bool loadSectionFile(const ReaderRenderSpec& spec, bool retryDegraded = false);
   bool clearCache() const;
   // Reads the section-wide footnote table (v32+): (pageIndex, entry) in document order.
   // Returns false (empty out) for pre-table files or on any read error.
