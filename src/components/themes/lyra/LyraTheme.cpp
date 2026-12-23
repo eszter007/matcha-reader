@@ -399,6 +399,7 @@ void LyraTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
 }
 
 void LyraTheme::drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const {
+  // cppcheck-suppress knownConditionTrueFalse ; constant only on boards without touch
   if (gpio.hasTouch()) {
     return;
   }

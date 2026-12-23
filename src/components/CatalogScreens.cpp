@@ -41,6 +41,7 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
   // Button::Back, so each page's own Back handling applies (leaving a list,
   // cancelling a download). The action id only makes the header paint the
   // button; no screen registers it.
+  // cppcheck-suppress knownConditionTrueFalse ; constant only on boards without touch
   if (gpio.hasTouch()) {
     static constexpr fui::ActionId PAINT_ONLY_BACK = 0xFFFF;
     header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);

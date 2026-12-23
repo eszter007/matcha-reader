@@ -532,11 +532,12 @@ void Epub::parseCssFiles() const {
 
   LOG_DBG("EBP", "CSS files to parse: %zu", cssFiles.size());
 
-  // See if we have a cached version of the CSS rules
-  if (cssParser->hasCache()) {
+  // A cache of another version, e.g. from before a firmware update, does not count.
+  if (cssParser->hasCache() && cssParser->validateCache()) {
     LOG_DBG("EBP", "CSS cache exists, skipping parseCssFiles");
     return;
   }
+  cssParser->deleteCache();
 
   // Some converters emit one byte-identical stylesheet per chapter (100+ .css
   // entries), and each parse costs a zip locate plus an SD extract round-trip.
@@ -930,6 +931,7 @@ bool Epub::buildCache(const bool skipLoadingCss, BmpConvertCancelFn shouldCancel
     bookMetadataCache.reset();
     parseCssFiles();
     Storage.removeDir((cachePath + "/sections").c_str());
+    Storage.removeDir((cachePath + "/vsections").c_str());
   }
 
   // Reload the cache from disk so it's in the correct state
