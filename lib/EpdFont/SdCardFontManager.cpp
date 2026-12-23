@@ -1,8 +1,8 @@
 #include "SdCardFontManager.h"
 
 #include <EpdFontFamily.h>
-#include <FontCacheManager.h>
 #include <Fnv1a.h>
+#include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <Logging.h>
 #include <SdCardFont.h>
@@ -10,7 +10,6 @@
 #include <esp_heap_caps.h>
 
 #include <algorithm>
-
 #include <cstring>
 
 SdCardFontManager::~SdCardFontManager() {

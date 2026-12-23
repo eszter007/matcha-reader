@@ -225,8 +225,8 @@ bool Xtc::generateCoverBmp() const {
     }
 
   } else {
-    written = writeBmpHeader(coverBmp.stream(), pageInfo.width, pageInfo.height, 1, BmpRowOrder::TopDown,
-                             THUMB_BMP_FORMAT);
+    written =
+        writeBmpHeader(coverBmp.stream(), pageInfo.width, pageInfo.height, 1, BmpRowOrder::TopDown, THUMB_BMP_FORMAT);
 
     const uint32_t rowSize = ((pageInfo.width + 31) / 32) * 4;
     // 1-bit source: write directly with proper padding

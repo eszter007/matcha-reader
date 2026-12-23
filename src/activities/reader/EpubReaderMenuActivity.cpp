@@ -338,8 +338,8 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
   props.items = menuRowItems;
   props.count = static_cast<uint16_t>(menuItems.size());
   props.action = ACTION_ROW;
-  props.valueInset = 8;               // air between the value and the row edge
-  applySwitchStyle(props);            // pill switches, as everywhere else
+  props.valueInset = 8;     // air between the value and the row edge
+  applySwitchStyle(props);  // pill switches, as everywhere else
   // Label at the value's font size: both sides of the row read as one unit.
   // maxLines=2 also marks the style caller-owned (see textStyleUnset).
   props.labelText = screen.theme().smallText;

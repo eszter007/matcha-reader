@@ -215,7 +215,6 @@ void FontDecompressor::compactSingleGlyph(const uint8_t* alignedSrc, uint8_t* pa
 // --- getBitmap: page buffer → hot group → decompress ---
 
 const uint8_t* FontDecompressor::getBitmap(const EpdFontData* fontData, const EpdGlyph* glyph, uint32_t glyphIndex) {
-
   if (!fontData->groups || fontData->groupCount == 0) {
     return &fontData->bitmap[glyph->dataOffset];
   }
@@ -513,7 +512,6 @@ int FontDecompressor::prewarmCache(const EpdFontData* fontData, const char* utf8
       }
     }
   }
-
 
   // Every needed glyph carries an empty bitmap -- a page of nothing but spaces is the ordinary
   // case. There is nothing to extract, and malloc(0) returns nullptr here, so the check below
