@@ -509,6 +509,14 @@ void Epub::discoverCssFilesFromZip(ZipFile* sharedZip) {
   }
 }
 
+// Only indexing reads these. If they stay allocated while the book is open, they split the largest
+// free heap block. Swap, because clear() keeps the buffer.
+void Epub::releaseIndexingLists() {
+  std::vector<std::string>().swap(cssFiles);
+  std::string().swap(tocNcxItem);
+  std::string().swap(tocNavItem);
+}
+
 void Epub::parseCssFiles() const {
   // Maximum CSS file size we'll attempt to parse (uncompressed)
   // Larger files risk memory exhaustion on ESP32
@@ -746,6 +754,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, BmpConvert
     // Only book.bin is built again; the CSS is checked below as for any cached book.
     bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
     if (bookMetadataCache) buildCache(/*skipLoadingCss=*/true, shouldCancel, cancelCtx);
+    releaseIndexingLists();  // a build that stopped early still holds them
     // A build cancelled or failed before it writes book.bin leaves the old one. One that failed while writing it
     // removed it: the book is then built as a new one.
     if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
@@ -787,7 +796,9 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, BmpConvert
         cssParser->deleteCache();
 
         BookMetadataCache::BookMetadata cachedMetadata = bookMetadataCache->coreMetadata;
-        if (!parseContentOpf(cachedMetadata, /*writeSpineEntries=*/false, shouldCancel, cancelCtx)) {
+        // Tried twice: without the list the book is saved as one without stylesheets.
+        if (!parseContentOpf(cachedMetadata, /*writeSpineEntries=*/false, shouldCancel, cancelCtx) &&
+            !parseContentOpf(cachedMetadata, /*writeSpineEntries=*/false, shouldCancel, cancelCtx)) {
           LOG_ERR("EBP", "Could not parse content.opf from cached bookMetadata for CSS files");
           // continue anyway - book will work without CSS and we'll still load any inline style CSS
         } else {
@@ -795,6 +806,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, BmpConvert
         }
         bookMetadataCache.reset();
         parseCssFiles();
+        releaseIndexingLists();
         bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
         if (!bookMetadataCache || !bookMetadataCache->load()) {
           LOG_ERR("EBP", "Failed to reload cache after CSS rebuild");
@@ -934,6 +946,9 @@ bool Epub::buildCache(const bool skipLoadingCss, BmpConvertCancelFn shouldCancel
     Storage.removeDir((cachePath + "/vsections").c_str());
   }
 
+  const bool tocComplete = tocParsed || (tocNavItem.empty() && tocNcxItem.empty());
+  releaseIndexingLists();
+
   // Reload the cache from disk so it's in the correct state
   bookMetadataCache = makeUniqueNoThrow<BookMetadataCache>(cachePath);
   if (!bookMetadataCache || !bookMetadataCache->load()) {
@@ -943,7 +958,7 @@ bool Epub::buildCache(const bool skipLoadingCss, BmpConvertCancelFn shouldCancel
   // An empty table of contents is complete when the book has no nav or NCX or one was read; a parse that failed
   // (heap, card, parse error) is tried again at a later open, up to BookMetadataCache::TOC_READ_TRIES times.
   if (bookMetadataCache->getTocCount() == 0) {
-    bookMetadataCache->recordTocRead(tocParsed || (tocNavItem.empty() && tocNcxItem.empty()));
+    bookMetadataCache->recordTocRead(tocComplete);
   }
 
   LOG_DBG("EBP", "Loaded ePub: %s", filepath.c_str());

@@ -1549,7 +1549,7 @@ void SdCardFontSystem::unloadCompanionTtf(GfxRenderer& renderer) {
 #ifdef BOARD_HAS_PSRAM
   releaseBlockCache(companionTtfSource_);
 #endif
-  companionTtfSource_.bytes.clear();
+  freeink::font::PsramVector<uint8_t>().swap(companionTtfSource_.bytes);  // clear() would keep the buffer
   companionTtfSource_.present = false;
   companionTtfSource_.streamed = false;
   companionTtfFamily_.clear();

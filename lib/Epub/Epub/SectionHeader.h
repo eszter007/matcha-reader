@@ -35,14 +35,25 @@ struct Check {
     // A damaged file can hold any byte, which a bool could not.
     std::conditional_t<std::is_same_v<T, bool>, uint8_t, T> saved{};
     if (!serialization::readPod(file, saved)) readFailed = true;
-    if (saved != current) note(name, static_cast<double>(current), static_cast<double>(saved));
+    if (saved != current) note(name, forLog(current), forLog(saved));
   }
 
  private:
-  void note(const char* name, const double current, const double saved) {
+  // Fractions are logged in thousandths. Not "%g": newlib keeps the buffers of a float conversion for the
+  // task's lifetime, and this runs just before a chapter is laid out.
+  template <typename T>
+  static long long forLog(const T value) {
+    if constexpr (std::is_floating_point_v<T>) {
+      // A damaged file can hold NaN or a value no integer holds.
+      return value > T(-1e6) && value < T(1e6) ? static_cast<long long>(value * 1000) : -1;
+    } else {
+      return static_cast<long long>(value);
+    }
+  }
+
+  void note(const char* name, const long long current, const long long saved) {
     matches = false;
-    const int n =
-        snprintf(differences + length, sizeof(differences) - length, "%s %.10g!=%.10g ", name, current, saved);
+    const int n = snprintf(differences + length, sizeof(differences) - length, "%s %lld!=%lld ", name, current, saved);
     if (n > 0) length = std::min(length + static_cast<size_t>(n), sizeof(differences) - 1);
   }
 };

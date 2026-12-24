@@ -72,6 +72,7 @@ class Epub {
   void parseCssFiles() const;
   // Builds book.bin (spine, table of contents, sizes) and, unless skipLoadingCss, the CSS cache, then loads it.
   bool buildCache(bool skipLoadingCss, BmpConvertCancelFn shouldCancel, void* cancelCtx);
+  void releaseIndexingLists();
 
  public:
   // Cache folder for the book at `filepath`, keyed by the size and date of the file at
