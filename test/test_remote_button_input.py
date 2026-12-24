@@ -44,8 +44,10 @@ struct HalGPIO {
   unsigned long getHeldTime() const { return 900; }
   unsigned long getPowerButtonHeldTime() const { return powerHeldMs; }
   bool wasCapacitivePagePressed() const { return false; }
-  bool hasHomeKey() const { return false; }
-  bool wasHomeKeyTapped() const { return false; }
+  bool homeKey = false;
+  bool hasHomeKey() const { return homeKey; }
+  bool homeKeyTapped = false;
+  bool wasHomeKeyTapped() const { return homeKeyTapped; }
   bool wasHomeKeyLongPressed() const { return false; }
   bool wasHomeKeyPressed() const { return false; }
   bool wasTouchActivity() const { return false; }
@@ -90,7 +92,8 @@ inline bool hasTouch() { return false; }
 bool MappedInputManager::mapButton(Button b, bool (HalGPIO::*fn)(uint8_t) const) const {
   return (gpio.*fn)(static_cast<uint8_t>(b));
 }
-bool MappedInputManager::wasBottomEdgeUpSwipe() const { return false; }
+bool bottomSwipe = false;
+bool MappedInputManager::wasBottomEdgeUpSwipe() const { return bottomSwipe; }
 bool MappedInputManager::wasBackGesture() const { return false; }
 MappedInputManager::SwipeDir MappedInputManager::wasSwipe(int*, int*) const { return SwipeDir::None; }
 """ + "\n".join(methods) + r"""
@@ -106,6 +109,34 @@ int main() {
   input.update();
   assert(!input.wasHomeGesture());
 #endif
+  // With a Home key the bottom edge belongs to Show Reader Menu: Swipe Up. The Home action works either way.
+  for (bool homeKey : {false, true}) {
+    gpio.homeKey = homeKey;
+    input.update();
+    bottomSwipe = true;
+    assert(input.wasHomeGesture() == !homeKey);
+    bottomSwipe = false;
+    assert(!input.wasHomeGesture());
+  }
+  SETTINGS.homeButtonDoubleTapAction = static_cast<int>(HomeButtonAction::Ignore);
+  gpio.homeKeyTapped = true;
+  input.update();
+  assert(input.wasHomeGesture());
+  gpio.homeKeyTapped = false;
+  gpio.homeKey = false;
+  input.update();
+  assert(!input.wasHomeGesture());
+
+  // Power + Up or Down set to Confirm outlives the passes the combination takes, until it is cleared.
+  input.setComboAction(static_cast<uint8_t>(SideButtonAction::Confirm));
+  input.update();
+  input.update();
+  assert(input.wasReleased(Button::Confirm) && input.wasPressed(Button::Confirm));
+  assert(!input.wasReleased(Button::Back));
+  assert(input.getHeldTime() == 0);  // a long combination is still a plain Confirm
+  input.clearComboAction();
+  assert(input.getHeldTime() == 900);
+  assert(!input.wasReleased(Button::Confirm) && !input.wasPressed(Button::Confirm));
   struct Mapping { RemoteButton remote; Button button; Button other; };
   for (const auto mapping : {
       Mapping{RemoteButton::Confirm, Button::Confirm, Button::Back},

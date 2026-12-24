@@ -113,7 +113,7 @@ void runPowerComboAction(const uint8_t action) {
       activityManager.goHome();
       return;
     case CrossPointSettings::SIDE_BTN_CONFIRM:
-      mappedInputManager.setHomeButtonAction(HomeButtonAction::Confirm);
+      mappedInputManager.setComboAction(action);  // on any screen, unlike the reader actions below
       return;
     case CrossPointSettings::SIDE_BTN_SCREENSHOT: {
       RenderLock lock;
