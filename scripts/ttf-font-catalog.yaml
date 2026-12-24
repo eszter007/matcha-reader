@@ -14,6 +14,7 @@ families:
   # Latin
   - {folder: literata, name: Literata-TTF, scripts: [latin, cyrillic, greek], description: "Screen serif for books"}
   - {folder: merriweather, name: Merriweather-TTF, scripts: [latin, cyrillic], description: "Sturdy serif for small screens"}
+  - {folder: bitter, name: Bitter-TTF, scripts: [latin, cyrillic], description: "Slab serif made for screens"}
   - {folder: ebgaramond, name: EBGaramond-TTF, scripts: [latin, cyrillic, greek], description: "Classic Garamond book serif"}
   - {folder: sourceserif4, name: SourceSerif4-TTF, scripts: [latin, cyrillic, greek], description: "Adobe text serif"}
   - {folder: atkinsonhyperlegiblenext, name: AtkinsonHyperlegibleNext-TTF, scripts: [latin], description: "Sans for low vision readers"}

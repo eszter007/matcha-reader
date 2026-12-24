@@ -15,6 +15,9 @@ inline constexpr File FILES[] = {
     {"merriweather/Merriweather%5Bopsz%2Cwdth%2Cwght%5D.ttf", "Merriweather.ttf", 4628080u, {0xd0, 0xed, 0x0e, 0x35, 0x9e, 0x39, 0x6a, 0xf7, 0xad, 0x05, 0xe7, 0x3d, 0xff, 0xd1, 0x1a, 0x3a, 0x4c, 0x32, 0x6e, 0xa0, 0xd0, 0x28, 0x3c, 0x56, 0xbd, 0x93, 0x61, 0xcb, 0x2c, 0xc8, 0x6a, 0x96}},
     {"merriweather/Merriweather-Italic%5Bopsz%2Cwdth%2Cwght%5D.ttf", "Merriweather-Italic.ttf", 4591168u, {0xf6, 0x8a, 0x8f, 0x49, 0x89, 0x25, 0x86, 0x79, 0xe4, 0xfb, 0xaf, 0x50, 0xaa, 0x42, 0x40, 0x01, 0x32, 0xb5, 0x37, 0x3c, 0x2d, 0x9d, 0x25, 0x14, 0xba, 0x82, 0xef, 0x6e, 0x85, 0x94, 0x7a, 0x0b}},
     {"merriweather/OFL.txt", "OFL.txt", 4438u, {0x71, 0x5b, 0xd3, 0x49, 0xbf, 0xa6, 0x11, 0x6f, 0x99, 0xe3, 0x51, 0xe1, 0x54, 0x83, 0x21, 0xdc, 0xfa, 0x25, 0xb9, 0x1d, 0xf6, 0x55, 0x02, 0xd2, 0x2c, 0xa8, 0xd6, 0x24, 0x55, 0x76, 0x97, 0xd2}},
+    {"bitter/Bitter%5Bwght%5D.ttf", "Bitter.ttf", 328636u, {0xef, 0x2b, 0x9a, 0x71, 0x1f, 0xb0, 0x2f, 0x1e, 0x58, 0x23, 0xb3, 0x4d, 0xa1, 0xb7, 0x45, 0x0e, 0x0f, 0xc7, 0x67, 0x93, 0xb7, 0xd7, 0x33, 0xa8, 0xb4, 0x10, 0x06, 0xe2, 0x49, 0x16, 0xd4, 0xa7}},
+    {"bitter/Bitter-Italic%5Bwght%5D.ttf", "Bitter-Italic.ttf", 317652u, {0x5e, 0x6e, 0x0a, 0xf5, 0x03, 0x17, 0x1c, 0x9d, 0x7b, 0x4b, 0xe7, 0xa2, 0x2c, 0x16, 0xf4, 0x74, 0xd7, 0xa6, 0x38, 0xcf, 0x83, 0xa8, 0x00, 0x51, 0xd8, 0x25, 0xbc, 0xc5, 0x8d, 0x66, 0x4b, 0xc3}},
+    {"bitter/OFL.txt", "OFL.txt", 4424u, {0x15, 0x2a, 0x1e, 0x28, 0x3e, 0x23, 0xb4, 0x2c, 0x49, 0x40, 0xda, 0x4c, 0x72, 0xf2, 0xf5, 0xbe, 0xba, 0xa1, 0x79, 0x69, 0xcb, 0x77, 0xc7, 0x6d, 0x7a, 0xf0, 0x59, 0x03, 0x84, 0x60, 0x06, 0xf1}},
     {"ebgaramond/EBGaramond%5Bwght%5D.ttf", "EBGaramond.ttf", 851176u, {0xef, 0x95, 0x12, 0xf9, 0x2f, 0x6d, 0x57, 0x9e, 0x5d, 0xc7, 0x5a, 0xf5, 0x9a, 0x5a, 0x4b, 0x1b, 0x8b, 0x47, 0xd2, 0xed, 0xa8, 0x9e, 0x00, 0xb9, 0x54, 0xd4, 0x45, 0x20, 0xe5, 0x36, 0x90, 0x27}},
     {"ebgaramond/EBGaramond-Italic%5Bwght%5D.ttf", "EBGaramond-Italic.ttf", 754468u, {0xbb, 0xa2, 0xc4, 0x49, 0x9c, 0x93, 0xc9, 0x61, 0x2b, 0x90, 0xb9, 0x82, 0x5d, 0x32, 0xb0, 0x7d, 0xa5, 0x2f, 0xce, 0x2f, 0xe5, 0x75, 0x62, 0xa1, 0xeb, 0x6b, 0x83, 0x35, 0x53, 0xf9, 0x3c, 0x4e}},
     {"ebgaramond/OFL.txt", "OFL.txt", 4398u, {0x09, 0x85, 0x06, 0x66, 0x62, 0xeb, 0x75, 0x5e, 0xd3, 0x68, 0x3a, 0xe5, 0x48, 0x2a, 0x81, 0xa9, 0x19, 0x5b, 0x49, 0xce, 0x3f, 0x7e, 0x16, 0x5c, 0xc2, 0x38, 0x8b, 0x3d, 0xbe, 0xce, 0x7d, 0xd7}},
@@ -83,30 +86,31 @@ inline constexpr File FILES[] = {
 inline constexpr Family FAMILIES[] = {
     {"Literata-TTF", "Screen serif for books", "latin,cyrillic,greek", 0, 3},  // Literata, 1.8 MB
     {"Merriweather-TTF", "Sturdy serif for small screens", "latin,cyrillic", 3, 3},  // Merriweather, 8.8 MB
-    {"EBGaramond-TTF", "Classic Garamond book serif", "latin,cyrillic,greek", 6, 3},  // EB Garamond, 1.5 MB
-    {"SourceSerif4-TTF", "Adobe text serif", "latin,cyrillic,greek", 9, 3},  // Source Serif 4, 2.0 MB
-    {"AtkinsonHyperlegibleNext-TTF", "Sans for low vision readers", "latin", 12, 3},  // Atkinson Hyperlegible Next, 0.2 MB
-    {"Inter-TTF", "Clear interface sans", "latin,cyrillic,greek", 15, 3},  // Inter, 1.7 MB
-    {"NotoSans-TTF", "Noto sans, wide Latin coverage", "latin,cyrillic,greek", 18, 3},  // Noto Sans, 4.2 MB
-    {"NotoSerif-TTF", "Noto serif, wide Latin coverage", "latin,cyrillic,greek", 21, 3},  // Noto Serif, 4.1 MB
-    {"NotoSansJP-TTF", "Japanese gothic (sans)", "japanese,latin", 24, 2},  // Noto Sans JP, 9.1 MB
-    {"NotoSerifJP-TTF", "Japanese mincho (serif)", "japanese,latin", 26, 2},  // Noto Serif JP, 12.9 MB
-    {"ZenOldMincho-TTF", "Japanese old style mincho", "japanese,latin", 28, 3},  // Zen Old Mincho, 10.4 MB
-    {"ZenMaruGothic-TTF", "Japanese rounded gothic", "japanese,latin", 31, 3},  // Zen Maru Gothic, 7.3 MB
-    {"KleeOne-TTF", "Japanese pen script", "japanese,latin", 34, 3},  // Klee One, 16.8 MB
-    {"MPlus1p-TTF", "Japanese gothic, light files", "japanese,latin", 37, 3},  // M PLUS 1p, 3.4 MB
-    {"ShipporiMincho-TTF", "Japanese mincho for books", "japanese,latin", 40, 3},  // Shippori Mincho, 16.4 MB
-    {"NotoSansSC-TTF", "Simplified Chinese sans", "chinese,latin", 43, 2},  // Noto Sans SC, 17.0 MB
-    {"NotoSerifSC-TTF", "Simplified Chinese serif", "chinese,latin", 45, 2},  // Noto Serif SC, 24.0 MB
-    {"NotoSansTC-TTF", "Traditional Chinese sans", "chinese,latin", 47, 2},  // Noto Sans TC, 11.4 MB
-    {"NotoSerifTC-TTF", "Traditional Chinese serif", "chinese,latin", 49, 2},  // Noto Serif TC, 16.1 MB
-    {"NotoSansHK-TTF", "Hong Kong Chinese sans", "chinese,latin", 51, 2},  // Noto Sans HK, 11.4 MB
-    {"LXGWWenKaiTC-TTF", "Traditional Chinese kai script", "chinese,latin", 53, 3},  // LXGW WenKai TC, 24.8 MB
-    {"NotoSansKR-TTF", "Korean sans", "hangul,latin", 56, 2},  // Noto Sans KR, 9.9 MB
-    {"NotoSerifKR-TTF", "Korean serif", "hangul,latin", 58, 2},  // Noto Serif KR, 22.7 MB
-    {"NanumMyeongjo-TTF", "Korean myeongjo (serif)", "hangul,latin", 60, 3},  // Nanum Myeongjo, 5.9 MB
-    {"NanumGothic-TTF", "Korean gothic (sans)", "hangul,latin", 63, 3},  // Nanum Gothic, 3.9 MB
-    {"GowunBatang-TTF", "Korean batang for books", "hangul,latin", 66, 3},  // Gowun Batang, 15.8 MB
+    {"Bitter-TTF", "Slab serif made for screens", "latin,cyrillic", 6, 3},  // Bitter, 0.6 MB
+    {"EBGaramond-TTF", "Classic Garamond book serif", "latin,cyrillic,greek", 9, 3},  // EB Garamond, 1.5 MB
+    {"SourceSerif4-TTF", "Adobe text serif", "latin,cyrillic,greek", 12, 3},  // Source Serif 4, 2.0 MB
+    {"AtkinsonHyperlegibleNext-TTF", "Sans for low vision readers", "latin", 15, 3},  // Atkinson Hyperlegible Next, 0.2 MB
+    {"Inter-TTF", "Clear interface sans", "latin,cyrillic,greek", 18, 3},  // Inter, 1.7 MB
+    {"NotoSans-TTF", "Noto sans, wide Latin coverage", "latin,cyrillic,greek", 21, 3},  // Noto Sans, 4.2 MB
+    {"NotoSerif-TTF", "Noto serif, wide Latin coverage", "latin,cyrillic,greek", 24, 3},  // Noto Serif, 4.1 MB
+    {"NotoSansJP-TTF", "Japanese gothic (sans)", "japanese,latin", 27, 2},  // Noto Sans JP, 9.1 MB
+    {"NotoSerifJP-TTF", "Japanese mincho (serif)", "japanese,latin", 29, 2},  // Noto Serif JP, 12.9 MB
+    {"ZenOldMincho-TTF", "Japanese old style mincho", "japanese,latin", 31, 3},  // Zen Old Mincho, 10.4 MB
+    {"ZenMaruGothic-TTF", "Japanese rounded gothic", "japanese,latin", 34, 3},  // Zen Maru Gothic, 7.3 MB
+    {"KleeOne-TTF", "Japanese pen script", "japanese,latin", 37, 3},  // Klee One, 16.8 MB
+    {"MPlus1p-TTF", "Japanese gothic, light files", "japanese,latin", 40, 3},  // M PLUS 1p, 3.4 MB
+    {"ShipporiMincho-TTF", "Japanese mincho for books", "japanese,latin", 43, 3},  // Shippori Mincho, 16.4 MB
+    {"NotoSansSC-TTF", "Simplified Chinese sans", "chinese,latin", 46, 2},  // Noto Sans SC, 17.0 MB
+    {"NotoSerifSC-TTF", "Simplified Chinese serif", "chinese,latin", 48, 2},  // Noto Serif SC, 24.0 MB
+    {"NotoSansTC-TTF", "Traditional Chinese sans", "chinese,latin", 50, 2},  // Noto Sans TC, 11.4 MB
+    {"NotoSerifTC-TTF", "Traditional Chinese serif", "chinese,latin", 52, 2},  // Noto Serif TC, 16.1 MB
+    {"NotoSansHK-TTF", "Hong Kong Chinese sans", "chinese,latin", 54, 2},  // Noto Sans HK, 11.4 MB
+    {"LXGWWenKaiTC-TTF", "Traditional Chinese kai script", "chinese,latin", 56, 3},  // LXGW WenKai TC, 24.8 MB
+    {"NotoSansKR-TTF", "Korean sans", "hangul,latin", 59, 2},  // Noto Sans KR, 9.9 MB
+    {"NotoSerifKR-TTF", "Korean serif", "hangul,latin", 61, 2},  // Noto Serif KR, 22.7 MB
+    {"NanumMyeongjo-TTF", "Korean myeongjo (serif)", "hangul,latin", 63, 3},  // Nanum Myeongjo, 5.9 MB
+    {"NanumGothic-TTF", "Korean gothic (sans)", "hangul,latin", 66, 3},  // Nanum Gothic, 3.9 MB
+    {"GowunBatang-TTF", "Korean batang for books", "hangul,latin", 69, 3},  // Gowun Batang, 15.8 MB
 };
 // clang-format on
 
