@@ -52,8 +52,8 @@ def parse_metadata(text: str) -> tuple[str, list[dict]]:
     return name_match.group(1), fonts
 
 
-def pick_files(fonts: list[dict]) -> list[str]:
-    """Variable fonts: roman and italic files. Static fonts: Regular and the weight nearest Bold."""
+def pick_files(fonts: list[dict], regular_weight: int = 400) -> list[str]:
+    """Variable fonts: roman and italic files. Static fonts: the file nearest regular_weight and one nearest Bold."""
     variable = [f for f in fonts if "[" in f["filename"]]
     if variable:
         picked = []
@@ -69,7 +69,7 @@ def pick_files(fonts: list[dict]) -> list[str]:
     upright = [f for f in fonts if f["style"] == "normal"]
     if not upright:
         raise ValueError("no upright static file")
-    regular = min(upright, key=lambda f: (abs(f["weight"] - 400), f["weight"]))
+    regular = min(upright, key=lambda f: (abs(f["weight"] - regular_weight), f["weight"]))
     heavier = [f for f in upright if f["weight"] >= regular["weight"] + 150]
     picked = [regular["filename"]]
     if heavier:
@@ -146,7 +146,7 @@ def main() -> None:
         print(f"{folder} -> {name}")
         metadata = fetch(base + f"{folder}/METADATA.pb", cache / folder / "METADATA.pb").read_text()
         display_name, fonts = parse_metadata(metadata)
-        picked = pick_files(fonts)
+        picked = pick_files(fonts, family.get("regular", 400))
         if len(picked) + 1 > MAX_FILES_PER_FAMILY:
             raise SystemExit(f"{folder}: too many files {picked}")
 
