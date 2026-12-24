@@ -1,0 +1,12 @@
+{
+  "name": "CellularModem",
+  "version": "0.1.0",
+  "description": "NT26 4G modem of the Metalio E-Ink 4 as an IP network interface over UART.",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src",
+    "flags": ["-Isrc/vendor", "-DIOT_ETH_VER_MAJOR=0", "-DIOT_ETH_VER_MINOR=1", "-DIOT_ETH_VER_PATCH=0"]
+  },
+  "frameworks": "arduino",
+  "platforms": "espressif32"
+}

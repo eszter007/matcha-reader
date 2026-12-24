@@ -53,6 +53,9 @@ enum class SettingAction {
 #if FREEINK_DEVICE_EEGO_A4
   CalibrateDisplay,
 #endif
+#if CROSSPOINT_CELLULAR
+  Cellular,
+#endif
 };
 
 struct SettingInfo {

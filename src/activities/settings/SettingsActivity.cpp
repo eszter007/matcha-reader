@@ -19,6 +19,9 @@
 #include "BleSettingsActivity.h"
 #include "ButtonRemapActivity.h"
 #include "ClearCacheActivity.h"
+#if CROSSPOINT_CELLULAR
+#include "CellularActivity.h"
+#endif
 #include "ClockSettingsActivity.h"
 #include "CrossPointSettings.h"
 #include "DictionaryDownloadActivity.h"
@@ -337,6 +340,9 @@ void SettingsActivity::rebuildSettings() {
   }
   addAction(SettingsSection::Insights, StrId::STR_SYNC_STATS, SettingAction::SyncStats);
   addAction(SettingsSection::Connectivity, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
+#if CROSSPOINT_CELLULAR
+  addAction(SettingsSection::Connectivity, StrId::STR_4G, SettingAction::Cellular);
+#endif
   if (bleturner::status().compiledIn) {
     addAction(SettingsSection::Connectivity, StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth);
   }
@@ -524,6 +530,17 @@ void SettingsActivity::toggleSelectedSetting() {
       startActivityForResult(std::move(activity), [](const ActivityResult&) { SETTINGS.saveToFile(); });
       return;
     }
+#if CROSSPOINT_CELLULAR
+    case SettingAction::Cellular: {
+      auto activity = makeUniqueNoThrow<CellularActivity>(renderer, mappedInput);
+      if (!activity) {
+        LOG_ERR("SETTINGS", "OOM: CellularActivity");
+        return;
+      }
+      startActivityForResult(std::move(activity), nullptr);
+      return;
+    }
+#endif
     case SettingAction::Bluetooth: {
       auto activity = makeUniqueNoThrow<BleSettingsActivity>(renderer, mappedInput);
       if (!activity) {
