@@ -44,6 +44,9 @@ class PagedReaderActivity : public ReaderActivity {
   // Handles the menu actions every paged reader shares. False for the others.
   bool handlePagedMenuAction(EpubReaderMenuActivity::MenuAction action);
   virtual void launchMenu() = 0;
+#if FREEINK_CAP_TOUCH
+  bool onTapZoneAction(tap_zones::Action action) override;
+#endif
   // Confirm: a hold starts a sync, a release (or the touch menu gesture) opens the reader menu.
   // True when it handled the input.
   bool handleMenuInput(bool touchMenu);

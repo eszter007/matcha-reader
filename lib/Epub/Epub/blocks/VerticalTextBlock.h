@@ -25,8 +25,14 @@ class VerticalTextBlock {
   // page's lifetime; do not store a VerticalTextBlock beyond its page.
   explicit VerticalTextBlock(const VerticalPage& page) : page_(page) {}
 
-  void render(GfxRenderer& renderer, int fontId, int offsetX = 0, int offsetY = 0, bool black = true) const;
-  void render(GfxRenderer& renderer, int fontId, int rubyFontId, int offsetX, int offsetY, bool black = true) const;
+  // Both return the cell size the page was drawn with, for renderGuidelines().
+  int render(GfxRenderer& renderer, int fontId, int offsetX = 0, int offsetY = 0, bool black = true) const;
+  int render(GfxRenderer& renderer, int fontId, int rubyFontId, int offsetX, int offsetY, bool black = true) const;
+
+  // Draws a thin line on the left of each column of body text, over the height of the text area. Columns set
+  // only in enlarged text (headings) get none. characterSpacingPx is the spacing the page was laid out with.
+  void renderGuidelines(const GfxRenderer& renderer, int cellPx, int offsetX, int offsetY,
+                        int characterSpacingPx) const;
 
   // Inline images only, at the positions render() puts them: the grayscale refine of an image on a
   // text page when its text stays B/W.

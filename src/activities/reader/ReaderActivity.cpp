@@ -267,6 +267,34 @@ bool ReaderActivity::handleBackNavigation() {
                                            {this, [](void* ctx) { static_cast<ReaderActivity*>(ctx)->onGoHome(); }});
 }
 
+#if FREEINK_CAP_TOUCH
+bool ReaderActivity::handleTapZone(const tap_zones::Action action) {
+  using Action = tap_zones::Action;
+  if (action == Action::None || action == Action::Prev || action == Action::Next || action == Action::Menu) {
+    return false;
+  }
+  if (isAtEndOfBook() || !onTapZoneAction(action)) return false;
+  haptic_feedback::touchAction();
+  return true;
+}
+
+bool ReaderActivity::onTapZoneAction(const tap_zones::Action action) {
+  switch (action) {
+    case tap_zones::Action::Back:  // as the short press in ReaderUtils::handleBackNavigation
+      if (SETTINGS.backShortToFileBrowser) {
+        activityManager.goToFileBrowser(bookPath);
+      } else {
+        onGoHome();
+      }
+      return true;
+    case tap_zones::Action::FullRefresh:
+      return handleForcedRefresh();
+    default:
+      return false;
+  }
+}
+#endif
+
 bool ReaderActivity::endOfBookMenuActive() const {
   return isAtEndOfBook() && endOfBookOptionsReady.load(std::memory_order_acquire) && endOfBookOptions->menuActive();
 }

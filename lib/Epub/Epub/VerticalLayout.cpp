@@ -172,7 +172,7 @@ ColumnGeometry scaledGeometry(const ColumnGeometry& base, const int scale8, cons
   g.inkGapPx = sc(base.inkGapPx);
   g.baselineInCellPx = sc(base.baselineInCellPx);
   g.ascenderPx = sc(base.ascenderPx);
-  g.rowPitchPx = std::max((g.cellPx + 1) / 2, g.cellPx + characterSpacingPx);
+  g.rowPitchPx = verticalRowPitchPx(g.cellPx, characterSpacingPx);
   return g;
 }
 
@@ -2118,8 +2118,8 @@ std::vector<VerticalPage> VerticalParsedText::layoutPages(void* ctx, PageReadyCa
   const int cellPx = std::max(1, cellPxNow);
   const int columnAdvancePx = cellPx + columnGapPx_;
   // The character-spacing setting widens or narrows the step down the column, as it does the
-  // step along a horizontal line. Never below half an em, whatever a caller passes.
-  const int rowPitchPx = std::max((cellPx + 1) / 2, cellPx + characterSpacingPx_);
+  // step along a horizontal line.
+  const int rowPitchPx = verticalRowPitchPx(cellPx, characterSpacingPx_);
   // What a normal grid-adjacent pair leaves between its ink boxes; off-grid runs match it.
   int inkGapNow = inkGapPxMemo_;
   if (inkGapNow < 0) {

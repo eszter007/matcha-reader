@@ -265,6 +265,28 @@ void Page::render(GfxRenderer& renderer, const int fontId, const int xOffset, co
   }
 }
 
+void Page::renderGuidelines(const GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset,
+                            const int bodyWidth, const bool skipRuby) const {
+  // The lines beside a drop cap start where its first line's words do, so their rules stay clear of the letter.
+  int dropCapIndent = 0;
+  for (const auto& element : elements) {
+    if (element->getTag() != TAG_PageLine) continue;
+    const TextBlock& line = *static_cast<const PageLine&>(*element).getBlock();
+    const int firstWordX = line.wordCount() > 0 ? line.wordXpos(0) : 0;
+    if (line.getDropCap().present()) {
+      // In right-to-left text the letter stands on the right.
+      dropCapIndent = line.getBlockStyle().isRtl ? 0 : firstWordX;
+    } else if (firstWordX < dropCapIndent || line.startsParagraph()) {
+      dropCapIndent = 0;
+    }
+    const int offset = line.guidelineOffset(renderer, fontId, skipRuby);
+    if (offset == 0) continue;
+    const int left = element->xPos + dropCapIndent;
+    const int width = bodyWidth - left - line.getBlockStyle().rightInset();
+    renderer.fillRect(xOffset + left, yOffset + element->yPos + offset, width, 1, true);
+  }
+}
+
 void Page::renderImages(GfxRenderer& renderer, const int fontId, const int xOffset, const int yOffset) const {
   renderFilteredPageElements(elements, renderer, fontId, xOffset, yOffset,
                              [](const PageElement& element) { return element.getTag() == TAG_PageImage; });

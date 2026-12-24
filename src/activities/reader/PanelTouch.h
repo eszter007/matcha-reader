@@ -8,7 +8,7 @@
 // Touch input shared by the floating panels (dictionary definition, footnotes, translation), so
 // each answers the same gestures: a tap outside the card puts it away, a tap on its corner
 // button saves, up/down swipes scroll whatever the page-turn setting says, and page turns follow
-// the reader's own touch setting (tap zones, inverted zones, swipes, or nothing), reversed when
+// the reader's own touch settings (Previous and Next tap zones, swipes, or nothing), reversed when
 // the book behind the panel reverses its page turns.
 namespace PanelTouch {
 

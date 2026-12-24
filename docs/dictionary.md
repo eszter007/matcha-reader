@@ -93,9 +93,9 @@ Definitions are drawn in your reading font. Dictionaries may use IPA symbols (e.
 
 - **Left/Right** or side **Up/Down** — previous / next page
 - **Back** — return to word selection
-- **Touch** — the card pages the same way the reader itself is set to turn pages (**Settings → Controls → Touch
-  Reader Controls**): tap zones, inverted zones, swipes, inverted swipes, or nothing at all when touch page turns
-  are off. A tap outside the card puts it away.
+- **Touch** — the card pages the same way the reader itself is set to turn pages (**Settings → Controls → Taps
+  and gestures**): with the **Previous Page** and **Next Page** tap zones, with swipes, or not at all when **Touch
+  Reader Controls** is off. A tap outside the card puts it away.
 - **Long press on a word** (touch), or **hold Confirm** and pick a word with the page buttons — look that word up in
   the same dictionaries. Its entry opens over this one; **Back** returns here, **hold Back** returns to the book.
   In an entry opened this way a short **Confirm** starts the cursor too. Up to 8 entries can be open at once; on the

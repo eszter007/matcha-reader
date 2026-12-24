@@ -14,6 +14,7 @@
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
 #include "util/SideButtonActions.h"
+#include "util/TapZones.h"
 
 class CrossPointSettings : public PersistableStore<CrossPointSettings> {
  private:
@@ -272,37 +273,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
 
   enum TOUCH_READER_CONTROLS { TOUCH_READER_OFF = 0, TOUCH_READER_ON = 1, TOUCH_READER_CONTROLS_COUNT };
 
-  // Pre-merge values of the single Matcha touch-controls enum, kept only so fromJson() can
-  // migrate a stored value into touchReaderControls plus the per-direction gestures below.
-  // Not offered anywhere in the UI.
-  enum LEGACY_TOUCH_READER_CONTROLS {
-    LEGACY_TOUCH_OFF = 0,
-    LEGACY_TOUCH_TAP = 1,
-    LEGACY_TOUCH_SWIPE = 2,
-    LEGACY_TOUCH_INVERTED_TAP = 3,
-    LEGACY_TOUCH_INVERTED_SWIPE = 4,
-    LEGACY_TOUCH_READER_CONTROLS_COUNT
-  };
+  // A horizontal swipe that turns the page. Inverted runs the other way, for right-to-left vertical text.
+  enum PAGE_SWIPE { PAGE_SWIPE_OFF = 0, PAGE_SWIPE_ON = 1, PAGE_SWIPE_INVERTED = 2, PAGE_SWIPE_COUNT };
 
-  // Per-direction reader page-turn gestures. INVERTED_TAP is tap-only; either direction set to
-  // it swaps both directions' shared tap zones (see ReaderUtils::detectTouchPageTurn).
-  // INVERTED_SWIPE is the swipe equivalent: vertical Japanese text reads right-to-left, so the
-  // gesture that advances a page runs the other way. Persisted by index: append only, which is
-  // why INVERTED_SWIPE sits after DISABLED rather than beside INVERTED_TAP. SettingsList
-  // presents them in reading order via withEnumOrder().
-  enum PAGE_TURN_GESTURE {
-    TAP_AND_SWIPE = 0,
-    TAP_ONLY = 1,
-    SWIPE_ONLY = 2,
-    INVERTED_TAP = 3,
-    PAGE_TURN_GESTURE_DISABLED = 4,
-    INVERTED_SWIPE = 5,
-    PAGE_TURN_GESTURE_COUNT
-  };
-
-  // How the reader menu opens on touch boards. Persisted under the legacy
-  // "tapForReaderMenu" key: 0/1 keep their old Off/Tap meaning.
-  enum SHOW_READER_MENU { READER_MENU_OFF = 0, READER_MENU_TAP = 1, READER_MENU_SWIPE_UP = 2, SHOW_READER_MENU_COUNT };
+  // Reader taps live in the tap-zone grid (tapZones). Saves before it kept page
+  // turns in "pageTurnGesture" / "previousPageGesture" (tap, swipe, inverted tap or swipe)
+  // and the menu in "tapForReaderMenu"; fromJson migrates them.
 
   enum QUICK_RESUME_SLEEP_SCREEN {
     QUICK_RESUME_NEVER = 0,
@@ -553,6 +529,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t embeddedStyle = 1;
   // Focus Reading - emphasizes the first part of words with bold
   uint8_t focusReadingEnabled = 0;
+  // Reading Guidelines - draws a thin line under each line of body text, or beside each column
+  uint8_t readingGuidelinesEnabled = 0;
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
@@ -593,10 +571,13 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t tiltPageTurn = TILT_OFF;
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;
-  // Which gestures turn the page in each direction (PAGE_TURN_GESTURE). Matcha's pre-merge
-  // default was swipe, so both keep SWIPE_ONLY rather than upstream's tap-and-swipe.
-  uint8_t pageTurnGesture = SWIPE_ONLY;
-  uint8_t previousPageGesture = SWIPE_ONLY;
+  // Horizontal swipes that turn the page in each direction (PAGE_SWIPE).
+  uint8_t nextPageSwipe = PAGE_SWIPE_ON;
+  uint8_t prevPageSwipe = PAGE_SWIPE_ON;
+#if FREEINK_CAP_TOUCH
+  // Reader tap-zone grid (tap_zones::Action per cell, row-major).
+  tap_zones::Grid tapZones = tap_zones::DEFAULTS;
+#endif
   // Word Lookup definition font: 8/12/14/16pt (Tiny/Small/Medium/Large; Small is the default).
   enum WORD_LOOKUP_FONT_SIZE {
     WORD_LOOKUP_FONT_TINY = 0,
@@ -612,10 +593,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t miningCards = MINING_SENTENCE_CARDS;
   // Append every successful dictionary lookup to /vocabulary.jsonl (default off).
   uint8_t vocabularyHistoryEnabled = 0;
-  // Reader menu open gesture (SHOW_READER_MENU: off / center tap / bottom-edge
-  // up-swipe). Only surfaced on home-key boards, where Home is the capacitive
-  // key and the bottom edge is free; elsewhere it stays at the Tap default.
-  uint8_t showReaderMenu = READER_MENU_TAP;
+  // Bottom-edge up-swipe opens the reader menu. Only surfaced on home-key
+  // boards, where Home is the capacitive key and the bottom edge is free;
+  // elsewhere it stays off.
+  uint8_t menuSwipeUp = 0;
   // Frontlight quick-panel state. Category-less SettingsList entries persist
   // these without adding them to the regular Settings screen.
   uint8_t frontlightBrightness = 60;

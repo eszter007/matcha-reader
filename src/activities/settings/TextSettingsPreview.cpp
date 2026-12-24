@@ -124,6 +124,10 @@ int renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previe
     for (const auto& line : layout.lines) {
       if (y + lineH > textBottomLimit) return textBottom;
       line->render(renderer, fontId, textLeft, y);
+      if (SETTINGS.readingGuidelinesEnabled) {
+        const int guideline = line->guidelineOffset(renderer, fontId, /*suppressRuby=*/false);
+        if (guideline > 0) renderer.fillRect(textLeft, y + guideline, textWidth, 1);
+      }
       textBottom = y + lineH;
       y += lineAdvance;
     }

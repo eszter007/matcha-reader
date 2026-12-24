@@ -36,6 +36,7 @@ enum class SettingAction {
   KeyboardLayouts,
   UiFont,
   HomeButton,
+  TapZones,
   ControlsPower,
   ControlsFront,
   ControlsSide,

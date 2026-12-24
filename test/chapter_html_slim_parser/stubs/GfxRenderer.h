@@ -58,7 +58,12 @@ class GfxRenderer {
   bool isFontCacheScanning() const { return false; }
   void drawLine(int, int, int, int, int, bool) const {}
   // Filled panel backgrounds (PageBox with filled=true); drawing is not what these tests assert.
-  void fillRect(int, int, int, int, bool) const {}
+  struct RectFill {
+    int x, y, width, height;
+    bool operator==(const RectFill&) const = default;
+  };
+  mutable std::vector<RectFill> rectFills;
+  void fillRect(int x, int y, int width, int height, bool = true) const { rectFills.push_back({x, y, width, height}); }
   void fillRectDither(int, int, int, int, Color) const {}
   // Signatures mirror the real renderer, trailing defaults included: TextBlock::render() calls
   // these with and without letterSpacing, and the scaled variants carry the fork's per-word

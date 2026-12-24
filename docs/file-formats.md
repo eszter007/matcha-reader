@@ -143,6 +143,11 @@ when the memory runs out or a card read fails.
 
 ## `section.bin`
 
+### Version 140 (fork numbering)
+
+Bit 3 of the TextBlock flags byte marks a line without a reading guideline: the text of an `h1` to `h6` and of table
+cells. Upstream marks headings only, with bit 2, which is the display text here.
+
 ### Version 139 (fork numbering)
 
 No change to the records. A picture counts as a gaiji (a picture of a rare character inside the text) when its class
@@ -629,7 +634,7 @@ import std.core;
 
 // PARTIAL_VERSION comes first: ImHex expands macros in the order they are defined.
 #define PARTIAL_VERSION (0xFE - (EXPECTED_VERSION - 28))
-#define EXPECTED_VERSION 139
+#define EXPECTED_VERSION 140
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -717,7 +722,7 @@ struct SourceRange {
 
 struct TextBlock {
     u16 wordCount;
-    u8 flags [[comment("bit 0: focus arrays present, bit 1: per-word font array present, bit 2: display text present")]];
+    u8 flags [[comment("bit 0: focus arrays present, bit 1: per-word font array present, bit 2: display text present, bit 3: no reading guideline")]];
     u16 textBytes [[comment("Total size of text[], including one NUL per word")]];
     u16 paragraphStartWord [[comment("Visual index of the paragraph's first word, 0xFFFF for a continuation line")]];
     if ((flags & 4) != 0) {

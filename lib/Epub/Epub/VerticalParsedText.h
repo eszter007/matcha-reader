@@ -40,6 +40,12 @@ bool measureGlyphInk(const GfxRenderer& renderer, int fontId, uint32_t cp, uint8
 // only cache a measured one, or a probe against a not-yet-resident SD font freezes its fallback in.
 int verticalCellPx(const GfxRenderer& renderer, int fontId, bool* measured = nullptr);
 
+// The step from one row to the next: the cell and the character-spacing setting, never below half an em.
+constexpr int verticalRowPitchPx(const int cellPx, const int characterSpacingPx) {
+  const int half = (cellPx + 1) / 2;
+  return cellPx + characterSpacingPx > half ? cellPx + characterSpacingPx : half;
+}
+
 // The gap a grid-adjacent pair of full-width characters leaves between their ink boxes, measured
 // as the reference glyph's unused cell height. Used wherever something off-grid (a rotated Latin
 // run, a bracket, an ellipsis) must clear the character after it: matching this keeps that

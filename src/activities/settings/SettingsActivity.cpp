@@ -99,9 +99,9 @@ bool showOnDevice(const SettingInfo& setting) {
   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
-  // The per-direction gestures only apply while Touch Reader Controls is on.
-  if ((setting.valuePtr == &CrossPointSettings::pageTurnGesture ||
-       setting.valuePtr == &CrossPointSettings::previousPageGesture) &&
+  // The page swipes only apply while Touch Reader Controls is on.
+  if ((setting.valuePtr == &CrossPointSettings::nextPageSwipe ||
+       setting.valuePtr == &CrossPointSettings::prevPageSwipe) &&
       SETTINGS.touchReaderControls == CrossPointSettings::TOUCH_READER_OFF) {
     return false;
   }
@@ -168,9 +168,9 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
       return shared || field == &CrossPointSettings::upperSideButtonAction ||
              field == &CrossPointSettings::lowerSideButtonAction;
     case ControlsGroup::Touch:
-      return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
-             field == &CrossPointSettings::tiltPageTurn || field == &CrossPointSettings::previousPageGesture ||
-             field == &CrossPointSettings::showReaderMenu || field == &CrossPointSettings::edgeLightSwipes;
+      return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::nextPageSwipe ||
+             field == &CrossPointSettings::tiltPageTurn || field == &CrossPointSettings::prevPageSwipe ||
+             field == &CrossPointSettings::menuSwipeUp || field == &CrossPointSettings::edgeLightSwipes;
     case ControlsGroup::Root:
       return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
              !belongsToControlsGroup(setting, ControlsGroup::Front) &&
@@ -254,6 +254,11 @@ void SettingsActivity::rebuildSettings() {
     } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
+#if FREEINK_CAP_TOUCH
+    if (controlsGroup == ControlsGroup::Touch && BoardConfig::hasTouch()) {
+      addAction(section, StrId::STR_TAP_ZONES, SettingAction::TapZones);
+    }
+#endif
   }
   // The Home key's gestures lead the Shortcuts sub-screen.
   if (subCategory == StrId::STR_CAT_SHORTCUTS && BoardConfig::hasHomeKey()) {

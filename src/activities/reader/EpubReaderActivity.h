@@ -498,6 +498,10 @@ class EpubReaderActivity final : public ReaderActivity {
   static int bookmarkPercent(const void* ctx, const BookmarkEntry& bookmark);
   // Opens the reader menu for the current position (short-press Confirm)
   void openReaderMenu();
+  void openBookmarks(bool reopenMenuOnCancel);
+#if FREEINK_CAP_TOUCH
+  bool onTapZoneAction(tap_zones::Action action) override;
+#endif
   // Toolbar reader menu (see Overlay above).
   bool usesToolbarMenu() const;
   void openOverlay(Overlay target);
@@ -568,7 +572,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void showSizePopup();
   void showFuriganaSizePopup();
   void showFontPopup();
-  void openTextSettingsFromPanel();
+  void openTextSettings(bool returnToPanel);
   // The text on the page on screen, empty for an image-only page.
   std::string currentPageText();
   // Dock tools: Contents, Text, Page and More open their panel; Translate runs straight away.
@@ -841,13 +845,14 @@ class EpubReaderActivity final : public ReaderActivity {
   void trackFinishedBook(bool atEndOfBook);
   // The input steps of one loop tick, in the order readerLoop() calls them. The order decides what a press or touch
   // means. A step that returns true ended the tick; it also ends after each step that returns nothing.
-  bool stepAutoPageTurn();
+  bool stepAutoPageTurn(bool rtlBook);
   bool handleConfirmLongPress();
   bool handleHomeButtonAction();
   // A long touch on a word or a clipping.
   bool handleTouchLongPress(bool atEndOfBook, bool tapLooksUp);
   // A tap on a link or a word. Sets tapUnanswered when the page could not be checked in time.
-  bool handlePageTap(bool atEndOfBook, bool tapLooksUp, bool& tapUnanswered);
+  bool followTappedLink();
+  bool handlePageTap(bool atEndOfBook, bool tapLooksUp, bool rtlBook, bool& tapUnanswered);
   // Confirm, or a tap in the menu zone.
   void handleMenuRequest(bool touchMenu);
   // Power and side button actions for clippings and footnotes, and the Home button action for footnotes.

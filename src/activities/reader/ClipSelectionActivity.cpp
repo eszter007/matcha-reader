@@ -19,6 +19,7 @@
 
 #include "ClippingStore.h"
 #include "MappedInputManager.h"
+#include "ReaderPageRender.h"
 #include "activities/ActivityResult.h"
 #include "clippings/ClippingText.h"
 #include "clippings/LineWordBoxes.h"
@@ -1141,19 +1142,15 @@ void ClipSelectionActivity::drawPage(const int offsetX, const int offsetY) {
   if (vertical()) {
     if (repaintPage && repaintPage(repaintCtx)) return;
     prewarmVerticalPage();
-    VerticalTextBlock block(*verticalPage);
-    if (furigana) {
-      block.render(renderer, fontId, fontId, marginLeft + offsetX, marginTop + offsetY, true);
-    } else {
-      block.render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY, true);
-    }
+    ReaderPageRender::draw(renderer, *verticalPage, fontId, marginLeft + offsetX, marginTop + offsetY, !furigana);
     return;
   }
   auto* fcm = renderer.getFontCacheManager();
   auto scope = fcm->createPrewarmScope();
   pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY, !furigana);
   scope.endScanAndPrewarm();
-  pages[currentPageOffset]->render(renderer, fontId, marginLeft + offsetX, marginTop + offsetY, !furigana);
+  ReaderPageRender::draw(renderer, *pages[currentPageOffset], fontId, marginLeft + offsetX, marginTop + offsetY,
+                         !furigana);
 }
 
 bool ClipSelectionActivity::restoreCleanPage(const int offsetX, const int offset) {

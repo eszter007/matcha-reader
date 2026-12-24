@@ -66,7 +66,7 @@ class TextSettingsActivity final : public UiListActivity {
     WordMarks,     // Japanese and Chinese: lines in word lookup
     Count
   };
-  enum class StyleRow { FocusReading, Hyphenation, EmbeddedStyle, AntiAliasing, Count };
+  enum class StyleRow { FocusReading, ReadingGuidelines, Hyphenation, EmbeddedStyle, AntiAliasing, Count };
   // The rows before Layout.
   static constexpr int FONT_ROW = 0;
   static constexpr int SIZE_ROW = 1;

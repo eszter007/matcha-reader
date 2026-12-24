@@ -31,6 +31,9 @@ struct GfxRenderer {
   }
   void fillRectDither(int, int, int, int, Color) { ++ditherRects; }
 };
+namespace EpubReaderUtils {
+void renderPage(GfxRenderer& renderer, auto& page, int fontId, int x, int y) { page.render(renderer, fontId, x, y); }
+}
 int main() {
   GfxRenderer renderer;
 """ + fill + r"""
@@ -48,10 +51,12 @@ int main() {
   int order = 0;
   struct Page {
     int& order;
-    void render(GfxRenderer&, int, int, int, bool) { assert(++order == 2); }
     void renderImages(GfxRenderer&, int, int, int) { assert(++order == 2); }
   };
   Page page{order};
+  struct ReaderPageRender {
+    static void draw(GfxRenderer&, Page& page, int, int, int, bool) { assert(++page.order == 2); }
+  };
   [[maybe_unused]] bool drewClippingHighlights = true;
   auto usePairedPass = [&] { return """ + pair_condition + r"""; };
   BoardConfig::a4 = true;

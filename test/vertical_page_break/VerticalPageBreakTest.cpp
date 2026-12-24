@@ -1,6 +1,7 @@
 #include <Epub/BookFontMap.h>
 #include <Epub/Kinsoku.h>
 #include <Epub/RubySize.h>
+#include <Epub/VerticalGuidelines.h>
 #include <Epub/VerticalParsedText.h>
 #include <GfxRenderer.h>
 #include <HalMemory.h>
@@ -1037,4 +1038,47 @@ TEST(VerticalSizedRuns, WordsAfterAWordLongerThanTheColumnGoOn) {
     }
     EXPECT_EQ(shown, "incomprehensible|words|incomprehensible|to all|");
   }
+}
+
+TEST(VerticalGuidelines, StandBesideEachColumnOfTextOverItsFullHeight) {
+  const auto pages = layout({std::string(TEN) + "短い。", "今"});
+  ASSERT_EQ(pages.size(), 1u);
+  const VerticalGuidelines lines(pages[0], 20, 0);
+  EXPECT_EQ(lines.bodyColumns, 0b111u);
+  EXPECT_EQ(lines.heightPx, 200);
+  for (size_t column = 0; column < 3; ++column) {
+    EXPECT_EQ(lines.textLeft[column], 80 - static_cast<int>(column) * 20) << column;
+    EXPECT_EQ(lines.lineX(column), lines.textLeft[column] - 2);
+  }
+  // With space between the characters: ten cells and nine gaps.
+  EXPECT_EQ(VerticalGuidelines(pages[0], 20, 3).heightPx, 227);
+}
+
+TEST(VerticalGuidelines, LeaveOutHeadingsImagesAndBlankColumns) {
+  VerticalPage page;
+  page.rowsPerColumn = 10;
+  const auto add = [&page](const uint32_t cp, const uint8_t column, const uint16_t x, const uint8_t scale8) {
+    VerticalGlyph g;
+    g.codepoint = cp;
+    g.column = column;
+    g.x = x;
+    g.scale8 = scale8;
+    page.glyphs.push_back(g);
+  };
+  add(U'題', 0, 200, 12);
+  add(VerticalParsedText::IMAGE_MARKER_BASE, 1, 180, 8);
+  add(0x3000, 2, 160, 8);
+  add(U'小', 3, 145, 4);   // half size, alone: the column is as narrow as it
+  add(U'大', 4, 110, 12);  // an enlarged character among body text
+  add(U'字', 4, 115, 8);
+  add(0x3000, 5, 90, 8);  // a body-size blank keeps the column 20 px wide: 5 px on each side of the half-size text
+  add(U'小', 5, 95, 4);
+  const VerticalGuidelines lines(page, 20, 0);
+  EXPECT_EQ(lines.bodyColumns, 0b111000u);
+  EXPECT_EQ(lines.textLeft[3], 145);
+  EXPECT_EQ(lines.textLeft[5], 90);
+  EXPECT_EQ(lines.textLeft[4], 110);
+
+  page.imagePath = "/image.bmp";
+  EXPECT_EQ(VerticalGuidelines(page, 20, 0).bodyColumns, 0u);
 }

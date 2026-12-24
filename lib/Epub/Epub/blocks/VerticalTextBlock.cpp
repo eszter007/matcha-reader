@@ -9,6 +9,7 @@
 
 #include "../BookFontMap.h"
 #include "../RubyText.h"
+#include "../VerticalGuidelines.h"
 #include "GfxRenderer.h"
 #include "ImageBlock.h"
 #include "Kinsoku.h"
@@ -273,12 +274,12 @@ int drawGlyphs(GfxRenderer& renderer, const VerticalPage& page, int fontId, int 
 
 }  // namespace
 
-void VerticalTextBlock::render(GfxRenderer& renderer, int fontId, int offsetX, int offsetY, bool black) const {
-  drawGlyphs(renderer, page_, fontId, offsetX, offsetY, black);
+int VerticalTextBlock::render(GfxRenderer& renderer, int fontId, int offsetX, int offsetY, bool black) const {
+  return drawGlyphs(renderer, page_, fontId, offsetX, offsetY, black);
 }
 
-void VerticalTextBlock::render(GfxRenderer& renderer, int fontId, int rubyFontId, int offsetX, int offsetY,
-                               bool black) const {
+int VerticalTextBlock::render(GfxRenderer& renderer, int fontId, int rubyFontId, int offsetX, int offsetY,
+                              bool black) const {
   const int cellPxLocal = drawGlyphs(renderer, page_, fontId, offsetX, offsetY, black);
 
   // JLREQ 3.3.2: ruby is set solid, so one ruby character's body is the ruby share of an EM
@@ -516,11 +517,20 @@ void VerticalTextBlock::render(GfxRenderer& renderer, int fontId, int rubyFontId
       ri += charLen;
     }
   }
+  return cellPxLocal;
 }
 
 bool VerticalTextBlock::hasImages() const {
   return std::any_of(page_.glyphs.begin(), page_.glyphs.end(),
                      [](const VerticalGlyph& g) { return VerticalParsedText::isImageMarker(g.codepoint); });
+}
+
+void VerticalTextBlock::renderGuidelines(const GfxRenderer& renderer, const int cellPx, const int offsetX,
+                                         const int offsetY, const int characterSpacingPx) const {
+  const VerticalGuidelines lines(page_, cellPx, characterSpacingPx);
+  for (size_t column = 0; column < VerticalGuidelines::MAX_COLUMNS; ++column) {
+    if (lines.has(column)) renderer.fillRect(offsetX + lines.lineX(column), offsetY, 1, lines.heightPx, true);
+  }
 }
 
 void VerticalTextBlock::renderImages(GfxRenderer& renderer, const int offsetX, const int offsetY) const {

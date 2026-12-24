@@ -320,6 +320,11 @@ class MangaReaderActivity final : public PagedReaderActivity {
   void stepAutoPageTurn(bool touchMenu);
   // Hold: file browser. Press: from a panel to its page, else home. True when it handled the input.
   bool handleBackButton();
+  // From a zoomed panel to its page, else home.
+  void stepBack();
+#if FREEINK_CAP_TOUCH
+  bool onTapZoneAction(tap_zones::Action action) override;
+#endif
   // Idle tick: gray upgrade of the panel on screen, or warming the next page or panel.
   void warmNextCache();
 

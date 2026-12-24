@@ -182,6 +182,21 @@ bool PagedReaderActivity::handlePagedMenuAction(const EpubReaderMenuActivity::Me
   }
 }
 
+#if FREEINK_CAP_TOUCH
+bool PagedReaderActivity::onTapZoneAction(const tap_zones::Action action) {
+  using MenuAction = EpubReaderMenuActivity::MenuAction;
+  switch (action) {
+    case tap_zones::Action::Bookmarks:
+      return handlePagedMenuAction(MenuAction::BOOKMARKS);
+    case tap_zones::Action::ToggleBookmark:
+      return handlePagedMenuAction(MenuAction::TOGGLE_BOOKMARK);
+    default:
+      // Text Settings has nothing to change here: the pages are pictures.
+      return ReaderActivity::onTapZoneAction(action);
+  }
+}
+#endif
+
 bool PagedReaderActivity::handleMenuInput(const bool touchMenu) {
   if (!ignoreNextConfirmRelease && ReaderUtils::confirmHoldStartsSync(mappedInput)) {
     launchSync(false);
