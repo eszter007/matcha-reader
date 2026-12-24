@@ -28,6 +28,7 @@
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
+#include "TapZonesSettingsActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
 #include "components/OptionPopup.h"
@@ -128,6 +129,10 @@ bool SettingRowEditor::launchSharedAction(const SettingAction action) {
       activity.startActivityForResult(std::move(next), [this](const ActivityResult&) { activity.requestUpdate(); });
       return true;
     }
+    case SettingAction::TapZones:
+      open(makeUniqueNoThrow<TapZonesSettingsActivity>(renderer, mappedInput),
+           [this](const ActivityResult&) { activity.requestUpdate(); });
+      return true;
 #endif
     case SettingAction::RemapFrontButtons:
       open(makeUniqueNoThrow<ButtonRemapActivity>(renderer, mappedInput), resultHandler);

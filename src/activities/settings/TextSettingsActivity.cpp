@@ -39,9 +39,10 @@ constexpr StrId LAYOUT_ROW_NAME_IDS[] = {
     StrId::STR_EXTRA_SPACING,  StrId::STR_PARAGRAPH_INDENTATION, StrId::STR_ALIGNMENT,
     StrId::STR_SCREEN_MARGIN,  StrId::STR_BOOK_CSS_MARGINS,      StrId::STR_TATEGAKI,
     StrId::STR_FURIGANA_LABEL, StrId::STR_FURIGANA_SIZE,         StrId::STR_LOOKUP_WORD_MARKS};
-// Only Focus Reading shows in the preview; the other Style rows say so in their label.
-constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_HYPHENATION_NO_PREVIEW,
-                                        StrId::STR_EMBEDDED_STYLE_NO_PREVIEW, StrId::STR_TEXT_AA_NO_PREVIEW};
+// The Style rows that do not show in the preview say so in their label.
+constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING, StrId::STR_READING_GUIDELINES,
+                                        StrId::STR_HYPHENATION_NO_PREVIEW, StrId::STR_EMBEDDED_STYLE_NO_PREVIEW,
+                                        StrId::STR_TEXT_AA_NO_PREVIEW};
 
 // Position of the active family within the DISPLAYED list. The list hides the JP
 // extension families, so a registry index is not a list index -- match by name.
@@ -654,6 +655,9 @@ bool TextSettingsActivity::styleRowIsSwitch(const int row, bool& checked) const 
     case StyleRow::FocusReading:
       checked = SETTINGS.focusReadingEnabled != 0;
       return true;
+    case StyleRow::ReadingGuidelines:
+      checked = SETTINGS.readingGuidelinesEnabled != 0;
+      return true;
     case StyleRow::Hyphenation:
       if (hyphenationPackMissing_) return false;  // reads "Download" instead
       checked = SETTINGS.hyphenationEnabled != 0;
@@ -716,6 +720,9 @@ void TextSettingsActivity::confirmStyleRow(int row) {
   switch (static_cast<StyleRow>(row)) {
     case StyleRow::FocusReading:
       SETTINGS.focusReadingEnabled = !SETTINGS.focusReadingEnabled;
+      break;
+    case StyleRow::ReadingGuidelines:
+      SETTINGS.readingGuidelinesEnabled = !SETTINGS.readingGuidelinesEnabled;
       break;
     case StyleRow::Hyphenation:
       if (hyphenationPackMissing_) {
@@ -804,10 +811,9 @@ int TextSettingsActivity::visibleStyleRows(StyleRow* out) const {
     if (out) out[count] = row;
     count++;
   };
-  if (!cjkBook_) {
-    add(StyleRow::FocusReading);
-    add(StyleRow::Hyphenation);
-  }
+  if (!cjkBook_) add(StyleRow::FocusReading);
+  add(StyleRow::ReadingGuidelines);
+  if (!cjkBook_) add(StyleRow::Hyphenation);
   add(StyleRow::EmbeddedStyle);
   add(StyleRow::AntiAliasing);
   return count;

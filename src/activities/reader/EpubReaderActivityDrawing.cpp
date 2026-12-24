@@ -29,6 +29,7 @@
 #include "CrossPointSettings.h"
 #include "EpubReaderActivity.h"
 #include "EpubReaderUtils.h"
+#include "ReaderPageRender.h"
 #include "ReaderUtils.h"
 #include "SdCardFont.h"
 #include "components/UITheme.h"
@@ -909,7 +910,7 @@ void EpubReaderActivity::drawHorizontalGrayPlane(const PlacedPage& at, const boo
   const bool wholePage = absolute || BoardConfig::isEegoA4();
   if (wholePage) drawClippingHighlights(at.page, at.fontId, at.marginTop, at.marginLeft);
   if (absolute || withText) {
-    at.page.render(renderer, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
+    ReaderPageRender::draw(renderer, at.page, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
   } else {
     at.page.renderImages(renderer, at.fontId, at.marginLeft, at.marginTop);
   }
@@ -933,7 +934,7 @@ void EpubReaderActivity::showHorizontalImagePage(const PlacedPage& at, const boo
   spec.gray.resyncIfSkipped = absolute;
   const auto drawPage = [&]() NO_LOCK_CHECK {
     drawClippingHighlights(at.page, at.fontId, at.marginTop, at.marginLeft);
-    at.page.render(renderer, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
+    ReaderPageRender::draw(renderer, at.page, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
     renderStatusBar();
   };
   const auto drawPlane = [&]() NO_LOCK_CHECK { drawHorizontalGrayPlane(at, absolute, textGrays); };
@@ -953,7 +954,7 @@ bool EpubReaderActivity::drawHorizontalTextPage(const PlacedPage& at) {
   bool drewClippingHighlights = true;
   if (!restorePageSnapshot()) {
     drewClippingHighlights = drawClippingHighlights(at.page, at.fontId, at.marginTop, at.marginLeft);
-    at.page.render(renderer, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
+    ReaderPageRender::draw(renderer, at.page, at.fontId, at.marginLeft, at.marginTop, !useFurigana());
     savePageSnapshot();
   }
   pageSnapshotArmed_ = false;  // a panel opened from this page arms it again
@@ -1048,22 +1049,14 @@ void EpubReaderActivity::renderVerticalPageBody(const VerticalPage& vpage, const
   renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
   marginTop += SETTINGS.screenMargin;
   marginLeft += SETTINGS.screenMargin;
-  VerticalTextBlock block(vpage);
   if (imagesOnly) {
-    block.renderImages(renderer, marginLeft, marginTop);
+    VerticalTextBlock(vpage).renderImages(renderer, marginLeft, marginTop);
     return;
   }
   // Under the text, B/W pass only: the gray planes refine ink, and a dithered highlight there
   // would read as a smudge.
   if (renderer.getRenderMode() == GfxRenderer::BW) drawVerticalClippingHighlights(vpage, marginTop, marginLeft);
-  if (useFurigana()) {
-    // Ruby in the body font: its SUP style draws at 50%, so furigana is half the body size at every
-    // font size (JLREQ 3.3.2), matching the half-em ruby gap the layout reserves.
-    const int bodyFontId = effectiveReaderFontId();
-    block.render(renderer, bodyFontId, bodyFontId, marginLeft, marginTop, true);
-  } else {
-    block.render(renderer, effectiveReaderFontId(), marginLeft, marginTop, true);
-  }
+  ReaderPageRender::draw(renderer, vpage, effectiveReaderFontId(), marginLeft, marginTop, !useFurigana());
   pageLinks_.draw(vpage, effectiveReaderFontId(), marginTop, marginLeft);
 }
 
@@ -1395,7 +1388,8 @@ bool EpubReaderActivity::repaintPageForPanel() {
       drew = true;
     } else if (const auto page = section->loadPage(section->currentPage)) {
       const ImageDither dither(renderer);
-      page->render(renderer, effectiveReaderFontId(), pageLinks_.marginLeft(), pageLinks_.marginTop(), !useFurigana());
+      ReaderPageRender::draw(renderer, *page, effectiveReaderFontId(), pageLinks_.marginLeft(), pageLinks_.marginTop(),
+                             !useFurigana());
       drew = true;
     }
   }

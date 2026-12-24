@@ -20,6 +20,7 @@ QUEUED_TURNS = ROOT / "src/activities/reader/QueuedTurns.h"
 PANEL_STATE = ROOT / "src/activities/reader/ReaderPanelState.h"
 EARLY_PAGE = ROOT / "src/activities/reader/EarlyPage.h"
 THREAD_SAFETY = ROOT / "src/ThreadSafety.h"
+TAP_ZONES = ROOT / "src/util/TapZones.h"
 
 
 def method(start, source=SOURCE):
@@ -48,6 +49,7 @@ methods = "".join(
         "void EpubReaderActivity::updateBookTotals(",
         "void EpubReaderActivity::stepCharCount()",
         "ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const",
+        "bool EpubReaderActivity::followTappedLink(",
         "bool EpubReaderActivity::handlePageTap(",
         "PageRest EpubReaderActivity::pageRest() const",
         "void EpubReaderActivity::playQueuedTurns(",
@@ -93,6 +95,7 @@ harness = r"""
 #include <vector>
 #include QUEUED_TURNS_H
 #include PANEL_STATE_H
+#include TAP_ZONES_H
 #include EARLY_PAGE_H
 #include THREAD_SAFETY_H
 #define LOG_ERR(...) ((void)0)
@@ -209,7 +212,10 @@ const PageLink* linkAtPoint(const std::vector<PageLink>& links, int, int, int, i
   return links.empty() ? nullptr : &links[0];
 }
 namespace ReaderUtils {
-bool isInTouchMenuZone(int, int, int) { return false; }
+template <typename R, typename I>
+tap_zones::Action tappedZoneAction(const R&, I&, bool) {
+  return tap_zones::Action::None;
+}
 bool inputHeld() { return false; }
 }  // namespace ReaderUtils
 
@@ -787,7 +793,9 @@ struct EpubReaderActivity : Activity {
   void updateBookTotals(uint16_t viewportWidth, uint16_t viewportHeight) const;
   void stepCharCount();
   ScreenshotInfo getScreenshotInfo() const;
-  bool handlePageTap(bool atEndOfBook, bool tapLooksUp, bool& tapUnanswered);
+  bool handleTapZone(tap_zones::Action) { return false; }
+  bool followTappedLink();
+  bool handlePageTap(bool atEndOfBook, bool tapLooksUp, bool rtlBook, bool& tapUnanswered);
   PageRest pageRest() const;
   void playQueuedTurns(bool buildServingTurns);
   bool skipPages(int amount);
@@ -860,12 +868,12 @@ int main() {
     EpubReaderActivity a;
     a.pageLinks_.links.resize(1);
     bool unanswered = false;
-    assert(a.handlePageTap(false, true, unanswered));
+    assert(a.handlePageTap(false, true, false, unanswered));
     assert(a.movedTo == 2 && a.places_.pushed.page == 2 && !unanswered && locks == 0 && linkLocks == 0);
     renderBusy = true;  // a drawing page does not hold up a link tap
     EpubReaderActivity busy;
     busy.pageLinks_.links.resize(1);
-    assert(busy.handlePageTap(false, true, unanswered));
+    assert(busy.handlePageTap(false, true, false, unanswered));
     assert(busy.movedTo == 2 && locks == 0);
     renderBusy = false;
   }
@@ -1090,6 +1098,7 @@ with tempfile.TemporaryDirectory() as directory:
         f'-DPANEL_STATE_H="{PANEL_STATE}"',
         f'-DEARLY_PAGE_H="{EARLY_PAGE}"',
         f'-DTHREAD_SAFETY_H="{THREAD_SAFETY}"',
+        f'-DTAP_ZONES_H="{TAP_ZONES}"',
     ]
     command = ["c++", "-std=c++20", "-Wall", *headers, str(cpp), "-o", str(executable)]
     subprocess.run(command, check=True)

@@ -94,6 +94,17 @@ TEST(TextBlockDisplay, ADropCapComesBackWithItsWord) {
   EXPECT_EQ(plain.dropCapTextBefore(0), "");
 }
 
+TEST(TextBlockDisplay, RoundTripsTheNoGuidelineFlag) {
+  for (const bool none : {false, true}) {
+    BlockStyle style;
+    style.noGuideline = none;
+    const auto restored =
+        roundTrip(TextBlock({"Title"}, {0}, {EpdFontFamily::REGULAR}, {}, {}, style), "no-guideline.bin");
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->getBlockStyle().noGuideline, none);
+  }
+}
+
 TEST(TextBlockDisplay, RejectsACorruptDisplayOffset) {
   const std::vector<std::string> words = {"\xE0\xA6\x95", "\xE0\xA6\x96"};
   TextBlock block(words, {0, 20}, {EpdFontFamily::REGULAR, EpdFontFamily::REGULAR}, {}, {}, BlockStyle(), {}, {}, {},

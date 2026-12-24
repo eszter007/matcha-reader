@@ -1630,6 +1630,7 @@ void ChapterHtmlSlimParser::startTableCell(const char* name, const char** atts, 
   }
 
   auto tableCellBlockStyle = BlockStyle();
+  tableCellBlockStyle.noGuideline = true;
   tableCellBlockStyle.textAlignDefined = true;
   tableCellBlockStyle.alignment =
       cssStyle.hasTextAlign()
@@ -1996,6 +1997,7 @@ void ChapterHtmlSlimParser::placeInlineImage(const std::string& cachedImagePath,
     resetStyle.alignment = (paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
                                ? CssTextAlign::Justify
                                : static_cast<CssTextAlign>(paragraphAlignment);
+    resetStyle.noGuideline = currentTextBlock->getBlockStyle().noGuideline;
     currentTextBlock->setBlockStyle(resetStyle);
   }
 }
@@ -2111,6 +2113,7 @@ void ChapterHtmlSlimParser::placePageImage(const std::string& cachedImagePath, c
     resetStyle.alignment = (paragraphAlignment == static_cast<uint8_t>(CssTextAlign::None))
                                ? CssTextAlign::Justify
                                : static_cast<CssTextAlign>(paragraphAlignment);
+    resetStyle.noGuideline = currentTextBlock->getBlockStyle().noGuideline;
     currentTextBlock->setBlockStyle(resetStyle);
   }
 }
@@ -2426,6 +2429,7 @@ void ChapterHtmlSlimParser::startHeading(const CssStyle& cssStyle, const float e
   if (embeddedStyle && cssStyle.hasTextAlign()) {
     headerBlockStyle.alignment = cssStyle.textAlign;
   }
+  headerBlockStyle.noGuideline = true;
   headingDepth = std::min(headingDepth, reader_.depth());
   auto accumulated =
       blockStyleStack.back().getCombinedBlockStyle(headerBlockStyle, BlockStyle::CombineAxis::Horizontal);

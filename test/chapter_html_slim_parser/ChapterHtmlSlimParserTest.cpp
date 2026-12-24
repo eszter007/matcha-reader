@@ -2176,6 +2176,126 @@ TEST_F(ChapterTableBorderTest, UnborderedTableKeepsRowRule) {
   EXPECT_EQ(count(TAG_PageHorizontalRule), 1);
 }
 
+namespace {
+using RectFills = std::vector<GfxRenderer::RectFill>;
+
+RectFills guidelinesOf(const GfxRenderer& renderer, const std::vector<std::unique_ptr<Page>>& pages, const int width) {
+  renderer.rectFills.clear();
+  for (const auto& page : pages) page->renderGuidelines(renderer, 0, 0, 0, width);
+  return renderer.rectFills;
+}
+}  // namespace
+
+TEST(ReadingGuidelines, SitAQuarterEmBelowTheBaselineWhateverTheLetters) {
+  GfxRenderer renderer;
+  Page page;
+  const auto addLine = [&page](const std::vector<std::string>& words, const int16_t y, const BlockStyle& style = {}) {
+    auto block = std::make_unique<TextBlock>(words, std::vector<int16_t>(words.size()),
+                                             std::vector<EpdFontFamily::Style>(words.size()), std::vector<uint8_t>{},
+                                             std::vector<uint16_t>{}, style);
+    page.elements.push_back(std::make_unique<PageLine>(std::move(block), style.leftInset(), y));
+  };
+  BlockStyle heading;
+  heading.noGuideline = true;
+  BlockStyle panel;
+  panel.inkMode = CssInkMode::Inverted;
+  BlockStyle quote;
+  quote.marginLeft = 20;
+  quote.paddingRight = 30;
+  addLine({"Title"}, 0, heading);
+  addLine({"aaa"}, 20);
+  addLine({" ", "\u2003", "\u3000"}, 40);  // blank paragraph
+  addLine({"gjp", "\u00c9"}, 60);
+  addLine({" ", "a"}, 80, quote);
+  addLine({"white"}, 100, panel);
+
+  page.renderGuidelines(renderer, 0, 10, 100, 200);
+  const int below = renderer.getFontAscenderSize(0) + 4;  // the fixture's em is 16
+  EXPECT_EQ(renderer.rectFills,
+            (RectFills{{10, 120 + below, 200, 1}, {10, 160 + below, 200, 1}, {30, 180 + below, 150, 1}}));
+}
+
+TEST(ReadingGuidelines, FollowTheBaselineOfALineWithRuby) {
+  const GfxRenderer renderer;
+  const TextBlock plain({"word"}, {0}, {EpdFontFamily::REGULAR}, {}, {}, BlockStyle());
+  const TextBlock ruby({"word"}, {0}, {EpdFontFamily::REGULAR}, {}, {}, BlockStyle(), {"ruby"});
+  EXPECT_GT(ruby.guidelineOffset(renderer, 0, false), plain.guidelineOffset(renderer, 0, false));
+  // Furigana off: the line is drawn without its room.
+  EXPECT_EQ(ruby.guidelineOffset(renderer, 0, true), plain.guidelineOffset(renderer, 0, false));
+}
+
+TEST_F(ChapterPagingTest, GuidelinesSkipEveryHeadingLine) {
+  makeParser("");
+  for (const char* tag : {"h1", "h2", "h3", "h4", "h5", "h6"}) {
+    open(tag);
+    text("Title");
+    open("br");
+    close("br");
+    text("subtitle");
+    open("div");
+    text("nested");
+    close("div");
+    close(tag);
+  }
+  para("body");
+  finish();
+  EXPECT_EQ(guidelinesOf(renderer, pageObjects, parser->viewportWidth).size(), 1u);
+}
+
+TEST_F(ChapterTableBorderTest, GuidelinesSkipTables) {
+  makeParser("");
+  table("1");
+  para("body");
+  finish();
+  EXPECT_EQ(guidelinesOf(renderer, pageObjects, parser->viewportWidth).size(), 1u);
+}
+
+TEST_F(ChapterTableBorderTest, GuidelinesSkipStackedTableCells) {
+  makeParser("");
+  open("table");
+  open("tr");
+  open("td");
+  text("only column");
+  close("td");
+  close("tr");
+  close("table");
+  para("body");
+  finish();
+  EXPECT_EQ(guidelinesOf(renderer, pageObjects, parser->viewportWidth).size(), 1u);
+}
+
+TEST_F(ChapterPagingTest, GuidelinesStartBesideADropCap) {
+  makeParser("p.opener::first-letter { font-size: 300%; }\n");
+  std::string words = "The";
+  for (int i = 0; i < 150; ++i) words += " cat";
+  open("p", "opener");
+  text(words.c_str());
+  close("p");
+  finish();
+  const RectFills fills = guidelinesOf(renderer, pageObjects, parser->viewportWidth);
+  ASSERT_GT(fills.size(), 4u);
+  const int indent = fills.front().x;
+  EXPECT_GT(indent, 0);
+  EXPECT_EQ(fills[1].x, indent);
+  EXPECT_EQ(fills.back().x, 0);
+  for (const auto& fill : fills) EXPECT_EQ(fill.x + fill.width, fills.front().x + fills.front().width);
+}
+
+TEST_F(ChapterPagingTest, GuidelinesOfTheNextParagraphIgnoreADropCap) {
+  makeParser("p.opener::first-letter { font-size: 300%; }\n.end { text-align: right; }\n");
+  open("p", "opener");
+  text("The cat");
+  close("p");
+  open("p", "end");
+  text("end");
+  close("p");
+  finish();
+  const RectFills fills = guidelinesOf(renderer, pageObjects, parser->viewportWidth);
+  ASSERT_EQ(fills.size(), 2u);
+  EXPECT_GT(fills[0].x, 0);
+  EXPECT_EQ(fills[1].x, 0);
+}
+
 TEST_F(ChapterPagingTest, NestedEmSpansCompoundTheirSizes) {
   makeParser(".s { font-size: 0.75em; }\n.r { font-size: 0.75rem; }\n");
   open("p");

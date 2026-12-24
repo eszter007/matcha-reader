@@ -90,7 +90,7 @@ bool EpubReaderActivity::stepOrientation() {
   return false;
 }
 
-bool EpubReaderActivity::stepAutoPageTurn() {
+bool EpubReaderActivity::stepAutoPageTurn(const bool rtlBook) {
   switch (mappedInput.homeButtonAction()) {
     case HomeButtonAction::FileBrowser:
     case HomeButtonAction::ReaderMenu:
@@ -106,7 +106,15 @@ bool EpubReaderActivity::stepAutoPageTurn() {
   }
 
   if (autoTurn.isActive()) {
-    const bool touchStopsAutoTurn = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+    if (followTappedLink()) {
+      autoTurn.stop();
+      requestUpdate();
+      return true;
+    }
+#if FREEINK_CAP_TOUCH
+    if (handleTapZone(ReaderUtils::tappedZoneAction(renderer, mappedInput, rtlBook))) return true;
+#endif
+    const bool touchStopsAutoTurn = ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
         mappedInput.wasReleased(MappedInputManager::Button::Back) || touchStopsAutoTurn) {
       autoTurn.stop();
@@ -298,22 +306,32 @@ bool EpubReaderActivity::handleTouchLongPress(const bool atEndOfBook, const bool
   return false;
 }
 
-bool EpubReaderActivity::handlePageTap(const bool atEndOfBook, const bool tapLooksUp, bool& tapUnanswered) {
-  // Link taps take priority over the reader-menu and page-turn zones.
+bool EpubReaderActivity::followTappedLink() {
   int touchX = 0;
   int touchY = 0;
-  if (!atEndOfBook && SETTINGS.touchReaderControls && mappedInput.hasTouch() &&
-      mappedInput.wasScreenTapped(touchX, touchY)) {
-    char href[FOOTNOTE_HREF_LEN];
-    if (pageLinks_.hrefAt(touchX, touchY, href)) {
-      navigateToHref(href, true);
-      haptic_feedback::touchAction();
-      return true;
-    }
+  if (isAtEndOfBook() || !SETTINGS.touchReaderControls || !mappedInput.hasTouch() ||
+      !mappedInput.wasScreenTapped(touchX, touchY)) {
+    return false;
   }
+  char href[FOOTNOTE_HREF_LEN];
+  if (!pageLinks_.hrefAt(touchX, touchY, href)) return false;
+  navigateToHref(href, true);
+  haptic_feedback::touchAction();
+  return true;
+}
 
-  // A tap on a word looks it up, ahead of the menu's centre tap; a tap on empty space still opens the menu.
-  // In the menu's zone a near miss still means the word: a full line around text, not half, so only
+bool EpubReaderActivity::handlePageTap(const bool atEndOfBook, const bool tapLooksUp, const bool rtlBook,
+                                       bool& tapUnanswered) {
+  // Link taps take priority over every tap zone.
+  if (followTappedLink()) return true;
+
+  const auto zone = ReaderUtils::tappedZoneAction(renderer, mappedInput, rtlBook);
+#if FREEINK_CAP_TOUCH
+  if (handleTapZone(zone)) return true;
+#endif
+
+  // A tap on a word looks it up, ahead of a Reader Menu cell; a tap on empty space there still opens the menu.
+  // In such a cell a near miss still means the word: a full line around text, not half, so only
   // clearly empty space opens the menu.
   // A tap the page could not answer for in time may have been on a word, so it does not open the
   // menu. A lookup is not opened either: it would wait for the render lock through a chapter build.
@@ -321,12 +339,62 @@ bool EpubReaderActivity::handlePageTap(const bool atEndOfBook, const bool tapLoo
     int tapX = 0;
     int tapY = 0;
     if (mappedInput.wasScreenTapped(tapX, tapY) &&
-        textAtPoint(tapX, tapY, ReaderUtils::isInTouchMenuZone(renderer, tapX, tapY) ? 2 : 1, &tapUnanswered)) {
+        textAtPoint(tapX, tapY, zone == tap_zones::Action::Menu ? 2 : 1, &tapUnanswered)) {
       openDictionaryWordSelect(/*pageOnScreen=*/true, tapX, tapY);
       return true;
     }
   }
   return false;
+}
+
+#if FREEINK_CAP_TOUCH
+bool EpubReaderActivity::onTapZoneAction(const tap_zones::Action action) {
+  using Action = tap_zones::Action;
+  // A refresh leaves the reading as it is; every other action ends automatic turning and queued turns.
+  if (action != Action::FullRefresh) {
+    if (!chapterSeen() && action != Action::Back) return false;
+    if (autoTurn.isActive()) {
+      autoTurn.stop();
+      requestUpdate();
+    }
+    pendingManualTurn = 0;
+  }
+  switch (action) {
+    case Action::Back:
+      if (!places_.hasLink()) break;
+      restoreSavedPosition();
+      return true;
+    case Action::Bookmarks:
+      openBookmarks(/*reopenMenuOnCancel=*/false);
+      return true;
+    case Action::FontSettings:
+      openTextSettings(/*returnToPanel=*/false);
+      return true;
+    case Action::ToggleBookmark:
+      toggleBookmarkWithMessage();
+      return true;
+    default:
+      break;
+  }
+  return ReaderActivity::onTapZoneAction(action);
+}
+#endif
+
+void EpubReaderActivity::openBookmarks(const bool reopenMenuOnCancel) {
+  updateBookTotals(lastViewportWidth, lastViewportHeight);
+  startActivityForResult(makeUniqueNoThrow<EpubReaderBookmarksActivity>(renderer, mappedInput, epub, epub->getPath(),
+                                                                        /*scrubOnEnter=*/shownPageHasImages_,
+                                                                        BookmarkPercentFn{this, &bookmarkPercent}),
+                         [this, reopenMenuOnCancel](const ActivityResult& result) {
+                           loadCachedBookmarks();
+                           if (!result.isCancelled) {
+                             applyProgressChange(std::get<ProgressChangeResult>(result.data));
+                           } else if (reopenMenuOnCancel) {
+                             openReaderMenu();
+                           } else {
+                             requestUpdate();
+                           }
+                         });
 }
 
 void EpubReaderActivity::handleMenuRequest(const bool touchMenu) {
@@ -510,8 +578,8 @@ void EpubReaderActivity::readerLoop() {
 
   trackFinishedBook(atEndOfBook);
 
-  const auto touch = ReaderUtils::detectTouchPageTurn(
-      renderer, mappedInput, ReaderUtils::isRtlBookLanguage(epub->getLanguage()), useReversedPageTurn());
+  const bool rtlBook = ReaderUtils::isRtlBookLanguage(epub->getLanguage());
+  const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput, rtlBook, useReversedPageTurn());
 
   if (bookmarks_.expireMessage(ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS)) requestUpdate();
 
@@ -546,7 +614,7 @@ void EpubReaderActivity::readerLoop() {
     return;
   }
 
-  if (stepAutoPageTurn()) return;
+  if (stepAutoPageTurn(rtlBook)) return;
 
   if (clippings_.expireMessage(ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS)) requestUpdate();
 
@@ -573,9 +641,9 @@ void EpubReaderActivity::readerLoop() {
   if (handleTouchLongPress(atEndOfBook, tapLooksUp)) return;
 
   bool tapUnanswered = false;
-  if (handlePageTap(atEndOfBook, tapLooksUp, tapUnanswered)) return;
+  if (handlePageTap(atEndOfBook, tapLooksUp, rtlBook, tapUnanswered)) return;
 
-  const bool touchMenu = !tapUnanswered && ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+  const bool touchMenu = !tapUnanswered && ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
   if (confirmReleased || touchMenu) {
     handleMenuRequest(touchMenu);
     return;  // no build step before the menu shows
@@ -702,17 +770,6 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
   // devices), instead of dropping to the reading surface. Home-gesture exits
   // never run these handlers (ActivityManager replaces the stack), so they
   // cannot re-open the menu.
-  auto progressChangeResultHandler = [this](const ActivityResult& result) {
-    loadCachedBookmarks();
-    if (result.isCancelled) {
-      openReaderMenu();
-    } else {
-      const auto& sync = std::get<ProgressChangeResult>(result.data);
-
-      applyProgressChange(sync);
-    }
-  };
-
   switch (action) {
     case EpubReaderMenuActivity::MenuAction::READER_SETTINGS: {
       // Free the layout before the settings screens allocate; the next render reloads or rebuilds
@@ -886,11 +943,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::BOOKMARKS: {
-      updateBookTotals(lastViewportWidth, lastViewportHeight);
-      startActivityForResult(makeUniqueNoThrow<EpubReaderBookmarksActivity>(
-                                 renderer, mappedInput, epub, epub->getPath(),
-                                 /*scrubOnEnter=*/shownPageHasImages_, BookmarkPercentFn{this, &bookmarkPercent}),
-                             progressChangeResultHandler);
+      openBookmarks(/*reopenMenuOnCancel=*/true);
       break;
     }
     case EpubReaderMenuActivity::MenuAction::WORD_LOOKUP: {

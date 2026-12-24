@@ -105,6 +105,9 @@ void XtcReaderActivity::readerLoop() {
   if (handleMenuInput(ReaderUtils::isTouchMenuGesture(renderer, mappedInput))) return;
 
   if (handleBackNavigation()) return;
+#if FREEINK_CAP_TOUCH
+  if (handleTapZone(ReaderUtils::tappedZoneAction(renderer, mappedInput, /*rtlBook=*/false))) return;
+#endif
 
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
   prevTriggered = prevTriggered || touch.prev;

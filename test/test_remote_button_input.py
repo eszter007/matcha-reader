@@ -109,7 +109,7 @@ int main() {
   input.update();
   assert(!input.wasHomeGesture());
 #endif
-  // With a Home key the bottom edge belongs to Show Reader Menu: Swipe Up. The Home action works either way.
+  // With a Home key the bottom edge belongs to Swipe Up for Reader Menu. The Home action works either way.
   for (bool homeKey : {false, true}) {
     gpio.homeKey = homeKey;
     input.update();

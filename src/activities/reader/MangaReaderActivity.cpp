@@ -377,6 +377,7 @@ bool MangaReaderActivity::renderMangaEndOfBook() {
 struct MangaReaderActivity::PageTouch {
   ReaderUtils::TouchPageTurn turn{};
   bool menu = false;
+  tap_zones::Action zone = tap_zones::Action::None;
   // A hold on a word: the view's text and the character under the finger, -1 without one.
   std::string holdText;
   int holdGlyph = -1;
@@ -400,7 +401,7 @@ MangaReaderActivity::PageTouch MangaReaderActivity::readPageTouch() {
   // panel whose aspect does not match the screen is drawn rotated, and the render
   // path restores the base orientation before returning -- so without this the
   // zones follow the Reading Orientation setting no matter which way the content
-  // is on screen, and the outer thirds land on the wrong edges of a rotated page.
+  // is on screen, and the tap zones land on the wrong edges of a rotated page.
   // Both the tap point (tapToLogical) and the screen dims come from the renderer's
   // current orientation, so setting it around the read gives a consistent frame.
   //
@@ -430,6 +431,7 @@ MangaReaderActivity::PageTouch MangaReaderActivity::readPageTouch() {
     }
     touch.turn = ReaderUtils::detectTouchPageTurn(renderer, mappedInput, false, SETTINGS.reversePageTurn != 0);
     touch.menu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+    touch.zone = ReaderUtils::tappedZoneAction(renderer, mappedInput, /*rtlBook=*/false);
     if (rotateTouch) {
       renderer.setOrientation(baseOrientation);
     }
@@ -469,21 +471,34 @@ bool MangaReaderActivity::handleBackButton() {
   // does for the other readers: in swipe mode it turns the page.
   if (mappedInput.wasReleased(MappedInputManager::Button::Back) && !mappedInput.wasBackGesture() &&
       mappedInput.getHeldTime() < ReaderUtils::GO_HOME_MS) {
-    if (viewMode == ViewMode::PanelZoom) {
-      if (currentPageHasImage && !panelsOnlyMode) {
-        currentPanel = -1;
-        viewMode = ViewMode::FullPage;
-        requestUpdate();
-      } else {
-        onGoHome();
-      }
-      return true;
-    }
-    onGoHome();
+    stepBack();
     return true;
   }
   return false;
 }
+
+void MangaReaderActivity::stepBack() {
+  if (viewMode == ViewMode::PanelZoom && currentPageHasImage && !panelsOnlyMode) {
+    currentPanel = -1;
+    viewMode = ViewMode::FullPage;
+    requestUpdate();
+  } else {
+    onGoHome();
+  }
+}
+
+#if FREEINK_CAP_TOUCH
+bool MangaReaderActivity::onTapZoneAction(const tap_zones::Action action) {
+  if (action == tap_zones::Action::FontSettings) return false;  // manga has no text settings
+  if (action != tap_zones::Action::FullRefresh && autoTurn.isActive()) {
+    autoTurn.stop();
+    requestUpdate();
+  }
+  if (action != tap_zones::Action::Back) return PagedReaderActivity::onTapZoneAction(action);
+  stepBack();
+  return true;
+}
+#endif
 
 void MangaReaderActivity::warmNextCache() {
   // After a dwell, warm the pixel cache the user is most likely to need next so the
@@ -528,11 +543,7 @@ void MangaReaderActivity::readerLoop() {
   clearEndOfBookOptionsIfNeeded();
   if (handleEndOfBookMenu()) return;
 
-  // Same touch contract as every other reader (EpubReaderActivity, XtcReaderActivity,
-  // TxtReaderActivity): outer-third taps or horizontal swipes turn the page, a centre tap opens
-  // the menu. Both helpers gate on SETTINGS.touchReaderControls and hasTouch(), so tap-vs-swipe
-  // mode and the global opt-out are inherited and non-touch boards see no change. Read once per
-  // tick, before any early return can swallow the gesture.
+  // Same touch contract as the other readers. Read once per tick, before any early return can swallow the gesture.
   PageTouch touch = readPageTouch();
 
   if (touch.holdGlyph >= 0) {
@@ -544,6 +555,10 @@ void MangaReaderActivity::readerLoop() {
   if (wordSelect_ && handleWordSelectInput()) return;
 
   if (bookmarks.expireMessage(ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS)) requestUpdate();
+
+#if FREEINK_CAP_TOUCH
+  if (handleTapZone(touch.zone)) return;
+#endif
 
   if (autoTurn.isActive()) {
     stepAutoPageTurn(touch.menu);

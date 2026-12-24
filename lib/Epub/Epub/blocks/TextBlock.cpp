@@ -340,6 +340,23 @@ TextBlock::LinePlacement TextBlock::linePlacement(const GfxRenderer& renderer, c
   return {fontId, ascender, x, y + rubyShift + sizedWordDrop(renderer, fontId)};
 }
 
+int TextBlock::guidelineOffset(const GfxRenderer& renderer, const int baseFontId, const bool suppressRuby) const {
+  const auto isBlank = [this] {
+    for (uint16_t i = 0; i < numWords; ++i) {
+      const auto* cursor = reinterpret_cast<const unsigned char*>(wordText(i));
+      while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
+        // U+3000 is the ideographic space; U+2000-U+200A are the en, em and thinner spaces.
+        if (cp != ' ' && cp != 0x3000 && (cp < 0x2000 || cp > 0x200A)) return false;
+      }
+    }
+    return true;
+  };
+  if (blockStyle.noGuideline || blockStyle.isInverted() || isBlank()) return 0;
+  const LinePlacement line = linePlacement(renderer, baseFontId, 0, 0, suppressRuby);
+  // A quarter em below the baseline clears most descenders and, except at tight spacing, the next line's letters.
+  return line.y + line.ascender + renderer.getLineHeight(line.fontId, 0.25f);
+}
+
 TextBlock::WordPlacement TextBlock::wordPlacement(const GfxRenderer& renderer, const LinePlacement& line,
                                                   const uint16_t i) const {
   // Inline font-size override: this word was MEASURED with its own font (see
@@ -637,7 +654,8 @@ bool TextBlock::serialize(HalFile& file) const {
   // annotations, bit 1 = per-word font ids (inline font-size).
   serialization::writePod(file, numWords);
   serialization::writePod(file, static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (fontsPresent ? FLAG_FONTS : 0) |
-                                                     (displayPresent ? FLAG_DISPLAY : 0)));
+                                                     (displayPresent ? FLAG_DISPLAY : 0) |
+                                                     (blockStyle.noGuideline ? FLAG_NO_GUIDELINE : 0)));
   serialization::writePod(file, textBytes);
   serialization::writePod(file, paragraphStartWord);
   if (displayPresent) {
@@ -704,7 +722,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
     LOG_ERR("TXB", "Failed to read display size");
     return nullptr;
   }
-  if ((flags & ~(FLAG_FOCUS | FLAG_FONTS | FLAG_DISPLAY)) != 0 || (hasDisplay && wc == 0)) {
+  if ((flags & ~(FLAG_FOCUS | FLAG_FONTS | FLAG_DISPLAY | FLAG_NO_GUIDELINE)) != 0 || (hasDisplay && wc == 0)) {
     LOG_ERR("TXB", "Deserialization failed: bad flags 0x%02X", flags);
     return nullptr;
   }
@@ -733,6 +751,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file, bool* const low
   block->focusPresent = (flags & FLAG_FOCUS) != 0;
   block->fontsPresent = (flags & FLAG_FONTS) != 0;
   block->displayPresent = hasDisplay;
+  block->blockStyle.noGuideline = (flags & FLAG_NO_GUIDELINE) != 0;
 
   if (wc > 0) {
     const size_t size = arenaSize(wc, block->focusPresent, block->fontsPresent, textBytes, hasDisplay, displayBytes);

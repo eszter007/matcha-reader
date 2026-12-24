@@ -153,6 +153,9 @@ class Page {
   }
 
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset, bool skipRuby = false) const;
+  // Draws a thin line under each line of body text, across the width of its block. skipRuby as for render().
+  void renderGuidelines(const GfxRenderer& renderer, int fontId, int xOffset, int yOffset, int bodyWidth,
+                        bool skipRuby = false) const;
   void renderImages(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
   bool serialize(HalFile& file) const;
   // lowMemory is set when the page is null for lack of memory, so what the file holds may be fine.

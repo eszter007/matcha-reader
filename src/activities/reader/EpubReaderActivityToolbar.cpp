@@ -156,7 +156,7 @@ void EpubReaderActivity::changeTextControl(const TextControl control, const int 
       showFuriganaSizePopup();
       return;
     case TextControl::MoreSettings:
-      openTextSettingsFromPanel();
+      openTextSettings(/*returnToPanel=*/true);
       return;
   }
   if (layoutState() != before) applyTextSettingLive();
@@ -305,8 +305,8 @@ void EpubReaderActivity::showFontPopup() {
 }
 
 // The full text settings (font picker with live preview, spacing, hyphenation, ...): the same
-// screen Settings uses. Back returns to the Text panel.
-void EpubReaderActivity::openTextSettingsFromPanel() {
+// screen Settings uses. Back returns to the Text panel, or to the page.
+void EpubReaderActivity::openTextSettings(const bool returnToPanel) {
   applyPageDraft();  // first, or it would overwrite what the screen changes
   {
     RenderLock lock;  // the render task may be painting the panel; the picker paints the framebuffer next
@@ -324,13 +324,15 @@ void EpubReaderActivity::openTextSettingsFromPanel() {
   if (!textSettings) return showLowMemory();
   textSettings->setHyphenationPack(hyphpacks::packFor(epub->getLanguage()), epub->getPath());
   textSettings->setBookFontOffered(bookHasFonts_);
-  startActivityForResult(std::move(textSettings), [this](const ActivityResult&) {
+  startActivityForResult(std::move(textSettings), [this, returnToPanel](const ActivityResult&) {
     followTextProfileChanges();
     applyReaderTextSettings();
-    panel_.show(Overlay::Text);  // back to the Text panel
-    cursor_.setRow(0);
+    if (returnToPanel) {
+      panel_.show(Overlay::Text);
+      cursor_.setRow(0);
+    }
     if (toolbarUi) toolbarUi->begin();  // the picker drew its own FUI screen
-    requestUpdate();                    // re-render page + Text panel
+    requestUpdate();                    // re-render the page, with the Text panel
   });
 }
 

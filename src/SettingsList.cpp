@@ -140,6 +140,9 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_FOCUS_READING, &CrossPointSettings::focusReadingEnabled, "focusReadingEnabled",
                            StrId::STR_CAT_READER)
            .withTextSettings());
+  emit(SettingInfo::Toggle(StrId::STR_READING_GUIDELINES, &CrossPointSettings::readingGuidelinesEnabled,
+                           "readingGuidelinesEnabled", StrId::STR_CAT_READER)
+           .withTextSettings());
   emit(SettingInfo::Toggle(StrId::STR_HYPHENATION, &CrossPointSettings::hyphenationEnabled, "hyphenationEnabled",
                            StrId::STR_CAT_READER)
            .withTextSettings());
@@ -202,33 +205,19 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
                          {StrId::STR_FRONTLIGHT, StrId::STR_NIGHT_MODE, StrId::STR_TOUCH_READER_CONTROLS},
                          "slideSwitchAction", StrId::STR_CAT_CONTROLS));
 #endif
-  // Inverted Swipe is Matcha-only, for right-to-left vertical reading. It is stored after
-  // Disabled (append-only indices) but offered beside Inverted Tap, which is what the
-  // enumOrder below does -- presentation only, stored values unchanged.
-  emit(SettingInfo::Enum(StrId::STR_NEXT_PAGE_GESTURE, &CrossPointSettings::pageTurnGesture,
-                         {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_INVERTED_TAP,
-                          StrId::STR_DISABLED, StrId::STR_STATE_INVERTED_SWIPE},
-                         "pageTurnGesture", StrId::STR_CAT_CONTROLS)
-           .withEnumOrder({CrossPointSettings::TAP_AND_SWIPE, CrossPointSettings::TAP_ONLY,
-                           CrossPointSettings::SWIPE_ONLY, CrossPointSettings::INVERTED_TAP,
-                           CrossPointSettings::INVERTED_SWIPE, CrossPointSettings::PAGE_TURN_GESTURE_DISABLED}));
-  emit(SettingInfo::Enum(StrId::STR_PREV_PAGE_GESTURE, &CrossPointSettings::previousPageGesture,
-                         {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY, StrId::STR_INVERTED_TAP,
-                          StrId::STR_DISABLED, StrId::STR_STATE_INVERTED_SWIPE},
-                         "previousPageGesture", StrId::STR_CAT_CONTROLS)
-           .withEnumOrder({CrossPointSettings::TAP_AND_SWIPE, CrossPointSettings::TAP_ONLY,
-                           CrossPointSettings::SWIPE_ONLY, CrossPointSettings::INVERTED_TAP,
-                           CrossPointSettings::INVERTED_SWIPE, CrossPointSettings::PAGE_TURN_GESTURE_DISABLED}));
+  // Inverted is for right-to-left vertical reading.
+  emit(SettingInfo::Enum(StrId::STR_SWIPE_NEXT_PAGE, &CrossPointSettings::nextPageSwipe,
+                         {StrId::STR_STATE_OFF, StrId::STR_STATE_ON, StrId::STR_STATE_INVERTED_SWIPE}, "nextPageSwipe",
+                         StrId::STR_CAT_CONTROLS));
+  emit(SettingInfo::Enum(StrId::STR_SWIPE_PREV_PAGE, &CrossPointSettings::prevPageSwipe,
+                         {StrId::STR_STATE_OFF, StrId::STR_STATE_ON, StrId::STR_STATE_INVERTED_SWIPE}, "prevPageSwipe",
+                         StrId::STR_CAT_CONTROLS));
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
   emit(SettingInfo::Toggle(StrId::STR_EDGE_LIGHT_SWIPES, &CrossPointSettings::edgeLightSwipes, "edgeLightSwipes",
                            StrId::STR_CAT_CONTROLS));
 #endif
-  // Persisted under the legacy "tapForReaderMenu" key: old saves map
-  // 0 = Off, 1 = Tap.
-  emit(SettingInfo::Enum(StrId::STR_SHOW_READER_MENU, &CrossPointSettings::showReaderMenu,
-                         {StrId::STR_STATE_OFF, StrId::STR_STATE_TAP, StrId::STR_STATE_SWIPE_UP}, "tapForReaderMenu",
-                         StrId::STR_CAT_CONTROLS)
-           .withEnumOrder(showReaderMenuOrder()));
+  emit(SettingInfo::Toggle(StrId::STR_SWIPE_UP_READER_MENU, &CrossPointSettings::menuSwipeUp, "menuSwipeUp",
+                           StrId::STR_CAT_CONTROLS));
 
   // --- Shortcuts ---
   // STR_CAT_SHORTCUTS is not one of the four sections: these rows are reached through the

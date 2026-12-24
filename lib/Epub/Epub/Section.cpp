@@ -286,7 +286,8 @@ namespace {
 //       inside it no longer splits the word before it. Lines and text offsets move. Binary layout unchanged.
 // v139: a picture is a gaiji when "gaiji" is a word of its own in its class (gaiji, gaiji-line, img_gaiji), as in
 //       vertical text. Binary layout unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 139;
+// v140: a line of a heading or a table is marked (TextBlock flags bit 3): it gets no reading guideline.
+constexpr uint8_t SECTION_FILE_VERSION = 140;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

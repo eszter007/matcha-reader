@@ -17,6 +17,7 @@
 #include "CrossPointSettings.h"
 #include "DictionaryDefinitionActivity.h"
 #include "HapticFeedback.h"
+#include "ReaderPageRender.h"
 #include "ReaderUtils.h"
 #include "WordSelectionScan.h"
 #include "components/UITheme.h"
@@ -73,7 +74,7 @@ void DictionaryWordSelectActivity::onEnter() {
       auto scope = renderer.getFontCacheManager()->createPrewarmScope();
       page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
       scope.endScanAndPrewarm();
-      page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
+      ReaderPageRender::draw(renderer, *page, fontId, marginLeft, marginTop, hideRuby);
     }
     performLookup();
     return;
@@ -381,7 +382,7 @@ void DictionaryWordSelectActivity::markSelectionForLookup() {
     auto scope = renderer.getFontCacheManager()->createPrewarmScope();
     page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
     scope.endScanAndPrewarm();
-    page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
+    ReaderPageRender::draw(renderer, *page, fontId, marginLeft, marginTop, hideRuby);
   }
   prewarmWord(words[selected]);
   drawHighlightWithSnapshot();
@@ -717,7 +718,7 @@ void DictionaryWordSelectActivity::render(RenderLock&&) {
   auto scope = fcm->createPrewarmScope();
   page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
   scope.endScanAndPrewarm();
-  page->render(renderer, fontId, marginLeft, marginTop, hideRuby);
+  ReaderPageRender::draw(renderer, *page, fontId, marginLeft, marginTop, hideRuby);
 
   if (!words.empty()) {
     drawHighlightWithSnapshot();

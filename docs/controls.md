@@ -9,7 +9,7 @@ options depend on the device.
 - **Front buttons** contains remapping, orientation, Back behavior, and the two
   long-press settings at the bottom.
 - **Side buttons** contains the upper and lower side button actions and page-turn long press.
-- **Taps and gestures** contains **Touch Reader Controls**, the page/menu gestures, and
+- **Taps and gestures** contains **Touch Reader Controls**, **Tap Zones**, the swipe rows, and
   **Tilt Page Turn** (devices with a motion sensor).
 
 On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and

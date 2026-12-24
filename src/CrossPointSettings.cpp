@@ -233,6 +233,14 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
     doc["keyboardLayouts"] = keyboardLayouts;
   }
 
+#if FREEINK_CAP_TOUCH
+  // Not in SettingsList: edited by TapZonesSettingsActivity. Omitted while default.
+  if (!tap_zones::isDefault(tapZones.data())) {
+    JsonArray zones = doc["tapZones"].to<JsonArray>();
+    for (const uint8_t cell : tapZones) zones.add(cell);
+  }
+#endif
+
   bleturner::writeJson(ble, doc);
 }
 
@@ -324,32 +332,61 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   paragraphIndentSpaces = migrateParagraphIndentSpaces(hasSavedWidth, savedWidth, extraParagraphSpacing != 0);
   if (!hasSavedWidth || savedWidth < 0 || savedWidth > paragraph_indent::BOOK) needsResave = true;
 
-  // Older files stored one combined touch mode under "touchReaderControls": 0=off, 1=tap,
-  // 2=swipe, 3=inverted tap, 4=inverted swipe (Matcha-only, for right-to-left vertical text).
-  // Split it into the master toggle plus the per-direction gesture pair (the generic loop above
-  // already folded out-of-range toggle values back to the On default).
-  if (doc["pageTurnGesture"].isNull() && doc["previousPageGesture"].isNull() &&
-      doc["touchReaderControls"].is<uint8_t>()) {
-    const uint8_t mode = doc["touchReaderControls"].as<uint8_t>();
-    if (mode >= LEGACY_TOUCH_TAP && mode <= LEGACY_TOUCH_INVERTED_SWIPE) {
-      touchReaderControls = TOUCH_READER_ON;
-      switch (mode) {
-        case LEGACY_TOUCH_TAP:
-          pageTurnGesture = TAP_ONLY;
-          break;
-        case LEGACY_TOUCH_INVERTED_TAP:
-          pageTurnGesture = INVERTED_TAP;
-          break;
-        case LEGACY_TOUCH_INVERTED_SWIPE:
-          pageTurnGesture = INVERTED_SWIPE;
-          break;
-        default:
-          pageTurnGesture = SWIPE_ONLY;
-          break;
+  // Saves before the tap-zone grid kept page turns in "pageTurnGesture" /
+  // "previousPageGesture": 0 tap + swipe, 1 tap, 2 swipe, 3 inverted tap, 4 off,
+  // 5 inverted swipe. Even older files stored one combined touch mode under
+  // "touchReaderControls": 0=off, 1=tap, 2=swipe, 3=inverted tap, 4=inverted swipe
+  // (the generic loop above already folded out-of-range toggle values back to On).
+  // Swipes carry over as swipe settings and taps become a tap-zone grid.
+  [[maybe_unused]] bool migratedTapGrid = false;
+  [[maybe_unused]] tap_zones::Grid legacyTapGrid = tap_zones::DEFAULTS;
+  if (doc["nextPageSwipe"].isNull() && doc["prevPageSwipe"].isNull()) {
+    constexpr uint8_t LEGACY_TAP_AND_SWIPE = 0;
+    constexpr uint8_t LEGACY_TAP_ONLY = 1;
+    constexpr uint8_t LEGACY_SWIPE_ONLY = 2;
+    constexpr uint8_t LEGACY_INVERTED_TAP = 3;
+    constexpr uint8_t LEGACY_INVERTED_SWIPE = 5;
+    uint8_t nextGesture = LEGACY_SWIPE_ONLY;
+    uint8_t prevGesture = LEGACY_SWIPE_ONLY;
+    bool found = false;
+    const auto readGesture = [&](const char* key, uint8_t& gesture) {
+      if (!doc[key].is<uint8_t>()) return;
+      gesture = doc[key].as<uint8_t>();
+      found = true;
+    };
+    readGesture("pageTurnGesture", nextGesture);
+    readGesture("previousPageGesture", prevGesture);
+    if (!found && doc["touchReaderControls"].is<uint8_t>()) {
+      constexpr uint8_t MODES[] = {LEGACY_TAP_ONLY, LEGACY_SWIPE_ONLY, LEGACY_INVERTED_TAP, LEGACY_INVERTED_SWIPE};
+      const uint8_t mode = doc["touchReaderControls"].as<uint8_t>();
+      // Newer files store the on/off toggle here, where 1 is On; those also have one of the keys above.
+      if (mode >= 1 && mode <= std::size(MODES)) {
+        touchReaderControls = TOUCH_READER_ON;
+        nextGesture = prevGesture = MODES[mode - 1];
+        found = true;
       }
-      previousPageGesture = pageTurnGesture;
+    }
+    if (found) {
+      const auto takesTaps = [](const uint8_t gesture) {
+        return gesture == LEGACY_TAP_AND_SWIPE || gesture == LEGACY_TAP_ONLY || gesture == LEGACY_INVERTED_TAP;
+      };
+      const auto swipeOf = [](const uint8_t gesture) -> uint8_t {
+        if (gesture == LEGACY_INVERTED_SWIPE) return PAGE_SWIPE_INVERTED;
+        return gesture == LEGACY_TAP_AND_SWIPE || gesture == LEGACY_SWIPE_ONLY ? PAGE_SWIPE_ON : PAGE_SWIPE_OFF;
+      };
+      nextPageSwipe = swipeOf(nextGesture);
+      prevPageSwipe = swipeOf(prevGesture);
+      tap_zones::fromLegacyTaps(legacyTapGrid.data(), takesTaps(nextGesture), takesTaps(prevGesture),
+                                nextGesture == LEGACY_INVERTED_TAP || prevGesture == LEGACY_INVERTED_TAP);
+      migratedTapGrid = true;
       needsResave = true;
     }
+  }
+  // "tapForReaderMenu" was 0 off, 1 center tap, 2 bottom-edge swipe up. The
+  // tap is now a grid cell, so only Swipe Up carries over; Off is dropped.
+  if (doc["menuSwipeUp"].isNull() && doc["tapForReaderMenu"].is<uint8_t>()) {
+    menuSwipeUp = doc["tapForReaderMenu"].as<uint8_t>() == 2;
+    needsResave = true;
   }
 
   if (doc["sleepTimeoutMinutes"].isNull() && !doc["sleepTimeout"].isNull()) {
@@ -508,6 +545,26 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   if (doc["keyboardLayouts"].is<uint16_t>()) {
     keyboardLayouts = doc["keyboardLayouts"].as<uint16_t>();
   }
+
+#if FREEINK_CAP_TOUCH
+  tap_zones::reset(tapZones.data());
+  if (doc["tapZones"].is<JsonArrayConst>()) {
+    const JsonArrayConst zones = doc["tapZones"].as<JsonArrayConst>();
+    uint8_t loaded[tap_zones::CELL_COUNT];
+    bool ok = zones.size() == tap_zones::CELL_COUNT;
+    for (int i = 0; ok && i < tap_zones::CELL_COUNT; i++) {
+      const JsonVariantConst cell = zones[i];
+      ok = cell.is<uint8_t>();
+      if (ok) loaded[i] = cell.as<uint8_t>();
+    }
+    if (ok && tap_zones::isValid(loaded)) {
+      std::copy(loaded, loaded + tap_zones::CELL_COUNT, tapZones.begin());
+    } else {
+      needsResave = true;
+    }
+  }
+  if (migratedTapGrid && tap_zones::isDefault(tapZones.data())) tapZones = legacyTapGrid;
+#endif
 
   if (!bleturner::readJson(ble, doc)) {
     needsResave = true;

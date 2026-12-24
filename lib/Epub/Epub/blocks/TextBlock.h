@@ -121,8 +121,9 @@ class TextBlock final : public Block {
   static constexpr uint16_t NO_DISPLAY = 0xFFFF;
   // Serialized flags byte.
   static constexpr uint8_t FLAG_FOCUS = 1;
-  static constexpr uint8_t FLAG_FONTS = 2;    // per-word font ids (inline font-size)
-  static constexpr uint8_t FLAG_DISPLAY = 4;  // upstream's bit 1; bit 1 was taken here
+  static constexpr uint8_t FLAG_FONTS = 2;         // per-word font ids (inline font-size)
+  static constexpr uint8_t FLAG_DISPLAY = 4;       // upstream's bit 1; bit 1 was taken here
+  static constexpr uint8_t FLAG_NO_GUIDELINE = 8;  // upstream's bit 2
 
   uint16_t numWords = 0;
   uint16_t paragraphStartWord = UINT16_MAX;  // Visual index of the paragraph's first logical word.
@@ -183,6 +184,7 @@ class TextBlock final : public Block {
   bool isEmpty() override { return numWords == 0; }
   bool valid() const { return isValid; }
   uint16_t wordCount() const { return numWords; }
+  bool startsParagraph() const { return paragraphStartWord != UINT16_MAX; }
   // NUL-terminated by construction; safe to pass to C APIs directly.
   const char* wordText(const uint16_t i) const { return textArr + textOffArr[i]; }
   // The form layout measured word i in (GfxRenderer::resolveForDisplay), or
@@ -271,6 +273,9 @@ class TextBlock final : public Block {
     int y;  // top of the line box its words stand in, below the ruby and the room for enlarged words
   };
   LinePlacement linePlacement(const GfxRenderer& renderer, int baseFontId, int x, int y, bool suppressRuby) const;
+  // Offset from the line top to its reading guideline; 0 for a line that has none: headings, tables, blank
+  // lines and white-on-black text.
+  int guidelineOffset(const GfxRenderer& renderer, int baseFontId, bool suppressRuby) const;
   // Where render() draws a word, for callers that need its position without drawing the line.
   struct WordPlacement {
     int16_t x;

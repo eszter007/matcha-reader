@@ -179,7 +179,10 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
       controlsSettings.insert(controlsSettings.begin(),
                               SettingInfo::Action(StrId::STR_HOME_BUTTON, SettingAction::HomeButton));
     }
-    if (!BoardConfig::hasTouch()) {
+    if (BoardConfig::hasTouch()) {
+      controlsSettings.insert(controlsSettings.begin(),
+                              SettingInfo::Action(StrId::STR_TAP_ZONES, SettingAction::TapZones));
+    } else {
       controlsSettings.insert(controlsSettings.begin(),
                               SettingInfo::Action(StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons));
     }

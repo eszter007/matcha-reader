@@ -304,13 +304,6 @@ inline SettingInfo buildVocabularyHistorySetting() {
 }
 
 // Long-press menu choices as stored LONG_PRESS_MENU_FUNCTION values, in menu order: Off first.
-// Swipe Up only where the Home key leaves the bottom edge free; elsewhere that swipe is Home.
-inline std::vector<uint8_t> showReaderMenuOrder() {
-  std::vector<uint8_t> order = {CrossPointSettings::READER_MENU_OFF, CrossPointSettings::READER_MENU_TAP};
-  if (BoardConfig::hasHomeKey()) order.push_back(CrossPointSettings::READER_MENU_SWIPE_UP);
-  return order;
-}
-
 // Reader Menu only on boards with a Home key, which have no other way to it from the long press.
 inline std::vector<uint8_t> longPressMenuOrder() {
   std::vector<uint8_t> order = {CrossPointSettings::LP_MENU_DISABLED, CrossPointSettings::LP_MENU_KOSYNC,
@@ -478,15 +471,14 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
   switch (s.nameId) {
     // The reader menu style stays available on button boards (the toolbar
     // chrome is button-navigable); only the touch controls are hidden.
-    case StrId::STR_NEXT_PAGE_GESTURE:
-    case StrId::STR_PREV_PAGE_GESTURE:
+    case StrId::STR_SWIPE_NEXT_PAGE:
+    case StrId::STR_SWIPE_PREV_PAGE:
       return !BoardConfig::hasTouch();
     case StrId::STR_TOUCH_READER_CONTROLS:
       return !BoardConfig::hasTouch() || slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS);
-    // Off leaves the menu to the top-edge swipe and the buttons; Swipe Up is
-    // offered only where the bottom edge is free (showReaderMenuOrder()).
-    case StrId::STR_SHOW_READER_MENU:
-      return !BoardConfig::hasTouch();
+    // Only where the Home key leaves the bottom edge free; elsewhere that swipe is Home.
+    case StrId::STR_SWIPE_UP_READER_MENU:
+      return !BoardConfig::hasHomeKey();
     case StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION:
     case StrId::STR_SUNLIGHT_FADING_FIX:
     case StrId::STR_BACK_SHORT_TO_FILE_BROWSER:

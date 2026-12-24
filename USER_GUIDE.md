@@ -573,6 +573,10 @@ to that book only.
   - **STYLE**:
     - **Focus Reading** (off by default): prints the start of each word in bold to guide the eye, like Bionic
       Reading.
+    - **Reading Guidelines** (off by default): draws a thin line under each line of text, or on the left of each
+      column in vertical text. Headings, tables and blank lines get no line. In vertical text, a column counts as a heading
+      when its text is at least 1.25 times the normal size. With tight line spacing, the line can touch the letters or
+      the furigana of the next line.
     - **Hyphenation** (off by default): splits long words at the end of a line. With it on, Korean text may also break
       between syllables, without a hyphen. With it off, Korean breaks only at spaces. English rules are built in.
       Rules for 35 more languages can each be downloaded as a small file: Afrikaans, Albanian, Belarusian, Bulgarian,
@@ -677,7 +681,7 @@ The rows are grouped by the control they change. Each one is described further d
   Browser**, **Page turn long press** and **Menu long press**.
 - **Side buttons**: **Upper Side Button in Reader**, **Lower Side Button in Reader** and **Page turn long press**.
   **Page turn long press** is the same setting in both groups.
-- **Taps and gestures**: **Touch Reader Controls**, the page-turn gestures, **Show Reader Menu**,
+- **Taps and gestures**: **Touch Reader Controls**, **Tap Zones**, the swipe rows,
   **Edge Swipes for Light** (touch devices with a frontlight) and **Tilt Page Turn** (devices with a motion sensor,
   e.g. the X3).
 - The other rows, such as **Haptic Feedback** and **Slide Switch** (BOOX Picco), stay directly in Controls.
@@ -705,8 +709,9 @@ The rows are grouped by the control they change. Each one is described further d
   - Horizontal books in any language are **not** affected.
 
   It changes page turning only, on buttons, taps and swipes alike. Menus and Word Lookup keep their usual
-  directions. It is one setting for all books. While it applies, **Inverted Tap** and **Inverted Swipe** add
-  nothing, so the two do not cancel each other out.
+  directions. It is one setting for all books. While it applies, **Inverted Swipe** adds nothing, so the two do not
+  cancel each other out. [Tap zones](#tap-zones) swap sides only when **Next Page** is on the right of **Previous
+  Page**. A grid you already set up from right to left stays as it is.
 
 - **Back Resumes Last Book** (off by default; X3, X4 and X4 Classic): On the Home screen, **Back** reopens the book
   you read last, and its hint reads **Resume**.
@@ -778,30 +783,43 @@ The rows are grouped by the control they change. Each one is described further d
   **Inverted**.
 
 - **Touch Reader Controls** (on by default, touch devices only): Lets touching the page turn it while reading. When
-  off, taps and swipes no longer turn pages, but tapping the centre for the menu and holding a word still work. When
-  on, two more rows set each direction.
+  off, taps and swipes no longer turn pages, tap zones do nothing and links do not open. Tapping a word looks it up and
+  holding a word starts a clipping. To turn touch back on, use this setting or, on devices with a frontlight, swipe down
+  from the top edge and tap **Touch**.
 
-  - **Next Page** and **Previous Page**: **Tap & Swipe**, **Tap Only**, **Swipe Only** (default), **Inverted Tap**,
-    **Inverted Swipe** or **Disabled**.
-    - Taps: the left third of the page goes back and the rest goes forward. The centre opens the menu. When only one
-      direction uses taps, the whole page turns that way.
-    - Swipes: swipe left to go forward and right to go back.
-    - The **Inverted** choices swap these. For vertical books and manga, **Reversed page turn** does the same and
-      also covers the buttons.
+- <a id="tap-zones"></a>**Tap Zones** (touch devices only): Divides the page into a grid of 3×3 cells. Tap a cell on
+  this screen and choose what a tap there does while reading:
+  - **None**, **Previous Page**, **Next Page**, **Reader Menu**, **Refresh Screen** or **« Back** (leaves the book,
+    goes back to where you were after following a link, or returns from a manga panel to the full page).
+  - **Toggle Bookmark** and **Bookmarks**.
+  - **Text Settings**: does nothing in manga and XTC books.
 
-- **Show Reader Menu** (touch devices): How the reader menu opens: **Off**, **Tap** (default, tap the centre) or,
-  on devices with a Home key, **Swipe Up**. With **Off** you can still open it with the Home key or with a button set
-  to open it. On devices without a frontlight, swiping down from the top edge also opens it; with a frontlight that
+  By default only the centre cell does something: it opens the reader menu. At least one cell must open the reader
+  menu. The reset button at the top right brings back the default. Right-to-left books (Hebrew, Arabic, Persian) use
+  the grid mirrored.
+
+  When you update, your old choices for taps and swipes are kept: tapping to turn pages becomes a tap zone grid. The
+  old **Show Reader Menu** choice **Off** is gone, and the centre cell opens the menu. To move the menu, set another
+  cell to **Reader Menu** first and then change the centre cell.
+
+- **Swipe for Next Page** and **Swipe for Previous Page** (touch devices): **On** (default), **Off** or **Inverted
+  Swipe**. Swipe left to go forward and right to go back. To swap the directions, set both rows to **Inverted
+  Swipe**. Right-to-left books (Hebrew, Arabic, Persian) swap them by default. For vertical books and manga,
+  **Reversed page turn** does the same and also covers the buttons.
+
+- **Swipe Up for Reader Menu** (devices with a Home key, off by default): Swiping up from the bottom edge opens the
+  reader menu. On devices without a frontlight, swiping down from the top edge also opens it; with a frontlight that
   swipe opens the [light panel](#control-center-and-frontlight).
 
 - **Edge Swipes for Light** (touch devices with a frontlight, off by default): While reading with the light on, slide
   a finger along the left edge of the screen for brightness and along the right edge for warmth. See
   [Control Center and frontlight](#control-center-and-frontlight).
 
-- **Tap to look up** (no setting of its own): When neither page direction uses taps, or **Touch Reader Controls** is off, a
-  short tap on a word looks it up, and holding a word starts a clipping that you drag out with your finger. Tapping a link still follows it, and
-  tapping empty space in the centre opens the reader menu. In the centre, a tap up to a line away from text still
-  looks up the nearest word, so a slightly missed word does not open the menu. In manga, holding inside a speech bubble still looks up
+- **Tap to look up** (no setting of its own): When no tap zone turns pages, or **Touch Reader Controls** is off, a
+  short tap on a word looks it up, and holding a word starts a clipping that you drag out with your finger. With **Touch
+  Reader Controls** on, tapping a link still follows it, and a cell with another action, such as **Bookmarks**, does
+  that action. In a **Reader Menu** cell, tapping empty space opens the menu. A tap up to a line away from text looks
+  up the nearest word, so a slightly missed word does not open the menu. In manga, holding inside a speech bubble still looks up
   the text.
 
 - **Short Back to File Browser** (off by default, button devices): Swaps what Back does in a book. A short press
@@ -1176,10 +1194,10 @@ When a book is open, the buttons switch to reading controls.
 
 | Action            | Buttons                            | Touch                                   |
 | ----------------- | ---------------------------------- | --------------------------------------- |
-| **Previous Page** | Press **Left** _or_ **Side Up**    | Tap the left third of the page, or swipe right |
-| **Next Page**     | Press **Right** _or_ **Side Down** | Tap anywhere else on the page, or swipe left |
+| **Previous Page** | Press **Left** _or_ **Side Up**    | Swipe right, or tap a [tap zone](#tap-zones) you set to **Previous Page** |
+| **Next Page**     | Press **Right** _or_ **Side Down** | Swipe left, or tap a tap zone you set to **Next Page** |
 
-On a touch device, **Next Page** and **Previous Page** in **Settings → Controls** choose whether taps, swipes or both turn the page.
+On a touch device, swipes turn the page and taps do not by default. Change this in **Settings → Controls → Taps and gestures** with **Tap Zones**, **Swipe for Next Page** and **Swipe for Previous Page**.
 
 You can give each side button a different job (e.g. Sleep or Footnotes) in **Settings → Controls → Side buttons**, under **Upper Side Button in Reader** and **Lower Side Button in Reader**. On the X4 Pro the two rows are called **Left Side Button in Reader** and **Right Side Button in Reader**.
 
@@ -1238,7 +1256,7 @@ You can look up words with an offline dictionary on the SD card. To set it up:
 
 To look up a word with the buttons, choose **Look Up** in the **[Reader Menu](#5-reader-menu)**. Use **Left** and **Right** to highlight a word, then press **Confirm** to see its definition. On button-only devices you can also start a lookup by holding **Confirm**, if **Menu long press** in **Settings → Controls → Front buttons** is set to **Dictionary**.
 
-On a touch device, press and hold a word on the page. Its definition opens straight away. If your page turns use swipes only, a short tap on a word opens the definition and holding a word starts a clipping instead (see [3.6.7](#367-controls)). Page through a long definition with your page-turn gesture, and tap outside the card to close it.
+On a touch device, press and hold a word on the page. Its definition opens straight away. If no tap zone turns pages (the default), a short tap on a word opens the definition and holding a word starts a clipping instead (see [3.6.7](#367-controls)). Page through a long definition with your page-turn gesture, and tap outside the card to close it.
 
 See [docs/dictionary.md](docs/dictionary.md) for supported formats and where to find dictionaries.
 
@@ -1343,7 +1361,7 @@ A clipping saves a passage you have selected and highlights it on the page.
 
 **With buttons:** choose **Create Clipping** in the Reader Menu. Move to the first word and press **Confirm**, then move to the last word and press **Confirm** again to save. **Back** clears the selection. Press **Back** again to leave.
 
-**With touch:** press and hold a word. Its definition opens, with a handle on each side of the word. Drag a handle to turn the lookup into a selection. If your page turns use swipes only, or Touch Reader Controls is off, holding a word starts the selection right away. Drag the handles to set the start and end, then tap one of the buttons above the selection (below it when the selection is at the top of the page): **Define** (look it up), **Translate** (with Gemini, shown once a key is saved, see [6.2](#62-page-translation)), **Clip** or **Save** (bookmark the page). When the selection holds several words, **Define** shows the word it opens on first and further words of the selection (up to ten) on the next pages. They fill in while you read; a **Loading...** page at the end means more are coming. Back or a tap outside the panel stops the lookups.
+**With touch:** press and hold a word. Its definition opens, with a handle on each side of the word. Drag a handle to turn the lookup into a selection. If no tap zone turns pages (the default), or Touch Reader Controls is off, holding a word starts the selection right away. Drag the handles to set the start and end, then tap one of the buttons above the selection (below it when the selection is at the top of the page): **Define** (look it up), **Translate** (with Gemini, shown once a key is saved, see [6.2](#62-page-translation)), **Clip** or **Save** (bookmark the page). When the selection holds several words, **Define** shows the word it opens on first and further words of the selection (up to ten) on the next pages. They fill in while you read; a **Loading...** page at the end means more are coming. Back or a tap outside the panel stops the lookups.
 
 To carry a selection onto the next page, hold the end handle on the last word for a second. A selection can cover up to three pages of the same chapter. To remove a clipping, press and hold its highlighted text.
 
