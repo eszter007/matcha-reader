@@ -145,7 +145,6 @@ class MappedInputManager {
   bool wasHomeGesture() const;
   // Configured one-frame action, independent of the gesture that triggered it.
   HomeButtonAction homeButtonAction() const { return homeAction; }
-  void setHomeButtonAction(const HomeButtonAction action) const { homeAction = action; }
   void resetHomeButtonInput() const {
     homeButtonInput.reset();
     deferredHomeAction = HomeButtonAction::Ignore;
@@ -176,8 +175,9 @@ class MappedInputManager {
   // shared logical names (Up/Down and everything that resolves to them). Set from the main loop,
   // so leaving the reader restores ordinary list navigation on both side buttons.
   void setSideActionsActive(const bool active) const { sideActionsActive = active; }
-  // Power + Up carrying a reader action: sideActionFired(action) answers true until the main loop
-  // clears it after the next activity tick, which runs only once the combination is released.
+  // Power + Up or Power + Down carrying a reader action or Confirm: sideActionFired(action), or Confirm
+  // itself, answers true until the main loop clears it after the next activity tick, which runs only
+  // once the combination is released.
   void setComboAction(const uint8_t action) const { comboAction = action; }
   void clearComboAction() const { comboAction = static_cast<uint8_t>(SideButtonAction::None); }
   // See HalGPIO::anyButtonDownRaw() -- for cancelling long background work.
@@ -253,6 +253,7 @@ class MappedInputManager {
   mutable bool sideActionsActive = false;
   mutable uint8_t comboAction = static_cast<uint8_t>(SideButtonAction::None);
   bool sideRoleSuppressed(uint8_t physical) const;
+  bool wasConfirmAction() const;  // the Home key, a power click or a Power combination set to Confirm
   mutable RemoteButtonInput remoteInput;
 #if FREEINK_CAP_TOUCH && FREEINK_CAP_FRONTLIGHT
   mutable TouchView touchView = TouchView::Live;

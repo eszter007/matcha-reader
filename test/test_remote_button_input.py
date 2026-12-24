@@ -46,7 +46,8 @@ struct HalGPIO {
   bool wasCapacitivePagePressed() const { return false; }
   bool homeKey = false;
   bool hasHomeKey() const { return homeKey; }
-  bool wasHomeKeyTapped() const { return false; }
+  bool homeKeyTapped = false;
+  bool wasHomeKeyTapped() const { return homeKeyTapped; }
   bool wasHomeKeyLongPressed() const { return false; }
   bool wasHomeKeyPressed() const { return false; }
   bool wasTouchActivity() const { return false; }
@@ -116,11 +117,26 @@ int main() {
     assert(input.wasHomeGesture() == !homeKey);
     bottomSwipe = false;
     assert(!input.wasHomeGesture());
-    input.setHomeButtonAction(HomeButtonAction::Home);
-    assert(input.wasHomeGesture());
-    input.setHomeButtonAction(HomeButtonAction::Ignore);
   }
+  SETTINGS.homeButtonDoubleTapAction = static_cast<int>(HomeButtonAction::Ignore);
+  gpio.homeKeyTapped = true;
+  input.update();
+  assert(input.wasHomeGesture());
+  gpio.homeKeyTapped = false;
   gpio.homeKey = false;
+  input.update();
+  assert(!input.wasHomeGesture());
+
+  // Power + Up or Down set to Confirm outlives the passes the combination takes, until it is cleared.
+  input.setComboAction(static_cast<uint8_t>(SideButtonAction::Confirm));
+  input.update();
+  input.update();
+  assert(input.wasReleased(Button::Confirm) && input.wasPressed(Button::Confirm));
+  assert(!input.wasReleased(Button::Back));
+  assert(input.getHeldTime() == 0);  // a long combination is still a plain Confirm
+  input.clearComboAction();
+  assert(input.getHeldTime() == 900);
+  assert(!input.wasReleased(Button::Confirm) && !input.wasPressed(Button::Confirm));
   struct Mapping { RemoteButton remote; Button button; Button other; };
   for (const auto mapping : {
       Mapping{RemoteButton::Confirm, Button::Confirm, Button::Back},

@@ -725,7 +725,7 @@ The rows are grouped by the control they change. Each one is described further d
 - **Home Button Gestures** (devices with a Home key): What a tap, a double tap and a long press on the Home key
   do. Each can be **Off**, **Home**, **Page Turn**, **Refresh Screen**, **Links and footnotes**,
   **Confirm**, **KOSync**, **Bookmark**, **Dictionary**, **Reader Menu**, **Toggle Frontlight**, **Create
-  Clipping**, **Sync Insights & Clock** or **Sync Clock**. A tap is **Home** by default.
+  Clipping**, **Sync Insights & Clock**, **Sync Clock** or **Browse Files**. A tap is **Home** by default.
 
 - **Page turn long press**: What holding a page-turn button does.
   - **Off** (default): nothing extra.
@@ -790,8 +790,9 @@ The rows are grouped by the control they change. Each one is described further d
       also covers the buttons.
 
 - **Show Reader Menu** (touch devices): How the reader menu opens: **Off**, **Tap** (default, tap the centre) or,
-  on devices with a Home key, **Swipe Up**. With **Off** you can still open it by swiping down from the top edge,
-  with the Home key, or with a button set to open it.
+  on devices with a Home key, **Swipe Up**. With **Off** you can still open it with the Home key or with a button set
+  to open it. On devices without a frontlight, swiping down from the top edge also opens it; with a frontlight that
+  swipe opens the [light panel](#control-center-and-frontlight).
 
 - **Edge Swipes for Light** (touch devices with a frontlight, off by default): While reading with the light on, slide
   a finger along the left edge of the screen for brightness and along the right edge for warmth. See
