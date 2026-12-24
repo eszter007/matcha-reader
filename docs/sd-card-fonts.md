@@ -57,7 +57,10 @@ do not show them.
   italic file. Bold comes from the font's weight axis. Other axes, such as
   optical size, stay at the font's default.
 - Static families download Regular and Bold only. Italic is slanted by the
-  reader. Klee One has no Bold: its SemiBold file is used.
+  reader. Klee One has no Bold: its SemiBold file is used. `KleeOneSemiBold-TTF`
+  uses that SemiBold file for normal text: the same textbook shapes with thicker
+  strokes. Families without a Bold file, such as `KleeOneSemiBold-TTF`, Kiwi Maru
+  and Iansui, get a bold made by the reader, which thickens the normal letters.
 - Each family folder also gets the font's `OFL.txt` license.
 - The files come from one fixed commit of google/fonts. The device checks the
   SHA-256 of every file while it downloads, and the file size on the card,
@@ -81,7 +84,7 @@ on the list. Korean has TTF families only.
 | Sizes | the sizes you download (8 to 18 pt) | every reader size, 8 to 22 pt |
 | Card space | about 50 to 55 MB for all six sizes | 3 to 24 MB per family |
 | Speed | glyphs are ready on the card | the reader draws each new glyph from the font file, so a page with many new kanji takes longer to show |
-| Typefaces | Noto only | Noto, and Zen Old Mincho, Shippori Mincho, Zen Maru Gothic, M PLUS 1p, Nanum, Gowun Batang and others |
+| Typefaces | Noto only | Noto, and BIZ UD, Klee One, Zen Old Mincho, Shippori Mincho, Kaisei Tokumin, Iansui, Nanum, Gowun Batang and others |
 
 Choose the `.cpfont` fonts on an X3 or X4, if page speed matters most, or to
 read Japanese and Chinese books with one **Noto** row. Choose a TTF family for

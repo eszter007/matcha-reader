@@ -8,6 +8,7 @@
 #          same name (the CJK .cpfont names such as NotoSansJP also have a special role).
 # scripts: tags of the scriptGroups in lib/EpdFont/scripts/sd-fonts.yaml.
 # Variable fonts: the roman file and the italic file. Static fonts: Regular and Bold only.
+# regular: optional, static fonts only. The weight to use for normal text in place of 400.
 commit: ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9
 
 families:
@@ -27,15 +28,25 @@ families:
   - {folder: zenoldmincho, name: ZenOldMincho-TTF, scripts: [japanese, latin], description: "Japanese old style mincho"}
   - {folder: zenmarugothic, name: ZenMaruGothic-TTF, scripts: [japanese, latin], description: "Japanese rounded gothic"}
   - {folder: kleeone, name: KleeOne-TTF, scripts: [japanese, latin], description: "Japanese pen script"}
+  - {folder: kleeone, name: KleeOneSemiBold-TTF, scripts: [japanese, latin], regular: 600, description: "Japanese textbook style, thicker"}
   - {folder: mplus1p, name: MPlus1p-TTF, scripts: [japanese, latin], description: "Japanese gothic, light files"}
   - {folder: shipporimincho, name: ShipporiMincho-TTF, scripts: [japanese, latin], description: "Japanese mincho for books"}
+  - {folder: bizudmincho, name: BIZUDMincho-TTF, scripts: [japanese, latin], description: "Easy to read mincho by Morisawa"}
+  - {folder: bizudgothic, name: BIZUDGothic-TTF, scripts: [japanese, latin], description: "Easy to read gothic by Morisawa"}
+  - {folder: kaiseitokumin, name: KaiseiTokumin-TTF, scripts: [japanese, latin], description: "Japanese mincho, dark strokes"}
+  - {folder: zenkakugothicnew, name: ZenKakuGothicNew-TTF, scripts: [japanese, latin], description: "Modern Japanese gothic"}
+  - {folder: kiwimaru, name: KiwiMaru-TTF, scripts: [japanese, latin], description: "Soft rounded Japanese serif"}
   # Chinese
   - {folder: notosanssc, name: NotoSansSC-TTF, scripts: [chinese, latin], description: "Simplified Chinese sans"}
   - {folder: notoserifsc, name: NotoSerifSC-TTF, scripts: [chinese, latin], description: "Simplified Chinese serif"}
   - {folder: notosanstc, name: NotoSansTC-TTF, scripts: [chinese, latin], description: "Traditional Chinese sans"}
   - {folder: notoseriftc, name: NotoSerifTC-TTF, scripts: [chinese, latin], description: "Traditional Chinese serif"}
   - {folder: notosanshk, name: NotoSansHK-TTF, scripts: [chinese, latin], description: "Hong Kong Chinese sans"}
+  - {folder: notoserifhk, name: NotoSerifHK-TTF, scripts: [chinese, latin], description: "Hong Kong Chinese serif"}
   - {folder: lxgwwenkaitc, name: LXGWWenKaiTC-TTF, scripts: [chinese, latin], description: "Traditional Chinese kai script"}
+  - {folder: iansui, name: Iansui-TTF, scripts: [chinese, latin], description: "Traditional Chinese pen script"}
+  - {folder: chocolateclassicalsans, name: ChocolateClassicalSans-TTF, scripts: [chinese, latin], description: "Traditional and Simplified sans"}
+  - {folder: huninn, name: Huninn-TTF, scripts: [chinese, latin], description: "Traditional Chinese rounded sans"}
   # Korean
   - {folder: notosanskr, name: NotoSansKR-TTF, scripts: [hangul, latin], description: "Korean sans"}
   - {folder: notoserifkr, name: NotoSerifKR-TTF, scripts: [hangul, latin], description: "Korean serif"}
