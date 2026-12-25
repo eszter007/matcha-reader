@@ -29,6 +29,7 @@ VerticalBlockStyle VerticalBlockStyle::of(const CssStyle& css) {
     vs.alignEnd = css.textAlign == CssTextAlign::Right;
   }
   vs.hidden = css.defined.display && css.display == CssDisplay::None;
+  vs.superscript = cssIsSuperscript(css);
   if (css.defined.border) vs.borderEdges = CssStyle::edgeMaskOf(css.borderEdges);
   if (const float scale = cssFontSizeScale(css); scale > 0) {
     vs.fontScale = scale;

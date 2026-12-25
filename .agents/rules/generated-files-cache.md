@@ -83,8 +83,8 @@ Increment the relevant version before changing serialized structure or layout
 behavior that changes cached line breaks, widths, or word positions, and document
 the new format there.
 
-The partial-build version derives from the final version. Preserve that relation,
-the incomplete-write sentinel, and suspended-build page/resume data. Verify both
+A horizontal section file starts with a state byte (whole, partial or cut off),
+then the version. Preserve that order, the incomplete-write state, and suspended-build page/resume data. Verify both
 completed and partial caches after a format change.
 
 ### Other persistent contracts

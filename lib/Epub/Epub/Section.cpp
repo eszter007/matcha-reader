@@ -287,29 +287,23 @@ namespace {
 // v139: a picture is a gaiji when "gaiji" is a word of its own in its class (gaiji, gaiji-line, img_gaiji), as in
 //       vertical text. Binary layout unchanged.
 // v140: a line of a heading or a table is marked (TextBlock flags bit 3): it gets no reading guideline.
-constexpr uint8_t SECTION_FILE_VERSION = 140;
-// Written into the version field while a build is in progress; patched to
-// SECTION_FILE_VERSION only when the build is finalized. An abandoned /
-// crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
-// as unknown and clears -- so an incomplete file is never mistaken for a valid one.
-constexpr uint8_t SECTION_FILE_INCOMPLETE_VERSION = 0;
-// Written when a build is suspended partway (reader exited or device slept mid-build).
-// The file carries valid pages 0..pageCount-1, all LUTs, and a trailer with the parse
-// watermark (bytesConsumed, totalBytes) appended after the li LUT. loadSectionFile
-// accepts it so a resume shows those pages instantly; the reader extends it by
-// rebuilding in the background. Uses the same header layout as SECTION_FILE_VERSION,
-// so finalized files are untouched by this feature; older firmware treats the sentinel
-// as an unknown version and rebuilds, which is a safe downgrade.
-// MUST change in lockstep with SECTION_FILE_VERSION: the sentinel IS the partial's
-// format version, so a stale-format partial otherwise passes the header check and
-// only fails (noisily, via the block-decode error path) when a page is loaded.
-// Derived so the pairing can't be forgotten: 0xFE for v28, 0xFD for v29, ...
-constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xFE - (SECTION_FILE_VERSION - 28);
-static_assert(SECTION_FILE_PARTIAL_VERSION != SECTION_FILE_VERSION, "A partial file would pass as a whole one");
+// v143: a page link ends with a byte that is 1 for a reference to a footnote. Small text with vertical-align: top or
+//       text-top is superscript. The file starts with a state byte, and the version is the first header value.
+constexpr uint8_t SECTION_FILE_VERSION = 143;
+// The first byte of the file. Up to v140 it held the version, or 282 minus the version for a stopped build, which took
+// every value but these three: a file of that time is never read as one of these.
+// Cut off: patched to one of the others as the last step of a build, so an unfinished file is never taken for a whole
+// one.
+constexpr uint8_t SECTION_STATE_INCOMPLETE = 0;
+// A build stopped partway (reader closed, or device asleep): pages 0..pageCount-1, all tables, and after them how far
+// the parser got (bytesConsumed, totalBytes). These pages show at once, and the build goes on in the background.
+constexpr uint8_t SECTION_STATE_PARTIAL = 141;
+constexpr uint8_t SECTION_STATE_WHOLE = 255;
 
 // The layout values of the header, in file order (see SectionHeader.h).
 template <typename Visit>
 constexpr void visitHeaderFields(const ReaderRenderSpec& spec, const bool hyphenationPatterns, Visit& visit) {
+  visit("version", SECTION_FILE_VERSION);
   visit("fontId", spec.fontId);
   visit("lineCompression", spec.lineCompression);
   visit("extraParagraphSpacing", spec.extraParagraphSpacing);
@@ -336,16 +330,24 @@ constexpr uint32_t headerFieldBytes() {
   return size.bytes;
 }
 
-// After the version and the layout values: the u16 page count, then a u32 file offset for each table behind the
-// pages. All are 0 until the tables are written.
-constexpr uint32_t PAGE_COUNT_SLOT = sizeof(SECTION_FILE_VERSION) + headerFieldBytes();
+// The state byte of a file from its start; SECTION_STATE_INCOMPLETE as well for a file of another version.
+uint8_t readState(HalFile& f) {
+  uint8_t state = SECTION_STATE_INCOMPLETE;
+  uint8_t version = 0;
+  if (!serialization::readPods(f, state, version) || version != SECTION_FILE_VERSION) return SECTION_STATE_INCOMPLETE;
+  return state == SECTION_STATE_WHOLE || state == SECTION_STATE_PARTIAL ? state : SECTION_STATE_INCOMPLETE;
+}
+
+// After the state, the version and the layout values: the u16 page count, then a u32 file offset for each table behind
+// the pages. All are 0 until the tables are written.
+constexpr uint32_t PAGE_COUNT_SLOT = sizeof(SECTION_STATE_WHOLE) + headerFieldBytes();
 constexpr uint32_t PAGE_LUT_SLOT = PAGE_COUNT_SLOT + sizeof(uint16_t);
 constexpr uint32_t ANCHOR_MAP_SLOT = PAGE_LUT_SLOT + sizeof(uint32_t);
 constexpr uint32_t PARAGRAPH_LUT_SLOT = ANCHOR_MAP_SLOT + sizeof(uint32_t);
 constexpr uint32_t LIST_ITEM_LUT_SLOT = PARAGRAPH_LUT_SLOT + sizeof(uint32_t);
 constexpr uint32_t VISIBLE_LUT_SLOT = LIST_ITEM_LUT_SLOT + sizeof(uint32_t);
 constexpr uint32_t HEADER_SIZE = VISIBLE_LUT_SLOT + sizeof(uint32_t);
-static_assert(HEADER_SIZE == 51, "The header changed: raise SECTION_FILE_VERSION");
+static_assert(HEADER_SIZE == 52, "The header changed: raise SECTION_FILE_VERSION");
 }  // namespace
 
 // Out-of-line so the unique_ptr<ChapterHtmlSlimParser> in BuildContext can be
@@ -388,9 +390,7 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
     LOG_DBG("SCT", "File not open for writing header");
     return;
   }
-  // Written as the incomplete sentinel; finalizeBuild() patches it to
-  // SECTION_FILE_VERSION as the last step, committing the file.
-  serialization::writePod(file, SECTION_FILE_INCOMPLETE_VERSION);
+  serialization::writePod(file, SECTION_STATE_INCOMPLETE);  // commitBuildFile() patches it
   section_header::Writer writer{file};
   visitHeaderFields(spec, Hyphenator::hasPatterns(), writer);
   serialization::writePod(file, pageCount);  // Placeholder for page count (will be initially 0, patched later)
@@ -434,10 +434,10 @@ bool Section::readSectionFile(const ReaderRenderSpec& spec, const bool retryDegr
     return false;
   };
 
-  uint8_t version;
+  uint8_t state;
   switch (section_header::read(
-      file, "SCT", HEADER_SIZE, version,
-      [](const uint8_t v) { return v == SECTION_FILE_VERSION || v == SECTION_FILE_PARTIAL_VERSION; },
+      file, "SCT", HEADER_SIZE, state,
+      [](const uint8_t v) { return v == SECTION_STATE_WHOLE || v == SECTION_STATE_PARTIAL; },
       [&](section_header::Check& check) {
         // The header records whether the language's patterns loaded.
         Hyphenator::setPreferredLanguage(epub->getLanguage(), spec.hyphenationEnabled);
@@ -453,7 +453,7 @@ bool Section::readSectionFile(const ReaderRenderSpec& spec, const bool retryDegr
       clearCache();
       return false;
   }
-  const bool filePartial = version == SECTION_FILE_PARTIAL_VERSION;
+  const bool filePartial = state == SECTION_STATE_PARTIAL;
 
   if (!serialization::readPod(file, pageCount)) return cardError("page count");
 
@@ -773,13 +773,13 @@ uint16_t Section::estimatedTotalPages() const {
 }
 
 // Write the LUTs and anchor map into the open tmp .bin, patch the header with the built
-// page count and table offsets, stamp `version` as the commit point, then swap the tmp
-// file over filePath. For SECTION_FILE_PARTIAL_VERSION a watermark trailer
+// page count and table offsets, stamp `state` as the commit point, then swap the tmp
+// file over filePath. For SECTION_STATE_PARTIAL a watermark trailer
 // (bytesConsumed, totalBytes) is appended after the li LUT so a later open can estimate
 // the total page count. The parser must still be alive (anchors are read from it).
 // On failure the tmp is removed and any pre-existing file at filePath is left intact.
-bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsumed, const uint32_t totalBytes) {
-  const bool asPartial = (version == SECTION_FILE_PARTIAL_VERSION);
+bool Section::commitBuildFile(const uint8_t state, const uint32_t bytesConsumed, const uint32_t totalBytes) {
+  const bool asPartial = state == SECTION_STATE_PARTIAL;
 
   const auto failCommit = [this]() {
     // Explicit close() required before remove (member variable, O_RDWR handle).
@@ -864,10 +864,10 @@ bool Section::commitBuildFile(const uint8_t version, const uint32_t bytesConsume
   serialization::writePod(file, paragraphLutOffset);
   serialization::writePod(file, liLutFileOffset);
   serialization::writePod(file, visibleLutFileOffset);
-  // ...then commit by overwriting the sentinel version with the real one. Writing the
-  // version last makes it the commit point: a crash before here leaves version 0.
+  // ...then commit by overwriting the incomplete state with the real one. Writing the
+  // state last makes it the commit point: a crash before here leaves state 0.
   file.seek(0);
-  serialization::writePod(file, version);
+  serialization::writePod(file, state);
   // Explicit close() required: member variable persists beyond function scope
   file.close();
 
@@ -924,7 +924,7 @@ bool Section::finalizeBuild() {
   if (build_ && !build_->lut.empty()) {
     LOG_DBG("SCT", "Chapter spans %u chars over %u pages", build_->lut.back().visibleTextOffset, pageCount);
   }
-  const bool committed = commitBuildFile(SECTION_FILE_VERSION, 0, 0);
+  const bool committed = commitBuildFile(SECTION_STATE_WHOLE, 0, 0);
   build_.reset();
   if (!committed) {
     // commitBuildFile removed filePath before the failed swap, so only pages set aside remain.
@@ -959,7 +959,7 @@ bool Section::suspendBuild() {
     // map is read from it). The incomplete trailing page is intentionally not flushed:
     // only fully laid-out pages are persisted, and the rebuild re-derives the rest.
     const uint32_t consumed = static_cast<uint32_t>(build_->parser->parseBytesConsumed());
-    committed = commitBuildFile(SECTION_FILE_PARTIAL_VERSION, consumed, build_->totalBytes);
+    committed = commitBuildFile(SECTION_STATE_PARTIAL, consumed, build_->totalBytes);
     if (committed) {
       partial_ = true;
       partialPageCount_ = builtPageCount_;
@@ -1055,9 +1055,16 @@ std::unique_ptr<Page> Section::loadPageDuringBuild(const int page, bool* const l
 // During a build only a loaded partial has the layout being built. Any other file here is one that could not be read
 // and may be of other settings, so its page numbers mean nothing.
 bool Section::openCommittedFile(HalFile& f) const {
+  uint8_t state;
+  return openCommittedFile(f, state);
+}
+
+bool Section::openCommittedFile(HalFile& f, uint8_t& state) const {
   if (build_ && !partial_) return false;
   if (!Storage.exists(filePath.c_str())) return false;
-  return Storage.openFileForRead("SCT", filePath, f);
+  if (!Storage.openFileForRead("SCT", filePath, f) || f.size() < HEADER_SIZE) return false;
+  state = readState(f);
+  return state != SECTION_STATE_INCOMPLETE;
 }
 
 std::unique_ptr<Page> Section::loadPageAt(const int page, bool* const lowMemory) const {
@@ -1157,21 +1164,11 @@ std::string Section::getTextFromSectionFile() {
 
 std::optional<uint16_t> Section::getCachedPageCount() const {
   HalFile f;
-  if (!openCommittedFile(f)) {
-    return std::nullopt;
-  }
-
-  const uint32_t fileSize = f.size();
-  if (fileSize < HEADER_SIZE) {
-    return std::nullopt;
-  }
-
+  uint8_t state;
   // Only a finalized section's count is the chapter total; a partial's count is just the
   // suspended build's watermark, which would skew progress mapping. Callers fall back to
   // their own estimates.
-  uint8_t version;
-  serialization::readPod(f, version);
-  if (version != SECTION_FILE_VERSION) {
+  if (!openCommittedFile(f, state) || state != SECTION_STATE_WHOLE) {
     return std::nullopt;
   }
 
@@ -1330,13 +1327,7 @@ std::optional<uint32_t> Section::getVisibleTextOffsetForPage(const int page) con
   }
 
   HalFile f;
-  if (!openCommittedFile(f) || f.size() < HEADER_SIZE) {
-    return std::nullopt;
-  }
-
-  uint8_t version;
-  serialization::readPod(f, version);
-  if (version != SECTION_FILE_VERSION && version != SECTION_FILE_PARTIAL_VERSION) {
+  if (!openCommittedFile(f)) {
     return std::nullopt;
   }
 
@@ -1385,16 +1376,11 @@ std::optional<int> Section::getPageForVisibleTextOffset(const uint32_t offset, c
   }
 
   HalFile f;
-  if (!openCommittedFile(f) || f.size() < HEADER_SIZE) {
+  uint8_t state;
+  if (!openCommittedFile(f, state)) {
     return std::nullopt;
   }
-
-  uint8_t version;
-  serialization::readPod(f, version);
-  if (version != SECTION_FILE_VERSION && version != SECTION_FILE_PARTIAL_VERSION) {
-    return std::nullopt;
-  }
-  const bool partial = version == SECTION_FILE_PARTIAL_VERSION;
+  const bool partial = state == SECTION_STATE_PARTIAL;
 
   f.seek(PAGE_COUNT_SLOT);
   uint16_t count;

@@ -21,6 +21,10 @@
 /** Multiplier the declaration asks for relative to body text; 0 when there is none. */
 float cssFontSizeScale(const CssStyle& style);
 
+// Whether vertical-align makes text superscript. Text aligned to the top is raised only when it is small; a label just
+// below the body size stays ordinary text.
+bool cssIsSuperscript(const CssStyle& style);
+
 /**
  * Font id for a block whose CSS sets font-size, given the reader's base font.
  * Returns 0 ("keep the base font") when the property is unset, when the snapped size is the

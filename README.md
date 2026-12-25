@@ -156,7 +156,7 @@ A wallpaper over the page you were reading. The book shows through. See [Guide �
 - Lists in vertical text show their numbers and bullets above the text of each item, and the item's columns start lower than the text around the list. Kanji and kana numbers (一, 十, 壱拾, い, イ), letters, roman numerals and Greek letters (a, B, IV, β; Greek only with a reader font that has it) are shown where the book asks for them, also in horizontal text. See [Guide §6.3](USER_GUIDE.md#63-japanese-books)
 - Bold kanji and kana from a font with no bold style (the built-in Japanese characters, a `.cpfont` with one style) are drawn thicker instead of regular. See [Guide §6.3](USER_GUIDE.md#63-japanese-books)
 - Tables in vertical text: each row is a column, with a gap between its cells and header cells in bold. See [Guide §6.3](USER_GUIDE.md#63-japanese-books)
-- Links and footnotes work in vertical text too: a line down the left side marks a link, and on a touch device you tap it to follow it. See [Guide: Links and footnotes](USER_GUIDE.md#links-and-footnotes)
+- Links and footnotes work in vertical text too: a line down the left side marks a link, and on a touch device you tap it to follow it. In horizontal and vertical text, a tap on a footnote number shows the note in a panel and you stay on your page. See [Guide: Links and footnotes](USER_GUIDE.md#links-and-footnotes)
 - Translate the selected text from the touch selection bar
 - Optimize EPUB on upload: splits single-file novels into chapters and fits images to the screen
 - Updating an EPUB, TXT or Markdown book keeps your place: upload or copy a new version under the same file name

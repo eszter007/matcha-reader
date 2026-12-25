@@ -2,11 +2,18 @@
 
 #include <Epub.h>
 #include <Epub/ChapterHtml.h>
+#include <Epub/EpubLink.h>
+#include <Epub/ParserRules.h>
+#include <Epub/VisibleTextUtils.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <expat.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstring>
+#include <iterator>
+#include <string_view>
 
 namespace {
 
@@ -26,42 +33,82 @@ struct ExtractState {
   size_t maxBytes = 0;
   int depth = 0;
   int captureDepth = -1;  // -1 = not collecting
+  int skipDepth = -1;     // depth of the open element left out of the note, -1 = none
+  bool skipped = false;   // something was left out
   bool done = false;
   bool lastWasSpace = true;  // collapse whitespace runs; also trims leading space
   XML_Parser parser = nullptr;
 
   bool collecting() const { return captureDepth >= 0 && !done; }
+  void addSpace() {
+    if (!lastWasSpace) out->push_back(' ');
+    lastWasSpace = true;
+  }
 };
 
-const char* getAttr(const char** atts, const char* name) {
-  if (!atts) return nullptr;
-  for (int i = 0; atts[i]; i += 2) {
-    if (strcasecmp(atts[i], name) == 0) return atts[i + 1];
+// Paragraphs, list items and line breaks are lines of their own in the book.
+bool separatesText(const char* name) {
+  return parser_rules::isTagIn(name, parser_rules::BLOCK_TAGS) ||
+         parser_rules::isTagIn(name, parser_rules::HEADER_TAGS);
+}
+
+// Elements that hold one whole note, however short.
+bool holdsWholeNote(const char* name) { return strcasecmp(name, "li") == 0 || strcasecmp(name, "aside") == 0; }
+
+// Not only what stood around a number that was left out: ".", "[]" or "［］".
+bool hasWords(std::string_view text) {
+  static constexpr std::string_view WIDE_MARKS[] = {"［", "］", "（", "）", "〔", "〕", "【",
+                                                    "】", "　", "．", "。", "、", "：", "\xC2\xA0"};
+  while (!text.empty()) {
+    const auto first = static_cast<unsigned char>(text[0]);
+    size_t skip = 1;
+    if (first >= 0x80) {
+      const auto* const it = std::find_if(std::begin(WIDE_MARKS), std::end(WIDE_MARKS),
+                                          [text](const std::string_view m) { return text.substr(0, m.size()) == m; });
+      if (it == std::end(WIDE_MARKS)) return true;
+      skip = it->size();
+    } else if (std::isalnum(first)) {
+      return true;
+    }
+    text.remove_prefix(skip);
   }
-  return nullptr;
+  return false;
 }
 
 void XMLCALL startElement(void* userData, const char* name, const char** atts) {
   auto* st = static_cast<ExtractState*>(userData);
+  if (st->collecting() && st->skipDepth < 0) {
+    if (separatesText(name)) st->addSpace();
+    // The panel's title is the number of the note, and the way back is its Back button.
+    if (VisibleTextUtils::skipsSubtree(atts) || epub_link::isBacklink(atts)) {
+      st->skipDepth = st->depth;
+      st->skipped = true;
+    }
+  }
   if (!st->collecting() && !st->done && st->captureDepth < 0) {
     if (st->anchor[0] == '\0') {
       if (strcasecmp(name, "body") == 0) st->captureDepth = st->depth;
     } else {
-      const char* id = getAttr(atts, "id");
+      const char* id = parser_rules::attribute(atts, "id");
       if (id && strcmp(id, st->anchor) == 0) st->captureDepth = st->depth;
     }
   }
   st->depth++;
 }
 
-void XMLCALL endElement(void* userData, const char* /*name*/) {
+void XMLCALL endElement(void* userData, const char* name) {
   auto* st = static_cast<ExtractState*>(userData);
   st->depth--;
+  if (st->skipDepth == st->depth) st->skipDepth = -1;
+  if (st->collecting() && separatesText(name)) st->addSpace();
   if (st->collecting() && st->depth == st->captureDepth) {
     // Anchor on an empty inline marker (<a id="x"/> before the note body): almost no text was
     // inside the anchored element itself -- widen the capture to the enclosing block so the
     // note text that FOLLOWS the marker is collected instead of returning an empty panel.
-    if (st->out->size() < 8 && st->captureDepth > 0) {
+    // Text next to a number that was left out is the note, however short.
+    const bool wholeNote = hasWords(*st->out) && (st->skipped || holdsWholeNote(name));
+    const bool endsInSpace = !st->out->empty() && st->out->back() == ' ';
+    if (st->out->size() - endsInSpace < 8 && st->captureDepth > 0 && !wholeNote) {
       st->captureDepth--;
       return;
     }
@@ -72,14 +119,11 @@ void XMLCALL endElement(void* userData, const char* /*name*/) {
 
 void XMLCALL characterData(void* userData, const char* s, const int len) {
   auto* st = static_cast<ExtractState*>(userData);
-  if (!st->collecting()) return;
+  if (!st->collecting() || st->skipDepth >= 0) return;
   for (int i = 0; i < len; i++) {
     const char c = s[i];
     if (c == '\n' || c == '\r' || c == '\t' || c == ' ') {
-      if (!st->lastWasSpace) {
-        st->out->push_back(' ');
-        st->lastWasSpace = true;
-      }
+      st->addSpace();
       continue;
     }
     st->out->push_back(c);

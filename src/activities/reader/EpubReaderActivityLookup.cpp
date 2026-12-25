@@ -725,20 +725,23 @@ void EpubReaderActivity::toggleFootnotes() {
   }
 }
 
-void EpubReaderActivity::openFootnotesPanel() {
+bool EpubReaderActivity::openFootnotesPanel(const char* href) {
   // The render task replaces the chapter and the page's footnotes.
   RenderLock lock;
   refreshSectionFootnotesIfBuilt();
   // Prefer the chapter-wide list (section file v32+); fall back to the current page's own
   // footnotes for sections built by older firmware. The panel opens at the footnote nearest
   // the current page: the first one ON the page, else the most recently passed one.
-  const int startIndex = pageLinks_.buildPanelList(shownPage(0));
-  if (startIndex < 0) return;
+  const int startIndex = pageLinks_.buildPanelList(shownPage(0), href);
+  if (startIndex < 0) return false;
   lock.unlock();
 
   auto footnotes = makeUniqueNoThrow<EpubReaderFootnotesActivity>(renderer, mappedInput, pageLinks_.panelList(),
                                                                   epub.get(), currentSpineIndex, startIndex);
-  if (!footnotes) return showLowMemory();
+  if (!footnotes) {
+    if (!href) showLowMemory();
+    return false;
+  }
   footnotes->setPageTurnReversed(useReversedPageTurn());
   startActivityForResult(std::move(footnotes), [this](const ActivityResult& result) {
     if (!result.isCancelled) {
@@ -747,6 +750,7 @@ void EpubReaderActivity::openFootnotesPanel() {
     }
     requestUpdate();
   });
+  return true;
 }
 
 sentencemining::BookContext EpubReaderActivity::lookupContext(std::string nextPageText, std::string language,

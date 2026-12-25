@@ -764,12 +764,16 @@ uint8_t ParsedText::addLinkTarget(const char* href) {
       linkTargets.size() >= UINT8_MAX) {
     return 0;
   }
-  linkTargets.emplace_back(href);
+  linkTargets.push_back({href});
   return static_cast<uint8_t>(linkTargets.size());
 }
 
 bool ParsedText::linkTargetMatches(const uint8_t linkId, const char* href) const {
-  return linkId > 0 && linkId <= linkTargets.size() && href && linkTargets[linkId - 1] == href;
+  return linkId > 0 && linkId <= linkTargets.size() && href && linkTargets[linkId - 1].href == href;
+}
+
+void ParsedText::markNoteLink(const uint8_t linkId) {
+  if (linkId > 0 && linkId <= linkTargets.size()) linkTargets[linkId - 1].note = true;
 }
 
 void ParsedText::setRubyForWordAt(size_t index, const std::string& ruby) {
@@ -2288,11 +2292,12 @@ void ParsedText::collectLineLinks(LineLayout& line) const {
     if (spanIndex == line.linkIds.size()) {
       line.links.emplace_back();
       auto& span = line.links.back();
-      strncpy(span.href, linkTargets[linkId - 1].c_str(), sizeof(span.href) - 1);
+      strncpy(span.href, linkTargets[linkId - 1].href.c_str(), sizeof(span.href) - 1);
       span.href[sizeof(span.href) - 1] = '\0';
       span.x = line.xPos[i];
       span.width = static_cast<int16_t>(width);
       span.topLift = static_cast<int16_t>(topLift);
+      span.note = linkTargets[linkId - 1].note;
       line.linkIds.push_back(linkId);
     } else {
       auto& span = line.links[spanIndex];

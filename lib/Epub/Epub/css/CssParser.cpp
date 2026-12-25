@@ -1226,6 +1226,10 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     } else if (iequalsAscii(value, "sub")) {
       style.verticalAlign = CssVerticalAlign::Sub;
       style.defined.verticalAlign = 1;
+    } else if (const std::string_view align = stripTrailingImportant(value);
+               iequalsAscii(align, "top") || iequalsAscii(align, "text-top")) {
+      style.verticalAlign = CssVerticalAlign::Top;
+      style.defined.verticalAlign = 1;
     } else {
       // Numeric offsets: publishers commonly write footnote references as
       // ".apnb { vertical-align: 70%; font-size: 60% }" instead of the super/sub keywords.

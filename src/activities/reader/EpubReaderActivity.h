@@ -657,7 +657,8 @@ class EpubReaderActivity final : public ReaderActivity {
 
   // Footnote navigation
   void navigateToHref(const std::string& href, bool savePosition = false);
-  void openFootnotesPanel();
+  // Opens at the note with target `href`, else at the one nearest the page. False when there is nothing to show.
+  bool openFootnotesPanel(const char* href = nullptr);
   // Opens the footnotes, or goes back to the reference when a footnote is open.
   void toggleFootnotes();
   void openWordLookupPanel(bool pageOnScreen, int lookupAtX = -1, int lookupAtY = -1,
