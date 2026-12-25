@@ -227,7 +227,8 @@ struct ParagraphSink {
   // (RubyRun::linkId), 0 when the link is not kept.
   virtual uint8_t onLinkStart(const char* /*href*/, uint32_t /*visibleTextOffset*/) { return 0; }
   virtual void onLinkText(const char* /*s*/, int /*len*/) {}
-  virtual void onLinkEnd(const epub_link::NoteLink& /*link*/) {}
+  // Returns NoteLink::isWayBack().
+  virtual bool onLinkEnd(const epub_link::NoteLink& /*link*/) { return false; }
 };
 
 struct TextExtractor final : ChapterHtmlReader::Handler {
@@ -266,7 +267,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   bool lineHasNbsp = false;
   bool lineHasText = false;
   bool paragraphHasText = false;
-  bool lineHasPrint = false;  // text other than full-width spaces
+  bool lineHasPrint = false;  // text other than full-width spaces and links back
   void noteText(const bool prints = true) {
     lineHasText = paragraphHasText = cellHasText = true;
     lineHasPrint = lineHasPrint || prints;
@@ -1203,7 +1204,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     closeWhiteSpaceAt(reader.depth());
     if (linkDepth >= 0 && linkDepth == reader.depth()) {
       flushCurrentTextAtLink();
-      if (linkId != 0) sink->onLinkEnd(noteLink);
+      if (linkId != 0 && sink->onLinkEnd(noteLink)) lineHasPrint = false;
       linkId = 0;
       linkDepth = -1;
     }
@@ -1315,7 +1316,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       beginTextRunIfEmpty(offset);
       currentText.append(resolved);
       if (resolved != " ") {
-        noteText();
+        noteText(epub_link::printsText(resolved));
       } else if (reader.insideBody()) {
         lineHasNbsp = true;
       }
@@ -1756,11 +1757,12 @@ struct LayoutPageSink final : ParagraphSink {
     PendingLink& pending = pendingLinks.back();
     pending.labelLen = epub_link::appendLabel(pending.link.entry.number, pending.labelLen, s, len);
   }
-  void onLinkEnd(const epub_link::NoteLink& link) override {
-    if (pendingLinks.empty()) return;
+  bool onLinkEnd(const epub_link::NoteLink& link) override {
+    if (pendingLinks.empty()) return false;
     VerticalPageLink& last = pendingLinks.back().link;
     epub_link::trimLabel(last.entry.number);
     last.note = link.isNote(last.entry.href, last.entry.number);
+    return link.isWayBack(last.entry.href, last.entry.number);
   }
 
   // Gives a finished page the links its characters are in, and forgets the links that end before it.

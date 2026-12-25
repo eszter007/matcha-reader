@@ -974,8 +974,8 @@ TEST_F(VerticalChapter, TheStartOfALineTellsAWayBackFromANote) {
   std::string ruby;
   for (int i = 0; i < 48; i++) ruby += "<ruby>漢<rt>か</rt></ruby>";
   build(
-      "<p><a href=\"c.xhtml#a\">[1]</a>一<br/><a href=\"c.xhtml#b\">[2]</a>二</p><p>　<a "
-      "href=\"c.xhtml#e\">※5</a>　二</p><p>" +
+      "<p><a href=\"c.xhtml#a\">[1]</a>一<br/><a href=\"c.xhtml#b\">[2]</a>二</p><p>&uarr;　<a "
+      "href=\"c.xhtml#e\">※5</a>、<a href=\"c.xhtml#f\">※6</a>　二<a href=\"n.xhtml#g\">※7</a></p><p>" +
           ruby + "<a class=\"n\" href=\"n.xhtml#c\">3</a>文<a href=\"n.xhtml#d\">[4] </a></p>",
       ".n{vertical-align:super}");
   std::string notes;
@@ -983,7 +983,7 @@ TEST_F(VerticalChapter, TheStartOfALineTellsAWayBackFromANote) {
     for (const auto& link : section->getPage(page)->links)
       notes += link.entry.number + std::string(link.note ? "n " : " ");
   }
-  EXPECT_EQ(notes, "1 2 ※5 3n 4n ");
+  EXPECT_EQ(notes, "1 2 ※5 ※6 ※7n 3n 4n ");
 }
 
 // One card error in a page record must not pass as a page with other text.

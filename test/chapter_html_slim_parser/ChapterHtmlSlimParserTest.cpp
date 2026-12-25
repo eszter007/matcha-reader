@@ -2513,12 +2513,26 @@ TEST_F(ChapterWidowOrphanTest, AWayBackInAListIsNotANote) {
   close("p");
   close("li");
   close("ol");
+  open("p");  // two ways back, then a reference
+  text("^ ");
+  open("sup");
+  link("a");
+  text(", ");
+  link("b");
+  close("sup");
+  text(" note");
+  link("[4]");
+  close("p");
+  open("p");  // another link at the start
+  link("Chapter");
+  link("[5]");
+  close("p");
   finish();
   std::vector<bool> notes;
   for (const auto& page : pageObjects) {
     for (const auto& l : page->links) notes.push_back(l.note);
   }
-  EXPECT_EQ(notes, (std::vector<bool>{false, true, false}));
+  EXPECT_EQ(notes, (std::vector<bool>{false, true, false, false, false, true, false, true}));
 }
 
 // A link higher up the page does not block carrying the plain lines below it, and its rectangle
