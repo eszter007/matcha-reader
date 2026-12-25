@@ -27,11 +27,11 @@ page 0 paragraph=5 item=0 text=0
   line 0,468
     ¶14:In@326+2  50:side@328+4/u  104:a@332+1  127:word.@334+5  206:nested@340+6/u  294:styles@347+6/iu
   link 98,0 19x38 notes.xhtml#n1
-  link 374,0 44x38 notes.xhtml#n2
-  link 86,29 6x48 notes.xhtml#n3
+  link 374,0 44x38 notes.xhtml#n2 note
+  link 86,29 6x48 notes.xhtml#n3 note
   link 213,39 8x38 #n4
   link 245,39 19x38 #n5
-  link 315,29 4x48 #n6
+  link 315,29 4x48 #n6 note
   link 225,78 63x38 #b
   link 299,78 60x38 #l
   link 367,78 72x38 #i

@@ -61,7 +61,7 @@ methods = "".join(
         "void EpubReaderActivity::handleHorizontalPageReadFailure(",
         "bool EpubReaderActivity::suspendSectionBuild()",
         "bool EpubReaderActivity::refreshSectionFootnotesIfBuilt()",
-        "void EpubReaderActivity::openFootnotesPanel()",
+        "bool EpubReaderActivity::openFootnotesPanel(",
         "int EpubReaderActivity::currentTocIndex() const",
         "bool EpubReaderActivity::stepImageRefine()",
         "void EpubReaderActivity::stepVerticalBuild()",
@@ -206,6 +206,7 @@ struct ChapterPosition {
 };
 struct PageLink {
   char href[FOOTNOTE_HREF_LEN] = "notes.xhtml#a";
+  bool note = false;
 };
 const PageLink* linkAtPoint(const std::vector<PageLink>& links, int, int, int, int) {
   assert(linkLocks > 0);
@@ -273,8 +274,8 @@ struct ReaderPageLinks {
     return !chapterNotes.empty();
   }
   const std::vector<FootnoteEntry>& panelList() const { return panelNotes; }
-  bool hrefAt(int x, int y, char (&out)[FOOTNOTE_HREF_LEN]) const;
-  int buildPanelList(int shownPage);
+  bool hrefAt(int x, int y, char (&out)[FOOTNOTE_HREF_LEN], bool& note) const;
+  int buildPanelList(int shownPage, const char* href = nullptr);
 };
 struct VerticalPage {};
 struct PageTextExtractor {
@@ -818,7 +819,7 @@ struct EpubReaderActivity : Activity {
   std::atomic<bool> chapterChanging{false};
   bool turnWhileLoading(bool isForwardTurn);
   bool refreshSectionFootnotesIfBuilt();
-  void openFootnotesPanel();
+  bool openFootnotesPanel(const char* href = nullptr);
   int currentTocIndex() const;
   bool stepImageRefine();
   void stepVerticalBuild();

@@ -354,6 +354,36 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, expectedHref));
 }
 
+TEST_F(ChapterHtmlSlimParserTest, TextAlignedToTheTopIsSuperscriptOnlyWhenSmall) {
+  const auto isRaised = [&](const char* style) {
+    const XML_Char* attributes[] = {"href", "#note", "style", style, nullptr};
+    ChapterHtmlReader::startElement(&parser.reader_, "a", attributes);
+    ChapterHtmlReader::characterData(&parser.reader_, "1", 1);
+    ChapterHtmlReader::endElement(&parser.reader_, "a");
+    return EpdFontFamily::isSup(parser.currentTextBlock->getWordStyleAt(parser.currentTextBlock->size() - 1));
+  };
+  EXPECT_TRUE(isRaised("vertical-align: text-top; font-size: 0.8em"));
+  EXPECT_TRUE(isRaised("font-size: 70%; vertical-align: top !important"));
+  EXPECT_TRUE(isRaised("vertical-align: top; font-size: small"));
+  EXPECT_FALSE(isRaised("vertical-align: text-top"));
+  EXPECT_FALSE(isRaised("vertical-align: top; font-size: 0.95em"));
+  EXPECT_FALSE(isRaised("vertical-align: top; font-size: 3em"));
+}
+
+TEST_F(ChapterHtmlSlimParserTest, MarksReferencesToNotes) {
+  const auto isNote = [&](std::vector<const XML_Char*> attributes, const char* text) {
+    attributes.insert(attributes.end(), {"href", "#note", nullptr});
+    ChapterHtmlReader::startElement(&parser.reader_, "a", attributes.data());
+    ChapterHtmlReader::characterData(&parser.reader_, text, static_cast<int>(strlen(text)));
+    ChapterHtmlReader::endElement(&parser.reader_, "a");
+    return parser.currentTextBlock->linkTargets.back().note;
+  };
+  EXPECT_TRUE(isNote({"epub:type", "noteref"}, "1"));
+  EXPECT_FALSE(isNote({}, "2"));
+  EXPECT_TRUE(isNote({}, "[3]"));
+  EXPECT_TRUE(isNote({"style", "vertical-align: super"}, "4"));
+}
+
 // Link text split across character-data calls keeps its inner space; brackets and outer
 // whitespace are trimmed across the pieces.
 TEST_F(ChapterHtmlSlimParserTest, FootnoteLabelKeepsSpacesAcrossTextPieces) {
@@ -2458,6 +2488,37 @@ TEST_F(ChapterWidowOrphanTest, OrphanWithFootnoteLinkIsNotCarried) {
   EXPECT_EQ(pageObjects[1]->footnotes.size(), 0u);
   ASSERT_EQ(parser->sectionFootnoteData.size(), 1u);
   EXPECT_EQ(parser->sectionFootnoteData[0].first, 0);  // recorded on the page its anchor is on
+}
+
+// The way back in front of a note stands behind the marker of its list item only.
+TEST_F(ChapterWidowOrphanTest, AWayBackInAListIsNotANote) {
+  makeParser("", FIVE_LINES);
+  const auto link = [&](const char* label) {
+    const XML_Char* attributes[] = {"href", "chapter.xhtml#r1", nullptr};
+    ChapterHtmlReader::startElement(&parser->reader_, "a", attributes);
+    text(label);
+    close("a");
+  };
+  open("ol");
+  open("li");
+  link("[1]");
+  text(" note");
+  link("[2]");
+  close("li");
+  open("li");
+  open("p");
+  text("\xE3\x80\x80[");
+  link("[3]");
+  text(" note");
+  close("p");
+  close("li");
+  close("ol");
+  finish();
+  std::vector<bool> notes;
+  for (const auto& page : pageObjects) {
+    for (const auto& l : page->links) notes.push_back(l.note);
+  }
+  EXPECT_EQ(notes, (std::vector<bool>{false, true, false}));
 }
 
 // A link higher up the page does not block carrying the plain lines below it, and its rectangle

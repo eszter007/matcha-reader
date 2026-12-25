@@ -223,7 +223,7 @@ std::string dumpPage(const Page& page, const std::string& folder) {
     }
   }
   for (const auto& link : page.links) {
-    add(out, "  link %d,%d %dx%d %s\n", link.x, link.y, link.width, link.height, link.href);
+    add(out, "  link %d,%d %dx%d %s%s\n", link.x, link.y, link.width, link.height, link.href, link.note ? " note" : "");
   }
   for (const auto& note : page.footnotes) add(out, "  note \"%s\" %s\n", note.number, note.href.c_str());
   return out;

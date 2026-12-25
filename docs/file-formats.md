@@ -143,6 +143,17 @@ when the memory runs out or a card read fails.
 
 ## `section.bin`
 
+### Version 143 (fork numbering)
+
+`PageLink` ends with a new byte, `note`: 1 when the link is a reference to a footnote, else 0. A tap on such a link
+shows the note in the footnote panel. Text with `vertical-align: top` or `text-top` and a font size of 0.85 em or less
+is superscript. Cached pages are rebuilt.
+
+The file now starts with a state byte: 255 for a whole chapter, 141 for a build that stopped early, 0 for a build that
+was cut off. The version follows it as the first header value. Before, the first byte was the version, or 282 minus the
+version for a build that stopped early. Each number was then used twice: such a file of version 139 started with 143.
+The values 141 and 255 were never used, so no older file is read as a new one, whatever the next version is.
+
 ### Version 140 (fork numbering)
 
 Bit 3 of the TextBlock flags byte marks a line without a reading guideline: the text of an `h1` to `h6` and of table
@@ -632,9 +643,9 @@ import std.mem;
 import std.string;
 import std.core;
 
-// PARTIAL_VERSION comes first: ImHex expands macros in the order they are defined.
-#define PARTIAL_VERSION (0xFE - (EXPECTED_VERSION - 28))
-#define EXPECTED_VERSION 140
+#define STATE_WHOLE 255
+#define STATE_PARTIAL 141
+#define EXPECTED_VERSION 143
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -820,6 +831,7 @@ struct PageLink {
     s16 y;
     s16 width;
     s16 height;
+    u8 note;
 };
 
 struct Page {
@@ -854,8 +866,9 @@ struct ParagraphLut {
 };
 
 struct SectionBin {
-    u8 version [[comment("PARTIAL_VERSION: the build stopped early. 0: the build was cut off")]];
-    if (version != EXPECTED_VERSION && version != PARTIAL_VERSION) {
+    u8 state [[comment("STATE_PARTIAL: the build stopped early. 0: the build was cut off")]];
+    u8 version;
+    if (version != EXPECTED_VERSION || (state != STATE_WHOLE && state != STATE_PARTIAL)) {
         std::error(std::format("Unsupported version: {} (expected {})", version, EXPECTED_VERSION));
     }
 
@@ -894,7 +907,7 @@ struct SectionBin {
     u32 visibleChars @ visibleTextLutOffset - 8 [[comment("Chapter text length, 0 in a partial file")]];
     u32 readableChars @ visibleTextLutOffset - 4;
     u32 visibleTextOffset[pageCount] @ visibleTextLutOffset;
-    if (version == PARTIAL_VERSION) {
+    if (state == STATE_PARTIAL) {
         u32 bytesConsumed @ visibleTextLutOffset + pageCount * 4;
         u32 totalBytes @ visibleTextLutOffset + pageCount * 4 + 4;
     }
@@ -930,6 +943,11 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 183
+
+A link record has a new byte after `continued`, `note`, with the same meaning as in horizontal text (`section.bin`
+version 143). Cached chapters are laid out again.
 
 ### Version 182
 

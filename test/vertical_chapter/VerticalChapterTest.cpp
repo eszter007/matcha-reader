@@ -957,6 +957,35 @@ std::string pageDump(const VerticalPage& page) {
   return out;
 }
 
+// The mark of a note reference is read back from the page record.
+TEST_F(VerticalChapter, MarksReferencesToNotes) {
+  build(
+      "<p>前<a href=\"n.xhtml#a\">先</a>文<a epub:type=\"noteref\" href=\"n.xhtml#b\">一</a>文<sup>"
+      "<a href=\"n.xhtml#c\">2</a></sup>文<a href=\"n.xhtml#d\"><sup>3</sup></a>文<a href=\"n.xhtml#e\">※４</a>文"
+      "<a href=\"n.xhtml#f\">5</a></p><p><sup><a href=\"c.xhtml#g\">6</a></sup>注</p>",
+      "");
+  const auto& links = section->getPage(0)->links;
+  ASSERT_EQ(links.size(), 7u);
+  const bool expected[] = {false, true, true, true, true, false, false};
+  for (size_t i = 0; i < links.size(); i++) EXPECT_EQ(links[i].note, expected[i]) << links[i].entry.href;
+}
+
+TEST_F(VerticalChapter, TheStartOfALineTellsAWayBackFromANote) {
+  std::string ruby;
+  for (int i = 0; i < 48; i++) ruby += "<ruby>漢<rt>か</rt></ruby>";
+  build(
+      "<p><a href=\"c.xhtml#a\">[1]</a>一<br/><a href=\"c.xhtml#b\">[2]</a>二</p><p>　<a "
+      "href=\"c.xhtml#e\">※5</a>　二</p><p>" +
+          ruby + "<a class=\"n\" href=\"n.xhtml#c\">3</a>文<a href=\"n.xhtml#d\">[4] </a></p>",
+      ".n{vertical-align:super}");
+  std::string notes;
+  for (int page = 0; page < section->pageCount; page++) {
+    for (const auto& link : section->getPage(page)->links)
+      notes += link.entry.number + std::string(link.note ? "n " : " ");
+  }
+  EXPECT_EQ(notes, "1 2 ※5 3n 4n ");
+}
+
 // One card error in a page record must not pass as a page with other text.
 TEST_F(VerticalChapter, ACardErrorInsideAPageIsNotAPage) {
   build(

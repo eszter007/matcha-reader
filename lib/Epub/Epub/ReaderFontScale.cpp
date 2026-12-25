@@ -104,6 +104,14 @@ float cssFontSizeScale(const CssStyle& style) {
   return std::clamp(scale, MIN_SCALE, MAX_SCALE);
 }
 
+bool cssIsSuperscript(const CssStyle& style) {
+  if (!style.hasVerticalAlign()) return false;
+  if (style.verticalAlign != CssVerticalAlign::Top) return style.verticalAlign == CssVerticalAlign::Super;
+  constexpr float MAX_RAISED_SCALE = 0.85f;
+  const float scale = cssFontSizeScale(style);
+  return scale > 0 && scale <= MAX_RAISED_SCALE;
+}
+
 uint8_t cssLineHeightPercent(const CssStyle& style) {
   if (!style.hasLineHeight()) return 0;
 

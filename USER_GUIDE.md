@@ -765,8 +765,8 @@ The rows are grouped by the control they change. Each one is described further d
   - **Next Page**: while reading, turns to the next page. Hold the button to switch off.
   - **Sleep**: puts the device to sleep.
   - **Refresh Screen**: a full refresh that clears ghosting.
-  - **Links and footnotes**: while reading, opens the page's links and footnotes. With only one on the page, it
-    jumps straight there. Press again to choose an entry, and once more to return to your page.
+  - **Links and footnotes**: while reading, opens the chapter's links and footnotes in a panel, at the one
+    nearest to your page. Press again to go to that note, and once more to return to your page.
   - **Word Lookup**: while reading, the first press starts word selection, the second looks up the word, and the
     next closes the definition.
   - **Create Clipping**: while reading, starts selecting a clipping.
@@ -817,7 +817,7 @@ The rows are grouped by the control they change. Each one is described further d
 
 - **Tap to look up** (no setting of its own): When no tap zone turns pages, or **Touch Reader Controls** is off, a
   short tap on a word looks it up, and holding a word starts a clipping that you drag out with your finger. With **Touch
-  Reader Controls** on, tapping a link still follows it, and a cell with another action, such as **Bookmarks**, does
+  Reader Controls** on, tapping a link still follows it (a footnote number shows its note in a panel), and a cell with another action, such as **Bookmarks**, does
   that action. In a **Reader Menu** cell, tapping empty space opens the menu. A tap up to a line away from text looks
   up the nearest word, so a slightly missed word does not open the menu. In manga, holding inside a speech bubble still looks up
   the text.
@@ -1230,11 +1230,15 @@ A large image gets a page to itself. If it is wider than it is tall, it is turne
 
 ### Links and footnotes
 
-Books can link to other places in the same book: chapter links, cross-references and footnotes. These links are underlined. In vertical text the line runs down the left side of the link. On a touch device, tap a link to follow it. Press **Back** to return to where you were. When a button is set to **Footnotes**, pressing it again after following a link also takes you back.
+Books can link to other places in the same book: chapter links, cross-references and footnotes. These links are underlined. In vertical text the line runs down the left side of the link. On a touch device, tap a link to follow it, and press **Back** to return to where you were. A tap on a footnote number is different: the note opens in a small panel and you stay on your page. When a button is set to **Links and footnotes**, pressing it again after following a link also takes you back.
 
 The book remembers your way back. If the device goes to sleep, or you close the book after following a link, it reopens on the page you were reading, and **Back** still takes you to the link. It keeps up to three of these return points.
 
-To read footnotes without leaving the page, choose **Links and footnotes** in the Reader Menu. You can also set the Power button or a side button to **Footnotes**. The notes open in a small panel on top of the page, starting at the note closest to where you are. The bottom of the panel shows which note you are on, e.g. `2/3`.
+To read footnotes without leaving the page, tap a footnote number on a touch device, or choose **Links and footnotes** in the Reader Menu. You can also set the Power button or a side button to **Links and footnotes**. The notes open in a small panel on top of the page, starting at the note you tapped or the one closest to where you are.
+
+The reader recognises a footnote number when the book marks it as one, when it is superscript, or when it looks like `[1]`, `*` or `※1`. A number at the start of a line is an ordinary link unless the book marks it as a footnote: there it usually leads from a note back to the text. Other links, for example in a table of contents, still go to their page.
+
+The panel shows every link of the chapter in order. The bottom of the panel shows which note you are on, e.g. `2/3`.
 
 The panel uses the same buttons as the dictionary panels (see [6.1](#61-word-lookup)):
 

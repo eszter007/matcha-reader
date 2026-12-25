@@ -35,8 +35,9 @@ class ReaderPageLinks {
   // Lines beside the links of a vertical page.
   void draw(const VerticalPage& page, int fontId, int marginTop, int marginLeft) const;
 
-  // Target of the link at a screen point. Any task, without the render lock.
-  bool hrefAt(int x, int y, char (&out)[FOOTNOTE_HREF_LEN]) const;
+  // Target of the link at a screen point, and whether it is a reference to a footnote. Any task, without the render
+  // lock.
+  bool hrefAt(int x, int y, char (&out)[FOOTNOTE_HREF_LEN], bool& note) const;
   // Margins of the page taken or collected last.
   int marginTop() const { return linkMarginTop; }
   int marginLeft() const { return linkMarginLeft; }
@@ -47,8 +48,9 @@ class ReaderPageLinks {
 
   // Fills panelList() with the chapter's footnotes, or the page's when the chapter has no list. Returns
   // the entry to open at: the first one on `shownPage`, else the last one before it, else the first.
-  // -1 when there are none or no memory for them.
-  int buildPanelList(int shownPage);
+  // -1 when there are none or no memory for them. With `href`, the entry with that target, which is added when the
+  // list does not have it.
+  int buildPanelList(int shownPage, const char* href = nullptr);
   // Kept until the next buildPanelList() or release(): the panel holds a reference to it.
   const std::vector<FootnoteEntry>& panelList() const { return panelNotes; }
 

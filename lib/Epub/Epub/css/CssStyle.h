@@ -81,7 +81,8 @@ enum class CssDisplay : uint8_t { Block = 0, None = 1, InlineBlock = 2 };
 enum class CssBorderLineStyle : uint8_t { Solid = 0, Dotted = 1, Dashed = 2, Double = 3 };
 
 // Vertical alignment options for inline elements (e.g. superscript/subscript)
-enum class CssVerticalAlign : uint8_t { Baseline = 0, Super = 1, Sub = 2 };
+// Top is `top` and `text-top`: they raise text only when it is smaller than the text around it.
+enum class CssVerticalAlign : uint8_t { Baseline = 0, Super = 1, Sub = 2, Top = 3 };
 
 // text-emphasis-style (JP bouten/圏点). Fill x shape collapsed into one enum;
 // "none" resets an inherited mark. Parsed from text-emphasis(-style) and the

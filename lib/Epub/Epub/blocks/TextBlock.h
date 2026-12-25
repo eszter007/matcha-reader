@@ -67,6 +67,7 @@ class TextBlock final : public Block {
     int16_t x;
     int16_t width;
     int16_t topLift;
+    bool note;  // a reference to a footnote
   };
 
   // The enlarged `::first-letter` of a drop cap paragraph, carried by that paragraph's FIRST

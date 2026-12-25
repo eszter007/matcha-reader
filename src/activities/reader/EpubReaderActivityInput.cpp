@@ -314,9 +314,11 @@ bool EpubReaderActivity::followTappedLink() {
     return false;
   }
   char href[FOOTNOTE_HREF_LEN];
-  if (!pageLinks_.hrefAt(touchX, touchY, href)) return false;
-  navigateToHref(href, true);
+  bool note = false;
+  if (!pageLinks_.hrefAt(touchX, touchY, href, note)) return false;
   haptic_feedback::touchAction();
+  // Without memory for the panel, the tap goes to the note.
+  if (!note || !openFootnotesPanel(href)) navigateToHref(href, true);
   return true;
 }
 

@@ -74,6 +74,7 @@ class Section final : public PagedChapter {
   // Opens the committed section file for the read-only probes, quietly when it is absent.
   // See the definition: a missing file is expected there, and the SDK logs unconditionally.
   bool openCommittedFile(HalFile& f) const;
+  bool openCommittedFile(HalFile& f, uint8_t& state) const;
   // The same, with where its anchor table is.
   bool openAnchorTable(HalFile& f, uint32_t& offset) const;
 
@@ -92,8 +93,8 @@ class Section final : public PagedChapter {
   bool finalizeBuild();
   bool beginBuild(const ReaderRenderSpec& spec, const std::function<void()>& popupFn);
   // Write the LUTs/anchor map (and, for a partial, the watermark trailer), patch the
-  // header, stamp the version byte, and swap the tmp .bin over filePath.
-  bool commitBuildFile(uint8_t version, uint32_t bytesConsumed, uint32_t totalBytes);
+  // header, stamp the state byte, and swap the tmp .bin over filePath.
+  bool commitBuildFile(uint8_t state, uint32_t bytesConsumed, uint32_t totalBytes);
   // Builds write here and are swapped over filePath only on commit, so a prior
   // partial/finalized file stays readable while a rebuild is in progress.
   std::string binTmpPath() const { return filePath + ".part"; }
