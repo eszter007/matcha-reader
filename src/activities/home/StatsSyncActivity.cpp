@@ -177,9 +177,9 @@ void StatsSyncActivity::render(RenderLock&&) {
   const int midY = renderer.getScreenHeight() / 2;
   renderer.clearScreen();
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight},
-                 syncClock                    ? tr(STR_SYNC_STATS_CLOCK)
-                 : origin == Origin::Insights ? tr(STR_REFRESH_STATS)
-                                              : tr(STR_SYNC_STATS));
+                 origin == Origin::Insights ? tr(STR_REFRESH_STATS)
+                 : syncClock                ? tr(STR_SYNC_STATS_CLOCK)
+                                            : tr(STR_SYNC_STATS));
   switch (state) {
     case SYNCING:
       if (bookTotal > 0) {
