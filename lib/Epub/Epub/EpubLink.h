@@ -17,10 +17,8 @@ namespace epub_link {
 inline bool isInternal(const char* href) {
   if (!href || href[0] == '\0') return false;
   static constexpr const char* EXTERNAL_SCHEMES[] = {"http://", "https://", "mailto:", "ftp://", "tel:", "javascript:"};
-  for (const char* scheme : EXTERNAL_SCHEMES) {
-    if (strncmp(href, scheme, strlen(scheme)) == 0) return false;
-  }
-  return true;
+  return std::none_of(std::begin(EXTERNAL_SCHEMES), std::end(EXTERNAL_SCHEMES),
+                      [href](const char* scheme) { return strncmp(href, scheme, strlen(scheme)) == 0; });
 }
 
 // Adds link text to `label`, which holds `len` bytes; returns the new length. The text can arrive in
@@ -65,10 +63,11 @@ inline bool isBacklink(const char* const* atts) {
   return hasSemantic(atts, WORDS);
 }
 
-// Whether text is more than spaces and the opening brackets around a note number.
+// Whether text has more than the spaces, brackets, commas and arrows that can stand around a link back.
 inline bool printsText(std::string_view text) {
-  static constexpr std::string_view IGNORED[] = {" ", "\t", "\n", "\r", "\xC2\xA0", "　",
-                                                 "[", "(",  "［", "〔", "（",       "【"};
+  static constexpr std::string_view IGNORED[] = {" ",  "\t", "\n", "\r", "\xC2\xA0", "　", "[",  "(",
+                                                 "［", "〔", "（", "【", "]",        ")",  "］", "〕",
+                                                 "）", "】", ",",  "，", "、",       "^",  "↑"};
   while (!text.empty()) {
     const auto* const it = std::find_if(std::begin(IGNORED), std::end(IGNORED), [text](const std::string_view ignored) {
       return text.substr(0, ignored.size()) == ignored;
@@ -84,13 +83,12 @@ inline bool printsText(std::string_view text) {
 // says that a "[" was cut from its start.
 inline bool isNoteMark(std::string_view label, const bool squareBracket) {
   const auto cut = [&label](const auto& marks) {
-    for (const std::string_view mark : marks) {
-      if (label.substr(0, mark.size()) == mark) {
-        label.remove_prefix(mark.size());
-        return true;
-      }
-    }
-    return false;
+    const auto* const mark = std::find_if(std::begin(marks), std::end(marks), [&label](const std::string_view m) {
+      return label.substr(0, m.size()) == m;
+    });
+    if (mark == std::end(marks)) return false;
+    label.remove_prefix(mark->size());
+    return true;
   };
   static constexpr std::string_view SQUARE[] = {"［", "〔"};
   static constexpr std::string_view ROUND[] = {"(", "（", "【"};
@@ -124,7 +122,8 @@ class NoteLink {
   void open(const char* const* atts, const bool startsLine) {
     static constexpr const char* WORDS[] = {"noteref", "doc-noteref"};
     marked = hasSemantic(atts, WORDS);
-    ruledOut = !marked && (startsLine || isBacklink(atts));
+    backlink = !marked && isBacklink(atts);
+    atLineStart = startsLine;
     raised = squareBracket = hasText = false;
   }
   void addText(const char* text, const int len, const bool superscript) {
@@ -138,15 +137,23 @@ class NoteLink {
   }
   // `label` after trimLabel().
   bool isNote(const std::string_view href, const std::string_view label) const {
-    constexpr size_t MAX_RAISED_LABEL = 12;  // bytes
-    if (marked) return true;
-    if (ruledOut || label.empty() || href.find('#') == std::string_view::npos) return false;
-    return (raised && label.size() <= MAX_RAISED_LABEL) || isNoteMark(label, squareBracket);
+    return marked || (!backlink && !atLineStart && looksLikeNote(href, label));
+  }
+  // Whether this is a way back at the start of a line. A link after it can be one too: "a b Text of the note".
+  bool isWayBack(const std::string_view href, const std::string_view label) const {
+    return !marked && atLineStart && (backlink || looksLikeNote(href, label));
   }
 
  private:
+  bool looksLikeNote(const std::string_view href, const std::string_view label) const {
+    constexpr size_t MAX_RAISED_LABEL = 12;  // bytes
+    if (label.empty() || href.find('#') == std::string_view::npos) return false;
+    return (raised && label.size() <= MAX_RAISED_LABEL) || isNoteMark(label, squareBracket);
+  }
+
   bool marked = false;
-  bool ruledOut = false;
+  bool backlink = false;
+  bool atLineStart = false;
   bool raised = false;
   bool squareBracket = false;
   bool hasText = false;

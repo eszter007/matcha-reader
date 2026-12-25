@@ -3167,6 +3167,7 @@ void ChapterHtmlSlimParser::closeElement(const char* name, const bool leftOut) {
     if (currentTextBlock && noteLink.isNote(currentFootnote.href, currentFootnote.number)) {
       currentTextBlock->markNoteLink(currentFootnoteLinkId);
     }
+    if (noteLink.isWayBack(currentFootnote.href, currentFootnote.number)) lineHasPrint = false;
     if (currentFootnote.number[0] != '\0' && !currentFootnote.href.empty()) {
       FootnoteEntry entry;
       strncpy(entry.number, currentFootnote.number, sizeof(entry.number) - 1);

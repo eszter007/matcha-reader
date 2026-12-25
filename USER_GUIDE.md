@@ -1236,7 +1236,7 @@ The book remembers your way back. If the device goes to sleep, or you close the 
 
 To read footnotes without leaving the page, tap a footnote number on a touch device, or choose **Links and footnotes** in the Reader Menu. You can also set the Power button or a side button to **Links and footnotes**. The notes open in a small panel on top of the page, starting at the note you tapped or the one closest to where you are.
 
-The reader recognises a footnote number when the book marks it as one, when it is superscript, or when it looks like `[1]`, `*` or `※1`. A number at the start of a line is an ordinary link unless the book marks it as a footnote: there it usually leads from a note back to the text. Other links, for example in a table of contents, still go to their page.
+The reader recognises a footnote number when the book marks it as one, when it is superscript, or when it looks like `[1]`, `*` or `※1`. A number at the start of a line is an ordinary link unless the book marks it as a footnote: there it usually leads from a note back to the text. The same applies to several such links in a row, for example `[1] [2]`. Other links, for example in a table of contents, still go to their page.
 
 The panel shows every link of the chapter in order. The bottom of the panel shows which note you are on, e.g. `2/3`.
 
