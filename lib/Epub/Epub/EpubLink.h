@@ -17,10 +17,8 @@ namespace epub_link {
 inline bool isInternal(const char* href) {
   if (!href || href[0] == '\0') return false;
   static constexpr const char* EXTERNAL_SCHEMES[] = {"http://", "https://", "mailto:", "ftp://", "tel:", "javascript:"};
-  for (const char* scheme : EXTERNAL_SCHEMES) {
-    if (strncmp(href, scheme, strlen(scheme)) == 0) return false;
-  }
-  return true;
+  return std::none_of(std::begin(EXTERNAL_SCHEMES), std::end(EXTERNAL_SCHEMES),
+                      [href](const char* scheme) { return strncmp(href, scheme, strlen(scheme)) == 0; });
 }
 
 // Adds link text to `label`, which holds `len` bytes; returns the new length. The text can arrive in
@@ -85,13 +83,12 @@ inline bool printsText(std::string_view text) {
 // says that a "[" was cut from its start.
 inline bool isNoteMark(std::string_view label, const bool squareBracket) {
   const auto cut = [&label](const auto& marks) {
-    for (const std::string_view mark : marks) {
-      if (label.substr(0, mark.size()) == mark) {
-        label.remove_prefix(mark.size());
-        return true;
-      }
-    }
-    return false;
+    const auto* const mark = std::find_if(std::begin(marks), std::end(marks), [&label](const std::string_view m) {
+      return label.substr(0, m.size()) == m;
+    });
+    if (mark == std::end(marks)) return false;
+    label.remove_prefix(mark->size());
+    return true;
   };
   static constexpr std::string_view SQUARE[] = {"［", "〔"};
   static constexpr std::string_view ROUND[] = {"(", "（", "【"};
