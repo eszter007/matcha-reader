@@ -20,6 +20,7 @@ class ReaderActivity;
 enum class ScreenKind : uint8_t {
   Other,
   Home,
+  HomeLauncher,  // a plugin app shown in place of Home
   FileBrowser,
   Library,
   Plugins,

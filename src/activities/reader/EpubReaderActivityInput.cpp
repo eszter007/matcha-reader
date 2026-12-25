@@ -578,7 +578,8 @@ void EpubReaderActivity::readerLoop() {
 
   clearEndOfBookOptionsIfNeeded();
 
-  trackFinishedBook(atEndOfBook);
+  if (currentSpineIndex < epub->getSpineItemsCount() - 1) bookFinished = false;
+  trackFinishedBook(atEndOfBook || bookFinished);
 
   const bool rtlBook = ReaderUtils::isRtlBookLanguage(epub->getLanguage());
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput, rtlBook, useReversedPageTurn());
@@ -1091,6 +1092,7 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
       moveTo(currentSpineIndex + 1);
     }
   } else {
+    bookFinished = false;
     if (curPage > 0) {
       if (chapter()) chapter()->currentPage--;
     } else if (currentSpineIndex > 0) {
@@ -1101,6 +1103,8 @@ bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   }
   lock.unlock();
   autoTurn.noteTurn();
+  // A plugin app that replaces the end-of-book screen opens over the last page, before that screen is drawn.
+  if (isForwardTurn && endOfBookTakenOver()) return false;
   requestUpdate();
   return moved;
 }
@@ -1172,6 +1176,7 @@ bool EpubReaderActivity::skipPages(const int amount) {
   if (!forward && !insideChapter && currentSpineIndex == 0) return false;
   rememberJumpOrigin();
   autoTurn.noteTurn();
+  if (!forward) bookFinished = false;
   if (!forward && insideChapter) {
     if (chapter()) {
       chapter()->currentPage = 0;
@@ -1182,6 +1187,7 @@ bool EpubReaderActivity::skipPages(const int amount) {
     moveTo(currentSpineIndex + (forward ? 1 : -1));
   }
   lock.unlock();
+  if (forward && endOfBookTakenOver()) return false;
   requestUpdate();
   return true;
 }
@@ -1189,4 +1195,11 @@ bool EpubReaderActivity::skipPages(const int amount) {
 void EpubReaderActivity::onReturnFromEndOfBook() {
   RenderLock lock(*this);
   moveTo(std::max(epub->getSpineItemsCount() - 1, 0), PlaceToOpen::atLastPage());
+}
+
+void EpubReaderActivity::onEndOfBookReplaced() {
+  bookFinished = true;
+  autoTurn.stop();  // as the end-of-book screen does
+  // Now, not in the next loop pass: the reader can be closed behind the app before that.
+  if (epub) trackFinishedBook(true);
 }

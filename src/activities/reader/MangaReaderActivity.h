@@ -45,6 +45,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   void onReaderExit() override;
   void readerLoop() override;
   bool stepPage(bool forward) override;
+  void onEndOfBookReplaced() override { openedFinished = true; }  // saved as 100%, though back on the last page
   bool skipPages(int amount) override;
   // The word selection takes the page keys, from a remote too.
   bool inputOverPage() const override { return wordSelect_ || ReaderActivity::inputOverPage(); }
@@ -342,9 +343,10 @@ class MangaReaderActivity final : public PagedReaderActivity {
   ImageToFramebufferDecoder* openCurrentPanelCrop(std::string& cropPath);
   void showPanelGrayUpgrade(const CachedImage& image);
 
-  void nextPanel();
+  // Both false when an app took the end of the book over: the reader is back on the last page.
+  bool nextPanel();
   void prevPanel();
-  void nextPage(bool keepPanelMode = false);
+  bool nextPage(bool keepPanelMode = false);
   void prevPage(bool keepPanelMode = false);
   int findPanelWithCrop(int start, int step) const;
   void onReturnFromEndOfBook() override;

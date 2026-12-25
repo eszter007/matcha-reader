@@ -358,16 +358,13 @@ void drawIconWhite(const GfxRenderer& renderer, const uint8_t* bitmap, const int
   }
 }
 
-}  // namespace
-
-EndOfBookOptions::EndOfBookOptions(GfxRenderer& renderer) : renderer(renderer) {}
-
-void EndOfBookOptions::loadSummary(const std::string& bookPath, const char* bookLanguage) {
+// Marks the book finished in Insights and in its own history. True when `stats` holds that history.
+bool recordFinishedBook(const std::string& bookPath, const char* bookLanguage, ReadingStatsStore::Summary& totals,
+                        BookStats& stats) {
   const StatsWidgets::Today today = StatsWidgets::getToday();
   // Streamed from the file: the reader is still in memory, so no tables are built here. Asked before
   // anything is recorded, so a reopened book is told from a first finish and not recorded again.
-  ReadingStatsStore::Summary totals =
-      READING_STATS_STORE.summarize(today.year, today.month, today.day, bookLanguage, bookPath.c_str());
+  totals = READING_STATS_STORE.summarize(today.year, today.month, today.day, bookLanguage, bookPath.c_str());
   // Only a list read in full can tell a first finish: otherwise no date is stored for it, but its finish is
   // still recorded (a second record of the same book is ignored).
   const bool firstFinish = totals.listRead && !totals.alreadyFinished;
@@ -387,14 +384,29 @@ void EndOfBookOptions::loadSummary(const std::string& bookPath, const char* book
       totals.languageBooksFinished++;
     }
   }
+  return BookStats::recordFinish(bookPath.c_str(), today.year, today.month, today.day, firstFinish, stats);
+}
+
+}  // namespace
+
+EndOfBookOptions::EndOfBookOptions(GfxRenderer& renderer) : renderer(renderer) {}
+
+void EndOfBookOptions::recordFinish(const std::string& bookPath, const char* bookLanguage) {
+  ReadingStatsStore::Summary totals;
+  BookStats stats;
+  recordFinishedBook(bookPath, bookLanguage, totals, stats);
+}
+
+void EndOfBookOptions::loadSummary(const std::string& bookPath, const char* bookLanguage) {
+  const StatsWidgets::Today today = StatsWidgets::getToday();
+  ReadingStatsStore::Summary totals;
+  BookStats stats;
+  const bool haveStats = recordFinishedBook(bookPath, bookLanguage, totals, stats);
   // As Insights counts them: with "All devices" on, the books finished on the account's other readers too.
   ReadingStatsStore::countAccountFinished(statsSync::insightsAccountKey(), bookLanguage, totals);
   summary.booksFinished = totals.booksFinished;
   stamp_ = stampFor(bookLanguage);
 
-  BookStats stats;
-  const bool haveStats =
-      BookStats::recordFinish(bookPath.c_str(), today.year, today.month, today.day, firstFinish, stats);
   // As Insights shows it: with "All devices" on, every device's history of the book (after recordFinish
   // saved this card's own, which it must not include).
   if (haveStats && statsSync::insightsAccountKey() != 0) {

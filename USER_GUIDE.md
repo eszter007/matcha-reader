@@ -378,6 +378,9 @@ Some rows only appear on certain devices or while another setting is on. The not
 
 - **Plugins** (off by default): Turns the plugins on your SD card on or off. Adding or updating a plugin needs no
   firmware update. See [docs/sd-plugins.md](docs/sd-plugins.md).
+  A plugin can bring its own app (an `app.bin` file): selecting it under **Home → Plugins** opens the app. To leave an
+  app, hold **Back** for one second, or go Home (Home key, or swipe up from the bottom edge on a touch device without
+  one). Large apps need a board with PSRAM. An app can also replace the screen shown at the end of a book.
   To remove a plugin, open **Home → Plugins**, select it and hold **Confirm** for a second (on a touch device,
   long-press its row), then confirm. This deletes the plugin's folder from the card.
 
@@ -416,6 +419,11 @@ any profile of **Settings → Reader → Text Settings**.
 
 - **UI Font**: The font for menus, library titles and other interface text. **Default** uses the built-in fonts. See
   [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
+
+- **Home Launcher** (**Default**): The screen you see at Home. **Default** is the built-in Home. A plugin app that can
+  replace Home is listed here by its title (the row then shows its folder name), and works only while **Plugins** is on. To get back to the built-in Home from
+  such an app, hold **Back** for one second, or on a touch device long-press the top left corner of the screen. If the
+  app cannot be opened, the built-in Home is shown.
 
 - **Sunlight Fading Fix** (off by default): Fixes text fading in direct sunlight on some X4 screens. Not shown on
   touch devices, the X4 Pro or the X4 Classic.
@@ -635,11 +643,11 @@ to that book only.
     `/dictionaries/` or `/.dictionaries/` on the SD card. See [docs/dictionary.md](docs/dictionary.md).
   - **Mining**: **Sentence cards** (default) saves a word once per sentence. **Word cards** saves a word only once.
     See [Sentence mining](#sentence-mining).
-- **Plugins** (**Settings → Connectivity**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
+- **Plugins** (**Settings → System**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
   - Enabling plugins immediately adds **Plugins** to the Home screen, even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
   - Open **Home → Plugins** to view installed plugins. Hold **Confirm** on a selected installed plugin for one second (or long-press its row on a touch device) to open an uninstall confirmation. Confirming deletes that plugin's installed folder and files; cancelling leaves it installed. If no usable on-device Plugin Hub is available and its installer has not been hidden, a **Plugin Hub — Download, discover, and update plugins** entry is also shown. A manually sideloaded Hub with a valid `device.json` is recognized without requiring the optional README or browser files.
   - Selecting that Plugin Hub entry offers **Install**, **Hide**, or **Cancel**. **Install** downloads Plugin Hub over Wi-Fi. If you back out of Wi-Fi selection, installation is cancelled, Wi-Fi is turned back off, and you return to Plugins with the installer still available. **Hide** removes only the Plugin Hub install entry; it does not disable plugins or affect sideloaded plugins. **Cancel** leaves the entry unchanged.
-  - **Hide** persists across reboots. Setting **Settings → Connectivity → Plugins** to **Enabled** again brings the installer back.
+  - **Hide** persists across reboots. Setting **Settings → System → Plugins** to **Enabled** again brings the installer back.
   - Plugins with web settings appear on the **Plugins** page of the web UI while **File Transfer** is running. Its link is hidden while plugins are disabled.
   - Plugin Hub is optional. Users who prefer manual installation can download it directly from [crosspoint-plugin-hub releases](https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases) and copy/extract the `pluginhub` folder so it ends up at `/.crosspoint/plugins/pluginhub/`, `/plugins/pluginhub/`, or `/.plugins/pluginhub/`. Once installed, Plugin Hub appears as a normal entry under **Home → Plugins**.
 

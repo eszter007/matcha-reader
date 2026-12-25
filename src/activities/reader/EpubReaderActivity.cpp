@@ -455,6 +455,7 @@ void EpubReaderActivity::jumpToPercent(int percent) {
   // Normalize input to 0-100 to avoid invalid jumps.
   percent = clampPercent(percent);
   rememberJumpOrigin();
+  bookFinished = false;
 
   // Page-based jump matching the displayed page-based progress: percent -> absolute page
   // index -> containing spine + fraction within it.
@@ -1025,6 +1026,7 @@ std::string EpubReaderActivity::currentChapterTitle() const {
 
 void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool savePosition) {
   if (!epub) return;
+  bookFinished = false;
 
   std::string anchor;
   const auto hashPos = hrefStr.find('#');
@@ -1073,6 +1075,7 @@ void EpubReaderActivity::restoreSavedPosition() {
 }
 
 void EpubReaderActivity::rememberJumpOrigin() {
+  bookFinished = false;  // reading on after the app that took the end of the book
   // Past the last spine item is the end-of-book screen, not a page to return to.
   if (!epub || currentSpineIndex < 0 || currentSpineIndex >= epub->getSpineItemsCount()) return;
   RenderLock lock(*this);  // the render task re-faults the section's page slot
@@ -1235,7 +1238,8 @@ ScreenshotInfo EpubReaderActivity::getScreenshotInfo() const {
       info.endProgressPercent = lastPage ? 100 : std::clamp(endPct, 0, 99);
     }
   }
-  if (isAtEndOfBook()) info.endProgressPercent = 100;
+  // Past the last page there is no chapter to measure, nor before the reader draws it again after an app was there.
+  if (isAtEndOfBook() || (bookFinished && !chapter())) info.progressPercent = info.endProgressPercent = 100;
   return info;
 }
 

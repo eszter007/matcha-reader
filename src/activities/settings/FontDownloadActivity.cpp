@@ -955,7 +955,8 @@ void FontDownloadActivity::downloadFamily(ManifestFamily& family) {
         // CRC32 to match. HAVE_MAX_FRAGMENT's 2KB TLS records already remove
         // most of the second TLS session's heap cost, so the C3 doesn't need
         // the HTTP downgrade to stay out of MEMORY_E territory here.
-        &transfer_.cancelled, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false, observer);
+        &transfer_.cancelled, "", "", /*headers=*/{}, /*downgradeRedirectsToHttp=*/false,
+        /*bytesOut=*/nullptr, /*maxBytes=*/SIZE_MAX, /*shouldAbort=*/nullptr, observer);
 
     if (result == HttpDownloader::ABORTED) {
       rereadFamilyFromCard(family);

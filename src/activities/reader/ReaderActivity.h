@@ -116,6 +116,8 @@ class ReaderActivity : public Activity {
   virtual bool remoteShortcut(RemoteShortcut shortcut) = 0;
   virtual bool isAtEndOfBook() const { return false; }
   virtual void onReturnFromEndOfBook() {}
+  // A plugin app took over the end-of-book screen. The book is finished: a subclass commits what it does then.
+  virtual void onEndOfBookReplaced() {}
 
   void clearEndOfBookOptionsIfNeeded();
   bool handleBackNavigation();
@@ -133,6 +135,13 @@ class ReaderActivity : public Activity {
   bool handleEndOfBookMenu(bool suppressConfirmRelease = false);
   bool handleEndOfBookPageTurn(bool prevTriggered, bool nextTriggered);
   bool renderEndOfBook(const char* logTag);
+  // Sends reader.end once when the end of the book is reached. True when a plugin app replaces the end-of-book screen:
+  // the reader is back on the last page and the app opens over it.
+  bool handleEndOfBookReached();
+  bool readerEndEmitted = false;
+  // For a page turn, before it asks for a redraw: the end-of-book screen is not drawn when an app takes its place.
+  bool endOfBookTakenOver();
+  std::atomic<bool> handingOver{false};  // endOfBookTakenOver() runs: a render queued earlier leaves the end alone
   void disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
   void notePageTurn(bool forward, bool succeeded);
   // A Bluetooth remote turn: ActivityManager calls pageTurn() directly, bypassing notePageTurn().

@@ -35,6 +35,9 @@
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
+#if CROSSPOINT_DESSEN_APPS
+#include "util/HomeApps.h"
+#endif
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
 #include "TextProfileMenuActivity.h"
@@ -273,7 +276,12 @@ void SettingsActivity::rebuildSettings() {
     }
     const bool isUiTheme = setting.nameId == StrId::STR_UI_THEME;
     settings.push_back(std::move(setting));
-    if (isUiTheme) addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
+    if (isUiTheme) {
+      addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
+#if CROSSPOINT_DESSEN_APPS
+      addAction(SettingsSection::Display, StrId::STR_HOME_LAUNCHER, SettingAction::HomeApp);
+#endif
+    }
   }
   if (section == SettingsSection::Controls && controlsGroup == ControlsGroup::Front) {
     for (const char* key : {"longPressButtonBehavior", "longPressMenuFunction"}) {
@@ -597,6 +605,31 @@ void SettingsActivity::toggleSelectedSetting() {
       requestUpdate();
       return;
     }
+#if CROSSPOINT_DESSEN_APPS
+    case SettingAction::HomeApp: {
+      const std::vector<HomeApp> apps = scanHomeApps();
+      std::vector<std::string> options;
+      options.reserve(apps.size() + 1);
+      options.emplace_back(tr(STR_DEFAULT_VALUE));
+      int current = 0;
+      for (size_t i = 0; i < apps.size(); i++) {
+        options.push_back(apps[i].title);
+        if (apps[i].appPath == SETTINGS.customHomeApp) current = static_cast<int>(i) + 1;
+      }
+      optionPopup.show(StrId::STR_HOME_LAUNCHER, options, current, [this, apps](const int idx) {
+        if (idx <= 0 || idx > static_cast<int>(apps.size())) {
+          SETTINGS.customHomeApp[0] = '\0';
+        } else {
+          strncpy(SETTINGS.customHomeApp, apps[idx - 1].appPath.c_str(), sizeof(SETTINGS.customHomeApp) - 1);
+          SETTINGS.customHomeApp[sizeof(SETTINGS.customHomeApp) - 1] = '\0';
+        }
+        SETTINGS.saveToFile();
+        rebuildSettings();
+      });
+      requestUpdate();
+      return;
+    }
+#endif
 #if FREEINK_DEVICE_EEGO_A4
     case SettingAction::CalibrateDisplay: {
       const char* const options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
