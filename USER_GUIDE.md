@@ -107,7 +107,7 @@ Set **Power + Up** in **Settings → Controls → Power button** to **Sync Clock
 
 * If Wi-Fi is not connected, the network list opens first.
 * When the new time appears, press **Back**. If you started in a book, you go back to the book.
-* The same sync is also available as **Sync Clock Now** in **Settings → System → Clock**.
+* The same sync is also available as **Sync Clock Now** in **Settings → System → Clock**, and **Refresh Insights** on the Insights page sets the clock too.
 
 Some devices, such as the X4, have no clock chip. Their clock drifts during sleep and resets on a restart, which makes the reading insights wrong. A sync fixes it.
 
@@ -504,8 +504,8 @@ other four only affect the CrossPoint List. The cover grid always shows every bo
   steps from 00:00 to 23:45. Reading before that time counts towards the previous day. With an early-morning time such
   as 04:00, a session that runs past midnight stays on the evening it started.
 
-- **Sync Insights**: Joins Wi-Fi and syncs your reading insights with the CrossPoint sync server, the same as **Refresh
-  Insights** in Insights. It also uploads the reading position of every book you opened on this device. See [Syncing Insights Between Devices](#74-syncing-insights-between-devices).
+- **Sync Insights**: Joins Wi-Fi and syncs your reading insights with the CrossPoint sync server, like **Refresh
+  Insights** in Insights, but it does not set the clock. It also uploads the reading position of every book you opened on this device. See [Syncing Insights Between Devices](#74-syncing-insights-between-devices).
 
 #### 3.6.6 Reader
 
@@ -2068,8 +2068,8 @@ month, for example "Dec 16 · 1h 12m", and the day gets a thick outline. With **
 reader has stored, so a day that only the sync server knows you read shows the date without a time. Tap the day
 again, or anywhere outside the days you read, to hide it; changing the month or the language hides it too.
 
-**Refresh Insights** at the bottom of the page syncs your insights with the CrossPoint sync server and uploads the
-reading position of every book you opened on this device; see
+**Refresh Insights** at the bottom of the page sets the clock from the internet, syncs your insights with the CrossPoint
+sync server and uploads the reading position of every book you opened on this device; see
 [Syncing Insights Between Devices](#74-syncing-insights-between-devices).
 
 <p align="center"><img src="docs/images/screenshots/insights.png" width="260" alt="Insights with streak, insight cards and calendar"></p>
@@ -2130,7 +2130,8 @@ Books finished before the finish day was saved show their last reading day befor
 
 With the CrossPoint sync server set up (see [Syncing While Reading](#syncing-while-reading)), select **Refresh Insights**
 at the bottom of Insights or **Settings → Insights → Sync Insights**. The device joins Wi-Fi, sends its insights and fetches
-the reading time saved on the server, shows **Done** and restarts back to where you started.
+the reading time saved on the server, shows **Done** and restarts back to where you started. **Refresh Insights** also
+sets the clock first; without a sync account it only sets the clock.
 
 The same sync uploads the reading position of every EPUB you opened on this device, one book after another; the screen
 shows **Sync Progress** and a count such as "3/12 books". A position the server already has further ahead is never
