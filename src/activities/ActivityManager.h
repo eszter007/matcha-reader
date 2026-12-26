@@ -131,20 +131,21 @@ class ActivityManager {
   void goToFileBrowser(std::string path = {}, bool fromLibrary = false);
   // initialTab selects the library's tab: Books / Shelves in the cover library, Recent / Title /
   // Author in the list view (LibraryTabs).
-  void goToLibrary(int initialTab = 0);
+  bool goToLibrary(int initialTab = 0);
   void goToBrowser();
   // The server list as the Library's OPDS tab: picking a server opens the browser, so moving
   // across the tabs never starts Wi-Fi.
   void goToOpdsServers();
   void goToPlugins();
-  void goToReader(std::string path, bool allowFastInitialRefresh = false);
+  bool goToReader(std::string path, bool allowFastInitialRefresh = false);
   void goToSleep(bool fromTimeout = false);
   void goToBoot();
   void goToFullScreenMessage(std::string message, EpdFontFamily::Style style = EpdFontFamily::REGULAR);
   void goToCrashReport();
   // cleanInitialRefresh forces the scrubbing HALF pass on Home's first paint. goHome() also
   // sets it on its own when the outgoing screen was a reader -- see the implementation.
-  void goHome(HomeMenuItem initialMenuItem = HomeMenuItem::NONE, bool cleanInitialRefresh = false);
+  void goHome(HomeMenuItem initialMenuItem = HomeMenuItem::NONE, bool cleanInitialRefresh = false,
+              bool forceDefaultHome = false);
 
   // This will move current activity to stack instead of deleting it
   void pushActivity(std::unique_ptr<Activity>&& activity);

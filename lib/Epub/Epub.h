@@ -125,6 +125,8 @@ class Epub {
   // shouldCancel is polled during cover extraction and decode; on cancel partial files are
   // removed and the call returns false, so a long thumbnail generation can give way to input.
   bool generateThumbBmp(int height, BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr) const;
+  // The same without opening the book: finds the cover without building spine, contents or reading caches.
+  bool generateThumbBmpFromSource(int height);
   uint8_t* readItemContentsToBytes(const std::string& itemHref, size_t* size = nullptr,
                                    bool trailingNullByte = false) const;
   bool readItemContentsToStream(const std::string& itemHref, Print& out, size_t chunkSize, bool allowEarlyStop = false,

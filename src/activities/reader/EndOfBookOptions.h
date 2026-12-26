@@ -23,6 +23,9 @@ class EndOfBookOptions {
 
   explicit EndOfBookOptions(GfxRenderer& renderer);
 
+  // Marks the book finished without the screen, for a plugin app that takes its place. bookLanguage may be null.
+  static void recordFinish(const std::string& bookPath, const char* bookLanguage);
+
   // Loads the stats and finds the next book; no-op when already loaded. Call ONLY from the
   // reader's render() (the render task, serialized by RenderLock) — the loaded flag is the
   // release/acquire publication point that lets the main task read the result safely.

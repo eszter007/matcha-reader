@@ -260,31 +260,30 @@ std::string MangaReaderActivity::panelCropPathExt(const int panelIdx, const char
   return path;
 }
 
-void MangaReaderActivity::nextPanel() {
+bool MangaReaderActivity::nextPanel() {
   // Leaving the current panel: cancel any deferred gray upgrade queued/elapsed for it so a stale
   // dwell can't run the gray pass against the panel we're stepping to before it has rendered BW.
   panelGrayPending = false;
   panelGrayUpgrade = false;
 
   if (panels.empty()) {
-    nextPage();
-    return;
+    return nextPage();
   }
 
   if (currentPanel < 0) {
     currentPanel = firstPanelWithCrop;
     viewMode = ViewMode::PanelZoom;
     requestUpdate();
-    return;
+    return true;
   } else if (currentPanel < static_cast<int>(panels.size()) - 1) {
     currentPanel++;
     requestUpdate();
-    return;
+    return true;
   }
 
   // Normal mode shows every page overview before its crops. Panels Only (and conversions that
   // physically omit full pages) stays in crops continuously across the page boundary.
-  nextPage(panelsOnlyMode || !currentPageHasImage);
+  return nextPage(panelsOnlyMode || !currentPageHasImage);
 }
 
 void MangaReaderActivity::prevPanel() {
@@ -315,8 +314,8 @@ int MangaReaderActivity::findPanelWithCrop(const int start, const int step) cons
   return -1;
 }
 
-void MangaReaderActivity::nextPage(const bool keepPanelMode) {
-  if (!book) return;
+bool MangaReaderActivity::nextPage(const bool keepPanelMode) {
+  if (!book) return true;
   if (currentPage + 1 < book->getPageCount()) {
     currentPage++;
     currentPanel = -1;
@@ -334,8 +333,10 @@ void MangaReaderActivity::nextPage(const bool keepPanelMode) {
     currentPanel = -1;
     viewMode = ViewMode::FullPage;
     autoTurn.stop();
+    if (endOfBookTakenOver()) return false;
     requestUpdate();
   }
+  return true;
 }
 
 void MangaReaderActivity::prevPage(const bool keepPanelMode) {
@@ -451,12 +452,7 @@ void MangaReaderActivity::stepAutoPageTurn(const bool touchMenu) {
     return;
   }
   if (autoTurn.due()) {
-    if (viewMode == ViewMode::PanelZoom) {
-      nextPanel();
-    } else {
-      nextPage();
-    }
-    notePageTurn(true, true);
+    notePageTurn(true, viewMode == ViewMode::PanelZoom ? nextPanel() : nextPage());
     autoTurn.noteTurn();
   }
 }
@@ -628,7 +624,7 @@ bool MangaReaderActivity::stepPage(const bool forward) {
 
   if (viewMode == ViewMode::PanelZoom) {
     if (forward) {
-      nextPanel();
+      if (!nextPanel()) return false;
     } else {
       prevPanel();
     }
@@ -645,7 +641,7 @@ bool MangaReaderActivity::stepPage(const bool forward) {
     viewMode = ViewMode::PanelZoom;
     requestUpdate();
   } else {
-    nextPage();
+    if (!nextPage()) return false;
   }
   return currentPage != pageBefore || currentPanel != panelBefore || viewMode != modeBefore;
 }

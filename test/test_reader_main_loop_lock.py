@@ -596,7 +596,15 @@ namespace EpubReaderUtils {
 int shownBookPercent(float percent) { return static_cast<int>(percent); }
 }  // namespace EpubReaderUtils
 
+bool endOfBookReplacer = false;
+
 struct EpubReaderActivity : Activity {
+  bool bookFinished = false;
+  int handedOver = 0;
+  bool endOfBookTakenOver() {
+    if (!atEnd || !endOfBookReplacer) return false;
+    return ++handedOver > 0;
+  }
   Renderer renderer;
   MappedInput mappedInput;
   int currentSpineIndex = 1;
@@ -723,7 +731,8 @@ struct EpubReaderActivity : Activity {
     return true;
   }
   int bookPercentFor(const ChapterPosition&) const { return 25; }
-  bool isAtEndOfBook() const { return false; }
+  bool atEnd = false;
+  bool isAtEndOfBook() const { return atEnd; }
   void requestVerticalBuildNotice() {}
   bool usesToolbarMenu() const { return false; }
   void discardOverlayPage() {}
@@ -946,6 +955,17 @@ int main() {
     assert(a.pageTurn(true) && a.movedTo == 2 && locks == 0);
     a.section->currentPage = 0;
     assert(a.pageTurn(false) && a.movedTo == 0 && locks == 0);
+  }
+  {
+    // The end of the book: a plugin app that replaces its screen gets it, without one the reader draws its own.
+    EpubReaderActivity a;
+    a.atEnd = true;
+    assert(a.pageTurn(true) && a.handedOver == 0);
+    endOfBookReplacer = true;
+    assert(!a.pageTurn(true) && a.handedOver == 1 && locks == 0);
+    a.bookFinished = true;
+    assert(a.pageTurn(false) && a.handedOver == 1 && !a.bookFinished);
+    endOfBookReplacer = false;
   }
   {
     // A vertical chapter starts to load while the turn waits for the lock: it counts only the pages laid out so far.

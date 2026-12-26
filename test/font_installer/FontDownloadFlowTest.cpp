@@ -61,7 +61,7 @@ class FontDownloadFlowTest : public ::testing::Test {
         [&](const size_t downloaded, size_t) {
           if (cancelAt > 0 && downloaded >= cancelAt) cancel = true;
         },
-        &cancel, "", "", {}, false, &observer);
+        &cancel, "", "", {}, false, nullptr, SIZE_MAX, nullptr, &observer);
     if (result != HttpDownloader::OK) return FontInstaller::Error::OK;
     uint8_t actual[32] = {};
     digest.finish(actual);

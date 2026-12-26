@@ -38,6 +38,11 @@
 // Upstream also includes BmpViewerActivity.h here; Matcha's consolidated reader owns BMP
 // viewing (ReaderActivity::onGoToBmpViewer), so nothing in this file references it.
 #include "util/FrontlightPanelActivity.h"
+#if CROSSPOINT_DESSEN_APPS
+#include "plugins/DessenAppActivity.h"
+#include "util/PluginEvents.h"
+#include "util/PluginLocations.h"
+#endif
 #include "util/FullScreenMessageActivity.h"
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
@@ -63,6 +68,8 @@ HomeMenuItem homeItemFor(const ScreenKind kind) {
       return HomeMenuItem::NONE;
   }
 }
+
+bool isHomeScreen(const ScreenKind kind) { return kind == ScreenKind::Home || kind == ScreenKind::HomeLauncher; }
 
 // Screens where a tap on the status bar opens the light panel.
 bool opensLightPanelFromStatusBar(const ScreenKind kind) {
@@ -150,6 +157,27 @@ void ActivityManager::loop() {
   }
 #endif
   if (mappedInput.consumeSuppressedRelease()) return;
+
+#if CROSSPOINT_DESSEN_APPS
+  // A launch-mode plugin-event handler asked to open its app (see PluginEvents).
+  // Only when idle between screen changes, so it stacks cleanly over whatever is
+  // on top; the app's queued event(s) wait in its app-events.jsonl to be read.
+  if (pendingAction == PendingAction::None && SETTINGS.pluginsEnabled &&
+      !(currentActivity && currentActivity->requiresExclusiveStorageLoop())) {
+    std::string launch = pluginevents::takePendingLaunch();
+    if (!launch.empty()) {
+      auto app = Storage.exists(launch.c_str()) ? makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, launch)
+                                                : nullptr;
+      if (app) {
+        pushActivity(std::move(app));
+        return;
+      }
+      LOG_ERR("DSN", "Event app missing or OOM: %s", launch.c_str());
+      pluginevents::skipNextEndOfBookReplacement(launch);
+      requestUpdate();  // the reader may have left its page for the app
+    }
+  }
+#endif
 
   if (currentActivity && currentActivity->requiresExclusiveStorageLoop()) {
     currentActivity->loop();
@@ -444,7 +472,7 @@ void ActivityManager::goToFileBrowser(std::string path, const bool fromLibrary) 
                                                         FileBrowserActivity::Mode::Books, fromLibrary));
 }
 
-void ActivityManager::goToLibrary(const int initialTab) {
+bool ActivityManager::goToLibrary(const int initialTab) {
   // Two screens behind one entry (SETTINGS.libraryView): this fork's cover grid, or upstream's
   // indexed list. Built through separate makeUniqueNoThrow calls rather than one unique_ptr<Activity>
   // so each keeps its own concrete type at the allocation, and a null is reported before
@@ -453,17 +481,18 @@ void ActivityManager::goToLibrary(const int initialTab) {
     auto activity = makeUniqueNoThrow<LibraryListActivity>(renderer, mappedInput, initialTab);
     if (!activity) {
       LOG_ERR("ACT", "OOM: library list activity");
-      return;
+      return false;
     }
     replaceActivity(std::move(activity));
-    return;
+    return true;
   }
   auto activity = makeUniqueNoThrow<CoverLibraryActivity>(renderer, mappedInput, initialTab);
   if (!activity) {
     LOG_ERR("ACT", "OOM: cover library activity");
-    return;
+    return false;
   }
   replaceActivity(std::move(activity));
+  return true;
 }
 
 void ActivityManager::goToBrowser() {
@@ -494,10 +523,10 @@ void ActivityManager::goToPlugins() {
   replaceActivity(std::move(activity));
 }
 
-void ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
+bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
   if (path.empty()) {
     goToFileBrowser("/");
-    return;
+    return true;
   }
 
   if (currentActivity) {
@@ -507,14 +536,15 @@ void ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
     pendingReaderPath = std::move(path);
     pendingReaderFastRefresh = allowFastInitialRefresh;
     pendingAction = PendingAction::Replace;
-    return;
+    return true;
   }
   auto activity = ReaderActivity::create(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
   if (!activity) {
     LOG_ERR("ACT", "OOM: reader activity");
-    return;
+    return false;
   }
   replaceActivity(std::move(activity));
+  return true;
 }
 
 void ActivityManager::goToSleep(bool fromTimeout) {
@@ -529,7 +559,7 @@ void ActivityManager::goToFullScreenMessage(std::string message, EpdFontFamily::
   replaceActivity(std::make_unique<FullScreenMessageActivity>(renderer, mappedInput, std::move(message), style));
 }
 
-void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefresh) {
+void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefresh, bool forceDefaultHome) {
   // Home's first paint is FAST, which cannot clear what a reader leaves behind: dense text and
   // grayscale image planes deposit charge (see GfxRenderer::panelResidue_), and it showed as the
   // previous page ghosting through Home's cover tile. Scrub on the way out of a reader -- and
@@ -537,6 +567,29 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   // clear, and scrubbing on every return made the most-visited screen the slowest one: 1690ms
   // plus repaints, against 502ms everywhere else.
   const bool leftReaderFrame = currentActivity && currentActivity->isReaderActivity();
+
+#if CROSSPOINT_DESSEN_APPS
+  if (!forceDefaultHome && SETTINGS.pluginsEnabled && SETTINGS.customHomeApp[0] != '\0') {
+    std::string path = SETTINGS.customHomeApp;
+    const size_t fileSlash = path.find_last_of('/');
+    if (fileSlash != std::string::npos && fileSlash > 0 &&
+        path.compare(fileSlash, std::string::npos, "/app.bin") == 0) {
+      const std::string dir = path.substr(0, fileSlash);
+      const std::string name = dir.substr(dir.find_last_of('/') + 1);
+      if (!name.empty() && name.front() != '.' && PluginLocations::findPluginDir(name.c_str()) == dir &&
+          Storage.exists((dir + "/manifest.json").c_str()) && Storage.exists(path.c_str())) {
+        if (auto launcher =
+                makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(path), /*homeLauncher=*/true)) {
+          // The built-in Home takes this flag itself.
+          if (cleanInitialRefresh) renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+          replaceActivity(std::move(launcher));
+          return;
+        }
+        LOG_ERR("DSN", "OOM: home launcher");
+      }
+    }
+  }
+#endif
 
   if (initialMenuItem == HomeMenuItem::NONE && currentActivity) initialMenuItem = homeItemFor(currentActivity->kind());
   // Leaving a reader cleans on every board (upstream does so on the EEGO A4 alone: its gray page
@@ -582,7 +635,7 @@ bool ActivityManager::isReaderActivity() const {
 }
 
 bool ActivityManager::isGoingHome() const {
-  return pendingAction == PendingAction::Replace && pendingActivity && pendingActivity->kind() == ScreenKind::Home;
+  return pendingAction == PendingAction::Replace && pendingActivity && isHomeScreen(pendingActivity->kind());
 }
 
 ReaderActivity* ActivityManager::foregroundReader() const {
@@ -611,7 +664,7 @@ bool ActivityManager::isForegroundHomeShown() const {
 
 bool ActivityManager::isOnlyHomeOrReader() const {
   return pendingAction == PendingAction::None && stackActivities.empty() && currentActivity &&
-         (currentActivity->kind() == ScreenKind::Home || currentActivity->isReaderActivity());
+         (isHomeScreen(currentActivity->kind()) || currentActivity->isReaderActivity());
 }
 
 namespace {

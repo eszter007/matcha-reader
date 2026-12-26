@@ -89,6 +89,7 @@ bool PagedReaderActivity::pageTurn(const bool forward) {
 bool PagedReaderActivity::stepPage(const bool forward) {
   if (!forward && currentPage == 0) return false;
   currentPage += forward ? 1 : -1;
+  if (forward && endOfBookTakenOver()) return false;
   requestUpdate();
   return true;
 }
@@ -103,6 +104,7 @@ bool PagedReaderActivity::skipPages(const int amount) {
       amount > 0 ? std::min(before + SKIP_PAGE_COUNT, count) : before - std::min(before, SKIP_PAGE_COUNT);
   if (target >= count) stopAutoPageTurn();
   goToPage(target);
+  if (target >= count && endOfBookTakenOver()) return false;
   requestUpdate();
   return target != before;
 }

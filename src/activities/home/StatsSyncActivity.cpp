@@ -3,8 +3,6 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <KOReaderCredentialStore.h>
-#include <LibraryBuilder.h>
-#include <LibraryIndexFile.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
@@ -22,6 +20,7 @@
 #include "fontIds.h"
 #include "stats/StatsSync.h"
 #include "sync/SyncEngine.h"
+#include "util/LibraryIndexRefresh.h"
 
 void StatsSyncActivity::onEnter() {
   Activity::onEnter();
@@ -34,7 +33,7 @@ void StatsSyncActivity::onEnter() {
     return;
   }
   state = SYNCING;
-  if (hasProgressSync) ensureLibraryIndex();
+  if (hasProgressSync) ensureLibraryIndex(renderer);
   if (WiFi.status() == WL_CONNECTED) {
     requestUpdate();
     return;
@@ -127,22 +126,6 @@ void StatsSyncActivity::runSync() {
           booksOk);
   state = FAILED;
   requestUpdate();
-}
-
-// The book list comes from the library index. Rebuilt here, as the Library screen would, when a
-// firmware update, a book transfer or the metadata setting left it stale.
-void StatsSyncActivity::ensureLibraryIndex() {
-  const bool readMetadata = SETTINGS.libraryUseMetadata != 0;
-  if (!library::isLibraryIndexDirty()) {
-    auto index = makeUniqueNoThrow<library::LibraryIndexFile>();
-    if (index && index->open(library::libraryIndexPath()) && index->header().metadataEnabled == readMetadata) return;
-  }
-  {
-    RenderLock lock(*this);
-    GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
-  }
-  library::BuildStats stats;
-  if (!library::buildLibraryIndex("/", stats, readMetadata)) LOG_ERR("STATS", "Library index build failed");
 }
 
 void StatsSyncActivity::onBookSynced(void* context, const uint16_t done, const uint16_t total) {

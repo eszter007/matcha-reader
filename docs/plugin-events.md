@@ -51,6 +51,7 @@ against newer firmware degrades gracefully on older firmware.
 | `reader.session`  | An active-reading summary is flushed before sleep/exit | fields documented below              |
 | `book.downloaded` | An on-device catalog download completed                | `path`, `title`, `plugin`            |
 | `sleep.enter`     | The device begins entering deep sleep                  | `book`, `percent`, `end_percent` when sleeping out of a reader, else none |
+| `reader.end`      | The end of a book is reached, once each time           | `book`, `percent`, `end_percent`     |
 
 `percent` and `end_percent` are whole-book progress, 0-100, sent as strings
 like all event variables. In EPUB and TXT books, `percent` is measured at the
@@ -132,7 +133,7 @@ replayed points by the consumer's natural document/time key.
 }
 ```
 
-One handler per event. A handler is either:
+One handler per event. A handler is one of:
 
 - **`request`** — `url`, `method` (default `POST`), `headers`, `body`. The
   response is an acknowledgement: any 2xx counts as delivered, the body is
@@ -146,6 +147,14 @@ One handler per event. A handler is either:
   `.txt`, `.md`, `.xtc`) also marks the Library index stale, so the book
   appears the next time the Library opens. Hidden files and folders don't
   mark it.
+- **`app`**: the file name of the plugin app that gets the event, e.g. `"app": "app.bin"`. No folders, at most 39
+  characters. The event is added as one line to `app-events.jsonl` in the plugin folder; the app reads and clears that
+  file. It is never sent over the network. Only in builds with plugin apps.
+  - `"mode": "read"` (default): the app finds the event the next time it runs.
+  - `"mode": "launch"`: the app also opens at once. A plugin can launch one app file only. `sleep.enter` never opens an
+    app.
+  - `"replaces": "end of book"`, only for `reader.end`: the app opens in place of the end-of-book screen (this includes
+    `launch`). The book still counts as finished. If the app file is missing, the built-in screen is shown. If the app cannot start, the reader goes back to the last page and the next page turn shows the built-in screen.
 
 Optional per handler:
 

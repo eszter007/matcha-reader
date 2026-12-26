@@ -175,6 +175,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // Set when the reader is left at end-of-book and SETTINGS.moveFinishedToReadFolder is on.
   // Consumed in onExit() to relocate the finished book into /Read/.
   bool pendingReadFolderMove = false;
+  // Set when a plugin app replaced the end-of-book screen. The reader is back on the last page then, and the book must
+  // still count as finished until reading goes on.
+  bool bookFinished = false;
 
   // Toolbar reader menu (SETTINGS.readerMenuStyle == READER_MENU_TOOLBAR): drawn
   // over the page instead of pushing the full-screen list menu. Select opens the
@@ -864,6 +867,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void handlePageTurn(const ReaderUtils::TouchPageTurn& touch, bool turnGuardActive);
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
+  void onEndOfBookReplaced() override;
   bool handleLoadFailure() override;
   bool handleLoadFailureInput() override;
   // Wi-Fi join + SNTP for a loan whose date could not be verified, then a

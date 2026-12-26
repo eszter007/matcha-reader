@@ -1254,6 +1254,39 @@ bool Epub::generateThumbBmp(int height, BmpConvertCancelFn shouldCancel, void* c
   return generateThumbBmpForCover(height, bookMetadataCache->coreMetadata.coverItemHref, shouldCancel, cancelCtx);
 }
 
+bool Epub::generateThumbBmpFromSource(const int height) {
+  content_cache::checkSource(filepath, cachePath);
+  const std::string thumbPath = getThumbBmpPath(height);
+  if (FsHelpers::hasCurrentThumbBmp("EBP", thumbPath, THUMB_BMP_FORMAT)) return true;
+  Storage.remove(thumbPath.c_str());
+  if (Txt::isTxtOrMd(filepath)) {
+    const std::string companionCover = Txt::findCompanionCoverImage(filepath);
+    if (companionCover.empty()) return false;
+    setupCacheDir();
+    return generateThumbBmpForCover(height, companionCover);
+  }
+  // Too large for the stack of a small task.
+  auto metadata = makeUniqueNoThrow<BookMetadataCache::BookMetadata>();
+  auto zip = makeUniqueNoThrow<ZipFile>(filepath);
+  if (!metadata || !zip) {
+    LOG_ERR("EBP", "OOM: cover metadata");
+    return false;
+  }
+  if (!zip->open()) {
+    LOG_ERR("EBP", "Could not open EPUB for cover metadata");
+    return false;
+  }
+  if (!parseContentOpf(*metadata, /*writeSpineEntries=*/false, /*shouldCancel=*/nullptr, /*cancelCtx=*/nullptr,
+                       /*metadataOnly=*/false, zip.get())) {
+    return false;
+  }
+  zip.reset();
+  // The cover of a protected book is encrypted like everything else.
+  if (!decryptor && !openProtection()) return false;
+  setupCacheDir();
+  return generateThumbBmpForCover(height, metadata->coverItemHref);
+}
+
 bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHref, BmpConvertCancelFn shouldCancel,
                                     void* cancelCtx) const {
   if (coverImageHref.empty()) {
