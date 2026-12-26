@@ -9,7 +9,7 @@ class MappedInputManager;
 // so new ones are appended; the order on screen is HomeTabBar's slot table, not this one.
 // Files is not here: in this theme the SD browser is one of the Library's tabs, not a
 // destination of its own (see LibraryTabs).
-enum class HomeTab : uint8_t { Home, Library, Transfer, Stats, Settings, Plugins, Count };
+enum class HomeTab : uint8_t { Home, Library, Transfer, Stats, Settings, Plugins, Flashcards, Count };
 
 // Bottom tab bar for the Cover Grid theme: one band, drawn as chrome over a strip each screen
 // reserves, shared by the home grid and the activities the tabs lead to. Deliberately
@@ -26,7 +26,8 @@ class HomeTabBar {
   static constexpr int COUNT = static_cast<int>(HomeTab::Count);
 
   // Slots are positions on screen, left to right; a screen's cursor `focus` is a slot.
-  // Plugins has a slot only while plugins and their tab are switched on, so count() is 5 or 6.
+  // Plugins has a slot only while plugins and their tab are switched on, Flashcards only while its
+  // app is installed, so count() is 5 to 7.
   static int count();
   static HomeTab tabAt(int slot);
   static int slotOf(HomeTab tab);

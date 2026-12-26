@@ -34,6 +34,12 @@ void copyToField(char* dest, const char* src, const size_t maxLen) {
   dest[maxLen - 1] = '\0';
 }
 
+#if CROSSPOINT_DESSEN_APPS
+// Tells plugin apps, which read settings.json, that opening a missing insights/app.bin opens the
+// built-in Insights (DessenAppActivity).
+constexpr const char* BUILT_IN_INSIGHTS_KEY = "builtInInsights";
+#endif
+
 // settings.json keys of textProfiles, indexed by TextProfileId. Latin is stored in the top-level
 // fields, so its entry is never written.
 constexpr const char* TEXT_PROFILE_KEYS[] = {"latin", "ja", "zh-Hant", "zh-Hans", "ko"};
@@ -195,6 +201,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
       doc.remove("sdFontFamilyName");
     }
   }
+#if CROSSPOINT_DESSEN_APPS
+  doc[BUILT_IN_INSIGHTS_KEY] = true;
+#endif
   JsonObject profiles = doc["textProfiles"].to<JsonObject>();
   for (int i = 1; i < static_cast<int>(TextProfileId::Count); i++) {
     const TextProfile& p = scriptTextProfiles[i - 1];
@@ -516,6 +525,9 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
       cjk.characterSpacing = doc["cjkCharacterSpacing"] | latin.characterSpacing;
       cjk.wordSpacing = doc["cjkWordSpacing"] | latin.wordSpacing;
     }
+#if CROSSPOINT_DESSEN_APPS
+    if (doc[BUILT_IN_INSIGHTS_KEY].isNull()) needsResave = true;
+#endif
     const JsonVariantConst profiles = doc["textProfiles"];
     if (profiles.isNull()) needsResave = true;
     for (int i = 1; i < static_cast<int>(TextProfileId::Count); i++) {

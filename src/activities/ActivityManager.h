@@ -15,6 +15,7 @@
 #include "MappedInputManager.h"
 #include "settings/SettingsSection.h"
 #include "util/EdgeLightSlide.h"
+#include "util/PluginTabs.h"
 #include "util/ScreenshotInfo.h"
 
 class Activity;  // forward declaration
@@ -72,6 +73,10 @@ class ActivityManager {
   // Set on leaving a reader until a menu screen takes the scrub. See noteReaderResidue().
   bool readerResidueOwed = false;
   void noteReaderResidue(const Activity& next);
+#if CROSSPOINT_DESSEN_APPS
+  // Opens the app installed for a tab; false when there is none.
+  bool openPluginTab(plugintabs::Tab tab);
+#endif
 
   // Task to render and display the activity
   TaskHandle_t renderTaskHandle = nullptr;
@@ -122,7 +127,11 @@ class ActivityManager {
 
   // goTo... functions are convenient wrapper for replaceActivity()
   void goToFileTransfer();
+  // The installed Insights app, or the built-in screen without one.
   void goToReadingStats();
+  void goToBuiltInReadingStats();
+  // The installed Flashcards app; Home when it is gone.
+  void goToFlashcards();
   void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
   void goToUsbDrive();
   // openSection jumps straight into one group (End = the section list).

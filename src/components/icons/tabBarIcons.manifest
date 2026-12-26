@@ -28,6 +28,8 @@ TransferTabFilledIcon = send-filled
 # match the outline's geometry closely enough -- the glyph visibly changed shape when selected.
 StatsIcon = chart-area-line
 StatsFilledIcon = chart-area-line-filled
+FlashcardsTabIcon = cards
+FlashcardsTabFilledIcon = cards-filled
 SettingsTabIcon = adjustments-horizontal
 SettingsTabFilledIcon = adjustments-horizontal-filled
 # The puzzle piece Settings already uses for Plugins (settingsTablerIcons.manifest). Its outline is

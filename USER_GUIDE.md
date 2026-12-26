@@ -210,7 +210,7 @@ In the **Cover Grid** theme, Home shows book covers instead of a menu. The book 
 
 #### 3.1.1 Tabs and Button Navigation (Cover Grid theme)
 
-In the Cover Grid theme, a row of tabs runs along the bottom of Home, Library, File Transfer, Insights and Settings, plus Plugins when **Settings → Plugins → Show in Tab Bar** is on (off by default; it sits before Settings). It stays in place as you move between them. The tab you are on has a filled icon.
+In the Cover Grid theme, a row of tabs runs along the bottom of Home, Library, File Transfer, Insights and Settings, plus Plugins when **Settings → Plugins → Show in Tab Bar** is on (off by default; it sits before Settings). It stays in place as you move between them. The tab you are on has a filled icon. With a plugin app called Flashcards installed and **Settings → Plugins → Use Plugins** on, a Flashcards tab stands after Insights (on devices the app can run on: matcha's Flashcards app needs PSRAM, so not on the X3 and X4).
 
 On a touch device, tap a tab.
 
@@ -2066,7 +2066,7 @@ With the CrossPoint sync server, **Sync Progress** also uploads these insights; 
 
 ### 7.1 Insights
 
-Go to Home → **Insights**. It shows your current streak, minutes today and this week, books finished, days read, total
+Go to Home → **Insights**. With a plugin app called Insights installed and **Settings → Plugins → Use Plugins** on, that app opens instead of the screen described here; turn **Use Plugins** off or remove the app to get this screen back. **Refresh Insights** is part of the built-in screen; without it, use **Settings → Insights → Sync Insights** and, for the clock, **Settings → System → Clock → Sync Clock Now**. The built-in screen shows your current streak, minutes today and this week, books finished, days read, total
 reading time, your longest streak and a calendar of the days you read. If you have not read yet today, the current streak counts up
 to yesterday; it only ends after a whole day with no reading. Under the month, the calendar names your best day, the day you
 read the most, and rings it when it is in the month shown.
