@@ -112,7 +112,7 @@ class HomeActivity final : public Activity {
       case HomeMenuItem::SETTINGS_MENU:
         return HomeTabBar::slotOf(HomeTab::Settings);
       case HomeMenuItem::PLUGINS: {
-        // No Plugins slot while plugins are off.
+        // Plugins has a slot only while its tab is switched on.
         const int slot = HomeTabBar::slotOf(HomeTab::Plugins);
         return slot >= 0 ? slot : HomeTabBar::slotOf(HomeTab::Home);
       }

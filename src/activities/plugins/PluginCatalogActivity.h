@@ -42,14 +42,18 @@ std::vector<PluginRef> discoverPlugins(const std::vector<PluginLocations::Entry>
 // See docs/sd-plugins.md for the device.json schema.
 class PluginCatalogActivity final : public CatalogActivity {
  public:
-  // rootMode returns Home instead of popping to Settings.
+  // rootMode returns Home instead of popping to Settings, and lists only the plugins: the plugin
+  // settings sit above the list when the screen is opened from Settings.
   // Out-of-line construction/destruction needs the complete SecureHttpClient type.
   explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool rootMode = false);
   ~PluginCatalogActivity() override;
 
   ScreenKind kind() const override { return ScreenKind::Plugins; }
   // Opened from the bottom bar or Home (rootMode), the catalog keeps the bar; from Settings it is pushed.
-  HomeTab tabBarTab() const override { return rootMode ? HomeTab::Plugins : HomeTab::Count; }
+  // Without a Plugins tab there is no slot to stand on, so the screen has a back button instead.
+  HomeTab tabBarTab() const override {
+    return rootMode && HomeTabBar::slotOf(HomeTab::Plugins) >= 0 ? HomeTab::Plugins : HomeTab::Count;
+  }
   // Inside a plugin's catalog the Plugins tab is a destination too: it leads back to the picker.
   void ringActivateBottomTab(HomeTab tab) override;
   void onEnter() override;
@@ -187,6 +191,13 @@ class PluginCatalogActivity final : public CatalogActivity {
   // QR placement measured by buildScreen (AUTH state); drawn as a raw-renderer
   // overlay in drawFooter() after the app has painted.
   freeink::ui::Rect authQrRect{};
+
+  // Picker rows, top to bottom: the settings (opened from Settings only), the Plugin Hub installer, the plugins.
+  static constexpr int ROW_USE_PLUGINS = 0;
+  static constexpr int ROW_SHOW_IN_TAB_BAR = 1;  // Cover Grid theme, while plugins are on
+  int settingRowCount() const;
+  int firstPluginRow() const { return settingRowCount() + (showPluginHubInstallRow ? 1 : 0); }
+  void toggleSetting(int row);
 
   void enterPluginPicker();
   void enterCatalog();

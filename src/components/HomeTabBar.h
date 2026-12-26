@@ -26,7 +26,7 @@ class HomeTabBar {
   static constexpr int COUNT = static_cast<int>(HomeTab::Count);
 
   // Slots are positions on screen, left to right; a screen's cursor `focus` is a slot.
-  // Plugins has a slot only while the plugin system is on, so count() is 5 or 6.
+  // Plugins has a slot only while plugins and their tab are switched on, so count() is 5 or 6.
   static int count();
   static HomeTab tabAt(int slot);
   static int slotOf(HomeTab tab);

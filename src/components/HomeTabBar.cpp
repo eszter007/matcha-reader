@@ -29,8 +29,8 @@ constexpr TabIcons ICONS[HomeTabBar::COUNT] = {
 constexpr HomeTab SLOTS[HomeTabBar::COUNT] = {HomeTab::Home,  HomeTab::Library, HomeTab::Transfer,
                                               HomeTab::Stats, HomeTab::Plugins, HomeTab::Settings};
 
-// Same gate as the Plugins entry on the classic Home menu.
-bool showsPlugins() { return SETTINGS.pluginsEnabled != 0; }
+// Opt-in: Settings -> Plugins -> Show in Tab Bar, while plugins are on.
+bool showsPlugins() { return SETTINGS.pluginsEnabled && SETTINGS.pluginsInTabBar; }
 
 // Horizontal band the slots divide up: the theme's side padding, so the outer icons line up with
 // the header's clock and battery.

@@ -687,6 +687,8 @@ STR_LCP_WRONG_PASSPHRASE: "عبارة مرور خاطئة - أعد المحاو�
 STR_LCP_UNSUPPORTED: "نظام حماية غير مدعوم"
 STR_LCP_OFFICIAL_BUILD: "يتطلب LCP إصدارا رسميا من البرنامج الثابت"
 STR_PLUGINS: "الإضافات"
+STR_USE_PLUGINS: "استخدام الإضافات"
+STR_SHOW_IN_TAB_BAR: "إظهار في شريط التبويب"
 STR_ENABLED: "مفعل"
 STR_PLUGIN_HUB: "مركز الإضافات"
 STR_PLUGIN_HUB_DESCRIPTION: "تنزيل الإضافات واكتشافها وتحديثها."
