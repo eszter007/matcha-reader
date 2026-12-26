@@ -36,6 +36,14 @@ CrossPoint opens its built-in Home when the selected launcher is unavailable,
 is being installed, fails to load, or Plugins is disabled. To leave a custom
 launcher, hold Back for one second, or on touch devices long-press the top-left
 header Back area.
+In Matcha, two app names have a place of their own: an app called `insights`
+opens instead of the built-in Insights, and an app called `flashcards` gets a tab
+in the Cover Grid theme's tab bar. The name is the plugin folder's, or else the
+`title` in `manifest.json` (upper or lower case); a folder name wins over a title. An app whose
+`requires` list holds `psram` or `touch` is left out on boards without it.
+If the Insights app cannot run, the built-in Insights opens. It also opens when an app calls
+`dsn_open_app` with `<root>/insights/app.bin` and no such app is installed. `"builtInInsights": true` in
+`/.crosspoint/settings.json` tells an app that the firmware does this.
 To leave any other app, hold Back for one second or go Home: with the Home key, or
 by swiping up from the bottom edge on a touch device without one.
 

@@ -10,6 +10,7 @@
 #include "UITheme.h"
 #include "activities/Activity.h"
 #include "icons/tabBarIcons.h"
+#include "util/PluginTabs.h"
 
 namespace {
 constexpr int ICON_SIZE = 32;
@@ -21,16 +22,34 @@ struct TabIcons {
 
 // Index order must match HomeTab.
 constexpr TabIcons ICONS[HomeTabBar::COUNT] = {
-    {HomeIcon, HomeFilledIcon},   {LibraryTabIcon, LibraryTabFilledIcon},   {TransferTabIcon, TransferTabFilledIcon},
-    {StatsIcon, StatsFilledIcon}, {SettingsTabIcon, SettingsTabFilledIcon}, {PluginsTabIcon, PluginsTabFilledIcon},
+    {HomeIcon, HomeFilledIcon},
+    {LibraryTabIcon, LibraryTabFilledIcon},
+    {TransferTabIcon, TransferTabFilledIcon},
+    {StatsIcon, StatsFilledIcon},
+    {SettingsTabIcon, SettingsTabFilledIcon},
+    {PluginsTabIcon, PluginsTabFilledIcon},
+    {FlashcardsTabIcon, FlashcardsTabFilledIcon},
 };
 
-// Left to right on screen. Plugins sits before Settings so Settings stays at the end.
-constexpr HomeTab SLOTS[HomeTabBar::COUNT] = {HomeTab::Home,  HomeTab::Library, HomeTab::Transfer,
-                                              HomeTab::Stats, HomeTab::Plugins, HomeTab::Settings};
+// Left to right on screen. Settings stays at the end.
+constexpr HomeTab SLOTS[HomeTabBar::COUNT] = {HomeTab::Home,       HomeTab::Library, HomeTab::Transfer, HomeTab::Stats,
+                                              HomeTab::Flashcards, HomeTab::Plugins, HomeTab::Settings};
 
-// Opt-in: Settings -> Plugins -> Show in Tab Bar, while plugins are on.
-bool showsPlugins() { return SETTINGS.pluginsEnabled && SETTINGS.pluginsInTabBar; }
+bool shows(const HomeTab tab) {
+  switch (tab) {
+    case HomeTab::Plugins:
+      // Opt-in: Settings -> Plugins -> Show in Tab Bar, while plugins are on.
+      return SETTINGS.pluginsEnabled && SETTINGS.pluginsInTabBar;
+    case HomeTab::Flashcards:
+#if CROSSPOINT_DESSEN_APPS
+      return plugintabs::installed(plugintabs::Tab::Flashcards);
+#else
+      return false;
+#endif
+    default:
+      return true;
+  }
+}
 
 // Horizontal band the slots divide up: the theme's side padding, so the outer icons line up with
 // the header's clock and battery.
@@ -43,12 +62,16 @@ int slotStep(const GfxRenderer& renderer) { return barWidth(renderer) / HomeTabB
 
 bool HomeTabBar::enabled() { return UITheme::hasCoverGridHome(); }
 
-int HomeTabBar::count() { return showsPlugins() ? COUNT : COUNT - 1; }
+int HomeTabBar::count() {
+  int visible = 0;
+  for (const HomeTab tab : SLOTS) visible += shows(tab);
+  return visible;
+}
 
 HomeTab HomeTabBar::tabAt(const int slot) {
   int visible = 0;
   for (const HomeTab tab : SLOTS) {
-    if (tab == HomeTab::Plugins && !showsPlugins()) continue;
+    if (!shows(tab)) continue;
     if (visible++ == slot) return tab;
   }
   return HomeTab::Count;
@@ -57,7 +80,7 @@ HomeTab HomeTabBar::tabAt(const int slot) {
 int HomeTabBar::slotOf(const HomeTab tab) {
   int visible = 0;
   for (const HomeTab slotTab : SLOTS) {
-    if (slotTab == HomeTab::Plugins && !showsPlugins()) continue;
+    if (!shows(slotTab)) continue;
     if (slotTab == tab) return visible;
     ++visible;
   }
@@ -74,7 +97,8 @@ int HomeTabBar::bottomInset() { return enabled() ? height() : UITheme::getInstan
 
 void HomeTabBar::draw(const GfxRenderer& renderer, const HomeTab active, const int focused) {
   const int bandTop = top(renderer);
-  const int step = slotStep(renderer);
+  const int slots = count();
+  const int step = barWidth(renderer) / slots;
   if (step <= 0) return;
   const int iconY = bandTop + (height() - ICON_SIZE) / 2;
 
@@ -86,12 +110,11 @@ void HomeTabBar::draw(const GfxRenderer& renderer, const HomeTab active, const i
   // without those keys, so `focused` is simply -1 there. On a touch board it shows only while
   // buttons are in use; the filled icon marks the tab you are in.
   const int cursor = MappedInputManager::buttonCursorShown() ? focused : -1;
-  const int n = count();
-  for (int i = 0; i < n; ++i) {
+  for (int i = 0; i < slots; ++i) {
     const int slotX = barLeft() + i * step;
     const HomeTab tab = tabAt(i);
-    // The Plugins setting can flip mid-draw (it is changed from the loop task).
-    if (tab == HomeTab::Count) continue;
+    // The tabs can change mid-draw, from the loop task.
+    if (tab == HomeTab::Count) break;
     const auto& icons = ICONS[static_cast<int>(tab)];
     if (i == cursor) {
       UITheme::drawFocusRing(renderer, Rect{slotX, bandTop, step, height()});
@@ -177,6 +200,9 @@ void HomeTabBar::activate(const HomeTab tab, const HomeTab current) {
       break;
     case HomeTab::Stats:
       activityManager.goToReadingStats();
+      break;
+    case HomeTab::Flashcards:
+      activityManager.goToFlashcards();
       break;
     case HomeTab::Settings:
       activityManager.goToSettings();

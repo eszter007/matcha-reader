@@ -18,6 +18,7 @@
 #include "PluginDrainBudget.h"
 #include "PluginHttp.h"
 #include "PluginLocations.h"
+#include "PluginTabs.h"
 #include "components/UITheme.h"
 #include "network/ProtectedPaths.h"
 
@@ -106,6 +107,9 @@ namespace pluginevents {
 void refreshSubscriptions() { refreshSubscriptions(PluginLocations::scanPlugins()); }
 
 void refreshSubscriptions(const std::vector<PluginLocations::Entry>& discovered) {
+#if CROSSPOINT_DESSEN_APPS
+  plugintabs::refresh(discovered);
+#endif
   for (auto& sub : subscribers) sub = Subscriber{};
 
   size_t slot = 0;
