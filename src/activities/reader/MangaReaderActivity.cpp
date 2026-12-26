@@ -132,6 +132,7 @@ void MangaReaderActivity::onReaderEnter() {
   prefetchWorker.start();
 
   loadCurrentPagePanels();
+  openedPanel = currentPanel;
 }
 
 void MangaReaderActivity::onReaderExit() {
@@ -1435,9 +1436,11 @@ void MangaReaderActivity::launchWordLookupAt(std::string combined, const int gly
   });
 }
 
-void MangaReaderActivity::saveProgress() const {
+void MangaReaderActivity::saveProgress() {
   if (!book) return;
   std::string cachePath = book->getCachePath();
+  // A step to another panel of the first page is a move too. Panels Only is saved with the next move.
+  if (currentPanel == openedPanel && mustKeepSavedPage(cachePath)) return;
 
   if (!Storage.exists(cachePath.c_str())) {
     Storage.mkdir(cachePath.c_str());
@@ -1457,7 +1460,7 @@ void MangaReaderActivity::saveProgress() const {
   data[6] = panelsOnlyMode ? 1 : 0;
   data[7] = panelPrefetchArmed ? 1 : 0;
 
-  ProgressFile::writeAtomic(cachePath, data, sizeof(data));
+  if (ProgressFile::writeAtomic(cachePath, data, sizeof(data))) progressKnown = true;
 }
 
 void MangaReaderActivity::loadProgress() {
@@ -1469,6 +1472,7 @@ void MangaReaderActivity::loadProgress() {
     uint8_t data[8] = {};
     const int bytesRead = f.read(data, sizeof(data));
     if (bytesRead >= 6) {
+      progressKnown = true;
       currentPage = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
       int16_t panelVal;
       memcpy(&panelVal, data + 4, 2);

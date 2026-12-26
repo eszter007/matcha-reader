@@ -47,6 +47,7 @@ bool map(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer, CrossPointPos
   }
   // Read past it here since it was fetched: going there would be going back.
   const SavedSpot saved = readSavedSpot(epub->getCachePath());
+  if (!saved.valid && ProgressFile::exists(epub->getCachePath())) return false;  // it may be further on
   if (saved.valid && !aheadOf(out, saved)) {
     syncedPosition::dismiss(epub->getPath());
     return false;

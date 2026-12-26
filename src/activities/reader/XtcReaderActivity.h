@@ -46,7 +46,7 @@ class XtcReaderActivity final : public PagedReaderActivity {
   void renderStatusBarOverlay(StatusBarOverlayPosition position) const;
   StatusBarInfo getStatusBarInfo() const;
   std::vector<manga::TocEntry> chapters() const override;
-  void saveProgress() const override;
+  void saveProgress() override;
   void loadProgress() override;
   uint32_t pageCount() const override { return xtc ? xtc->getPageCount() : 0; }
   std::string positionKey() const override { return xtc ? xtc->getPath() : bookPath; }

@@ -277,6 +277,7 @@ void EpubReaderActivity::onReaderEnter() {
       LOG_DBG("ERS", "Opened for first time, navigating to text reference at index %d", textSpineIndex);
     }
   }
+  if (!progressLoaded) fallbackSpineIndex_ = currentSpineIndex;
 
   // The book's language decides everything below. A tag that names no CJK language is checked
   // against the text once, so a Chinese EPUB tagged "en" (common in the wild) still gets its
@@ -819,6 +820,13 @@ void EpubReaderActivity::moveTo(const int spineIndex, PlaceToOpen place) {
 
 bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageCount,
                                       const std::optional<uint32_t> fallbackOffset) {
+  // The fallback position may only mean that the saved one could not be read. Keep that file until the reader
+  // moves, and report success: a sync started here can still restore the position. Vertical text and furigana
+  // choices share the file, so they are saved with the next move.
+  if (spineIndex == fallbackSpineIndex_ && currentPage == 0 && ProgressFile::exists(epub->getCachePath())) {
+    LOG_ERR("ERS", "Saved position could not be read; keeping it");
+    return true;
+  }
   const uint8_t percent = static_cast<uint8_t>(pageBasedPercent(spineIndex, currentPage + 1));
   // The content offset lets the position survive re-pagination, and lets progress saved in one
   // layout (vertical or horizontal) resolve exactly in the other.
@@ -838,6 +846,7 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
   // left the record behind, and returning to the page recorded there -- Jump Back, Recent Pages --
   // was taken for no change and not saved.
   lastSaved_ = {spineIndex, currentPage, pageCount, bookSettings_.verticalByte(), bookSettings_.furiganaByte()};
+  fallbackSpineIndex_ = -1;
   return true;
 }
 

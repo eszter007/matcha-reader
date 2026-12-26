@@ -17,6 +17,7 @@
 #include "ReaderUtils.h"
 #include "activities/ActivityManager.h"
 #include "util/BookProgress.h"
+#include "util/ProgressFile.h"
 #include "util/SyncedPosition.h"
 
 // Page bookmarks reuse BookmarkEntry: spine index 0, chapter page count = book page count,
@@ -231,6 +232,12 @@ ScreenshotInfo PagedReaderActivity::getScreenshotInfo() const {
   return info;
 }
 
+bool PagedReaderActivity::mustKeepSavedPage(const std::string& cachePath) const {
+  if (progressKnown || currentPage != 0 || !ProgressFile::exists(cachePath)) return false;
+  LOG_ERR("READER", "Saved page could not be read; keeping it");
+  return true;
+}
+
 bool PagedReaderActivity::writeSyncedPosition() {
   syncedPosition::Position position;
   if (syncedPositionPercent() < 0 || !syncedPosition::load(positionKey(), position)) return false;
@@ -250,7 +257,10 @@ int PagedReaderActivity::syncedPositionPercent() {
   // Read past it here since it was fetched: going there would be going back. Pages, not the rounded
   // percentages, which put neighbouring pages of a long book on the same whole number.
   uint32_t ownPage = 0;
-  if (readPageProgress(positionKey(), ownPage) && targetPage <= ownPage) {
+  if (!readPageProgress(positionKey(), ownPage)) {
+    // A saved page that could not be read may be further on.
+    if (ProgressFile::exists(bookCachePath(positionKey()))) return -1;
+  } else if (targetPage <= ownPage) {
     syncedPosition::dismiss(positionKey());
     return -1;
   }
