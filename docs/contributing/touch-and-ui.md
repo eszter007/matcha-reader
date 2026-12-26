@@ -162,7 +162,8 @@ profile. Checked-in environments include:
 | LilyGo T5 S3 | `lilygo_t5s3` | ESP32-S3 |
 | M5Stack PaperS3 | `papers3` | ESP32-S3 |
 
-The last four are not in Matcha's releases; CI builds M5Paper, LilyGo and PaperS3, but not Waveshare.
+The last four are not in Matcha's releases. CI builds LilyGo and PaperS3, but not Waveshare or M5Paper.
+The M5Paper build does not link: Matcha's code is larger than the classic ESP32 can map (about 3.3 MB).
 
 Build with `pio run -e <environment>`. X3 and X4 share a binary with runtime
 board selection; different MCU families require separate binaries. Check the

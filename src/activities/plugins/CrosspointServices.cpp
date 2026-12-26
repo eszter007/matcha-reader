@@ -539,7 +539,10 @@ static std::string makeCoverThumb(const std::string& path, const int height) {
 // only: the decode/scale buffers are too large for a C3's internal RAM.
 int CrosspointServices::bookCover(const char* path, uint32_t height, uint8_t* out, uint32_t cap) {
 #ifndef BOARD_HAS_PSRAM
-  (void)path, (void)height, (void)out, (void)cap;
+  (void)path;
+  (void)height;
+  (void)out;
+  (void)cap;
   return DSN_ERR_UNAVAILABLE;  // covers need PSRAM for the decode/scale buffers
 #else
   if (resolve(path, DSN_BOOK_PATH_MAX)) return DSN_ERR_INVALID;
@@ -912,6 +915,7 @@ void CrosspointServices::cancelText() {
 // The theme draws its hints upright (Portrait) along the bottom, and none on a
 // touch board, so that is the only case with a band to report.
 int CrosspointServices::buttonHintsHeight() {
+  // cppcheck-suppress knownConditionTrueFalse ; constant only on boards without touch
   if (!hintRenderer_ || gpio.hasTouch() || hintRenderer_->getOrientation() != GfxRenderer::Orientation::Portrait) {
     return 0;
   }
