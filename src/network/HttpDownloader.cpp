@@ -313,19 +313,17 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   g_lastContentDisposition.clear();
   freeink::SecureHttpClient* client = nullptr;
   // One reference per lambda keeps each closure inside std::function's inline buffer (no heap block).
-  // Every member without a default is set where `state` is declared.
+  // cppcheck-suppress-begin uninitMemberVarNoCtor ; set where `state` is declared
   struct SinkState {
     HalFile& file;
     freeink::SecureHttpClient*& client;
-    // cppcheck-suppress uninitMemberVarNoCtor
     const std::string& partPath;
-    // cppcheck-suppress uninitMemberVarNoCtor
     const BodyObserver* observer;
-    // cppcheck-suppress uninitMemberVarNoCtor
     const size_t maxBytes;
     size_t written = 0;
     bool tooBig = false;
   } state{file, client, partPath, observer, maxBytes};
+  // cppcheck-suppress-end uninitMemberVarNoCtor
   freeink::FetchSink sink;
   sink.write = [&state](const uint8_t* data, size_t len) {
     if (state.client) {
