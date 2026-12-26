@@ -18,7 +18,8 @@ class PagedReaderActivity : public ReaderActivity {
  protected:
   using ReaderActivity::ReaderActivity;
 
-  uint32_t currentPage = 0;  // 0-based; pageCount() while the end-of-book screen shows
+  uint32_t currentPage = 0;    // 0-based; pageCount() while the end-of-book screen shows
+  bool progressKnown = false;  // the saved page was read, or this reader has saved one
 
   ReaderBookmarks bookmarks;
   bool pendingScreenshot = false;
@@ -28,7 +29,9 @@ class PagedReaderActivity : public ReaderActivity {
   virtual uint32_t pageCount() const = 0;
   // File or folder that bookmarks, the synced position and the saved page are keyed by.
   virtual std::string positionKey() const = 0;
-  virtual void saveProgress() const = 0;
+  virtual void saveProgress() = 0;
+  // True on the first page when a saved page exists but could not be read: saving now would lose it.
+  bool mustKeepSavedPage(const std::string& cachePath) const;
   virtual void loadProgress() = 0;
   // Moves to a page known to be in range; readers with per-page state reset it here.
   virtual void goToPage(uint32_t page) { currentPage = page; }

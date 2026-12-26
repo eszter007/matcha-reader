@@ -512,7 +512,8 @@ void XtcReaderActivity::renderPage() {
   markPageRendered();
 }
 
-void XtcReaderActivity::saveProgress() const {
+void XtcReaderActivity::saveProgress() {
+  if (mustKeepSavedPage(xtc->getCachePath())) return;
   uint8_t data[4];
   data[0] = currentPage & 0xFF;
   data[1] = (currentPage >> 8) & 0xFF;
@@ -520,7 +521,9 @@ void XtcReaderActivity::saveProgress() const {
   data[3] = (currentPage >> 24) & 0xFF;
   if (!ProgressFile::writeAtomic(xtc->getCachePath(), data, sizeof(data))) {
     LOG_ERR("XTR", "Failed to save progress: page %lu", currentPage);
+    return;
   }
+  progressKnown = true;
 }
 
 void XtcReaderActivity::loadProgress() {
@@ -528,6 +531,7 @@ void XtcReaderActivity::loadProgress() {
   if (ProgressFile::openForRead("XTR", xtc->getCachePath(), f)) {
     uint8_t data[4];
     if (f.read(data, 4) == 4) {
+      progressKnown = true;
       currentPage = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
       LOG_DBG("XTR", "Loaded progress: page %lu", currentPage);
 

@@ -79,6 +79,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   std::string pendingTranslation;
 
   int currentPanel = -1;  // -1 = full page view, 0+ = zoomed panel
+  int openedPanel = -1;   // currentPanel as the book opened; a page without a full image starts on a panel
 
   std::vector<manga::Panel> panels;
   bool panelsLoaded = false;
@@ -352,7 +353,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   void onReturnFromEndOfBook() override;
   bool renderMangaEndOfBook();
 
-  void saveProgress() const override;
+  void saveProgress() override;
   void loadProgress() override;
   uint32_t pageCount() const override { return book ? book->getPageCount() : 0; }
   // Bookmarks, the synced position and the saved page are keyed by the book folder.

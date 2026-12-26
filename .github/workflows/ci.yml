@@ -129,6 +129,12 @@ jobs:
             asset: firmware-picco.bin
           - env: onepage
             asset: firmware-onepage.bin
+          - env: m5paper_v11
+            asset: firmware-m5paper_v11.bin
+          - env: lilygo_t5s3
+            asset: firmware-lilygo_t5s3.bin
+          - env: papers3
+            asset: firmware-papers3.bin
     steps:
       - uses: actions/checkout@v6
         with:
