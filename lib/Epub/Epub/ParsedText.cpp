@@ -961,6 +961,7 @@ bool ParsedText::prepareDropCap(const GfxRenderer& renderer, const int fontId, c
   // The letter now belongs to the drop cap, not to the text flow -- CSS ::first-letter styles
   // it in place, and drawing it here as well would double it. Its visible-codepoint offset
   // stays with the word so selection and progress positions do not shift.
+  dropCapVisibleOffset = visibleOffsetAt(0);
   if (idx > 0) {
     // The opening mark now belongs to the drop cap, so it leaves the flow with the letter. Done
     // only here, past every gate: prepareDropCap must leave the paragraph untouched when it
@@ -1856,7 +1857,9 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   size_t lastBreakAt = breakIndex > 0 ? lineBreakIndices[breakIndex - 1] : 0;
   if (breakIndex > 0 || firstLineConsumed) lastBreakAt = skipCarriedSpaces(lastBreakAt, lineBreak);
   const size_t lineWordCount = lineBreak - lastBreakAt;
-  const uint32_t lineVisibleOffset = visibleOffsetAt(lastBreakAt);
+  // The line beside the enlarged letter starts with that letter, though the word list no longer has it.
+  const bool startsWithDropCap = lastBreakAt == 0 && !dropCapLinesEmitted && blockStyle.hasDropCap();
+  const uint32_t lineVisibleOffset = startsWithDropCap ? dropCapVisibleOffset : visibleOffsetAt(lastBreakAt);
 
   const int firstLineIndent = resolveLineIndent(breakIndex, renderer, fontId);
   LineLayout line{renderer,

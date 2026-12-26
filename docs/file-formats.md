@@ -143,6 +143,11 @@ when the memory runs out or a card read fails.
 
 ## `section.bin`
 
+### Version 144 (fork numbering)
+
+No change to the records. The anchors of a chapter now point to the page their text is on, also inside a long paragraph,
+after a heading that moved to the next page and in table cells. Cached pages are rebuilt.
+
 ### Version 143 (fork numbering)
 
 `PageLink` ends with a new byte, `note`: 1 when the link is a reference to a footnote, else 0. A tap on such a link
@@ -645,7 +650,7 @@ import std.core;
 
 #define STATE_WHOLE 255
 #define STATE_PARTIAL 141
-#define EXPECTED_VERSION 143
+#define EXPECTED_VERSION 144
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

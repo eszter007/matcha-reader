@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <iterator>
+#include <numeric>
+
+#include "BoardFontSizes.h"
 
 std::vector<uint8_t> readerFontPointSizes(const SdCardFontRegistry* registry, const char* sdFamilyName,
                                           const SdCardFontFamilyInfo* const* standIns, const size_t standInCount) {
@@ -24,8 +27,10 @@ std::vector<uint8_t> readerFontPointSizes(const SdCardFontRegistry* registry, co
   } else if (own && own->vector) {
     // A vector face renders at any size, so the ladder is the whole point range rather than the
     // four sizes the built-in bitmap families are compiled at.
-    sizes.reserve(std::size(VECTOR_READER_POINT_SIZES) + extra);
-    sizes.assign(std::begin(VECTOR_READER_POINT_SIZES), std::end(VECTOR_READER_POINT_SIZES));
+    constexpr size_t COUNT = MAX_VECTOR_READER_POINT_SIZE - MIN_VECTOR_READER_POINT_SIZE + 1;
+    sizes.reserve(COUNT + extra);
+    sizes.resize(COUNT);
+    std::iota(sizes.begin(), sizes.end(), MIN_VECTOR_READER_POINT_SIZE);
   } else {
     sizes.reserve(std::size(BUILTIN_READER_POINT_SIZES) + extra);
     sizes.assign(std::begin(BUILTIN_READER_POINT_SIZES), std::end(BUILTIN_READER_POINT_SIZES));

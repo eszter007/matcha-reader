@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "components/UITheme.h"
+#include "components/UiSerifFont.h"
 #include "components/icons/dictionaryIcons.h"
 #include "fontIds.h"
 
@@ -38,7 +39,7 @@ constexpr int MIN_RADIUS = 6;
 
 // The headword is part of the entry, not part of the chrome, so it is set in the same serif the
 // definition uses. A CJK headword is routed to a CJK face by the renderer's own font resolution.
-constexpr int HEADWORD_FONT_ID = NOTOSERIF_12_FONT_ID;
+constexpr int HEADWORD_FONT_ID = ui_serif::FONT_12;
 
 // The SD card font of a Chinese book is lent only to the UI fonts during a lookup, and only in
 // regular weight. A headword it covers is drawn in that font so it matches the entry body;

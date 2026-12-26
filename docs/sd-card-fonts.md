@@ -81,7 +81,7 @@ on the list. Korean has TTF families only.
 | --- | --- | --- |
 | Devices | all | external RAM only |
 | Font list | joins the **Noto Sans** / **Noto Serif** row (see [Paired CJK fonts](#paired-cjk-fonts-noto-sans--noto-serif)) | its own row |
-| Sizes | the sizes you download (8 to 18 pt) | every reader size, 8 to 22 pt |
+| Sizes | the sizes you download (8 to 18 pt) | every reader size, 8 to 22 pt (33 pt on the Metalio E-Ink4-Plus) |
 | Card space | about 50 to 55 MB for all six sizes | 3 to 24 MB per family |
 | Speed | glyphs are ready on the card | the reader draws each new glyph from the font file, so a page with many new kanji takes longer to show |
 | Typefaces | Noto only | Noto, and BIZ UD, Klee One, Zen Old Mincho, Shippori Mincho, Kaisei Tokumin, Iansui, Nanum, Gowun Batang and others |
@@ -200,8 +200,9 @@ NotoSansJP or NotoSerifJP. Install one of these beside it: without one, the lett
 come from the small built-in 12 pt set at every text size. A book in a Latin-script language is shown in the built-in
 Noto Serif when the selected font has no Latin letters.
 
-Direct fonts use the standard reader sizes: 12, 14, 16, and 18 pt. On devices
-with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
+Direct fonts offer every whole point size from 8 pt up to a device-dependent
+maximum. The maximum is 22 pt at the standard UI scale and increases on boards
+with a larger UI scale. On devices with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
 uploads as well as `.cpfont` files. To remove a loose font file, delete it in
 **Manage Fonts** or from the SD card. The Fonts page can delete families stored
 in subfolders.

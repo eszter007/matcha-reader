@@ -17,7 +17,7 @@ void HomeButtonSettingsActivity::activateIndex(int index) {
   mappedInput.resetHomeButtonInput();
   app.clearTapFlash();
   nav.selected = index;
-  editEnumSetting(optionPopup, home_button::setting(index), [] { SETTINGS.saveToFile(); });
+  editEnumSetting(optionPopup, gestures.setting(index), [] { SETTINGS.saveToFile(); });
   requestUpdate();
 }
 
@@ -29,9 +29,10 @@ void HomeButtonSettingsActivity::render(RenderLock&& lock) {
 void HomeButtonSettingsActivity::buildScreen(UiScreen& screen) {
   screen.setContentMarginFromScreen(fullWidthContentMargin());
   for (int i = 0; i < listCount(); ++i) {
-    rows[i].label = I18N.get(home_button::GESTURE_LABELS[i]);
+    const SettingInfo setting = gestures.setting(i);
+    rows[i].label = I18N.get(setting.nameId);
     rows[i].actionValue = static_cast<int16_t>(i);
-    const uint8_t value = SETTINGS.*home_button::FIELDS[i];
+    const uint8_t value = SETTINGS.*(setting.valuePtr);
     rows[i].value = value < static_cast<uint8_t>(HomeButtonAction::Count) ? I18N.get(home_button::ACTION_LABELS[value])
                                                                           : I18N.get(home_button::ACTION_LABELS[0]);
   }

@@ -8,6 +8,7 @@
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "components/UiAppHost.h"
+#include "components/UiSerifFont.h"
 #include "fontIds.h"
 
 // Shared slider-dialog popup, drawn over the current screen (no clear) via
@@ -80,7 +81,7 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
 
   // The readout is the dialog's hero: remap the title slot to the large sans
   // so it reads at a glance.
-  uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, NOTOSERIF_18_FONT_ID);
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, ui_serif::FONT_18);
 
   const bool touch = mappedInput.hasTouch();
   // Touch boards get the finger-sized pill (same as the frontlight rows); on

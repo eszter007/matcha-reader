@@ -5,6 +5,7 @@
 #include <Memory.h>
 #include <Serialization.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdlib>
 #include <new>
@@ -281,9 +282,12 @@ void Page::renderGuidelines(const GfxRenderer& renderer, const int fontId, const
     }
     const int offset = line.guidelineOffset(renderer, fontId, skipRuby);
     if (offset == 0) continue;
-    const int left = element->xPos + dropCapIndent;
-    const int width = bodyWidth - left - line.getBlockStyle().rightInset();
-    renderer.fillRect(xOffset + left, yOffset + element->yPos + offset, width, 1, true);
+    const int left = xOffset + element->xPos + dropCapIndent;
+    // A negative CSS margin can end past the screen, where drawLine logs every pixel.
+    const int right = std::min(xOffset + bodyWidth - line.getBlockStyle().rightInset(), renderer.getScreenWidth()) - 1;
+    const int y = yOffset + element->yPos + offset;
+    // Not fillRect: under a fractional UI scale its height depends on y.
+    if (left <= right) renderer.drawLine(left, y, right, y, 1, true);
   }
 }
 

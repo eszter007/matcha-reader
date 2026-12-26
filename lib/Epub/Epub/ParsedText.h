@@ -98,6 +98,7 @@ class ParsedText {
   bool dropCapResolved = false;
   // The first word was cut after the drop cap letter and keeps the text offset of that letter.
   bool firstWordOffsetAtDropCap = false;
+  uint32_t dropCapVisibleOffset = 0;  // where the enlarged letter, or the mark in front of it, starts
   // Set once the lines beside the enlarged letter are out. The paragraph tail then re-enters
   // line breaking as break index 0, which is otherwise how "this is the paragraph's first
   // line" is spelled -- without this it would take the first-line text-indent a second time,

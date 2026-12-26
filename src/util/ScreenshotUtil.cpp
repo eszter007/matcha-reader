@@ -107,6 +107,7 @@ bool ScreenshotUtil::saveFramebufferAsBmp(const char* filename, const GfxRendere
     return false;
   }
 
+  const GfxRenderer::PhysicalScope physical(renderer);  // one picture pixel per panel pixel
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
   const int panelWidth = renderer.getDisplayWidth();

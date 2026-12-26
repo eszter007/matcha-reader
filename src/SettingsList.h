@@ -601,6 +601,12 @@ void forEachSetting(const SdCardFontRegistry* registry, const std::vector<Dictio
       each(gesture);
     }
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  for (unsigned i = 0; i < 3; ++i) {
+    SettingInfo gesture = shortcut_button::setting(i);
+    each(gesture);
+  }
+#endif
   if (insertPending) insertDictionaryRows();
 }
 
@@ -642,6 +648,9 @@ inline void forEachPersistableSetting(Fn&& fn) {
       fn(home_button::setting(i));
     }
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  for (unsigned i = 0; i < 3; ++i) fn(shortcut_button::setting(i));
+#endif
   fn(buildWordLookupFontSizeSetting());
   fn(buildMiningCardsSetting());
   fn(buildVocabularyHistorySetting());

@@ -337,6 +337,10 @@ bool CoverLibraryActivity::stepLibraryScan() {
     thumbH = coverWidth > 0 ? coverWidth * COVER_ASPECT_DEN / COVER_ASPECT_NUM : 0;
   }
   if (thumbH <= 0) thumbH = metrics.homeCoverHeight > 0 ? metrics.homeCoverHeight : 120;
+  // Thumbnail files are named and made in panel pixels; layout sizes are scaled to them.
+  const int thumbPx = UITheme::coverThumbPixels(thumbH);
+  const int homeThumbPx = UITheme::coverThumbPixels(metrics.homeCoverHeight);
+  const int shelfThumbPx = UITheme::coverThumbPixels(SHELF_THUMB_HEIGHT);
   if (scan_.thumbIndex < recentBooks.size()) {
     RecentBook book;
     {
@@ -389,7 +393,7 @@ bool CoverLibraryActivity::stepLibraryScan() {
         RECENT_BOOKS.updateBook(result->book.path, result->book.title, result->book.author, result->book.coverBmpPath);
       }
       if (matches && (FsHelpers::hasEpubExtension(book.path) || FsHelpers::hasXtcExtension(book.path))) {
-        recordIndexEntry(book.path, result->fileSize, result->modifiedStamp, thumbH, result->hasGridThumb,
+        recordIndexEntry(book.path, result->fileSize, result->modifiedStamp, thumbPx, result->hasGridThumb,
                          result->coverKnownAbsent);
       }
       const bool completed = result->completed;
@@ -431,15 +435,14 @@ bool CoverLibraryActivity::stepLibraryScan() {
     const bool coverIsMangaTemplate = coverIsTemplate && book.coverBmpPath.rfind("/.crosspoint/manga_", 0) == 0;
     const bool mangaGridMissing =
         coverIsMangaTemplate &&
-        !CoverWorker::thumbHeightValid(UITheme::getCoverThumbPath(book.coverBmpPath, thumbH), thumbH);
+        !CoverWorker::thumbHeightValid(UITheme::getCoverThumbPath(book.coverBmpPath, thumbH), thumbPx);
     const bool mangaHomeMissing =
         coverIsMangaTemplate && metrics.homeCoverHeight > 0 &&
         !CoverWorker::thumbHeightValid(UITheme::getCoverThumbPath(book.coverBmpPath, metrics.homeCoverHeight),
-                                       metrics.homeCoverHeight);
+                                       homeThumbPx);
     const bool mangaShelfMissing =
         coverIsMangaTemplate &&
-        !CoverWorker::thumbHeightValid(UITheme::getCoverThumbPath(book.coverBmpPath, SHELF_THUMB_HEIGHT),
-                                       SHELF_THUMB_HEIGHT);
+        !CoverWorker::thumbHeightValid(UITheme::getCoverThumbPath(book.coverBmpPath, SHELF_THUMB_HEIGHT), shelfThumbPx);
     const bool mangaThumbMissing = coverIsMangaTemplate && (mangaGridMissing || mangaHomeMissing || mangaShelfMissing);
     // Manga: the walk only recorded the raw page image; convert it here, where the pass is
     // idle-gated and cancellable, instead of freezing the walk.
@@ -450,15 +453,15 @@ bool CoverLibraryActivity::stepLibraryScan() {
       lock.unlock();
       CoverWorker::Job job;
       job.book = book;
-      job.gridHeight = thumbH;
+      job.gridHeight = thumbPx;
       // All three at once. Picking one meant the next pass came back for the next size and
       // reopened the book to get it.
       if (coverIsMangaTemplate) {
-        if (mangaGridMissing) job.addTargetHeight(thumbH);
-        if (mangaHomeMissing) job.addTargetHeight(metrics.homeCoverHeight);
-        if (mangaShelfMissing) job.addTargetHeight(SHELF_THUMB_HEIGHT);
+        if (mangaGridMissing) job.addTargetHeight(thumbPx);
+        if (mangaHomeMissing) job.addTargetHeight(homeThumbPx);
+        if (mangaShelfMissing) job.addTargetHeight(shelfThumbPx);
       } else {
-        job.addTargetHeight(thumbH);
+        job.addTargetHeight(thumbPx);
       }
       if (!coverWorker_.post(std::move(job))) scan_.thumbIndex++;
       return false;
@@ -486,7 +489,7 @@ bool CoverLibraryActivity::stepLibraryScan() {
     }
     // The book is already open for the index check, so the cache key reuses its size and date.
     const std::string cachePath = keySize != 0 ? bookCachePath(book.path, keySize, keyTime) : bookCachePath(book.path);
-    std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbH) + ".bmp";
+    std::string thumbPath = cachePath + "/thumb_" + std::to_string(thumbPx) + ".bmp";
     const uint32_t bookHash = static_cast<uint32_t>(std::hash<std::string>{}(book.path));
     const LibraryIndexEntry* indexed = findIndexEntry(bookHash);
     // The index only records that a thumb was made, so check the file: a missing, empty or cut one must
@@ -494,17 +497,17 @@ bool CoverLibraryActivity::stepLibraryScan() {
     // thumbHeightValid() twice.
     const bool indexSaysThumbOk = indexed && (indexed->flags & INDEX_FLAG_HAS_THUMB) && indexed->fileSize == bookSize &&
                                   indexed->modifiedStamp == bookStamp &&
-                                  indexed->thumbHeight == static_cast<uint16_t>(thumbH) &&
+                                  indexed->thumbHeight == static_cast<uint16_t>(thumbPx) &&
                                   FsHelpers::hasCompleteBmp("LIB", thumbPath);
-    const bool gridThumbOk = indexSaysThumbOk || CoverWorker::thumbHeightValid(thumbPath, thumbH);
-    const std::string shelfThumbPath = cachePath + "/thumb_" + std::to_string(SHELF_THUMB_HEIGHT) + ".bmp";
-    const bool shelfThumbOk = CoverWorker::thumbHeightValid(shelfThumbPath, SHELF_THUMB_HEIGHT);
+    const bool gridThumbOk = indexSaysThumbOk || CoverWorker::thumbHeightValid(thumbPath, thumbPx);
+    const std::string shelfThumbPath = cachePath + "/thumb_" + std::to_string(shelfThumbPx) + ".bmp";
+    const bool shelfThumbOk = CoverWorker::thumbHeightValid(shelfThumbPath, shelfThumbPx);
     // Height-checked, not just present: earlier builds bounded the thumb's WIDTH too, so a
     // wide cover produced a file that is shorter than its name claims and the grid drew it
     // with a white strip below. thumbHeightValid() sends those through the generator again.
     if (gridThumbOk && shelfThumbOk) {
       book.coverBmpPath = cachePath + "/thumb_[HEIGHT].bmp";
-      recordIndexEntry(book.path, bookSize, bookStamp, thumbH, true);
+      recordIndexEntry(book.path, bookSize, bookStamp, thumbPx, true);
       if (!publishBook(book)) return false;
       scan_.thumbIndex++;
       return false;
@@ -551,16 +554,16 @@ bool CoverLibraryActivity::stepLibraryScan() {
     if (!shelfThumbOk) Storage.remove(shelfThumbPath.c_str());
     CoverWorker::Job job;
     job.book = book;
-    job.gridHeight = thumbH;
+    job.gridHeight = thumbPx;
     // Both missing sizes off one open. This used to hand over whichever single height was
     // outstanding, so a book needing the grid AND the shelf thumb was opened, parsed and its
     // cover decoded twice -- the dominant cost in the whole scan.
-    if (!gridThumbOk) job.addTargetHeight(thumbH);
-    if (!shelfThumbOk) job.addTargetHeight(SHELF_THUMB_HEIGHT);
+    if (!gridThumbOk) job.addTargetHeight(thumbPx);
+    if (!shelfThumbOk) job.addTargetHeight(shelfThumbPx);
     job.fileSize = bookSize;
     job.modifiedStamp = bookStamp;
     if (!coverWorker_.post(std::move(job))) {
-      recordIndexEntry(book.path, bookSize, bookStamp, thumbH, false);
+      recordIndexEntry(book.path, bookSize, bookStamp, thumbPx, false);
       scan_.thumbIndex++;
     }
     return false;

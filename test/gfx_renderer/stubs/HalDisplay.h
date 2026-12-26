@@ -8,8 +8,20 @@
 #include <cstring>
 #include <vector>
 
+// A test build sets the scale of the UI. 1.0: drawn at the size asked for.
+#ifndef TEST_UI_SCALE
+#define TEST_UI_SCALE 1.0f
+#endif
+#ifndef CROSSPOINT_GRAY_UI
+#define CROSSPOINT_GRAY_UI 0
+#endif
+#ifndef CROSSPOINT_HIRES_UI_ICONS
+#define CROSSPOINT_HIRES_UI_ICONS 0
+#endif
+
 class HalDisplay {
  public:
+  static constexpr float UI_SCALE = TEST_UI_SCALE;
   enum RefreshMode { FULL_REFRESH, HALF_REFRESH, FAST_REFRESH };
   enum class GrayscaleMode : uint8_t { Overlay, Absolute };
   enum class GrayscaleBase : uint8_t { Fast };

@@ -2220,8 +2220,9 @@ DEVICE_TARGETS = {"x3": (528, 792), "x4": (480, 800)}
 # as the browser tool's device menu.
 DEVICE_SCREENS = {
     "x4": (480, 800), "x4c": (480, 800), "x4pro": (480, 800), "sticky": (480, 800),
-    "papermono": (480, 800), "picco": (480, 800), "metalio": (480, 800),
+    "papermono": (480, 800), "picco": (480, 800), "metalio": (480, 800), "onepage": (480, 800),
     "x3": (528, 792), "eego": (552, 768), "metalio4plus": (684, 1216),
+    "m5paper": (540, 960), "lilygo": (540, 960), "papers3": (540, 960),
 }
 
 
@@ -2469,7 +2470,8 @@ def main():
         "--device",
         choices=sorted(DEVICE_SCREENS),
         help="Downscale to this device's screen, like --x3/--x4: 480x800 for x4, x4c, x4pro, sticky, papermono, "
-             "picco and metalio (Metalio E-Ink 4); 528x792 for x3; 552x768 for eego (EEGO Reader A4); 684x1216 "
+             "picco, metalio (Metalio E-Ink 4) and onepage; 528x792 for x3; 540x960 for m5paper (M5Paper v1.1), "
+             "lilygo (LilyGo T5 S3) and papers3 (M5Stack PaperS3); 552x768 for eego (EEGO Reader A4); 684x1216 "
              "for metalio4plus (Metalio E-Ink 4 Plus).",
     )
     args = parser.parse_args()

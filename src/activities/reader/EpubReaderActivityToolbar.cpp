@@ -172,6 +172,18 @@ void EpubReaderActivity::applyTextSettingLive() {
   requestUpdate();
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+void EpubReaderActivity::stepFontSize(const int direction) {
+  const auto sizes = SdCardFontSystem::selectablePointSizes(&sdFontSystem.registry(), bookSettings_.fontScript());
+  if (sizes.empty()) return;
+  const uint8_t next = steppedPointSize(sizes, SETTINGS.fontPointSize, direction);
+  if (next == SETTINGS.fontPointSize) return;
+  SETTINGS.fontPointSize = next;
+  haptic_feedback::touchAction();
+  applyTextSettingLive();
+}
+#endif
+
 // Furigana Size for this book, with a line on what a larger size costs. Like the Furigana toggle,
 // it becomes the book's own choice.
 void EpubReaderActivity::showFuriganaSizePopup() {
@@ -354,12 +366,25 @@ void EpubReaderActivity::discardOverlayPage() {
 // the chrome answers taps and buttons the moment it is visible instead of only
 // after a blocking displayBuffer() returns. Caller must hold the RenderLock.
 void EpubReaderActivity::pushOverlayRefresh() {
+  if (overlayGrayFrame) {
+    // A gray frame is shown in one blocking call; nothing is left pending.
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    endOverlayGrayFrame();
+    return;
+  }
   if (renderer.supportsAsyncRefresh()) {
     renderer.displayBufferAsync(HalDisplay::FAST_REFRESH);
     overlayRefreshPending = true;
   } else {
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
+}
+
+void EpubReaderActivity::endOverlayGrayFrame() {
+#if CROSSPOINT_GRAY_UI
+  if (overlayGrayFrame) renderer.endGrayFrame();
+#endif
+  overlayGrayFrame = false;
 }
 
 // Wait out a pending deferred overlay refresh and reseed the panel's
@@ -514,13 +539,14 @@ void EpubReaderActivity::applyPendingOverlayClose() {
 }
 
 bool EpubReaderActivity::restorePageUnderOverlay() {
-  // Render lock held. The snapshot is the page under the chrome. Xteink-class panels re-render it to
-  // restore AA; the EEGO restores it with a HALF pass, which also clears what its fast waveform
-  // leaves behind. A build that finished or lent the framebuffer under the overlay needs the page
-  // rendered again.
+  // Render lock held. The snapshot is the page under the chrome, in black and white only: Xteink-class
+  // panels, and every panel after a page shown with grays, render the page again. The EEGO restores it
+  // with a HALF pass, which also clears what its fast waveform leaves behind. A build that finished or
+  // lent the framebuffer under the overlay needs the page rendered again.
   panel_.dropOwed();
   const bool restore = (!ReaderUtils::xteinkClassPanel() || BoardConfig::isEegoA4()) && overlayPageStored &&
-                       !pageBufferStale && !verticalLoad_.finished() && !panel_.takePageChanged();
+                       (BoardConfig::isEegoA4() || !pageShownWithGrays) && !pageBufferStale &&
+                       !verticalLoad_.finished() && !panel_.takePageChanged();
   if (restore) {
     settleOverlayRefresh();
     // No baseline resync: the glass shows the chrome, and erasing it needs
@@ -544,6 +570,11 @@ bool EpubReaderActivity::restorePageUnderOverlay() {
 
 void EpubReaderActivity::renderOverlay() {
   if (!epub || !chapter() || !toolbarUi) return;
+#if CROSSPOINT_GRAY_UI
+  // The page under the chrome stays as the framebuffer has it; only what is drawn from here on
+  // has its levels recorded.
+  if (!overlayGrayFrame) overlayGrayFrame = renderer.beginGrayFrame();
+#endif
   activityManager.syncGlyphSlab();  // panels are drawn from the loop task too, not only render()
 
   // Read once: the loop task can change it during the paint (dismissPanel()).
@@ -1005,6 +1036,9 @@ void EpubReaderActivity::handleOverlayInput() {
 void EpubReaderActivity::paintOverlayPopup() {
   RenderLock lock;
   settleOverlayRefresh();
+#if CROSSPOINT_GRAY_UI
+  overlayGrayFrame = renderer.beginGrayFrame();
+#endif
   overlayPopup.render(renderer);
   pushOverlayRefresh();
 }
@@ -1147,6 +1181,7 @@ void EpubReaderActivity::activateMoreRow(int row) {
         RenderLock lock;  // the render task shares the framebuffer
         renderOverlay();
         renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+        endOverlayGrayFrame();
       }
       return;
     }
