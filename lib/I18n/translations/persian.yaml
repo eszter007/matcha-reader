@@ -670,6 +670,8 @@ STR_LCP_WRONG_PASSPHRASE: "عبارت عبور اشتباه است - دوبار�
 STR_LCP_UNSUPPORTED: "روش حفاظت پشتیبانی نمی‌شود"
 STR_LCP_OFFICIAL_BUILD: "LCP به نسخه‌ی رسمی فریم‌ور نیاز دارد"
 STR_PLUGINS: "افزونه‌ها"
+STR_USE_PLUGINS: "استفاده از افزونه‌ها"
+STR_SHOW_IN_TAB_BAR: "نمایش در نوار زبانه‌ها"
 STR_ENABLED: "فعال"
 STR_PLUGIN_HUB: "مرکز افزونه‌ها"
 STR_PLUGIN_HUB_DESCRIPTION: "دانلود، کشف و به‌روزرسانی افزونه‌ها."

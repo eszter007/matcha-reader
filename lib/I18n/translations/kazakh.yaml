@@ -686,6 +686,8 @@ STR_LCP_WRONG_PASSPHRASE: "Құпия фраза қате - қайталаңыз
 STR_LCP_UNSUPPORTED: "Қолдау көрсетілмейтін қорғау түрі"
 STR_LCP_OFFICIAL_BUILD: "LCP үшін ресми микробағдарлама керек"
 STR_PLUGINS: "Плагиндер"
+STR_USE_PLUGINS: "Плагиндерді пайдалану"
+STR_SHOW_IN_TAB_BAR: "Қойынды жолағында көрсету"
 STR_ENABLED: "Қосулы"
 STR_PLUGIN_HUB: "Плагин хабы"
 STR_PLUGIN_HUB_DESCRIPTION: "Плагиндерді жүктеу, табу және жаңарту."

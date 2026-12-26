@@ -6,13 +6,13 @@ class GfxRenderer;
 class MappedInputManager;
 
 // The destinations the bottom bar switches between. Values are persisted (silent-restart return),
-// so new ones are appended; slots on screen follow this order.
+// so new ones are appended; the order on screen is HomeTabBar's slot table, not this one.
 // Files is not here: in this theme the SD browser is one of the Library's tabs, not a
 // destination of its own (see LibraryTabs).
-enum class HomeTab : uint8_t { Home, Library, Transfer, Stats, Settings, Count };
+enum class HomeTab : uint8_t { Home, Library, Transfer, Stats, Settings, Plugins, Count };
 
 // Bottom tab bar for the Cover Grid theme: one band, drawn as chrome over a strip each screen
-// reserves, shared by the home grid and the five activities the tabs lead to. Deliberately
+// reserves, shared by the home grid and the activities the tabs lead to. Deliberately
 // renderer-drawn rather than a FreeInkUI component -- three of those screens (cover library,
 // reading stats, file transfer) have no UiScreen to hang a component off, and a bar that is
 // chrome everywhere cannot drift between the two kinds of screen.
@@ -22,10 +22,11 @@ enum class HomeTab : uint8_t { Home, Library, Transfer, Stats, Settings, Count }
 // grows by tabbing around.
 class HomeTabBar {
  public:
-  // Every tab the bar holds.
+  // Every tab the bar can hold.
   static constexpr int COUNT = static_cast<int>(HomeTab::Count);
 
   // Slots are positions on screen, left to right; a screen's cursor `focus` is a slot.
+  // Plugins has a slot only while plugins and their tab are switched on, so count() is 5 or 6.
   static int count();
   static HomeTab tabAt(int slot);
   static int slotOf(HomeTab tab);

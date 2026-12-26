@@ -20,10 +20,11 @@ freeink::ui::Insets catalogContentMargin(bool bandBelow = false, int bottomInset
 // bandBelow: a tab band follows directly under the header (a catalog shown as one of the
 // Library's tabs), so the header draws no rule and leaves no gap. bottomInset replaces the
 // button-hint band where something else sits at the bottom (the tab bar); negative keeps it.
+// showBack: false at a tab's own root, where the bar replaces the back button (HomeTabBar::showsBackButton).
 void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
                          const freeink::ui::BitmapRef& trailingIcon = {},
                          freeink::ui::ActionId trailingAction = freeink::ui::NO_ACTION, bool bandBelow = false,
-                         int bottomInset = -1);
+                         int bottomInset = -1, bool showBack = true);
 
 // One line of a centered message block; bold marks a heading line.
 struct CatalogLine {

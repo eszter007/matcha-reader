@@ -386,6 +386,8 @@ STR_LCP_WRONG_PASSPHRASE: "Неправильний пароль. Спробуй
 STR_LCP_UNSUPPORTED: "Ця схема захисту не підтримується"
 STR_LCP_OFFICIAL_BUILD: "Для LCP потрібна офіційна версія прошивки"
 STR_PLUGINS: "Плагіни"
+STR_USE_PLUGINS: "Використовувати плагіни"
+STR_SHOW_IN_TAB_BAR: "Показувати на панелі вкладок"
 STR_ENABLED: "Увімкнено"
 STR_PLUGIN_HUB: "Каталог плагінів"
 STR_PLUGIN_HUB_DESCRIPTION: "Знаходьте, завантажуйте й оновлюйте плагіни."

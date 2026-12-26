@@ -47,6 +47,7 @@ This guide covers the **Matcha** firmware as shipped in Matcha Reader: the butto
         - [Option B: Legacy Public KOReader Server (`sync.koreader.rocks`)](#option-b-legacy-public-koreader-server-synckoreaderrocks)
         - [Option C: Self-Hosted Server (Docker Compose)](#option-c-self-hosted-server-docker-compose)
         - [Syncing While Reading](#syncing-while-reading)
+      - [3.6.12 Plugins](#3612-plugins)
     - [3.7 Sleep Screen](#37-sleep-screen)
       - [Cover settings](#cover-settings)
       - [Custom images](#custom-images)
@@ -194,7 +195,7 @@ Home is where you start. From here you can open:
 * your most recent book, in **[Reading Mode](#4-reading-mode)**
 * the **[Library](#34-library-screen)**
 * **[Browse Files](#33-browse-files-screen)**
-* **Plugins** when the plugin system is on, otherwise **OPDS Browser** (online book catalogs) once a server is saved
+* **Plugins** when **Settings → Plugins → Use Plugins** is on, otherwise **OPDS Browser** (online book catalogs) once a server is saved
 * **[File Transfer](#35-file-transfer-screen)**
 * **Insights** (your [reading insights](#7-reading-insights))
 * **[Settings](#36-settings)**
@@ -209,7 +210,7 @@ In the **Cover Grid** theme, Home shows book covers instead of a menu. The book 
 
 #### 3.1.1 Tabs and Button Navigation (Cover Grid theme)
 
-In the Cover Grid theme, a row of tabs runs along the bottom of Home, Library, File Transfer, Insights and Settings. It stays in place as you move between them. The tab you are on has a filled icon.
+In the Cover Grid theme, a row of tabs runs along the bottom of Home, Library, File Transfer, Insights and Settings, plus Plugins when **Settings → Plugins → Show in Tab Bar** is on (off by default; it sits before Settings). It stays in place as you move between them. The tab you are on has a filled icon.
 
 On a touch device, tap a tab.
 
@@ -217,11 +218,11 @@ On a device with buttons only, the cursor moves in one loop through the whole sc
 
 * **Up / Side Up** and **Down / Side Down** move the cursor around the loop.
 * **Confirm** on a top tab moves to the next one. In the cover Library and in Insights the title is the top stop, and **Confirm** opens its menu. After the last top tab, the cursor moves to the bottom tabs.
-* **Left** and **Right** on a top tab move to the previous or next one. In the bottom tabs, they move between Home, Library, File Transfer, Insights and Settings.
+* **Left** and **Right** on a top tab move to the previous or next one. In the bottom tabs, they move between the tabs.
 * **Confirm** on a bottom tab opens that screen. **Confirm** on the tab you are already on sends the cursor back to the first top tab.
 * **Back** leaves the screen. Hold **Back** to go to Home.
 
-On the File Transfer address screen and on Calibre Wireless, the File Transfer tab stays filled. Tapping it, or pressing **Confirm** on it, goes back to the File Transfer menu. In the OPDS catalog, tapping it does the same.
+On the File Transfer address screen and on Calibre Wireless, the File Transfer tab stays filled. Tapping it, or pressing **Confirm** on it, goes back to the File Transfer menu. In the OPDS catalog, tapping it does the same. Opened from the Plugins tab, the plugin list and every plugin's catalog, Plugin Hub included, keep the tabs, and inside a plugin's catalog, tapping the Plugins tab goes back to the list of plugins.
 
 A grey outline shows where the cursor is, whether on a cover, a row or a tab.
 
@@ -347,8 +348,8 @@ You cannot remove books from the device through Calibre. Delete them on the devi
 ### 3.6 Settings
 
 The Settings screen has eight sections: **System**, **Display**, **Sleep**, **Library**, **Insights**, **Reader**,
-**Controls** and **Connectivity**. Each one opens its own list. When **Plugins** is switched on under System, a ninth entry,
-**Plugins**, appears at the end and lists the installed plugins.
+**Controls** and **Connectivity**. Each one opens its own list. The last entry, **Plugins**, has the plugin switches and
+the list of installed plugins; see [Plugins](#3612-plugins).
 
 Settings that are simply on or off show a switch at the right of the row. Select the row to flip it. Settings with
 more choices show the current value and open a list of options.
@@ -375,14 +376,6 @@ Some rows only appear on certain devices or while another setting is on. The not
   (see [§6.4](#64-chinese-books)), or some characters show as boxes.
 
 - **Keyboard Layouts**: Which on-screen keyboard layouts you can switch between when typing.
-
-- **Plugins** (off by default): Turns the plugins on your SD card on or off. Adding or updating a plugin needs no
-  firmware update. See [docs/sd-plugins.md](docs/sd-plugins.md).
-  A plugin can bring its own app (an `app.bin` file): selecting it under **Home → Plugins** opens the app. To leave an
-  app, hold **Back** for one second, or go Home (Home key, or swipe up from the bottom edge on a touch device without
-  one). Large apps need a board with PSRAM. An app can also replace the screen shown at the end of a book.
-  To remove a plugin, open **Home → Plugins**, select it and hold **Confirm** for a second (on a touch device,
-  long-press its row), then confirm. This deletes the plugin's folder from the card.
 
 - **Check for Updates**: Looks for a new Matcha Reader release over Wi-Fi and installs the right file for your
   device, so you keep the Matcha features. Test builds (nightlies) are never offered here. You install those by
@@ -421,7 +414,7 @@ any profile of **Settings → Reader → Text Settings**.
   [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
 
 - **Home Launcher** (**Default**): The screen you see at Home. **Default** is the built-in Home. A plugin app that can
-  replace Home is listed here by its title (the row then shows its folder name), and works only while **Plugins** is on. To get back to the built-in Home from
+  replace Home is listed here by its title (the row then shows its folder name), and works only while **Settings → Plugins → Use Plugins** is on. To get back to the built-in Home from
   such an app, hold **Back** for one second, or on a touch device long-press the top left corner of the screen. If the
   app cannot be opened, the built-in Home is shown.
 
@@ -643,14 +636,6 @@ to that book only.
     `/dictionaries/` or `/.dictionaries/` on the SD card. See [docs/dictionary.md](docs/dictionary.md).
   - **Mining**: **Sentence cards** (default) saves a word once per sentence. **Word cards** saves a word only once.
     See [Sentence mining](#sentence-mining).
-- **Plugins** (**Settings → System**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
-  - Enabling plugins immediately adds **Plugins** to the Home screen, even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
-  - Open **Home → Plugins** to view installed plugins. Hold **Confirm** on a selected installed plugin for one second (or long-press its row on a touch device) to open an uninstall confirmation. Confirming deletes that plugin's installed folder and files; cancelling leaves it installed. If no usable on-device Plugin Hub is available and its installer has not been hidden, a **Plugin Hub — Download, discover, and update plugins** entry is also shown. A manually sideloaded Hub with a valid `device.json` is recognized without requiring the optional README or browser files.
-  - Selecting that Plugin Hub entry offers **Install**, **Hide**, or **Cancel**. **Install** downloads Plugin Hub over Wi-Fi. If you back out of Wi-Fi selection, installation is cancelled, Wi-Fi is turned back off, and you return to Plugins with the installer still available. **Hide** removes only the Plugin Hub install entry; it does not disable plugins or affect sideloaded plugins. **Cancel** leaves the entry unchanged.
-  - **Hide** persists across reboots. Setting **Settings → System → Plugins** to **Enabled** again brings the installer back.
-  - Plugins with web settings appear on the **Plugins** page of the web UI while **File Transfer** is running. Its link is hidden while plugins are disabled.
-  - Plugin Hub is optional. Users who prefer manual installation can download it directly from [crosspoint-plugin-hub releases](https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases) and copy/extract the `pluginhub` folder so it ends up at `/.crosspoint/plugins/pluginhub/`, `/plugins/pluginhub/`, or `/.plugins/pluginhub/`. Once installed, Plugin Hub appears as a normal entry under **Home → Plugins**.
-
 - **Reading Orientation**:
   - **Portrait** (default)
   - **Landscape CW**: turned a quarter clockwise.
@@ -1067,6 +1052,41 @@ With the server type set to **CrossPoint** or **Other**, **Sync Progress** in an
 With the CrossPoint sync server, **Sync Progress** also uploads your reading insights: minutes per day, total time, books finished and your longest streak, plus each book's reading time, sessions and finished status (as the finish date it sends the day on the end-of-book stamp, or your last reading day for books finished before that day was saved). The CrossPoint app then shows your measured reading time, overall and per book. **Sync Progress** also sends how much of your reading fell in the morning, afternoon, evening and night, so the app's time-of-day chart fills up from the first time you read after installing this version. Insights are only sent once the clock is set (see [Syncing the Clock](#syncing-the-clock)). The first sync sends up to two years of history and the insights of every book in your reading insights, so it takes longer than usual; later syncs only send the days and books read since. If the upload fails, your progress still syncs and the next sync picks up where it stopped. Your insights then live on the server too, so switching to another reader or resetting this one loses nothing: the CrossPoint app keeps showing your whole history, and **Refresh Insights** brings your daily reading time back to the device (see [Syncing Insights Between Devices](#74-syncing-insights-between-devices)). Dictionary lookups and saved sentences are not synced. Pages are not recorded on the device, so the app's pages chart stays empty for this device. All CrossPoint readers on one account count as one device. Ordinary KOSync servers get no insights.
 
 With the CrossPoint sync server, each sync that sends your insights (**Sync Progress**, **Refresh Insights** or **Sync Insights**) also asks the server which books changed their reading position on another device, e.g. the CrossPoint app, KOReader or another reader. The badges in the Library and on Home then show the furthest position: 60% on your phone beats 50% here, and a book finished there shows **Read**, even if you never opened it on this reader. If you start a book over on this reader that was finished elsewhere, its badge follows your new reading as soon as you turn a page. Just opening it keeps **Read**. **Mark as Unread** also resets it. Books are matched by their file name, and also by their content when **Document Matching** is set to **Binary**. A manga matches by its title: the folder `Title`, `Title.matcha` and a `Title.epub`, `.cbz`, `.pdf`, `.xtc` or `.xtch` on another device all count as the same book. The first sync goes through every book on your account, so it takes longer. A book marked as finished in the app without a reading position does not count. For every book on the card that is further ahead elsewhere, the sync also fetches its exact position, so opening the book later needs no WiFi: **Smart Sync** opens it there, and **Ask Every Time** asks first. A sync takes up to 30 such books; the next sync takes the rest.
+
+#### 3.6.12 Plugins
+
+**Settings → Plugins** has the plugin switches at the top and your installed plugins below them. Adding or updating a
+plugin needs no firmware update. See [docs/sd-plugins.md](docs/sd-plugins.md).
+
+- **Use Plugins** (off by default): Turns the plugins on your SD card on or off. If the card already had plugins when you
+  updated from a version without this switch, it starts on. Turning it off keeps all plugin files on the card. In themes
+  with a Home menu, turning it on also adds **Plugins** there.
+- **Show in Tab Bar** (off by default): Adds a **Plugins** tab to the row of tabs at the bottom of the screen, before
+  Settings. Only shown in the Cover Grid theme and while **Use Plugins** is on.
+
+Opened from the tab or from the Home menu, the page shows only the plugins, without the switches.
+
+**Open a plugin**: select it in the list. A plugin can bring its own app (an `app.bin` file), and selecting it opens the
+app. To leave an app, hold **Back** for one second, or go Home (Home key, or swipe up from the bottom edge on a touch
+device without one). Large apps need a board with PSRAM. An app can also replace the screen shown at the end of a book.
+
+**Remove a plugin**: select it and hold **Confirm** for a second (on a touch device, long-press its row), then confirm.
+This deletes the plugin's folder from the card.
+
+**Plugin Hub** downloads and updates plugins over Wi-Fi. It is optional: plugins you copy to the card yourself work
+without it. While it is not installed, the list has a **Plugin Hub** row that offers:
+
+- **Install**: downloads Plugin Hub over Wi-Fi. If you leave the Wi-Fi selection, nothing is installed and Wi-Fi is
+  turned off again.
+- **Hide**: removes only this row, also after a restart. Turning **Use Plugins** off and on again brings it back.
+- **Cancel**: changes nothing.
+
+You can also download it from
+[crosspoint-plugin-hub releases](https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases) and copy the
+`pluginhub` folder to `/.crosspoint/plugins/pluginhub/`, `/plugins/pluginhub/` or `/.plugins/pluginhub/`.
+
+Plugins with web settings appear on the **Plugins** page of the web UI while **File Transfer** is running. Its link is
+hidden while plugins are off.
 
 ### 3.7 Sleep Screen
 

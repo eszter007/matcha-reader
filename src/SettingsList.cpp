@@ -263,8 +263,11 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_BACK_SHORT_TO_FILE_BROWSER, &CrossPointSettings::backShortToFileBrowser,
                            "backShortToFileBrowser", StrId::STR_CAT_SHORTCUTS));
 
-  // Persisted here; set from the Plugins popup.
-  emit(SettingInfo::Toggle(StrId::STR_PLUGINS, &CrossPointSettings::pluginsEnabled, "pluginsEnabled").withWebHidden());
+  // Persisted here; set on the Plugins screen.
+  emit(SettingInfo::Toggle(StrId::STR_USE_PLUGINS, &CrossPointSettings::pluginsEnabled, "pluginsEnabled")
+           .withWebHidden());
+  emit(SettingInfo::Toggle(StrId::STR_SHOW_IN_TAB_BAR, &CrossPointSettings::pluginsInTabBar, "pluginsInTabBar")
+           .withWebHidden());
   emit(SettingInfo::Toggle(StrId::STR_PLUGIN_HUB, &CrossPointSettings::pluginHubPromptHidden, "pluginHubPromptHidden")
            .withWebHidden());
 

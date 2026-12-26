@@ -32,7 +32,6 @@ enum class SettingAction {
   Language,
   DownloadFonts,
   TextSettings,
-  Plugins,
   KeyboardLayouts,
   UiFont,
 #if CROSSPOINT_DESSEN_APPS
