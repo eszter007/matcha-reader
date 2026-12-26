@@ -435,7 +435,36 @@ void ActivityManager::goToFileTransfer() {
   replaceActivity(std::move(activity));
 }
 
+#if CROSSPOINT_DESSEN_APPS
+bool ActivityManager::openPluginTab(const plugintabs::Tab tab) {
+  std::string path = plugintabs::appPath(tab);
+  if (path.empty()) return false;
+  auto app = makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(path), /*homeLauncher=*/false,
+                                                  /*insightsTab=*/tab == plugintabs::Tab::Insights);
+  if (!app) {
+    LOG_ERR("ACT", "OOM: plugin app");
+    return false;
+  }
+  replaceActivity(std::move(app));
+  return true;
+}
+#endif
+
+void ActivityManager::goToFlashcards() {
+#if CROSSPOINT_DESSEN_APPS
+  if (openPluginTab(plugintabs::Tab::Flashcards)) return;
+#endif
+  goHome();
+}
+
 void ActivityManager::goToReadingStats() {
+#if CROSSPOINT_DESSEN_APPS
+  if (openPluginTab(plugintabs::Tab::Insights)) return;
+#endif
+  goToBuiltInReadingStats();
+}
+
+void ActivityManager::goToBuiltInReadingStats() {
   replaceActivity(std::make_unique<ReadingStatsActivity>(renderer, mappedInput));
 }
 

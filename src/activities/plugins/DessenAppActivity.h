@@ -17,7 +17,7 @@
 class DessenAppActivity final : public Activity {
  public:
   DessenAppActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string appPath,
-                    bool homeLauncher = false);
+                    bool homeLauncher = false, bool insightsTab = false);
 
   void onEnter() override;
   void onExit() override;
@@ -50,6 +50,8 @@ class DessenAppActivity final : public Activity {
 
   std::string appPath;
   const bool homeLauncher;
+  // Opened in place of the built-in Insights, which shows when the app cannot run.
+  const bool insightsTab;
   freeink::ui::GfxRendererTarget uiTarget;
   std::unique_ptr<uint8_t[]> memory;
   // host, pendingInput: written by the render task and by loop() under RenderLock.

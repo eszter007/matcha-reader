@@ -69,9 +69,7 @@ void SettingsListActivity::rebuildRows() {
   plugins.actionValue = static_cast<int16_t>(SETTINGS_SECTION_COUNT);
 }
 
-int SettingsListActivity::listCount() const {
-  return static_cast<int>(SETTINGS_SECTION_COUNT) + (SETTINGS.pluginsEnabled ? 1 : 0);
-}
+int SettingsListActivity::listCount() const { return static_cast<int>(rowItems_.size()); }
 
 void SettingsListActivity::buildScreen(UiScreen& screen) {
   // Content below the GUI.drawHeader band, above the tab bar or button hints.
@@ -102,7 +100,7 @@ void SettingsListActivity::activateIndex(const int index) {
   openSection(static_cast<SettingsSection>(index));
 }
 
-// The catalog Home opens; in the Cover Grid theme Home has no Plugins entry.
+// The plugin switches, with the installed plugins below them.
 void SettingsListActivity::openPlugins() {
   nav.selected = static_cast<int>(SETTINGS_SECTION_COUNT);
   auto activity = makeUniqueNoThrow<PluginCatalogActivity>(renderer, mappedInput);
@@ -110,7 +108,11 @@ void SettingsListActivity::openPlugins() {
     LOG_ERR("SETTINGS", "OOM: PluginCatalogActivity");
     return;
   }
-  startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+  startActivityForResult(std::move(activity), [this](const ActivityResult&) {
+    // The Plugins tab may have come or gone, which moves the Settings slot.
+    if (tabFocus >= 0) tabFocus = HomeTabBar::slotOf(HomeTab::Settings);
+    requestUpdate();
+  });
 }
 
 void SettingsListActivity::openSection(const SettingsSection section) {

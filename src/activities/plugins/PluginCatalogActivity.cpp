@@ -28,12 +28,15 @@
 #include "CrossPointSettings.h"
 #include "DessenAppActivity.h"
 #include "MappedInputManager.h"
+#include "SilentRestart.h"
 #include "activities/reader/DictionaryDefinitionActivity.h"  // plain-text README viewer
 #include "activities/settings/PluginHubInstallActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/DetailsActivity.h"
 #include "components/CatalogScreens.h"
+#include "components/HomeTabBar.h"
 #include "components/UITheme.h"
+#include "components/UiAppHelpers.h"
 #include "network/HttpDownloader.h"
 #include "network/ProtectedPaths.h"
 #include "util/BookCacheUtils.h"
@@ -613,7 +616,7 @@ void PluginCatalogActivity::enterPluginPicker() {
   const std::vector<PluginLocations::Entry> entries = PluginLocations::scanPlugins();
   installedPlugins = discoverPlugins(entries);
   pluginHubAvailable = PluginHubInstallActivity::isAvailable();
-  showPluginHubInstallRow = !pluginHubAvailable && !SETTINGS.pluginHubPromptHidden;
+  showPluginHubInstallRow = SETTINGS.pluginsEnabled && !pluginHubAvailable && !SETTINGS.pluginHubPromptHidden;
   // Discovery just re-read the plugin folders; keep the event subscription
   // table in step so a plugin installed since boot starts receiving events
   // (and a removed one stops) without a restart.
@@ -654,17 +657,40 @@ void PluginCatalogActivity::enterPluginPicker() {
   state = State::PLUGIN_PICKER;
   for (size_t i = 0; i < installedPlugins.size(); ++i) {
     if (installedPlugins[i].name != pickerReturnName) continue;
-    const int prefixRows = showPluginHubInstallRow ? 1 : 0;
-    moveSelectionTo(prefixRows + static_cast<int>(i));
+    moveSelectionTo(firstPluginRow() + static_cast<int>(i));
     break;
   }
   requestUpdate();
 }
 
+int PluginCatalogActivity::settingRowCount() const {
+  if (rootMode) return 0;
+  return SETTINGS.pluginsEnabled && HomeTabBar::enabled() ? 2 : 1;
+}
+
+void PluginCatalogActivity::toggleSetting(const int row) {
+  app.clearTapFlash();
+  if (row == ROW_SHOW_IN_TAB_BAR) {
+    SETTINGS.pluginsInTabBar = SETTINGS.pluginsInTabBar ? 0 : 1;
+    SETTINGS.saveToFile();
+    releaseRows();
+    requestUpdate();
+    return;
+  }
+  // The list appears or goes with the switch; the render task must not be reading it.
+  RenderLock lock(*this);
+  SETTINGS.pluginsEnabled = SETTINGS.pluginsEnabled ? 0 : 1;
+  // Turning plugins on brings back a dismissed Plugin Hub install row.
+  if (SETTINGS.pluginsEnabled) SETTINGS.pluginHubPromptHidden = 0;
+  SETTINGS.saveToFile();
+  pickerReturnName.clear();
+  // Also refreshes the event subscriptions, so the switch applies without a reboot.
+  enterPluginPicker();
+}
+
 void PluginCatalogActivity::confirmUninstallPlugin(const int pickerIndex) {
   if (state != State::PLUGIN_PICKER) return;
-  const int offset = showPluginHubInstallRow ? 1 : 0;
-  const int pluginIndex = pickerIndex - offset;
+  const int pluginIndex = pickerIndex - firstPluginRow();
   if (pluginIndex < 0 || pluginIndex >= static_cast<int>(installedPlugins.size())) return;
 
   const PluginRef plugin = installedPlugins[pluginIndex];
@@ -963,8 +989,7 @@ bool PluginCatalogActivity::nextRowVisible() const {
 }
 
 int PluginCatalogActivity::rowCount() const {
-  if (state == State::PLUGIN_PICKER)
-    return static_cast<int>(installedPlugins.size()) + (showPluginHubInstallRow ? 1 : 0);
+  if (state == State::PLUGIN_PICKER) return firstPluginRow() + static_cast<int>(installedPlugins.size());
   if (state == State::LIST_PICKER) return static_cast<int>(manifest.browseLists.size());
   if (state != State::BROWSING) return 0;
   return static_cast<int>(items.size()) + (prevRowVisible() ? 1 : 0) + (nextRowVisible() ? 1 : 0);
@@ -1567,6 +1592,10 @@ bool PluginCatalogActivity::handleCustomInput() {
   }
   if (pluginHubPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
 
+  // The bar first: these states read any tap as their own action.
+  if ((state == State::AUTH || state == State::NO_TOKEN || state == State::DONE) && hasTabBar() && handleTabBarInput())
+    return true;
+
   if (state == State::AUTH) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       state = State::NO_TOKEN;
@@ -1618,6 +1647,22 @@ void PluginCatalogActivity::retryBrowse() {
   }
 }
 
+void PluginCatalogActivity::ringActivateBottomTab(const HomeTab tab) {
+  const HomeTab current = state == State::PLUGIN_PICKER ? HomeTab::Plugins : HomeTab::Count;
+  if (tab == current) return;
+  exitTab = tab;
+  HomeTabBar::activate(tab, current);
+}
+
+// Boards that reboot to end a Wi-Fi session reboot into the tab chosen in the bar.
+void PluginCatalogActivity::restartAfterWifi() {
+  if (exitTab != HomeTab::Count) {
+    silentRestartToHomeTab(static_cast<int>(exitTab));
+  } else {
+    silentRestart();
+  }
+}
+
 // Back on the picker leaves the activity; the base routes it here via
 // handleButtons. The catalog states route their Back through exitCatalog()
 // instead, landing back on the picker.
@@ -1659,7 +1704,11 @@ void PluginCatalogActivity::onBackButton() {
 void PluginCatalogActivity::activateIndex(const int index) {
   if (state == State::PLUGIN_PICKER) {
     if (index < 0 || index >= rowCount()) return;
-    if (showPluginHubInstallRow && index == 0) {
+    if (index < settingRowCount()) {
+      toggleSetting(index);
+      return;
+    }
+    if (index < firstPluginRow()) {
       static constexpr StrId OPTIONS[] = {StrId::STR_INSTALL, StrId::STR_HIDE, StrId::STR_CANCEL};
       pluginHubPopup.show(StrId::STR_PLUGIN_HUB, OPTIONS, 3, 0, [this](const int selected) {
         if (selected == 0) {
@@ -1682,8 +1731,7 @@ void PluginCatalogActivity::activateIndex(const int index) {
       requestUpdate();
       return;
     }
-    const int syntheticHubRows = showPluginHubInstallRow ? 1 : 0;
-    const PluginRef& plugin = installedPlugins[index - syntheticHubRows];
+    const PluginRef& plugin = installedPlugins[index - firstPluginRow()];
 #if CROSSPOINT_DESSEN_APPS
     // A plugin that ships an app binary runs it; this wins over its catalog or README.
     if (!plugin.appPath.empty()) {
@@ -1876,6 +1924,11 @@ void PluginCatalogActivity::drawFooter() {
   if (state == State::AUTH && authQrRect.width > 0) {
     QrUtils::drawQrCode(renderer, Rect{authQrRect.x, authQrRect.y, authQrRect.width, authQrRect.height}, authVerifyUrl);
   }
+  // Under the Plugins tab the bottom bar takes the place of the button hints.
+  if (hasTabBar()) {
+    UiListActivity::drawFooter();
+    return;
+  }
   MappedInputManager::Labels labels;
   switch (state) {
     case State::BROWSING:
@@ -1886,7 +1939,8 @@ void PluginCatalogActivity::drawFooter() {
       const int itemSel = nav.selected - prevOff;
       const char* confirmLabel;
       if (state != State::BROWSING) {
-        confirmLabel = count > 0 ? tr(STR_OPEN) : "";
+        const bool onSetting = state == State::PLUGIN_PICKER && nav.selected < settingRowCount();
+        confirmLabel = onSetting ? tr(STR_TOGGLE) : count > 0 ? tr(STR_OPEN) : "";
       } else {
         const bool onItem = itemSel >= 0 && itemSel < static_cast<int>(items.size());
         const bool onDir = manifest.isXmlList() && onItem && items[itemSel].isDir;
@@ -2005,6 +2059,7 @@ void PluginCatalogActivity::buildBrowsingScreen(UiScreen& screen) {
   props.valueInset = 8;  // air between the nav chevron and the row edge
   if (state == State::PLUGIN_PICKER) {
     props.inputMask = fui::InputTouch | fui::InputLongPress;
+    applySwitchStyle(props);  // pill switches, as in the other settings
     // Mark the subtitle style caller-owned before resolving the theme.
     props.subtitleText = screen.theme().smallText;
     props.subtitleText.maxLines = 2;
@@ -2036,6 +2091,17 @@ void PluginCatalogActivity::rebuildRowItems() {
     rowItems.push_back(row);
   };
   if (state == State::PLUGIN_PICKER) {
+    const int settingRows = settingRowCount();
+    if (settingRows > 0) {
+      const bool none = SETTINGS.pluginsEnabled && rowCount() == settingRows;
+      addRow(tr(STR_USE_PLUGINS), none ? tr(STR_NO_PLUGINS_INSTALLED) : nullptr);
+      GUI.setCheckboxRow(rowItems.back(), SETTINGS.pluginsEnabled != 0);
+      rowItems.back().sectionHeading = tr(STR_SETTINGS_TITLE);
+    }
+    if (settingRows > ROW_SHOW_IN_TAB_BAR) {
+      addRow(tr(STR_SHOW_IN_TAB_BAR));
+      GUI.setCheckboxRow(rowItems.back(), SETTINGS.pluginsInTabBar != 0);
+    }
     if (showPluginHubInstallRow) addRow(tr(STR_PLUGIN_HUB), tr(STR_PLUGIN_HUB_DESCRIPTION), ">");
     for (const auto& plugin : installedPlugins) {
       // An on-device app is launchable whatever else the plugin ships, so it
@@ -2046,6 +2112,9 @@ void PluginCatalogActivity::rebuildRowItems() {
 #endif
       const char* subtitle = webOnly ? tr(STR_PLUGIN_WEB_ONLY) : plugin.description.c_str();
       addRow(plugin.title.c_str(), subtitle, plugin.pickerValue.c_str());
+    }
+    if (settingRows > 0 && static_cast<int>(rowItems.size()) > settingRows) {
+      rowItems[settingRows].sectionHeading = tr(STR_PLUGINS);
     }
   } else if (state == State::LIST_PICKER) {
     for (const auto& list : manifest.browseLists) addRow(list.title.c_str());

@@ -16,6 +16,7 @@
 #include "components/UiAppHelpers.h"
 #include "util/LibraryIndexRefresh.h"
 #include "util/PluginEvents.h"
+#include "util/PluginTabs.h"
 
 namespace fui = freeink::ui;
 
@@ -36,10 +37,11 @@ bool hasEvent(const fui::InputSnapshot& s) {
 }  // namespace
 
 DessenAppActivity::DessenAppActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string appPath,
-                                     bool homeLauncher)
+                                     bool homeLauncher, bool insightsTab)
     : Activity("DessenApp", renderer, mappedInput),
       appPath(std::move(appPath)),
       homeLauncher(homeLauncher),
+      insightsTab(insightsTab),
       uiTarget(makeUiTarget(renderer)) {}
 
 bool DessenAppActivity::loadApp() {
@@ -107,22 +109,23 @@ void DessenAppActivity::onEnter() {
   }
   // Without this an app that cannot open would keep the built-in end-of-book screen away.
   pluginevents::skipNextEndOfBookReplacement(appPath);
+  if (insightsTab) {
+    activityManager.goToBuiltInReadingStats();
+    return;
+  }
   leaveApp();
 }
 
 void DessenAppActivity::onExit() {
   if (services) services->stopWifi();
+  if (frameStored) {  // under the caller's RenderLock
+    renderer.discardStoredBwBuffer();
+    frameStored = false;
+  }
   Activity::onExit();
 }
 
 void DessenAppActivity::leaveApp(const bool home) {
-  {
-    RenderLock lock;  // render() also stores/restores this frame
-    if (frameStored) {
-      renderer.discardStoredBwBuffer();  // release the app's last frame before the next screen runs
-      frameStored = false;
-    }
-  }
   if (homeLauncher) {
     activityManager.goHome(HomeMenuItem::NONE, /*cleanInitialRefresh=*/false, /*forceDefaultHome=*/true);
   } else if (home) {
@@ -272,6 +275,12 @@ void DessenAppActivity::loop() {
         // Replace this activity like open_book does: when the opened app exits,
         // the stack empties and goHome() re-runs the launcher.
         std::string target = host.launchPath();
+        // An app's Insights tab opens what the firmware's own tab does: the Insights app, or the
+        // built-in screen when there is none or it cannot run.
+        if (plugintabs::isInsightsPath(target) || target == plugintabs::appPath(plugintabs::Tab::Insights)) {
+          activityManager.goToReadingStats();
+          break;
+        }
         auto app = Storage.exists(target.c_str())
                        ? makeUniqueNoThrow<DessenAppActivity>(renderer, mappedInput, std::move(target))
                        : nullptr;
@@ -325,6 +334,10 @@ void DessenAppActivity::loop() {
     if (state == dessen::State::Faulted) {
       LOG_ERR("DSN", "App fault at 0x%08x (pc 0x%08x): %s", static_cast<unsigned>(host.vm().fault_addr),
               static_cast<unsigned>(host.vm().pc), appPath.c_str());
+      if (insightsTab) {
+        activityManager.goToBuiltInReadingStats();
+        return;
+      }
     }
     leaveApp();
     return;

@@ -143,8 +143,8 @@ from the SD card. The Fonts page can delete a family stored in a subfolder.
 ### Plugins
 
 The Plugins page shows the web settings cards of installed SD-card plugins.
-Its navigation link appears only while **Settings > Connectivity > Plugins** is
-enabled on the device. See [SD-card plugins](./sd-plugins.md).
+Its navigation link appears only while **Settings > Plugins > Use Plugins** is
+on. See [SD-card plugins](./sd-plugins.md).
 
 ## Command Line Use
 

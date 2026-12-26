@@ -16,10 +16,11 @@ and the firmware carries no vendor names, URLs, or file-format knowledge.
 ```
 
 **Discovery and the on-device list.** The plugin subsystem is controlled by
-**Settings → System → Plugins**. When enabled, **Plugins** is
-shown on the Home screen even when no plugins are installed. Every plugin folder
+**Settings → Plugins → Use Plugins**. When enabled, **Plugins** is
+also shown on the Home menu, or in the Cover Grid theme as a tab with
+**Show in Tab Bar** on, even when no plugins are installed. Every plugin folder
 (anything holding a `manifest.json`, `plugin.js`, or `device.json`) appears under
-**Home → Plugins**, showing its `title` and one-line `description`. Selecting a
+**Settings → Plugins**, showing its `title` and one-line `description`. Selecting a
 plugin with an on-device catalog (`device.json`
 with `browse.url`) opens that catalog. Selecting any other plugin shows its
 `README.md` (up to 16KB, as plain paged text) when it has one, so even a
@@ -35,6 +36,14 @@ CrossPoint opens its built-in Home when the selected launcher is unavailable,
 is being installed, fails to load, or Plugins is disabled. To leave a custom
 launcher, hold Back for one second, or on touch devices long-press the top-left
 header Back area.
+In Matcha, two app names have a place of their own: an app called `insights`
+opens instead of the built-in Insights, and an app called `flashcards` gets a tab
+in the Cover Grid theme's tab bar. The name is the plugin folder's, or else the
+`title` in `manifest.json` (upper or lower case); a folder name wins over a title. An app whose
+`requires` list holds `psram` or `touch` is left out on boards without it.
+If the Insights app cannot run, the built-in Insights opens. It also opens when an app calls
+`dsn_open_app` with `<root>/insights/app.bin` and no such app is installed. `"builtInInsights": true` in
+`/.crosspoint/settings.json` tells an app that the firmware does this.
 To leave any other app, hold Back for one second or go Home: with the Home key, or
 by swiping up from the bottom edge on a touch device without one.
 
@@ -76,7 +85,7 @@ Hub is considered available when the first matching `pluginhub` directory has a
 `device.json` and is not quarantined by `.installing`; `manifest.json`,
 `plugin.js`, and `README.md` are not required for native availability. When
 plugins are enabled, no native Hub is available, and the installer has not
-been hidden, **Home → Plugins** contains a synthetic **Plugin Hub — Download,
+been hidden, **Settings → Plugins** contains a synthetic **Plugin Hub — Download,
 discover, and update plugins** entry. Selecting it offers:
 
 - **Install** — download and install Plugin Hub over Wi-Fi. Backing out of the
@@ -86,8 +95,8 @@ discover, and update plugins** entry. Selecting it offers:
   sideloaded plugins continue to work normally.
 - **Cancel** — leave the entry visible and make no changes.
 
-The **Hide** preference persists across reboots. Setting **Settings → System →
-Plugins** to **Enabled** clears it, which brings the installer entry back.
+The **Hide** preference persists across reboots. Turning **Settings → Plugins →
+Use Plugins** off and on again clears it, which brings the installer entry back.
 
 For users who prefer manual installation, Plugin Hub can be downloaded directly
 from <https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases>. Copy or
@@ -168,7 +177,7 @@ api.registerAction('myaction', async (args) => {
 ## Surface 3: on-device manifests and catalog screens (`device.json`)
 
 A declarative manifest the firmware's generic `PluginCatalogActivity` renders
-under **Home → Plugins**. It expresses "authenticated JSON
+under **Settings → Plugins**. It expresses "authenticated JSON
 catalog: sign in, browse, download, sidecar" — enough for most book services —
 without any code running on the device. Anything beyond this vocabulary
 belongs in `plugin.js`.
@@ -527,7 +536,7 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
 ### Testing a new manifest
 
 1. Copy the plugin folder to `/.crosspoint/plugins/<name>/` on the SD card.
-2. Enable **Settings → System → Plugins**, then open **Home → Plugins → your title**. With no token and no `auth`
+2. Enable **Settings → Plugins → Use Plugins**, then open **Settings → Plugins → your title**. With no token and no `auth`
    block you should see the not-signed-in screen; with `auth`, the code/QR
    screen.
 3. Watch serial (`[PCAT]` tag) for request/parse failures — the log includes

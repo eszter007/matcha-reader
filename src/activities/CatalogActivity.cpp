@@ -302,7 +302,8 @@ void CatalogActivity::screenHeader(UiScreen& screen, const char* title) {
   const bool band = ringTopTabCount() > 0;
   catalogScreenHeader(
       screen, renderer, title, search ? freeink::ui::bitmapFromIcon(icon_search_32) : freeink::ui::BitmapRef{},
-      search ? ACTION_SEARCH : freeink::ui::NO_ACTION, band, hasTabBar() ? HomeTabBar::bottomInset() : -1);
+      search ? ACTION_SEARCH : freeink::ui::NO_ACTION, band, hasTabBar() ? HomeTabBar::bottomInset() : -1,
+      HomeTabBar::showsBackButton(hasTabBar() && atTabRoot()));
   if (band) buildTopBand(screen);
 }
 

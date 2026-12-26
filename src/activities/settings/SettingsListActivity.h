@@ -6,7 +6,7 @@
 #include "activities/UiListActivity.h"
 
 // Settings root: one row per SettingsSection, each opening a
-// SettingsActivity with that group's settings, then Plugins while plugins are on.
+// SettingsActivity with that group's settings, then Plugins.
 class SettingsListActivity final : public UiListActivity {
   // Section opened on the first loop pass (End = none), e.g. returning to
   // Network after the Wi-Fi rows' silent restart.

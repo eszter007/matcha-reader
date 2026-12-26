@@ -52,6 +52,8 @@ class CatalogActivity : public UiListActivity {
   // The band under the header, for a catalog that is one of a screen's top tabs (ringTopTabCount()
   // > 0). Built right after the header, before the catalog's own content.
   virtual void buildTopBand(UiScreen& screen) {}
+  // True on the screen that is its tab's first screen, where the bar replaces the header back button.
+  virtual bool atTabRoot() const { return false; }
   // The restart that frees the Wi-Fi heap on exit. Default lands on Home; a catalog reached from
   // a tab lands back on that tab.
   virtual void restartAfterWifi();
