@@ -93,6 +93,10 @@ On Windows, create the environment with `py -3.13 -m venv .venv` and activate
 Use this core in the IDE too; installing the IDE alone does not verify its core
 version. CI also lists the Python dependencies needed for a fresh platform setup.
 
+The `metalio_eink4_plus` profiles need Core `6.2.0` exactly. Their platform reads
+`6.2.0.post1` as older than 6.2.0 and refuses it. Use a separate virtual environment
+and `PLATFORMIO_CORE_DIR` for them.
+
 Profiles with `custom_sdkconfig`, including `default` and `sticky`, build a
 nested core environment. Pin that core too before the first build, as CI does:
 

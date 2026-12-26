@@ -40,8 +40,8 @@ constexpr unsigned long LONG_PRESS_MS = 1000;
 }  // namespace
 
 int HomeActivity::getMenuItemCount() const {
-  // The cover grid's band is the six-entry tab bar (Home included, and no OPDS), not the classic
-  // home menu, so its selector space is books followed by exactly those six.
+  // The cover grid's band is the tab bar (Home included, and no OPDS), not the classic home menu,
+  // so its selector space is books followed by exactly its slots.
   int count = coverGridUi ? HomeTabBar::count() : 5;  // Library, Browse Files, File Transfer, Insights, Settings
   if (!recentBooks.empty()) {
     count += recentBooks.size();
@@ -204,8 +204,9 @@ void HomeActivity::postNextCoverJob(const int coverHeight) {
     }
     CoverWorker::Job job;
     job.book = book;
-    job.gridHeight = coverHeight;
-    job.addTargetHeight(coverHeight);
+    // The worker names and makes thumbnails in panel pixels.
+    job.gridHeight = UITheme::coverThumbPixels(coverHeight);
+    job.addTargetHeight(job.gridHeight);
     // Coalesce the heap before handing the job over. Both halves of the conversion are
     // heap-hungry: the stylesheet parse gates on 64KB free per file and the cover inflates
     // through a 32KB zip window, while the XTH cover page needs ~104KB contiguous and the manga
@@ -672,6 +673,14 @@ void HomeActivity::render(RenderLock&&) {
     coverRendered = false;
   }
   bool bufferRestored = coverRendered && coverBufferStored && restoreCoverBuffer();
+#if CROSSPOINT_GRAY_UI
+  // A snapshot that cannot be pasted back (taken without the gray levels a gray frame needs) is
+  // dropped, so the theme draws the cover from its file.
+  if (coverRendered && coverBufferStored && !bufferRestored) {
+    freeCoverBuffer();
+    coverRendered = false;
+  }
+#endif
 
   // Band spans topPadding..homeTopPadding: the cover tile starts at the fixed
   // homeTopPadding, so the height must shrink by topPadding or the band (and a

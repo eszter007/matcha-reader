@@ -63,7 +63,7 @@ page 0 paragraph=5 item=0 text=0
   note "the second chapter of the book," chapter2.xhtml
   note "one bold and up word" chapter3.xhtml
   note "twice" chapter3.xhtml
-page 1 paragraph=8 item=0 text=354
+page 1 paragraph=9 item=0 text=354
   style reader left
   line 0,0
     ¶14:A@354+1/b  44:chapter@356+7/b  155:starts@364+6/b
@@ -82,60 +82,60 @@ page 1 paragraph=8 item=0 text=354
     ¶14:Text@448+4  77:a@453+1  101:span@455+4  166:the@460+3  208:contents@464+8  336:point@473+5  410:to@479+2
   line 0,273
     0:goes@482+4  79:on.@487+3
-page 2 paragraph=11 item=0 text=491
+  line 0,312
+    ¶14:Every@491+5  102:line@497+4  167:of@502+2  215:this@505+4  276:paragraph@510+9  407:is@520+2
+  line 0,351
+    0:plain@523+5  71:text@529+4  131:that@534+4  183:only@539+4  250:fills@544+5  329:the@550+3  373:page.@554+5
+  line 0,390
+    0:Every@560+5  91:line@566+4  159:of@571+2  210:this@574+4  274:paragraph@579+9  408:is@589+2
+  line 0,429
+    0:plain@592+5  71:text@598+4  131:that@603+4  183:only@608+4  250:fills@613+5  329:the@619+3  373:page.@623+5
+  line 0,468
+    0:Every@629+5  91:line@635+4  159:of@640+2  210:this@643+4  274:paragraph@648+9  408:is@658+2
+  line 0,507
+    0:plain@661+5  71:text@667+4  131:that@672+4  183:only@677+4  250:fills@682+5  329:the@688+3  373:page.@692+5
+  line 0,546
+    0:Every@698+5  91:line@704+4  159:of@709+2  210:this@712+4  274:paragraph@717+9  408:is@727+2
+page 2 paragraph=11 item=0 text=730
   style reader justify?
   line 0,0
-    ¶14:Every@491+5  102:line@497+4  167:of@502+2  215:this@505+4  276:paragraph@510+9  407:is@520+2
-  line 0,39
-    0:plain@523+5  71:text@529+4  131:that@534+4  183:only@539+4  250:fills@544+5  329:the@550+3  373:page.@554+5
-  line 0,78
-    0:Every@560+5  91:line@566+4  159:of@571+2  210:this@574+4  274:paragraph@579+9  408:is@589+2
-  line 0,117
-    0:plain@592+5  71:text@598+4  131:that@603+4  183:only@608+4  250:fills@613+5  329:the@619+3  373:page.@623+5
-  line 0,156
-    0:Every@629+5  91:line@635+4  159:of@640+2  210:this@643+4  274:paragraph@648+9  408:is@658+2
-  line 0,195
-    0:plain@661+5  71:text@667+4  131:that@672+4  183:only@677+4  250:fills@682+5  329:the@688+3  373:page.@692+5
-  line 0,234
-    0:Every@698+5  91:line@704+4  159:of@709+2  210:this@712+4  274:paragraph@717+9  408:is@727+2
-  line 0,273
     0:plain@730+5  71:text@736+4  131:that@741+4  183:only@746+4  250:fills@751+5  329:the@757+3  373:page.@761+5
-  line 0,312
+  line 0,39
     0:Every@767+5  91:line@773+4  159:of@778+2  210:this@781+4  274:paragraph@786+9  408:is@796+2
-  line 0,351
+  line 0,78
     0:plain@799+5  71:text@805+4  131:that@810+4  183:only@815+4  250:fills@820+5  329:the@826+3  373:page.@830+5
-  line 0,390
+  line 0,117
     0:late@836+4/u  50:link@841+4/u
-  rule 165,448 110x2
+  rule 165,175 110x2
   style reader left margin=0,0,0,4
-  line 4,469
+  line 4,196
     ¶14:cell@847+4
   style reader left margin=0,0,0,224
-  line 224,469
+  line 224,196
     ¶14:two@851+3
-  rule 0,508 440x1
+  rule 0,235 440x1
   style reader justify? rtl dir-set
-  line 0,511
+  line 0,238
     1:one@881+3/u
     66:ועוד@876+4
     143:כאן@872+3
     206:הטקסט@866+5/u
     278:בתוך@861+4/u
     ¶349:קישור@855+5
-  line 0,550
+  line 0,277
     343:סוף@889+3
     394:two@885+3/u
-  link 0,390 107x38 #late
-  link 1,511 51x38 #he2
-  link 206,511 128x38 #he
-  link 394,550 46x38 #he2
+  link 0,117 107x38 #late
+  link 1,238 51x38 #he2
+  link 206,238 128x38 #he
+  link 394,277 46x38 #he2
   note "late link" #late
   note "בתוך הטקסט" #he
   note "one two" #he2
 chapter
   anchors on page 0: start
-  anchors on page 1: toc-1 a1 a2 a3 bold-id i1 i2
-  anchors on page 2: toc-2 over rule t row cell last
+  anchors on page 1: toc-1 a1 a2 a3 bold-id i1 i2 toc-2 over
+  anchors on page 2: rule t row cell last
   note "1" notes.xhtml#n1 page=0
   note "2" notes.xhtml#n2 page=0
   note "3" notes.xhtml#n3 page=0

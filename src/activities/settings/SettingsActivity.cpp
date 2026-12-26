@@ -53,7 +53,6 @@
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 #include "util/NightLight.h"
-#include "util/PluginEvents.h"
 #include "util/TaskWatchdog.h"
 
 namespace fui = freeink::ui;
@@ -102,6 +101,13 @@ void fitValueWidth(const fui::DrawTarget& target, const fui::TextStyle& style, c
 
 bool showOnDevice(const SettingInfo& setting) {
   if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr)) return false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (shortcut_button::isSetting(setting.valuePtr)) return false;
+#endif
+  if (setting.valuePtr == &CrossPointSettings::hapticIntensity &&
+      SETTINGS.vibration == CrossPointSettings::VIBRATION_OFF) {
+    return false;
+  }
   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
@@ -260,6 +266,11 @@ void SettingsActivity::rebuildSettings() {
     } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (controlsGroup == ControlsGroup::Side) {
+      addAction(section, StrId::STR_SHORTCUT_BUTTON, SettingAction::ShortcutButton);
+    }
+#endif
 #if FREEINK_CAP_TOUCH
     if (controlsGroup == ControlsGroup::Touch && BoardConfig::hasTouch()) {
       addAction(section, StrId::STR_TAP_ZONES, SettingAction::TapZones);
@@ -333,7 +344,6 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::System, StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache);
   addAction(SettingsSection::System, StrId::STR_LANGUAGE, SettingAction::Language);
   addAction(SettingsSection::System, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
-  addAction(SettingsSection::System, StrId::STR_PLUGINS, SettingAction::Plugins);
   // Firmware updates last: they replace the running image. OTA fetches this board's own release
   // asset (see OtaUpdater). The Picco's stock layout has one app slot (partitions_picco.csv), so
   // it cannot update itself either way.
@@ -574,15 +584,6 @@ void SettingsActivity::toggleSelectedSetting() {
         LOG_ERR("SETTINGS", "OOM: HyphenationLanguagesActivity");
       }
       return;
-    case SettingAction::Plugins:
-      // A switch row: flips in place.
-      SETTINGS.pluginsEnabled = SETTINGS.pluginsEnabled ? 0 : 1;
-      // Turning plugins on brings back a dismissed Plugin Hub install row.
-      if (SETTINGS.pluginsEnabled) SETTINGS.pluginHubPromptHidden = 0;
-      SETTINGS.saveToFile();
-      // Applies to event delivery now, not after a reboot.
-      pluginevents::refreshSubscriptions();
-      return;
     case SettingAction::UiFont: {
       const auto& families = sdFontSystem.registry().getFamilies();
       std::vector<std::string> options;
@@ -700,10 +701,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     const bool checkbox = setting.type == SettingType::TOGGLE ||
                           (setting.type == SettingType::ENUM && setting.enumStringValues.empty() &&
                            labels.size() == 2 && labels[0] == StrId::STR_STATE_OFF && labels[1] == StrId::STR_STATE_ON);
-    if (setting.action == SettingAction::Plugins) {
-      rowValues_[i].clear();
-      GUI.setCheckboxRow(rowItems_[i], SETTINGS.pluginsEnabled != 0);
-    } else if (checkbox && (setting.valuePtr || setting.valueGetter)) {
+    if (checkbox && (setting.valuePtr || setting.valueGetter)) {
       const bool checked = setting.valuePtr ? SETTINGS.*(setting.valuePtr) != 0 : setting.valueGetter() != 0;
       rowValues_[i].clear();
       GUI.setCheckboxRow(rowItems_[i], checked);
@@ -732,8 +730,7 @@ void SettingsActivity::drawFooter() {
   const int selected = nav.selected;
   const bool picker =
       selected >= 0 && selected < static_cast<int>(settings.size()) &&
-      ((settings[selected].type == SettingType::ACTION && settings[selected].action != SettingAction::Plugins) ||
-       settings[selected].nameId == StrId::STR_TIME_TO_SLEEP);
+      (settings[selected].type == SettingType::ACTION || settings[selected].nameId == StrId::STR_TIME_TO_SLEEP);
   // A row with a value but no setter (the dictionary status rows) does nothing on Confirm, so it
   // gets no hint.
   const bool readOnly = selected >= 0 && selected < static_cast<int>(settings.size()) &&

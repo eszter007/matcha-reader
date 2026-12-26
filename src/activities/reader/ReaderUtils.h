@@ -23,6 +23,7 @@
 #include "MappedInputManager.h"
 #include "ReadingStatsStore.h"
 #include "activities/ActivityManager.h"
+#include "components/UITheme.h"
 #include "stats/PendingSessions.h"
 #include "util/StatsDay.h"
 
@@ -445,12 +446,28 @@ inline void displayGrayBaseWithRefreshCycle(const GfxRenderer& renderer, int& pa
 }
 
 // Book page presentation: lets the panel use its reading waveform.
+// Scopes may nest: the outermost one ends it. Used under the render lock.
 struct ReaderRefreshScope {
-  ReaderRefreshScope() { display.setReaderRefresh(true); }
-  ~ReaderRefreshScope() { display.setReaderRefresh(false); }
+  ReaderRefreshScope() {
+    if (depth++ == 0) display.setReaderRefresh(true);
+  }
+  ~ReaderRefreshScope() {
+    if (--depth == 0) display.setReaderRefresh(false);
+  }
+  static inline uint8_t depth = 0;
   ReaderRefreshScope(const ReaderRefreshScope&) = delete;
   ReaderRefreshScope& operator=(const ReaderRefreshScope&) = delete;
 };
+
+// A short message over a book page. grays: the page is on the glass with gray tones.
+inline void drawPopupOverPage(const GfxRenderer& renderer, const char* message, const bool grays) {
+  const ReaderRefreshScope readerRefresh;
+  if (grays && renderer.grayscaleCapabilities().supported()) {
+    GUI.drawPopupOverGrays(renderer, message);
+  } else {
+    GUI.drawPopup(renderer, message);
+  }
+}
 
 struct BackNavCallback {
   void* ctx;

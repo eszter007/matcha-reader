@@ -126,7 +126,8 @@ int renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previe
       line->render(renderer, fontId, textLeft, y);
       if (SETTINGS.readingGuidelinesEnabled) {
         const int guideline = line->guidelineOffset(renderer, fontId, /*suppressRuby=*/false);
-        if (guideline > 0) renderer.fillRect(textLeft, y + guideline, textWidth, 1);
+        const int guideY = y + guideline;
+        if (guideline > 0) renderer.drawLine(textLeft, guideY, textLeft + textWidth - 1, guideY, 1, true);
       }
       textBottom = y + lineH;
       y += lineAdvance;

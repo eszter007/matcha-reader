@@ -38,7 +38,6 @@
 #include "TextProfileMenuActivity.h"
 #include "TextSettingsActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
-#include "activities/plugins/PluginCatalogActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
 #include "components/HomeTabBar.h"
 #include "components/UITheme.h"
@@ -101,7 +100,7 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
         readerSettings.reserve(settings.size() + 4);
         break;
       case 2:
-        controlsSettings.reserve(settings.size() + 3);
+        controlsSettings.reserve(settings.size() + 4);
         break;
       case 3:
         systemSettings.reserve(settings.size() + 9);
@@ -116,6 +115,9 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
     // home_button::isSetting: the home-button shortcut targets are configured from their own
     // screen, not listed as ordinary rows.
     if (setting.category == StrId::STR_NONE_OPT || home_button::isSetting(setting.valuePtr)) continue;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (shortcut_button::isSetting(setting.valuePtr)) continue;
+#endif
     // A board with a home key configures that menu from its own screen.
     if (BoardConfig::hasHomeKey() && setting.valuePtr == &CrossPointSettings::longPressMenuFunction) continue;
     if (dictionaryPage) {
@@ -175,6 +177,10 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
   // Controls action rows, in display order above the toggles: the sub-screens first, then the
   // per-board button configurators. Inserted at begin() in reverse so the list reads this way.
   if (!finishOnBack || selectedCategoryIndex == 2) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    controlsSettings.insert(controlsSettings.begin(),
+                            SettingInfo::Action(StrId::STR_SHORTCUT_BUTTON, SettingAction::ShortcutButton));
+#endif
     if (BoardConfig::hasHomeKey()) {
       controlsSettings.insert(controlsSettings.begin(),
                               SettingInfo::Action(StrId::STR_HOME_BUTTON, SettingAction::HomeButton));
@@ -205,7 +211,6 @@ void ReaderSettingsActivity::rebuildSettingsLists() {
     systemSettings.push_back(SettingInfo::Action(StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache));
     systemSettings.push_back(SettingInfo::Action(StrId::STR_LANGUAGE, SettingAction::Language));
     systemSettings.push_back(SettingInfo::Action(StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts));
-    systemSettings.push_back(SettingInfo::Action(StrId::STR_PLUGINS, SettingAction::Plugins));
     // Firmware updates last: they replace the running image, so they sit apart from the settings
     // above rather than next to them. OTA fetches this board's own release asset (see
     // OtaUpdater); boards whose asset isn't published yet just report no update available.
@@ -560,13 +565,6 @@ void ReaderSettingsActivity::toggleCurrentSetting() {
       });
       break;
     }
-    case SettingAction::Plugins:
-      if (auto activity = makeUniqueNoThrow<PluginCatalogActivity>(renderer, mappedInput)) {
-        startActivityForResult(std::move(activity), resultHandler);
-      } else {
-        LOG_ERR("SETTINGS", "OOM: PluginCatalogActivity");
-      }
-      break;
     default:
       editor.launchSharedAction(setting.action);
       break;

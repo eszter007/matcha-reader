@@ -119,16 +119,16 @@ bool SettingRowEditor::launchSharedAction(const SettingAction action) {
 
   switch (action) {
 #if FREEINK_CAP_TOUCH  // the touch controller reports the Home key
-    case SettingAction::HomeButton: {
-      // Activities must outlive this call and are owned by the activity stack.
-      auto next = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
-      if (!next) {
-        LOG_ERR("SET", "OOM: Home button settings");
-        return true;
-      }
-      activity.startActivityForResult(std::move(next), [this](const ActivityResult&) { activity.requestUpdate(); });
+    case SettingAction::HomeButton:
+      open(makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput, home_button::SCREEN),
+           [this](const ActivityResult&) { activity.requestUpdate(); });
       return true;
-    }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    case SettingAction::ShortcutButton:
+      open(makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput, shortcut_button::SCREEN),
+           [this](const ActivityResult&) { activity.requestUpdate(); });
+      return true;
+#endif
     case SettingAction::TapZones:
       open(makeUniqueNoThrow<TapZonesSettingsActivity>(renderer, mappedInput),
            [this](const ActivityResult&) { activity.requestUpdate(); });
@@ -367,6 +367,9 @@ void SettingRowEditor::drawHelp(const GfxRenderer& renderer, const std::vector<S
 
 std::string SettingRowEditor::valueText(const SettingInfo& setting) {
   if (setting.action == SettingAction::HomeButton) return tr(STR_CONFIGURE);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (setting.action == SettingAction::ShortcutButton) return tr(STR_CONFIGURE);
+#endif
   if (setting.action == SettingAction::InstallDictionary && setting.valueGetter) {
     const uint8_t value = setting.valueGetter();
     return value < setting.enumValues.size() ? I18N.get(setting.enumValues[value]) : "";

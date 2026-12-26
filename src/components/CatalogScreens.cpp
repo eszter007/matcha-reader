@@ -22,7 +22,7 @@ fui::Insets catalogContentMargin(const bool bandBelow, const int bottomInset) {
 
 void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
                          const fui::BitmapRef& trailingIcon, const fui::ActionId trailingAction, const bool bandBelow,
-                         const int bottomInset) {
+                         const int bottomInset, const bool showBack) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto& theme = screen.theme();
   fui::HeaderProps header;
@@ -42,7 +42,7 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
   // cancelling a download). The action id only makes the header paint the
   // button; no screen registers it.
   // cppcheck-suppress knownConditionTrueFalse ; constant only on boards without touch
-  if (gpio.hasTouch()) {
+  if (gpio.hasTouch() && showBack) {
     static constexpr fui::ActionId PAINT_ONLY_BACK = 0xFFFF;
     header.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
     header.leadingAction = PAINT_ONLY_BACK;
@@ -51,6 +51,9 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
     // renders the same as the resting state instead of sticking.
     header.leadingStyles = fui::plainStyles(fui::Paint::solid(fui::Color::Black));
     HeaderBackTapTarget::set(band.x + 4, band.y + 4 + header.actionOffsetY, header.leadingSize, header.leadingSize);
+  } else {
+    // No button: drop the target an earlier screen of this activity may have left.
+    HeaderBackTapTarget::clear();
   }
   if (trailingIcon && trailingAction != fui::NO_ACTION) {
     header.trailingIcon = trailingIcon;

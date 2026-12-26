@@ -154,6 +154,7 @@ profile. Checked-in environments include:
 | Xteink X4 Classic | `x4c` | ESP32-S3 |
 | M5Stack Paper Mono | `papermono` | ESP32-S3 |
 | Metalio E-Ink 4 | `metalio_eink4` | ESP32-S3 |
+| Metalio E-Ink4-Plus | `metalio_eink4_plus` | ESP32-S31 |
 | Onyx BOOX Picco | `picco` | ESP32-S3 |
 | EEGO A4 | `eego_a4` | ESP32-S3 |
 | OnePage | `onepage` | ESP32-C61 |
@@ -162,7 +163,10 @@ profile. Checked-in environments include:
 | LilyGo T5 S3 | `lilygo_t5s3` | ESP32-S3 |
 | M5Stack PaperS3 | `papers3` | ESP32-S3 |
 
-The last four are not in Matcha's releases; CI builds M5Paper, LilyGo and PaperS3, but not Waveshare.
+Every board except Waveshare is in Matcha's releases and is built by CI.
+M5Paper is close to the classic ESP32's limit of about 3.2 MB of code. It is built without Bluetooth and
+without debug-level logs (info and error logs still print). It needs chip revision 3, which M5Paper v1.1 has:
+the build leaves out the compiler workaround for a PSRAM bug in older chips, and those refuse the firmware.
 
 Build with `pio run -e <environment>`. X3 and X4 share a binary with runtime
 board selection; different MCU families require separate binaries. Check the
@@ -182,6 +186,7 @@ for the pinned pioarduino setup.
 Use a checked-in environment such as `m5paper_v11` or `lilygo_t5s3` as a template. Extend the repo's `[base]` so the profile builds against the `freeink-sdk` submodule with all the normal deps and scripts. Gotchas worth knowing:
 
 - **Flash mode matters.** The M5Paper is `qio`; the X4-family standalone envs need `dio`. A wrong flash-mode header boots into a `partition 0 invalid magic number 0xffff` loop even though esptool verified the write.
+- **Older classic ESP32 chips need the PSRAM workaround.** For a board with a chip older than revision 3, do not extend `[m5paper]`: it removes the `-mfix-esp32-psram-cache-*` flags.
 - **Device flags select board profiles.** Most profiles use one `FREEINK_DEVICE_*` flag; the C3 X3/X4 profile deliberately enables both. See `freeink-sdk/platformio.sample.ini` for SDK reference environments and `BoardConfig` for capability defaults.
 - **Serial logs:** `[base]` does not enable logging; without `-DENABLE_SERIAL_LOG` a non-default env prints nothing.
 - No touch hardware on your desk? The X4 build still exercises the same code paths through buttons; touch-specific behavior (tap zones, gestures) needs a real device.

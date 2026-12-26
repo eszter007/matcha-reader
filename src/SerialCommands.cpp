@@ -17,6 +17,7 @@
 #include "Globals.h"
 #include "activities/ActivityManager.h"
 #include "network/CrossPointWebServer.h"
+#include "util/Gray16Tuning.h"
 #include "util/TaskWatchdog.h"
 
 namespace {
@@ -138,6 +139,10 @@ void runDebugCommand(const String& cmd) {
     injectPressFromCommand(cmd);
   } else if (cmd.startsWith("WIFI:")) {
     startDebugWifi(cmd);
+#if CROSSPOINT_GRAY16_TUNING
+  } else {
+    handleGray16Command(cmd);
+#endif
   }
 }
 #endif

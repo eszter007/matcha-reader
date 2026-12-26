@@ -646,6 +646,16 @@ void EpubReaderActivity::readerLoop() {
   bool tapUnanswered = false;
   if (handlePageTap(atEndOfBook, tapLooksUp, rtlBook, tapUnanswered)) return;
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Two-finger pinch steps the font size: spread apart = larger, pinch in = smaller.
+  float pinchScale = 1.0f;
+  if (!atEndOfBook && SETTINGS.touchReaderControls && BoardConfig::isMetalioEInk4Plus() &&
+      mappedInput.wasPinch(pinchScale)) {
+    stepFontSize(pinchScale > 1.0f ? 1 : -1);
+    return;
+  }
+#endif
+
   const bool touchMenu = !tapUnanswered && ReaderUtils::isTouchMenuGesture(renderer, mappedInput, rtlBook);
   if (confirmReleased || touchMenu) {
     handleMenuRequest(touchMenu);

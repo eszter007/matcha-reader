@@ -240,6 +240,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // Everything after a page reached the panel, vertical or horizontal: sync-error notice, panel
   // hand-off, screenshot, popups, image warm, and the toolbar redrawn over the new page.
   void finishPageRender(uint16_t viewportWidth, uint16_t viewportHeight) NEEDS_RENDER_LOCK;
+  // A message over the page just shown, clear of its gray edges.
+  void drawPopupOverPage(const char* message) const NEEDS_RENDER_LOCK;
   // Shared tail of both render paths: next-chapter index, neighbour-page glyph warm, progress
   // save. `vertical` selects the section type; the margins are used by the horizontal warm only.
   // Safe to call inside an async refresh window -- nothing here touches the framebuffer.
@@ -509,6 +511,13 @@ class EpubReaderActivity final : public ReaderActivity {
 #endif
   // Toolbar reader menu (see Overlay above).
   bool usesToolbarMenu() const;
+  // The toolbar and its panels are UI drawn over the page: on a gray-UI panel
+  // their frames go out as 16-level images like any other screen's. Begun when
+  // the chrome is painted, ended once that paint has been pushed.
+  bool overlayGrayFrame = false;
+  // The page on screen went out with a grayscale pass (images or AA text).
+  bool pageShownWithGrays = false;
+  void endOverlayGrayFrame();
   void openOverlay(Overlay target);
   void closeOverlayToPage();
   void storeOverlayPage();
@@ -586,6 +595,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void runOverlayLeafAction(EpubReaderMenuActivity::MenuAction action);
   // Persist + re-paginate + re-render under the open panel (live preview).
   void applyTextSettingLive();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  void stepFontSize(int direction);
+#endif
   void paintOverlayPopup();
   // Persist the reader text settings, (re)load the selected SD font, and
   // re-paginate the current chapter so changes apply without re-opening the book.

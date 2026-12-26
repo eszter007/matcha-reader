@@ -5,7 +5,9 @@
 #include <string>
 #include <vector>
 
+#include "BoardFontSizes.h"
 #include "CrossPointSettings.h"
+#include "components/UiSerifFont.h"
 #include "fontIds.h"
 
 class GfxRenderer;
@@ -72,26 +74,26 @@ int entryMetadataLineCount(const GfxRenderer& renderer, const Rect& body, int fo
 inline int wordLookupFontId() {
   switch (SETTINGS.wordLookupFontSize) {
     case CrossPointSettings::WORD_LOOKUP_FONT_MEDIUM:
-      return NOTOSERIF_14_FONT_ID;
+      return ui_serif::FONT_14;
     case CrossPointSettings::WORD_LOOKUP_FONT_LARGE:
-      return NOTOSERIF_16_FONT_ID;
+      return ui_serif::FONT_16;
     case CrossPointSettings::WORD_LOOKUP_FONT_TINY:
     case CrossPointSettings::WORD_LOOKUP_FONT_SMALL:
     default:
-      return NOTOSERIF_12_FONT_ID;
+      return ui_serif::FONT_12;
   }
 }
 
 inline uint8_t wordLookupFontPointSize() {
   switch (SETTINGS.wordLookupFontSize) {
     case CrossPointSettings::WORD_LOOKUP_FONT_MEDIUM:
-      return 14;
+      return scaledFontPointSize(14);
     case CrossPointSettings::WORD_LOOKUP_FONT_LARGE:
-      return 16;
+      return scaledFontPointSize(16);
     case CrossPointSettings::WORD_LOOKUP_FONT_TINY:
     case CrossPointSettings::WORD_LOOKUP_FONT_SMALL:
     default:
-      return 12;
+      return scaledFontPointSize(12);
   }
 }
 

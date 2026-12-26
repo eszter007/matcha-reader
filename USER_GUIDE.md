@@ -47,6 +47,7 @@ This guide covers the **Matcha** firmware as shipped in Matcha Reader: the butto
         - [Option B: Legacy Public KOReader Server (`sync.koreader.rocks`)](#option-b-legacy-public-koreader-server-synckoreaderrocks)
         - [Option C: Self-Hosted Server (Docker Compose)](#option-c-self-hosted-server-docker-compose)
         - [Syncing While Reading](#syncing-while-reading)
+      - [3.6.12 Plugins](#3612-plugins)
     - [3.7 Sleep Screen](#37-sleep-screen)
       - [Cover settings](#cover-settings)
       - [Custom images](#custom-images)
@@ -194,7 +195,7 @@ Home is where you start. From here you can open:
 * your most recent book, in **[Reading Mode](#4-reading-mode)**
 * the **[Library](#34-library-screen)**
 * **[Browse Files](#33-browse-files-screen)**
-* **Plugins** when the plugin system is on, otherwise **OPDS Browser** (online book catalogs) once a server is saved
+* **Plugins** when **Settings → Plugins → Use Plugins** is on, otherwise **OPDS Browser** (online book catalogs) once a server is saved
 * **[File Transfer](#35-file-transfer-screen)**
 * **Insights** (your [reading insights](#7-reading-insights))
 * **[Settings](#36-settings)**
@@ -209,7 +210,7 @@ In the **Cover Grid** theme, Home shows book covers instead of a menu. The book 
 
 #### 3.1.1 Tabs and Button Navigation (Cover Grid theme)
 
-In the Cover Grid theme, a row of tabs runs along the bottom of Home, Library, File Transfer, Insights and Settings. It stays in place as you move between them. The tab you are on has a filled icon.
+In the Cover Grid theme, a row of tabs runs along the bottom of Home, Library, File Transfer, Insights and Settings, plus Plugins when **Settings → Plugins → Show in Tab Bar** is on (off by default; it sits before Settings). It stays in place as you move between them. The tab you are on has a filled icon. With a plugin app called Flashcards installed and **Settings → Plugins → Use Plugins** on, a Flashcards tab stands after Insights (on devices the app can run on: matcha's Flashcards app needs PSRAM, so not on the X3 and X4).
 
 On a touch device, tap a tab.
 
@@ -217,11 +218,11 @@ On a device with buttons only, the cursor moves in one loop through the whole sc
 
 * **Up / Side Up** and **Down / Side Down** move the cursor around the loop.
 * **Confirm** on a top tab moves to the next one. In the cover Library and in Insights the title is the top stop, and **Confirm** opens its menu. After the last top tab, the cursor moves to the bottom tabs.
-* **Left** and **Right** on a top tab move to the previous or next one. In the bottom tabs, they move between Home, Library, File Transfer, Insights and Settings.
+* **Left** and **Right** on a top tab move to the previous or next one. In the bottom tabs, they move between the tabs.
 * **Confirm** on a bottom tab opens that screen. **Confirm** on the tab you are already on sends the cursor back to the first top tab.
 * **Back** leaves the screen. Hold **Back** to go to Home.
 
-On the File Transfer address screen and on Calibre Wireless, the File Transfer tab stays filled. Tapping it, or pressing **Confirm** on it, goes back to the File Transfer menu. In the OPDS catalog, tapping it does the same.
+On the File Transfer address screen and on Calibre Wireless, the File Transfer tab stays filled. Tapping it, or pressing **Confirm** on it, goes back to the File Transfer menu. In the OPDS catalog, tapping it does the same. Opened from the Plugins tab, the plugin list and every plugin's catalog, Plugin Hub included, keep the tabs, and inside a plugin's catalog, tapping the Plugins tab goes back to the list of plugins.
 
 A grey outline shows where the cursor is, whether on a cover, a row or a tab.
 
@@ -347,8 +348,8 @@ You cannot remove books from the device through Calibre. Delete them on the devi
 ### 3.6 Settings
 
 The Settings screen has eight sections: **System**, **Display**, **Sleep**, **Library**, **Insights**, **Reader**,
-**Controls** and **Connectivity**. Each one opens its own list. When **Plugins** is switched on under System, a ninth entry,
-**Plugins**, appears at the end and lists the installed plugins.
+**Controls** and **Connectivity**. Each one opens its own list. The last entry, **Plugins**, has the plugin switches and
+the list of installed plugins; see [Plugins](#3612-plugins).
 
 Settings that are simply on or off show a switch at the right of the row. Select the row to flip it. Settings with
 more choices show the current value and open a list of options.
@@ -375,14 +376,6 @@ Some rows only appear on certain devices or while another setting is on. The not
   (see [§6.4](#64-chinese-books)), or some characters show as boxes.
 
 - **Keyboard Layouts**: Which on-screen keyboard layouts you can switch between when typing.
-
-- **Plugins** (off by default): Turns the plugins on your SD card on or off. Adding or updating a plugin needs no
-  firmware update. See [docs/sd-plugins.md](docs/sd-plugins.md).
-  A plugin can bring its own app (an `app.bin` file): selecting it under **Home → Plugins** opens the app. To leave an
-  app, hold **Back** for one second, or go Home (Home key, or swipe up from the bottom edge on a touch device without
-  one). Large apps need a board with PSRAM. An app can also replace the screen shown at the end of a book.
-  To remove a plugin, open **Home → Plugins**, select it and hold **Confirm** for a second (on a touch device,
-  long-press its row), then confirm. This deletes the plugin's folder from the card.
 
 - **Check for Updates**: Looks for a new Matcha Reader release over Wi-Fi and installs the right file for your
   device, so you keep the Matcha features. Test builds (nightlies) are never offered here. You install those by
@@ -421,7 +414,7 @@ any profile of **Settings → Reader → Text Settings**.
   [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
 
 - **Home Launcher** (**Default**): The screen you see at Home. **Default** is the built-in Home. A plugin app that can
-  replace Home is listed here by its title (the row then shows its folder name), and works only while **Plugins** is on. To get back to the built-in Home from
+  replace Home is listed here by its title (the row then shows its folder name), and works only while **Settings → Plugins → Use Plugins** is on. To get back to the built-in Home from
   such an app, hold **Back** for one second, or on a touch device long-press the top left corner of the screen. If the
   app cannot be opened, the built-in Home is shown.
 
@@ -540,7 +533,8 @@ to that book only.
       - It replaces the **Publisher Fonts** switch. The update selects **Book Font** once, also for books you have
         already opened. If you had picked a font from the SD card and that switch was off, your font stays selected.
         A book you had given its own SD card font keeps it.
-  - **Size**: the font size. Built-in fonts and plain TTF/OTF/TTC files offer 12, 14, 16 and 18 pt. A `.cpfont`
+  - **Size**: the font size. Built-in fonts offer 12, 14, 16 and 18 pt. Plain TTF/OTF/TTC files offer every
+    whole size from 8 to 22 pt (up to 33 pt on the Metalio E-Ink4-Plus). A `.cpfont`
     family offers the sizes installed for it. When **Noto Sans** on your card consists only of Chinese or Japanese
     versions, a book offers the sizes of the version it uses, e.g. `NotoSansSC` for a simplified-Chinese book.
   - **LAYOUT**:
@@ -643,14 +637,6 @@ to that book only.
     `/dictionaries/` or `/.dictionaries/` on the SD card. See [docs/dictionary.md](docs/dictionary.md).
   - **Mining**: **Sentence cards** (default) saves a word once per sentence. **Word cards** saves a word only once.
     See [Sentence mining](#sentence-mining).
-- **Plugins** (**Settings → System**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
-  - Enabling plugins immediately adds **Plugins** to the Home screen, even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
-  - Open **Home → Plugins** to view installed plugins. Hold **Confirm** on a selected installed plugin for one second (or long-press its row on a touch device) to open an uninstall confirmation. Confirming deletes that plugin's installed folder and files; cancelling leaves it installed. If no usable on-device Plugin Hub is available and its installer has not been hidden, a **Plugin Hub — Download, discover, and update plugins** entry is also shown. A manually sideloaded Hub with a valid `device.json` is recognized without requiring the optional README or browser files.
-  - Selecting that Plugin Hub entry offers **Install**, **Hide**, or **Cancel**. **Install** downloads Plugin Hub over Wi-Fi. If you back out of Wi-Fi selection, installation is cancelled, Wi-Fi is turned back off, and you return to Plugins with the installer still available. **Hide** removes only the Plugin Hub install entry; it does not disable plugins or affect sideloaded plugins. **Cancel** leaves the entry unchanged.
-  - **Hide** persists across reboots. Setting **Settings → System → Plugins** to **Enabled** again brings the installer back.
-  - Plugins with web settings appear on the **Plugins** page of the web UI while **File Transfer** is running. Its link is hidden while plugins are disabled.
-  - Plugin Hub is optional. Users who prefer manual installation can download it directly from [crosspoint-plugin-hub releases](https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases) and copy/extract the `pluginhub` folder so it ends up at `/.crosspoint/plugins/pluginhub/`, `/plugins/pluginhub/`, or `/.plugins/pluginhub/`. Once installed, Plugin Hub appears as a normal entry under **Home → Plugins**.
-
 - **Reading Orientation**:
   - **Portrait** (default)
   - **Landscape CW**: turned a quarter clockwise.
@@ -688,7 +674,7 @@ The rows are grouped by the control they change. Each one is described further d
 - **Front buttons** (button devices): **Remap Front Buttons**, **Orient Front Buttons**, **Short Back to File
   Browser**, **Page turn long press** and **Menu long press**.
 - **Side buttons**: **Upper Side Button in Reader**, **Lower Side Button in Reader** and **Page turn long press**.
-  **Page turn long press** is the same setting in both groups.
+  **Page turn long press** is the same setting in both groups. The Metalio E-Ink4-Plus has **Shortcut Button** here too.
 - **Taps and gestures**: **Touch Reader Controls**, **Tap Zones**, the swipe rows,
   **Edge Swipes for Light** (touch devices with a frontlight) and **Tilt Page Turn** (devices with a motion sensor,
   e.g. the X3).
@@ -703,7 +689,8 @@ The rows are grouped by the control they change. Each one is described further d
   - **Off**
   - A touch that does nothing, such as a tap on the tab you are already in, stays silent.
 
-- **Haptic Intensity**: **Low**, **Medium** or **High** (default).
+- **Haptic Intensity**: **Low**, **Medium** or **High** (default). In Settings, the row shows only while **Haptic
+  Feedback** is on.
 
 - **Orient Front Buttons** (on by default, button devices): Arrow buttons follow the direction you see on screen when
   you turn the device, and their hints change to match. In landscape the front buttons move up and down and the side
@@ -739,6 +726,14 @@ The rows are grouped by the control they change. Each one is described further d
   do. Each can be **Off**, **Home**, **Page Turn**, **Refresh Screen**, **Links and footnotes**,
   **Confirm**, **KOSync**, **Bookmark**, **Dictionary**, **Reader Menu**, **Toggle Frontlight**, **Create
   Clipping**, **Sync Insights & Clock**, **Sync Clock** or **Browse Files**. A tap is **Home** by default.
+
+- **Shortcut Button** (Metalio E-Ink4-Plus): What **Press**, **Double Press** and **Long Press** of the shortcut
+  button do. The choices are the same as for the Home key. By default, **Press** is **Confirm** and the
+  other two are **Off**.
+
+- **Pinch to change the font size** (Metalio E-Ink4-Plus, no setting of its own): With **Touch Reader Controls** on,
+  spread two fingers apart on an EPUB page for the next larger size, or pinch them together for the next smaller one.
+  This changes the size for the open book only, like **Size** in the **Text** panel.
 
 - **Page turn long press**: What holding a page-turn button does.
   - **Off** (default): nothing extra.
@@ -1068,6 +1063,41 @@ With the CrossPoint sync server, **Sync Progress** also uploads your reading ins
 
 With the CrossPoint sync server, each sync that sends your insights (**Sync Progress**, **Refresh Insights** or **Sync Insights**) also asks the server which books changed their reading position on another device, e.g. the CrossPoint app, KOReader or another reader. The badges in the Library and on Home then show the furthest position: 60% on your phone beats 50% here, and a book finished there shows **Read**, even if you never opened it on this reader. If you start a book over on this reader that was finished elsewhere, its badge follows your new reading as soon as you turn a page. Just opening it keeps **Read**. **Mark as Unread** also resets it. Books are matched by their file name, and also by their content when **Document Matching** is set to **Binary**. A manga matches by its title: the folder `Title`, `Title.matcha` and a `Title.epub`, `.cbz`, `.pdf`, `.xtc` or `.xtch` on another device all count as the same book. The first sync goes through every book on your account, so it takes longer. A book marked as finished in the app without a reading position does not count. For every book on the card that is further ahead elsewhere, the sync also fetches its exact position, so opening the book later needs no WiFi: **Smart Sync** opens it there, and **Ask Every Time** asks first. A sync takes up to 30 such books; the next sync takes the rest.
 
+#### 3.6.12 Plugins
+
+**Settings → Plugins** has the plugin switches at the top and your installed plugins below them. Adding or updating a
+plugin needs no firmware update. See [docs/sd-plugins.md](docs/sd-plugins.md).
+
+- **Use Plugins** (off by default): Turns the plugins on your SD card on or off. If the card already had plugins when you
+  updated from a version without this switch, it starts on. Turning it off keeps all plugin files on the card. In themes
+  with a Home menu, turning it on also adds **Plugins** there.
+- **Show in Tab Bar** (off by default): Adds a **Plugins** tab to the row of tabs at the bottom of the screen, before
+  Settings. Only shown in the Cover Grid theme and while **Use Plugins** is on.
+
+Opened from the tab or from the Home menu, the page shows only the plugins, without the switches.
+
+**Open a plugin**: select it in the list. A plugin can bring its own app (an `app.bin` file), and selecting it opens the
+app. To leave an app, hold **Back** for one second, or go Home (Home key, or swipe up from the bottom edge on a touch
+device without one). Large apps need a board with PSRAM. An app can also replace the screen shown at the end of a book.
+
+**Remove a plugin**: select it and hold **Confirm** for a second (on a touch device, long-press its row), then confirm.
+This deletes the plugin's folder from the card.
+
+**Plugin Hub** downloads and updates plugins over Wi-Fi. It is optional: plugins you copy to the card yourself work
+without it. While it is not installed, the list has a **Plugin Hub** row that offers:
+
+- **Install**: downloads Plugin Hub over Wi-Fi. If you leave the Wi-Fi selection, nothing is installed and Wi-Fi is
+  turned off again.
+- **Hide**: removes only this row, also after a restart. Turning **Use Plugins** off and on again brings it back.
+- **Cancel**: changes nothing.
+
+You can also download it from
+[crosspoint-plugin-hub releases](https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases) and copy the
+`pluginhub` folder to `/.crosspoint/plugins/pluginhub/`, `/plugins/pluginhub/` or `/.plugins/pluginhub/`.
+
+Plugins with web settings appear on the **Plugins** page of the web UI while **File Transfer** is running. Its link is
+hidden while plugins are off.
+
 ### 3.7 Sleep Screen
 
 Choose what the screen shows while the device sleeps in **Settings → Sleep → Sleep Screen**.
@@ -1157,7 +1187,7 @@ Fonts come in `.cpfont` files, one file per size. You can convert any TTF or OTF
 
 **Ways to install a font**
 
-1. **Download on the device (easiest):** Go to **Settings → Reader → Text Settings**, pick a profile, open **Font**, scroll to the bottom of the list and select **Manage Fonts**. Pick a font family to download it over Wi-Fi. If the download stops or you cancel it, the sizes that are complete stay on the card. If at least one is complete, the family shows **Update**: select it to download the missing sizes. To delete a family, including a partly downloaded one, select it and hold **Confirm** for one second (on a touch device, long-press its row), then choose **Confirm** in the dialog. Every text profile that used it as reading font, and **UI Font** if it was selected there, go back to the built-in font. On boards with PSRAM, each row says the format, `cpfont, 8-18 pt` or `TTF, any size`, and the download size of a family that is not on the card yet. On those boards the list also offers TrueType families from Google Fonts, with names that end in `-TTF` (for example `Literata-TTF`, `NotoSerifJP-TTF`, `ZenOldMincho-TTF`, `NotoSansKR-TTF`). They work at every reader size from 8 to 22 pt, as reading font and as **UI Font**, and need from under 1 MB (Latin) to 24 MB (Chinese serif) each. **Download All** and **Update All** do not include them. On those boards the list also shows fonts you copied to the card yourself, and you can delete them the same way. For which to choose for Japanese and Chinese, see [docs/sd-card-fonts.md](./docs/sd-card-fonts.md#truetype-families-from-google-fonts).
+1. **Download on the device (easiest):** Go to **Settings → Reader → Text Settings**, pick a profile, open **Font**, scroll to the bottom of the list and select **Manage Fonts**. Pick a font family to download it over Wi-Fi. If the download stops or you cancel it, the sizes that are complete stay on the card. If at least one is complete, the family shows **Update**: select it to download the missing sizes. To delete a family, including a partly downloaded one, select it and hold **Confirm** for one second (on a touch device, long-press its row), then choose **Confirm** in the dialog. Every text profile that used it as reading font, and **UI Font** if it was selected there, go back to the built-in font. On boards with PSRAM, each row says the format, `cpfont, 8-18 pt` or `TTF, any size`, and the download size of a family that is not on the card yet. On those boards the list also offers TrueType families from Google Fonts, with names that end in `-TTF` (for example `Literata-TTF`, `NotoSerifJP-TTF`, `ZenOldMincho-TTF`, `NotoSansKR-TTF`). They work at every reader size from 8 to 22 pt (33 pt on the Metalio E-Ink4-Plus), as reading font and as **UI Font**, and need from under 1 MB (Latin) to 24 MB (Chinese serif) each. **Download All** and **Update All** do not include them. On those boards the list also shows fonts you copied to the card yourself, and you can delete them the same way. For which to choose for Japanese and Chinese, see [docs/sd-card-fonts.md](./docs/sd-card-fonts.md#truetype-families-from-google-fonts).
 2. **Upload from a browser:** In **File Transfer** mode, open the device's web page and use the **Fonts** tab. It takes `.cpfont` files, and on boards with PSRAM also `.ttf` and `.otf`. Choose the folder that holds the family's files. For `.ttc` files, copy them to the card instead (item 3).
 3. **Copy to the SD card:** Put each font in its own folder inside `/.fonts/` (or `/fonts/`), named like this: `.fonts/<Family>/<Family>_<size>.cpfont`, e.g. `.fonts/NotoSansSC/NotoSansSC_16.cpfont`. Ready-made `.cpfont` families are in the [crosspoint-fonts repository](https://github.com/crosspoint-reader/crosspoint-fonts).
 
@@ -2046,7 +2076,7 @@ With the CrossPoint sync server, **Sync Progress** also uploads these insights; 
 
 ### 7.1 Insights
 
-Go to Home → **Insights**. It shows your current streak, minutes today and this week, books finished, days read, total
+Go to Home → **Insights**. With a plugin app called Insights installed and **Settings → Plugins → Use Plugins** on, that app opens instead of the screen described here; turn **Use Plugins** off or remove the app to get this screen back. **Refresh Insights** is part of the built-in screen; without it, use **Settings → Insights → Sync Insights** and, for the clock, **Settings → System → Clock → Sync Clock Now**. The built-in screen shows your current streak, minutes today and this week, books finished, days read, total
 reading time, your longest streak and a calendar of the days you read. If you have not read yet today, the current streak counts up
 to yesterday; it only ends after a whole day with no reading. Under the month, the calendar names your best day, the day you
 read the most, and rings it when it is in the month shown.

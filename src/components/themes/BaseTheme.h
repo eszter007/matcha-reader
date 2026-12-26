@@ -252,7 +252,6 @@ class BaseTheme {
   static void drawProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total);
   void drawBatteryLeft(const GfxRenderer& renderer, Rect rect,
                        bool showPercentage = true) const;  // Left aligned (reader mode)
-  virtual void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const;
   virtual void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                const char* btn4) const;
   // The hint row is a picture of four front buttons under the screen. Touch
@@ -395,6 +394,10 @@ class BaseTheme {
   static void drawSelectionActions(const GfxRenderer& renderer, Rect rect, const SelectionActions& actions,
                                    int anchorX = -1, bool pointUp = false);
   virtual Rect drawPopup(const GfxRenderer& renderer, const char* message) const;
+  // drawPopup() over a page shown with gray levels. A fast refresh drives only pixels whose
+  // black/white value changes, which would leave the page's gray edges visible in the popup, so
+  // its area is shown inverted first: one more fast refresh that moves every pixel there.
+  void drawPopupOverGrays(const GfxRenderer& renderer, const char* message) const;
   virtual void fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const;
   static void drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage, const int pageCount,
                             std::string title, const int paddingBottom = 0, const int textYOffset = 0,
@@ -408,10 +411,7 @@ class BaseTheme {
   // Themes with slots wider than 0.6 aspect override this so covers still fill.
   virtual int homeCoverThumbHeight(const GfxRenderer&) const { return 0; }
 
-  // Shared constants and helpers for battery drawing (used by all themes)
   static constexpr int batteryPercentSpacing = 4;
-  static void drawBatteryOutline(const GfxRenderer& renderer, int x, int y, int battWidth, int rectHeight);
-  static void drawBatteryLightningBolt(const GfxRenderer& renderer, int boltX, int boltY);
 
  protected:
   // Prewarm the font cache for rows [first, end) of a list/menu before drawing them. Non-Latin

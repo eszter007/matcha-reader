@@ -397,6 +397,8 @@ void EpubReaderActivity::onReaderExit() {
 // after the reader leaves the page idle. The render lock keeps this behind the foreground render,
 // and a button press cancels the pending refinement first (cancelImageWork()).
 bool EpubReaderActivity::stepImageRefine() {
+  // The grays would be painted over the message; its expiry redraws the page and queues them again.
+  if (bookmarks_.messageVisible() || clippings_.messageVisible() || showFontDamagedMessage) return false;
   constexpr unsigned long IMAGE_REFINE_IDLE_MS = 150;
   if (autoTurn.due()) return false;  // the page is about to go
   // The refine drives no B/W pixels: a missing mark has to be drawn first (stepVerticalBuild()).
@@ -788,7 +790,8 @@ bool EpubReaderActivity::isAtEndOfBook() const { return epub && currentSpineInde
 
 std::string EpubReaderActivity::prepareEndOfBookCover(const int height) {
   if (!epub) return "";
-  const std::string path = epub->getThumbBmpPath(height);
+  const int panelHeight = UITheme::coverThumbPixels(height);
+  const std::string path = epub->getThumbBmpPath(panelHeight);
   if (FsHelpers::hasCurrentThumbBmp("ERS", path, THUMB_BMP_FORMAT)) return path;
   // The JPEG decoder wants ~52 KB free, and at the end of a book the reading font and its glyph
   // caches still hold part of that. The ticket draws in the built-in UI fonts, so lend the decode
@@ -800,7 +803,7 @@ std::string EpubReaderActivity::prepareEndOfBookCover(const int height) {
     sdFontSystem.releaseAllResidentFonts(renderer);
   }
   // A failed conversion is not recorded anywhere: the next finished book simply tries again.
-  const bool made = epub->generateThumbBmp(height);
+  const bool made = epub->generateThumbBmp(panelHeight);
   CoverCache::invalidate(path);
   if (lendFonts) sdFontSystem.ensureLoaded(renderer);
   return made ? path : "";

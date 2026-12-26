@@ -32,13 +32,15 @@ enum class SettingAction {
   Language,
   DownloadFonts,
   TextSettings,
-  Plugins,
   KeyboardLayouts,
   UiFont,
 #if CROSSPOINT_DESSEN_APPS
   HomeApp,
 #endif
   HomeButton,
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  ShortcutButton,
+#endif
   TapZones,
   ControlsPower,
   ControlsFront,

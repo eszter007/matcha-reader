@@ -11,7 +11,7 @@ It includes everything in upstream CrossPoint. You can try it in the [simulator]
   <img src="docs/images/screenshots/insights.png" width="200" alt="Reading insights, split by language">
 </p>
 
-**Runs on:** Xteink X4, X3, X4 Pro and X4 Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio 3.97", EEGO A4 (both variants), BOOX Picco, OnePage Reader.
+**Runs on:** Xteink X4, X3, X4 Pro and X4 Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio 3.97", Metalio E-Ink4-Plus, EEGO A4 (both variants), BOOX Picco, OnePage Reader, M5Paper v1.1, LilyGo T5 S3, M5Stack PaperS3.
 
 This page is the short version. How to use everything is in the [User Guide](USER_GUIDE.md).
 
@@ -121,7 +121,7 @@ Read panel by panel, each scaled to the screen, and look up words in the speech 
 
 ### Library and home
 
-A cover grid of every book on the card and a tab bar for Home, Library, File Transfer, Insights and Settings. Tap the title (**All books ▾**) to show one folder as a shelf; the folder button at the top right opens Files. Books from the same series (calibre or EPUB 3 series metadata, or a manga's series) stack into one cover with the book count; open the stack to see the volumes in order. Long-press a cover for insights, Mark as Read and Delete. With the CrossPoint sync server, badges show your furthest position on any device. CrossPoint's list view is still there. See [Guide §3.1](USER_GUIDE.md#31-home-screen) and [§3.4](USER_GUIDE.md#34-library-screen).
+A cover grid of every book on the card and a tab bar for Home, Library, File Transfer, Insights and Settings, plus an optional Plugins tab (**Settings → Plugins → Show in Tab Bar**, off by default). Tap the title (**All books ▾**) to show one folder as a shelf; the folder button at the top right opens Files. Books from the same series (calibre or EPUB 3 series metadata, or a manga's series) stack into one cover with the book count; open the stack to see the volumes in order. Long-press a cover for insights, Mark as Read and Delete. With the CrossPoint sync server, badges show your furthest position on any device. CrossPoint's list view is still there. See [Guide §3.1](USER_GUIDE.md#31-home-screen) and [§3.4](USER_GUIDE.md#34-library-screen).
 
 <p align="center">
   <img src="docs/images/screenshots/tab-home.png" width="150" alt="Home tab: the cover grid">
@@ -161,8 +161,8 @@ A wallpaper over the page you were reading. The book shows through. See [Guide �
 - Optimize EPUB on upload: splits single-file novels into chapters and fits images to the screen
 - Updating an EPUB, TXT or Markdown book keeps your place: upload or copy a new version under the same file name
 - Publisher fonts on boards with PSRAM (X4 Pro and others): **Book Font**, the default in the font list, draws a book in the fonts it ships (TrueType and OpenType, CFF included) at the book's sizes, horizontal and vertical
-- TrueType fonts from Google Fonts on boards with PSRAM: **Manage Fonts** downloads families such as Literata, Bitter, Noto Serif JP, BIZ UDMincho, Klee One, Noto Sans SC and Nanum Myeongjo as `.ttf` files (names end in `-TTF`), for reading at every size from 8 to 22 pt and as **UI Font**. Each row shows the format and the download size. See [docs/sd-card-fonts.md](docs/sd-card-fonts.md#truetype-families-from-google-fonts)
-- Plugin apps: a plugin on the SD card can bring its own small app, and one that supports it can replace the Home screen (**Settings → Display → Home Launcher**, built-in Home by default). **Plugins** must be on (off by default). See [docs/sd-plugins.md](docs/sd-plugins.md)
+- TrueType fonts from Google Fonts on boards with PSRAM: **Manage Fonts** downloads families such as Literata, Bitter, Noto Serif JP, BIZ UDMincho, Klee One, Noto Sans SC and Nanum Myeongjo as `.ttf` files (names end in `-TTF`), for reading at every size from 8 to 22 pt (33 pt on the Metalio E-Ink4-Plus) and as **UI Font**. Each row shows the format and the download size. See [docs/sd-card-fonts.md](docs/sd-card-fonts.md#truetype-families-from-google-fonts)
+- Plugin apps: a plugin on the SD card can bring its own small app, and one that supports it can replace the Home screen (**Settings → Display → Home Launcher**, built-in Home by default). An app called Insights opens instead of the built-in Insights, and one called Flashcards gets its own tab in the Cover Grid tab bar (the Flashcards app needs a board with PSRAM, such as the X4 Pro). **Settings → Plugins → Use Plugins** must be on (off by default). See [docs/sd-plugins.md](docs/sd-plugins.md)
 - Japanese and Chinese interface language support
 - Hyphenation in 36 languages: English is built in, the other 35 are a small download offered when a book needs one. See [Guide §3.6.6](USER_GUIDE.md#366-reader)
 - Underline Dictionary Words (off by default): in Japanese and Chinese books, Word Lookup draws a line under every word the dictionary knows (beside it in vertical text). It is in Text Settings → LAYOUT for the Japanese and Chinese profiles. See [Guide §6.1](USER_GUIDE.md#61-word-lookup)
@@ -186,7 +186,14 @@ Files go onto the SD card with a card reader or over Wi-Fi from the device's **F
    | X4 Pro | `x4pro-firmware.bin` |
    | Sticky | `sticky-firmware.bin` |
    | Papermono | `papermono-firmware.bin` |
+   | Metalio 3.97" | `metalio_eink4-firmware.bin` |
+   | Metalio E-Ink4-Plus (from 3.0.0) | `metalio_eink4_plus-firmware.bin` |
+   | EEGO A4 | `eego_a4-firmware.bin` |
    | BOOX Picco | `picco-firmware.bin` |
+   | OnePage | `onepage-firmware.bin` |
+   | M5Paper v1.1 (from 3.0.0) | `m5paper-firmware.bin` |
+   | LilyGo T5 S3 (from 3.0.0) | `lilygo-firmware.bin` |
+   | M5Stack PaperS3 (from 3.0.0) | `papers3-firmware.bin` |
 
 2. Connect the device by USB-C and wake it.
 3. Open the [CrossPoint flash tool](https://crosspointreader.com/#flash-tools), select your device, click **Custom .bin** and choose the file.

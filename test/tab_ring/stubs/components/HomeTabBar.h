@@ -5,7 +5,7 @@
 class GfxRenderer;
 class MappedInputManager;
 
-enum class HomeTab : uint8_t { Home, Library, Transfer, Stats, Settings, Count };
+enum class HomeTab : uint8_t { Home, Library, Transfer, Stats, Settings, Plugins, Flashcards, Count };
 
 // Test double for the bottom bar: the test decides whether the bar exists and what a touch hits,
 // and reads back which tab was activated.

@@ -89,16 +89,25 @@ constexpr int TEAR_GAP = 16;  // the halves part a little at the tear
 
 enum class Shape { Top, Stub, Disc };
 
-// Height of the torn zig-zag at x: 0..TEAR.
+// The pieces are outlined, copied and turned in panel pixels, so a scaled board loses none of them.
+constexpr int panelPixels(const int v) { return static_cast<int>(v * HalDisplay::UI_SCALE + 0.5f); }
+constexpr int CORNER_PX = panelPixels(CORNER);
+constexpr int TEAR_PX = panelPixels(TEAR);
+constexpr int TEAR_PERIOD_PX = panelPixels(TEAR_PERIOD);
+constexpr int BORDER_PX = panelPixels(BORDER);
+constexpr int DIAGONAL_PX = panelPixels(2);
+constexpr int HALO_PX = panelPixels(2);  // white rim around the stamp's strokes
+
+// Height of the torn zig-zag at x: 0..TEAR_PX.
 int tearAt(const int x) {
-  const int t = ((x % TEAR_PERIOD) + TEAR_PERIOD) % TEAR_PERIOD;
-  return std::abs(t - TEAR_PERIOD / 2) * TEAR * 2 / TEAR_PERIOD;
+  const int t = ((x % TEAR_PERIOD_PX) + TEAR_PERIOD_PX) % TEAR_PERIOD_PX;
+  return std::abs(t - TEAR_PERIOD_PX / 2) * TEAR_PX * 2 / TEAR_PERIOD_PX;
 }
 
 bool outsideCorner(const int x, const int y, const int cx, const int cy) {
   const int dx = x - cx;
   const int dy = y - cy;
-  return dx * dx + dy * dy > CORNER * CORNER;
+  return dx * dx + dy * dy > CORNER_PX * CORNER_PX;
 }
 
 // Whether local (x, y) is paper of a w x h piece: the top half has round top corners and a torn
@@ -110,39 +119,44 @@ bool inShape(const Shape shape, const int w, const int h, const int x, const int
     return (x - r) * (x - r) + (y - r) * (y - r) <= r * r;
   }
   if (shape == Shape::Top) {
-    if (y > h - 1 - TEAR + tearAt(x)) return false;
-    if (y < CORNER && x < CORNER && outsideCorner(x, y, CORNER, CORNER)) return false;
-    if (y < CORNER && x >= w - CORNER && outsideCorner(x, y, w - 1 - CORNER, CORNER)) return false;
+    if (y > h - 1 - TEAR_PX + tearAt(x)) return false;
+    if (y < CORNER_PX && x < CORNER_PX && outsideCorner(x, y, CORNER_PX, CORNER_PX)) return false;
+    if (y < CORNER_PX && x >= w - CORNER_PX && outsideCorner(x, y, w - 1 - CORNER_PX, CORNER_PX)) return false;
     return true;
   }
   if (y < tearAt(x)) return false;
-  if (y >= h - CORNER && x < CORNER && outsideCorner(x, y, CORNER, h - 1 - CORNER)) return false;
-  if (y >= h - CORNER && x >= w - CORNER && outsideCorner(x, y, w - 1 - CORNER, h - 1 - CORNER)) return false;
+  if (y >= h - CORNER_PX && x < CORNER_PX && outsideCorner(x, y, CORNER_PX, h - 1 - CORNER_PX)) return false;
+  if (y >= h - CORNER_PX && x >= w - CORNER_PX && outsideCorner(x, y, w - 1 - CORNER_PX, h - 1 - CORNER_PX))
+    return false;
   return true;
 }
 
 // True where the shape holds every pixel within 1 of (x, y): the 3x3 samples around a turned
-// pixel's source then need no shape test. Top and stub edges dip at most TEAR (tearAt).
+// pixel's source then need no shape test. Top and stub edges dip at most TEAR_PX (tearAt).
 bool inShapeCore(const Shape shape, const int w, const int h, const int x, const int y) {
   if (x < 1 || x > w - 2) return false;
-  if (shape == Shape::Top) return y >= CORNER + 1 && y <= h - 2 - TEAR;
-  if (shape == Shape::Stub) return y >= TEAR + 1 && y <= h - 2 - CORNER;
+  if (shape == Shape::Top) return y >= CORNER_PX + 1 && y <= h - 2 - TEAR_PX;
+  if (shape == Shape::Stub) return y >= TEAR_PX + 1 && y <= h - 2 - CORNER_PX;
   return false;
 }
 
 // Paper whose neighbourhood leaves the shape: the piece's outline.
 bool onBorder(const Shape shape, const int w, const int h, const int x, const int y) {
   if (!inShape(shape, w, h, x, y)) return false;
-  return !inShape(shape, w, h, x - BORDER, y) || !inShape(shape, w, h, x + BORDER, y) ||
-         !inShape(shape, w, h, x, y - BORDER) || !inShape(shape, w, h, x, y + BORDER) ||
-         !inShape(shape, w, h, x - 2, y - 2) || !inShape(shape, w, h, x + 2, y - 2) ||
-         !inShape(shape, w, h, x - 2, y + 2) || !inShape(shape, w, h, x + 2, y + 2);
+  return !inShape(shape, w, h, x - BORDER_PX, y) || !inShape(shape, w, h, x + BORDER_PX, y) ||
+         !inShape(shape, w, h, x, y - BORDER_PX) || !inShape(shape, w, h, x, y + BORDER_PX) ||
+         !inShape(shape, w, h, x - DIAGONAL_PX, y - DIAGONAL_PX) ||
+         !inShape(shape, w, h, x + DIAGONAL_PX, y - DIAGONAL_PX) ||
+         !inShape(shape, w, h, x - DIAGONAL_PX, y + DIAGONAL_PX) ||
+         !inShape(shape, w, h, x + DIAGONAL_PX, y + DIAGONAL_PX);
 }
 
-// Only a band CORNER + BORDER + TEAR deep along each side can hold outline, so the middle of a row
+// Only a band CORNER_PX + BORDER_PX + TEAR_PX deep along each side can hold outline, so the middle of a row
 // is skipped instead of testing ~100k interior pixels against the shape nine times each.
-void drawOutline(const GfxRenderer& renderer, const Shape shape, const int x0, const int y0, const int w, const int h) {
-  constexpr int M = CORNER + BORDER + TEAR;
+void drawOutline(const GfxRenderer& renderer, const Shape shape, int x0, int y0, int w, int h) {
+  renderer.physicalRect(x0, y0, w, h);
+  const GfxRenderer::PhysicalScope physical(renderer);
+  constexpr int M = CORNER_PX + BORDER_PX + TEAR_PX;
   for (int y = 0; y < h; y++) {
     const bool edgeRow = y < M || y >= h - M;
     for (int x = 0; x < w; x++) {
@@ -166,7 +180,9 @@ struct Capture {
 
 // Copies the region out and clears it. False when the buffer cannot be had: the caller then leaves
 // the piece where it was drawn, upright.
-bool capture(const GfxRenderer& renderer, const int x0, const int y0, const int w, const int h, Capture& out) {
+bool capture(const GfxRenderer& renderer, int x0, int y0, int w, int h, Capture& out) {
+  renderer.physicalRect(x0, y0, w, h);
+  const GfxRenderer::PhysicalScope physical(renderer);
   const size_t bytes = (static_cast<size_t>(w) * h + 7) / 8;
   out.ink = makeUniqueNoThrow<uint8_t[]>(bytes);
   if (!out.ink) {
@@ -201,7 +217,7 @@ Turn turnFor(const float degrees) {
           static_cast<int32_t>(std::lround(std::sin(rad) * 65536.0f))};
 }
 
-// Writes a captured piece back turned about its centre, which lands at (cx, cy). Each screen pixel
+// Writes a captured piece back turned about its centre, which lands at panel pixel (cx, cy). Each screen pixel
 // samples the piece 3x3: inside the shape for a majority it becomes paper, and ink once a third of
 // the paper samples are ink, so 1 px strokes survive the turn. Inside `photo` (piece coordinates)
 // the centre sample decides instead: the third-ink rule would fill in a dithered cover's white dots.
@@ -209,6 +225,7 @@ Turn turnFor(const float degrees) {
 // addition.
 void writeTilted(const GfxRenderer& renderer, const Capture& piece, const Shape shape, const Turn t, const int cx,
                  const int cy, const Rect photo = Rect{}) {
+  const GfxRenderer::PhysicalScope physical(renderer);
   const int w = piece.w;
   const int h = piece.h;
   const int32_t ac = std::abs(t.c);
@@ -261,11 +278,12 @@ void writeTilted(const GfxRenderer& renderer, const Capture& piece, const Shape 
   }
 }
 
-// The stamp is ink only: it is written tilted with a 2 px white halo around its strokes, so it
+// The stamp is ink only: it is written tilted with a white halo around its strokes, so it
 // stays legible over a busy cover without blanking the cover under its open middle.
 void writeStamp(const GfxRenderer& renderer, const Capture& stamp, const Turn t, const int cx, const int cy) {
+  const GfxRenderer::PhysicalScope physical(renderer);
   const int size = stamp.w;
-  const int reach = size * 71 / 100 + 3;  // half the diagonal, and the halo
+  const int reach = size * 71 / 100 + HALO_PX + 1;  // half the diagonal, and the halo
   const int side = reach * 2 + 1;
   Capture turned;
   turned.w = side;
@@ -294,8 +312,8 @@ void writeStamp(const GfxRenderer& renderer, const Capture& stamp, const Turn t,
   for (int y = 0; y < side; y++) {
     for (int x = 0; x < side; x++) {
       if (!turned.at(x, y)) continue;
-      for (int oy = -2; oy <= 2; oy++) {
-        for (int ox = -2; ox <= 2; ox++) {
+      for (int oy = -HALO_PX; oy <= HALO_PX; oy++) {
+        for (int ox = -HALO_PX; ox <= HALO_PX; ox++) {
           if (!turned.at(x + ox, y + oy)) renderer.drawPixel(x0 + x + ox, y0 + y + oy, false);
         }
       }
@@ -705,16 +723,29 @@ void EndOfBookOptions::drawTicket(const Rect& safe, const int bottom) const {
   Capture stub;
   const bool stubCaptured = capture(renderer, stubX, stubY, stubW, stubH, stub);
 
+  const auto panelRect = [this](int x, int y, int width, int height) {
+    renderer.physicalRect(x, y, width, height);
+    return Rect{x, y, width, height};
+  };
   const int topCx = topX + topW / 2;
   const int topCy = topY + topH / 2;
   if (topCaptured) {
-    // Inset by the cover's 1 px outline, which keeps the stroke rule.
-    const Rect photo = hasCover ? Rect{coverX - topX + 1, coverY - topY + 1, coverW - 2, coverH - 2} : Rect{};
-    writeTilted(renderer, top, Shape::Top, turnFor(TOP_ANGLE), topCx, topCy, photo);
+    const Rect paper = panelRect(topX, topY, topW, topH);
+    Rect photo{};
+    if (hasCover) {
+      // Inset by the cover's outline, which keeps the stroke rule.
+      const Rect cover = panelRect(coverX, coverY, coverW, coverH);
+      constexpr int line = panelPixels(1);
+      photo = Rect{cover.x - paper.x + line, cover.y - paper.y + line, cover.width - 2 * line, cover.height - 2 * line};
+    }
+    writeTilted(renderer, top, Shape::Top, turnFor(TOP_ANGLE), paper.x + paper.width / 2, paper.y + paper.height / 2,
+                photo);
   }
   top.ink.reset();  // freed before the stamp's rotation buffer, the largest block on this screen
   if (stubCaptured) {
-    writeTilted(renderer, stub, Shape::Stub, turnFor(STUB_ANGLE), stubX + stubW / 2, stubY + stubH / 2);
+    const Rect paper = panelRect(stubX, stubY, stubW, stubH);
+    writeTilted(renderer, stub, Shape::Stub, turnFor(STUB_ANGLE), paper.x + paper.width / 2,
+                paper.y + paper.height / 2);
   }
   stub.ink.reset();
 
@@ -726,7 +757,8 @@ void EndOfBookOptions::drawTicket(const Rect& safe, const int bottom) const {
               topCaptured ? TOP_ANGLE : 0, topCx, topCy, sx, sy);
     // Hanging off the cover's right edge, but never off the screen.
     const int stampCx = std::min(sx + 92, safe.x + safe.width - EOB_STAMP_SIZE / 2 - 4);
-    writeStamp(renderer, stamp, turnFor(STAMP_ANGLE), stampCx, sy);
+    const Rect center = panelRect(stampCx, sy, 0, 0);
+    writeStamp(renderer, stamp, turnFor(STAMP_ANGLE), center.x, center.y);
   }
 }
 
