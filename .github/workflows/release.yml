@@ -40,7 +40,8 @@ jobs:
           assets="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           for asset in x4old-x3-firmware.bin x4c-firmware.bin sticky-firmware.bin \
                        x4pro-firmware.bin papermono-firmware.bin metalio_eink4-firmware.bin \
-                       eego_a4-firmware.bin picco-firmware.bin onepage-firmware.bin; do
+                       eego_a4-firmware.bin picco-firmware.bin onepage-firmware.bin \
+                       m5paper-firmware.bin lilygo-firmware.bin papers3-firmware.bin; do
             if ! grep -qxF "$asset" <<<"$assets"; then
               echo "firmware=false" >> "$GITHUB_OUTPUT"
               exit 0
@@ -93,6 +94,16 @@ jobs:
           - pio_env: onepage-gh_release
             debug_env: onepage
             asset: onepage-firmware.bin
+          # The updater's board name, not the environment name, goes into these three.
+          - pio_env: m5paper_v11-gh_release
+            debug_env: m5paper_v11
+            asset: m5paper-firmware.bin
+          - pio_env: lilygo_t5s3-gh_release
+            debug_env: lilygo_t5s3
+            asset: lilygo-firmware.bin
+          - pio_env: papers3-gh_release
+            debug_env: papers3
+            asset: papers3-firmware.bin
     steps:
       - uses: actions/checkout@v6
         with:
@@ -104,7 +115,7 @@ jobs:
         run: |
           version="$(sed -n 's/^version = //p' platformio.ini | head -n1)"
           case "$PRERELEASE:$version" in
-            true:*-nightly-*) env_name="${{ matrix.debug_env }}" ;;
+            *:*-nightly-*) env_name="${{ matrix.debug_env }}" ;;
             true:*) env_name="${{ matrix.pio_env }}_rc" ;;
             *) env_name="${{ matrix.pio_env }}" ;;
           esac
@@ -154,8 +165,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio620s4111-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
-          restore-keys: pio620s4111-${{ runner.os }}-
+          # Keyed per environment, as in ci.yml: the C3 build patches the framework's sdkconfig and
+          # fails on a cache that another board wrote.
+          key: pio620s4111-${{ runner.os }}-${{ env.PIO_ENV }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio620s4111-${{ runner.os }}-${{ env.PIO_ENV }}-
 
       - name: Pin the Core inside the platform's penv
         run: |
@@ -223,7 +236,8 @@ jobs:
           # device would see no update, so fail loudly rather than publish a half-updatable release.
           for asset in x4old-x3-firmware.bin x4c-firmware.bin sticky-firmware.bin \
                        x4pro-firmware.bin papermono-firmware.bin metalio_eink4-firmware.bin \
-                       eego_a4-firmware.bin picco-firmware.bin onepage-firmware.bin; do
+                       eego_a4-firmware.bin picco-firmware.bin onepage-firmware.bin \
+                       m5paper-firmware.bin lilygo-firmware.bin papers3-firmware.bin; do
             path="$(find dist -type f -name "$asset" | head -1)"
             if [ -z "$path" ]; then
               echo "No $asset among the built artifacts" >&2
@@ -369,6 +383,9 @@ jobs:
           EEGO A4|eego_a4-firmware.bin
           BOOX Picco (USB only, no Wi-Fi updates)|picco-firmware.bin
           OnePage|onepage-firmware.bin
+          M5Paper v1.1|m5paper-firmware.bin
+          LilyGo T5 S3|lilygo-firmware.bin
+          M5Stack PaperS3|papers3-firmware.bin
           TABLE
             printf '**Extras for the SD card**\n\nThey live in [%s](https://github.com/%s). Each release there explains where the files go on the card.\n\n' \
               "${ASSETS_REPO#*/}" "$ASSETS_REPO"
