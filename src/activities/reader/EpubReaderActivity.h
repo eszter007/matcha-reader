@@ -263,6 +263,8 @@ class EpubReaderActivity final : public ReaderActivity {
     bool operator==(const SavedRecord&) const = default;
   };
   SavedRecord lastSaved_;
+  // Where the book opened, on page 0, when no saved position was read. -1 once one is read or saved.
+  int fallbackSpineIndex_ = -1;
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;

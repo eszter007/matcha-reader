@@ -274,10 +274,10 @@ static void sleepUnlessWakeAccepted(const HalGPIO::WakeupReason wakeupReason, co
       // Most devices return to sleep after a USB-powered cold boot.
       LOG_DBG("MAIN", "Wakeup reason: After USB Power");
 #if FREEINK_DEVICE_X4PRO || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_EEGO_A4 || \
-    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397
+    FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_WS397 || FREEINK_DEVICE_PAPERS3
       // X4 Pro must stay awake so USB Serial/JTAG remains available after leaving
-      // USB Drive and reconnecting the cable. Paper Mono has no armable GPIO wake
-      // (its button is behind the PMIC). Metalio also needs native USB available
+      // USB Drive and reconnecting the cable. Paper Mono and PaperS3 have no armable GPIO wake
+      // (the button is behind the PMIC or power latch). Metalio also needs native USB available
       // after a USB-powered boot, as does the Picco. EEGO A4's post-flash reset reads as
       // POWERON (native-USB), so a flash would otherwise be misclassified as a
       // USB-power cold boot and sleep. The Waveshare 3.97 reads the same way (its
@@ -413,6 +413,9 @@ void setup() {
                                                    : BootResume::Splash;
 
   setupDisplayAndFonts(resume != BootResume::Splash);
+#if FREEINK_DEVICE_PAPERS3
+  if (!recoveryFirmwareMode) sleepIfClickedWhileRunning();
+#endif
   openFirstScreen(resume, silentReboot, recoveryFirmwareMode, rebootedFromPanic);
 
   if (resume == BootResume::Silent) waitForFirstPaintAndAbsorbInput();
@@ -694,6 +697,10 @@ void loop() {
   // every update forces the stronger wake waveform on the next refresh and causes severe
   // grain/ghosting.
   renderer.setFadingFix(SETTINGS.fadingFix && gpio.deviceIsX4());
+
+#if FREEINK_DEVICE_PAPERS3
+  noteSessionRunning();
+#endif
 
   logHeapUsage();
   persistClock();
