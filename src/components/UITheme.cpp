@@ -226,7 +226,7 @@ bool UITheme::drawCoverThumbFilled(GfxRenderer& renderer, const std::string& cov
     if (!allowRawDecode) return false;
     int pixelX = x, pixelY = y, pixelWidth = boxWidth, pixelHeight = boxHeight;
     renderer.physicalRect(pixelX, pixelY, pixelWidth, pixelHeight);
-    const GfxRenderer::PhysicalScope physical(renderer);
+    [[maybe_unused]] const GfxRenderer::PhysicalScope physical(renderer);
     ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(coverThumbPath);
     if (!decoder) return false;
     ImageDimensions dims = {0, 0};
@@ -364,7 +364,7 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
     config.maxWidth = drawWidth;
     config.maxHeight = coverHeight;
     renderer.physicalRect(config.x, config.y, config.maxWidth, config.maxHeight);
-    const GfxRenderer::PhysicalScope physical(renderer);
+    [[maybe_unused]] const GfxRenderer::PhysicalScope physical(renderer);
     config.useGrayscale = false;
     config.useDithering = true;
     config.lightenBy = COVER_RAW_LIGHTEN;

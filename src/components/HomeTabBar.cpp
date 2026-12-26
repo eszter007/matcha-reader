@@ -62,11 +62,7 @@ int slotStep(const GfxRenderer& renderer) { return barWidth(renderer) / HomeTabB
 
 bool HomeTabBar::enabled() { return UITheme::hasCoverGridHome(); }
 
-int HomeTabBar::count() {
-  int visible = 0;
-  for (const HomeTab tab : SLOTS) visible += shows(tab);
-  return visible;
-}
+int HomeTabBar::count() { return static_cast<int>(std::count_if(std::begin(SLOTS), std::end(SLOTS), shows)); }
 
 HomeTab HomeTabBar::tabAt(const int slot) {
   int visible = 0;

@@ -205,7 +205,7 @@ void MangaPrefetchWorker::decodeAndPublish(ImageToFramebufferDecoder& decoder, R
   // the real path directly could collide with a foreground render caching the same asset.
   const std::string tmpPath = job_.cachePath + ".tmp";
   config.cachePath = tmpPath;
-  const GfxRenderer::PhysicalScope physical(renderer);  // the job's sizes are panel pixels
+  [[maybe_unused]] const GfxRenderer::PhysicalScope physical(renderer);  // the job's sizes are panel pixels
   if (decoder.decodeToFramebuffer(job_.imgPath, renderer, config)) {
     // SdFat rename fails (O_CREAT|O_EXCL) if the destination exists -- exactly what we want when
     // a foreground render published the real cache first. Losing the race just drops our tmp.
