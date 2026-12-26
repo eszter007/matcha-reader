@@ -48,6 +48,10 @@ class PluginCatalogActivity final : public CatalogActivity {
   ~PluginCatalogActivity() override;
 
   ScreenKind kind() const override { return ScreenKind::Plugins; }
+  // Opened from the bottom bar or Home (rootMode), the catalog keeps the bar; from Settings it is pushed.
+  HomeTab tabBarTab() const override { return rootMode ? HomeTab::Plugins : HomeTab::Count; }
+  // Inside a plugin's catalog the Plugins tab is a destination too: it leads back to the picker.
+  void ringActivateBottomTab(HomeTab tab) override;
   void onEnter() override;
   void onExit() override;
 
@@ -152,6 +156,8 @@ class PluginCatalogActivity final : public CatalogActivity {
   bool ignoreHubInstallerBackRelease = false;
   OptionPopup pluginHubPopup;
   bool rootMode = false;
+  // Tab chosen in the bottom bar; HomeTab::Count when none was.
+  HomeTab exitTab = HomeTab::Count;
   std::string pickerReturnName;  // plugin identity to reselect after leaving a catalog
   std::string downloadFailure;   // shown after "Download failed", e.g. "HTTP 404"
   std::vector<Item> items;
@@ -197,6 +203,8 @@ class PluginCatalogActivity final : public CatalogActivity {
   void loadConfig();
   bool saveToken(const std::string& value);
   // Show named lists when present, otherwise fetch the first page.
+  void restartAfterWifi() override;
+  bool atTabRoot() const override { return state == State::PLUGIN_PICKER; }
   void startBrowse() override;
   void retryBrowse() override;
   bool hasSearch() const override { return manifest.hasSearch(); }

@@ -28,11 +28,13 @@
 #include "CrossPointSettings.h"
 #include "DessenAppActivity.h"
 #include "MappedInputManager.h"
+#include "SilentRestart.h"
 #include "activities/reader/DictionaryDefinitionActivity.h"  // plain-text README viewer
 #include "activities/settings/PluginHubInstallActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/DetailsActivity.h"
 #include "components/CatalogScreens.h"
+#include "components/HomeTabBar.h"
 #include "components/UITheme.h"
 #include "network/HttpDownloader.h"
 #include "network/ProtectedPaths.h"
@@ -1567,6 +1569,10 @@ bool PluginCatalogActivity::handleCustomInput() {
   }
   if (pluginHubPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
 
+  // The bar first: these states read any tap as their own action.
+  if ((state == State::AUTH || state == State::NO_TOKEN || state == State::DONE) && hasTabBar() && handleTabBarInput())
+    return true;
+
   if (state == State::AUTH) {
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       state = State::NO_TOKEN;
@@ -1615,6 +1621,22 @@ void PluginCatalogActivity::retryBrowse() {
   } else {
     beginLoading();
     fetchPage(page);
+  }
+}
+
+void PluginCatalogActivity::ringActivateBottomTab(const HomeTab tab) {
+  const HomeTab current = state == State::PLUGIN_PICKER ? HomeTab::Plugins : HomeTab::Count;
+  if (tab == current) return;
+  exitTab = tab;
+  HomeTabBar::activate(tab, current);
+}
+
+// Boards that reboot to end a Wi-Fi session reboot into the tab chosen in the bar.
+void PluginCatalogActivity::restartAfterWifi() {
+  if (exitTab != HomeTab::Count) {
+    silentRestartToHomeTab(static_cast<int>(exitTab));
+  } else {
+    silentRestart();
   }
 }
 
@@ -1875,6 +1897,11 @@ void PluginCatalogActivity::drawFooter() {
   // render() calls drawFooter() after the app has painted.
   if (state == State::AUTH && authQrRect.width > 0) {
     QrUtils::drawQrCode(renderer, Rect{authQrRect.x, authQrRect.y, authQrRect.width, authQrRect.height}, authVerifyUrl);
+  }
+  // Under the Plugins tab the bottom bar takes the place of the button hints.
+  if (hasTabBar()) {
+    UiListActivity::drawFooter();
+    return;
   }
   MappedInputManager::Labels labels;
   switch (state) {

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 
+#include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "UITheme.h"
 #include "activities/Activity.h"
@@ -21,8 +22,15 @@ struct TabIcons {
 // Index order must match HomeTab.
 constexpr TabIcons ICONS[HomeTabBar::COUNT] = {
     {HomeIcon, HomeFilledIcon},   {LibraryTabIcon, LibraryTabFilledIcon},   {TransferTabIcon, TransferTabFilledIcon},
-    {StatsIcon, StatsFilledIcon}, {SettingsTabIcon, SettingsTabFilledIcon},
+    {StatsIcon, StatsFilledIcon}, {SettingsTabIcon, SettingsTabFilledIcon}, {PluginsTabIcon, PluginsTabFilledIcon},
 };
+
+// Left to right on screen. Plugins sits before Settings so Settings stays at the end.
+constexpr HomeTab SLOTS[HomeTabBar::COUNT] = {HomeTab::Home,  HomeTab::Library, HomeTab::Transfer,
+                                              HomeTab::Stats, HomeTab::Plugins, HomeTab::Settings};
+
+// Same gate as the Plugins entry on the classic Home menu.
+bool showsPlugins() { return SETTINGS.pluginsEnabled != 0; }
 
 // Horizontal band the slots divide up: the theme's side padding, so the outer icons line up with
 // the header's clock and battery.
@@ -35,13 +43,26 @@ int slotStep(const GfxRenderer& renderer) { return barWidth(renderer) / HomeTabB
 
 bool HomeTabBar::enabled() { return UITheme::hasCoverGridHome(); }
 
-int HomeTabBar::count() { return COUNT; }
+int HomeTabBar::count() { return showsPlugins() ? COUNT : COUNT - 1; }
 
 HomeTab HomeTabBar::tabAt(const int slot) {
-  return slot >= 0 && slot < count() ? static_cast<HomeTab>(slot) : HomeTab::Count;
+  int visible = 0;
+  for (const HomeTab tab : SLOTS) {
+    if (tab == HomeTab::Plugins && !showsPlugins()) continue;
+    if (visible++ == slot) return tab;
+  }
+  return HomeTab::Count;
 }
 
-int HomeTabBar::slotOf(const HomeTab tab) { return tab < HomeTab::Count ? static_cast<int>(tab) : -1; }
+int HomeTabBar::slotOf(const HomeTab tab) {
+  int visible = 0;
+  for (const HomeTab slotTab : SLOTS) {
+    if (slotTab == HomeTab::Plugins && !showsPlugins()) continue;
+    if (slotTab == tab) return visible;
+    ++visible;
+  }
+  return -1;
+}
 
 int HomeTabBar::height() { return UITheme::getInstance().getMetrics().coverGridTabBarHeight; }
 
@@ -65,9 +86,12 @@ void HomeTabBar::draw(const GfxRenderer& renderer, const HomeTab active, const i
   // without those keys, so `focused` is simply -1 there. On a touch board it shows only while
   // buttons are in use; the filled icon marks the tab you are in.
   const int cursor = MappedInputManager::buttonCursorShown() ? focused : -1;
-  for (int i = 0; i < count(); ++i) {
+  const int n = count();
+  for (int i = 0; i < n; ++i) {
     const int slotX = barLeft() + i * step;
     const HomeTab tab = tabAt(i);
+    // The Plugins setting can flip mid-draw (it is changed from the loop task).
+    if (tab == HomeTab::Count) continue;
     const auto& icons = ICONS[static_cast<int>(tab)];
     if (i == cursor) {
       UITheme::drawFocusRing(renderer, Rect{slotX, bandTop, step, height()});
@@ -156,6 +180,9 @@ void HomeTabBar::activate(const HomeTab tab, const HomeTab current) {
       break;
     case HomeTab::Settings:
       activityManager.goToSettings();
+      break;
+    case HomeTab::Plugins:
+      activityManager.goToPlugins();
       break;
     default:
       break;

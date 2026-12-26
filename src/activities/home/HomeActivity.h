@@ -111,6 +111,11 @@ class HomeActivity final : public Activity {
         return HomeTabBar::slotOf(HomeTab::Stats);
       case HomeMenuItem::SETTINGS_MENU:
         return HomeTabBar::slotOf(HomeTab::Settings);
+      case HomeMenuItem::PLUGINS: {
+        // No Plugins slot while plugins are off.
+        const int slot = HomeTabBar::slotOf(HomeTab::Plugins);
+        return slot >= 0 ? slot : HomeTabBar::slotOf(HomeTab::Home);
+      }
       default:
         // OPDS has no tab of its own; land on Home rather than on whatever shares its index.
         return HomeTabBar::slotOf(HomeTab::Home);

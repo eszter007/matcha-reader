@@ -30,3 +30,7 @@ StatsIcon = chart-area-line
 StatsFilledIcon = chart-area-line-filled
 SettingsTabIcon = adjustments-horizontal
 SettingsTabFilledIcon = adjustments-horizontal-filled
+# The puzzle piece Settings already uses for Plugins (settingsTablerIcons.manifest). Its outline is
+# closed, so the filled variant is the solidified silhouette, like the house.
+PluginsTabIcon = puzzle
+PluginsTabFilledIcon = puzzle + fill

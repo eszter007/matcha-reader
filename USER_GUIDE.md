@@ -209,7 +209,7 @@ In the **Cover Grid** theme, Home shows book covers instead of a menu. The book 
 
 #### 3.1.1 Tabs and Button Navigation (Cover Grid theme)
 
-In the Cover Grid theme, a row of tabs runs along the bottom of Home, Library, File Transfer, Insights and Settings. It stays in place as you move between them. The tab you are on has a filled icon.
+In the Cover Grid theme, a row of tabs runs along the bottom of Home, Library, File Transfer, Insights and Settings, plus Plugins when **Settings → System → Plugins** is on (it sits before Settings). It stays in place as you move between them. The tab you are on has a filled icon.
 
 On a touch device, tap a tab.
 
@@ -217,11 +217,11 @@ On a device with buttons only, the cursor moves in one loop through the whole sc
 
 * **Up / Side Up** and **Down / Side Down** move the cursor around the loop.
 * **Confirm** on a top tab moves to the next one. In the cover Library and in Insights the title is the top stop, and **Confirm** opens its menu. After the last top tab, the cursor moves to the bottom tabs.
-* **Left** and **Right** on a top tab move to the previous or next one. In the bottom tabs, they move between Home, Library, File Transfer, Insights and Settings.
+* **Left** and **Right** on a top tab move to the previous or next one. In the bottom tabs, they move between the tabs.
 * **Confirm** on a bottom tab opens that screen. **Confirm** on the tab you are already on sends the cursor back to the first top tab.
 * **Back** leaves the screen. Hold **Back** to go to Home.
 
-On the File Transfer address screen and on Calibre Wireless, the File Transfer tab stays filled. Tapping it, or pressing **Confirm** on it, goes back to the File Transfer menu. In the OPDS catalog, tapping it does the same.
+On the File Transfer address screen and on Calibre Wireless, the File Transfer tab stays filled. Tapping it, or pressing **Confirm** on it, goes back to the File Transfer menu. In the OPDS catalog, tapping it does the same. Opened from the Plugins tab, the plugin list and every plugin's catalog, Plugin Hub included, keep the tabs, and inside a plugin's catalog, tapping the Plugins tab goes back to the list of plugins.
 
 A grey outline shows where the cursor is, whether on a cover, a row or a tab.
 
