@@ -123,6 +123,8 @@ jobs:
             asset: firmware-papermono.bin
           - env: metalio_eink4
             asset: firmware-metalio_eink4.bin
+          - env: metalio_eink4_plus
+            asset: firmware-metalio_eink4_plus.bin
           - env: eego_a4
             asset: firmware-eego_a4.bin
           - env: picco

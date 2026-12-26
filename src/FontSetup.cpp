@@ -11,7 +11,19 @@
 #include <builtinFonts/all.h>
 #endif
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <builtinFonts/ubuntu_12_regular_2bit.h>
+#include <builtinFonts/ubuntu_15_bold_2bit.h>
+#include <builtinFonts/ubuntu_15_regular_2bit.h>
+#include <builtinFonts/ubuntu_18_bold_2bit.h>
+#include <builtinFonts/ubuntu_18_regular_2bit.h>
+#endif
+
+#include <utility>
+
 #include "SdCardFontSystem.h"
+#include "components/UiSerifFont.h"
+#include "components/icons/hiResIcons.h"
 #include "fontIds.h"
 
 EpdFont notoserif14RegularFont(&notoserif_14_regular);
@@ -48,6 +60,16 @@ EpdFontFamily cjk12FontFamily(12, &cjk12RegularFont);
 EpdFont symbols14RegularFont(&symbols_14_regular);
 EpdFontFamily symbols14FontFamily(14, &symbols14RegularFont);
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+EpdFont ui10RegularFont(&ubuntu_15_regular_2bit);
+EpdFont ui10BoldFont(&ubuntu_15_bold_2bit);
+EpdFontFamily ui10FontFamily(15, &ui10RegularFont, &ui10BoldFont);
+EpdFont smallRegularFont(&ubuntu_12_regular_2bit);
+EpdFontFamily smallFontFamily(12, &smallRegularFont);
+EpdFont ui12RegularFont(&ubuntu_18_regular_2bit);
+EpdFont ui12BoldFont(&ubuntu_18_bold_2bit);
+EpdFontFamily ui12FontFamily(18, &ui12RegularFont, &ui12BoldFont);
+#else
 EpdFont ui10RegularFont(&ubuntu_10_regular);
 EpdFont ui10BoldFont(&ubuntu_10_bold);
 EpdFontFamily ui10FontFamily(10, &ui10RegularFont, &ui10BoldFont);
@@ -57,6 +79,7 @@ EpdFontFamily smallFontFamily(8, &smallRegularFont);
 EpdFont ui12RegularFont(&ubuntu_12_regular);
 EpdFont ui12BoldFont(&ubuntu_12_bold);
 EpdFontFamily ui12FontFamily(12, &ui12RegularFont, &ui12BoldFont);
+#endif
 
 void setupFonts(GfxRenderer& renderer) {
   notoserif14FontFamily.setFallback(&cjk12FontFamily);
@@ -72,9 +95,19 @@ void setupFonts(GfxRenderer& renderer) {
   renderer.setFaceScale(NOTOSERIF_18_FONT_ID, 18 * 256 / 14, 256);
 
 #endif  // OMIT_FONTS
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  for (const auto& [id, pt] :
+       {std::pair{ui_serif::FONT_12, 18}, {ui_serif::FONT_14, 21}, {ui_serif::FONT_16, 24}, {ui_serif::FONT_18, 27}}) {
+    renderer.insertFont(id, notoserif14FontFamily);
+    renderer.setFaceScale(id, pt * 256 / 14, pt * 256 / 12);
+  }
+#endif
   ui10FontFamily.setFallback(&cjk8FontFamily);
   ui12FontFamily.setFallback(&cjk12FontFamily);
   smallFontFamily.setFallback(&cjk8FontFamily);
+#if CROSSPOINT_HIRES_UI_ICONS
+  renderer.setHiResIcons(kHiResIcons, sizeof(kHiResIcons) / sizeof(kHiResIcons[0]));
+#endif
   renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
   renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
   renderer.insertFont(SMALL_FONT_ID, smallFontFamily);

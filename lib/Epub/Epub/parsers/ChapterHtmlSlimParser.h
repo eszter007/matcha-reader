@@ -289,7 +289,11 @@ class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
   int completedPageCount = 0;
   std::vector<std::pair<uint16_t, FootnoteEntry>> sectionFootnoteData;
   std::deque<std::pair<std::string, uint16_t>> anchorData;
-  std::string pendingAnchorId;          // deferred until after previous text block is flushed
+  // Anchors whose page is not known yet, with the offset of the next visible character (UINT32_MAX until
+  // it is read). Two deques: both types are in the firmware already, a deque of pairs would add another.
+  std::deque<std::string> pendingAnchorIds;
+  std::deque<uint32_t> pendingAnchorOffsets;
+  bool pendingTocPageBreak = false;     // a chapter starts at the block being opened
   std::vector<std::string> tocAnchors;  // the list of anchors that are TOC chapter boundaries
   uint16_t xpathParagraphIndex = 0;
   uint16_t xpathListItemIndex = 0;
@@ -360,7 +364,10 @@ class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
   int dropCapSpanDepth = -1;
   uint32_t dropCapSpanStartOffset = 0;
 
-  void flushPendingAnchor();
+  void takeTocPageBreak();
+  void stampPendingAnchorOffsets(uint32_t offset);
+  void recordFirstPendingAnchor(uint16_t pageNumber);
+  void flushPendingAnchorsToPage(uint16_t pageNumber);
   void flushPartWordBuffer();
   // Lays out all but the last line of a block grown past its word limit (`reason` is logged).
   void softFlushIfLong(const char* reason);

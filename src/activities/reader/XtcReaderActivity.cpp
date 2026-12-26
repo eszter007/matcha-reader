@@ -169,7 +169,7 @@ void XtcReaderActivity::render(RenderLock&&) {
     ScreenshotUtil::takeScreenshot(renderer);
   }
   if (bookmarks.messageVisible()) {
-    GUI.drawPopup(renderer, I18N.get(bookmarks.messageText()));
+    ReaderUtils::drawPopupOverPage(renderer, I18N.get(bookmarks.messageText()), xtc->getBitDepth() == 2);
   }
 }
 
@@ -394,6 +394,8 @@ void XtcReaderActivity::renderPage() {
   const uint16_t maxSrcY = pageHeight;
 
   if (bitDepth == 2) {
+    // XTC pages are rendered for the panel: draw them in physical pixels.
+    const GfxRenderer::PhysicalScope physical(renderer);
     // XTH 2-bit mode: pixel value = (bit1 << 1) | bit2, 0=White, 1=Dark Grey, 2=Light Grey,
     // 3=Black. Columns run right to left, 8 vertical pixels per byte, MSB = topmost.
     // Each pass takes plane 2 (held with PSRAM, else streamed) and combines it bytewise with plane 1:
@@ -474,6 +476,7 @@ void XtcReaderActivity::renderPage() {
     return;
   } else {
     // 1-bit mode: 8 pixels per byte, MSB first
+    const GfxRenderer::PhysicalScope physical(renderer);
     const size_t srcRowBytes = (pageWidth + 7) / 8;  // 60 bytes for 480 width
 
     for (uint16_t srcY = 0; srcY < maxSrcY; srcY++) {

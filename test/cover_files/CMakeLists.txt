@@ -2,6 +2,7 @@
 add_executable(CoverFilesTest
   CoverFilesTest.cpp
   ${REPO_ROOT}/lib/BmpToBmpConverter/BmpToBmpConverter.cpp
+  ${REPO_ROOT}/lib/CoverGrayCopy/CoverGrayCopy.cpp
   ${REPO_ROOT}/lib/Epub/Epub.cpp
   ${REPO_ROOT}/lib/Epub/Epub/BookFontMap.cpp
   ${REPO_ROOT}/lib/Epub/Epub/BookMetadataCache.cpp
@@ -34,6 +35,7 @@ target_include_directories(CoverFilesTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
   ${REPO_ROOT}/lib/AsciiText
   ${REPO_ROOT}/lib/BmpToBmpConverter
+  ${REPO_ROOT}/lib/CoverGrayCopy
   ${REPO_ROOT}/lib/EpdFont
   ${REPO_ROOT}/lib/Epub
   ${REPO_ROOT}/lib/Epub/Epub

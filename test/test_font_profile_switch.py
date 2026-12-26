@@ -115,6 +115,7 @@ struct SdCardFontFamilyInfo {
   }
   const File* findNearestSize(uint8_t pt) const { return findFile(pt) ? findFile(pt) : &files.front(); }
 };
+uint8_t bitmapUiSize(const SdCardFontFamilyInfo&, const uint8_t pointSize) { return pointSize; }
 std::vector<SdCardFontFamilyInfo> card = {
     {"LatinTtf", true, true, false, false},     {"KanaTtf", true, false, false, true},
     {"LatinCp", false, true, false, false},     {"GreekCp", false, true, true, false, {{8}, {10}, {12}, {14}}},

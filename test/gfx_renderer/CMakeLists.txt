@@ -33,3 +33,13 @@ target_include_directories(GfxRendererTest PRIVATE
 target_compile_definitions(GfxRendererTest PRIVATE BOARD_HAS_PSRAM CROSSPOINT_ACCELERATED_IMAGES=1)
 target_link_libraries(GfxRendererTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(GfxRendererTest)
+
+# The same renderer at the UI scale of the Metalio E-Ink4-Plus.
+get_target_property(GFX_SOURCES GfxRendererTest SOURCES)
+list(TRANSFORM GFX_SOURCES REPLACE "^GfxRendererTest.cpp$" "GfxRendererScaledTest.cpp")
+add_executable(GfxRendererScaledTest ${GFX_SOURCES})
+get_target_property(GFX_INCLUDES GfxRendererTest INCLUDE_DIRECTORIES)
+target_include_directories(GfxRendererScaledTest PRIVATE ${GFX_INCLUDES})
+target_compile_definitions(GfxRendererScaledTest PRIVATE BOARD_HAS_PSRAM CROSSPOINT_ACCELERATED_IMAGES=1 TEST_UI_SCALE=1.5f CROSSPOINT_UI_SCALE=1)
+target_link_libraries(GfxRendererScaledTest PRIVATE crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(GfxRendererScaledTest)

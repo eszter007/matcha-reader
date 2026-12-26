@@ -2,7 +2,11 @@
 
 #include <EpdFontFamily.h>
 #include <HalDisplay.h>
+#include <HalMemory.h>
 #include <VectorFontSupport.h>
+
+#include <algorithm>
+#include <cmath>
 
 namespace BidiUtils {
 // Paragraph base direction for the Unicode BiDi algorithm (UAX#9).
@@ -27,6 +31,13 @@ class TtfEpdFont;
 namespace glyphBitmap {
 struct Frame;
 }
+
+// GfxRenderer::drawMask() exists (lets adapters test for it). Only on the
+// gray-UI board, the one it has been checked on; every other board keeps the
+// per-pixel bitmap path it had.
+#if CROSSPOINT_GRAY_UI
+#define GFX_RENDERER_HAS_DRAW_MASK 1
+#endif
 
 // Color representation: uint8_t mapped to 4x4 Bayer matrix dithering levels
 // 0 = transparent, 1-16 = gray levels (white to black)
@@ -68,7 +79,52 @@ class GfxRenderer {
     LandscapeCounterClockwise  // 800x480 logical coordinates, native panel orientation
   };
 
+#if CROSSPOINT_HIRES_UI_ICONS
+  // A square 1-bit icon (`sourceSize` pixels a side) and the same artwork at
+  // `hiResSize`, in the same bit layout. An icon matches a row when it has the
+  // source's size and bytes.
+  struct HiResIcon {
+    const uint8_t* source;
+    const uint8_t* hiRes;
+    uint8_t sourceSize;
+    uint8_t hiResSize;
+  };
+#endif
+
  private:
+  static constexpr float uiScale_ = HalDisplay::UI_SCALE;
+#if CROSSPOINT_HIRES_UI_ICONS
+  const HiResIcon* hiResIcons_ = nullptr;
+  size_t hiResIconCount_ = 0;
+  const HiResIcon* hiResIcon(const uint8_t* bits, int size) const;
+#endif
+#if CROSSPOINT_UI_SCALE
+  // Per task: input measures the screen while the render task is in a PhysicalScope.
+  static inline thread_local bool uiScaleActive_ = uiScale_ != 1.0f;
+#else
+  static constexpr bool uiScaleActive_ = false;
+#endif
+  static int sp(const int v) { return static_cast<int>(lroundf(static_cast<float>(v) * uiScale_)); }
+  static int lp(const int v) { return static_cast<int>(lroundf(static_cast<float>(v) / uiScale_)); }
+  // Line widths never scale below one physical pixel.
+  static int spw(const int v) { return v <= 0 ? v : std::max(1, sp(v)); }
+  // Letter spacing travels as int8_t through the text calls.
+  static int8_t spTracking(const int8_t v) { return static_cast<int8_t>(std::clamp(sp(v), -128, 127)); }
+  static void spRect(int& x, int& y, int& w, int& h) {
+    const int x1 = sp(x + w), y1 = sp(y + h);
+    x = sp(x);
+    y = sp(y);
+    w = x1 - x;
+    h = y1 - y;
+  }
+  void drawIconScaled(const uint8_t bitmap[], int x, int y, int size, int outSize) const;
+#if CROSSPOINT_GRAY_UI
+  // One physical pixel of a scaled mask at `coverage` / 256: inked from half
+  // coverage, and during a gray frame recorded at its real level.
+  void plotCoverage(int x, int y, bool black, int coverage) const;
+#endif
+  void drawImageScaled(const uint8_t bitmap[], int x, int y, int width, int height, int outWidth, int outHeight) const;
+
   static constexpr size_t BW_BUFFER_CHUNK_SIZE = 8000;  // 8KB chunks to allow for non-contiguous memory
 
   HalDisplay& display;
@@ -173,6 +229,34 @@ class GfxRenderer {
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
   mutable bool _stripActive = false;
+#if CROSSPOINT_GRAY_UI
+  // Gray frame (see beginGrayFrame): one byte per panel pixel, row-major.
+  // GRAY_FOLLOWS_FB means the pixel is whatever the framebuffer says; any
+  // other value is its ink, 0 = white .. 15 = black.
+  static constexpr uint8_t GRAY_FOLLOWS_FB = 0xFF;
+  // Measured overlay levels for anti-aliased edges.
+  static constexpr uint8_t GRAY_EDGE_LIGHT_INK = 9;
+  static constexpr uint8_t GRAY_EDGE_DARK_INK = 12;
+  mutable HalMemory::PsramBuffer grayInk_;
+  mutable HalMemory::PsramBuffer grayImage_;  // the packed 16-level image handed to the display
+  mutable bool grayFrameActive_ = false;
+  mutable bool grayInkCurrent_ = false;     // grayInk_ still matches the framebuffer
+  mutable bool grayLevelsApplied_ = false;  // the panel has been given kGrayUiLevels
+  // Show the framebuffer and the recorded levels as one 16-level image.
+  bool displayGrayFrame(HalDisplay::RefreshMode refreshMode, bool asyncOk = false) const;
+  // Compose rows [y0, y1) of grayImage_ across the full line width.
+  void composeGrayImageRows(int y0, int y1) const;
+  // Ink of panel pixel (px, py) as drawn so far.
+  uint8_t grayUnder(int px, int py) const;
+  // Blend ink `target` over logical pixel (x, y) at coverage / 256.
+  void grayBlend(int x, int y, int target, int coverage) const;
+  void recordGlyphInk(const uint8_t* bitmap, int width, int height, const glyphBitmap::Frame& physical, bool twoBit,
+                      bool state, int left, int top, int right, int bottom) const;
+  void clearGrayRect(int x0, int y0, int x1, int y1) const;
+  // Soften the outer edge of a quarter disc of `radius` (and the inner edge of
+  // a ring from `innerRadius`, 0 = disc) just drawn in `ink` around (cx, cy).
+  void grayArcEdge(int radius, int innerRadius, int cx, int cy, int xDir, int yDir, int ink) const;
+#endif
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
   mutable int clipRight_ = 32767;
@@ -397,6 +481,7 @@ class GfxRenderer {
   // Screen ops
   int getScreenWidth() const;
   int getScreenHeight() const;
+  // Always returns logical UI units, independent of the render task's PhysicalScope.
   void tapToLogical(float nx, float ny, int& outX, int& outY) const;
   // The inverse: a logical point as a normalized touch position in the panel's native frame.
   void logicalToTap(int x, int y, float& nx, float& ny) const;
@@ -486,9 +571,13 @@ class GfxRenderer {
   // Drawing
   // UI drawing clip in logical coordinates; independent of panel orientation.
   std::array<int, 4> getClipRect() const {
+    if (uiScaleActive_) {
+      return {lp(clipLeft_), lp(clipTop_), lp(clipRight_ - clipLeft_), lp(clipBottom_ - clipTop_)};
+    }
     return {clipLeft_, clipTop_, clipRight_ - clipLeft_, clipBottom_ - clipTop_};
   }
   void setClipRect(int x, int y, int width, int height) const {
+    if (uiScaleActive_) spRect(x, y, width, height);
     clipLeft_ = x;
     clipTop_ = y;
     clipRight_ = x + width;
@@ -523,10 +612,58 @@ class GfxRenderer {
   void fillRoundedRect(int x, int y, int width, int height, int cornerRadius, bool roundTopLeft, bool roundTopRight,
                        bool roundBottomLeft, bool roundBottomRight, Color color) const;
   void drawImage(const uint8_t bitmap[], int x, int y, int width, int height) const;
+  void drawIcon(const uint8_t bitmap[], int x, int y, int size) const;
+#if CROSSPOINT_HIRES_UI_ICONS
+  // Under a UI scale, drawIcon and drawMask draw an icon's hi-res artwork when
+  // the table has it. The table must outlive the renderer.
+  void setHiResIcons(const HiResIcon* icons, size_t count) {
+    hiResIcons_ = icons;
+    hiResIconCount_ = count;
+  }
+#endif
+#if CROSSPOINT_GRAY_UI
+  // Draw a 1-bit mask (row-major, MSB first, natural orientation) scaled to
+  // width x height at (x, y). `inkIsZero` says which bit value is ink; black
+  // false draws the ink white. Scaling is bilinear, so curves and diagonals
+  // stay even at the board's UI scale.
+  void drawMask(const uint8_t* bits, int srcWidth, int srcHeight, bool inkIsZero, int x, int y, int width, int height,
+                bool black = true) const;
+#endif
+  // Board UI scale (BoardProfile::uiScale). While active, every public draw
+  // and measure call takes and returns logical coordinates, multiplied by the
+  // scale on the way to the panel; glyphs, icons and bitmaps are drawn at
+  // physical resolution. 1.0 (every board but the dense ones) is the identity.
+  static float uiScale() { return uiScale_; }
+  // Converts a rect in the caller's units to physical pixels (unchanged when
+  // no UI scale is active).
+  // A scaled board changes uiScaleActive_ at run time.
+  // cppcheck-suppress functionStatic
+  void physicalRect(int& x, int& y, int& width, int& height) const {
+    if (uiScaleActive_) spRect(x, y, width, height);
+  }
+  // While alive, this task's drawing calls take and return physical pixels. Scaled public
+  // calls use it so their implementation is not scaled again; callers use it
+  // for content that already is panel pixels: book images, XTC pages, sleep
+  // and BMP images.
+  struct PhysicalScope {
+#if CROSSPOINT_UI_SCALE
+    const bool previous = uiScaleActive_;
+    explicit PhysicalScope(const GfxRenderer&) { uiScaleActive_ = false; }
+    ~PhysicalScope() { uiScaleActive_ = previous; }
+#else
+    explicit PhysicalScope(const GfxRenderer&) {}
+#endif
+  };
+  // A bitmap's size in the caller's units: its pixels are physical, so under
+  // UI scale it covers fewer logical units.
+  // A scaled board changes uiScaleActive_ at run time.
+  // cppcheck-suppress functionStatic
+  int bitmapWidth(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getWidth()) : bitmap.getWidth(); }
+  // cppcheck-suppress functionStatic
+  int bitmapHeight(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getHeight()) : bitmap.getHeight(); }
   // allowUpscale: by default the image only shrinks to fit maxWidth x maxHeight (covers and sleep
   // screens rely on this); pass true to also grow a source smaller than the box up to fill it
   // (manga panel zoom). Only wired through the 1-bit path -- the grayscale path always shrink-fits.
-  void drawIcon(const uint8_t bitmap[], int x, int y, int size) const;
   // ditherGrays: in BW mode, draw the two gray levels as a 2x2 ordered dither instead of solid
   // black, for a picture that gets no grayscale passes afterwards.
   bool drawBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX = 0, float cropY = 0,
@@ -699,6 +836,28 @@ class GfxRenderer {
                                      bool black = true, EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                                      int* inkTopOut = nullptr, int* inkHeightOut = nullptr, uint16_t scale = 256) const;
   int getTextHeight(int fontId) const;
+
+#if CROSSPOINT_GRAY_UI
+  // Gray frame: between begin and end, drawing goes to the framebuffer as
+  // usual. The extra plane records gray edges for text, icons and corners.
+  // begin returns false when the panel takes no 16-level image or the buffers
+  // cannot be allocated. A frame drawn over the last gray one, without
+  // clearScreen(), keeps the levels of what it does not redraw.
+  bool beginGrayFrame() const;
+  void endGrayFrame() const { grayFrameActive_ = false; }
+  bool grayFrameActive() const { return grayFrameActive_; }
+  // Show a still picture in the panel's 16 levels, placed as drawBitmap()
+  // places it, in one clean frame of the panel's own table (smooth levels; a
+  // still does not mind that they pass through black). The levels come from
+  // the bitmap itself when it has 8 or more bits per pixel, else from the
+  // 8-bit gray copy stored after it. False, with nothing shown, when there is
+  // neither or the panel takes no 16-level image; the bitmap's read position
+  // is then undefined (rewindToData() before drawing it another way).
+  bool displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX = 0,
+                           float cropY = 0) const;
+#else
+  static constexpr bool grayFrameActive() { return false; }
+#endif
 
   // Grayscale functions
   void setRenderMode(RenderMode mode);

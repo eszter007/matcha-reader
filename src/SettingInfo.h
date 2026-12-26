@@ -38,6 +38,9 @@ enum class SettingAction {
   HomeApp,
 #endif
   HomeButton,
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  ShortcutButton,
+#endif
   TapZones,
   ControlsPower,
   ControlsFront,

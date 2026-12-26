@@ -119,8 +119,7 @@ void MangaReaderActivity::onReaderEnter() {
   ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
   // Base screen dims for the prefetch worker's geometry math -- captured here, the one moment
   // that is single-threaded by construction (no render has been requested yet). See the header.
-  baseScreenW = renderer.getScreenWidth();
-  baseScreenH = renderer.getScreenHeight();
+  captureBaseScreen();
   // The first render streams page and panel .2bp caches into this folder, before anything else
   // has created it.
   Storage.mkdir(book->getCachePath().c_str());
@@ -693,7 +692,8 @@ void MangaReaderActivity::render(RenderLock&&) {
   }
 
   if (bookmarks.messageVisible()) {
-    GUI.drawPopup(renderer, I18N.get(bookmarks.messageText()));
+    const bool bwOnly = viewMode == ViewMode::PanelZoom ? panelsBwOnly : currentPageBwOnly;
+    ReaderUtils::drawPopupOverPage(renderer, I18N.get(bookmarks.messageText()), !bwOnly);
   }
 }
 
@@ -808,6 +808,7 @@ bool MangaReaderActivity::showFullPageInGray(const CachedImage& image) {
 }
 
 void MangaReaderActivity::renderFullPage() {
+  const GfxRenderer::PhysicalScope physical(renderer);  // page pictures are fitted in panel pixels
   renderer.clearScreen();
   // Cleared up front, not just assigned once the geometry works out: the paths below display a
   // placeholder and return early (no image, no decoder, an unreadable header), and a stale true
@@ -992,6 +993,7 @@ void MangaReaderActivity::showPanelGrayUpgrade(const CachedImage& image) {
 }
 
 void MangaReaderActivity::renderPanelZoom() {
+  const GfxRenderer::PhysicalScope physical(renderer);  // panel crops are fitted in panel pixels
   displayedRotated_ = false;  // see renderFullPage(): every early return below falls back to it
   displayedMap_.valid = false;
   // Deferred-grayscale phase (see the panelGray* flags in the header). true means the BW image is
@@ -1329,7 +1331,16 @@ std::vector<size_t> lineCells(const std::vector<uint32_t>& line) {
 }
 }  // namespace
 
-bool MangaReaderActivity::holdTarget(const int x, const int y, std::string& text, int& glyph) const {
+void MangaReaderActivity::captureBaseScreen() {
+  const GfxRenderer::PhysicalScope physical(renderer);
+  baseScreenW = renderer.getScreenWidth();
+  baseScreenH = renderer.getScreenHeight();
+}
+
+bool MangaReaderActivity::holdTarget(const int touchX, const int touchY, std::string& text, int& glyph) const {
+  // Touches come in logical units, the drawn rect is in panel pixels.
+  int x = touchX, y = touchY, unusedW = 0, unusedH = 0;
+  renderer.physicalRect(x, y, unusedW, unusedH);
   const HoldMap& m = displayedMap_;
   if (!m.valid || m.dw <= 0 || m.dh <= 0) return false;
   if (x < m.dx || y < m.dy || x >= m.dx + m.dw || y >= m.dy + m.dh) return false;
@@ -1582,8 +1593,7 @@ void MangaReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction
       }
       startActivityForResult(std::move(settings), [this](const ActivityResult&) {
         ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
-        baseScreenW = renderer.getScreenWidth();
-        baseScreenH = renderer.getScreenHeight();
+        captureBaseScreen();
         {
           RenderLock lock;
           sdFontSystem.releaseAllResidentFonts(renderer);
@@ -1917,6 +1927,7 @@ bool MangaReaderActivity::updateOutlineInPlace() {
     outlineBoxes(std::clamp(selectCursor_, 0, static_cast<int>(selectWords_.size()) - 1), next);
   }
   if (drawnOutline_.empty() && next.empty()) return true;
+  const GfxRenderer::PhysicalScope physical(renderer);
   // The boxes are in the page's frame, which a rotated page sets up for its whole render.
   const auto saved = renderer.getOrientation();
   if (displayedRotated_) renderer.setOrientation(static_cast<GfxRenderer::Orientation>((saved + 3) % 4));

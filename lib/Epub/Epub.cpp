@@ -1,14 +1,17 @@
 #include "Epub.h"
 
+#include <Bitmap.h>
 #include <BitmapHelpers.h>
 #include <BmpToBmpConverter.h>
 #include <BufferedFile.h>
 #include <BuildScratch.h>
 #include <CoverBmpFile.h>
+#include <CoverGrayCopy.h>
 #include <FsHelpers.h>
 #include <GifImageLayout.h>
 #include <GifLimitedWriter.h>
 #include <GifToBmpConverter.h>
+#include <HalDisplay.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
 #include <InflateStream.h>
@@ -1121,15 +1124,42 @@ bool extractGifCover(const Epub& epub, const std::string& href, const std::strin
   return success;
 }
 
+// The 8-bit gray copy a full-size cover carries on a gray-UI panel, cut like the cover itself. Thumbnails have none.
+enum class GrayCopy : uint8_t { None, Fit, Crop };
+
+// True when bmpPath needs no work.
+bool coverUpToDate(const std::string& bmpPath, [[maybe_unused]] const GrayCopy grayCopy) {
+  if (!FsHelpers::hasCompleteBmp("EBP", bmpPath)) return false;
+#if CROSSPOINT_GRAY_UI
+  if (grayCopy != GrayCopy::None) return !Bitmap::lacksGrayCopy(bmpPath);
+#endif
+  return true;
+}
+
+// Writes bmpPath with `convert` unless it is already complete, then adds the gray copy from imagePath. The cover
+// is usable without the copy, so a copy that cannot be made is not a failure.
+template <typename Convert>
+bool makeCoverBmp(const std::string& imagePath, const std::string& bmpPath, [[maybe_unused]] const GrayCopy grayCopy,
+                  const Convert& convert) {
+#if CROSSPOINT_GRAY_UI
+  if (!FsHelpers::hasCompleteBmp("EBP", bmpPath) && !convert()) return false;
+  if (grayCopy != GrayCopy::None) coverGrayCopy::add(imagePath, bmpPath, grayCopy == GrayCopy::Crop);
+  return true;
+#else
+  return convert();
+#endif
+}
+
 // Converts a cover unpacked at `imagePath` to `bmpPath`. The unpacked image is removed in any case.
 template <typename Convert>
 bool convertUnpackedCover(const std::string& imagePath, const char* type, const std::string& bmpPath,
-                          const Convert& convert) {
-  HalFile image;
-  CoverBmpFile bmp;
-  const bool success = Storage.openFileForRead("EBP", imagePath, image) && bmp.open("EBP", bmpPath) &&
-                       bmp.finish(convert(image, bmp.stream()));
-  if (image.isOpen()) image.close();  // before the remove
+                          const GrayCopy grayCopy, const Convert& convert) {
+  const bool success = makeCoverBmp(imagePath, bmpPath, grayCopy, [&] {
+    HalFile image;
+    CoverBmpFile bmp;
+    return Storage.openFileForRead("EBP", imagePath, image) && bmp.open("EBP", bmpPath) &&
+           bmp.finish(convert(image, bmp.stream()));
+  });
   Storage.remove(imagePath.c_str());
   if (!success) {
     LOG_ERR("EBP", "Could not convert %s cover to %s", type, bmpPath.c_str());
@@ -1140,26 +1170,28 @@ bool convertUnpackedCover(const std::string& imagePath, const char* type, const 
 }
 
 template <typename Convert>
-bool generateGifBmp(const Epub& epub, const std::string& href, const std::string& bmpPath, const Convert& convert) {
+bool generateGifBmp(const Epub& epub, const std::string& href, const std::string& bmpPath, const GrayCopy grayCopy,
+                    const Convert& convert) {
   if (!gifGenerationMutex || xSemaphoreTake(gifGenerationMutex, portMAX_DELAY) != pdTRUE) {
     LOG_ERR("EBP", "Failed to lock GIF cache generation");
     return false;
   }
   const ScopedCleanup unlock{[]() { xSemaphoreGive(gifGenerationMutex); }};
   // Another caller may have completed this cache while we waited.
-  if (FsHelpers::hasCompleteBmp("EBP", bmpPath)) return true;
+  if (coverUpToDate(bmpPath, grayCopy)) return true;
 
   const auto imagePath = epub.getCachePath() + "/.cover.gif";
-  return extractGifCover(epub, href, imagePath) && convertUnpackedCover(imagePath, "gif", bmpPath, convert);
+  return extractGifCover(epub, href, imagePath) && convertUnpackedCover(imagePath, "gif", bmpPath, grayCopy, convert);
 }
 
 // Unpacks a JPG or PNG cover into the cache folder and converts it to `bmpPath`.
 template <typename Convert>
 bool convertCoverImage(const Epub& epub, const std::string& href, const char* type, const std::string& bmpPath,
-                       const BmpConvertCancelFn shouldCancel, void* const cancelCtx, const Convert& convert) {
+                       const GrayCopy grayCopy, const BmpConvertCancelFn shouldCancel, void* const cancelCtx,
+                       const Convert& convert) {
   const auto imagePath = epub.getCachePath() + "/.cover." + type;
   return epub.extractItemToFile(href, imagePath, shouldCancel, cancelCtx) &&
-         convertUnpackedCover(imagePath, type, bmpPath, convert);
+         convertUnpackedCover(imagePath, type, bmpPath, grayCopy, convert);
 }
 }  // namespace
 
@@ -1168,7 +1200,9 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
   // before the conversion runs, so a reset or power loss in that window leaves a 0-byte or
   // half-written cover that exists() would trust forever. bmpCacheIsUsable() requires a whole
   // BMP and clears anything short of one.
-  if (bmpCacheIsUsable("EBP", getCoverBmpPath(cropped, originalThresholds))) {
+  const std::string outPath = getCoverBmpPath(cropped, originalThresholds);
+  const GrayCopy grayCopy = cropped ? GrayCopy::Crop : GrayCopy::Fit;
+  if (bmpCacheIsUsable("EBP", outPath) && coverUpToDate(outPath, grayCopy)) {
     return true;
   }
 
@@ -1184,14 +1218,15 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::convertCoverImageToBmp(coverImageHref, getCoverBmpPath(cropped, originalThresholds), 0, cropped,
-                                       originalThresholds);
+    return makeCoverBmp(coverImageHref, outPath, grayCopy, [&] {
+      return Txt::convertCoverImageToBmp(coverImageHref, outPath, 0, cropped, originalThresholds);
+    });
   }
 
   const bool isJpg = FsHelpers::hasJpgExtension(coverImageHref);
   if (isJpg || FsHelpers::hasPngExtension(coverImageHref)) {
     return convertCoverImage(
-        *this, coverImageHref, isJpg ? "jpg" : "png", getCoverBmpPath(cropped, originalThresholds), nullptr, nullptr,
+        *this, coverImageHref, isJpg ? "jpg" : "png", outPath, grayCopy, nullptr, nullptr,
         [&](HalFile& image, HalFile& bmp) {
           return isJpg ? JpegToBmpConverter::jpegFileToBmpStream(image, bmp, cropped, originalThresholds)
                        : PngToBmpConverter::pngFileToBmpStream(image, bmp, cropped, originalThresholds);
@@ -1200,8 +1235,6 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
 
   if (FsHelpers::hasBmpExtension(coverImageHref)) {
     LOG_DBG("EBP", "Using BMP cover image directly");
-    const std::string outPath = getCoverBmpPath(cropped, originalThresholds);
-
     CoverBmpFile coverBmp;
     if (!coverBmp.open("EBP", outPath) ||
         !coverBmp.finish(readItemContentsToStream(coverImageHref, coverBmp.stream(), 1024))) {
@@ -1220,7 +1253,7 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
   }
 
   if (FsHelpers::hasGifExtension(coverImageHref)) {
-    return generateGifBmp(*this, coverImageHref, getCoverBmpPath(cropped, originalThresholds),
+    return generateGifBmp(*this, coverImageHref, outPath, grayCopy,
                           [cropped, originalThresholds](HalFile& gif, Print& bmp) {
                             return GifToBmpConverter::gifFileToBmpStream(gif, bmp, cropped, originalThresholds);
                           });
@@ -1303,8 +1336,8 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
     // A 1-bit BMP, which Home draws without gray passes. It covers the 2:3 cover box and the converter trims the
     // overflow: fitted by height alone, a narrow cover leaves a white strip, and a crop while drawing is slow.
     const int width = (height * 2) / 3;
-    return convertCoverImage(*this, coverImageHref, isJpg ? "jpg" : "png", getThumbBmpPath(height), shouldCancel,
-                             cancelCtx, [&](HalFile& image, HalFile& bmp) {
+    return convertCoverImage(*this, coverImageHref, isJpg ? "jpg" : "png", getThumbBmpPath(height), GrayCopy::None,
+                             shouldCancel, cancelCtx, [&](HalFile& image, HalFile& bmp) {
                                return isJpg
                                           ? JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(
                                                 image, bmp, width, height, shouldCancel, cancelCtx, &coverUnsupported_)
@@ -1360,10 +1393,11 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
     Storage.remove(sourcePath.c_str());  // consumed
     return true;
   } else if (FsHelpers::hasGifExtension(coverImageHref)) {
-    return generateGifBmp(*this, coverImageHref, getThumbBmpPath(height), [height](HalFile& gif, Print& bmp) {
-      // The 2:3 cover box the other formats fill; CoverWorker rejects a thumb of any other size.
-      return GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(gif, bmp, (height * 2) / 3, height);
-    });
+    return generateGifBmp(
+        *this, coverImageHref, getThumbBmpPath(height), GrayCopy::None, [height](HalFile& gif, Print& bmp) {
+          // The 2:3 cover box the other formats fill; CoverWorker rejects a thumb of any other size.
+          return GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(gif, bmp, (height * 2) / 3, height);
+        });
   } else {
     LOG_ERR("EBP", "Cover image is not a supported format, skipping thumbnail");
   }

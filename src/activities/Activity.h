@@ -88,6 +88,9 @@ class Activity {
   // slab speeds up redraws of small screens; a screen that needs contiguous heap more (a book page,
   // Word Lookup) answers false. Applied by the render task before each render.
   virtual bool wantsGlyphSlab() const { return true; }
+  // Whether this screen's frames go out as 16-level images on panels that take one (see
+  // GfxRenderer::beginGrayFrame). Book pages and screens with their own grayscale passes opt out.
+  virtual bool wantsGrayFrame() const { return !isReaderActivity(); }
   virtual ScreenKind kind() const { return ScreenKind::Other; }
   virtual bool handleHomeGesture() { return false; }
   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }

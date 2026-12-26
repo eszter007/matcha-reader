@@ -2,6 +2,7 @@
 
 #include <BoardConfig.h>
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <HalGPIO.h>
 #include <HalStorage.h>
 
@@ -9,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "DeepSleep.h"
 #include "Globals.h"
@@ -48,6 +50,11 @@ FirstPaint prepareBootFrame(const BootResume resume) {
           // the baseline for the first reader paint without refreshing the panel.
           renderer.cleanupGrayscaleWithFrameBuffer();
           firstPaint.allowFastInitialReaderRefresh = true;
+        } else {
+          // The sleep image is still on the glass; drivers that track the glass draw the first
+          // frame from it instead of from white. Quick Resume leaves it in night polarity.
+          display.setInverted(SETTINGS.screenInverted != 0);
+          display.setGlassFrame(display.getFrameBuffer());
         }
       } else {
         // With the fading fix the X3 wake refresh is not promoted to HALF, and

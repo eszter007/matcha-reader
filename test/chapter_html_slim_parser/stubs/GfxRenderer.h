@@ -56,12 +56,15 @@ class GfxRenderer {
     return !strip || !(x1 < strip->x0 || x0 >= strip->x1 || y1 < strip->y0 || y0 >= strip->y1);
   }
   bool isFontCacheScanning() const { return false; }
-  void drawLine(int, int, int, int, int, bool) const {}
   // Filled panel backgrounds (PageBox with filled=true); drawing is not what these tests assert.
   struct RectFill {
     int x, y, width, height;
     bool operator==(const RectFill&) const = default;
   };
+  mutable std::vector<RectFill> lines;
+  void drawLine(int x1, int y, int x2, int, int lineWidth, bool) const {
+    lines.push_back({x1, y, x2 - x1 + 1, lineWidth});
+  }
   mutable std::vector<RectFill> rectFills;
   void fillRect(int x, int y, int width, int height, bool = true) const { rectFills.push_back({x, y, width, height}); }
   void fillRectDither(int, int, int, int, Color) const {}

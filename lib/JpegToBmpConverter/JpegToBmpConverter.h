@@ -13,10 +13,13 @@ class JpegToBmpConverter {
   static bool jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& bmpOut, int targetWidth, int targetHeight,
                                           bool oneBit, bool crop = true, bool originalThresholds = false,
                                           BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr,
-                                          bool* outUnsupported = nullptr);
+                                          bool* outUnsupported = nullptr, bool gray8 = false);
 
  public:
   static bool jpegFileToBmpStream(HalFile& jpegFile, Print& bmpOut, bool crop = true, bool originalThresholds = false);
+  // The same picture as 8-bit grayscale, with the same size and crop
+  static bool jpegFileToGray8BmpStream(HalFile& jpegFile, Print& bmpOut, bool crop = true,
+                                       bool* outUnsupported = nullptr);
   // Convert to 1-bit BMP (black and white only, no grays) for fast home screen rendering
   // outUnsupported (optional): set true when the conversion failed for a reason that will NEVER
   // succeed for this file -- currently a source image beyond MAX_IMAGE_WIDTH/HEIGHT. Left alone

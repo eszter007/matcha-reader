@@ -34,6 +34,9 @@ struct HalGPIO {
   uint8_t button = 0;
   unsigned long powerHeldMs = 20;
   void update() {}
+  uint32_t captureAt = 1000;
+  bool homePress = false;
+  uint32_t touchFrameTime() const { return captureAt; }
   bool wasAnyPressed() const { return pressed; }
   bool wasAnyReleased() const { return released; }
   bool wasPressed(uint8_t b) const { return b == button && pressed; }
@@ -49,7 +52,8 @@ struct HalGPIO {
   bool homeKeyTapped = false;
   bool wasHomeKeyTapped() const { return homeKeyTapped; }
   bool wasHomeKeyLongPressed() const { return false; }
-  bool wasHomeKeyPressed() const { return false; }
+  bool wasHomeKeyPressed() const { return homePress; }
+  bool wasPinch(float&) const { return false; }
   bool wasTouchActivity() const { return false; }
 };
 """
@@ -67,10 +71,12 @@ namespace BoardConfig {
   bool isX4Pro() { return x4Pro; }
   bool paperMono = false;
   bool isPaperMono() { return paperMono; }
+  bool isMetalioEInk4Plus() { return false; }
 }
 unsigned long clockMs = 1000;
 unsigned long millis() { return clockMs; }
 constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
+constexpr unsigned long SHORTCUT_BUTTON_LONG_PRESS_MS = 500;
 struct CrossPointSettings {
   enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE };
   POWER_ACTIONS
@@ -81,6 +87,7 @@ struct CrossPointSettings {
   uint16_t getPowerButtonDuration() const { return shortPwrBtn == SLEEP ? 10 : 400; }
   int vibration = VIBRATION_OFF, hapticIntensity = 0;
   int homeButtonTapAction = 0, homeButtonDoubleTapAction = 0, homeButtonLongPressAction = 0;
+  int shortcutButtonTapAction = 0, shortcutButtonDoubleTapAction = 0, shortcutButtonLongPressAction = 0;
 } SETTINGS;
 struct HalHaptics {
   static void feedback(bool, bool, int) {}
@@ -635,6 +642,24 @@ void checkSleepDispatch(MappedInputManager& input, HalGPIO& gpio) {
   input.update();
   dispatchSleep(input, gpio, true, 0);
   assert(!slept);  // Short click still waits for X4 Pro's double-click window.
+
+  // HOME taps replay in one wall-clock instant but retain their capture spacing.
+  gpio.held = false; gpio.released = false;
+  gpio.homeKey = true;
+  SETTINGS.homeButtonTapAction = static_cast<int>(HomeButtonAction::Home);
+  SETTINGS.homeButtonDoubleTapAction = static_cast<int>(HomeButtonAction::ToggleFrontlight);
+  const auto home = [&](uint32_t at, bool tap, bool press=false) {
+    gpio.captureAt = at; gpio.homeKeyTapped = tap; gpio.homePress = press;
+    input.update();
+    return input.homeButtonAction();
+  };
+  assert(home(100, true) == HomeButtonAction::Ignore);
+  assert(home(500, false, true) == HomeButtonAction::Home);
+  assert(home(520, true) == HomeButtonAction::Ignore);
+  assert(home(871, false) == HomeButtonAction::Home);
+  assert(home(1000, true) == HomeButtonAction::Ignore);
+  assert(home(1100, false, true) == HomeButtonAction::Ignore);
+  assert(home(1120, true) == HomeButtonAction::ToggleFrontlight);
 }
 """
 harness = harness.replace("void checkRemoteButtons() {", dispatch_harness + "void checkRemoteButtons() {")

@@ -9,6 +9,7 @@
 #include <cstdio>
 
 #include "components/UITheme.h"
+#include "components/UiSerifFont.h"
 #include "components/UiSliderDialog.h"
 #include "fontIds.h"
 
@@ -239,7 +240,7 @@ void EpubReaderPercentSelectionActivity::buildKeypad(UiScreen& screen) {
                          touch ? fui::clampI16(safe.width) : frame.width, fui::clampI16(safe.height)};
   char readout[8];
   snprintf(readout, sizeof(readout), "%d%%", percent);
-  uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, NOTOSERIF_18_FONT_ID);
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_TITLE, ui_serif::FONT_18);
 
   auto& dialogProps = sliderDialogChrome(screen, tr(STR_GO_TO_PERCENT), readout);
 

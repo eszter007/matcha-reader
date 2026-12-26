@@ -528,6 +528,7 @@ void EpubReaderActivity::presentVerticalPage(const ShownVerticalPage& shown, con
                       grayscale.base != HalDisplay::GrayscaleBase::Combined && !verticalLoad_.loading();
   // An async B/W refresh is a valid base for the planes only where the panel says so (asyncBase);
   // elsewhere (the X4 Pro's UC8279) AA pages take the blocking displayGrayscaleBase() below.
+  pageShownWithGrays = textAa || (shown.picturesShown && grayscale.supported());
   const bool overlapRefresh =
       !shown.picturesShown && renderer.supportsAsyncRefresh() && (!textAa || grayscale.asyncBase);
   const uint32_t grayInputStamp = yield_.stamp();
@@ -654,10 +655,16 @@ void EpubReaderActivity::renderHorizontalPage(const ReaderRenderSpec& renderSpec
   finishPageRender(renderSpec.viewportWidth, renderSpec.viewportHeight);
 }
 
+void EpubReaderActivity::drawPopupOverPage(const char* message) const {
+  // A black-and-white redraw of the same page (a vertical chapter reloading) keeps the grays of the
+  // refresh before it on the glass, so the text setting counts too.
+  ReaderUtils::drawPopupOverPage(renderer, message, pageShownWithGrays || SETTINGS.textAntiAliasing);
+}
+
 void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const uint16_t viewportHeight) {
   if (pendingSyncSaveError) {
     pendingSyncSaveError = false;
-    GUI.drawPopup(renderer, tr(STR_SAVE_PROGRESS_FAILED));
+    drawPopupOverPage(tr(STR_SAVE_PROGRESS_FAILED));
   }
 
   // The page is in the framebuffer: a panel picked from the menu may now open over it.
@@ -671,7 +678,7 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
   }
 
   if (bookmarks_.messageVisible()) {
-    GUI.drawPopup(renderer, I18N.get(bookmarks_.messageText()));
+    drawPopupOverPage(I18N.get(bookmarks_.messageText()));
   }
 
   // Warm the NEXT page's image pixel cache while this page is on screen, so landing on a full-page
@@ -688,11 +695,11 @@ void EpubReaderActivity::finishPageRender(const uint16_t viewportWidth, const ui
     fontDamagedMessageTime = millis();
   }
   if (showFontDamagedMessage) {
-    GUI.drawPopup(renderer, tr(STR_FONT_DAMAGED));
+    drawPopupOverPage(tr(STR_FONT_DAMAGED));
   }
 
   if (clippings_.messageVisible()) {
-    GUI.drawPopup(renderer, I18N.get(clippings_.messageText()));
+    drawPopupOverPage(I18N.get(clippings_.messageText()));
   }
 
   // The page is back in the framebuffer, unless the next chapter's build lent it after the page was drawn.
@@ -896,6 +903,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // closing it re-renders the page with grays anyway: skip the gray pass here.
   const bool underToolbar = panel_.drawn() && usesToolbarMenu() && ReaderUtils::xteinkClassPanel();
   const bool needsTextGrayscale = SETTINGS.textAntiAliasing && !underToolbar;
+  pageShownWithGrays = (needsTextGrayscale || pageHasImages) && renderer.grayscaleCapabilities().supported();
   if (pageHasImages) {
     showHorizontalImagePage(at, needsTextGrayscale, grayscaleRefineOnly);
     LOG_DBG("ERS", "Page render (images): prewarm=%lums total=%lums refine=%d", times.prewarm - times.start,
@@ -1154,6 +1162,7 @@ void EpubReaderActivity::earlyRenderVerticalPage(const VerticalPage& page, const
   // A relayout in place owes the HALF pass (see reflowIfLayoutChanged()): the early page takes it, so
   // the page after the build is not drawn again only to clear the old layout.
   ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
+  endOverlayGrayFrame();
   verticalLoad_.markPageDrawn();
   earlyPage_.drawn(renderer.frameBufferLoanCount());
   // The build resumes the moment this returns and needs its headroom back: the prewarm above

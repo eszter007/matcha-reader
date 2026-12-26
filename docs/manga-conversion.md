@@ -29,7 +29,7 @@ Set `--language` on every book. It splits your reading time by language, and it 
 
 | Flag | Effect |
 | --- | --- |
-| `--x4` / `--x3` / `--device NAME` | Scale to the device screen. Smaller files, faster page turns, nothing lost. `--device` takes `x4`, `x4c`, `x4pro`, `sticky`, `papermono`, `picco`, `metalio` (all 480×800), `x3` (528×792), `eego` (EEGO Reader A4, 552×768) or `metalio4plus` (Metalio E-Ink 4 Plus, 684×1216). |
+| `--x4` / `--x3` / `--device NAME` | Scale to the device screen. Smaller files, faster page turns, nothing lost. `--device` takes `x4`, `x4c`, `x4pro`, `sticky`, `papermono`, `picco`, `metalio`, `onepage` (all 480×800), `x3` (528×792), `m5paper`, `lilygo`, `papers3` (all 540×960), `eego` (EEGO Reader A4, 552×768) or `metalio4plus` (Metalio E-Ink 4 Plus, 684×1216). |
 | `--mono` | 1-bit dithered BMP. Good for line art, less so for heavy screentone. |
 | `--ocr builtin` | Read the text on your computer (see below). Japanese and Chinese only, no translations. The default without a Gemini key. |
 | `--ocr gemini` | Send each panel to Gemini, which reads and translates it. Any language. The default when `--gemini-key-file` is given or `GEMINI_API_KEY` is set. |

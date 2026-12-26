@@ -452,8 +452,13 @@ struct BookmarkMatch {
   const void* ctx;
   bool (*matches)(const void*, const BookmarkEntry&);
 };
+struct Clippings {
+  bool shown = false;
+  bool messageVisible() const { return shown; }
+};
 struct Bookmarks {
   std::vector<BookmarkEntry> list;
+  bool messageVisible() const { return false; }
   int flagUpdates = 0;
   bool empty() const { return list.empty(); }
   std::vector<BookmarkEntry>& entries() { return list; }
@@ -661,6 +666,8 @@ struct EpubReaderActivity : Activity {
   BookSettings bookSettings_;
   Places places_;
   Bookmarks bookmarks_;
+  Clippings clippings_;
+  bool showFontDamagedMessage = false;
   ReaderPageLinks pageLinks_;
   int panelStart = -1;
   int percentStart = -1;
@@ -1037,6 +1044,10 @@ int main() {
     renderBusy = true;  // a page being drawn is not idle
     assert(!a.stepImageRefine() && locks == 0);
     renderBusy = false;
+    // Not while a message covers the page: the grays would be painted over it.
+    a.clippings_.shown = true;
+    assert(!a.stepImageRefine());
+    a.clippings_.shown = false;
     assert(a.stepImageRefine() && a.imagePage_.requestedKey == ((1u << 16) | 2u) && locks == 0);
   }
   {

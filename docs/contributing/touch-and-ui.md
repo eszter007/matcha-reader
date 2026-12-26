@@ -154,6 +154,7 @@ profile. Checked-in environments include:
 | Xteink X4 Classic | `x4c` | ESP32-S3 |
 | M5Stack Paper Mono | `papermono` | ESP32-S3 |
 | Metalio E-Ink 4 | `metalio_eink4` | ESP32-S3 |
+| Metalio E-Ink4-Plus | `metalio_eink4_plus` | ESP32-S31 |
 | Onyx BOOX Picco | `picco` | ESP32-S3 |
 | EEGO A4 | `eego_a4` | ESP32-S3 |
 | OnePage | `onepage` | ESP32-C61 |

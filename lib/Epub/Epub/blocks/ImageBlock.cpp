@@ -444,7 +444,14 @@ bool ImageBlock::hasValidCache() const {
   }
 
   uint16_t cachedWidth, cachedHeight;
+#if CROSSPOINT_UI_SCALE
+  // The cache holds panel pixels (see render()), the box is in logical units.
+  const float scale = GfxRenderer::uiScale();
+  return readValidCacheHeader(cacheFile, static_cast<int>(lroundf(width * scale)),
+                              static_cast<int>(lroundf(height * scale)), cachedWidth, cachedHeight);
+#else
   return readValidCacheHeader(cacheFile, width, height, cachedWidth, cachedHeight);
+#endif
 }
 
 void ImageBlock::clearRenderFailures() {
@@ -481,7 +488,7 @@ void ImageBlock::renderPlaceholderAt(GfxRenderer& renderer, const int x, const i
   }
 }
 
-void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
+void ImageBlock::render(GfxRenderer& renderer, const int logicalX, const int logicalY) {
   // The font-prewarm scan pass only accumulates glyphs; an image contributes
   // none, and its DirectPixelWriter output bypasses the renderer's scan-mode
   // suppression, so it would otherwise do a full (discarded) cache render every
@@ -489,6 +496,12 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   // passes; on first view this just moves the one-time decode to the BW pass.
   FontCacheManager* fcm = renderer.getFontCacheManager();
   if (fcm && fcm->isScanning()) return;
+
+  // The decoders write panel pixels straight into the framebuffer, so decode at
+  // the physical size of the laid-out box and draw it in physical coordinates.
+  int x = logicalX, y = logicalY, width = this->width, height = this->height;
+  renderer.physicalRect(x, y, width, height);
+  const GfxRenderer::PhysicalScope physical(renderer);
 
   LOG_DBG("IMG", "Rendering image at %d,%d: %s (%dx%d)", x, y, imagePath.c_str(), width, height);
 
@@ -518,8 +531,9 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   if (rotated) {
     renderer.setOrientation(static_cast<GfxRenderer::Orientation>((static_cast<int>(orientation.saved) + 3) % 4));
     orientation.active = true;
-    fitWithin(std::max(1, renderer.getScreenWidth() - 2 * reserveMargin_),
-              std::max(1, renderer.getScreenHeight() - 2 * reserveMargin_), drawW, drawH);
+    const int reserve = static_cast<int>(lroundf(reserveMargin_ * GfxRenderer::uiScale()));
+    fitWithin(std::max(1, renderer.getScreenWidth() - 2 * reserve),
+              std::max(1, renderer.getScreenHeight() - 2 * reserve), drawW, drawH);
     // Centred in the rotated frame; the caller's x/y are upright-frame coordinates and mean
     // nothing here, which is why callers pass (0, 0) for a rotated block.
     drawX = (renderer.getScreenWidth() - drawW) / 2;
@@ -645,7 +659,7 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
     return;
   }
 
-  renderer.preserveImagePolarity(x, y, width, height);
+  renderer.preserveImagePolarity(drawX, drawY, drawW, drawH);
   LOG_DBG("IMG", "Decode successful");
 }
 
@@ -713,11 +727,15 @@ ImageBlock::WarmResult ImageBlock::warmCache(GfxRenderer& renderer, bool (*shoul
   // The dimensions the eventual render will ask renderFromCache for: the stored fit dims, or
   // for a rotated image the same rotated-frame fit render() computes. The rotated render draws
   // upright in the ADJACENT orientation, whose screen box is the current one with W/H swapped.
+  // All of it in panel pixels, which is what the cache holds.
   int dstW = width;
   int dstH = height;
+  int originX = 0, originY = 0;
+  renderer.physicalRect(originX, originY, dstW, dstH);
   if (rotated) {
-    const int usableW = std::max(1, renderer.getScreenHeight() - 2 * reserveMargin_);
-    const int usableH = std::max(1, renderer.getScreenWidth() - 2 * reserveMargin_);
+    int usableW = std::max(1, renderer.getScreenHeight() - 2 * reserveMargin_);
+    int usableH = std::max(1, renderer.getScreenWidth() - 2 * reserveMargin_);
+    renderer.physicalRect(originX, originY, usableW, usableH);
     fitWithin(usableW, usableH, dstW, dstH);
   }
 
@@ -756,6 +774,7 @@ ImageBlock::WarmResult ImageBlock::warmCache(GfxRenderer& renderer, bool (*shoul
     return WarmResult::Failed;  // unsupported extension
   }
 
+  const GfxRenderer::PhysicalScope physical(renderer);
   RenderConfig config;
   config.x = 0;
   config.y = 0;
