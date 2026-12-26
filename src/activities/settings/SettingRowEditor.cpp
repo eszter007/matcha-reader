@@ -380,6 +380,14 @@ std::string SettingRowEditor::valueText(const SettingInfo& setting) {
     const char* name = sdFontSystem.activeUiFontName();
     return name[0] == '\0' ? tr(STR_DEFAULT_VALUE) : name;
   }
+#if CROSSPOINT_DESSEN_APPS
+  if (setting.action == SettingAction::HomeApp) {
+    std::string name = SETTINGS.customHomeApp;  // ".../<plugin>/app.bin"
+    if (name.empty()) return tr(STR_DEFAULT_VALUE);
+    name.resize(std::min(name.rfind('/'), name.size()));
+    return name.substr(name.rfind('/') + 1);
+  }
+#endif
 #if FREEINK_CAP_FRONTLIGHT
   if (setting.action == SettingAction::LightSchedule) {
     char summary[48];

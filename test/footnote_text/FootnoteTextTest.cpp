@@ -61,3 +61,51 @@ TEST_F(FootnoteTextTest, FailsWhenTheCardReadsNothing) {
   EXPECT_FALSE(extract("n1"));
   EXPECT_EQ(book.unpacked, 1);
 }
+
+TEST_F(FootnoteTextTest, LeavesOutTheNumberAndTheWayBack) {
+  book.notes =
+      "<html><body><ol><li id=\"n1\"><div><div hidden=\"hidden\"><p><a href=\"c.xhtml#r1\">1</a></p></div>"
+      "<div><p>First line.</p><p>Second line.</p></div></div></li>"
+      "<li id=\"n2\"><p>Ibid. <a role=\"doc-backlink\" href=\"c.xhtml#r2\">back</a></p></li>"
+      "<li id=\"n3\"><p>Ib.</p></li></ol></body></html>";
+  ASSERT_TRUE(extract("n1"));
+  EXPECT_EQ(text, "First line. Second line.");
+  ASSERT_TRUE(extract("n2"));
+  EXPECT_EQ(text, "Ibid.");
+  // A short list item is the whole note, not a marker in front of one.
+  ASSERT_TRUE(extract("n3"));
+  EXPECT_EQ(text, "Ib.");
+}
+
+TEST_F(FootnoteTextTest, AMarkerInFrontOfTheNoteBringsItsParagraph) {
+  book.notes =
+      "<html><body><p><a id=\"n1\" role=\"doc-backlink\" href=\"c.xhtml#r1\">1</a> The note.</p></body></html>";
+  ASSERT_TRUE(extract("n1"));
+  EXPECT_EQ(text, "1 The note.");
+}
+
+TEST_F(FootnoteTextTest, AShortNoteDoesNotBringTheNextOne) {
+  book.notes =
+      "<html><body><p id=\"n1\"><a epub:type=\"backlink\" href=\"c.xhtml#r1\">1.</a> Ibid.</p><p id=\"n2\">Other.</p>"
+      "</body></html>";
+  ASSERT_TRUE(extract("n1"));
+  EXPECT_EQ(text, "Ibid.");
+}
+
+TEST_F(FootnoteTextTest, WhatStandsAroundTheNumberIsNotTheNote) {
+  book.notes =
+      "<html><body><p><span id=\"n1\"><a role=\"doc-backlink\" href=\"c.xhtml#r1\">1</a>.</span> The "
+      "note.</p></body></html>";
+  ASSERT_TRUE(extract("n1"));
+  EXPECT_EQ(text, ". The note.");
+}
+
+TEST_F(FootnoteTextTest, AWideMarkerBringsTheNoteBehindIt) {
+  book.notes =
+      "<html><body><p><span id=\"n1\">［<a role=\"doc-backlink\" href=\"c.xhtml#r1\">1</a>］</span>前の注です。</p>"
+      "<div><p id=\"n2\">［2］</p><p>次の注です。</p></div></body></html>";
+  ASSERT_TRUE(extract("n1"));
+  EXPECT_EQ(text, "［］前の注です。");
+  ASSERT_TRUE(extract("n2"));
+  EXPECT_EQ(text, "［2］ 次の注です。");
+}

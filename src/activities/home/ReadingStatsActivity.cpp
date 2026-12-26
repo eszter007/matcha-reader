@@ -171,8 +171,10 @@ bool ReadingStatsActivity::handleCalendarTap() {
 }
 
 // Replaces this screen, so the stats tables are freed before WiFi and TLS need the heap.
+// Also sets the clock: joining Wi-Fi does that only in some cases, and not when Wi-Fi is already up.
 void ReadingStatsActivity::startRefresh() {
-  auto sync = makeUniqueNoThrow<StatsSyncActivity>(renderer, mappedInput);
+  auto sync = makeUniqueNoThrow<StatsSyncActivity>(renderer, mappedInput, StatsSyncActivity::Origin::Insights,
+                                                   /*syncClock=*/true);
   if (!sync) return showLowMemory();
   activityManager.replaceActivity(std::move(sync));
 }

@@ -45,6 +45,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   void onReaderExit() override;
   void readerLoop() override;
   bool stepPage(bool forward) override;
+  void onEndOfBookReplaced() override { openedFinished = true; }  // saved as 100%, though back on the last page
   bool skipPages(int amount) override;
   // The word selection takes the page keys, from a remote too.
   bool inputOverPage() const override { return wordSelect_ || ReaderActivity::inputOverPage(); }
@@ -78,6 +79,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   std::string pendingTranslation;
 
   int currentPanel = -1;  // -1 = full page view, 0+ = zoomed panel
+  int openedPanel = -1;   // currentPanel as the book opened; a page without a full image starts on a panel
 
   std::vector<manga::Panel> panels;
   bool panelsLoaded = false;
@@ -342,15 +344,16 @@ class MangaReaderActivity final : public PagedReaderActivity {
   ImageToFramebufferDecoder* openCurrentPanelCrop(std::string& cropPath);
   void showPanelGrayUpgrade(const CachedImage& image);
 
-  void nextPanel();
+  // Both false when an app took the end of the book over: the reader is back on the last page.
+  bool nextPanel();
   void prevPanel();
-  void nextPage(bool keepPanelMode = false);
+  bool nextPage(bool keepPanelMode = false);
   void prevPage(bool keepPanelMode = false);
   int findPanelWithCrop(int start, int step) const;
   void onReturnFromEndOfBook() override;
   bool renderMangaEndOfBook();
 
-  void saveProgress() const override;
+  void saveProgress() override;
   void loadProgress() override;
   uint32_t pageCount() const override { return book ? book->getPageCount() : 0; }
   // Bookmarks, the synced position and the saved page are keyed by the book folder.

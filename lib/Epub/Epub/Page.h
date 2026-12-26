@@ -134,7 +134,7 @@ class Page {
     footnotes.push_back(std::move(entry));
   }
 
-  bool addLink(const char* href, int16_t x, int16_t y, int16_t width, int16_t height) {
+  bool addLink(const char* href, int16_t x, int16_t y, int16_t width, int16_t height, bool note = false) {
     if (!href || width <= 0 || height <= 0 || links.size() >= MAX_LINKS_PER_PAGE) {
       return false;
     }
@@ -149,6 +149,7 @@ class Page {
     link.y = y;
     link.width = width;
     link.height = height;
+    link.note = note;
     return true;
   }
 

@@ -9,6 +9,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -95,6 +96,24 @@ TEST_F(SectionCache, ACardErrorKeepsThePagesOfAStoppedBuild) {
   ASSERT_TRUE(section.loadSectionFile(spec));
   ASSERT_TRUE(section.isPartial());
   failEachCall();
+}
+
+// Until version 140 the first byte was the version, or 282 minus the version for a stopped build. Whatever it held,
+// such a file is not read.
+TEST_F(SectionCache, AFileOfTheOldNumberingIsNotRead) {
+  build();
+  std::ifstream in(path(), std::ios::binary);
+  std::string old(std::istreambuf_iterator<char>(in), {});
+  in.close();
+  old.erase(1, 1);  // the version, which is behind the state now
+  for (int first = 0; first < 256; first++) {
+    old[0] = static_cast<char>(first);
+    std::ofstream(path(), std::ios::binary) << old;
+    Section section(epub, 0, renderer);
+    EXPECT_FALSE(section.getCachedPageCount().has_value()) << first;
+    EXPECT_FALSE(section.getVisibleTextOffsetForPage(0).has_value()) << first;
+    EXPECT_FALSE(section.loadSectionFile(spec)) << first;
+  }
 }
 
 // The file of an old layout stays after a card error. Its page numbers are not those of the build that follows.

@@ -128,6 +128,17 @@ TEST_F(SyncedPlaceTest, WriteMovesTheBookAndKeepsItsChoices) {
   EXPECT_FALSE(syncedPosition::offered);
 }
 
+TEST_F(SyncedPlaceTest, AnUnreadableSavedPlaceIsNotReplaced) {
+  fake::add("/cache/progress.bin", "x");
+  ProgressMapper::mapped = at(2, 5, 10);
+  EXPECT_FALSE(syncedplace::map(epub, renderer, out, percent));
+  EXPECT_FALSE(syncedplace::write(epub, renderer));
+  EXPECT_TRUE(syncedPosition::offered);
+  HalFile file;
+  ASSERT_TRUE(Storage.openFileForRead("TEST", "/cache/progress.bin", file));
+  EXPECT_EQ(file.size(), 1u);
+}
+
 TEST_F(SyncedPlaceTest, AFailedWriteKeepsTheOffer) {
   ProgressMapper::mapped = at(2, 5, 10);
   fake::failWrite = 0;

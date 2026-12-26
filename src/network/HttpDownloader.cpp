@@ -4,10 +4,12 @@
 #include <CardFiles.h>
 #include <Logging.h>
 #include <ResumableFetch.h>
+#include <strings.h>
 
 #include <algorithm>
 #include <functional>
 #include <string>
+#include <string_view>
 
 #include "WifiPowerSaveGuard.h"
 
@@ -50,6 +52,7 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
                                            const std::vector<HttpDownloader::Header>& headers,
                                            const freeink::FetchSink& sink, const bool* cancelFlag = nullptr,
                                            size_t* bytesOut = nullptr, const bool downgradeRedirectsToHttp = false,
+                                           const std::function<bool()>& shouldAbort = nullptr,
                                            freeink::SecureHttpClient** clientOut = nullptr) {
   WifiPowerSaveGuard psGuard;
   freeink::FetchOptions options;
@@ -70,7 +73,7 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
         LOG_DBG("HTTP", "wolfSSL GET: %s (heap %u, max block %u)", url.c_str(), (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getMaxAllocHeap());
       },
-      sink, [cancelFlag] { return cancelFlag && *cancelFlag; });
+      sink, [cancelFlag, &shouldAbort] { return (cancelFlag && *cancelFlag) || (shouldAbort && shouldAbort()); });
   if (bytesOut) *bytesOut = result.bytes;
   // FetchResult::status is -1 when no response arrived (bad URL, DNS, connect, TLS).
   g_lastStatus = result.status < 0 ? 0 : result.status;
@@ -165,6 +168,30 @@ bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& onData
   if (options.statusOut) *options.statusOut = g_lastStatus;
   return status >= 200 && status < 300 && !sinkStopped;
 }
+
+#if CROSSPOINT_DESSEN_APPS
+int HttpDownloader::request(const char* method, const std::string& url, const std::vector<Header>& headers,
+                            const uint8_t* body, size_t bodySize, const DataCallback& onData) {
+  WifiPowerSaveGuard psGuard;
+  freeink::SecureHttpClient http;
+  if (!http.begin(url)) return 0;
+  applyCommonClientSetup(http);
+  bool hasContentType = false;
+  for (const auto& [name, value] : headers) {
+    if (strcasecmp(name.c_str(), "User-Agent") == 0) {
+      http.setUserAgent(value);
+    } else {
+      http.addHeader(name, value);
+    }
+    hasContentType |= strcasecmp(name.c_str(), "Content-Type") == 0;
+  }
+  if (std::string_view(method) == "POST" && !hasContentType) {
+    http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  }
+  const int status = http.sendRequest(method, body, bodySize, onData);
+  return status > 0 && http.responseComplete() ? status : 0;
+}
+#endif
 
 bool HttpDownloader::postForm(const std::string& url, const std::string& formBody, std::string& outResponse,
                               int* statusOut) {
@@ -265,8 +292,10 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
                                                              ProgressCallback progress, const bool* cancelFlag,
                                                              const std::string& username, const std::string& password,
                                                              const std::vector<Header>& headers,
-                                                             bool downgradeRedirectsToHttp,
+                                                             bool downgradeRedirectsToHttp, size_t* bytesOut,
+                                                             size_t maxBytes, const std::function<bool()>& shouldAbort,
                                                              const BodyObserver* observer) {
+  if (bytesOut) *bytesOut = 0;
   LOG_DBG("HTTP", "Downloading: %s -> %s", url.c_str(), destPath.c_str());
 
   // Stage in <dest>.part: a failed or cancelled download never replaces an
@@ -289,7 +318,10 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
     freeink::SecureHttpClient*& client;
     const std::string& partPath;
     const BodyObserver* observer;
-  } state{file, client, partPath, observer};
+    const size_t maxBytes;
+    size_t written = 0;
+    bool tooBig = false;
+  } state{file, client, partPath, observer, maxBytes};
   freeink::FetchSink sink;
   sink.write = [&state](const uint8_t* data, size_t len) {
     if (state.client) {
@@ -298,12 +330,18 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
       if (!value.empty() || state.client->getStatus() != 206) g_lastContentDisposition = std::move(value);
       state.client = nullptr;
     }
+    if (len > state.maxBytes - state.written) {
+      state.tooBig = true;
+      return false;
+    }
     if (state.file.write(data, len) != len) return false;
+    state.written += len;
     if (state.observer && state.observer->onData) state.observer->onData(state.observer->context, data, len);
     return true;
   };
   // Reopening for write truncates: the server restarted the body from byte 0.
   sink.rewind = [&state] {
+    state.written = 0;
     state.file.close();
     if (!Storage.openFileForWrite("HTTP", state.partPath.c_str(), state.file)) return false;
     if (state.observer && state.observer->onRestart) state.observer->onRestart(state.observer->context);
@@ -312,15 +350,15 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   sink.progress = progress;
 
   size_t downloaded = 0;
-  const DownloadError result =
-      runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded, downgradeRedirectsToHttp, &client);
+  const DownloadError result = runGetSecure(url, username, password, headers, sink, cancelFlag, &downloaded,
+                                            downgradeRedirectsToHttp, shouldAbort, &client);
   // Close before any remove() on the same path; DESTRUCTOR_CLOSES_FILE would
   // otherwise close only after the remove. A failed rewind leaves no open handle.
   const bool closed = !file.isOpen() || file.close();  // writes the final size
 
-  if (result != OK) {
+  if (state.tooBig || result != OK) {
     Storage.remove(partPath.c_str());
-    return result;
+    return state.tooBig ? TOO_BIG : result;
   }
   if (!closed) {
     LOG_ERR("HTTP", "Failed to finish %s", partPath.c_str());
@@ -339,5 +377,6 @@ HttpDownloader::DownloadError HttpDownloader::downloadToFile(const std::string& 
   }
   Storage.noteWritten(downloaded);
   LOG_DBG("HTTP", "Downloaded %zu bytes", downloaded);
+  if (bytesOut) *bytesOut = downloaded;
   return OK;
 }

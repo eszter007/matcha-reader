@@ -107,7 +107,7 @@ Set **Power + Up** in **Settings → Controls → Power button** to **Sync Clock
 
 * If Wi-Fi is not connected, the network list opens first.
 * When the new time appears, press **Back**. If you started in a book, you go back to the book.
-* The same sync is also available as **Sync Clock Now** in **Settings → System → Clock**.
+* The same sync is also available as **Sync Clock Now** in **Settings → System → Clock**, and **Refresh Insights** on the Insights page sets the clock too.
 
 Some devices, such as the X4, have no clock chip. Their clock drifts during sleep and resets on a restart, which makes the reading insights wrong. A sync fixes it.
 
@@ -378,6 +378,9 @@ Some rows only appear on certain devices or while another setting is on. The not
 
 - **Plugins** (off by default): Turns the plugins on your SD card on or off. Adding or updating a plugin needs no
   firmware update. See [docs/sd-plugins.md](docs/sd-plugins.md).
+  A plugin can bring its own app (an `app.bin` file): selecting it under **Home → Plugins** opens the app. To leave an
+  app, hold **Back** for one second, or go Home (Home key, or swipe up from the bottom edge on a touch device without
+  one). Large apps need a board with PSRAM. An app can also replace the screen shown at the end of a book.
   To remove a plugin, open **Home → Plugins**, select it and hold **Confirm** for a second (on a touch device,
   long-press its row), then confirm. This deletes the plugin's folder from the card.
 
@@ -416,6 +419,11 @@ any profile of **Settings → Reader → Text Settings**.
 
 - **UI Font**: The font for menus, library titles and other interface text. **Default** uses the built-in fonts. See
   [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
+
+- **Home Launcher** (**Default**): The screen you see at Home. **Default** is the built-in Home. A plugin app that can
+  replace Home is listed here by its title (the row then shows its folder name), and works only while **Plugins** is on. To get back to the built-in Home from
+  such an app, hold **Back** for one second, or on a touch device long-press the top left corner of the screen. If the
+  app cannot be opened, the built-in Home is shown.
 
 - **Sunlight Fading Fix** (off by default): Fixes text fading in direct sunlight on some X4 screens. Not shown on
   touch devices, the X4 Pro or the X4 Classic.
@@ -504,8 +512,8 @@ other four only affect the CrossPoint List. The cover grid always shows every bo
   steps from 00:00 to 23:45. Reading before that time counts towards the previous day. With an early-morning time such
   as 04:00, a session that runs past midnight stays on the evening it started.
 
-- **Sync Insights**: Joins Wi-Fi and syncs your reading insights with the CrossPoint sync server, the same as **Refresh
-  Insights** in Insights. It also uploads the reading position of every book you opened on this device. See [Syncing Insights Between Devices](#74-syncing-insights-between-devices).
+- **Sync Insights**: Joins Wi-Fi and syncs your reading insights with the CrossPoint sync server, like **Refresh
+  Insights** in Insights, but it does not set the clock. It also uploads the reading position of every book you opened on this device. See [Syncing Insights Between Devices](#74-syncing-insights-between-devices).
 
 #### 3.6.6 Reader
 
@@ -635,11 +643,11 @@ to that book only.
     `/dictionaries/` or `/.dictionaries/` on the SD card. See [docs/dictionary.md](docs/dictionary.md).
   - **Mining**: **Sentence cards** (default) saves a word once per sentence. **Word cards** saves a word only once.
     See [Sentence mining](#sentence-mining).
-- **Plugins** (**Settings → Connectivity**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
+- **Plugins** (**Settings → System**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
   - Enabling plugins immediately adds **Plugins** to the Home screen, even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
   - Open **Home → Plugins** to view installed plugins. Hold **Confirm** on a selected installed plugin for one second (or long-press its row on a touch device) to open an uninstall confirmation. Confirming deletes that plugin's installed folder and files; cancelling leaves it installed. If no usable on-device Plugin Hub is available and its installer has not been hidden, a **Plugin Hub — Download, discover, and update plugins** entry is also shown. A manually sideloaded Hub with a valid `device.json` is recognized without requiring the optional README or browser files.
   - Selecting that Plugin Hub entry offers **Install**, **Hide**, or **Cancel**. **Install** downloads Plugin Hub over Wi-Fi. If you back out of Wi-Fi selection, installation is cancelled, Wi-Fi is turned back off, and you return to Plugins with the installer still available. **Hide** removes only the Plugin Hub install entry; it does not disable plugins or affect sideloaded plugins. **Cancel** leaves the entry unchanged.
-  - **Hide** persists across reboots. Setting **Settings → Connectivity → Plugins** to **Enabled** again brings the installer back.
+  - **Hide** persists across reboots. Setting **Settings → System → Plugins** to **Enabled** again brings the installer back.
   - Plugins with web settings appear on the **Plugins** page of the web UI while **File Transfer** is running. Its link is hidden while plugins are disabled.
   - Plugin Hub is optional. Users who prefer manual installation can download it directly from [crosspoint-plugin-hub releases](https://github.com/crosspoint-reader/crosspoint-plugin-hub/releases) and copy/extract the `pluginhub` folder so it ends up at `/.crosspoint/plugins/pluginhub/`, `/plugins/pluginhub/`, or `/.plugins/pluginhub/`. Once installed, Plugin Hub appears as a normal entry under **Home → Plugins**.
 
@@ -765,8 +773,8 @@ The rows are grouped by the control they change. Each one is described further d
   - **Next Page**: while reading, turns to the next page. Hold the button to switch off.
   - **Sleep**: puts the device to sleep.
   - **Refresh Screen**: a full refresh that clears ghosting.
-  - **Links and footnotes**: while reading, opens the page's links and footnotes. With only one on the page, it
-    jumps straight there. Press again to choose an entry, and once more to return to your page.
+  - **Links and footnotes**: while reading, opens the chapter's links and footnotes in a panel, at the one
+    nearest to your page. Press again to go to that note, and once more to return to your page.
   - **Word Lookup**: while reading, the first press starts word selection, the second looks up the word, and the
     next closes the definition.
   - **Create Clipping**: while reading, starts selecting a clipping.
@@ -817,7 +825,7 @@ The rows are grouped by the control they change. Each one is described further d
 
 - **Tap to look up** (no setting of its own): When no tap zone turns pages, or **Touch Reader Controls** is off, a
   short tap on a word looks it up, and holding a word starts a clipping that you drag out with your finger. With **Touch
-  Reader Controls** on, tapping a link still follows it, and a cell with another action, such as **Bookmarks**, does
+  Reader Controls** on, tapping a link still follows it (a footnote number shows its note in a panel), and a cell with another action, such as **Bookmarks**, does
   that action. In a **Reader Menu** cell, tapping empty space opens the menu. A tap up to a line away from text looks
   up the nearest word, so a slightly missed word does not open the menu. In manga, holding inside a speech bubble still looks up
   the text.
@@ -1230,11 +1238,15 @@ A large image gets a page to itself. If it is wider than it is tall, it is turne
 
 ### Links and footnotes
 
-Books can link to other places in the same book: chapter links, cross-references and footnotes. These links are underlined. In vertical text the line runs down the left side of the link. On a touch device, tap a link to follow it. Press **Back** to return to where you were. When a button is set to **Footnotes**, pressing it again after following a link also takes you back.
+Books can link to other places in the same book: chapter links, cross-references and footnotes. These links are underlined. In vertical text the line runs down the left side of the link. On a touch device, tap a link to follow it, and press **Back** to return to where you were. A tap on a footnote number is different: the note opens in a small panel and you stay on your page. When a button is set to **Links and footnotes**, pressing it again after following a link also takes you back.
 
 The book remembers your way back. If the device goes to sleep, or you close the book after following a link, it reopens on the page you were reading, and **Back** still takes you to the link. It keeps up to three of these return points.
 
-To read footnotes without leaving the page, choose **Links and footnotes** in the Reader Menu. You can also set the Power button or a side button to **Footnotes**. The notes open in a small panel on top of the page, starting at the note closest to where you are. The bottom of the panel shows which note you are on, e.g. `2/3`.
+To read footnotes without leaving the page, tap a footnote number on a touch device, or choose **Links and footnotes** in the Reader Menu. You can also set the Power button or a side button to **Links and footnotes**. The notes open in a small panel on top of the page, starting at the note you tapped or the one closest to where you are.
+
+The reader recognises a footnote number when the book marks it as one, when it is superscript, or when it looks like `[1]`, `*` or `※1`. A number at the start of a line is an ordinary link unless the book marks it as a footnote: there it usually leads from a note back to the text. The same applies to several such links in a row, for example `[1] [2]`. Other links, for example in a table of contents, still go to their page.
+
+The panel shows every link of the chapter in order. The bottom of the panel shows which note you are on, e.g. `2/3`.
 
 The panel uses the same buttons as the dictionary panels (see [6.1](#61-word-lookup)):
 
@@ -2068,8 +2080,8 @@ month, for example "Dec 16 · 1h 12m", and the day gets a thick outline. With **
 reader has stored, so a day that only the sync server knows you read shows the date without a time. Tap the day
 again, or anywhere outside the days you read, to hide it; changing the month or the language hides it too.
 
-**Refresh Insights** at the bottom of the page syncs your insights with the CrossPoint sync server and uploads the
-reading position of every book you opened on this device; see
+**Refresh Insights** at the bottom of the page sets the clock from the internet, syncs your insights with the CrossPoint
+sync server and uploads the reading position of every book you opened on this device; see
 [Syncing Insights Between Devices](#74-syncing-insights-between-devices).
 
 <p align="center"><img src="docs/images/screenshots/insights.png" width="260" alt="Insights with streak, insight cards and calendar"></p>
@@ -2130,7 +2142,8 @@ Books finished before the finish day was saved show their last reading day befor
 
 With the CrossPoint sync server set up (see [Syncing While Reading](#syncing-while-reading)), select **Refresh Insights**
 at the bottom of Insights or **Settings → Insights → Sync Insights**. The device joins Wi-Fi, sends its insights and fetches
-the reading time saved on the server, shows **Done** and restarts back to where you started.
+the reading time saved on the server, shows **Done** and restarts back to where you started. **Refresh Insights** also
+sets the clock first; without a sync account it only sets the clock.
 
 The same sync uploads the reading position of every EPUB you opened on this device, one book after another; the screen
 shows **Sync Progress** and a count such as "3/12 books". A position the server already has further ahead is never

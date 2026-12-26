@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Epub/ElementStyles.h"
+#include "Epub/EpubLink.h"
 #include "Epub/FootnoteEntry.h"
 #include "Epub/ListMarkers.h"
 #include "Epub/ParsedText.h"
@@ -317,6 +318,8 @@ class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
   int footnoteLinkDepth = -1;
   uint8_t currentFootnoteLinkId = 0;
   FootnoteEntry currentFootnote = {};
+  epub_link::NoteLink noteLink;
+  bool lineHasPrint = false;  // text other than list markers and links back since the line started
   int currentFootnoteLinkTextLen = 0;
   std::vector<std::pair<int, FootnoteEntry>> pendingFootnotes;  // <wordIndex, entry>
   int wordsExtractedInBlock = 0;

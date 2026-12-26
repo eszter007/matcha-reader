@@ -191,7 +191,8 @@ namespace {
 // v181: no format change. CSS rules for nested elements apply, and font sizes are not rounded to 1/32.
 // v182: no format change. A picture is a gaiji when "gaiji" is a word of its own in its class (gaiji, gaiji-line,
 // img_gaiji), as in horizontal text.
-constexpr uint8_t VSECTION_FILE_VERSION = 182;
+// v183: a link record has a byte after `continued` that is 1 for a reference to a footnote.
+constexpr uint8_t VSECTION_FILE_VERSION = 183;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -226,7 +227,8 @@ struct ParagraphSink {
   // (RubyRun::linkId), 0 when the link is not kept.
   virtual uint8_t onLinkStart(const char* /*href*/, uint32_t /*visibleTextOffset*/) { return 0; }
   virtual void onLinkText(const char* /*s*/, int /*len*/) {}
-  virtual void onLinkEnd() {}
+  // Returns NoteLink::isWayBack().
+  virtual bool onLinkEnd(const epub_link::NoteLink& /*link*/) { return false; }
 };
 
 struct TextExtractor final : ChapterHtmlReader::Handler {
@@ -265,10 +267,14 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   bool lineHasNbsp = false;
   bool lineHasText = false;
   bool paragraphHasText = false;
-  void noteText() { lineHasText = paragraphHasText = cellHasText = true; }
+  bool lineHasPrint = false;  // text other than full-width spaces and links back
+  void noteText(const bool prints = true) {
+    lineHasText = paragraphHasText = cellHasText = true;
+    lineHasPrint = lineHasPrint || prints;
+  }
   void startLine(const bool afterBreak) {
     lineAfterBreak = afterBreak;
-    lineHasNbsp = lineHasText = false;
+    lineHasNbsp = lineHasText = lineHasPrint = false;
   }
   void addBlankLine() {
     // The spaces keep their place in the text but are not laid out.
@@ -485,6 +491,8 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   // The open <a> (its sink id, 0 = none, and its reader.depth()) and the link the ruby base is in.
   uint8_t linkId = 0;
   int linkDepth = -1;
+  epub_link::NoteLink noteLink;
+  int supDepth = -1;  // reader.depth() of the open superscript element
   uint8_t rubyLinkId = 0;
   // currentText was cut for an inline element or a link only: the text goes on, so its leading space stays.
   bool textContinues = false;
@@ -519,7 +527,9 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     if (rubyBase.empty() || linkId != 0) rubyLinkId = linkId;
   }
   void addLinkText(const char* s, const int len) {
-    if (linkId != 0 && sink) sink->onLinkText(s, len);
+    if (linkId == 0 || !sink) return;
+    noteLink.addText(s, len, supDepth >= 0);
+    sink->onLinkText(s, len);
   }
 
   // Furigana-glossary harvest (owned by the layout sink; see RubyGlossary). Mono-ruby
@@ -1002,9 +1012,11 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       fontSlotOpenedAt[fontSlotCount] = reader.depth();
       fontSlotCount++;
     }
+    if (supDepth < 0 && (style.superscript || strcasecmp(name, "sup") == 0)) supDepth = reader.depth();
     if (linkDepth < 0 && strcasecmp(name, "a") == 0 && sink) {
       const char* href = parser_rules::attribute(atts, "href");
       if (epub_link::isInternal(href)) {
+        noteLink.open(atts, !lineHasPrint);
         flushCurrentTextAtLink();
         linkId = sink->onLinkStart(href, reader.textOffset());
         linkDepth = reader.depth();
@@ -1107,6 +1119,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   void closeElement(const char* name, const bool leftOut) override {
     styles.close();
     if (leftOut) return;
+    if (supDepth == reader.depth()) supDepth = -1;
     const bool inTable = table.isOpen();
     if (table.depth() == 1 && TableStructure::isCell(name)) {
       closeCell();
@@ -1191,7 +1204,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     closeWhiteSpaceAt(reader.depth());
     if (linkDepth >= 0 && linkDepth == reader.depth()) {
       flushCurrentTextAtLink();
-      if (linkId != 0) sink->onLinkEnd();
+      if (linkId != 0 && sink->onLinkEnd(noteLink)) lineHasPrint = false;
       linkId = 0;
       linkDepth = -1;
     }
@@ -1227,7 +1240,9 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     int len = static_cast<int>(text.size());
     if (!inRt) {
       addLinkText(s, len);
-      if (std::any_of(s, s + len, [](const char c) { return static_cast<uint8_t>(c) > ' '; })) noteText();
+      if (std::any_of(s, s + len, [](const char c) { return static_cast<uint8_t>(c) > ' '; })) {
+        noteText(epub_link::printsText(text));
+      }
     }
     if (inRt) {
       anchorsPending = 0;
@@ -1301,7 +1316,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       beginTextRunIfEmpty(offset);
       currentText.append(resolved);
       if (resolved != " ") {
-        noteText();
+        noteText(epub_link::printsText(resolved));
       } else if (reader.insideBody()) {
         lineHasNbsp = true;
       }
@@ -1420,6 +1435,7 @@ void writeLinks(Sink& file, const std::vector<VerticalPageLink>& links) {
     const VerticalPageLink& link = links[i];
     serialization::writePod(file, link.id);
     serialization::writePod(file, link.continued);
+    serialization::writePod(file, link.note);
     const auto labelLen = static_cast<uint8_t>(strnlen(link.entry.number, FOOTNOTE_NUMBER_LEN - 1));
     serialization::writePod(file, labelLen);
     file.write(reinterpret_cast<const uint8_t*>(link.entry.number), labelLen);
@@ -1504,7 +1520,8 @@ ReadResult readLinks(HalFile& file, std::vector<VerticalPageLink>& links) {
     VerticalPageLink& link = links.emplace_back();
     uint8_t labelLen = 0;
     if (!serialization::readPod(file, link.id) || !serialization::readPod(file, link.continued) ||
-        !serialization::readPod(file, labelLen) || labelLen >= FOOTNOTE_NUMBER_LEN ||
+        !serialization::readPod(file, link.note) || !serialization::readPod(file, labelLen) ||
+        labelLen >= FOOTNOTE_NUMBER_LEN ||
         file.read(reinterpret_cast<uint8_t*>(link.entry.number), labelLen) != labelLen ||
         !serialization::tryReadString(file, link.entry.href, FOOTNOTE_HREF_LEN - 1)) {
       LOG_ERR("VSC", "Corrupt page record: link %u of %u", i, count);
@@ -1739,6 +1756,13 @@ struct LayoutPageSink final : ParagraphSink {
     if (pendingLinks.empty()) return;
     PendingLink& pending = pendingLinks.back();
     pending.labelLen = epub_link::appendLabel(pending.link.entry.number, pending.labelLen, s, len);
+  }
+  bool onLinkEnd(const epub_link::NoteLink& link) override {
+    if (pendingLinks.empty()) return false;
+    VerticalPageLink& last = pendingLinks.back().link;
+    epub_link::trimLabel(last.entry.number);
+    last.note = link.isNote(last.entry.href, last.entry.number);
+    return link.isWayBack(last.entry.href, last.entry.number);
   }
 
   // Gives a finished page the links its characters are in, and forgets the links that end before it.

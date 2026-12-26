@@ -175,6 +175,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // Set when the reader is left at end-of-book and SETTINGS.moveFinishedToReadFolder is on.
   // Consumed in onExit() to relocate the finished book into /Read/.
   bool pendingReadFolderMove = false;
+  // Set when a plugin app replaced the end-of-book screen. The reader is back on the last page then, and the book must
+  // still count as finished until reading goes on.
+  bool bookFinished = false;
 
   // Toolbar reader menu (SETTINGS.readerMenuStyle == READER_MENU_TOOLBAR): drawn
   // over the page instead of pushing the full-screen list menu. Select opens the
@@ -260,6 +263,8 @@ class EpubReaderActivity final : public ReaderActivity {
     bool operator==(const SavedRecord&) const = default;
   };
   SavedRecord lastSaved_;
+  // Where the book opened, on page 0, when no saved position was read. -1 once one is read or saved.
+  int fallbackSpineIndex_ = -1;
   // Chapter title shown in the status bar, cached per spine item.
   mutable int statusTitleSpine = -1;
   mutable std::string statusTitle;
@@ -657,7 +662,8 @@ class EpubReaderActivity final : public ReaderActivity {
 
   // Footnote navigation
   void navigateToHref(const std::string& href, bool savePosition = false);
-  void openFootnotesPanel();
+  // Opens at the note with target `href`, else at the one nearest the page. False when there is nothing to show.
+  bool openFootnotesPanel(const char* href = nullptr);
   // Opens the footnotes, or goes back to the reference when a footnote is open.
   void toggleFootnotes();
   void openWordLookupPanel(bool pageOnScreen, int lookupAtX = -1, int lookupAtY = -1,
@@ -863,6 +869,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void handlePageTurn(const ReaderUtils::TouchPageTurn& touch, bool turnGuardActive);
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
+  void onEndOfBookReplaced() override;
   bool handleLoadFailure() override;
   bool handleLoadFailureInput() override;
   // Wi-Fi join + SNTP for a loan whose date could not be verified, then a

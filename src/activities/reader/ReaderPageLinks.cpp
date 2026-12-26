@@ -114,6 +114,7 @@ void ReaderPageLinks::collect(const VerticalPage& page, const int fontId, const 
     link.y = static_cast<int16_t>(span.y);
     link.width = span.width;
     link.height = span.height;
+    link.note = span.link->note;
   });
 }
 
@@ -128,44 +129,60 @@ void ReaderPageLinks::draw(const VerticalPage& page, const int fontId, const int
       });
 }
 
-bool ReaderPageLinks::hrefAt(const int x, const int y, char (&out)[FOOTNOTE_HREF_LEN]) const {
+bool ReaderPageLinks::hrefAt(const int x, const int y, char (&out)[FOOTNOTE_HREF_LEN], bool& note) const {
   const LinksLock guard(linksMutex);
   const auto* link = linkAtPoint(links, x, y, linkMarginLeft, linkMarginTop);
   if (!link || link->href[0] == '\0') return false;
   snprintf(out, sizeof(out), "%s", link->href);
+  note = link->note;
   return true;
 }
 
 void ReaderPageLinks::loadChapterNotes(const PagedChapter& chapter) { chapter.loadSectionFootnotes(chapterNotes); }
 
-int ReaderPageLinks::buildPanelList(const int shownPage) {
+int ReaderPageLinks::buildPanelList(const int shownPage, const char* href) {
   panelNotes.clear();
-  const auto fits = [](const size_t entries, const size_t hrefBytes) {
-    const size_t tableBytes = entries * sizeof(FootnoteEntry);
-    if (ESP.getMaxAllocHeap() >= tableBytes + HEADROOM && ESP.getFreeHeap() >= tableBytes + hrefBytes + HEADROOM) {
-      return true;
-    }
+  const bool wholeChapter = !chapterNotes.empty();
+  // One entry more than the list has: the tapped note may be missing from it.
+  const size_t extra = href ? 1 : 0;
+  const size_t entries = (wholeChapter ? chapterNotes.size() : pageNotes.size()) + extra;
+  if (entries == 0) return -1;
+  const size_t hrefBytes =
+      wholeChapter
+          ? std::accumulate(chapterNotes.begin(), chapterNotes.end(), extra * FOOTNOTE_HREF_LEN,
+                            [](const size_t n, const auto& note) { return n + note.second.href.capacity() + 16; })
+          : entries * FOOTNOTE_HREF_LEN;
+  // The table of the last panel is used again when it is large enough.
+  const size_t tableBytes = entries > panelNotes.capacity() ? entries * sizeof(FootnoteEntry) : 0;
+  if (ESP.getMaxAllocHeap() < tableBytes + HEADROOM || ESP.getFreeHeap() < tableBytes + hrefBytes + HEADROOM) {
     LOG_ERR("ERS", "Link panel needs %u bytes, maxAlloc=%u; not opened", static_cast<unsigned>(tableBytes + hrefBytes),
             ESP.getMaxAllocHeap());
-    return false;
-  };
-  if (chapterNotes.empty()) {
-    if (pageNotes.empty() || !fits(pageNotes.size(), pageNotes.size() * FOOTNOTE_HREF_LEN)) return -1;
-    panelNotes = pageNotes;
-    return 0;
+    return -1;
   }
-  const size_t hrefBytes =
-      std::accumulate(chapterNotes.begin(), chapterNotes.end(), size_t{0},
-                      [](const size_t n, const auto& note) { return n + note.second.href.capacity() + 16; });
-  if (!fits(chapterNotes.size(), hrefBytes)) return -1;
-  panelNotes.reserve(chapterNotes.size());
+  panelNotes.reserve(entries);
   int lastBefore = -1;
   int onPage = -1;
-  for (size_t i = 0; i < chapterNotes.size(); i++) {
-    const auto& [page, note] = chapterNotes[i];
-    if (onPage < 0 && page == shownPage) onPage = static_cast<int>(i);
-    if (page < shownPage) lastBefore = static_cast<int>(i);
+  int wanted = -1;        // the first entry with `href`
+  int wantedOnPage = -1;  // the same, on this page: several pages can refer to one note
+  const auto add = [&](const int page, const FootnoteEntry& note) {
+    const int index = static_cast<int>(panelNotes.size());
+    const bool shown = page == shownPage;
+    if (shown && onPage < 0) onPage = index;
+    if (page < shownPage) lastBefore = index;
+    if (href && note.href == href) {
+      if (wanted < 0) wanted = index;
+      if (shown && wantedOnPage < 0) wantedOnPage = index;
+    }
     panelNotes.push_back(note);
+  };
+  if (wholeChapter) {
+    for (const auto& [page, note] : chapterNotes) add(page, note);
+  } else {
+    for (const FootnoteEntry& note : pageNotes) add(shownPage, note);
   }
-  return onPage >= 0 ? onPage : std::max(lastBefore, 0);
+  if (!href) return onPage >= 0 ? onPage : std::max(lastBefore, 0);
+  if (wantedOnPage >= 0) return wantedOnPage;
+  if (wanted >= 0) return wanted;
+  panelNotes.emplace_back().href = href;
+  return static_cast<int>(panelNotes.size()) - 1;
 }

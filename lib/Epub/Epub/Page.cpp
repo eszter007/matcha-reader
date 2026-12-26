@@ -328,6 +328,7 @@ bool Page::serialize(HalFile& file) const {
     serialization::writePod(file, link.y);
     serialization::writePod(file, link.width);
     serialization::writePod(file, link.height);
+    serialization::writePod(file, static_cast<uint8_t>(link.note));
   }
 
   return true;
@@ -429,7 +430,9 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file, bool* const lowMemory) {
       return nullptr;
     }
     link.href[sizeof(link.href) - 1] = '\0';
-    if (!serialization::readPods(file, link.x, link.y, link.width, link.height)) return readFailed("link");
+    uint8_t note = 0;
+    if (!serialization::readPods(file, link.x, link.y, link.width, link.height, note)) return readFailed("link");
+    link.note = note != 0;
     if (link.href[0] == '\0' || link.width <= 0 || link.height <= 0) {
       LOG_ERR("PGE", "Invalid link geometry %u", i);
       return nullptr;

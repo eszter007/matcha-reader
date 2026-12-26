@@ -95,6 +95,8 @@ class MappedInputManager {
   // One-shot threshold event while the button is down; consumes its release.
   bool wasLongPressed(Button button, unsigned long thresholdMs) const;
   bool consumeSuppressedRelease() const;
+  // For a screen opened by a button press: that button's release is not input for it.
+  void suppressHeldButtons() const { suppressNextRelease(pressedRawButtons()); }
   bool isPressed(Button button) const;
   // cppcheck-suppress knownConditionTrueFalse ; constant only on boards without touch
   bool hasTouch() const { return gpio.hasTouch(); }

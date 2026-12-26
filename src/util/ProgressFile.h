@@ -15,6 +15,12 @@ inline bool openForRead(const char* tag, const std::string& cachePath, HalFile& 
   return StagedFile::openForRead(tag, cachePath + "/progress.bin", f);
 }
 
+// True when the book has a saved position, readable or not.
+inline bool exists(const std::string& cachePath) {
+  const std::string path = cachePath + "/progress.bin";
+  return Storage.exists(path.c_str()) || Storage.exists((path + ".bak").c_str());
+}
+
 // Two layouts share progress.bin. Stock CrossPoint writes 4, 6 or 10 bytes: spine, page,
 // chapter page count, then the visible-text offset at [6-9]. The fork keeps its own bytes
 // right after the count -- [6] vertical, [7] furigana, [8] percent -- and the offset at

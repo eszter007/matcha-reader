@@ -13,6 +13,7 @@ struct PageLink {
   int16_t y = 0;
   int16_t width = 0;
   int16_t height = 0;
+  bool note = false;  // a reference to a footnote: a tap shows the note over the page
 
   // Zero the whole buffer: Page::serialize writes all of href, not just the string.
   PageLink() : href{} {}

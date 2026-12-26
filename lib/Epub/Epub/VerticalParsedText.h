@@ -206,6 +206,7 @@ inline void mergeBlockParams(VerticalBlockParams& into, const VerticalBlockParam
 struct VerticalPageLink {
   uint8_t id = 0;          // VerticalGlyph::linkId of its characters
   bool continued = false;  // it started on an earlier page, whose record lists it
+  bool note = false;       // a reference to a footnote, as in PageLink
   FootnoteEntry entry;
 };
 

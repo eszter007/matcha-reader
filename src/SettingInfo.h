@@ -35,6 +35,9 @@ enum class SettingAction {
   Plugins,
   KeyboardLayouts,
   UiFont,
+#if CROSSPOINT_DESSEN_APPS
+  HomeApp,
+#endif
   HomeButton,
   TapZones,
   ControlsPower,

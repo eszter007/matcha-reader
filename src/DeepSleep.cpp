@@ -13,9 +13,11 @@
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Preferences.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
 #include <esp_timer.h>
 
 #include <algorithm>
@@ -310,7 +312,77 @@ bool holdSleepWhileUsbPowered() {
   return buttonPressed;
 }
 #endif
+
+#if FREEINK_DEVICE_PAPERS3
+// Non-zero unless the last session ended in a clean sleep.
+enum class RunState : uint8_t { Asleep = 0, Running = 1, Reading = 2 };
+
+RunState loadRunState() {
+  Preferences prefs;
+  if (!prefs.begin("cprun", true)) return RunState::Asleep;
+  const uint8_t raw = prefs.getUChar("state", 0);
+  prefs.end();
+  return raw <= static_cast<uint8_t>(RunState::Reading) ? static_cast<RunState>(raw) : RunState::Asleep;
+}
+
+// Returns false when the record could not be written; the next call retries.
+bool noteRunState(const RunState state) {
+  static uint8_t stored = 0xFF;
+  if (stored == static_cast<uint8_t>(state)) return true;
+  Preferences prefs;
+  if (!prefs.begin("cprun", false)) return false;
+  const bool written = prefs.putUChar("state", static_cast<uint8_t>(state)) != 0;
+  prefs.end();
+  if (written) stored = static_cast<uint8_t>(state);
+  return written;
+}
+
+// Quick Resume and the transparent sleep screens draw over the page on screen.
+// A click cuts power and loses the framebuffer, so paint the page again first.
+// Outside a book the last screen is not recorded; Home stands in for it.
+void repaintForClickSleep() {
+  if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME &&
+      SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
+      SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
+    return;
+  }
+  if (APP_STATE.lastSleepFromReader && !APP_STATE.openEpubPath.empty()) {
+    // Cleared in RAM only while the reader opens, so another power cut or a
+    // failed paint does not forget the book. The panel shows this page: refresh fast.
+    const auto path = std::exchange(APP_STATE.openEpubPath, {});
+    activityManager.goToReader(path, true);
+    activityManager.requestUpdateAndWait();
+    APP_STATE.openEpubPath = path;
+  } else {
+    activityManager.goHome();
+    activityManager.requestUpdateAndWait();
+    activityManager.requestUpdateAndWait();  // the first paint can leave the cover-loading popup up
+  }
+}
+#endif
 }  // namespace
+
+#if FREEINK_DEVICE_PAPERS3
+void noteSessionRunning() { noteRunState(activityManager.isReaderActivity() ? RunState::Reading : RunState::Running); }
+
+// Power lost mid-session reads the same and costs one extra click. The record is cleared first: if that
+// write fails, boot normally instead of sleeping on every power-on.
+void sleepIfClickedWhileRunning() {
+  const RunState lastRun = loadRunState();
+  if (lastRun == RunState::Asleep || esp_reset_reason() != ESP_RST_POWERON || !noteRunState(RunState::Asleep)) return;
+  LOG_INF("MAIN", "Power button clicked while running, sleeping");
+  APP_STATE.lastSleepFromReader = lastRun == RunState::Reading;
+  // The power cut skipped the reader's exit, which clears this load guard. A saved path means the book did open.
+  if (APP_STATE.lastSleepFromReader && !APP_STATE.openEpubPath.empty()) APP_STATE.readerActivityLoadCount = 0;
+  APP_STATE.saveToFile();
+  repaintForClickSleep();
+  bleturner::beforeSleep(2000);
+  activityManager.goToSleep(false);
+  display.deepSleep();
+  Storage.prepareForDeepSleep();
+  powerManager.startDeepSleep(gpio);
+}
+#endif
 
 bool isDeepSleepStarted() { return deepSleepStarted; }
 
@@ -331,6 +403,9 @@ bool loadSleepFrameBuffer() {
 
 void enterDeepSleep(const bool fromTimeout) {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
+#if FREEINK_DEVICE_PAPERS3
+  noteRunState(RunState::Asleep);
+#endif
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
 
   // Light off first: plugin delivery and Sync On Sleep below can hold the device

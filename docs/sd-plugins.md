@@ -10,12 +10,13 @@ and the firmware carries no vendor names, URLs, or file-format knowledge.
     manifest.json     web UI card metadata (optional): title, description, mount
     plugin.js         browser-side plugin (optional)
     device.json       on-device catalog screen (optional): title, description, ...
+    app.bin           on-device app (optional; the folder needs one of the files above too)
     README.md         usage instructions, shown on-device (optional)
     ...assets
 ```
 
 **Discovery and the on-device list.** The plugin subsystem is controlled by
-**Settings → Connectivity → Plugins**. When enabled, **Plugins** is
+**Settings → System → Plugins**. When enabled, **Plugins** is
 shown on the Home screen even when no plugins are installed. Every plugin folder
 (anything holding a `manifest.json`, `plugin.js`, or `device.json`) appears under
 **Home → Plugins**, showing its `title` and one-line `description`. Selecting a
@@ -25,6 +26,22 @@ with `browse.url`) opens that catalog. Selecting any other plugin shows its
 browser-only plugin (no `device.json`) can explain how to use it from the web
 UI; without a README the row does nothing. `title`/`description` are read from
 `manifest.json`, with `device.json` overriding when present.
+
+In builds with Dessen enabled, selecting a plugin with an `app.bin` runs the
+app. The app takes precedence over the catalog and README. A plugin with
+`"home": true` in its `manifest.json` can be selected in
+**Settings → Display → Home Launcher**.
+CrossPoint opens its built-in Home when the selected launcher is unavailable,
+is being installed, fails to load, or Plugins is disabled. To leave a custom
+launcher, hold Back for one second, or on touch devices long-press the top-left
+header Back area.
+To leave any other app, hold Back for one second or go Home: with the Home key, or
+by swiping up from the bottom edge on a touch device without one.
+
+An app can use up to 4 MB of memory on boards with PSRAM and up to 128 KB on the
+others (X3, X4). An app that asks for more closes at once. Book covers are only
+available to apps on boards with PSRAM: from EPUB, XTC and manga books. A TXT or
+Markdown file, or a book without a cover, gives a plain placeholder.
 
 `<root>` is any of `/.crosspoint/plugins`, `/plugins`, or `/.plugins` — the
 first two-dot-free options exist so plugins are easy to copy onto the card
@@ -69,7 +86,7 @@ discover, and update plugins** entry. Selecting it offers:
   sideloaded plugins continue to work normally.
 - **Cancel** — leave the entry visible and make no changes.
 
-The **Hide** preference persists across reboots. Setting **Settings → Connectivity →
+The **Hide** preference persists across reboots. Setting **Settings → System →
 Plugins** to **Enabled** clears it, which brings the installer entry back.
 
 For users who prefer manual installation, Plugin Hub can be downloaded directly
@@ -510,7 +527,7 @@ JSON catalogs may also map `description`, `detail_author`, and `repository` for 
 ### Testing a new manifest
 
 1. Copy the plugin folder to `/.crosspoint/plugins/<name>/` on the SD card.
-2. Enable **Settings → Connectivity → Plugins**, then open **Home → Plugins → your title**. With no token and no `auth`
+2. Enable **Settings → System → Plugins**, then open **Home → Plugins → your title**. With no token and no `auth`
    block you should see the not-signed-in screen; with `auth`, the code/QR
    screen.
 3. Watch serial (`[PCAT]` tag) for request/parse failures — the log includes

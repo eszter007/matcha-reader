@@ -20,8 +20,9 @@ struct VerticalBlockStyle {
   bool fontScaleOfParent = false;  // em and %, not px, rem and keywords
   bool alignSet = false;           // text-align, at the head of the column unless one of these is set:
   bool alignCenter = false;
-  bool alignEnd = false;  // text-align: right -> each column ends at the foot
-  bool hidden = false;    // display: none
+  bool alignEnd = false;     // text-align: right -> each column ends at the foot
+  bool hidden = false;       // display: none
+  bool superscript = false;  // not drawn raised; it tells a footnote number from other links
   BlockAlign blockAlign = BlockAlign::None;
   uint8_t borderEdges = 0;  // CssStyle::BORDER_* edge mask; vertical text draws them solid
   uint8_t fontSlot = 0;     // font-family as a bookfonts slot; 0 = not set

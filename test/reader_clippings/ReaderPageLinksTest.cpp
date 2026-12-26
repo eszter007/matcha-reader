@@ -58,7 +58,9 @@ class ReaderPageLinksTest : public testing::Test {
 
   std::string hrefAt(const int x, const int y) const {
     char href[FOOTNOTE_HREF_LEN];
-    return links.hrefAt(x, y, href) ? href : "";
+    bool note = false;
+    if (!links.hrefAt(x, y, href, note)) return "";
+    return note ? std::string("note ") + href : href;
   }
   void takeLinkedPage() {
     Page page = horizontalPage();
@@ -168,6 +170,41 @@ TEST_F(ReaderPageLinksTest, ThePanelDoesNotOpenWithoutMemory) {
   ESP = {};
   EXPECT_EQ(links.buildPanelList(2), -1);
   EXPECT_EQ(links.chapterNoteCount(), 0u);
+}
+
+TEST_F(ReaderPageLinksTest, ANoteReferenceIsToldFromOtherLinks) {
+  Page page = horizontalPage();
+  page.addLink("notes.xhtml#a", 100, 50, 40, 16, true);
+  links.take(page, TOP, LEFT);
+  EXPECT_EQ(hrefAt(115, 75), "note notes.xhtml#a");
+  VerticalPage vertical = linkedVerticalPage();
+  vertical.links[0].note = true;
+  links.collect(vertical, FONT, TOP, LEFT, true);
+  EXPECT_EQ(hrefAt(212, 30), "note notes.xhtml#a");
+}
+
+TEST_F(ReaderPageLinksTest, ThePanelOpensAtTheTappedNote) {
+  FakeChapter chapter;
+  chapter.notes = {{1, note("1", "a")}, {2, note("2", "b")}, {2, note("3", "c")}, {5, note("1", "a")}};
+  links.loadChapterNotes(chapter);
+  EXPECT_EQ(links.buildPanelList(2, "c"), 2);
+  EXPECT_EQ(links.buildPanelList(1, "a"), 0);
+  EXPECT_EQ(links.buildPanelList(5, "a"), 3);  // the reference on this page
+  EXPECT_EQ(links.buildPanelList(2, "a"), 0);
+  // Not in the list: added at its end.
+  EXPECT_EQ(links.buildPanelList(2, "d"), 4);
+  ASSERT_EQ(links.panelList().size(), 5u);
+  EXPECT_EQ(links.panelList()[4].href, "d");
+}
+
+TEST_F(ReaderPageLinksTest, TheTappedNoteOpensWithoutAChapterList) {
+  EXPECT_EQ(links.buildPanelList(3, "x"), 0);
+  EXPECT_EQ(links.panelList()[0].href, "x");
+  takeLinkedPage();
+  EXPECT_EQ(links.buildPanelList(3, "notes.xhtml#a"), 0);
+  EXPECT_EQ(links.panelList().size(), 1u);
+  ESP.maxAlloc = 1024;
+  EXPECT_EQ(links.buildPanelList(3, "notes.xhtml#a"), -1);
 }
 
 }  // namespace

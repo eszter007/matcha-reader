@@ -168,7 +168,7 @@ void ChapterHtmlSlimParser::applyFontVariantToEntry(StyleStackEntry& entry, cons
 
 void ChapterHtmlSlimParser::applyVerticalAlignToEntry(StyleStackEntry& entry, const CssStyle& css) {
   if (!css.hasVerticalAlign()) return;
-  if (css.verticalAlign == CssVerticalAlign::Super) {
+  if (cssIsSuperscript(css)) {
     entry.hasSup = true;
     entry.sup = true;
   } else if (css.verticalAlign == CssVerticalAlign::Sub) {
@@ -1003,6 +1003,7 @@ void ChapterHtmlSlimParser::closeBoxBlock() {
 }
 
 void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
+  lineHasPrint = false;
   nextWordContinues = false;  // New block = new paragraph, no continuation
   if (currentTextBlock) {
     // already have a text block running and it is empty - just reuse it
@@ -1644,6 +1645,7 @@ void ChapterHtmlSlimParser::startTableCell(const char* name, const char** atts, 
     tableCellBlockStyle.isRtl = cssStyle.direction == CssTextDirection::Rtl;
   }
 
+  lineHasPrint = false;
   currentTextBlock = makeUniqueNoThrow<ParsedText>(hyphenationEnabled, focusReadingEnabled, tableCellBlockStyle,
                                                    paragraphIndentSpaces);
   if (!currentTextBlock) {
@@ -1690,6 +1692,7 @@ bool ChapterHtmlSlimParser::startTableTag(const char* name, const char** atts, c
 
   if (table.isOpen() && table.inCell() && isHeaderOrBlock(name)) {
     // Collapse block markup inside a cell to a word boundary.
+    lineHasPrint = false;
     if (partWordBufferIndex > 0) {
       flushPartWordBuffer();
     }
@@ -2231,6 +2234,7 @@ void ChapterHtmlSlimParser::startImage(const char** atts, const TagAttributes& t
   // append replacement text to the current word instead (see
   // gaijiReplacementText for the alt/filename/geta-mark order).
   if (parser_rules::isGaiji(atts)) {
+    lineHasPrint = true;
     const std::string repl = gaijiReplacementText(src, alt);
     for (const char c : repl) {
       if (partWordBufferIndex < MAX_WORD_SIZE) {
@@ -2321,6 +2325,7 @@ bool ChapterHtmlSlimParser::startInternalLink(const char** atts, const CssStyle&
   }
 
   flushWordBeforeInline();
+  noteLink.open(atts, !lineHasPrint);
   insideFootnoteLink = true;
   footnoteLinkDepth = reader_.depth();
   currentFootnoteLinkId = currentTextBlock ? currentTextBlock->addLinkTarget(href) : 0;
@@ -2337,15 +2342,7 @@ bool ChapterHtmlSlimParser::startInternalLink(const char** atts, const CssStyle&
   // superscript via a class on the <a> itself (.apnb { vertical-align: 70% }) -- the early
   // return below otherwise skips the generic inline-CSS path entirely and the reference
   // rendered as a full-size digit on the baseline.
-  if (cssStyle.hasVerticalAlign()) {
-    if (cssStyle.verticalAlign == CssVerticalAlign::Super) {
-      entry.hasSup = true;
-      entry.sup = true;
-    } else if (cssStyle.verticalAlign == CssVerticalAlign::Sub) {
-      entry.hasSub = true;
-      entry.sub = true;
-    }
-  }
+  applyVerticalAlignToEntry(entry, cssStyle);
   if (cssStyle.hasFontWeight()) {
     entry.hasBold = true;
     entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
@@ -2844,8 +2841,11 @@ void ChapterHtmlSlimParser::text(const std::string_view text, const uint32_t off
     wordsExtractedInBlock = 0;
   }
 
+  lineHasPrint = lineHasPrint || epub_link::printsText(text);
+
   // Collect footnote link display text (for the number label).
   if (insideFootnoteLink) {
+    noteLink.addText(s, len, effectiveSup);
     currentFootnoteLinkTextLen = epub_link::appendLabel(currentFootnote.number, currentFootnoteLinkTextLen, s, len);
   }
 
@@ -3164,6 +3164,10 @@ void ChapterHtmlSlimParser::closeElement(const char* name, const bool leftOut) {
   // Closing a footnote link — create entry from collected text and href
   if (insideFootnoteLink && reader_.depth() == footnoteLinkDepth) {
     epub_link::trimLabel(currentFootnote.number);
+    if (currentTextBlock && noteLink.isNote(currentFootnote.href, currentFootnote.number)) {
+      currentTextBlock->markNoteLink(currentFootnoteLinkId);
+    }
+    if (noteLink.isWayBack(currentFootnote.href, currentFootnote.number)) lineHasPrint = false;
     if (currentFootnote.number[0] != '\0' && !currentFootnote.href.empty()) {
       FootnoteEntry entry;
       strncpy(entry.number, currentFootnote.number, sizeof(entry.number) - 1);
@@ -3553,7 +3557,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
       top = std::min<int>(top, line->wordPlacement(renderer, placed, w).top);
     }
     if (!currentPage->addLink(link.href, static_cast<int16_t>(xOffset + link.x), static_cast<int16_t>(top), link.width,
-                              static_cast<int16_t>(linkBottom - top))) {
+                              static_cast<int16_t>(linkBottom - top), link.note)) {
       LOG_DBG("EHP", "Dropped page link: %.48s", link.href);
     }
   }
