@@ -86,7 +86,9 @@ TEST_F(GfxRendererScaledTest, LetterSpacingGrowsWithTheScale) {
 TEST_F(GfxRendererScaledTest, PhysicalScopeDrawsPanelPixelsAndEnds) {
   {
     const GfxRenderer::PhysicalScope outer(renderer);
-    { const GfxRenderer::PhysicalScope inner(renderer); }
+    {
+      const GfxRenderer::PhysicalScope inner(renderer);
+    }
     renderer.fillRect(20, 40, 100, 60);  // still in panel pixels after the inner one ended
   }
   EXPECT_EQ(ink().width(), 100);
