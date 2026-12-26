@@ -15,8 +15,9 @@
 
 struct LanguageEntry;
 
-// Reader text settings for one text profile, under a live preview: Font and Size rows, then the
-// Layout and Style rows under their headings. Font and Size open a popup of their choices.
+// Reader text settings for one text profile, under a live preview: Font, Fallback Font (with Book
+// Font) and Size rows, then the Layout and Style rows under their headings. The first rows open a
+// popup of their choices.
 class TextSettingsActivity final : public UiListActivity {
  public:
   // One row of the family list. Public so the list-position helper in the .cpp can
@@ -69,8 +70,9 @@ class TextSettingsActivity final : public UiListActivity {
   enum class StyleRow { FocusReading, ReadingGuidelines, Hyphenation, EmbeddedStyle, AntiAliasing, Count };
   // The rows before Layout.
   static constexpr int FONT_ROW = 0;
-  static constexpr int SIZE_ROW = 1;
-  static constexpr int LAYOUT_FIRST_ROW = 2;
+  static constexpr int FALLBACK_ROW = 1;  // only where hasFallbackRow()
+  int sizeRow() const { return hasFallbackRow() ? 2 : 1; }
+  int layoutFirstRow() const { return sizeRow() + 1; }
 
   // --- UiListActivity contract ---
   int listCount() const override;
@@ -80,7 +82,10 @@ class TextSettingsActivity final : public UiListActivity {
   void drawFooter() override;
   bool handleCustomInput() override;
 
-  void applyFamily(int listIndex);
+  void showFontPopup(bool asFallback);
+  void openManageFonts();
+  // asFallback: Book Font stays selected and the family is the one used where the book ships no font.
+  void applyFamily(int listIndex, bool asFallback);
   void applySize(int listIndex);
   // Repopulates sizes_ (and currentSizeIndex_) from the active family's
   // installed point sizes. Call after any family change.
@@ -124,7 +129,11 @@ class TextSettingsActivity final : public UiListActivity {
   void rebuildFamilyList();
   // Position in fonts_ of the row that is selected in SETTINGS.
   int selectedFontRow() const;
+  // Position in fonts_ of the selected family, also while Book Font is selected.
+  int familyRow() const;
   bool hasBookFontRow() const;
+  // Fallback Font is shown under Font while Book Font is selected.
+  bool hasFallbackRow() const;
 
   const CrossPointSettings::TextProfileId profile_;
   // Script of the book these settings apply to (the profile's script outside a book). CJK books
