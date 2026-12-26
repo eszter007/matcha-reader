@@ -168,6 +168,7 @@ bool EpubReaderTranslationActivity::saveBackground(const GfxRenderer& renderer) 
 }
 
 bool EpubReaderTranslationActivity::restoreBackground(const GfxRenderer& renderer) {
+  renderer.clearScreen();  // drops the gray levels of the screen before too
   HalFile file;
   if (!Storage.openFileForRead("XLAT", backgroundPath().c_str(), file)) return false;
   const size_t size = renderer.getBufferSize();

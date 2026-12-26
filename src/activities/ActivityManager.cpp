@@ -130,7 +130,14 @@ void ActivityManager::renderTaskLoop() {
       display.setInverted(SETTINGS.screenInverted != 0);
       syncGlyphSlab();
       const uint32_t renderingVisit = screenVisit;
+#if CROSSPOINT_GRAY_UI
+      // Frames this render shows go out as 16-level images.
+      const bool grayFrame = currentActivity->wantsGrayFrame() && renderer.beginGrayFrame();
+#endif
       currentActivity->render(std::move(lock));
+#if CROSSPOINT_GRAY_UI
+      if (grayFrame) renderer.endGrayFrame();
+#endif
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
@@ -277,6 +284,7 @@ void ActivityManager::loop() {
         continue;
       }
 
+      mappedInput.discardBufferedTouch();
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
@@ -328,6 +336,7 @@ void ActivityManager::loop() {
         // The parent's header back rect must not route taps on the pushed screen.
         HeaderBackTapTarget::clear();
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
+        mappedInput.discardBufferedTouch();
         ++screenVisit;
         pendingAction = PendingAction::None;
         currentActivity = std::move(pendingActivity);
@@ -367,6 +376,7 @@ void ActivityManager::loop() {
         HeaderBackTapTarget::clear();
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
       }
+      mappedInput.discardBufferedTouch();
       ++screenVisit;
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
@@ -411,6 +421,7 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     pendingAction = PendingAction::Replace;
   } else {
     // No current activity, safe to launch immediately
+    mappedInput.discardBufferedTouch();
     currentActivity = std::move(newActivity);
     currentActivity->onEnter();
   }
@@ -576,10 +587,13 @@ bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
   return true;
 }
 
-void ActivityManager::goToSleep(bool fromTimeout) {
-  replaceActivity(std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout));
+bool ActivityManager::goToSleep(bool fromTimeout) {
+  auto sleep = std::make_unique<SleepActivity>(renderer, mappedInput, fromTimeout);
+  auto* screen = sleep.get();
+  replaceActivity(std::move(sleep));
   if (pendingAction == PendingAction::Replace) pendingAction = PendingAction::ReplaceForSleep;
   loop();  // Important: sleep screen must be rendered immediately, the caller will go to sleep right after this returns
+  return currentActivity.get() == screen && !screen->drewGray16Image;
 }
 
 void ActivityManager::goToBoot() { replaceActivity(std::make_unique<BootActivity>(renderer, mappedInput)); }
@@ -621,6 +635,10 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
 #endif
 
   if (initialMenuItem == HomeMenuItem::NONE && currentActivity) initialMenuItem = homeItemFor(currentActivity->kind());
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Settings is drawn in grays there, and a fast refresh keeps their traces.
+  if (BoardConfig::isMetalioEInk4Plus() && initialMenuItem == HomeMenuItem::SETTINGS_MENU) cleanInitialRefresh = true;
+#endif
   // Leaving a reader cleans on every board (upstream does so on the EEGO A4 alone: its gray page
   // ghosts in Home's dithered areas after a fast refresh).
   replaceActivity(

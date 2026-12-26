@@ -438,9 +438,9 @@ void enterDeepSleep(const bool fromTimeout) {
   // the clock ticking; this covers the power-loss case.
   halClock.persistSystemTime();
 
-  activityManager.goToSleep(fromTimeout);
+  const bool canSaveSleepFrame = activityManager.goToSleep(fromTimeout);
 
-  if (isQuickResumeSleep) {
+  if (canSaveSleepFrame && isQuickResumeSleep) {
     saveSleepFrameBuffer();
   } else if (Storage.exists(SLEEP_FRAME_FILE)) {
     // A stale Quick Resume frame must not replace the selected sleep screen during wake.

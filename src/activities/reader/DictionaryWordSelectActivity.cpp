@@ -629,7 +629,8 @@ bool DictionaryWordSelectActivity::drawHighlightWithSnapshot() {
     hw = right - hx;
     hh = bottom - hy;
   }
-  if (!partner && snapshot && hw > 0 && hh > 0) {
+  // The region holds no gray levels: in a gray frame every move repaints the page.
+  if (!partner && snapshot && hw > 0 && hh > 0 && !renderer.grayFrameActive()) {
     saved = renderer.readFramebufferRegion(hx, hy, hw, hh, snapshot.get(), SNAPSHOT_CAPACITY) > 0;
   }
   snapshotX = static_cast<int16_t>(hx);

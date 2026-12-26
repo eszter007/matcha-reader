@@ -165,10 +165,14 @@ Rect UITheme::getHeaderRect(const GfxRenderer& renderer, bool hasFrontButtonHint
               safe.width + renderer.getScreenWidth() - content.width, metrics.headerHeight};
 }
 
+int UITheme::coverThumbPixels(const int coverHeight) {
+  return static_cast<int>(lroundf(static_cast<float>(coverHeight) * HalDisplay::UI_SCALE));
+}
+
 std::string UITheme::getCoverThumbPath(std::string coverBmpPath, int coverHeight) {
   size_t pos = coverBmpPath.find("[HEIGHT]", 0);
   if (pos != std::string::npos) {
-    coverBmpPath.replace(pos, 8, std::to_string(coverHeight));
+    coverBmpPath.replace(pos, 8, std::to_string(coverThumbPixels(coverHeight)));
   }
   return coverBmpPath;
 }
@@ -220,21 +224,24 @@ bool UITheme::drawCoverThumbFilled(GfxRenderer& renderer, const std::string& cov
 
   if (FsHelpers::hasJpgExtension(coverThumbPath) || FsHelpers::hasPngExtension(coverThumbPath)) {
     if (!allowRawDecode) return false;
+    int pixelX = x, pixelY = y, pixelWidth = boxWidth, pixelHeight = boxHeight;
+    renderer.physicalRect(pixelX, pixelY, pixelWidth, pixelHeight);
+    const GfxRenderer::PhysicalScope physical(renderer);
     ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(coverThumbPath);
     if (!decoder) return false;
     ImageDimensions dims = {0, 0};
     if (!decoder->getDimensions(coverThumbPath, dims) || dims.width <= 0 || dims.height <= 0) return false;
     RenderConfig config;
-    config.x = x;
-    config.y = y;
-    config.maxWidth = boxWidth;
-    config.maxHeight = boxHeight;
+    config.x = pixelX;
+    config.y = pixelY;
+    config.maxWidth = pixelWidth;
+    config.maxHeight = pixelHeight;
     config.useGrayscale = false;
     config.useDithering = true;
     config.lightenBy = COVER_RAW_LIGHTEN;
     config.fillCrop = true;
-    config.cropWidth = boxWidth;
-    config.cropHeight = boxHeight;
+    config.cropWidth = pixelWidth;
+    config.cropHeight = pixelHeight;
     return decoder->decodeToFramebuffer(coverThumbPath, renderer, config);
   }
 
@@ -356,6 +363,8 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
     config.y = y;
     config.maxWidth = drawWidth;
     config.maxHeight = coverHeight;
+    renderer.physicalRect(config.x, config.y, config.maxWidth, config.maxHeight);
+    const GfxRenderer::PhysicalScope physical(renderer);
     config.useGrayscale = false;
     config.useDithering = true;
     config.lightenBy = COVER_RAW_LIGHTEN;
@@ -368,7 +377,7 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
   if (!openCoverThumb(coverThumbPath, file, cached, cachedSize)) return 0;
   Bitmap bitmap = cached ? Bitmap(cached, cachedSize) : Bitmap(file);
   if (bitmap.parseHeaders() != BmpReaderError::Ok) return 0;
-  const int drawWidth = (boxWidth > 0) ? boxWidth : bitmap.getWidth();
+  const int drawWidth = (boxWidth > 0) ? boxWidth : renderer.bitmapWidth(bitmap);
   if (!renderer.drawBitmap(bitmap, x, y, drawWidth, coverHeight, cropX, cropY, /*allowUpscale=*/true)) return 0;
   return drawWidth;
 }

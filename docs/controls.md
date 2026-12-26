@@ -9,6 +9,9 @@ options depend on the device.
 - **Front buttons** contains remapping, orientation, Back behavior, and the two
   long-press settings at the bottom.
 - **Side buttons** contains the upper and lower side button actions and page-turn long press.
+  On Metalio E-Ink4-Plus it also contains **Shortcut Button** (Press, Double Press,
+  Long Press), which offers the same actions as Home button gestures. By default,
+  Press is **Confirm** and the other two are **Off**.
 - **Taps and gestures** contains **Touch Reader Controls**, **Tap Zones**, the swipe rows, and
   **Tilt Page Turn** (devices with a motion sensor).
 

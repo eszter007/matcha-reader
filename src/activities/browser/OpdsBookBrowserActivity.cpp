@@ -35,6 +35,7 @@
 #include "components/CatalogScreens.h"
 #include "components/HomeTabBar.h"
 #include "components/UITheme.h"
+#include "components/UiSerifFont.h"
 #include "components/icons/opdsIcons.h"
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
@@ -326,7 +327,7 @@ void OpdsBookBrowserActivity::buildTruncationNotice(UiScreen& screen) {
   if (!message) return;
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Menu font slots can point to SD fonts that allocate scratch memory on every draw.
-  constexpr int noticeFont = NOTOSERIF_12_FONT_ID;
+  constexpr int noticeFont = ui_serif::FONT_12;
   const int lineHeight = renderer.getLineHeight(noticeFont);
   const fui::Rect band = screen.takeBottom(static_cast<int16_t>(lineHeight + metrics.verticalSpacing));
   int textWidth = renderer.getTextWidth(noticeFont, message);

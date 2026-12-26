@@ -123,14 +123,14 @@ BmpReaderError Bitmap::parseHeaders() {
   delete fsDitherer;
   fsDitherer = nullptr;
   if (!mem && (!file || !*file)) return BmpReaderError::FileInvalid;
-  if (!srcSeek(0)) return BmpReaderError::SeekStartFailed;
+  if (!srcSeek(baseOffset)) return BmpReaderError::SeekStartFailed;
 
   // --- BMP FILE HEADER ---
   const uint16_t bfType = readLE16();
   if (bfType != 0x4D42) return BmpReaderError::NotBMP;
 
   srcSkip(8);
-  bfOffBits = readLE32();
+  bfOffBits = readLE32() + baseOffset;  // absolute, so every later seek lands in this bitmap
 
   // --- DIB HEADER ---
   const uint32_t biSize = readLE32();
@@ -177,7 +177,7 @@ BmpReaderError Bitmap::parseHeaders() {
 
   for (int i = 0; i < 256; i++) paletteLum[i] = static_cast<uint8_t>(i);
   // The palette follows the DIB header, which is longer than 40 bytes for V4/V5 files.
-  if (colorsUsed > 0 && !srcSeek(14 + biSize)) return BmpReaderError::SeekPixelDataFailed;
+  if (colorsUsed > 0 && !srcSeek(baseOffset + 14 + biSize)) return BmpReaderError::SeekPixelDataFailed;
   if (colorsUsed > 0) {
     for (uint32_t i = 0; i < colorsUsed; i++) {
       uint8_t rgb[4];
@@ -500,4 +500,15 @@ BmpReaderError Bitmap::rewindToData() const {
   if (atkinsonDitherer) atkinsonDitherer->reset();
 
   return BmpReaderError::Ok;
+}
+
+bool Bitmap::lacksGrayCopy(const std::string& path) {
+  HalFile file;
+  if (!Storage.openFileForRead("BMP", path, file)) return false;
+  Bitmap bitmap(file);
+  if (bitmap.parseHeaders() != BmpReaderError::Ok || file.size() < bitmap.dataEnd()) return true;
+  if (bitmap.getBpp() > 2 || Storage.exists((path + ".nogray").c_str())) return false;
+  Bitmap gray(file, false, false, bitmap.dataEnd());
+  return gray.parseHeaders() != BmpReaderError::Ok || gray.getBpp() != 8 || gray.getWidth() != bitmap.getWidth() ||
+         gray.getHeight() != bitmap.getHeight() || file.size() < gray.dataEnd();
 }

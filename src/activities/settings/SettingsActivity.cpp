@@ -98,6 +98,13 @@ void fitValueWidth(const fui::DrawTarget& target, const fui::TextStyle& style, c
 
 bool showOnDevice(const SettingInfo& setting) {
   if (sectionFor(setting) == SettingsSection::End || home_button::isSetting(setting.valuePtr)) return false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (shortcut_button::isSetting(setting.valuePtr)) return false;
+#endif
+  if (setting.valuePtr == &CrossPointSettings::hapticIntensity &&
+      SETTINGS.vibration == CrossPointSettings::VIBRATION_OFF) {
+    return false;
+  }
   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
@@ -256,6 +263,11 @@ void SettingsActivity::rebuildSettings() {
     } else if (controlsGroup == ControlsGroup::Front && canRemapFront) {
       addAction(section, StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons);
     }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (controlsGroup == ControlsGroup::Side) {
+      addAction(section, StrId::STR_SHORTCUT_BUTTON, SettingAction::ShortcutButton);
+    }
+#endif
 #if FREEINK_CAP_TOUCH
     if (controlsGroup == ControlsGroup::Touch && BoardConfig::hasTouch()) {
       addAction(section, StrId::STR_TAP_ZONES, SettingAction::TapZones);

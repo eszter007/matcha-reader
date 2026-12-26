@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "BitmapHelpers.h"
 
@@ -34,8 +35,10 @@ class Bitmap {
  public:
   static const char* errorToString(BmpReaderError err);
 
-  explicit Bitmap(HalFile& file, bool dithering = false, bool originalThresholds = false)
-      : file(&file), dithering(dithering), originalThresholds(originalThresholds) {}
+  // baseOffset: where the bitmap starts in the file (a second bitmap stored
+  // after the first one's pixel data starts at that one's dataEnd()).
+  explicit Bitmap(HalFile& file, bool dithering = false, bool originalThresholds = false, uint32_t baseOffset = 0)
+      : file(&file), dithering(dithering), originalThresholds(originalThresholds), baseOffset(baseOffset) {}
   // A whole BMP file already in memory (the cover cache). `data` must outlive the Bitmap.
   Bitmap(const uint8_t* data, size_t size, bool dithering = false, bool originalThresholds = false)
       : mem(data), memSize(size), dithering(dithering), originalThresholds(originalThresholds) {}
@@ -67,6 +70,14 @@ class Bitmap {
   void setTransparentAsWhite(const bool enabled) { transparentAsWhite = enabled; }
   // Advance past the next row without decoding it (a seek, not a read).
   BmpReaderError skipRow() const;
+  // The file the bitmap is read from, null for one in memory.
+  HalFile* source() const { return file; }
+  // File offset just past the pixel data.
+  uint32_t dataEnd() const { return bfOffBits + static_cast<uint32_t>(rowBytes) * static_cast<uint32_t>(height); }
+  // True when the bitmap at `path` is damaged, or when it is a 1- or 2-bit one
+  // with no complete 8-bit gray copy of the same size after its pixel data and
+  // no "<path>.nogray" marker beside it.
+  static bool lacksGrayCopy(const std::string& path);
   bool hasNativePalette() const { return nativePalette; }
 
  private:
@@ -83,6 +94,7 @@ class Bitmap {
   mutable size_t memPos = 0;
   bool dithering = false;
   bool originalThresholds = false;
+  uint32_t baseOffset = 0;
   int width = 0;
   int height = 0;
   bool topDown = false;

@@ -293,7 +293,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   // Stamps prefetch jobs. loadCurrentPagePanels() bumps it (under RenderLock) on every page change,
   // so a late result never lands in the new page's panelDims or flags.
   std::atomic<uint32_t> pageGeneration{0};
-  // Base (unrotated) logical screen dims for the worker's pure geometry math. Captured ONCE in
+  // Base (unrotated) screen dims in panel pixels, for the worker's pure geometry math. Captured ONCE in
   // onEnter(), right after applyOrientation and before any task can render: the persistent
   // orientation cannot change while this activity is open (settings live in another activity),
   // and transient render-time rotations are always restored under RenderLock -- so reading the
@@ -301,6 +301,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   // that never actually changes. Plain ints, written once single-threaded, read-only afterwards.
   int baseScreenW = 0;
   int baseScreenH = 0;
+  void captureBaseScreen();
 
   MangaPrefetchWorker prefetchWorker{renderer, renderActive_};
   void postPrefetchJob(MangaPrefetchWorker::Job&& job);

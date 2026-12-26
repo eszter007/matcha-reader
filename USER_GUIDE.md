@@ -533,7 +533,8 @@ to that book only.
       - It replaces the **Publisher Fonts** switch. The update selects **Book Font** once, also for books you have
         already opened. If you had picked a font from the SD card and that switch was off, your font stays selected.
         A book you had given its own SD card font keeps it.
-  - **Size**: the font size. Built-in fonts and plain TTF/OTF/TTC files offer 12, 14, 16 and 18 pt. A `.cpfont`
+  - **Size**: the font size. Built-in fonts offer 12, 14, 16 and 18 pt. Plain TTF/OTF/TTC files offer every
+    whole size from 8 to 22 pt (up to 33 pt on the Metalio E-Ink4-Plus). A `.cpfont`
     family offers the sizes installed for it. When **Noto Sans** on your card consists only of Chinese or Japanese
     versions, a book offers the sizes of the version it uses, e.g. `NotoSansSC` for a simplified-Chinese book.
   - **LAYOUT**:
@@ -673,7 +674,7 @@ The rows are grouped by the control they change. Each one is described further d
 - **Front buttons** (button devices): **Remap Front Buttons**, **Orient Front Buttons**, **Short Back to File
   Browser**, **Page turn long press** and **Menu long press**.
 - **Side buttons**: **Upper Side Button in Reader**, **Lower Side Button in Reader** and **Page turn long press**.
-  **Page turn long press** is the same setting in both groups.
+  **Page turn long press** is the same setting in both groups. The Metalio E-Ink4-Plus has **Shortcut Button** here too.
 - **Taps and gestures**: **Touch Reader Controls**, **Tap Zones**, the swipe rows,
   **Edge Swipes for Light** (touch devices with a frontlight) and **Tilt Page Turn** (devices with a motion sensor,
   e.g. the X3).
@@ -688,7 +689,8 @@ The rows are grouped by the control they change. Each one is described further d
   - **Off**
   - A touch that does nothing, such as a tap on the tab you are already in, stays silent.
 
-- **Haptic Intensity**: **Low**, **Medium** or **High** (default).
+- **Haptic Intensity**: **Low**, **Medium** or **High** (default). In Settings, the row shows only while **Haptic
+  Feedback** is on.
 
 - **Orient Front Buttons** (on by default, button devices): Arrow buttons follow the direction you see on screen when
   you turn the device, and their hints change to match. In landscape the front buttons move up and down and the side
@@ -724,6 +726,14 @@ The rows are grouped by the control they change. Each one is described further d
   do. Each can be **Off**, **Home**, **Page Turn**, **Refresh Screen**, **Links and footnotes**,
   **Confirm**, **KOSync**, **Bookmark**, **Dictionary**, **Reader Menu**, **Toggle Frontlight**, **Create
   Clipping**, **Sync Insights & Clock**, **Sync Clock** or **Browse Files**. A tap is **Home** by default.
+
+- **Shortcut Button** (Metalio E-Ink4-Plus): What **Press**, **Double Press** and **Long Press** of the shortcut
+  button do. The choices are the same as for the Home key. By default, **Press** is **Confirm** and the
+  other two are **Off**.
+
+- **Pinch to change the font size** (Metalio E-Ink4-Plus, no setting of its own): With **Touch Reader Controls** on,
+  spread two fingers apart on an EPUB page for the next larger size, or pinch them together for the next smaller one.
+  This changes the size for the open book only, like **Size** in the **Text** panel.
 
 - **Page turn long press**: What holding a page-turn button does.
   - **Off** (default): nothing extra.
@@ -1177,7 +1187,7 @@ Fonts come in `.cpfont` files, one file per size. You can convert any TTF or OTF
 
 **Ways to install a font**
 
-1. **Download on the device (easiest):** Go to **Settings → Reader → Text Settings**, pick a profile, open **Font**, scroll to the bottom of the list and select **Manage Fonts**. Pick a font family to download it over Wi-Fi. If the download stops or you cancel it, the sizes that are complete stay on the card. If at least one is complete, the family shows **Update**: select it to download the missing sizes. To delete a family, including a partly downloaded one, select it and hold **Confirm** for one second (on a touch device, long-press its row), then choose **Confirm** in the dialog. Every text profile that used it as reading font, and **UI Font** if it was selected there, go back to the built-in font. On boards with PSRAM, each row says the format, `cpfont, 8-18 pt` or `TTF, any size`, and the download size of a family that is not on the card yet. On those boards the list also offers TrueType families from Google Fonts, with names that end in `-TTF` (for example `Literata-TTF`, `NotoSerifJP-TTF`, `ZenOldMincho-TTF`, `NotoSansKR-TTF`). They work at every reader size from 8 to 22 pt, as reading font and as **UI Font**, and need from under 1 MB (Latin) to 24 MB (Chinese serif) each. **Download All** and **Update All** do not include them. On those boards the list also shows fonts you copied to the card yourself, and you can delete them the same way. For which to choose for Japanese and Chinese, see [docs/sd-card-fonts.md](./docs/sd-card-fonts.md#truetype-families-from-google-fonts).
+1. **Download on the device (easiest):** Go to **Settings → Reader → Text Settings**, pick a profile, open **Font**, scroll to the bottom of the list and select **Manage Fonts**. Pick a font family to download it over Wi-Fi. If the download stops or you cancel it, the sizes that are complete stay on the card. If at least one is complete, the family shows **Update**: select it to download the missing sizes. To delete a family, including a partly downloaded one, select it and hold **Confirm** for one second (on a touch device, long-press its row), then choose **Confirm** in the dialog. Every text profile that used it as reading font, and **UI Font** if it was selected there, go back to the built-in font. On boards with PSRAM, each row says the format, `cpfont, 8-18 pt` or `TTF, any size`, and the download size of a family that is not on the card yet. On those boards the list also offers TrueType families from Google Fonts, with names that end in `-TTF` (for example `Literata-TTF`, `NotoSerifJP-TTF`, `ZenOldMincho-TTF`, `NotoSansKR-TTF`). They work at every reader size from 8 to 22 pt (33 pt on the Metalio E-Ink4-Plus), as reading font and as **UI Font**, and need from under 1 MB (Latin) to 24 MB (Chinese serif) each. **Download All** and **Update All** do not include them. On those boards the list also shows fonts you copied to the card yourself, and you can delete them the same way. For which to choose for Japanese and Chinese, see [docs/sd-card-fonts.md](./docs/sd-card-fonts.md#truetype-families-from-google-fonts).
 2. **Upload from a browser:** In **File Transfer** mode, open the device's web page and use the **Fonts** tab. It takes `.cpfont` files, and on boards with PSRAM also `.ttf` and `.otf`. Choose the folder that holds the family's files. For `.ttc` files, copy them to the card instead (item 3).
 3. **Copy to the SD card:** Put each font in its own folder inside `/.fonts/` (or `/fonts/`), named like this: `.fonts/<Family>/<Family>_<size>.cpfont`, e.g. `.fonts/NotoSansSC/NotoSansSC_16.cpfont`. Ready-made `.cpfont` families are in the [crosspoint-fonts repository](https://github.com/crosspoint-reader/crosspoint-fonts).
 

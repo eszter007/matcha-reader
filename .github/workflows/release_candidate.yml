@@ -27,12 +27,23 @@ jobs:
             asset: firmware-papermono.bin
           - pio_env: metalio_eink4-gh_release_rc
             asset: firmware-metalio_eink4.bin
+          - pio_env: metalio_eink4_plus-gh_release_rc
+            asset: firmware-metalio_eink4_plus.bin
           - pio_env: eego_a4-gh_release_rc
             asset: firmware-eego_a4.bin
           - pio_env: picco-gh_release_rc
             asset: firmware-picco.bin
           - pio_env: onepage-gh_release_rc
             asset: firmware-onepage.bin
+          - pio_env: m5paper_v11-gh_release_rc
+            asset: firmware-m5paper_v11.bin
+          - pio_env: lilygo_t5s3-gh_release_rc
+            asset: firmware-lilygo_t5s3.bin
+          - pio_env: papers3-gh_release_rc
+            asset: firmware-papers3.bin
+    env:
+      # The ESP32-S31 platform asks for Core >= 6.2.0 and reads 6.2.0.post1 as older than that.
+      PIO_CORE_VERSION: ${{ startsWith(matrix.pio_env, 'metalio_eink4_plus') && '6.2.0' || '6.2.0.post1' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -53,7 +64,7 @@ jobs:
 
       - name: Install PlatformIO Core
         run: |
-          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.post1.zip
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v${PIO_CORE_VERSION}.zip
           # platform-espressif32's builder/main.py imports these unconditionally; its own
           # penv bootstrap (builder/penv_setup.py) is supposed to install them automatically
           # but isn't picking them up reliably in this runner image, so pin them explicitly.
@@ -66,8 +77,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio620s4111-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
-          restore-keys: pio620s4111-${{ runner.os }}-
+          key: pio620s4111-${{ runner.os }}-${{ matrix.pio_env }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio620s4111-${{ runner.os }}-${{ matrix.pio_env }}-
 
       - name: Validate RC label
         env:
@@ -96,7 +107,7 @@ jobs:
           pio pkg install -e ${{ matrix.pio_env }}
           penv_python="$HOME/.platformio/penv/bin/python"
           test -x "$penv_python" || { echo "No penv Python at $penv_python"; exit 1; }
-          uv pip install --python "$penv_python" "pioarduino==6.2.0.post1"
+          uv pip install --python "$penv_python" "pioarduino==${PIO_CORE_VERSION}"
           "$penv_python" -c "import platformio; print('penv Core', platformio.VERSION)"
 
       - name: Build CrossPoint Release Candidate

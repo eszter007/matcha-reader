@@ -313,7 +313,16 @@ static void convertScanlineToGray(const PngDecodeContext& ctx, uint8_t* grayRow)
 
 bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpOut, int targetWidth, int targetHeight,
                                                    bool oneBit, bool crop, bool originalThresholds,
-                                                   BmpConvertCancelFn shouldCancel, void* cancelCtx) {
+                                                   BmpConvertCancelFn shouldCancel, void* cancelCtx,
+                                                   bool gray8Requested, bool* outUnsupported) {
+  if (outUnsupported) *outUnsupported = false;
+  // 8-bit output is used only for the gray copies stored after sleep covers, on gray-UI builds.
+#if CROSSPOINT_GRAY_UI
+  const bool gray8 = gray8Requested;
+#else
+  (void)gray8Requested;
+  constexpr bool gray8 = false;
+#endif
   LOG_DBG("PNG", "Converting PNG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
   // Verify PNG signature
@@ -352,11 +361,13 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
 
   if (compression != 0 || filter != 0) {
     LOG_ERR("PNG", "Unsupported compression/filter method");
+    if (outUnsupported) *outUnsupported = true;
     return false;
   }
 
   if (interlace != 0) {
     LOG_ERR("PNG", "Interlaced PNGs not supported");
+    if (outUnsupported) *outUnsupported = true;
     return false;
   }
 
@@ -366,6 +377,7 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
 
   if (width > MAX_IMAGE_WIDTH || height > MAX_IMAGE_HEIGHT || width == 0 || height == 0) {
     LOG_ERR("PNG", "Image too large or zero (%ux%u)", width, height);
+    if (outUnsupported) *outUnsupported = true;
     return false;
   }
 
@@ -496,7 +508,7 @@ bool PngToBmpConverter::pngFileToBmpStreamInternal(HalFile& pngFile, Print& bmpO
           targetHeight);
 
   BmpStreamWriter output;
-  if (!output.begin(bmpOut, layout.width, layout.height, oneBit, originalThresholds)) return false;
+  if (!output.begin(bmpOut, layout.width, layout.height, oneBit, originalThresholds, gray8)) return false;
 
   GrayRowScaler scaler;
   if (!scaler.begin(layout.sourceWidth, layout.sourceHeight, output)) return false;
@@ -555,4 +567,12 @@ bool PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(HalFile& pngFile, Print& 
   // originalThresholds=false: the 1-bit path keeps the dither thresholds it has always used.
   return pngFileToBmpStreamInternal(pngFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true, false, shouldCancel,
                                     cancelCtx);
+}
+
+// The 8-bit grayscale twin of pngFileToBmpStream: same size and crop
+bool PngToBmpConverter::pngFileToGray8BmpStream(HalFile& pngFile, Print& bmpOut, bool crop, bool* outUnsupported) {
+  const int targetWidth = display.getDisplayHeight();
+  const int targetHeight = display.getDisplayWidth();
+  return pngFileToBmpStreamInternal(pngFile, bmpOut, targetWidth, targetHeight, false, crop, false, nullptr, nullptr,
+                                    true, outUnsupported);
 }

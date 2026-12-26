@@ -289,7 +289,9 @@ namespace {
 // v140: a line of a heading or a table is marked (TextBlock flags bit 3): it gets no reading guideline.
 // v143: a page link ends with a byte that is 1 for a reference to a footnote. Small text with vertical-align: top or
 //       text-top is superscript. The file starts with a state byte, and the version is the first header value.
-constexpr uint8_t SECTION_FILE_VERSION = 143;
+// v144: an anchor is saved with the page its text is on, also inside a long paragraph and for lines moved to the next
+//       page. Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 144;
 // The first byte of the file. Up to v140 it held the version, or 282 minus the version for a stopped build, which took
 // every value but these three: a file of that time is never read as one of these.
 // Cut off: patched to one of the others as the last step of a build, so an unfinished file is never taken for a whole
@@ -720,7 +722,8 @@ bool Section::hasHtmlCache() const {
 std::optional<uint16_t> Section::findAnchorDuringBuild(const std::string& anchor) const {
   if (!build_ || !build_->parser) return std::nullopt;
   for (const auto& [key, page] : build_->parser->getAnchors()) {
-    if (key == anchor) return page;
+    // A page that is still open can hand its last lines, and their anchors, to the next one.
+    if (key == anchor && page < builtPageCount_) return page;
   }
   return std::nullopt;
 }
@@ -737,6 +740,7 @@ void Section::findAnchorPages(const std::vector<std::string>& anchors, std::vect
   if (build_ && build_->parser) {
     for (const auto& [id, page] : build_->parser->getAnchors()) {
       if (unresolved == 0) return;
+      if (page >= builtPageCount_) continue;
       unresolved = anchor_table::resolve(id, page, anchors, pages, -1);
     }
   }
