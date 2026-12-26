@@ -162,7 +162,7 @@ profile. Checked-in environments include:
 | LilyGo T5 S3 | `lilygo_t5s3` | ESP32-S3 |
 | M5Stack PaperS3 | `papers3` | ESP32-S3 |
 
-The last four are not in Matcha's releases; CI builds M5Paper, LilyGo and PaperS3, but not Waveshare.
+Every board except Waveshare is in Matcha's releases and is built by CI.
 M5Paper is close to the classic ESP32's limit of about 3.2 MB of code. It is built without Bluetooth and
 without debug-level logs (info and error logs still print). It needs chip revision 3, which M5Paper v1.1 has:
 the build leaves out the compiler workaround for a PSRAM bug in older chips, and those refuse the firmware.

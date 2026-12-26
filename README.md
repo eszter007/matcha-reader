@@ -11,7 +11,7 @@ It includes everything in upstream CrossPoint. You can try it in the [simulator]
   <img src="docs/images/screenshots/insights.png" width="200" alt="Reading insights, split by language">
 </p>
 
-**Runs on:** Xteink X4, X3, X4 Pro and X4 Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio 3.97", EEGO A4 (both variants), BOOX Picco, OnePage Reader.
+**Runs on:** Xteink X4, X3, X4 Pro and X4 Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio 3.97", EEGO A4 (both variants), BOOX Picco, OnePage Reader, M5Paper v1.1, LilyGo T5 S3, M5Stack PaperS3.
 
 This page is the short version. How to use everything is in the [User Guide](USER_GUIDE.md).
 
@@ -186,7 +186,13 @@ Files go onto the SD card with a card reader or over Wi-Fi from the device's **F
    | X4 Pro | `x4pro-firmware.bin` |
    | Sticky | `sticky-firmware.bin` |
    | Papermono | `papermono-firmware.bin` |
+   | Metalio 3.97" | `metalio_eink4-firmware.bin` |
+   | EEGO A4 | `eego_a4-firmware.bin` |
    | BOOX Picco | `picco-firmware.bin` |
+   | OnePage | `onepage-firmware.bin` |
+   | M5Paper v1.1 (from 3.0.0) | `m5paper-firmware.bin` |
+   | LilyGo T5 S3 (from 3.0.0) | `lilygo-firmware.bin` |
+   | M5Stack PaperS3 (from 3.0.0) | `papers3-firmware.bin` |
 
 2. Connect the device by USB-C and wake it.
 3. Open the [CrossPoint flash tool](https://crosspointreader.com/#flash-tools), select your device, click **Custom .bin** and choose the file.
