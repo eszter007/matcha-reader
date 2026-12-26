@@ -35,6 +35,12 @@ jobs:
             asset: firmware-picco.bin
           - pio_env: onepage-gh_release_rc
             asset: firmware-onepage.bin
+          - pio_env: m5paper_v11-gh_release_rc
+            asset: firmware-m5paper_v11.bin
+          - pio_env: lilygo_t5s3-gh_release_rc
+            asset: firmware-lilygo_t5s3.bin
+          - pio_env: papers3-gh_release_rc
+            asset: firmware-papers3.bin
     env:
       # The ESP32-S31 platform asks for Core >= 6.2.0 and reads 6.2.0.post1 as older than that.
       PIO_CORE_VERSION: ${{ startsWith(matrix.pio_env, 'metalio_eink4_plus') && '6.2.0' || '6.2.0.post1' }}
