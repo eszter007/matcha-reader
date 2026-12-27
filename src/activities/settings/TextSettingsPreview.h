@@ -41,8 +41,8 @@ struct PreviewLayout {
 // A second paragraph in another font, drawn in place of the repeated sample.
 struct PreviewSecond {
   PreviewLayout& layout;
-  int fontId;
-  const char* sample;
+  int fontId = 0;
+  const char* sample = nullptr;
 };
 
 // Draws the sample-text pane via the reader engine, reusing layout across redraws.

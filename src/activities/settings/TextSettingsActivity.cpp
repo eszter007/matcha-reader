@@ -256,7 +256,7 @@ int TextSettingsActivity::familyRow() const {
 bool TextSettingsActivity::hasFallbackRow() const { return hasBookFontRow() && SETTINGS.bookFontSelected(); }
 
 bool TextSettingsActivity::hasGothicSection() const {
-  return CROSSPOINT_VECTOR_FONTS && profile_ == CrossPointSettings::TextProfileId::Japanese;
+  return profile_ == CrossPointSettings::TextProfileId::Japanese && CrossPointSettings::bookFontAvailable();
 }
 
 bool TextSettingsActivity::gothicOn() const {
