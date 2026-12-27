@@ -117,18 +117,18 @@ inline constexpr Family FAMILIES[] = {
     {"Inter-TTF", "Clear interface sans", "latin,cyrillic,greek", 18, 3},  // Inter, 1.7 MB
     {"NotoSans-TTF", "Noto sans, wide Latin coverage", "latin,cyrillic,greek", 21, 3},  // Noto Sans, 4.2 MB
     {"NotoSerif-TTF", "Noto serif, wide Latin coverage", "latin,cyrillic,greek", 24, 3},  // Noto Serif, 4.1 MB
-    {"NotoSansJP-TTF", "Japanese gothic (sans)", "japanese,latin", 27, 2},  // Noto Sans JP, 9.1 MB
+    {"NotoSansJP-TTF", "Japanese gothic (sans)", "japanese,latin", 27, 2, true},  // Noto Sans JP, 9.1 MB
     {"NotoSerifJP-TTF", "Japanese mincho (serif)", "japanese,latin", 29, 2},  // Noto Serif JP, 12.9 MB
     {"ZenOldMincho-TTF", "Japanese old style mincho", "japanese,latin", 31, 3},  // Zen Old Mincho, 10.4 MB
-    {"ZenMaruGothic-TTF", "Japanese rounded gothic", "japanese,latin", 34, 3},  // Zen Maru Gothic, 7.3 MB
+    {"ZenMaruGothic-TTF", "Japanese rounded gothic", "japanese,latin", 34, 3, true},  // Zen Maru Gothic, 7.3 MB
     {"KleeOne-TTF", "Japanese pen script", "japanese,latin", 37, 3},  // Klee One, 16.8 MB
     {"KleeOneSemiBold-TTF", "Japanese textbook style, thicker", "japanese,latin", 40, 2},  // Klee One, 8.5 MB
-    {"MPlus1p-TTF", "Japanese gothic, light files", "japanese,latin", 42, 3},  // M PLUS 1p, 3.4 MB
+    {"MPlus1p-TTF", "Japanese gothic, light files", "japanese,latin", 42, 3, true},  // M PLUS 1p, 3.4 MB
     {"ShipporiMincho-TTF", "Japanese mincho for books", "japanese,latin", 45, 3},  // Shippori Mincho, 16.4 MB
     {"BIZUDMincho-TTF", "Easy to read mincho by Morisawa", "japanese,latin", 48, 3},  // BIZ UDMincho, 12.7 MB
-    {"BIZUDGothic-TTF", "Easy to read gothic by Morisawa", "japanese,latin", 51, 3},  // BIZ UDGothic, 8.9 MB
+    {"BIZUDGothic-TTF", "Easy to read gothic by Morisawa", "japanese,latin", 51, 3, true},  // BIZ UDGothic, 8.9 MB
     {"KaiseiTokumin-TTF", "Japanese mincho, dark strokes", "japanese,latin", 54, 3},  // Kaisei Tokumin, 8.5 MB
-    {"ZenKakuGothicNew-TTF", "Modern Japanese gothic", "japanese,latin", 57, 3},  // Zen Kaku Gothic New, 4.5 MB
+    {"ZenKakuGothicNew-TTF", "Modern Japanese gothic", "japanese,latin", 57, 3, true},  // Zen Kaku Gothic New, 4.5 MB
     {"KiwiMaru-TTF", "Soft rounded Japanese serif", "japanese,latin", 60, 2},  // Kiwi Maru, 4.8 MB
     {"NotoSansSC-TTF", "Simplified Chinese sans", "chinese,latin", 62, 2},  // Noto Sans SC, 17.0 MB
     {"NotoSerifSC-TTF", "Simplified Chinese serif", "chinese,latin", 64, 2},  // Noto Serif SC, 24.0 MB

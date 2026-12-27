@@ -88,7 +88,9 @@ class CssParser {
   //      pre-line sets bit 4 of textFlags. Framing is unchanged.
   // v32: list-style-type keeps lower-greek (CssListStyleType::LowerGreek). Framing is unchanged.
   // v33: vertical-align keeps top and text-top (CssVerticalAlign::Top). Framing is unchanged.
-  static constexpr uint8_t CSS_CACHE_VERSION = 33;
+  // v34: the lowest bit of the font-family key says the list falls back to sans-serif (CSS_FONT_SANS_BIT).
+  //      Framing is unchanged.
+  static constexpr uint8_t CSS_CACHE_VERSION = 34;
 
   // The stylesheets one chapter links, as indices into the book's stylesheet list. A record from a
   // stylesheet the chapter does not link is skipped on load: an image-page stylesheet's

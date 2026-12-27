@@ -746,3 +746,10 @@ TEST_F(CssParserTest, EachTextDirectionHasItsOwnRules) {
   path.push("p");
   EXPECT_FLOAT_EQ(VerticalBlockStyle::of(vertical.resolveStyle("p", "", &path)).startEm, 4.0f);
 }
+
+// Both leave the parent's font, so the rule does not count as a font choice.
+TEST(CssParser, AnInheritedFontFamilyIsNotAChoice) {
+  EXPECT_EQ(CssParser::parseInlineStyle("font-family: inherit").defined.fontFamily, 0);
+  EXPECT_EQ(CssParser::parseInlineStyle("font-family: UNSET !important").defined.fontFamily, 0);
+  EXPECT_EQ(CssParser::parseInlineStyle("font-family: serif").defined.fontFamily, 1);
+}

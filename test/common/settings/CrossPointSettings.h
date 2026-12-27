@@ -37,6 +37,8 @@ struct CrossPointSettings {
   uint8_t fontFamily = 0;
   char sdFontFamilyName[32] = "";
   char uiFontFamilyName[32] = "";
+  char gothicFontFamilyName[128] = "";
+  uint8_t gothicFontEnabled = 0;
   uint8_t clockFormat = 0;  // 1 = 12-hour
   uint8_t fontPointSize = 14;
   uint8_t lineSpacing = 2;

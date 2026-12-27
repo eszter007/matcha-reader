@@ -179,7 +179,11 @@ constexpr uint8_t cssPageBreakWith(const uint8_t packed, const CssPageBreakSlot 
 //   bit  2    hyphens: none  (the ONLY hyphens value that changes anything -- see hyphensNone())
 //   bit  3    white-space: pre / pre-wrap / break-spaces (spaces and line breaks kept)
 //   bit  4    white-space: pre-line (line breaks kept, spaces collapsed)
-// A font family name as a 16-bit key: quotes and outer spaces stripped, ASCII case folded, never 0.
+// Set in a fontFamilyListKey() whose list falls back to a sans-serif (Gothic) face.
+constexpr uint16_t CSS_FONT_SANS_BIT = 1;
+
+// A font family name as a 16-bit key: quotes and outer spaces stripped, ASCII case folded, never 0,
+// CSS_FONT_SANS_BIT clear.
 // @font-face rules and font-family declarations meet on this key, so neither needs the other's table.
 inline uint16_t fontFamilyKeyOf(std::string_view name) {
   while (!name.empty() &&
@@ -195,34 +199,50 @@ inline uint16_t fontFamilyKeyOf(std::string_view name) {
     h ^= static_cast<uint8_t>(c >= 'A' && c <= 'Z' ? c + 32 : c);
     h *= 16777619u;
   }
-  const auto key = static_cast<uint16_t>(h ^ (h >> 16));
-  return key != 0 ? key : 1;
+  const auto key = static_cast<uint16_t>((h ^ (h >> 16)) & ~uint32_t{CSS_FONT_SANS_BIT});
+  return key != 0 ? key : 2;
 }
 
-// The key of the first family in a font-family list that is not a generic or CSS-wide keyword;
-// 0 when there is none, which means "the reader font".
+// Whether a family name says its face is sans-serif: "sans-serif" itself, "sans-serif-ja", "MS Gothic", "ＭＳ
+// ゴシック".
+inline bool fontFamilyNameIsSans(const std::string_view name) {
+  constexpr std::string_view MARKS[] = {"sans", "gothic", "ゴシック"};
+  return std::any_of(std::begin(MARKS), std::end(MARKS), [name](const std::string_view mark) {
+    return std::search(name.begin(), name.end(), mark.begin(), mark.end(), [](const char a, const char b) {
+             return (a >= 'A' && a <= 'Z' ? a + 32 : a) == b;
+           }) != name.end();
+  });
+}
+
+// The key of the first family in a font-family list that is not a generic or CSS-wide keyword, with
+// CSS_FONT_SANS_BIT when the first name in the list that tells is a sans-serif one, not "serif".
+// 0 when there is neither, which means "the reader font".
 inline uint16_t fontFamilyListKey(std::string_view list) {
   constexpr std::string_view GENERIC[] = {"serif",   "sans-serif", "monospace", "cursive",  "fantasy",      "system-ui",
                                           "inherit", "initial",    "unset",     "ui-serif", "ui-sans-serif"};
+  uint16_t family = 0;
+  bool sans = false;
+  bool typeKnown = false;
   while (!list.empty()) {
     const size_t comma = list.find(',');
     const std::string_view item = list.substr(0, comma);
     std::string_view bare = item;
     while (!bare.empty() && (bare.front() == ' ' || bare.front() == '\t')) bare.remove_prefix(1);
     while (!bare.empty() && (bare.back() == ' ' || bare.back() == '\t')) bare.remove_suffix(1);
-    const bool generic = std::any_of(std::begin(GENERIC), std::end(GENERIC), [bare](const std::string_view g) {
+    const auto is = [bare](const std::string_view g) {
       return bare.size() == g.size() && std::equal(bare.begin(), bare.end(), g.begin(), [](char a, char b) {
                return (a >= 'A' && a <= 'Z' ? a + 32 : a) == b;
              });
-    });
-    if (!generic) {
-      const uint16_t key = fontFamilyKeyOf(bare);
-      if (key != 0) return key;
+    };
+    if (family == 0 && std::none_of(std::begin(GENERIC), std::end(GENERIC), is)) family = fontFamilyKeyOf(bare);
+    if (!typeKnown) {
+      sans = fontFamilyNameIsSans(bare);
+      typeKnown = sans || is("serif") || is("ui-serif");
     }
     if (comma == std::string_view::npos) break;
     list.remove_prefix(comma + 1);
   }
-  return 0;
+  return sans ? static_cast<uint16_t>(family | CSS_FONT_SANS_BIT) : family;
 }
 
 constexpr uint8_t CSS_TEXT_TRANSFORM_MASK = 0x03;
@@ -461,7 +481,7 @@ struct CssStyle {
     textFlags = static_cast<uint8_t>((textFlags & static_cast<uint8_t>(~CSS_WHITE_SPACE_MASK)) | bit);
   }
 
-  // font-family as fontFamilyKeyOf() of its first non-generic name; 0 = the reader font.
+  // font-family as fontFamilyListKey(); 0 = the reader font.
   uint16_t fontFamilyKey = 0;
 
   CssPropertyFlags defined;  // Tracks which properties were explicitly set

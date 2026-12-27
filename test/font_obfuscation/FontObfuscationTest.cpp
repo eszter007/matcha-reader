@@ -65,7 +65,22 @@ TEST(FontFamilyKey, FirstNonGenericFamily) {
   EXPECT_EQ(fontFamilyKeyOf("Body Mono"), fontFamilyListKey("\"Body Mono\", Georgia, serif"));
   EXPECT_EQ(fontFamilyKeyOf("Georgia"), fontFamilyListKey("serif, Georgia"));
   EXPECT_EQ(0, fontFamilyListKey("serif"));
-  EXPECT_EQ(0, fontFamilyListKey("  Sans-Serif , monospace "));
+  EXPECT_EQ(CSS_FONT_SANS_BIT, fontFamilyListKey("  Sans-Serif , monospace "));
   EXPECT_EQ(fontFamilyKeyOf("Display"), fontFamilyKeyOf("'display'"));
   EXPECT_NE(0, fontFamilyKeyOf("x"));
+}
+
+TEST(FontFamilyKey, SaysWhetherTheListFallsBackToSansSerif) {
+  const auto sans = [](const char* list) { return (fontFamilyListKey(list) & CSS_FONT_SANS_BIT) != 0; };
+  EXPECT_TRUE(sans("sans-serif-ja, sans-serif"));
+  EXPECT_TRUE(sans("sans-serif-ja-v, sans-serif-ja, sans-serif"));
+  EXPECT_TRUE(sans("\"Body\", sans-serif"));
+  EXPECT_TRUE(sans("\"MS Gothic\""));
+  EXPECT_TRUE(sans("\"ＭＳ ゴシック\""));
+  EXPECT_FALSE(sans("serif-ja, serif"));
+  EXPECT_FALSE(sans("\"Body\", serif, sans-serif"));
+  EXPECT_FALSE(sans("inherit"));
+  // The bit is no part of the name.
+  EXPECT_EQ(fontFamilyKeyOf("sans-serif-ja") | CSS_FONT_SANS_BIT, fontFamilyListKey("sans-serif-ja, sans-serif"));
+  EXPECT_EQ(0, fontFamilyKeyOf("sans-serif-ja") & CSS_FONT_SANS_BIT);
 }

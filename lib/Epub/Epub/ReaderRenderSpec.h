@@ -62,10 +62,13 @@ struct ReaderRenderSpec {
   // Matcha: the font that supplies the Latin letters fontId lacks, 0 when it has them. Their widths
   // are in the saved pages. Set by the reader like fontId.
   int companionFontId = 0;
+  // Adds a font id to a cache key of fonts.
+  static constexpr uint32_t mixFontKey(const uint32_t key, const int font) {
+    return (key ^ static_cast<uint32_t>(font)) * 16777619u;
+  }
   // Cache key of the fonts beside fontId: equal to bookFontsSignature when there is no companion.
   constexpr uint32_t extraFontsKey() const {
-    return companionFontId == 0 ? bookFontsSignature
-                                : (bookFontsSignature ^ static_cast<uint32_t>(companionFontId)) * 16777619u;
+    return companionFontId == 0 ? bookFontsSignature : mixFontKey(bookFontsSignature, companionFontId);
   }
 
   bool operator==(const ReaderRenderSpec&) const = default;

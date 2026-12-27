@@ -62,7 +62,7 @@ void relayout(PreviewLayout& layout, const GfxRenderer& renderer, int fontId, in
 }  // namespace
 
 int renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previewPadding, int labelGap, Rect bounds,
-                  const char* caption, const int fontId, const char* sample) {
+                  const char* caption, const int fontId, const char* sample, const PreviewSecond* second) {
   const int top = bounds.y;
   const int height = bounds.height;
   const int left = bounds.x + previewPadding;
@@ -95,37 +95,47 @@ int renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previe
   // which are key fields, so a matching key means an identical prewarm call. This relies on nothing else evicting the
   // SD glyph cache while this activity is up — true today: the only evictor is FontCacheManager::PrewarmScope, used
   // solely by the reader/dictionary activities.
-  const PreviewKey key{.fontId = fontId,
-                       .fontPointSize = SETTINGS.fontPointSize,
-                       .screenMargin = SETTINGS.screenMargin,
-                       .textWidth = textWidth,
-                       .lineCompression = compression,
-                       .alignment = SETTINGS.paragraphAlignment,
-                       .extraParagraphSpacing = SETTINGS.extraParagraphSpacing != 0,
-                       .paragraphIndentSpaces = SETTINGS.paragraphIndentSpaces,
-                       .characterSpacing = SETTINGS.getCharacterSpacing(),
-                       .wordSpacingPercent = SETTINGS.wordSpacing,
-                       .focusReading = SETTINGS.focusReadingEnabled != 0,
-                       .hyphenation = SETTINGS.hyphenationEnabled != 0,
-                       .sample = sample};
-  if (key != layout.key) {
+  const auto prepare = [&](PreviewLayout& target, const int targetFont, const char* text) {
+    const PreviewKey key{.fontId = targetFont,
+                         .fontPointSize = SETTINGS.fontPointSize,
+                         .screenMargin = SETTINGS.screenMargin,
+                         .textWidth = textWidth,
+                         .lineCompression = compression,
+                         .alignment = SETTINGS.paragraphAlignment,
+                         .extraParagraphSpacing = SETTINGS.extraParagraphSpacing != 0,
+                         .paragraphIndentSpaces = SETTINGS.paragraphIndentSpaces,
+                         .characterSpacing = SETTINGS.getCharacterSpacing(),
+                         .wordSpacingPercent = SETTINGS.wordSpacing,
+                         .focusReading = SETTINGS.focusReadingEnabled != 0,
+                         .hyphenation = SETTINGS.hyphenationEnabled != 0,
+                         .sample = text};
+    if (key == target.key) return;
     if (auto* fcm = renderer.getFontCacheManager()) {
-      fcm->prewarmCache(fontId, sample, SETTINGS.focusReadingEnabled ? 0x03 : 0x01);
+      fcm->prewarmCache(targetFont, text, SETTINGS.focusReadingEnabled ? 0x03 : 0x01);
     }
-    relayout(layout, renderer, fontId, textWidth, sample);
-    layout.key = key;
-  }
+    relayout(target, renderer, targetFont, textWidth, text);
+    target.key = key;
+  };
+  prepare(layout, fontId, sample);
+  if (second) prepare(second->layout, second->fontId, second->sample);
 
-  // Draw the sample twice so the paragraph gap is visible
+  // Two paragraphs, so the gap between them is visible: the sample twice, or the second one
   int y = top + previewPadding;
   int textBottom = top;
   const int textBottomLimit = top + height - labelReserved;
   for (int paragraph = 0; paragraph < 2; paragraph++) {
-    for (const auto& line : layout.lines) {
-      if (y + lineH > textBottomLimit) return textBottom;
-      line->render(renderer, fontId, textLeft, y);
+    const bool drawSecond = second && paragraph == 1;
+    const int lineFont = drawSecond ? second->fontId : fontId;
+    // The first paragraph leaves room for a line of a different second one.
+    const int reserved = second && paragraph == 0 ? lineAdvance + paragraphGap : 0;
+    for (const auto& line : (drawSecond ? second->layout : layout).lines) {
+      if (y + lineH + reserved > textBottomLimit) {
+        if (reserved > 0 && textBottom > top) break;
+        return textBottom;
+      }
+      line->render(renderer, lineFont, textLeft, y);
       if (SETTINGS.readingGuidelinesEnabled) {
-        const int guideline = line->guidelineOffset(renderer, fontId, /*suppressRuby=*/false);
+        const int guideline = line->guidelineOffset(renderer, lineFont, /*suppressRuby=*/false);
         const int guideY = y + guideline;
         if (guideline > 0) renderer.drawLine(textLeft, guideY, textLeft + textWidth - 1, guideY, 1, true);
       }

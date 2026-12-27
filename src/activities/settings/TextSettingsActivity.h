@@ -16,8 +16,7 @@
 struct LanguageEntry;
 
 // Reader text settings for one text profile, under a live preview: Font, Fallback Font (with Book
-// Font) and Size rows, then the Layout and Style rows under their headings. The first rows open a
-// popup of their choices.
+// Font) and Size rows, then the Gothic Text (Japanese), Layout and Style rows under their headings.
 class TextSettingsActivity final : public UiListActivity {
  public:
   // One row of the family list. Public so the list-position helper in the .cpp can
@@ -72,7 +71,10 @@ class TextSettingsActivity final : public UiListActivity {
   static constexpr int FONT_ROW = 0;
   static constexpr int FALLBACK_ROW = 1;  // only where hasFallbackRow()
   int sizeRow() const { return hasFallbackRow() ? 2 : 1; }
-  int layoutFirstRow() const { return sizeRow() + 1; }
+  // Gothic Text: the switch, and the font while it is on.
+  int gothicSwitchRow() const { return sizeRow() + 1; }
+  bool isGothicRow(const int row) const { return row > sizeRow() && row < layoutFirstRow(); }
+  int layoutFirstRow() const { return sizeRow() + 1 + (hasGothicSection() ? 1 + (gothicFontShown_ ? 1 : 0) : 0); }
 
   // --- UiListActivity contract ---
   int listCount() const override;
@@ -83,6 +85,10 @@ class TextSettingsActivity final : public UiListActivity {
   bool handleCustomInput() override;
 
   void showFontPopup(bool asFallback);
+  void showGothicPopup();
+  // Turns the Gothic font on or off. Without a known Gothic font on the card it asks which font to use.
+  void toggleGothic();
+  void applyGothic(bool on, const char* family);
   void openManageFonts();
   // asFallback: Book Font stays selected and the family is the one used where the book ships no font.
   void applyFamily(int listIndex, bool asFallback);
@@ -134,6 +140,10 @@ class TextSettingsActivity final : public UiListActivity {
   bool hasBookFontRow() const;
   // Fallback Font is shown under Font while Book Font is selected.
   bool hasFallbackRow() const;
+  // Gothic Text: the Japanese profile, on boards with vector fonts.
+  bool hasGothicSection() const;
+  // The switch is on, its font is on the card and the reading font is not Gothic itself.
+  bool gothicOn() const;
 
   const CrossPointSettings::TextProfileId profile_;
   // Script of the book these settings apply to (the profile's script outside a book). CJK books
@@ -159,6 +169,9 @@ class TextSettingsActivity final : public UiListActivity {
   // buildScreen() by assigning into the existing strings.
   std::vector<std::string> rowValues_;
   std::vector<freeink::ui::ListItem> rowItems_;
+  std::string gothicHeading_;
+  bool gothicFontShown_ = false;  // set by rebuildRowItems(), so the row count always fits rowItems_
+  std::string gothicHint_;
   std::string layoutHeading_;
   std::string styleHeading_;
   void rebuildRowItems();
@@ -173,6 +186,7 @@ class TextSettingsActivity final : public UiListActivity {
   std::vector<FontEntry> fonts_;
   std::vector<SizeEntry> sizes_;
   textsettings::PreviewLayout previewLayout_;  // cached preview line layout; relaid only on setting/geometry change
+  textsettings::PreviewLayout gothicPreviewLayout_;
 
   int currentFamilyIndex_ = 0;
   int currentSizeIndex_ = 0;

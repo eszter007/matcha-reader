@@ -163,7 +163,7 @@ def main() -> None:
         description = family["description"]
         families_out.append(
             f"    {{{c_string(name)}, {c_string(description)}, {c_string(scripts)}, {first}, "
-            f"{len(files_out) - first}}},  // {display_name}, {total / 1048576:.1f} MB"
+            f"{len(files_out) - first}{', true' if family.get('gothic') else ''}}},  // {display_name}, {total / 1048576:.1f} MB"
         )
 
     text = "\n".join(

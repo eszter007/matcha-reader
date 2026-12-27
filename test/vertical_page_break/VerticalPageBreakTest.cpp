@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "Epub/css/CssStyle.h"
+
 namespace {
 
 // 100x200 viewport with the fixture's 20px em: 5 columns of 10 rows per page.
@@ -723,6 +725,34 @@ TEST(VerticalPageBreak, TextAfterAnEllipsisIsMeasuredInItsOwnFont) {
   EXPECT_GT(alone, gapAfterDots({readerFont}));
   EXPECT_EQ(gapAfterDots({readerFont, bookFont}), alone);
   bookfonts::clear();
+}
+
+TEST(BookFontMap, TheGothicFontServesSansFamiliesTheBookDoesNotShip) {
+  const uint16_t shipped = fontFamilyKeyOf("Shipped");
+  const int publisher = 1234;
+  const int gothic = 5678;
+  const uint16_t sansJa = fontFamilyListKey("sans-serif-ja, sans-serif");
+  EXPECT_EQ(bookfonts::slotForFamily(sansJa), 0);  // nothing loaded: the property changes nothing
+
+  bookfonts::setSansFont(gothic);
+  EXPECT_EQ(bookfonts::fontIdForFamily(sansJa), gothic);
+  EXPECT_EQ(bookfonts::fontIdForFamily(fontFamilyListKey("sans-serif")), gothic);
+  EXPECT_EQ(bookfonts::fontIdForFamily(fontFamilyListKey("serif-ja, serif")), 0);
+  EXPECT_EQ(bookfonts::fontIdForFamily(0), 0);
+  EXPECT_EQ(bookfonts::slotForFamily(fontFamilyListKey("serif-ja, serif")), bookfonts::READER_SLOT);
+  EXPECT_EQ(bookfonts::fontIdForSlot(bookfonts::slotForFontId(gothic)), gothic);
+  EXPECT_TRUE(bookfonts::isBookFont(gothic));
+  EXPECT_FALSE(bookfonts::isBookFont(0));
+
+  // The book's own font wins, also for a list that falls back to sans-serif.
+  bookfonts::setFamilies(&shipped, &publisher, 1);
+  EXPECT_EQ(bookfonts::fontIdForFamily(fontFamilyListKey("Shipped, sans-serif")), publisher);
+  EXPECT_EQ(bookfonts::fontIdForFamily(sansJa), gothic);
+
+  bookfonts::clear();
+  EXPECT_EQ(bookfonts::fontIdForFamily(sansJa), gothic);  // publisher fonts only
+  bookfonts::setSansFont(0);
+  EXPECT_EQ(bookfonts::slotForFamily(sansJa), 0);
 }
 
 // A <br> after the last character that fits a page, before one that may not start a column, and a Latin word or a
