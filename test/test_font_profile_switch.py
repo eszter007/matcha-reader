@@ -281,6 +281,7 @@ struct SdCardFontSystem {
     companionTtfLoads++;
     return true;
   }
+  void unloadGothic(GfxRenderer&) {}
   void unloadCompanionTtf(GfxRenderer& r) {
     if (companionTtfFontId_) r.removeFont(companionTtfFontId_);
     companionTtf_.reset();

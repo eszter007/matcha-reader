@@ -128,6 +128,21 @@ class SdCardFontSystem {
   /// the chooser falls back to any CJK cut on the card), or None when every character renders.
   CjkScript uiCjkScriptFor(const char* utf8) const;
 
+  /// Whether a family is a Japanese Gothic (sans-serif) face, one that is not, or one its name does not tell.
+  enum class GothicKind : uint8_t { No, Yes, Unknown };
+  static GothicKind gothicKind(const char* familyName);
+  /// True when the reading font draws Japanese in Gothic itself, so a separate Gothic font has nothing to add.
+  static bool readerFontIsGothic();
+  /// The font id of the loaded Gothic Font, 0 when none is.
+  int gothicFontId() const;
+  /// For the open book: load the Gothic Font (SETTINGS.gothicFontFamilyName) beside the reader font and put it in
+  /// the bookfonts map, or release it (false). Follows the setting and the reader's font and size on every call and
+  /// on ensureLoaded(). Text Settings sets it too, so a reader sets its own answer again when that closes. The
+  /// caller holds RenderLock. A no-op on boards without vector fonts.
+  void setGothicNeeded(GfxRenderer& renderer, bool needed);
+  /// True when this family is loaded as the Gothic Font.
+  bool gothicFontIs(const char* familyName) const;
+
   /// Release every resident SD font -- the selected family, its companion fallback, their
   /// size-matched UI fallback registrations, and the glyph slabs FontCacheManager holds for
   /// them. For any screen that needs a large allocation and does not render book text: manga
@@ -348,6 +363,16 @@ class SdCardFontSystem {
   // load it, so it goes through the FreeInkFont engine like the selected TTF does.
   bool loadCompanionTtf(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, uint8_t pointSize);
   void unloadCompanionTtf(GfxRenderer& renderer);
+  // The Gothic Font of the open book, with what it was loaded for.
+  struct GothicFace;
+  void syncGothic(GfxRenderer& renderer, bool registryWasDirty);
+  std::unique_ptr<GothicFace> loadGothic(const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
+  // Drives the open face at the reader's size and gives it to the renderer; replaces an earlier size.
+  static bool registerGothic(GothicFace& face, GfxRenderer& renderer);
+  static void unregisterGothic(GothicFace& face, GfxRenderer& renderer);
+  void unloadGothic(GfxRenderer& renderer);
+  // Closes one source's file and frees its buffers.
+  static void closeTtfSource(TtfSource& source);
   // Register every present source with `font` (shared bytes / file handles).
   static void addTtfSources(TtfEpdFont& font, TtfSource* sources);
   // Close/free all style sources.
@@ -477,6 +502,8 @@ class SdCardFontSystem {
   std::string companionTtfFamily_;
   int companionTtfFontId_ = 0;
   uint8_t companionTtfPointSize_ = 0;
+  std::unique_ptr<GothicFace> gothic_;
+  bool gothicNeeded_ = false;
   // UI and reader can share a current, complete source slot for the same family.
   // uiTtf_[0] owns the FreeType faces; the other two are sized variants of it.
   TtfSource* uiTtfSources_ = nullptr;

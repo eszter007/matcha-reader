@@ -242,6 +242,11 @@ class TextBlock final : public Block {
   static bool isFamilyScaleTag(const int32_t slot) {
     return slot <= FAMILY_SCALE_TAG_BASE - 32 && slot > FAMILY_SCALE_TAG_BASE - (32 << 10);
   }
+  // A font id from a hash, kept clear of 0 and of the tag ranges, where it would decode as a size.
+  static int wordFontId(const uint32_t hash) {
+    const int id = static_cast<int>(hash);
+    return id == 0 || (id < 0 && id >= FAMILY_SCALE_TAG_BASE - (32 << 10)) ? static_cast<int>(hash ^ 0x40000000u) : id;
+  }
   // The font a raw slot names; 0 = the block's font.
   static int fontOfSlot(const int32_t slot) {
     if (isWordScaleTag(slot)) return 0;

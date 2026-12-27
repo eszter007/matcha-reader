@@ -351,6 +351,7 @@ void EpubReaderActivity::onReaderExit() {
   if (epub) idleWork_.saveCharCounts(*epub);
   savePageGlyphSnapshot();
   bookFonts.unload(renderer);
+  sdFontSystem.setGothicNeeded(renderer, false);
   saveTextSettingsIfDirty();  // a Text/Page change made with a panel still open
   // The extractor holds a raw pointer to this activity's epub; drop it before
   // the activity (and the shared_ptr) goes away.
@@ -968,15 +969,19 @@ ReaderRenderSpec EpubReaderActivity::readerSpec(const uint16_t viewportWidth, co
   // Drawing reads the ruby scale from the renderer; it follows the spec the pages are laid out with.
   renderer.setRubyScale(spec.rubyScale);
   spec.bookFontsSignature = bookFonts.signature();
+  if (const int gothic = bookfonts::sansFont(); gothic != 0) {
+    spec.bookFontsSignature = ReaderRenderSpec::mixFontKey(spec.bookFontsSignature, gothic);
+  }
   int marginTop, marginRight, marginBottom, marginLeft;
   renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
   spec.rightMarginPx = static_cast<uint16_t>(std::max(0, marginRight + SETTINGS.screenMargin));
   return spec;
 }
 
-// Publisher fonts follow the reader font, its size and the setting, so they are synced wherever
-// those change: after every font reload, before the next layout reads bookFonts.signature().
+// Publisher fonts and the Gothic font follow the reader font, its size and the setting, so they are synced wherever
+// those change: after every font reload, before the next layout reads readerSpec().
 void EpubReaderActivity::syncBookFonts() {
+  sdFontSystem.setGothicNeeded(renderer, epub && bookSettings_.fontScript() == CjkScript::Japanese);
   if (epub && SETTINGS.bookFontSelected()) {
     bookFonts.load(*epub, renderer, SETTINGS.fontPointSize, effectiveReaderFontId());
   } else {

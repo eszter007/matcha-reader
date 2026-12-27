@@ -324,3 +324,12 @@ TEST_P(TextBlockDisplayLayout, RoundTripsDisplayFormsWithOptionalFocusArrays) {
 
 INSTANTIATE_TEST_SUITE_P(WordCounts, TextBlockDisplayLayout,
                          testing::Combine(testing::Values<uint16_t>(1, 2, 3, 4), testing::Bool()));
+
+TEST(TextBlockFontIds, AHashNeverReadsAsASizeTag) {
+  for (const int32_t tag : {0, -1, -256, -512, TextBlock::familyScaleTag(1, 128), TextBlock::familyScaleTag(31, 512)}) {
+    const int id = TextBlock::wordFontId(static_cast<uint32_t>(tag));
+    EXPECT_NE(id, 0);
+    EXPECT_EQ(TextBlock::fontOfSlot(id), id);
+  }
+  EXPECT_EQ(TextBlock::wordFontId(12345), 12345);
+}

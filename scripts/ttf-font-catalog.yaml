@@ -8,6 +8,7 @@
 #          same name (the CJK .cpfont names such as NotoSansJP also have a special role).
 # scripts: tags of the scriptGroups in lib/EpdFont/scripts/sd-fonts.yaml.
 # Variable fonts: the roman file and the italic file. Static fonts: Regular and Bold only.
+# gothic:  optional, true for a Japanese Gothic (sans-serif) face. Gothic Text in Text Settings offers these.
 # regular: optional, static fonts only. The weight to use for normal text in place of 400.
 commit: ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9
 
@@ -23,18 +24,18 @@ families:
   - {folder: notosans, name: NotoSans-TTF, scripts: [latin, cyrillic, greek], description: "Noto sans, wide Latin coverage"}
   - {folder: notoserif, name: NotoSerif-TTF, scripts: [latin, cyrillic, greek], description: "Noto serif, wide Latin coverage"}
   # Japanese
-  - {folder: notosansjp, name: NotoSansJP-TTF, scripts: [japanese, latin], description: "Japanese gothic (sans)"}
+  - {folder: notosansjp, name: NotoSansJP-TTF, scripts: [japanese, latin], gothic: true, description: "Japanese gothic (sans)"}
   - {folder: notoserifjp, name: NotoSerifJP-TTF, scripts: [japanese, latin], description: "Japanese mincho (serif)"}
   - {folder: zenoldmincho, name: ZenOldMincho-TTF, scripts: [japanese, latin], description: "Japanese old style mincho"}
-  - {folder: zenmarugothic, name: ZenMaruGothic-TTF, scripts: [japanese, latin], description: "Japanese rounded gothic"}
+  - {folder: zenmarugothic, name: ZenMaruGothic-TTF, scripts: [japanese, latin], gothic: true, description: "Japanese rounded gothic"}
   - {folder: kleeone, name: KleeOne-TTF, scripts: [japanese, latin], description: "Japanese pen script"}
   - {folder: kleeone, name: KleeOneSemiBold-TTF, scripts: [japanese, latin], regular: 600, description: "Japanese textbook style, thicker"}
-  - {folder: mplus1p, name: MPlus1p-TTF, scripts: [japanese, latin], description: "Japanese gothic, light files"}
+  - {folder: mplus1p, name: MPlus1p-TTF, scripts: [japanese, latin], gothic: true, description: "Japanese gothic, light files"}
   - {folder: shipporimincho, name: ShipporiMincho-TTF, scripts: [japanese, latin], description: "Japanese mincho for books"}
   - {folder: bizudmincho, name: BIZUDMincho-TTF, scripts: [japanese, latin], description: "Easy to read mincho by Morisawa"}
-  - {folder: bizudgothic, name: BIZUDGothic-TTF, scripts: [japanese, latin], description: "Easy to read gothic by Morisawa"}
+  - {folder: bizudgothic, name: BIZUDGothic-TTF, scripts: [japanese, latin], gothic: true, description: "Easy to read gothic by Morisawa"}
   - {folder: kaiseitokumin, name: KaiseiTokumin-TTF, scripts: [japanese, latin], description: "Japanese mincho, dark strokes"}
-  - {folder: zenkakugothicnew, name: ZenKakuGothicNew-TTF, scripts: [japanese, latin], description: "Modern Japanese gothic"}
+  - {folder: zenkakugothicnew, name: ZenKakuGothicNew-TTF, scripts: [japanese, latin], gothic: true, description: "Modern Japanese gothic"}
   - {folder: kiwimaru, name: KiwiMaru-TTF, scripts: [japanese, latin], description: "Soft rounded Japanese serif"}
   # Chinese
   - {folder: notosanssc, name: NotoSansSC-TTF, scripts: [chinese, latin], description: "Simplified Chinese sans"}

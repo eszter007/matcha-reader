@@ -528,7 +528,7 @@ to that book only.
         books without their own fonts and for characters a book font lacks. The preview uses it. At first it is the
         font you had before **Book Font** (**Noto Serif** if you never picked one). If you pick another font under
         **Font** and then go back to **Book Font**, that font becomes the fallback.
-      - All of a book's font families are used while memory lasts (up to 30). TrueType and OpenType fonts work,
+      - All of a book's font families are used while memory lasts (up to 29). TrueType and OpenType fonts work,
         OpenType with CFF outlines included. Inside a book that ships no fonts, only WOFF fonts, or only font files
         larger than 4 MB (common for full Japanese or Chinese fonts), the list leaves **Book Font** out.
       - Text the book sets larger or smaller is drawn by scaling the font, so it can look slightly softer.
@@ -539,6 +539,21 @@ to that book only.
     whole size from 8 to 22 pt (up to 33 pt on the Metalio E-Ink4-Plus). A `.cpfont`
     family offers the sizes installed for it. When **Noto Sans** on your card consists only of Chinese or Japanese
     versions, a book offers the sizes of the version it uses, e.g. `NotoSansSC` for a simplified-Chinese book.
+  - **GOTHIC TEXT** (**Japanese** profile, X4 Pro and other boards with PSRAM): some Japanese books set part of
+    their text in Gothic, the Japanese sans-serif style, for example a message, a sign or a chapter title. Many
+    books have no such text and look the same with this on or off.
+    - **Use a Separate Font** (off by default): draws that text in a Gothic font from your SD card. When off, the
+      reading font draws it. The last paragraph of the preview shows the result. The first time you turn it on, it
+      uses the first Japanese Gothic font on the card. If a font's name does not tell whether it is Gothic, you
+      pick from a list. If there is none, it offers **Manage Fonts**, where you can download one, such as
+      **BIZUDGothic-TTF**. Turn the switch on again afterwards.
+    - **Font**, shown while the switch is on: the Gothic font to use. The list has the `.ttf`, `.otf` and `.ttc`
+      fonts on the card, without those known to be another style, such as Mincho. `.cpfont` fonts are not listed.
+      Characters the font lacks come from the reading font.
+    - If your reading font (with **Book Font**, the **Fallback Font**) is already Gothic, the row says so and there
+      is no switch.
+    - A font the book ships for that text is still used while **Book Font** is selected.
+    - The setting applies to all Japanese books, also when you change it inside a book.
   - **LAYOUT**:
     - **Tategaki (vertical Japanese)**, in the **Japanese** profile, and **Zhípái (vertical Chinese)**, in the
       **Traditional Chinese** and **Simplified Chinese** profiles: whether books in that language open in vertical

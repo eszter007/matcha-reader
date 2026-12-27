@@ -110,6 +110,8 @@ constexpr int PREVIEW_INNER_PADDING = 16;
 // Latin for a UI language written in CJK, whose own sample would not be in the Latin profile's script.
 // Not a UI string: a typographic sample.
 constexpr const char* LATIN_SAMPLE = "The quick brown fox jumps over the lazy dog.";
+// The Gothic Text sample, a shop sign. Also typographic, not a UI string.
+constexpr const char* GOTHIC_SAMPLE = "本日は休業いたします。";
 
 // The preview sample in the edited profile's script.
 const char* previewSample(const CrossPointSettings::TextProfileId profile, const CjkScript script) {
@@ -158,6 +160,10 @@ void TextSettingsActivity::onEnter() {
     swappedIn_ = true;
     sdFontSystem.ensureLoaded(renderer);
   }
+  if (hasGothicSection()) {
+    RenderLock lock;
+    sdFontSystem.setGothicNeeded(renderer, true);  // for the preview
+  }
   // Before UiListActivity::onEnter(), which can render: the row count reads it.
   if (const uint8_t* setting = verticalTextSetting()) initialVerticalMode_ = *setting;
   UiListActivity::onEnter();
@@ -170,6 +176,7 @@ void TextSettingsActivity::onEnter() {
   previewHeight = usableHeight * metrics_.previewHeightPercent / 100;
   boxHeight_ = previewHeight;
 
+  if (hasGothicSection()) gothicHeading_ = upperHeading(tr(STR_GOTHIC_TEXT));
   layoutHeading_ = upperHeading(tr(STR_LAYOUT));
   styleHeading_ = upperHeading(tr(STR_STYLE));
   rebuildFamilyList();
@@ -192,6 +199,7 @@ void TextSettingsActivity::onExit() {
       memcpy(edited.sdFontFamilyName, stored.sdFontFamilyName, sizeof(edited.sdFontFamilyName));
     }
     SETTINGS.setTextProfile(profile_, edited);
+    if (hasGothicSection()) sdFontSystem.setGothicNeeded(renderer, false);  // in a book the reader still uses it
     SETTINGS.setLiveTextProfile(SETTINGS.releaseLatinTextProfile());
     swappedIn_ = false;
     sdFontSystem.ensureLoaded(renderer);
@@ -247,6 +255,19 @@ int TextSettingsActivity::familyRow() const {
 
 bool TextSettingsActivity::hasFallbackRow() const { return hasBookFontRow() && SETTINGS.bookFontSelected(); }
 
+bool TextSettingsActivity::hasGothicSection() const {
+  return CROSSPOINT_VECTOR_FONTS && profile_ == CrossPointSettings::TextProfileId::Japanese;
+}
+
+bool TextSettingsActivity::gothicOn() const {
+#if CROSSPOINT_VECTOR_FONTS
+  return SETTINGS.gothicFontEnabled && registry_ && registry_->findFamily(SETTINGS.gothicFontFamilyName) &&
+         !SdCardFontSystem::readerFontIsGothic();
+#else
+  return false;
+#endif
+}
+
 // Structural: call only when the set of rows changes, never from
 // buildScreen(), which just refreshes rowValues_ in place.
 void TextSettingsActivity::rebuildRowItems() {
@@ -254,6 +275,7 @@ void TextSettingsActivity::rebuildRowItems() {
                 "LAYOUT_ROW_NAME_IDS must have one label per LayoutRow");
   static_assert(std::size(STYLE_ROW_NAME_IDS) == static_cast<size_t>(StyleRow::Count),
                 "STYLE_ROW_NAME_IDS must have one label per StyleRow");
+  gothicFontShown_ = gothicOn();
   const int count = listCount();
   rowValues_.assign(count, std::string());
   rowItems_.clear();
@@ -268,6 +290,15 @@ void TextSettingsActivity::rebuildRowItems() {
       item.label = tr(STR_FALLBACK_FONT);
     } else if (i == sizeRow()) {
       item.label = tr(STR_SIZE);
+    } else if (isGothicRow(i)) {
+      if (i == gothicSwitchRow()) {
+        item.label = tr(STR_GOTHIC_SEPARATE_FONT);
+        // Beside the switch it is the hint, see buildScreen().
+        if (SdCardFontSystem::readerFontIsGothic()) item.subtitle = tr(STR_GOTHIC_NOT_NEEDED);
+        item.sectionHeading = gothicHeading_.c_str();
+      } else {
+        item.label = tr(STR_FONT);
+      }
     } else if (i < layoutFirstRow() + layoutCount) {
       // Visible position -> LayoutRow: not every row is shown for every book.
       const int layoutIndex = i - layoutFirstRow();
@@ -340,6 +371,88 @@ void TextSettingsActivity::showFontPopup(const bool asFallback) {
   requestUpdate();
 }
 
+// The TrueType and OpenType families on the card that are, or can be, Gothic. Noto Sans JP is included, which
+// the font list folds into its Noto rows.
+void TextSettingsActivity::showGothicPopup() {
+#if CROSSPOINT_VECTOR_FONTS
+  std::vector<std::string> options;
+  options.reserve((registry_ ? registry_->getFamilyCount() : 0) + 1);
+  int current = 0;
+  if (registry_) {
+    for (const auto& family : registry_->getFamilies()) {
+      if (!family.vector || SdCardFontSystem::gothicKind(family.name.c_str()) == SdCardFontSystem::GothicKind::No) {
+        continue;
+      }
+      if (family.name == SETTINGS.gothicFontFamilyName) current = static_cast<int>(options.size());
+      options.push_back(family.name);
+    }
+  }
+  const int manageRow = static_cast<int>(options.size());
+  options.push_back(tr(STR_MANAGE_FONTS));
+  optionPopup_.show(
+      StrId::STR_GOTHIC_FONT, options, current,
+      [this, options, manageRow](const int option) {
+        if (option == manageRow) {
+          openManageFonts();
+        } else {
+          applyGothic(true, options[option].c_str());
+        }
+      },
+      tr(STR_GOTHIC_FONT_HINT));
+  requestUpdate();
+#endif
+}
+
+void TextSettingsActivity::toggleGothic() {
+#if CROSSPOINT_VECTOR_FONTS
+  if (SdCardFontSystem::readerFontIsGothic()) return;
+  if (gothicOn()) {
+    applyGothic(false, SETTINGS.gothicFontFamilyName);
+    return;
+  }
+  // The font used before, else the first Gothic one on the card, else a choice among those that may be.
+  const SdCardFontFamilyInfo* family = registry_ ? registry_->findFamily(SETTINGS.gothicFontFamilyName) : nullptr;
+  bool maybe = false;
+  if (!family && registry_) {
+    for (const auto& candidate : registry_->getFamilies()) {
+      if (!candidate.vector) continue;
+      const auto kind = SdCardFontSystem::gothicKind(candidate.name.c_str());
+      maybe = maybe || kind == SdCardFontSystem::GothicKind::Unknown;
+      if (kind != SdCardFontSystem::GothicKind::Yes) continue;
+      family = &candidate;
+      break;
+    }
+  }
+  if (family) {
+    applyGothic(true, family->name.c_str());
+    return;
+  }
+  if (maybe) {
+    showGothicPopup();
+    return;
+  }
+  const char* options[] = {tr(STR_MANAGE_FONTS), tr(STR_NOT_NOW)};
+  optionPopup_.showMessage(tr(STR_GOTHIC_FONT), tr(STR_GOTHIC_MISSING), options, static_cast<int>(std::size(options)),
+                           0, [this](const int option) {
+                             if (option == 0) openManageFonts();
+                           });
+  requestUpdate();
+#endif
+}
+
+void TextSettingsActivity::applyGothic(const bool on, const char* family) {
+#if CROSSPOINT_VECTOR_FONTS
+  RenderLock lock;  // the render task draws the preview with the font this replaces
+  if (family != SETTINGS.gothicFontFamilyName) {
+    snprintf(SETTINGS.gothicFontFamilyName, sizeof(SETTINGS.gothicFontFamilyName), "%s", family);
+  }
+  SETTINGS.gothicFontEnabled = on ? 1 : 0;
+  sdFontSystem.setGothicNeeded(renderer, true);
+  rebuildRowItems();  // the font row shows only while the switch is on
+#endif
+  requestUpdate();
+}
+
 void TextSettingsActivity::openManageFonts() {
   auto fontDownload = makeUniqueNoThrow<FontDownloadActivity>(renderer, mappedInput);
   if (!fontDownload) {
@@ -353,6 +466,8 @@ void TextSettingsActivity::openManageFonts() {
       rebuildFamilyList();
       currentFamilyIndex_ = selectedFontRow();
       rebuildSizeList();
+      if (hasGothicSection()) sdFontSystem.setGothicNeeded(renderer, true);
+      rebuildRowItems();
     }
     requestUpdate();
   });
@@ -376,6 +491,12 @@ void TextSettingsActivity::activateIndex(const int index) {
       if (idx != currentSizeIndex_) applySize(idx);
     });
     requestUpdate();
+  } else if (isGothicRow(index)) {
+    if (index == gothicSwitchRow()) {
+      toggleGothic();
+    } else {
+      showGothicPopup();
+    }
   } else if (index < layoutFirstRow() + visibleLayoutRows(nullptr)) {
     confirmLayoutRow(static_cast<int>(layoutRowAt(index - layoutFirstRow())));
   } else {
@@ -408,6 +529,15 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
       rowValues_[i] = fonts_[familyRow()].displayName();
     } else if (i == sizeRow()) {
       if (currentSizeIndex_ < static_cast<int>(sizes_.size())) rowValues_[i] = sizes_[currentSizeIndex_].name;
+    } else if (isGothicRow(i)) {
+#if CROSSPOINT_VECTOR_FONTS
+      if (i == gothicSwitchRow()) {
+        rowItems_[i].toggle = !SdCardFontSystem::readerFontIsGothic();
+        checked = gothicFontShown_;
+      } else {
+        rowValues_[i] = SETTINGS.gothicFontFamilyName;
+      }
+#endif
     } else if (i < layoutFirstRow() + layoutCount) {
       const int layoutRow = static_cast<int>(layoutRowAt(i - layoutFirstRow()));
       rowItems_[i].toggle = layoutRowIsSwitch(layoutRow, checked);
@@ -431,6 +561,21 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   // read as one unit; labels that still don't fit wrap onto a second line.
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
+  props.subtitleText = screen.theme().smallText;
+  props.subtitleText.font = fui::GfxRendererTarget::FONT_LABEL;
+  props.subtitleText.maxLines = 3;
+  if (hasGothicSection() && rowItems_[gothicSwitchRow()].toggle) {
+    // A list draws its second line over the full row; broken here, it stays clear of the switch.
+    const int width =
+        safeArea.width - 2 * metrics_.contentSidePadding - props.toggleWidth - props.valueInset - 2 * props.textGap;
+    gothicHint_.clear();
+    fui::layoutText(screen.target(), fui::Rect{0, 0, static_cast<int16_t>(width), 1}, tr(STR_GOTHIC_FONT_HINT),
+                    props.subtitleText, [this](const char* line, const fui::Rect&) {
+                      if (!gothicHint_.empty()) gothicHint_ += '\n';
+                      gothicHint_ += line;
+                    });
+    rowItems_[gothicSwitchRow()].subtitle = gothicHint_.c_str();
+  }
   props.headerText = screen.theme().smallText;
   props.headerText.font = fui::GfxRendererTarget::FONT_LABEL;  // the 8 pt UI font
   props.headerUnderline = 0;
@@ -445,6 +590,9 @@ const char* TextSettingsActivity::confirmLabelText() const {
   const int index = nav.selected;
   const int layoutCount = visibleLayoutRows(nullptr);
   if (index >= layoutFirstRow() + layoutCount) return tr(STR_TOGGLE);
+  if (isGothicRow(index) && index == gothicSwitchRow()) {
+    return SdCardFontSystem::readerFontIsGothic() ? "" : tr(STR_TOGGLE);
+  }
   if (index >= layoutFirstRow()) {
     // The switches toggle in place; every other row opens a picker.
     const LayoutRow row = layoutRowAt(index - layoutFirstRow());
@@ -474,9 +622,13 @@ void TextSettingsActivity::drawChrome() {
   const int clipRight = std::min(previewBounds.x + previewBounds.width, savedX + savedWidth);
   const int clipBottom = std::min(previewBounds.y + previewBounds.height, savedY + savedHeight);
   renderer.setClipRect(clipLeft, clipTop, std::max(0, clipRight - clipLeft), std::max(0, clipBottom - clipTop));
+  const int readerFont = sdFontSystem.effectiveReaderFontId(previewScript);
+  const int gothicFont = sdFontSystem.gothicFontId();
+  const textsettings::PreviewSecond gothic{gothicPreviewLayout_, gothicFont != 0 ? gothicFont : readerFont,
+                                           GOTHIC_SAMPLE};
   const int textBottom = textsettings::renderPreview(
-      renderer, previewLayout_, PREVIEW_INNER_PADDING, metrics_.verticalSpacing, previewBounds, nullptr,
-      sdFontSystem.effectiveReaderFontId(previewScript), previewSample(profile_, previewScript));
+      renderer, previewLayout_, PREVIEW_INNER_PADDING, metrics_.verticalSpacing, previewBounds, nullptr, readerFont,
+      previewSample(profile_, previewScript), hasGothicSection() ? &gothic : nullptr);
   renderer.setClipRect(savedX, savedY, savedWidth, savedHeight);
   boxHeight_ = std::min(previewHeight, textBottom + PREVIEW_INNER_PADDING + 1 - box.y);
   renderer.drawRect(box.x, box.y, box.width, boxHeight_, true);
@@ -544,6 +696,7 @@ void TextSettingsActivity::applySize(int listIndex) {
   currentSizeIndex_ = listIndex;
   SETTINGS.fontPointSize = sizes_[listIndex].pointSize;
   sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
+  rebuildRowItems();  // a font that fails to load is cleared, which can bring the Gothic font row back
 }
 
 void TextSettingsActivity::confirmLayoutRow(int row) {

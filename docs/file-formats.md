@@ -148,6 +148,11 @@ when the memory runs out or a card read fails.
 No change to the records. The anchors of a chapter now point to the page their text is on, also inside a long paragraph,
 after a heading that moved to the next page and in table cells. Cached pages are rebuilt.
 
+CSS cache version 34: the lowest bit of a rule's `font-family` key is 1 when the list names a sans-serif family
+(`CSS_FONT_SANS_BIT`), so one key can match a book font and the separate Gothic font. The signature of the publisher
+fonts in the header also covers the Gothic font. `font-family: inherit` and `unset` are no longer stored. The record
+layout is the same. Older CSS caches are rebuilt.
+
 ### Version 143 (fork numbering)
 
 `PageLink` ends with a new byte, `note`: 1 when the link is a reference to a footnote, else 0. A tap on such a link

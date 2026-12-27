@@ -436,6 +436,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t publisherFonts = 1;
   // Only boards with vector fonts can draw a book's own fonts; the others never offer the row.
   static constexpr bool bookFontAvailable() { return CROSSPOINT_VECTOR_FONTS != 0; }
+  // "Gothic Text" of the Japanese profile: with the switch on, this card family (.ttf, .otf) draws sans-serif
+  // text of Japanese books that no loaded book font covers. Otherwise the reading font draws it.
+#if CROSSPOINT_VECTOR_FONTS
+  uint8_t gothicFontEnabled = 0;
+  char gothicFontFamilyName[SdCardFontRegistry::FAMILY_NAME_CAPACITY] = "";
+#endif
   bool bookFontSelected() const { return bookFontAvailable() && publisherFonts != 0; }
   // Japanese/Chinese word lookup: a line under (horizontal) or beside (vertical) every word the
   // dictionary knows, while picking a word. Per text profile; the Latin value is never used.

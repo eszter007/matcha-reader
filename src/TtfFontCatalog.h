@@ -26,6 +26,8 @@ struct Family {
   const char* scripts = nullptr;
   uint16_t firstFile = 0;
   uint8_t fileCount = 0;
+  // A Japanese Gothic (sans-serif) face, for Text Settings > Gothic Text.
+  bool japaneseGothic = false;
 };
 
 inline constexpr char URL_PREFIX[] = "https://raw.githubusercontent.com/google/fonts/";

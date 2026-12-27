@@ -38,6 +38,13 @@ struct PreviewLayout {
   PreviewKey key;
 };
 
+// A second paragraph in another font, drawn in place of the repeated sample.
+struct PreviewSecond {
+  PreviewLayout& layout;
+  int fontId;
+  const char* sample;
+};
+
 // Draws the sample-text pane via the reader engine, reusing layout across redraws.
 // `fontId` is the caller's EFFECTIVE reader font, not SETTINGS.getReaderFontId(): for a book
 // whose script the selected face cannot carry, the page renders with a substitute, and a preview
@@ -46,6 +53,6 @@ struct PreviewLayout {
 // layout, which is keyed on the pointer. The caption (nullptr for none) is borrowed for this draw.
 // Returns the bottom of the last sample line drawn (bounds.y when none was).
 int renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previewPadding, int labelGap, Rect bounds,
-                  const char* caption, int fontId, const char* sample);
+                  const char* caption, int fontId, const char* sample, const PreviewSecond* second = nullptr);
 
 }  // namespace textsettings

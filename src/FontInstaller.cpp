@@ -339,6 +339,13 @@ void FontInstaller::forgetInSettings(const char* familyName) {
     SETTINGS.uiFontFamilyName[0] = '\0';
     clearedSetting = true;
   }
+#if CROSSPOINT_VECTOR_FONTS
+  if (strcasecmp(SETTINGS.gothicFontFamilyName, familyName) == 0) {
+    SETTINGS.gothicFontFamilyName[0] = '\0';
+    SETTINGS.gothicFontEnabled = 0;
+    clearedSetting = true;
+  }
+#endif
   if (clearedSetting) {
     SETTINGS.saveToFile();
     LOG_DBG("FONT", "Cleared font settings naming deleted family: %s", familyName);

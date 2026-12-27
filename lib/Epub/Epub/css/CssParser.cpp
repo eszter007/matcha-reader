@@ -1042,8 +1042,12 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
       style.defined.pageBreak = 1;
     }
   } else if (iequalsAscii(name, "font-family")) {
-    style.fontFamilyKey = fontFamilyListKey(value);
-    style.defined.fontFamily = 1;
+    const std::string_view family = trimAsciiWhitespace(stripTrailingImportant(value));
+    // The property is inherited, so these two leave the parent's font.
+    if (!iequalsAscii(family, "inherit") && !iequalsAscii(family, "unset")) {
+      style.fontFamilyKey = fontFamilyListKey(family);
+      style.defined.fontFamily = 1;
+    }
   } else if (iequalsAscii(name, "font-variant") || iequalsAscii(name, "font-variant-caps")) {
     // Only small-caps matters for rendering; anything else resets to normal.
     style.fontVariant =

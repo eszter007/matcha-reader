@@ -2,6 +2,9 @@
 
 #include <Arduino.h>
 #include <EpdFontFamily.h>
+#include <Epub/BookFontMap.h>
+#include <Epub/blocks/TextBlock.h>
+#include <Epub/css/CssStyle.h>
 #include <Fnv1a.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
@@ -26,7 +29,18 @@
 #include "BoardFontSizes.h"
 #include "CrossPointSettings.h"
 #include "ReaderFontSizes.h"
+#include "TtfFontCatalogData.h"
 #include "fontIds.h"
+
+#if CROSSPOINT_VECTOR_FONTS
+struct SdCardFontSystem::GothicFace {
+  TtfSource sources[2];              // regular and bold, by style index
+  std::unique_ptr<TtfEpdFont> font;  // reads sources, so it goes first
+  std::string family;
+  int fontId = 0;
+  uint8_t pointSize = 0;
+};
+#endif
 
 // Out-of-line ctor/dtor: TtfEpdFont is complete here, so unique_ptr<TtfEpdFont>
 // can be constructed/destroyed. (Declared in the header where it is only
@@ -314,6 +328,7 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer, [[maybe_unused]] cons
   updateUiFallbacks(renderer);
 
 #if CROSSPOINT_VECTOR_FONTS
+  syncGothic(renderer, registryWasDirty);
   if (retryUnavailable && uiFontRecoveryPending_) {
     if (!registryWasDirty && !retryReader && !uiFontRetrySpent_ && !registry_.findFamily(savedUiFamily)) {
       // A UI-only retry must not force a working reader font to reload.
@@ -650,6 +665,7 @@ void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
   // fallbacks.
   unloadTtf(renderer);
   unloadCompanionTtf(renderer);
+  unloadGothic(renderer);
 #endif
   releaseAllResidentFonts(renderer);
   applyUiFont(renderer, "");
@@ -1555,14 +1571,7 @@ void SdCardFontSystem::unloadCompanionTtf(GfxRenderer& renderer) {
     companionTtfFontId_ = 0;
   }
   companionTtf_.reset();
-  // Only a streamed companion holds an open file; close() asserts on one that was never opened.
-  if (companionTtfSource_.file) companionTtfSource_.file.close();
-#ifdef BOARD_HAS_PSRAM
-  releaseBlockCache(companionTtfSource_);
-#endif
-  freeink::font::PsramVector<uint8_t>().swap(companionTtfSource_.bytes);  // clear() would keep the buffer
-  companionTtfSource_.present = false;
-  companionTtfSource_.streamed = false;
+  closeTtfSource(companionTtfSource_);
   companionTtfFamily_.clear();
   companionTtfPointSize_ = 0;
 }
@@ -1584,20 +1593,22 @@ void SdCardFontSystem::releaseTtfSources(TtfSource*& sources, const TtfSource* o
   }
   sourceSlotGenerations_[sources == sourceSlots_[1]] = 0;
   for (uint8_t st = 0; st < 4; ++st) {
-    TtfSource& s = sources[st];
-    s.bytes.clear();
-    freeink::font::PsramVector<uint8_t>().swap(s.bytes);  // actually release
-    if (s.file) s.file.close();
-#ifdef BOARD_HAS_PSRAM
-    s.prefixWanted.store(0, std::memory_order_relaxed);
-    s.prefixReady.store(false, std::memory_order_relaxed);
-    releaseBlockCache(s);
-#endif
-    s.streamed = false;
-    s.size = 0;
-    s.present = false;
+    closeTtfSource(sources[st]);
   }
   sources = nullptr;
+}
+
+void SdCardFontSystem::closeTtfSource(TtfSource& s) {
+  freeink::font::PsramVector<uint8_t>().swap(s.bytes);  // clear() would keep the buffer
+  if (s.file) s.file.close();                           // close() asserts on a file that was never opened
+#ifdef BOARD_HAS_PSRAM
+  s.prefixWanted.store(0, std::memory_order_relaxed);
+  s.prefixReady.store(false, std::memory_order_relaxed);
+  releaseBlockCache(s);
+#endif
+  s.streamed = false;
+  s.size = 0;
+  s.present = false;
 }
 
 bool SdCardFontSystem::mapTtfForLookup(GfxRenderer& renderer, const int primaryFontId, const uint8_t pointSize) {
@@ -2080,5 +2091,129 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
   loadTtfUiSizes(renderer);
   LOG_DBG("SDFS", "Loaded TTF font: %s @ %upt (id %d)", family.name.c_str(), size, ttfFontId_);
 }
+
+void SdCardFontSystem::setGothicNeeded(GfxRenderer& renderer, const bool needed) {
+  gothicNeeded_ = needed;
+  syncGothic(renderer, /*registryWasDirty=*/false);
+}
+
+bool SdCardFontSystem::gothicFontIs(const char* familyName) const {
+  return gothic_ && strcasecmp(gothic_->family.c_str(), familyName) == 0;
+}
+
+int SdCardFontSystem::gothicFontId() const { return gothic_ ? gothic_->fontId : 0; }
+
+SdCardFontSystem::GothicKind SdCardFontSystem::gothicKind(const char* familyName) {
+  for (const auto& family : ttf_catalog::FAMILIES) {
+    if (strcasecmp(family.name, familyName) != 0) continue;
+    return family.japaneseGothic ? GothicKind::Yes : GothicKind::No;
+  }
+  if (strcasestr(familyName, "mincho")) return GothicKind::No;
+  // "Sans" alone does not say that the font has Japanese.
+  if (fontFamilyNameIsSans(familyName)) {
+    const bool japanese = strcasestr(familyName, "sans") == nullptr || strcasestr(familyName, "jp") != nullptr;
+    return japanese ? GothicKind::Yes : GothicKind::Unknown;
+  }
+  return strcasestr(familyName, "serif") ? GothicKind::No : GothicKind::Unknown;
+}
+
+bool SdCardFontSystem::readerFontIsGothic() {
+  // Noto Sans takes its Japanese from the sans cut on the card, see companionCandidates().
+  const char* reader = SETTINGS.sdFontFamilyName;
+  return *reader && (gothicKind(reader) == GothicKind::Yes || notoRowStem(reader) == "notosans");
+}
+
+void SdCardFontSystem::syncGothic(GfxRenderer& renderer, const bool registryWasDirty) {
+  const char* wanted = SETTINGS.gothicFontEnabled && !readerFontIsGothic() ? SETTINGS.gothicFontFamilyName : "";
+  const SdCardFontFamilyInfo* family =
+      gothicNeeded_ && *wanted && ttfFamily_ != wanted ? registry_.findFamily(wanted) : nullptr;
+  // At another size the open files and what was read from them stay.
+  const bool keep = family && !registryWasDirty && gothic_ && gothic_->family == family->name &&
+                    (gothic_->pointSize == SETTINGS.fontPointSize || registerGothic(*gothic_, renderer));
+  if (!keep) {
+    unloadGothic(renderer);
+    if (family && family->vector) gothic_ = loadGothic(*family, renderer);
+  }
+  if (!gothic_) return;
+  // A character it lacks comes from the reader font, which can have changed since the last call.
+  renderer.setFallbackFont(gothic_->fontId, effectiveReaderFontId(cjkScript_));
+  bookfonts::setSansFont(gothic_->fontId);
+}
+
+std::unique_ptr<SdCardFontSystem::GothicFace> SdCardFontSystem::loadGothic(const SdCardFontFamilyInfo& family,
+                                                                           GfxRenderer& renderer) {
+#ifdef BOARD_HAS_PSRAM
+  const PrefixFillDeferral deferFill;
+#endif
+  auto face = makeUniqueNoThrow<GothicFace>();
+  if (face) face->font = makeUniqueNoThrow<TtfEpdFont>();
+  if (!face || !face->font) {
+    LOG_ERR("SDFS", "OOM: Gothic font %s", family.name.c_str());
+    return nullptr;
+  }
+  char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+  for (const auto& file : family.files) {
+    if (file.style >= std::size(face->sources) || face->sources[file.style].present) continue;
+    if (family.filePath(file, path, sizeof(path))) {
+      openTtfSourceInto(face->sources[file.style], path, /*keepResident=*/false, /*primary=*/false);
+    }
+  }
+  for (uint8_t style = 0; style < std::size(face->sources); ++style) {
+    TtfSource& source = face->sources[style];
+    if (source.present) face->font->addStreamSource(style, &SdCardFontSystem::prefixRead, &source, source.size);
+  }
+  face->family = family.name;
+  if (!face->sources[0].present || !registerGothic(*face, renderer)) {
+    LOG_ERR("SDFS", "Gothic font %s failed to load", family.name.c_str());
+    face->font.reset();
+    for (auto& source : face->sources) closeTtfSource(source);
+    return nullptr;
+  }
+  LOG_DBG("SDFS", "Gothic font: %s @ %upt", family.name.c_str(), face->pointSize);
+  return face;
+}
+
+bool SdCardFontSystem::registerGothic(GothicFace& face, GfxRenderer& renderer) {
+  unregisterGothic(face, renderer);
+  // Passages, not whole books: a quarter of the reader font's glyph cache.
+  const bool havePsram = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > 0;
+  if (!face.font->load(SETTINGS.fontPointSize, /*twoBit=*/true, havePsram ? 256 * 1024 : 32 * 1024,
+                       havePsram ? 1024 : 768)) {
+    return false;
+  }
+  face.font->build(" ");
+  face.pointSize = SETTINGS.fontPointSize;
+  // Laid-out words name this font by its id.
+  face.fontId = TextBlock::wordFontId(static_cast<uint32_t>(
+      computeTtfFontId((face.family + "\x01gothic").c_str(), face.font->contentKey(), face.pointSize)));
+  renderer.insertFont(face.fontId, face.font->family());
+  renderer.registerTtfFont(face.fontId, face.font.get());
+  return true;
+}
+
+void SdCardFontSystem::unregisterGothic(GothicFace& face, GfxRenderer& renderer) {
+  if (face.fontId == 0) return;
+  bookfonts::setSansFont(0);
+  renderer.unregisterTtfFont(face.fontId);
+  renderer.removeFont(face.fontId);
+  renderer.clearFallbackFont(face.fontId);
+  face.fontId = 0;
+}
+
+void SdCardFontSystem::unloadGothic(GfxRenderer& renderer) {
+  if (!gothic_) return;
+  unregisterGothic(*gothic_, renderer);
+  gothic_->font.reset();
+  for (auto& source : gothic_->sources) closeTtfSource(source);
+  gothic_.reset();
+}
+
+#else
+
+void SdCardFontSystem::setGothicNeeded(GfxRenderer&, bool) {}
+bool SdCardFontSystem::gothicFontIs(const char*) const { return false; }
+int SdCardFontSystem::gothicFontId() const { return 0; }
+SdCardFontSystem::GothicKind SdCardFontSystem::gothicKind(const char*) { return GothicKind::No; }
+bool SdCardFontSystem::readerFontIsGothic() { return false; }
 
 #endif  // CROSSPOINT_VECTOR_FONTS

@@ -801,8 +801,9 @@ void FontDownloadActivity::rereadFamilyFromCard(ManifestFamily& family) {
 }
 
 void FontDownloadActivity::suspendFontsForMutation(const char* familyName) {
-  if (fontsSuspended_ || (strcasecmp(familyName, SETTINGS.uiFontFamilyName) != 0 &&
-                          strcasecmp(familyName, SETTINGS.sdFontFamilyName) != 0))
+  if (fontsSuspended_ ||
+      (strcasecmp(familyName, SETTINGS.uiFontFamilyName) != 0 &&
+       strcasecmp(familyName, SETTINGS.sdFontFamilyName) != 0 && !sdFontSystem.gothicFontIs(familyName)))
     return;
   RenderLock lock(*this);
   sdFontSystem.releaseForStorage(renderer);
