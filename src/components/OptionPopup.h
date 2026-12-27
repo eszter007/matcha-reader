@@ -70,12 +70,15 @@ class OptionPopup {
     message = messageStr ? messageStr : "";
   }
 
-  void show(StrId titleId, std::vector<std::string> options, int currentIndex, std::function<void(int)> onSelect) {
+  // messageStr: an optional wrapped explanation between the title and the options.
+  void show(StrId titleId, std::vector<std::string> options, int currentIndex, std::function<void(int)> onSelect,
+            const char* messageStr = nullptr) {
     RenderLock lock;  // a render may still be reading the strings being replaced
     title = I18N.get(titleId);
     headline.clear();
     ownedStrings = std::move(options);
     activate(currentIndex, std::move(onSelect));
+    if (messageStr) message = messageStr;
   }
 
   bool handleInput(MappedInputManager& input, const std::function<void()>& requestUpdate) {

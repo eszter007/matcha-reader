@@ -238,10 +238,16 @@ bool TextSettingsActivity::hasBookFontRow() const {
 
 int TextSettingsActivity::selectedFontRow() const {
   if (hasBookFontRow() && SETTINGS.bookFontSelected()) return 0;
+  return familyRow();
+}
+
+int TextSettingsActivity::familyRow() const {
   return findCurrentFontIndex(fonts_, SETTINGS.sdFontFamilyName, SETTINGS.fontFamily);
 }
 
-// Structural: call only when its backing data (fonts_/sizes_) changes, never from
+bool TextSettingsActivity::hasFallbackRow() const { return hasBookFontRow() && SETTINGS.bookFontSelected(); }
+
+// Structural: call only when the set of rows changes, never from
 // buildScreen(), which just refreshes rowValues_ in place.
 void TextSettingsActivity::rebuildRowItems() {
   static_assert(std::size(LAYOUT_ROW_NAME_IDS) == static_cast<size_t>(LayoutRow::Count),
@@ -258,11 +264,13 @@ void TextSettingsActivity::rebuildRowItems() {
     item.actionValue = static_cast<int16_t>(i);
     if (i == FONT_ROW) {
       item.label = tr(STR_FONT);
-    } else if (i == SIZE_ROW) {
+    } else if (hasFallbackRow() && i == FALLBACK_ROW) {
+      item.label = tr(STR_FALLBACK_FONT);
+    } else if (i == sizeRow()) {
       item.label = tr(STR_SIZE);
-    } else if (i < LAYOUT_FIRST_ROW + layoutCount) {
+    } else if (i < layoutFirstRow() + layoutCount) {
       // Visible position -> LayoutRow: not every row is shown for every book.
-      const int layoutIndex = i - LAYOUT_FIRST_ROW;
+      const int layoutIndex = i - layoutFirstRow();
       const LayoutRow row = layoutRowAt(layoutIndex);
       // Chinese profiles name the vertical and ruby rows for their own script.
       const bool chinese = profile_ != CrossPointSettings::TextProfileId::Japanese;
@@ -272,7 +280,7 @@ void TextSettingsActivity::rebuildRowItems() {
                                                                : I18N.get(LAYOUT_ROW_NAME_IDS[static_cast<int>(row)]);
       if (layoutIndex == 0) item.sectionHeading = layoutHeading_.c_str();
     } else {
-      const int styleIndex = i - LAYOUT_FIRST_ROW - layoutCount;
+      const int styleIndex = i - layoutFirstRow() - layoutCount;
       item.label = I18N.get(STYLE_ROW_NAME_IDS[static_cast<int>(styleRowAt(styleIndex))]);
       if (styleIndex == 0) item.sectionHeading = styleHeading_.c_str();
     }
@@ -309,37 +317,57 @@ bool TextSettingsActivity::handleCustomInput() {
   return optionPopup_.handleInput(mappedInput, [this] { requestUpdate(); });
 }
 
+// The families to choose from. The Fallback Font list leaves out Book Font, the first row.
+void TextSettingsActivity::showFontPopup(const bool asFallback) {
+  const int first = asFallback ? 1 : 0;
+  const int current = asFallback ? familyRow() : currentFamilyIndex_;
+  std::vector<std::string> options;
+  options.reserve(fonts_.size() - first);
+  std::transform(fonts_.begin() + first, fonts_.end(), std::back_inserter(options),
+                 [](const FontEntry& font) { return std::string(font.displayName()); });
+  optionPopup_.show(
+      asFallback ? StrId::STR_FALLBACK_FONT : StrId::STR_FONT, std::move(options), current - first,
+      [this, first, current, asFallback](const int option) {
+        const int idx = option + first;
+        if (isManageFontsRow(idx)) {
+          openManageFonts();
+        } else if (idx != current || (fonts_[idx].isBuiltin && SETTINGS.sdFontFamilyName[0] != '\0')) {
+          // A builtin row can show while a saved SD family waits for a rescan: picking it clears that.
+          applyFamily(idx, asFallback);
+        }
+      },
+      asFallback ? tr(STR_FALLBACK_FONT_HINT) : nullptr);
+  requestUpdate();
+}
+
+void TextSettingsActivity::openManageFonts() {
+  auto fontDownload = makeUniqueNoThrow<FontDownloadActivity>(renderer, mappedInput);
+  if (!fontDownload) {
+    LOG_ERR("TXTSET", "OOM: font download screen");
+    return;
+  }
+  startActivityForResult(std::move(fontDownload), [this](const ActivityResult&) {
+    // Fonts may have been installed or deleted while we were away.
+    {
+      RenderLock lock;  // the render task reads fonts_ and sizes_
+      rebuildFamilyList();
+      currentFamilyIndex_ = selectedFontRow();
+      rebuildSizeList();
+    }
+    requestUpdate();
+  });
+}
+
 void TextSettingsActivity::activateIndex(const int index) {
   if (optionPopup_.isActive()) return;
   // Most rows repaint a different surface (popup, preview, new value);
   // a lingering tap flash would gray an unrelated element.
   app.clearTapFlash();
   if (index == FONT_ROW) {
-    std::vector<std::string> options;
-    options.reserve(fonts_.size());
-    std::transform(fonts_.begin(), fonts_.end(), std::back_inserter(options),
-                   [](const FontEntry& font) { return std::string(font.displayName()); });
-    optionPopup_.show(StrId::STR_FONT, std::move(options), currentFamilyIndex_, [this](const int idx) {
-      if (isManageFontsRow(idx)) {
-        auto fontDownload = makeUniqueNoThrow<FontDownloadActivity>(renderer, mappedInput);
-        if (!fontDownload) {
-          LOG_ERR("TXTSET", "OOM: font download screen");
-          return;
-        }
-        startActivityForResult(std::move(fontDownload), [this](const ActivityResult&) {
-          // Fonts may have been installed or deleted while we were away.
-          rebuildFamilyList();
-          currentFamilyIndex_ = selectedFontRow();
-          rebuildSizeList();
-          requestUpdate();
-        });
-      } else if (idx != currentFamilyIndex_ || (fonts_[idx].isBuiltin && SETTINGS.sdFontFamilyName[0] != '\0')) {
-        // A builtin row can show while a saved SD family waits for a rescan: picking it clears that.
-        applyFamily(idx);
-      }
-    });
-    requestUpdate();
-  } else if (index == SIZE_ROW) {
+    showFontPopup(/*asFallback=*/false);
+  } else if (hasFallbackRow() && index == FALLBACK_ROW) {
+    showFontPopup(/*asFallback=*/true);
+  } else if (index == sizeRow()) {
     std::vector<std::string> options;
     options.reserve(sizes_.size());
     std::transform(sizes_.begin(), sizes_.end(), std::back_inserter(options),
@@ -348,10 +376,10 @@ void TextSettingsActivity::activateIndex(const int index) {
       if (idx != currentSizeIndex_) applySize(idx);
     });
     requestUpdate();
-  } else if (index < LAYOUT_FIRST_ROW + visibleLayoutRows(nullptr)) {
-    confirmLayoutRow(static_cast<int>(layoutRowAt(index - LAYOUT_FIRST_ROW)));
+  } else if (index < layoutFirstRow() + visibleLayoutRows(nullptr)) {
+    confirmLayoutRow(static_cast<int>(layoutRowAt(index - layoutFirstRow())));
   } else {
-    confirmStyleRow(static_cast<int>(styleRowAt(index - LAYOUT_FIRST_ROW - visibleLayoutRows(nullptr))));
+    confirmStyleRow(static_cast<int>(styleRowAt(index - layoutFirstRow() - visibleLayoutRows(nullptr))));
   }
 }
 
@@ -376,14 +404,16 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
       if (currentFamilyIndex_ < static_cast<int>(fonts_.size())) {
         rowValues_[i] = fonts_[currentFamilyIndex_].displayName();
       }
-    } else if (i == SIZE_ROW) {
+    } else if (hasFallbackRow() && i == FALLBACK_ROW) {
+      rowValues_[i] = fonts_[familyRow()].displayName();
+    } else if (i == sizeRow()) {
       if (currentSizeIndex_ < static_cast<int>(sizes_.size())) rowValues_[i] = sizes_[currentSizeIndex_].name;
-    } else if (i < LAYOUT_FIRST_ROW + layoutCount) {
-      const int layoutRow = static_cast<int>(layoutRowAt(i - LAYOUT_FIRST_ROW));
+    } else if (i < layoutFirstRow() + layoutCount) {
+      const int layoutRow = static_cast<int>(layoutRowAt(i - layoutFirstRow()));
       rowItems_[i].toggle = layoutRowIsSwitch(layoutRow, checked);
       if (!rowItems_[i].toggle) rowValues_[i] = layoutValueText(layoutRow);
     } else {
-      const StyleRow styleRow = styleRowAt(i - LAYOUT_FIRST_ROW - layoutCount);
+      const StyleRow styleRow = styleRowAt(i - layoutFirstRow() - layoutCount);
       rowItems_[i].toggle = styleRowIsSwitch(static_cast<int>(styleRow), checked);
       if (styleRow == StyleRow::Hyphenation && hyphenationPackMissing_) rowValues_[i] = tr(STR_DOWNLOAD);
     }
@@ -414,10 +444,10 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
 const char* TextSettingsActivity::confirmLabelText() const {
   const int index = nav.selected;
   const int layoutCount = visibleLayoutRows(nullptr);
-  if (index >= LAYOUT_FIRST_ROW + layoutCount) return tr(STR_TOGGLE);
-  if (index >= LAYOUT_FIRST_ROW) {
+  if (index >= layoutFirstRow() + layoutCount) return tr(STR_TOGGLE);
+  if (index >= layoutFirstRow()) {
     // The switches toggle in place; every other row opens a picker.
-    const LayoutRow row = layoutRowAt(index - LAYOUT_FIRST_ROW);
+    const LayoutRow row = layoutRowAt(index - layoutFirstRow());
     if (row == LayoutRow::ParaSpacing || row == LayoutRow::BookSideMargins || row == LayoutRow::WordMarks) {
       return tr(STR_TOGGLE);
     }
@@ -469,17 +499,18 @@ void TextSettingsActivity::render(RenderLock&& lock) {
 // next one, and the render task walks that same object inside the preview's
 // prewarmCache() — so without this lock a font switch can free the mini glyph
 // arrays out from under prewarmStyle() (crash: null s.miniGlyphs mid-read/sort).
-void TextSettingsActivity::applyFamily(int listIndex) {
+void TextSettingsActivity::applyFamily(const int listIndex, const bool asFallback) {
   RenderLock lock;
   const auto& font = fonts_[listIndex];
   if (font.settingIndex == BOOK_FONT_ROW) {
     // The family stays: it draws books that ship no fonts, and the preview.
     SETTINGS.publisherFonts = 1;
     currentFamilyIndex_ = listIndex;
+    rebuildRowItems();  // adds the Fallback Font row
     return;
   }
   const uint8_t bookFontBefore = SETTINGS.publisherFonts;
-  SETTINGS.publisherFonts = 0;
+  if (!asFallback) SETTINGS.publisherFonts = 0;
   if (font.isBuiltin) {
     SETTINGS.fontFamily = font.settingIndex;
     SETTINGS.sdFontFamilyName[0] = '\0';
@@ -492,18 +523,17 @@ void TextSettingsActivity::applyFamily(int listIndex) {
     }
   }
   // A failed load clears the selection, so read back what is loaded rather than assume the pick.
-  currentFamilyIndex_ = selectedFontRow();
-  if (currentFamilyIndex_ != listIndex) {
+  if (familyRow() == listIndex) {
+    familyChosen_ = true;
+  } else {
     SETTINGS.publisherFonts = bookFontBefore;
-    currentFamilyIndex_ = selectedFontRow();
-    rebuildSizeList();
-    return;
   }
-  familyChosen_ = true;
+  currentFamilyIndex_ = selectedFontRow();
 
   // The new family ships its own set of point sizes, and ensureLoaded() may have
   // snapped the selection into it.
   rebuildSizeList();
+  rebuildRowItems();  // the Fallback Font row goes when Book Font is left
 }
 
 // Same RenderLock rationale as applyFamily(): a size change reloads the SD font
@@ -749,7 +779,7 @@ void TextSettingsActivity::confirmStyleRow(int row) {
   requestUpdate();
 }
 
-int TextSettingsActivity::listCount() const { return LAYOUT_FIRST_ROW + visibleLayoutRows(nullptr) + styleRowCount(); }
+int TextSettingsActivity::listCount() const { return layoutFirstRow() + visibleLayoutRows(nullptr) + styleRowCount(); }
 
 // Only the rows the book's layout engine reads, so a hidden row never keeps changing the page.
 // Vertical text uses line spacing, character spacing (the step down a column) and the screen

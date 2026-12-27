@@ -524,8 +524,10 @@ to that book only.
       With **Embedded Style** off, the book's fonts are still used, at your size and layout.
       - Pick another font to use that one instead. In Settings this applies to the profile's books you have not
         opened yet. While reading, it applies to that book only.
-      - A book without its own fonts, and any character a book font lacks, uses the font you picked before
-        **Book Font** (**Noto Serif** if you never picked one). The preview shows that font too.
+      - **Fallback Font** is a row under **Font**, shown only while **Book Font** is selected. It is the font for
+        books without their own fonts and for characters a book font lacks. The preview uses it. At first it is the
+        font you had before **Book Font** (**Noto Serif** if you never picked one). If you pick another font under
+        **Font** and then go back to **Book Font**, that font becomes the fallback.
       - All of a book's font families are used while memory lasts (up to 30). TrueType and OpenType fonts work,
         OpenType with CFF outlines included. Inside a book that ships no fonts, only WOFF fonts, or only font files
         larger than 4 MB (common for full Japanese or Chinese fonts), the list leaves **Book Font** out.
@@ -604,7 +606,7 @@ to that book only.
     **Screen Margin**, the settings vertical text uses, plus the vertical text setting, **Furigana** and
     **Underline Dictionary Words**.
 
-- **Text profiles**: each of the five profiles keeps its own **font** (**Book Font** included), **font size**,
+- **Text profiles**: each of the five profiles keeps its own **font** (**Book Font** and **Fallback Font** included), **font size**,
   **line spacing**, **character spacing** and **word spacing** (the Japanese and Chinese profiles also their
   vertical text setting, **Furigana** and **Underline Dictionary Words**), so a font that suits Japanese leaves your
   English books alone. A book uses the profile of its language: Japanese, traditional Chinese (Cantonese too), simplified Chinese, or Korean (a book
