@@ -371,8 +371,8 @@ void TextSettingsActivity::showFontPopup(const bool asFallback) {
   requestUpdate();
 }
 
-// The TrueType and OpenType families on the card that are, or can be, Gothic. Noto Sans JP is included, which
-// the font list folds into its Noto rows.
+// Every TrueType and OpenType family on the card, whatever its style: the choice is the reader's. The Noto CJK
+// cuts are included, which the font list folds into its Noto rows.
 void TextSettingsActivity::showGothicPopup() {
 #if CROSSPOINT_VECTOR_FONTS
   std::vector<std::string> options;
@@ -380,9 +380,7 @@ void TextSettingsActivity::showGothicPopup() {
   int current = 0;
   if (registry_) {
     for (const auto& family : registry_->getFamilies()) {
-      if (!family.vector || SdCardFontSystem::gothicKind(family.name.c_str()) == SdCardFontSystem::GothicKind::No) {
-        continue;
-      }
+      if (!family.vector) continue;
       if (family.name == SETTINGS.gothicFontFamilyName) current = static_cast<int>(options.size());
       options.push_back(family.name);
     }
@@ -410,15 +408,14 @@ void TextSettingsActivity::toggleGothic() {
     applyGothic(false, SETTINGS.gothicFontFamilyName);
     return;
   }
-  // The font used before, else the first Gothic one on the card, else a choice among those that may be.
+  // The font used before, else the first Gothic one on the card, else a choice among all of them.
   const SdCardFontFamilyInfo* family = registry_ ? registry_->findFamily(SETTINGS.gothicFontFamilyName) : nullptr;
-  bool maybe = false;
+  bool anyFont = false;
   if (!family && registry_) {
     for (const auto& candidate : registry_->getFamilies()) {
       if (!candidate.vector) continue;
-      const auto kind = SdCardFontSystem::gothicKind(candidate.name.c_str());
-      maybe = maybe || kind == SdCardFontSystem::GothicKind::Unknown;
-      if (kind != SdCardFontSystem::GothicKind::Yes) continue;
+      anyFont = anyFont || candidate.name != SETTINGS.sdFontFamilyName;  // the reading font draws it already
+      if (!SdCardFontSystem::isGothicFamily(candidate.name.c_str())) continue;
       family = &candidate;
       break;
     }
@@ -427,7 +424,7 @@ void TextSettingsActivity::toggleGothic() {
     applyGothic(true, family->name.c_str());
     return;
   }
-  if (maybe) {
+  if (anyFont) {
     showGothicPopup();
     return;
   }

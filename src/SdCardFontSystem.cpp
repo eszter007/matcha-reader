@@ -2103,24 +2103,19 @@ bool SdCardFontSystem::gothicFontIs(const char* familyName) const {
 
 int SdCardFontSystem::gothicFontId() const { return gothic_ ? gothic_->fontId : 0; }
 
-SdCardFontSystem::GothicKind SdCardFontSystem::gothicKind(const char* familyName) {
+bool SdCardFontSystem::isGothicFamily(const char* familyName) {
   for (const auto& family : ttf_catalog::FAMILIES) {
-    if (strcasecmp(family.name, familyName) != 0) continue;
-    return family.japaneseGothic ? GothicKind::Yes : GothicKind::No;
+    if (strcasecmp(family.name, familyName) == 0) return family.japaneseGothic;
   }
-  if (strcasestr(familyName, "mincho")) return GothicKind::No;
+  if (!fontFamilyNameIsSans(familyName)) return false;
   // "Sans" alone does not say that the font has Japanese.
-  if (fontFamilyNameIsSans(familyName)) {
-    const bool japanese = strcasestr(familyName, "sans") == nullptr || strcasestr(familyName, "jp") != nullptr;
-    return japanese ? GothicKind::Yes : GothicKind::Unknown;
-  }
-  return strcasestr(familyName, "serif") ? GothicKind::No : GothicKind::Unknown;
+  return strcasestr(familyName, "sans") == nullptr || strcasestr(familyName, "jp") != nullptr;
 }
 
 bool SdCardFontSystem::readerFontIsGothic() {
   // Noto Sans takes its Japanese from the sans cut on the card, see companionCandidates().
   const char* reader = SETTINGS.sdFontFamilyName;
-  return *reader && (gothicKind(reader) == GothicKind::Yes || notoRowStem(reader) == "notosans");
+  return *reader && (isGothicFamily(reader) || notoRowStem(reader) == "notosans");
 }
 
 void SdCardFontSystem::syncGothic(GfxRenderer& renderer, const bool registryWasDirty) {
@@ -2213,7 +2208,7 @@ void SdCardFontSystem::unloadGothic(GfxRenderer& renderer) {
 void SdCardFontSystem::setGothicNeeded(GfxRenderer&, bool) {}
 bool SdCardFontSystem::gothicFontIs(const char*) const { return false; }
 int SdCardFontSystem::gothicFontId() const { return 0; }
-SdCardFontSystem::GothicKind SdCardFontSystem::gothicKind(const char*) { return GothicKind::No; }
+bool SdCardFontSystem::isGothicFamily(const char*) { return false; }
 bool SdCardFontSystem::readerFontIsGothic() { return false; }
 
 #endif  // CROSSPOINT_VECTOR_FONTS

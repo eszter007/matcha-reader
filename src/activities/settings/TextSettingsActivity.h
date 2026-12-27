@@ -86,7 +86,7 @@ class TextSettingsActivity final : public UiListActivity {
 
   void showFontPopup(bool asFallback);
   void showGothicPopup();
-  // Turns the Gothic font on or off. Without a Gothic font on the card it offers Manage Fonts.
+  // Turns the Gothic font on or off. Without a known Gothic font on the card it asks which font to use.
   void toggleGothic();
   void applyGothic(bool on, const char* family);
   void openManageFonts();

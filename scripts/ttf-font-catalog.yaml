@@ -8,7 +8,7 @@
 #          same name (the CJK .cpfont names such as NotoSansJP also have a special role).
 # scripts: tags of the scriptGroups in lib/EpdFont/scripts/sd-fonts.yaml.
 # Variable fonts: the roman file and the italic file. Static fonts: Regular and Bold only.
-# gothic:  optional, true for a Japanese Gothic (sans-serif) face. Gothic Text in Text Settings offers these.
+# gothic:  optional, true for a Japanese Gothic (sans-serif) face. Gothic Text in Text Settings picks these first.
 # regular: optional, static fonts only. The weight to use for normal text in place of 400.
 commit: ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9
 

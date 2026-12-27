@@ -542,14 +542,14 @@ to that book only.
   - **GOTHIC TEXT** (**Japanese** profile, X4 Pro and other boards with PSRAM): some Japanese books set part of
     their text in Gothic, the Japanese sans-serif style, for example a message, a sign or a chapter title. Many
     books have no such text and look the same with this on or off.
-    - **Use a Separate Font** (off by default): draws that text in a Gothic font from your SD card. When off, the
+    - **Use a Separate Font** (off by default): draws that text in another font from your SD card. When off, the
       reading font draws it. The last paragraph of the preview shows the result. The first time you turn it on, it
-      uses the first Japanese Gothic font on the card. If a font's name does not tell whether it is Gothic, you
-      pick from a list. If there is none, it offers **Manage Fonts**, where you can download one, such as
+      uses the first Japanese Gothic font on the card. If it finds none, you pick from your other fonts. If the
+      card has no other `.ttf`, `.otf` or `.ttc` font, it offers **Manage Fonts**, where you can download one, such as
       **BIZUDGothic-TTF**. Turn the switch on again afterwards.
-    - **Font**, shown while the switch is on: the Gothic font to use. The list has the `.ttf`, `.otf` and `.ttc`
-      fonts on the card, without those known to be another style, such as Mincho. `.cpfont` fonts are not listed.
-      Characters the font lacks come from the reading font.
+    - **Font**, shown while the switch is on: the font for that text. You can pick any `.ttf`, `.otf` or `.ttc`
+      font on the card, also one that is not Gothic. `.cpfont` fonts are not listed. Characters the font lacks
+      come from the reading font.
     - If your reading font (with **Book Font**, the **Fallback Font**) is already Gothic, the row says so and there
       is no switch.
     - A font the book ships for that text is still used while **Book Font** is selected.

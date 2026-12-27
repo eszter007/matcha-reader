@@ -128,9 +128,8 @@ class SdCardFontSystem {
   /// the chooser falls back to any CJK cut on the card), or None when every character renders.
   CjkScript uiCjkScriptFor(const char* utf8) const;
 
-  /// Whether a family is a Japanese Gothic (sans-serif) face, one that is not, or one its name does not tell.
-  enum class GothicKind : uint8_t { No, Yes, Unknown };
-  static GothicKind gothicKind(const char* familyName);
+  /// Whether a family is known, from the catalog or its name, to be a Japanese Gothic (sans-serif) face.
+  static bool isGothicFamily(const char* familyName);
   /// True when the reading font draws Japanese in Gothic itself, so a separate Gothic font has nothing to add.
   static bool readerFontIsGothic();
   /// The font id of the loaded Gothic Font, 0 when none is.
