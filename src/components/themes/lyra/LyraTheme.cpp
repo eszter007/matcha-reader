@@ -440,9 +440,6 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
   const int tileHeight = rect.height;
   const int tileY = rect.y;
   const bool hasContinueReading = !recentBooks.empty();
-  if (coverWidth == 0) {
-    coverWidth = LyraMetrics::values.homeCoverHeight * 0.6;
-  }
 
   // Draw book card regardless, fill with message based on `hasContinueReading`
   // Draw cover image as background if available (inside the box)
@@ -450,6 +447,8 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
   if (hasContinueReading) {
     RecentBook book = recentBooks[0];
     if (!coverRendered) {
+      // The placeholder's width: a cover that draws sets its own.
+      coverWidth = LyraMetrics::values.homeCoverHeight * 0.6;
       std::string coverPath = book.coverBmpPath;
       bool hasCover = true;
       int tileX = rect.x + LyraMetrics::values.contentSidePadding;
@@ -460,9 +459,6 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
 
         // First time: load cover from SD and render. Shared helper: manga carry a JPG/PNG
         // cover, EPUB/XTC a generated BMP thumbnail.
-        // coverWidth is shared with the frame/placeholder drawing below and survives between
-        // renders: only a successful draw may change it, or a failed cover would shrink the
-        // placeholder to zero width and vanish.
         const int drawn = UITheme::drawCoverThumb(renderer, coverBmpPath, tileX + hPaddingInSelection,
                                                   tileY + hPaddingInSelection, LyraMetrics::values.homeCoverHeight);
         if (drawn > 0) {

@@ -183,27 +183,6 @@ std::string UITheme::getCoverThumbPath(std::string coverBmpPath, int coverHeight
 // and in the Library (device report: home was noticeably darker on the first pass).
 constexpr uint8_t COVER_RAW_LIGHTEN = 48;
 
-bool UITheme::getCoverThumbSize(const std::string& coverThumbPath, int* width, int* height) {
-  if (coverThumbPath.empty() || !width || !height) return false;
-
-  if (FsHelpers::hasJpgExtension(coverThumbPath) || FsHelpers::hasPngExtension(coverThumbPath)) {
-    const ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(coverThumbPath);
-    ImageDimensions dims = {0, 0};
-    if (!decoder || !decoder->getDimensions(coverThumbPath, dims) || dims.width <= 0 || dims.height <= 0) return false;
-    *width = dims.width;
-    *height = dims.height;
-    return true;
-  }
-
-  HalFile file;
-  if (!Storage.openFileForRead("HOME", coverThumbPath, file)) return false;
-  Bitmap bitmap(file);
-  if (bitmap.parseHeaders() != BmpReaderError::Ok) return false;
-  *width = bitmap.getWidth();
-  *height = bitmap.getHeight();
-  return *width > 0 && *height > 0;
-}
-
 namespace {
 // Opens a thumbnail for drawing, from the cover cache or the card. When this size is missing it
 // opens one the same book has at another height, and drawBitmap() rescales it: a cover can convert
@@ -217,6 +196,29 @@ bool openCoverThumb(const std::string& path, HalFile& file, const uint8_t*& cach
          Storage.openFileForRead("HOME", sibling, file);
 }
 }  // namespace
+
+bool UITheme::getCoverThumbSize(const std::string& coverThumbPath, int* width, int* height) {
+  if (coverThumbPath.empty() || !width || !height) return false;
+
+  if (FsHelpers::hasJpgExtension(coverThumbPath) || FsHelpers::hasPngExtension(coverThumbPath)) {
+    const ImageToFramebufferDecoder* decoder = ImageDecoderFactory::getDecoder(coverThumbPath);
+    ImageDimensions dims = {0, 0};
+    if (!decoder || !decoder->getDimensions(coverThumbPath, dims) || dims.width <= 0 || dims.height <= 0) return false;
+    *width = dims.width;
+    *height = dims.height;
+    return true;
+  }
+
+  HalFile file;
+  size_t cachedSize = 0;
+  const uint8_t* cached = nullptr;
+  if (!openCoverThumb(coverThumbPath, file, cached, cachedSize)) return false;
+  Bitmap bitmap = cached ? Bitmap(cached, cachedSize) : Bitmap(file);
+  if (bitmap.parseHeaders() != BmpReaderError::Ok) return false;
+  *width = bitmap.getWidth();
+  *height = bitmap.getHeight();
+  return *width > 0 && *height > 0;
+}
 
 bool UITheme::drawCoverThumbFilled(GfxRenderer& renderer, const std::string& coverThumbPath, const int x, const int y,
                                    const int boxWidth, const int boxHeight, const bool allowRawDecode) {
@@ -377,7 +379,15 @@ int UITheme::drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumb
   if (!openCoverThumb(coverThumbPath, file, cached, cachedSize)) return 0;
   Bitmap bitmap = cached ? Bitmap(cached, cachedSize) : Bitmap(file);
   if (bitmap.parseHeaders() != BmpReaderError::Ok) return 0;
-  const int drawWidth = (boxWidth > 0) ? boxWidth : renderer.bitmapWidth(bitmap);
+  int drawWidth = boxWidth;
+  if (drawWidth <= 0) {
+    drawWidth = renderer.bitmapWidth(bitmap);
+    // A sibling thumb has another height. drawBitmap() shrinks any bitmap but enlarges only 1-bit ones.
+    const int bitmapHeight = renderer.bitmapHeight(bitmap);
+    if (bitmapHeight > coverHeight + 1 || (bitmap.is1Bit() && bitmapHeight < coverHeight - 1)) {
+      drawWidth = std::max(1, coverHeight * bitmap.getWidth() / bitmap.getHeight());
+    }
+  }
   if (!renderer.drawBitmap(bitmap, x, y, drawWidth, coverHeight, cropX, cropY, /*allowUpscale=*/true)) return 0;
   return drawWidth;
 }

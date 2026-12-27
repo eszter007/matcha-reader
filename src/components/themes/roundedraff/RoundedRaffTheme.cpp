@@ -104,9 +104,6 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
   const int tileHeight = rect.height;
   const int tileY = rect.y;
   const bool hasContinueReading = !recentBooks.empty();
-  if (coverWidth == 0) {
-    coverWidth = RoundedRaffMetrics::values.homeCoverHeight * 0.6;
-  }
   const int imgY = tileY + (tileHeight - RoundedRaffMetrics::values.homeCoverHeight) / 2;
   const int tileX = rect.x + RoundedRaffMetrics::values.contentSidePadding;
 
@@ -116,6 +113,8 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
   if (hasContinueReading) {
     RecentBook book = recentBooks[0];
     if (!coverRendered) {
+      // The placeholder's width: a cover that draws sets its own.
+      coverWidth = RoundedRaffMetrics::values.homeCoverHeight * 0.6;
       std::string coverPath = book.coverBmpPath;
       bool hasCover = true;
       if (coverPath.empty()) {
@@ -134,9 +133,6 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
           drawn = UITheme::drawCoverThumb(renderer, coverBmpPath, drawX, imgY,
                                           RoundedRaffMetrics::values.homeCoverHeight, drawW);
           if (drawn > 0) {
-            // coverWidth is shared with the frame/placeholder drawing below and survives
-            // between renders: only a successful draw may change it, or a failed cover would
-            // shrink the placeholder to zero width and vanish.
             coverWidth = drawn;
             renderer.maskRoundedRectOutsideCorners(drawX, imgY, coverWidth, RoundedRaffMetrics::values.homeCoverHeight,
                                                    kCoverRadius, Color::LightGray);

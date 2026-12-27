@@ -71,7 +71,8 @@ class UITheme {
   static int drawCoverThumb(GfxRenderer& renderer, const std::string& coverThumbPath, int x, int y, int coverHeight,
                             int boxWidth = 0, float cropX = 0.0f, float cropY = 0.0f);
   // Source pixel size of a cover thumbnail, for themes that lay out from its aspect ratio
-  // before drawing. Same format handling as drawCoverThumb().
+  // before drawing. Same format handling as drawCoverThumb(). Can be the size of a sibling thumb,
+  // so use the ratio only.
   static bool getCoverThumbSize(const std::string& coverThumbPath, int* width, int* height);
   // Fills the box exactly, cropping the overflow instead of letterboxing. Manga covers are
   // raw page images with an arbitrary aspect ratio, so a grid cell wants this rather than the
