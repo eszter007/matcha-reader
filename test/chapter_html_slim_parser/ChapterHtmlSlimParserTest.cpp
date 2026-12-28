@@ -852,7 +852,7 @@ TEST_F(DropCapTest, ScalesABlockFontSizeTheLadderCannotServe) {
   EXPECT_TRUE(bodyFonts.empty() || bodyFonts[0] == 0) << "the heading's scale must not leak past it";
 }
 
-// Embedded Style off with Book Font on: the rules are loaded for the font, nothing else applies.
+// Embedded Style off with Publisher Font on: the rules are loaded for the font, nothing else applies.
 TEST_F(DropCapTest, EmbeddedStyleOffKeepsOnlyTheFontFamily) {
   const uint16_t key = fontFamilyKeyOf("Body");
   const int fontId = 4242;

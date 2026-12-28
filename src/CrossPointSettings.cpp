@@ -52,7 +52,7 @@ uint8_t legacyLineSpacing(JsonVariantConst value) {
                                                                  : CrossPointSettings::LINE_SPACING_120;
 }
 
-// Book Font as saved. Older files lack the key: on, unless a card font was picked and the old
+// Publisher Font as saved. Older files lack the key: on, unless a card font was picked and the old
 // "publisherFonts" switch is off. That switch alone says nothing: it was off by default.
 uint8_t loadBookFont(JsonVariantConst o, const char* sdFamily) {
   const bool fallback = sdFamily[0] == '\0' || (o["publisherFonts"] | 0) != 0;

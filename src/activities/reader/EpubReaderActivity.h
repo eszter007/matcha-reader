@@ -132,7 +132,7 @@ class EpubReaderActivity final : public ReaderActivity {
   ReaderRenderSpec sectionLayoutSpec;
 
   std::string paceFilePath() const override { return epub ? epub->getCachePath() + "/pace.bin" : std::string(); }
-  // The book ships a font Book Font can draw with; without one the font lists leave the row out.
+  // The book ships a font Publisher Font can draw with; without one the font lists leave the row out.
   bool bookHasFonts_ = false;
   ReaderBookSettings bookSettings_;
   void applyBookTextProfile();

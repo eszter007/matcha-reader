@@ -431,7 +431,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // available size (and persists the snap) whenever the family changes.
   uint8_t fontPointSize = DEFAULT_FONT_POINT_SIZE;
   uint8_t lineSpacing = LINE_SPACING_120;
-  // "Book Font" in the font pickers: draw a book in its own embedded fonts (@font-face), with
+  // "Publisher Font" in the font pickers: draw a book in its own embedded fonts (@font-face), with
   // fontFamily/sdFontFamilyName where it has none. Per text profile, and per book like the font.
   uint8_t publisherFonts = 1;
   // Only boards with vector fonts can draw a book's own fonts; the others never offer the row.

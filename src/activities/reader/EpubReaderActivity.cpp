@@ -122,7 +122,7 @@ void EpubReaderActivity::applyBookTextProfile() {
   if (bookSettings_.chooseTextProfile()) syncBookFonts();
   if (bookSettings_.applyTextProfile()) {
     sdFontSystem.ensureLoaded(renderer);
-    syncBookFonts();  // the profile has its own Book Font choice and size
+    syncBookFonts();  // the profile has its own Publisher Font choice and size
     LOG_DBG("ERS", "Text profile %d", static_cast<int>(bookSettings_.textProfile()));
   }
   bookSettings_.noteOpenTextProfile();
@@ -162,7 +162,7 @@ bool EpubReaderActivity::loadBook() {
   const bool uncached = !Storage.exists((epub->getCachePath() + "/book.bin").c_str());
   // The CSS rebuild extracts each stylesheet through a 32 KB inflate window; lend it the
   // framebuffer as for a first index, so it never needs that block from a fragmented heap.
-  // Book Font needs the CSS too, for the book's @font-face rules.
+  // Publisher Font needs the CSS too, for the book's @font-face rules.
   const bool needsCss = SETTINGS.embeddedStyle != 0 || CrossPointSettings::bookFontAvailable();
   const bool cssUncached = needsCss && !epub->hasCssCache();
   if (uncached || cssUncached) {

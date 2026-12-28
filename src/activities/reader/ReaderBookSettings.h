@@ -129,7 +129,7 @@ class ReaderBookSettings {
   // FontInstaller::deletionCount() on open: the font names held here may name a family deleted since.
   uint32_t fontDeletionsOnOpen = 0;
   bool prefsPinned = false;
-  bool fontPinned = false;  // the book's prefs say whether it uses Book Font
+  bool fontPinned = false;  // the book's prefs say whether it uses Publisher Font
   CrossPointSettings::TextProfileId profileId = CrossPointSettings::TextProfileId::Latin;
   // The Latin profile as it was on open, and the values the book opened with: on close only what the
   // reader changed goes back into the book's profile.

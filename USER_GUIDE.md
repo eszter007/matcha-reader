@@ -519,22 +519,22 @@ to that book only.
   shows sample text in that profile's script with the current settings, and the options sit below it.
   - **Font**: the reading font. **Noto Serif** is built in. Fonts you add to the SD card are listed with it, and
     **Manage Fonts** is at the bottom. The list scrolls when it does not fit on the screen.
-    - **Book Font** (the default, X4 Pro and other boards with PSRAM) is at the top of the list. It draws a book in
+    - **Publisher Font** (the default, X4 Pro and other boards with PSRAM) is at the top of the list. It draws a book in
       the fonts it ships, in horizontal and vertical text, at the sizes the book sets for headings and inline text.
       With **Embedded Style** off, the book's fonts are still used, at your size and layout.
       - Pick another font to use that one instead. In Settings this applies to the profile's books you have not
         opened yet. While reading, it applies to that book only.
-      - **Fallback Font** is a row under **Font**, shown only while **Book Font** is selected. It is the font for
+      - **Fallback Font** is a row under **Font**, shown only while **Publisher Font** is selected. It is the font for
         books without their own fonts and for characters a book font lacks. The preview uses it. At first it is the
-        font you had before **Book Font** (**Noto Serif** if you never picked one). If you pick another font under
-        **Font** and then go back to **Book Font**, that font becomes the fallback.
+        font you had before **Publisher Font** (**Noto Serif** if you never picked one). If you pick another font under
+        **Font** and then go back to **Publisher Font**, that font becomes the fallback.
       - All of a book's font families are used while memory lasts (up to 29). TrueType and OpenType fonts work,
         OpenType with CFF outlines included. Inside a book that ships no fonts, only WOFF fonts, or only font files
-        larger than 4 MB (common for full Japanese or Chinese fonts), the list leaves **Book Font** out.
+        larger than 4 MB (common for full Japanese or Chinese fonts), the list leaves **Publisher Font** out.
       - Text the book sets larger or smaller is drawn by scaling the font, so it can look slightly softer.
-      - It replaces the **Publisher Fonts** switch. The update selects **Book Font** once, also for books you have
-        already opened. If you had picked a font from the SD card and that switch was off, your font stays selected.
-        A book you had given its own SD card font keeps it.
+      - It was called **Book Font** in 3.0.0-nightly-1, and it replaces the older **Publisher Fonts** switch. The
+        update selects it once, also for books you have already opened. If you had picked a font from the SD card and
+        that switch was off, your font stays selected. A book you had given its own SD card font keeps it.
   - **Size**: the font size. Built-in fonts offer 12, 14, 16 and 18 pt. Plain TTF/OTF/TTC files offer every
     whole size from 8 to 22 pt (up to 33 pt on the Metalio E-Ink4-Plus). A `.cpfont`
     family offers the sizes installed for it. When **Noto Sans** on your card consists only of Chinese or Japanese
@@ -550,9 +550,9 @@ to that book only.
     - **Font**, shown while the switch is on: the font for that text. You can pick any `.ttf`, `.otf` or `.ttc`
       font on the card, also one that is not Gothic. `.cpfont` fonts are not listed. Characters the font lacks
       come from the reading font.
-    - If your reading font (with **Book Font**, the **Fallback Font**) is already Gothic, the row says so and there
+    - If your reading font (with **Publisher Font**, the **Fallback Font**) is already Gothic, the row says so and there
       is no switch.
-    - A font the book ships for that text is still used while **Book Font** is selected.
+    - A font the book ships for that text is still used while **Publisher Font** is selected.
     - The setting applies to all Japanese books, also when you change it inside a book.
   - **LAYOUT**:
     - **Tategaki (vertical Japanese)**, in the **Japanese** profile, and **Zhípái (vertical Chinese)**, in the
@@ -621,7 +621,7 @@ to that book only.
     **Screen Margin**, the settings vertical text uses, plus the vertical text setting, **Furigana** and
     **Underline Dictionary Words**.
 
-- **Text profiles**: each of the five profiles keeps its own **font** (**Book Font** and **Fallback Font** included), **font size**,
+- **Text profiles**: each of the five profiles keeps its own **font** (**Publisher Font** and **Fallback Font** included), **font size**,
   **line spacing**, **character spacing** and **word spacing** (the Japanese and Chinese profiles also their
   vertical text setting, **Furigana** and **Underline Dictionary Words**), so a font that suits Japanese leaves your
   English books alone. A book uses the profile of its language: Japanese, traditional Chinese (Cantonese too), simplified Chinese, or Korean (a book
