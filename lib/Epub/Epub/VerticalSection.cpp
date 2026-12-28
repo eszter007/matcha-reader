@@ -192,7 +192,8 @@ namespace {
 // v182: no format change. A picture is a gaiji when "gaiji" is a word of its own in its class (gaiji, gaiji-line,
 // img_gaiji), as in horizontal text.
 // v183: a link record has a byte after `continued` that is 1 for a reference to a footnote.
-constexpr uint8_t VSECTION_FILE_VERSION = 183;
+// v184: no format change. A space before a number does not turn the number sideways.
+constexpr uint8_t VSECTION_FILE_VERSION = 184;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.

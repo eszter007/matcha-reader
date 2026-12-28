@@ -511,6 +511,14 @@ TEST(VerticalLinks, LinksSideBySideAreSeparateRuns) {
   EXPECT_EQ(pages[0].glyphs[1].linkId, 4u);
 }
 
+TEST(VerticalLinks, ANumberAfterASpaceStaysWholeBeforeAUnitInAnotherLink) {
+  const auto pages = layoutRuns({linkRun("第", 0), linkRun(" 11", 3), linkRun("km", 4)});
+  ASSERT_EQ(pages.size(), 1u);
+  ASSERT_EQ(pages[0].glyphs.size(), 3u);
+  EXPECT_EQ(pages[0].glyphTextStr(pages[0].glyphs[1]), "11");
+  EXPECT_EQ(pages[0].glyphTextStr(pages[0].glyphs[2]), "km");
+}
+
 namespace {
 VerticalParsedText::RubyRun sizedRun(const char* text, const uint8_t scale8) {
   VerticalParsedText::RubyRun run;
@@ -1021,6 +1029,30 @@ TEST(VerticalPageBreak, ALongNumberLeavesNoBlankColumnInABlock) {
     ASSERT_FALSE(pages[0].glyphs.empty());
     EXPECT_EQ(pages[0].glyphs[0].column, 0) << number;
   }
+}
+
+TEST(VerticalPageBreak, ASpaceBeforeANumberDoesNotTurnItSideways) {
+  const auto numbersIn = [](const std::string& text) {
+    std::vector<std::pair<std::string, VerticalGlyph::RenderKind>> out;
+    for (const auto& page : layout({text})) {
+      for (const auto& g : page.glyphs) {
+        const std::string number(page.glyphText(g));
+        if (!number.empty()) out.emplace_back(number, static_cast<VerticalGlyph::RenderKind>(g.renderKind));
+      }
+    }
+    return out;
+  };
+  using Numbers = std::vector<std::pair<std::string, VerticalGlyph::RenderKind>>;
+  const Numbers date = {{"11", VerticalGlyph::UprightRun}, {"28", VerticalGlyph::UprightRun}};
+  EXPECT_EQ(numbersIn("２０１２／11／28"), date);
+  EXPECT_EQ(numbersIn("２０１２／ 11／28"), date);
+  EXPECT_EQ(numbersIn("２０１２／ 11 ／ 28 "), date);
+  EXPECT_EQ(numbersIn("第11 28日"), date);
+  EXPECT_EQ(numbersIn("第 28日"), (Numbers{{"28", VerticalGlyph::UprightRun}}));
+  // A number that belongs to a word stays with it.
+  EXPECT_EQ(numbersIn("第 11 km"), (Numbers{{"11 km", VerticalGlyph::RotatedRun}}));
+  EXPECT_EQ(numbersIn("第Part 11"), (Numbers{{"Part 11", VerticalGlyph::RotatedRun}}));
+  EXPECT_EQ(numbersIn("第 1938 年"), (Numbers{{"1938", VerticalGlyph::RotatedRun}}));
 }
 
 // A 。 after an upright digit or pair that fills the page hangs below it, as after any other character.

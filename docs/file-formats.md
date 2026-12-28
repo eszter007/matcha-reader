@@ -954,6 +954,12 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
 
+### Version 184
+
+No change to the records. A number of one or two digits after a space (`２０１２／ 11`) stands upright, as it does
+without the space. Before, the space turned it sideways. Longer numbers, and numbers next to a Latin word, are still
+sideways. Cached chapters are laid out again.
+
 ### Version 183
 
 A link record has a new byte after `continued`, `note`, with the same meaning as in horizontal text (`section.bin`
