@@ -496,9 +496,9 @@ other four only affect the CrossPoint List. The cover grid always shows every bo
   The time still counts in **All languages**.
 
 - **Show reading speed (characters)** (off by default): Adds **Characters read** and **Characters per hour** to
-  [Insights](#71-insights) and to a book's insights, and a line with both to the end-of-book ticket. For Japanese,
-  Chinese and Cantonese EPUB and text books. The numbers are this device's own and are not synced. See
-  [Reading Speed](#reading-speed).
+  [Insights](#71-insights) and to a book's insights, and a line with both to the end-of-book ticket. For EPUB and text
+  books in Japanese, Chinese and Cantonese, and for manga with recognised text. The numbers are this device's own and
+  are not synced. See [Reading Speed](#reading-speed).
 
 - **Insights data** (All devices by default): **All devices** shows your whole sync account in
   [Insights](#71-insights) and on the **Insights** sleep screen, as the CrossPoint app counts it: every device, the app's
@@ -2196,8 +2196,12 @@ nothing. Rereading after you jumped elsewhere or reopened the book counts again.
 the speed shows as "–" and the ticket has no line.
 
 Counting starts when you install this version, whether the setting is on or off, so reading from before is missing.
-Only EPUB and text books in these languages count; manga and XTC books have no text to count. The numbers are this device's own:
-they are not synced and do not include other devices, even with **Insights data** set to **All devices**.
+EPUB and text books in these languages count, and [converted manga](docs/manga-conversion.md) whose text was recognised
+during the conversion. A manga page counts as a whole when you go on to the next page, with the time spent on its
+panels. XTC books have no text to count.
+
+The numbers are this device's own: they are not synced and do not include other devices, even with **Insights data**
+set to **All devices**.
 
 ### 7.3 What the Numbers Do Not Cover
 

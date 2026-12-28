@@ -7,13 +7,14 @@
 
 #include "activities/reader/ReadingPace.h"
 
-// Where the page on screen starts within its file's text. The two totals are 0 until the file is laid out to
-// its end.
+// Where the page on screen starts within its file's text (in manga, each page is a file). The two totals are 0 until
+// the file is laid out to its end.
 struct TextPosition {
   int file = -1;
   int64_t offset = -1;  // visible characters before the page, furigana and whitespace included; -1 unknown
   uint32_t fileVisibleChars = 0;
   uint32_t fileChars = 0;  // without furigana and whitespace
+  bool wholeFile = false;  // the page is all of its file: a manga page with its panels
 
   bool measured() const { return offset >= 0 && fileVisibleChars > 0 && fileChars > 0; }
 };
@@ -38,8 +39,9 @@ class ReadCharacters {
   // turn back.
   void pageShown(const uint32_t nowMs, const TextPosition& at, const uint32_t turnedPages, PendingReading& out) {
     if (turnedPages > 0 && shown.offset >= 0) addPage((nowMs - shownMs) / 1000, at, turnedPages);
-    // A redraw (a closed menu or lookup) keeps the page's clock running.
-    const bool samePage = turnedPages == 0 && at.offset >= 0 && at.file == shown.file && at.offset == shown.offset;
+    // A redraw (a closed menu or lookup) and a step between a manga page's panels keep the page's clock running.
+    const bool samePage =
+        (turnedPages == 0 || at.wholeFile) && at.offset >= 0 && at.file == shown.file && at.offset == shown.offset;
     if (!samePage) shownMs = nowMs;
     if (at.file != shown.file) settle(out);
     shown = at;
@@ -76,8 +78,12 @@ class ReadCharacters {
       end = shown.fileVisibleChars;
     }
     // Turns made during a draw arrive together; only the first of those pages was on screen.
-    if (end > shown.offset) end = shown.offset + (end - shown.offset) / turnedPages;
-    if (end <= shown.offset || !addStretch(shown.file, shown.offset, end)) return;
+    if (end > shown.offset && !shown.wholeFile) end = shown.offset + (end - shown.offset) / turnedPages;
+    if (end <= shown.offset) return;
+    // Manga pages form one stretch, counted in pages.
+    if (!(shown.wholeFile ? addStretch(0, shown.file, shown.file + 1) : addStretch(shown.file, shown.offset, end))) {
+      return;
+    }
     unsettledChars += static_cast<uint32_t>(end - shown.offset);
     unsettledSeconds += std::min(seconds, ReadingPace::MAX_READING_PAGE_SECONDS);
   }

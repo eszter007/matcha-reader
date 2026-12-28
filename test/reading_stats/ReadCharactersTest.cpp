@@ -157,6 +157,37 @@ TEST(ReadCharacters, BooksWithoutTextCountNothing) {
   r.expect(0, 0);
 }
 
+// A manga page: its text counts when it is turned, with the time on all of its panels.
+TEST(ReadCharacters, AMangaPageCountsAsAWhole) {
+  const auto page = [](const int number, const uint32_t chars) { return TextPosition{number, 0, chars, chars, true}; };
+  Reader r;
+  r.show(page(0, 80), 0);
+  r.show(page(0, 80), 1, 20);  // the first panel
+  r.show(page(0, 80), 1, 1);
+  r.expect(0, 0);
+  r.show(page(1, 0), 2, 9);  // the last panel and the page, turned during one draw
+  r.expect(80, 30);
+  r.show(page(2, 50), 1);  // a page without text
+  r.expect(80, 30);
+  r.show(page(1, 0), 0);  // back
+  r.show(page(2, 50), 1);
+  r.show(TextPosition{3}, 1, 10);
+  r.expect(130, 40);
+}
+
+TEST(ReadCharacters, MangaPagesReadAgainCountOnce) {
+  Reader r;
+  const auto show = [&r](const int number, const uint32_t turned) {
+    r.show(TextPosition{number, 0, 10, 10, true}, turned);
+  };
+  show(0, 0);
+  for (int i = 1; i <= 5; i++) show(i, 1);
+  r.expect(50, 300);
+  for (int i = 4; i >= 1; i--) show(i, 0);
+  for (int i = 2; i <= 6; i++) show(i, 1);
+  r.expect(60, 360);
+}
+
 TEST(ReadCharacters, SpeedAndDigits) {
   EXPECT_EQ((CharsRead{1000, 299}.perHour()), 0u) << "too little to measure";
   EXPECT_EQ((CharsRead{115150, 28200}.perHour()), 14700u);

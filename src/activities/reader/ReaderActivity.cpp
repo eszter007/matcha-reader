@@ -96,10 +96,12 @@ void ReaderActivity::markPageRendered() {
     paceHasAnchor = false;
     return;
   }
-  const int file = at.measured() ? at.file : -1;
-  const int32_t chars = at.measured() ? static_cast<int32_t>(CharCount::countedBefore(
-                                            static_cast<uint32_t>(at.offset), at.fileChars, at.fileVisibleChars))
-                                      : -1;
+  // Text measured by whole pages has no position to take a pace from.
+  const bool measured = at.measured() && !at.wholeFile;
+  const int file = measured ? at.file : -1;
+  const int32_t chars = measured ? static_cast<int32_t>(CharCount::countedBefore(static_cast<uint32_t>(at.offset),
+                                                                                 at.fileChars, at.fileVisibleChars))
+                                 : -1;
   if (forwardTurn && paceHasAnchor) {
     const uint32_t seconds = (now - paceAnchorMs) / 1000;
     // A turn into the next file has no measurable span: its page counts toward the progress speed

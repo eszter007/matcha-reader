@@ -40,6 +40,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   std::string getBookTitle() const override { return book ? book->getTitle() : std::string(); }
   std::string getBookAuthor() const override;
   std::string getBookThumbBmpPath() const override { return book ? book->getThumbBmpPath() : std::string(); }
+  TextPosition textPosition() const NEEDS_RENDER_LOCK override;
   const char* getBookLanguage() const override { return book ? book->getLanguage().c_str() : nullptr; }
   void onReaderEnter() override;
   void onReaderExit() override;
@@ -82,6 +83,7 @@ class MangaReaderActivity final : public PagedReaderActivity {
   int openedPanel = -1;   // currentPanel as the book opened; a page without a full image starts on a panel
 
   std::vector<manga::Panel> panels;
+  uint32_t panelsPage = 0;  // the page `panels` belongs to; currentPage moves on before a redraw has finished
   bool panelsLoaded = false;
 
   AutoPageTurn autoTurn;

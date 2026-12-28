@@ -2,6 +2,7 @@
 
 #include <Bitmap.h>
 #include <DictIndex.h>
+#include <Epub/ParserRules.h>
 #include <Epub/converters/BmpToFramebufferConverter.h>
 #include <Epub/converters/ImageDecoderFactory.h>
 #include <Epub/converters/ImageToFramebufferDecoder.h>
@@ -218,6 +219,7 @@ void MangaReaderActivity::loadCurrentPagePanels() {
     // the new vector with the old generation.
     pageGeneration++;
     panels = std::move(loadedPanels);
+    panelsPage = currentPage;
     panelsLoaded = loaded;
     pageHasPanelCrops = hasCrops;
     firstPanelWithCrop = firstCrop;
@@ -329,9 +331,12 @@ bool MangaReaderActivity::nextPage(const bool keepPanelMode) {
     // detection): leave FullPage selected as the fallback, then resume crops on the next page.
     requestUpdate();
   } else if (currentPage < book->getPageCount()) {
-    currentPage = book->getPageCount();
-    currentPanel = -1;
-    viewMode = ViewMode::FullPage;
+    {
+      RenderLock lock;  // a redraw of the last page still reports that page
+      currentPage = book->getPageCount();
+      currentPanel = -1;
+      viewMode = ViewMode::FullPage;
+    }
     autoTurn.stop();
     if (endOfBookTakenOver()) return false;
     requestUpdate();
@@ -650,6 +655,23 @@ int MangaReaderActivity::getProgressBasisPoints() const {
   if (!book || book->getPageCount() == 0) return 0;
   if (currentPage >= book->getPageCount()) return 10000;
   return static_cast<int>(static_cast<uint64_t>(currentPage) * 10000 / book->getPageCount());
+}
+
+// The page counts as a whole, whether it was read as a full page or panel by panel. A page whose text was not
+// recognised when the volume was converted has none.
+TextPosition MangaReaderActivity::textPosition() const {
+  TextPosition at;
+  at.file = static_cast<int>(isAtEndOfBook() ? currentPage : panelsPage);
+  if (isAtEndOfBook()) return at;
+  at.offset = 0;
+  at.wholeFile = true;
+  for (const auto& panel : panels) {
+    for (const auto& block : panel.textBlocks) {
+      at.fileChars += parser_rules::countText(block.text.data(), block.text.size()).readable;
+    }
+  }
+  at.fileVisibleChars = at.fileChars;
+  return at;
 }
 
 void MangaReaderActivity::render(RenderLock&&) {
