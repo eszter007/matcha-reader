@@ -10,6 +10,7 @@
 #include <ctime>
 
 #include "CrossPointSettings.h"
+#include "components/icons/dictionaryIcons.h"
 #include "components/icons/flame.h"
 #include "components/icons/stats_icons.h"
 #include "fontIds.h"
@@ -239,6 +240,18 @@ int drawTileGrid(const GfxRenderer& renderer, const int x, const int y, const in
   }
 
   return (count + 1) / 2 * (TILE_HEIGHT + CARD_GAP);
+}
+
+int drawReadingSpeed(const GfxRenderer& renderer, const int x, const int y, const int w, const CharsRead& read) {
+  char charsBuf[16];
+  char speedBuf[16] = "–";
+  CharsRead::format(charsBuf, sizeof(charsBuf), read.chars);
+  if (const uint32_t perHour = read.perHour()) CharsRead::format(speedBuf, sizeof(speedBuf), perHour);
+  const Tile tiles[2] = {
+      {charsBuf, tr(STR_STAT_CHARS_READ), CharactersReadIcon, false},
+      {speedBuf, tr(STR_STAT_CHARS_PER_HOUR), ReadingSpeedIcon, false},
+  };
+  return drawTileGrid(renderer, x, y, w, tiles, 2);
 }
 
 CalendarTap calendarTapAt(const MonthNav& nav, const MonthSource& source, const uint16_t year, const uint8_t month,

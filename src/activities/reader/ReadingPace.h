@@ -19,6 +19,9 @@
 // trimmed time, so the total matches how long this book actually takes to read.
 class ReadingPace {
  public:
+  // Untrimmed time still stops here per page: up to 10 min is lookups and thinking, beyond is a break.
+  static constexpr uint32_t MAX_READING_PAGE_SECONDS = 10 * 60;
+
   // charsDelta < 0: the characters on the page are not known.
   void addPage(uint32_t seconds, int progressDeltaBp, int32_t charsDelta = -1);
   // Estimated seconds for `pages` more pages / `bp` more book progress / `chars` more characters;
@@ -39,8 +42,6 @@ class ReadingPace {
   // The correction needs this much reading behind it, and stays within these bounds (percent).
   static constexpr uint32_t CALIBRATE_AFTER_SECONDS = 30 * 60;
   static constexpr uint32_t MAX_CORRECTION_PCT = 250;
-  // Untrimmed time still stops here per page: up to 10 min is lookups and thinking, beyond is a break.
-  static constexpr uint32_t MAX_READING_PAGE_SECONDS = 10 * 60;
 
   float correction() const;
   int scaled(float seconds) const;

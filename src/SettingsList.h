@@ -293,6 +293,7 @@ inline SettingInfo buildMiningCardsSetting() {
 // does. STR_NONE_OPT for a row with nothing to explain.
 inline StrId settingHelp(const SettingInfo& setting) {
   if (setting.nameId == StrId::STR_AUTO_ON_OFF) return StrId::STR_AUTO_ON_OFF_HELP;
+  if (setting.nameId == StrId::STR_SHOW_READING_SPEED) return StrId::STR_SHOW_READING_SPEED_HELP;
   if (setting.nameId != StrId::STR_MINING) return StrId::STR_NONE_OPT;
   return SETTINGS.miningCards == CrossPointSettings::MINING_WORD_CARDS ? StrId::STR_WORD_CARDS_HELP
                                                                        : StrId::STR_SENTENCE_CARDS_HELP;

@@ -1295,7 +1295,7 @@ TEST_F(StatsTest, TempFileWithoutItsTimeOfDayIsNotAdopted) {
   s.release();
   const std::string bin = testRoot() + sdsystem::path("reading_stats.bin");
   std::filesystem::rename(bin, bin + ".tmp");
-  std::filesystem::resize_file(bin + ".tmp", std::filesystem::file_size(bin + ".tmp") - 8);
+  std::filesystem::resize_file(bin + ".tmp", std::filesystem::file_size(bin + ".tmp") - 32);
   READING_STATS_STORE = ReadingStatsStore{};
   ASSERT_TRUE(s.loadFromFile());
   EXPECT_EQ(s.getTimeOfDayMinutes(3), 7u) << "replayed from the journal, not lost to the cut-off file";
@@ -1353,7 +1353,7 @@ TEST_F(StatsTest, Version5StatsFileLoadsWithoutPages) {
   ASSERT_TRUE(s.record(night));
   ASSERT_TRUE(s.compact());
   const std::string bin = testRoot() + sdsystem::path("reading_stats.bin");
-  std::filesystem::resize_file(bin, std::filesystem::file_size(bin) - 4);
+  std::filesystem::resize_file(bin, std::filesystem::file_size(bin) - 28);
   {
     std::fstream f(bin, std::ios::in | std::ios::out | std::ios::binary);
     f.put(5);
@@ -1380,10 +1380,140 @@ TEST_F(StatsTest, TempFileWithoutItsPagesIsNotAdopted) {
   s.release();
   const std::string bin = testRoot() + sdsystem::path("reading_stats.bin");
   std::filesystem::rename(bin, bin + ".tmp");
-  std::filesystem::resize_file(bin + ".tmp", std::filesystem::file_size(bin + ".tmp") - 4);
+  std::filesystem::resize_file(bin + ".tmp", std::filesystem::file_size(bin + ".tmp") - 28);
   READING_STATS_STORE = ReadingStatsStore{};
   ASSERT_TRUE(s.loadFromFile());
   EXPECT_EQ(s.getPagesTurned(), 9u);
+}
+
+// --- Characters read -------------------------------------------------------------------------
+
+TEST_F(StatsTest, CharactersAddUpPerLanguageThroughJournalAndCompact) {
+  auto& s = READING_STATS_STORE;
+  ReadingStatsStore::Change read{Y, M, 5, 10, "/a.epub", "ja-JP", nullptr};
+  read.timeOfDay = 0;
+  read.pages = 12;
+  read.chars = 5000;
+  read.charSeconds = 600;
+  ASSERT_TRUE(s.record(read));
+  read.minutes = 0;  // no whole minute
+  ASSERT_TRUE(s.record(read));
+  read.language = "zh";
+  read.chars = 70000;
+  ASSERT_TRUE(s.record(read));
+  read.language = "en";  // measured in words
+  ASSERT_TRUE(s.record(read));
+
+  const auto check = [&s] {
+    EXPECT_EQ(s.getCharsRead("ja").chars, 10000u);
+    EXPECT_EQ(s.getCharsRead("ja").seconds, 1200u);
+    EXPECT_EQ(s.getCharsRead("ja").perHour(), 30000u);
+    EXPECT_EQ(s.getCharsRead("zh").chars, 70000u);
+    EXPECT_EQ(s.getCharsRead("en").chars, 0u);
+    EXPECT_EQ(s.getCharsRead(nullptr).chars, 80000u);
+    EXPECT_EQ(s.getTotalMinutes(), 10u);
+    EXPECT_EQ(s.getPagesTurned(), 48u);
+    ASSERT_EQ(s.getBooks().size(), 1u);
+    EXPECT_EQ(s.getBooks()[0].language, "ja-JP");
+  };
+  ASSERT_TRUE(s.loadFromFile());
+  check();
+  s.release();
+  EXPECT_EQ(s.getCharsRead(nullptr).chars, 0u);
+  EXPECT_EQ(s.summarize(Y, M, 5, "ja").streak, 1);
+  ASSERT_TRUE(s.compact());
+  READING_STATS_STORE = ReadingStatsStore{};
+  EXPECT_EQ(s.summarize(Y, M, 5, "ja").streak, 1);
+  ASSERT_TRUE(s.loadFromFile());
+  check();
+}
+
+TEST_F(StatsTest, CharactersFollowTheBooksLanguageTag) {
+  auto& s = READING_STATS_STORE;
+  ReadingStatsStore::Change read{Y, M, 5, 0, "/a.epub", "jpn", nullptr};
+  read.chars = 100;
+  read.charSeconds = 60;
+  ASSERT_TRUE(s.record(read));
+  read.language = "zho";
+  read.chars = 20;
+  ASSERT_TRUE(s.record(read));
+  read.language = "yue";
+  read.chars = 3;
+  ASSERT_TRUE(s.record(read));
+  read.language = "ko";
+  ASSERT_TRUE(s.record(read));
+  ASSERT_TRUE(s.compact());
+  ASSERT_TRUE(s.loadFromFile());
+  EXPECT_EQ(s.getCharsRead("ja").chars, 100u);
+  EXPECT_EQ(s.getCharsRead("zh").chars, 20u);
+  EXPECT_EQ(s.getCharsRead("yue").chars, 3u);
+  EXPECT_EQ(s.getCharsRead(nullptr).seconds, 180u);
+  EXPECT_TRUE(s.getDays().empty()) << "characters alone are no reading day";
+}
+
+TEST_F(StatsTest, Version6StatsFileLoadsWithoutCharacters) {
+  auto& s = READING_STATS_STORE;
+  ReadingStatsStore::Change read{Y, M, 5, 7, "/a.epub", "ja", nullptr};
+  read.pages = 9;
+  ASSERT_TRUE(s.record(read));
+  ASSERT_TRUE(s.compact());
+  const std::string bin = testRoot() + sdsystem::path("reading_stats.bin");
+  std::filesystem::resize_file(bin, std::filesystem::file_size(bin) - 24);
+  {
+    std::fstream f(bin, std::ios::in | std::ios::out | std::ios::binary);
+    f.put(6);
+  }
+  READING_STATS_STORE = ReadingStatsStore{};
+  ASSERT_TRUE(s.compact());  // upgrades it
+  ASSERT_TRUE(s.loadFromFile());
+  EXPECT_EQ(s.getTotalMinutes(), 7u);
+  EXPECT_EQ(s.getPagesTurned(), 9u);
+  EXPECT_EQ(s.getCharsRead(nullptr).chars, 0u);
+}
+
+TEST_F(StatsTest, TempFileWithoutItsCharactersIsNotAdopted) {
+  auto& s = READING_STATS_STORE;
+  ReadingStatsStore::Change read{Y, M, 5, 7, "/a.epub", "ja", nullptr};
+  read.chars = 900;
+  read.charSeconds = 400;
+  ASSERT_TRUE(s.record(read));
+  ASSERT_TRUE(s.loadFromFile());
+  ASSERT_TRUE(s.saveToFile());
+  s.release();
+  const std::string bin = testRoot() + sdsystem::path("reading_stats.bin");
+  std::filesystem::rename(bin, bin + ".tmp");
+  std::filesystem::resize_file(bin + ".tmp", std::filesystem::file_size(bin + ".tmp") - 4);
+  READING_STATS_STORE = ReadingStatsStore{};
+  ASSERT_TRUE(s.loadFromFile());
+  EXPECT_EQ(s.getCharsRead("ja").chars, 900u);
+}
+
+TEST_F(StatsTest, BookCharactersPersistAndStayThoseOfTheFinish) {
+  const char* path = "/Japanese/chars.epub";
+  ASSERT_TRUE(readSession(path));
+  ASSERT_TRUE(BookStats::addMinutes(path, Y, M, 6, 30, 25, 12000, 1800));
+  BookStats b;
+  ASSERT_TRUE(b.load(path));
+  EXPECT_EQ(b.getCharsRead().chars, 12000u);
+  EXPECT_EQ(b.getCharsRead().perHour(), 24000u);
+  EXPECT_EQ(b.getCharsReadAtFinish().chars, 12000u);
+  uint16_t y;
+  uint8_t m, d;
+  EXPECT_FALSE(b.getFinishDay(y, m, d));
+
+  BookStats finished;
+  ASSERT_TRUE(BookStats::recordFinish(path, Y, M, 7, true, finished));
+  EXPECT_EQ(finished.getCharsReadAtFinish().chars, 12000u);
+  ASSERT_TRUE(BookStats::addMinutes(path, Y, M, 8, 3, 1, 500, 60));  // read again
+  ASSERT_TRUE(BookStats::movePath(path, "/Japanese/moved.epub"));
+  ASSERT_TRUE(b.load("/Japanese/moved.epub"));
+  EXPECT_EQ(b.getCharsRead().chars, 12500u);
+  EXPECT_EQ(b.getCharsReadAtFinish().chars, 12000u);
+  EXPECT_EQ(b.getPages(), 26u);
+
+  ASSERT_TRUE(BookStats::clearFinish("/Japanese/moved.epub"));
+  ASSERT_TRUE(b.load("/Japanese/moved.epub"));
+  EXPECT_EQ(b.getCharsReadAtFinish().chars, 12500u);
 }
 
 // A book's pages live at the end of its history file, in every combination with a finish day and its counts.

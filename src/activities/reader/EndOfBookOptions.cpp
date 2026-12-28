@@ -441,6 +441,7 @@ void EndOfBookOptions::loadSummary(const std::string& bookPath, const char* book
     stats.readUntil(year, month, day, summary.minutes, summary.daysToFinish);
     summary.lookups = stats.getLookupsAtFinish();
     summary.sentences = stats.getSentencesAtFinish();
+    if (SETTINGS.showReadingSpeed) summary.charsRead = stats.getCharsReadAtFinish();
   }
   formatDate(summary.finishedOn, sizeof(summary.finishedOn), tr(STR_STAMP_DATE_FORMAT), year, month, day);
   if (!stats.getDays().empty() && std::tie(stats.getDays().front().year, stats.getDays().front().month,
@@ -575,12 +576,13 @@ int EndOfBookOptions::coverHeight() const {
 int EndOfBookOptions::stubHeight() const {
   const int small = renderer.getLineHeight(SMALL_FONT_ID);
   int h = TEAR + 10 + (summary.booksFinished > 0 ? small + 8 : 0) + renderer.getLineHeight(UI_12_FONT_ID) + small + 14;
-  if (summary.sentences > 0) h += 9 + renderer.getLineHeight(UI_10_FONT_ID) + 6;
+  const int lines = (summary.charsRead.perHour() > 0 ? 1 : 0) + (summary.sentences > 0 ? 1 : 0);
+  if (lines > 0) h += 9 + lines * renderer.getLineHeight(UI_10_FONT_ID) + 6;
   return h + CORNER / 2;
 }
 
 // The stub: the read in numbers. The milestone across the top, then time, days and lookups, then
-// the saved sentences.
+// the characters with their speed and the saved sentences.
 void EndOfBookOptions::drawStub(const int x, const int y, const int w, const int h) const {
   drawOutline(renderer, Shape::Stub, x, y, w, h);
   const int pad = 18;
@@ -636,13 +638,26 @@ void EndOfBookOptions::drawStub(const int x, const int y, const int w, const int
     renderer.drawText(SMALL_FONT_ID, cx - lw / 2, valueY + valueH, label.c_str(), true);
   }
 
-  if (summary.sentences == 0) return;
+  const uint32_t perHour = summary.charsRead.perHour();
+  if (perHour == 0 && summary.sentences == 0) return;
   const int ruleY = valueY + valueH + renderer.getLineHeight(SMALL_FONT_ID) + 10;
   renderer.drawLine(x + pad, ruleY, x + w - pad, ruleY, true);
-  char line[64];
+  int lineY = ruleY + 8;
+  char line[96];
+  if (perHour > 0) {
+    char chars[16];
+    char speed[16];
+    CharsRead::format(chars, sizeof(chars), summary.charsRead.chars);
+    CharsRead::format(speed, sizeof(speed), perHour);
+    snprintf(line, sizeof(line), tr(STR_EOB_CHARS_READ), chars, speed);
+    const std::string shown = renderer.truncatedText(UI_10_FONT_ID, line, w - 2 * pad);
+    renderer.drawText(UI_10_FONT_ID, x + pad, lineY, shown.c_str(), true);
+    lineY += renderer.getLineHeight(UI_10_FONT_ID);
+  }
+  if (summary.sentences == 0) return;
   I18N.formatCount(line, sizeof(line), StrId::STR_EOB_SENTENCES_SAVED,
                    static_cast<int>(std::min<unsigned long>(summary.sentences, INT32_MAX)));
-  renderer.drawText(UI_10_FONT_ID, x + pad, ruleY + 8, line, true);
+  renderer.drawText(UI_10_FONT_ID, x + pad, lineY, line, true);
 }
 
 void EndOfBookOptions::drawTicket(const Rect& safe, const int bottom) const {

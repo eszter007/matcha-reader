@@ -49,6 +49,7 @@ class ReadingStatsActivity final : public Activity, public TabRing::Host {
   // Choice 0 is every language together; 1..N are the languages the store has records for, most
   // read first, with books of no language last.
   std::vector<ReadingStatsStore::LanguageSummary> languages;
+  bool readsOnlyCharLanguages = false;  // no time in another language; books of unknown language do not matter
   // The stats tables, held while this screen is open.
   std::optional<ReadingStatsStore::Loaded> stats_;
   std::vector<std::string> languageLabels;

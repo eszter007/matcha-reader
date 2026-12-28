@@ -206,7 +206,11 @@ void BookStatsActivity::render(RenderLock&&) {
       if (finished) today = StatsWidgets::Today{};
     }
 
-    y += StatsWidgets::drawTileGrid(renderer, cardX, y, cardW, tiles, 6) + 8;
+    y += StatsWidgets::drawTileGrid(renderer, cardX, y, cardW, tiles, 6);
+    if (SETTINGS.showReadingSpeed && stats.getCharsRead().chars > 0) {
+      y += StatsWidgets::drawReadingSpeed(renderer, cardX, y, cardW, stats.getCharsRead());
+    }
+    y += 8;
 
     marks.selectedDay = selectedDay;
 

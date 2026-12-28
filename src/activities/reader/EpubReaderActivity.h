@@ -889,7 +889,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void beginLoanTimeSync();
   int getProgressBasisPoints() const NEEDS_RENDER_LOCK override;
   bool hasTextProgress() const NEEDS_RENDER_LOCK override { return textProgress() >= 0.0f; }
-  int32_t charsReadInFile(int& file) const NEEDS_RENDER_LOCK override;
+  TextPosition textPosition() const NEEDS_RENDER_LOCK override;
   // Character counts feed the status bar's count and its time left (the reading speed).
   static bool wantCharCounts() {
     return SETTINGS.statusBarCharCount != CrossPointSettings::CHAR_COUNT_HIDE ||
