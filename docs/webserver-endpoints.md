@@ -301,7 +301,7 @@ Types:
 | `string` | `value` |
 
 The font-family setting includes SD-card font families when they are installed. On boards with PSRAM its last
-option is Book Font, the book's own fonts.
+option is Publisher Font, the book's own fonts.
 
 ### `POST /api/settings`
 

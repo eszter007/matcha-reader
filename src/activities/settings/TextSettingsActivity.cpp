@@ -231,7 +231,7 @@ void TextSettingsActivity::rebuildFamilyList() {
                         SdCardFontSystem::pickerLabel(families[i].name, registry_)});
     }
   }
-  // Built-in and SD families sort together by the label shown; Book Font goes first, Manage Fonts last.
+  // Built-in and SD families sort together by the label shown; Publisher Font goes first, Manage Fonts last.
   std::sort(fonts_.begin(), fonts_.end(),
             [](const FontEntry& a, const FontEntry& b) { return strcasecmp(a.displayName(), b.displayName()) < 0; });
   if (hasBookFontRow()) {
@@ -348,7 +348,7 @@ bool TextSettingsActivity::handleCustomInput() {
   return optionPopup_.handleInput(mappedInput, [this] { requestUpdate(); });
 }
 
-// The families to choose from. The Fallback Font list leaves out Book Font, the first row.
+// The families to choose from. The Fallback Font list leaves out Publisher Font, the first row.
 void TextSettingsActivity::showFontPopup(const bool asFallback) {
   const int first = asFallback ? 1 : 0;
   const int current = asFallback ? familyRow() : currentFamilyIndex_;
@@ -682,7 +682,7 @@ void TextSettingsActivity::applyFamily(const int listIndex, const bool asFallbac
   // The new family ships its own set of point sizes, and ensureLoaded() may have
   // snapped the selection into it.
   rebuildSizeList();
-  rebuildRowItems();  // the Fallback Font row goes when Book Font is left
+  rebuildRowItems();  // the Fallback Font row goes when Publisher Font is left
 }
 
 // Same RenderLock rationale as applyFamily(): a size change reloads the SD font

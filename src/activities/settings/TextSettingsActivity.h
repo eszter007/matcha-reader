@@ -42,7 +42,7 @@ class TextSettingsActivity final : public UiListActivity {
   // In a book whose hyphenation rules are a download not yet made, the Hyphenation row offers it.
   // The reader closes for the download and bookPath reopens afterwards.
   void setHyphenationPack(const LanguageEntry* language, std::string bookPath);
-  // In a book that ships no usable font, the font list has no Book Font row.
+  // In a book that ships no usable font, the font list has no Publisher Font row.
   void setBookFontOffered(const bool offered) { bookFontOffered_ = offered; }
 
   void onEnter() override;
@@ -90,7 +90,7 @@ class TextSettingsActivity final : public UiListActivity {
   void toggleGothic();
   void applyGothic(bool on, const char* family);
   void openManageFonts();
-  // asFallback: Book Font stays selected and the family is the one used where the book ships no font.
+  // asFallback: Publisher Font stays selected and the family is the one used where the book ships no font.
   void applyFamily(int listIndex, bool asFallback);
   void applySize(int listIndex);
   // Repopulates sizes_ (and currentSizeIndex_) from the active family's
@@ -126,7 +126,7 @@ class TextSettingsActivity final : public UiListActivity {
   // Sentinel settingIndex for the "Manage Fonts" row appended to the family list. It opens
   // FontDownloadActivity instead of selecting a font, so "the font I want isn't here" is one press away.
   static constexpr uint8_t MANAGE_FONTS_ROW = 0xFF;
-  // Sentinel settingIndex for "Book Font", the first row where hasBookFontRow().
+  // Sentinel settingIndex for "Publisher Font", the first row where hasBookFontRow().
   static constexpr uint8_t BOOK_FONT_ROW = 0xFE;
   bool isManageFontsRow(int row) const {
     return row >= 0 && row < static_cast<int>(fonts_.size()) && fonts_[row].settingIndex == MANAGE_FONTS_ROW;
@@ -135,10 +135,10 @@ class TextSettingsActivity final : public UiListActivity {
   void rebuildFamilyList();
   // Position in fonts_ of the row that is selected in SETTINGS.
   int selectedFontRow() const;
-  // Position in fonts_ of the selected family, also while Book Font is selected.
+  // Position in fonts_ of the selected family, also while Publisher Font is selected.
   int familyRow() const;
   bool hasBookFontRow() const;
-  // Fallback Font is shown under Font while Book Font is selected.
+  // Fallback Font is shown under Font while Publisher Font is selected.
   bool hasFallbackRow() const;
   // Gothic Text: the Japanese profile, on boards with vector fonts.
   bool hasGothicSection() const;

@@ -67,7 +67,7 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
     allStringValues.insert(allStringValues.end(), enumStringValues.begin(), enumStringValues.end());
   }
 
-  // Book Font goes last, so the families keep their indices.
+  // Publisher Font goes last, so the families keep their indices.
   const uint8_t bookFontIndex = static_cast<uint8_t>(CrossPointSettings::BUILTIN_FONT_COUNT + sdFontCount);
   if (CrossPointSettings::bookFontAvailable()) {
     enumValues.push_back(StrId::STR_BOOK_FONT);

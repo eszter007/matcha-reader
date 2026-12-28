@@ -33,7 +33,7 @@ same way.
 
 | n | property | effect of ignoring |
 |---|---|---|
-| 65 | `font-family` | Honoured on PSRAM boards with Book Font selected (up to 29 TrueType/OpenType families, CFF included); otherwise the reader font. In Japanese books, sans-serif text that no loaded book font covers can use a separate Gothic font from the card (off by default) |
+| 65 | `font-family` | Honoured on PSRAM boards with Publisher Font selected (up to 29 TrueType/OpenType families, CFF included); otherwise the reader font. In Japanese books, sans-serif text that no loaded book font covers can use a separate Gothic font from the card (off by default) |
 | 8 | `letter-spacing` | tracking on headings lost |
 | 8 | `float` | pull-quotes and figures fall inline |
 | 3+18 | `hyphens`, `hyphenate-limit-*` (+vendor) | book's hyphenation prefs ignored |
