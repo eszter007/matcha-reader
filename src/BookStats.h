@@ -69,8 +69,9 @@ class BookStats {
   static bool setDayMinutes(const char* bookPath, uint16_t year, uint8_t month, uint8_t day, uint16_t minutes,
                             uint16_t& oldMinutes);
 
-  // Adds reading minutes to the day and saves (the readers' periodic flush).
-  static bool addMinutes(const char* bookPath, uint16_t year, uint8_t month, uint8_t day, uint16_t minutes);
+  // Adds reading minutes to the day, and forward page turns, and saves (the readers' periodic flush).
+  static bool addMinutes(const char* bookPath, uint16_t year, uint8_t month, uint8_t day, uint16_t minutes,
+                         uint32_t pages = 0);
 
   // Loads the book's stats into `out` and stores today as its finish day on a first finish, with the
   // lookup and sentence counts at that moment. A stored day always wins. Without one, a reopened book
@@ -84,6 +85,11 @@ class BookStats {
   bool getFinishDay(uint16_t& year, uint8_t& month, uint8_t& day) const;
 
   uint32_t getSessions() const { return sessions; }
+  // Forward page turns on this card; those of other readers are only on the sync server.
+  uint32_t getPages() const { return pages; }
+  // Names this count for the uploads: it moves along with the book, and a count started over gets a new one.
+  // 0 before the first page.
+  uint32_t getPagesId() const { return pagesId; }
   uint32_t getLookups() const { return lookups; }
   uint32_t getSentencesSaved() const { return sentencesSaved; }
   // The counts when the book was finished; the current ones before that.
@@ -140,6 +146,8 @@ class BookStats {
   uint32_t sessions = 0;
   uint32_t lookups = 0;
   uint32_t sentencesSaved = 0;
+  uint32_t pages = 0;
+  uint32_t pagesId = 0;
   std::vector<BookDay> days;
   BookDay finished{};  // first finish day; year 0 when unknown (minutes unused)
   bool hasFinishCounts = false;

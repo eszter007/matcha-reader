@@ -303,8 +303,11 @@ struct ReaderActivity {
   std::atomic<bool> pageRendered{true};
   std::atomic<bool> chapterChanging{false};
   bool menu = false;
-  int pages = 0, chapters = 0, interrupts = 0, remoteTurns = 0;
-  void noteRemoteTurn() { remoteTurns++; }
+  int pages = 0, chapters = 0, interrupts = 0, remoteTurns = 0, forwardPages = 0;
+  void noteRemoteTurn(bool forward, bool skip) {
+    remoteTurns++;
+    forwardPages += forward && !skip;
+  }
   bool inputOverPage() const { return menu; }
   void interruptBackgroundWork() { interrupts++; }
   int menus = 0;
@@ -391,6 +394,7 @@ void checkQueue(MappedInputManager& input) {
   assert(!manager.applyQueuedRemoteInput());
   assert(manager.currentActivity->pages == 3);
   assert(manager.currentActivity->remoteTurns == 3);  // replayed turns earn the session too
+  assert(manager.currentActivity->forwardPages == 3);
   // Next chapter, then next page before the chapter is drawn: the turn waits for the new chapter.
   assert(manager.remoteTurn(true, true) && manager.remoteTurn(true, false));
   assert(!manager.applyQueuedRemoteInput() && manager.currentActivity->pages == 3);
@@ -401,6 +405,7 @@ void checkQueue(MappedInputManager& input) {
   manager.currentActivity->chapterChanging = false;
   assert(!manager.applyQueuedRemoteInput() && manager.currentActivity->chapters == 3);
   assert(manager.remoteTurn(false, false) && manager.currentActivity->pages == 3);
+  assert(manager.currentActivity->forwardPages == 4);  // neither the chapter skips nor the turn back
   // Opposite turns cancel; a changed screen drops what is left.
   RenderLock::busy = true;
   assert(manager.remoteTurn(true, false) && manager.remoteTurn(false, false) && manager.remoteTurn(false, false));

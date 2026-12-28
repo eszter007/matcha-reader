@@ -137,15 +137,19 @@ class ReaderActivity : public Activity {
   bool renderEndOfBook(const char* logTag);
   // Sends reader.end once when the end of the book is reached. True when a plugin app replaces the end-of-book screen:
   // the reader is back on the last page and the app opens over it.
-  bool handleEndOfBookReached();
+  // handoverPages: the pages the turn into the end counts, when an app takes the end over right away.
+  bool handleEndOfBookReached(uint32_t handoverPages = 0);
   bool readerEndEmitted = false;
   // For a page turn, before it asks for a redraw: the end-of-book screen is not drawn when an app takes its place.
-  bool endOfBookTakenOver();
+  // pages: what the turn that got there counts; 0 for a skip.
+  bool endOfBookTakenOver(uint32_t pages = 1);
   std::atomic<bool> handingOver{false};  // endOfBookTakenOver() runs: a render queued earlier leaves the end alone
   void disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
-  void notePageTurn(bool forward, bool succeeded);
+  // pages: how many pages the turn went forward (turns queued during a draw arrive as one call).
+  void notePageTurn(bool forward, bool succeeded, uint32_t pages = 1);
   // A Bluetooth remote turn: ActivityManager calls pageTurn() directly, bypassing notePageTurn().
-  void noteRemoteTurn() { pageTurned.store(true, std::memory_order_release); }
+  // skip: a chapter skip, which counts no page.
+  void noteRemoteTurn(bool forward, bool skip);
   void flushReaderSession();
 
  public:
@@ -171,6 +175,8 @@ class ReaderActivity : public Activity {
   static constexpr unsigned long SESSION_MIN_MS = 60000;
   unsigned long openedMs = 0;
   std::atomic<bool> pageTurned{false};
+  // Forward turns not in the reading stats yet; flushReadingStats() writes them along with the minutes.
+  std::atomic<uint32_t> turnedPages{0};
   bool sessionCounted = false;
   void countSessionIfEarned(bool byTime);
   bool syncedPositionOffered = false;

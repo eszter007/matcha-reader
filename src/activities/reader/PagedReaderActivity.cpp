@@ -105,7 +105,7 @@ bool PagedReaderActivity::skipPages(const int amount) {
       amount > 0 ? std::min(before + SKIP_PAGE_COUNT, count) : before - std::min(before, SKIP_PAGE_COUNT);
   if (target >= count) stopAutoPageTurn();
   goToPage(target);
-  if (target >= count && endOfBookTakenOver()) return false;
+  if (target >= count && endOfBookTakenOver(0)) return false;
   requestUpdate();
   return target != before;
 }

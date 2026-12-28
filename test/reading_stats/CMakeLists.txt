@@ -19,11 +19,13 @@ add_custom_command(
 add_executable(ReadingStatsTest
   ReadingStatsTest.cpp
   PendingSessionsTest.cpp
+  PageUploadsTest.cpp
   ${REPO_ROOT}/src/ReadingStatsStore.cpp
   ${REPO_ROOT}/src/BookStats.cpp
   ${REPO_ROOT}/src/BookStatsDownload.cpp
   ${REPO_ROOT}/src/BookActivity.cpp
   ${REPO_ROOT}/src/stats/PendingSessions.cpp
+  ${REPO_ROOT}/src/stats/PageUploads.cpp
   ${REPO_ROOT}/lib/FsHelpers/StagedFile.cpp
   ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp

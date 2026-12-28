@@ -22,7 +22,9 @@
 #include "BookStatsDownload.h"
 #include "CrossPointSettings.h"
 #include "DailyStatsParser.h"
+#include "DevicePagesParser.h"
 #include "OverviewParser.h"
+#include "PageUploads.h"
 #include "PendingSessions.h"
 #include "ProgressChangesParser.h"
 #include "util/RemoteProgress.h"
@@ -73,10 +75,16 @@ bool heapForTls() {
   return false;
 }
 
-// PUT a JSON body on the shared connection; true when the server answered 200 and `ackKey` equals `expected`.
-bool put(freeink::SecureHttpClient& http, const char* path, const std::string& body, const char* ackKey,
-         const int expected) {
-  if (!begin(http, path)) return false;
+enum class Put : uint8_t {
+  Accepted,
+  Refused,     // a 4xx: the server stored nothing
+  Unanswered,  // it may have stored the body
+};
+
+// PUT a JSON body on the shared connection. Accepted: the server answered 200 and `ackKey` equals `expected`.
+Put put(freeink::SecureHttpClient& http, const char* path, const std::string& body, const char* ackKey,
+        const int expected) {
+  if (!begin(http, path)) return Put::Refused;
   http.addHeader("Content-Type", "application/json");
   std::string response;
   response.reserve(MAX_RESPONSE);
@@ -88,14 +96,14 @@ bool put(freeink::SecureHttpClient& http, const char* path, const std::string& b
                                       });
   if (status != 200 || !http.responseComplete()) {
     LOG_ERR("STATS", "%s: HTTP %d", path, status);
-    return false;
+    return status >= 400 && status < 500 ? Put::Refused : Put::Unanswered;
   }
   JsonDocument ack;
   if (deserializeJson(ack, response) || ack[ackKey].as<int>() != expected) {
     LOG_ERR("STATS", "%s: not acknowledged", path);
-    return false;
+    return Put::Unanswered;
   }
-  return true;
+  return Put::Accepted;
 }
 
 struct PendingBook {
@@ -403,10 +411,12 @@ bool unidentifiable(const std::string& path) {
 // One /stats/books body and the matching /documents body, built with no TLS session open: a book's
 // history can take up to 12 KB. Each book sends its days from `fromDay` (ReadingStatsStore's day number)
 // on, 20 per item. `at` moves past what went in; `doneDay` rises to the last read day of each book
-// finished here. False on a read error, which stops the upload.
+// finished here. itemKeys gets each item's PageUploads key, 0 without pages. False on a read error, which stops the
+// upload.
 bool buildBatch(const std::vector<PendingBook>& books, BookCursor& at, const int32_t fromDay,
                 const std::string& openPath, const std::string& openHash, std::string& statsBody, std::string& docsBody,
-                int& items, int& docs, int32_t& doneDay) {
+                int& items, int& docs, int32_t& doneDay, const PageUploads& pages,
+                uint32_t (&itemKeys)[statsSync::ITEMS_PER_UPLOAD]) {
   JsonDocument statsDoc;
   JsonDocument docsDoc;
   JsonArray docItems = docsDoc["items"].to<JsonArray>();
@@ -450,15 +460,16 @@ bool buildBatch(const std::vector<PendingBook>& books, BookCursor& at, const int
       docs++;
     }
     const size_t newDays = static_cast<size_t>(days.end() - firstNew);
+    const uint32_t pagesKey = stats.getPagesId();
     BookDay finishDay{};
     const bool hasFinishDay = stats.getFinishDay(finishDay.year, finishDay.month, finishDay.day);
     // One item even with no new day: the totals still change with each session.
     do {
       const size_t count = std::min(statsSync::DAYS_PER_ITEM, newDays - std::min(at.day, newDays));
-      statsSync::addBook(statsDoc, hash, days, stats.getSessions(), book.finished,
-                         count > 0 ? &*(firstNew + static_cast<std::ptrdiff_t>(at.day)) : nullptr, count,
+      statsSync::addBook(statsDoc, hash, days, stats.getSessions(), pagesKey != 0 ? pages.total(pagesKey) : 0,
+                         book.finished, count > 0 ? &*(firstNew + static_cast<std::ptrdiff_t>(at.day)) : nullptr, count,
                          hasFinishDay ? &finishDay : nullptr);
-      items++;
+      itemKeys[items++] = pagesKey;
       at.day += count;
     } while (at.day < newDays && items < static_cast<int>(statsSync::ITEMS_PER_UPLOAD));
     if (at.day < newDays) break;  // the rest of this book goes in the next batch
@@ -470,6 +481,123 @@ bool buildBatch(const std::vector<PendingBook>& books, BookCursor& at, const int
   if (items > 0) serializeJson(statsDoc, statsBody);
   if (docs > 0) serializeJson(docsDoc, docsBody);
   return true;
+}
+
+// A book with page turns the server may not have yet.
+struct PageBook {
+  char hash[33];
+  uint32_t key;    // its PageUploads key
+  uint32_t pages;  // this card's count
+  int32_t lastReadDay;
+};
+
+// The most books whose pages go out with the sync before sleep, one request each; later syncs take the rest.
+constexpr size_t MAX_PAGE_BOOKS_ON_SLEEP = 20;
+
+// Of the books about to be uploaded, at most `limit`. Read before any TLS, like the stats tables. `heldFrom`
+// drops to the last read day of the first book left out (books come oldest first).
+// Two files of one name in different folders are one book to the server, and one of them goes per sync.
+std::vector<PageBook> booksWithNewPages(const std::vector<PendingBook>& books, const PageUploads& pages,
+                                        const std::string& openPath, const std::string& openHash, const size_t limit,
+                                        int32_t& heldFrom) {
+  std::vector<PageBook> out;
+  if (books.empty()) return out;
+  const size_t bytes = std::min(limit, books.size()) * sizeof(PageBook);
+  if (HalMemory::getDefaultHeap().largestBlockBytes < bytes + 1024) {
+    LOG_ERR("STATS", "Not enough heap for the page counts");
+    heldFrom = std::min(heldFrom, books.front().lastReadDay);
+    return out;
+  }
+  out.reserve(bytes / sizeof(PageBook));
+  for (const auto& book : books) {
+    // As in buildBatch().
+    if (HalMemory::getDefaultHeap().largestBlockBytes < BookStats::MAX_DAYS * sizeof(BookDay) + 1024) {
+      heldFrom = std::min(heldFrom, book.lastReadDay);
+      break;
+    }
+    BookStats stats;
+    if (!stats.load(book.path.c_str())) {
+      heldFrom = std::min(heldFrom, book.lastReadDay);
+      continue;
+    }
+    if (stats.getPages() == 0 || stats.getDays().empty()) continue;
+    const std::string hash = book.path == openPath ? openHash : documentHashFor(book.path);
+    if (hash.empty() && !unidentifiable(book.path)) heldFrom = std::min(heldFrom, book.lastReadDay);
+    if (hash.size() != 32 || !pages.pending(stats.getPagesId(), stats.getPages())) continue;
+    const auto same = std::find_if(out.begin(), out.end(), [&](const PageBook& b) { return hash == b.hash; });
+    if (same == out.end() && out.size() == limit) {
+      heldFrom = std::min(heldFrom, book.lastReadDay);
+      continue;  // a later one can still take the place of its copy
+    }
+    PageBook entry{};
+    memcpy(entry.hash, hash.c_str(), sizeof(entry.hash));
+    entry.key = stats.getPagesId();
+    entry.pages = stats.getPages();
+    entry.lastReadDay = book.lastReadDay;
+    if (same == out.end()) {
+      out.push_back(entry);
+      continue;
+    }
+    if (pages.unanswered(entry.key)) std::swap(*same, entry);
+    heldFrom = std::min(heldFrom, entry.lastReadDay);
+  }
+  return out;
+}
+
+enum class PagesRead : uint8_t { Ok, Failed, Offline };
+
+// The page turns the server holds for this account's CrossPoint readers, overall or (document) in one book.
+PagesRead serverPages(freeink::SecureHttpClient& http, const char* document, uint32_t& out) {
+  // Heap, not stack: the parser holds a 2 KB token buffer.
+  auto parser = makeUniqueNoThrow<DevicePagesParser>(statsSync::DEVICE_ID, document);
+  char path[96];
+  if (document) {
+    snprintf(path, sizeof(path), "/api/v1/stats/books/%s", document);
+  } else {
+    // Only the totals: no day was uploaded in the year 2100.
+    snprintf(path, sizeof(path), "/api/v1/stats/global?device_id=%s&since=4102444800", statsSync::DEVICE_ID);
+  }
+  if (!parser || !begin(http, path)) return PagesRead::Failed;
+  const int status = http.sendRequest("GET", nullptr, 0, [&](const uint8_t* data, const size_t length) {
+    parser->feed(reinterpret_cast<const char*>(data), length);
+    return true;
+  });
+  if (status == 404) {  // a server that knows nothing of it
+    out = 0;
+    return PagesRead::Ok;
+  }
+  if (status != 200 || !http.responseComplete() || !parser->complete()) {
+    LOG_ERR("STATS", "Page count not read: HTTP %d", status);
+    return status > 0 ? PagesRead::Failed : PagesRead::Offline;
+  }
+  out = parser->pages();
+  return PagesRead::Ok;
+}
+
+// Prepares the page numbers this upload carries. Without the server's own number a book sends its last one
+// again; `heldFrom` drops to the first such book's last read day, so the next sync takes it once more.
+// False when the marks could not be saved: then none may be sent.
+bool preparePages(freeink::SecureHttpClient& http, PageUploads& pages, const uint32_t ownPages,
+                  const std::vector<PageBook>& books, int32_t& heldFrom) {
+  uint32_t server = 0;
+  bool changed = false;
+  PagesRead read = PagesRead::Ok;
+  if (pages.pending(PageUploads::OVERALL, ownPages)) {
+    read = serverPages(http, nullptr, server);
+    changed = read == PagesRead::Ok;
+    if (changed) pages.prepare(PageUploads::OVERALL, ownPages, server);
+  }
+  for (size_t i = 0; i < books.size(); i++) {
+    if (read != PagesRead::Offline) read = serverPages(http, books[i].hash, server);
+    if (read != PagesRead::Ok) {
+      heldFrom = std::min(heldFrom, books[i].lastReadDay);
+      if (read == PagesRead::Offline) break;
+      continue;
+    }
+    pages.prepare(books[i].key, books[i].pages, server);
+    changed = true;
+  }
+  return !changed || pages.save();
 }
 }  // namespace
 
@@ -502,6 +630,7 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
     activityBooks.reserve(MAX_ACTIVITY_BOOKS);
   }
   uint32_t ownTimeOfDay[ReadingStatsStore::TIME_OF_DAY_BUCKETS] = {};
+  uint32_t ownPages = 0;
   const int32_t booksFrom = KOREADER_STORE.getStatsBooksDay();
   {
     ReadingStatsStore::Loaded stats;
@@ -517,6 +646,7 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
         days.push_back({day, d.minutesRead * 60u});
       }
     }
+    ownPages = READING_STATS_STORE.getPagesTurned();
     totals.booksFinished = READING_STATS_STORE.getBooksFinished();
     totals.longestStreak = READING_STATS_STORE.getLongestStreak();
     uint32_t base[ReadingStatsStore::TIME_OF_DAY_BUCKETS] = {};
@@ -566,36 +696,82 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
   std::sort(books.begin(), books.end(),
             [](const PendingBook& a, const PendingBook& b) { return a.lastReadDay < b.lastReadDay; });
 
+  PageUploads pages;
+  bool pagesReady = pages.load(accountKey(), books.size() + 1);
+  // The saved marker may not pass a book whose new pages stay behind: the next sync would not look at it.
+  int32_t heldFrom = pagesReady ? INT32_MAX : booksFrom;
+  std::vector<PageBook> pageBooks;
+  if (pagesReady) {
+    pageBooks = booksWithNewPages(books, pages, bookPath, documentHash,
+                                  uploadOnly ? MAX_PAGE_BOOKS_ON_SLEEP : books.size(), heldFrom);
+  }
+  const auto dropPages = [&] {
+    if (!pageBooks.empty()) heldFrom = std::min(heldFrom, pageBooks.front().lastReadDay);
+    std::vector<PageBook>().swap(pageBooks);
+    pages = PageUploads{};
+    pagesReady = false;
+  };
+
   // The progress index too: loaded once TLS holds its buffers, it would need a large block next to them.
   remoteProgress::Feed feed;
   const bool feedReady = !uploadOnly && feed.begin(accountKey());
   if (!feedReady && !uploadOnly) LOG_ERR("STATS", "Not enough heap for the progress index");
 
   auto http = makeUniqueNoThrow<freeink::SecureHttpClient>();
-  if (!http || !heapForTls()) return false;
+  if (!http) return false;
+  if (!heapForTls()) {
+    // The rest of the upload matters more than the page counts.
+    if (!pagesReady) return false;
+    dropPages();
+    if (!heapForTls()) return false;
+  }
   http->setInsecure();
+  if (pagesReady && (!pageBooks.empty() || pages.pending(PageUploads::OVERALL, ownPages))) {
+    if (!preparePages(*http, pages, ownPages, pageBooks, heldFrom)) {
+      LOG_ERR("STATS", "Page marks not saved; pages not uploaded");
+      dropPages();
+    }
+    if (!books.empty()) http->end();  // the first batch is built without TLS buffers, see below
+  }
+  std::vector<PageBook>().swap(pageBooks);
+  totals.pages = pages.total(PageUploads::OVERALL);
   // Book stats first. A failed batch does not hold back the totals; the next sync starts again from it.
   std::string body;
   bool ok = true;
   int32_t booksDay = booksFrom;
   std::string docsBody;
+  uint32_t unanswered[ITEMS_PER_UPLOAD + 1];  // page numbers the server may have, without having said so
+  size_t unansweredCount = 0;
   for (BookCursor at; at.book < books.size();) {
     int items = 0;
     int docs = 0;
     int32_t doneDay = booksDay;
+    uint32_t itemKeys[ITEMS_PER_UPLOAD];
     // Metadata first: a book's stats are only worth recording once the server can place it.
-    if (!buildBatch(books, at, booksFrom, bookPath, documentHash, body, docsBody, items, docs, doneDay) ||
-        (docs > 0 && !put(*http, "/api/v1/documents", docsBody, "accepted", docs)) ||
-        (items > 0 && !put(*http, "/api/v1/stats/books", body, "accepted", items))) {
+    bool sent = buildBatch(books, at, booksFrom, bookPath, documentHash, body, docsBody, items, docs, doneDay, pages,
+                           itemKeys) &&
+                (docs == 0 || put(*http, "/api/v1/documents", docsBody, "accepted", docs) == Put::Accepted);
+    if (sent && items > 0) {
+      const Put answer = put(*http, "/api/v1/stats/books", body, "accepted", items);
+      sent = answer == Put::Accepted;
+      for (int i = 0; answer == Put::Unanswered && i < items; i++) {
+        if (itemKeys[i] != 0) unanswered[unansweredCount++] = itemKeys[i];
+      }
+    }
+    if (!sent) {
       LOG_ERR("STATS", "Book stats incomplete");
       ok = false;
       break;
+    }
+    for (int i = 0; i < items; i++) {
+      if (itemKeys[i] != 0) pages.confirm(itemKeys[i]);
     }
     // The next book batch is built without TLS buffers on the heap. The daily totals' small body is not:
     // after the last batch the connection carries straight on to them.
     if (at.book < books.size()) http->end();
     booksDay = doneDay;
   }
+  booksDay = std::max(booksFrom, std::min(booksDay, heldFrom));
   const bool booksDone = booksDay != booksFrom;
 
   // Days from the last one uploaded (resent: today's minutes grow) onwards, 20 per request.
@@ -613,11 +789,14 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
       buildGlobal(doc, days, totals, from, count);
       serializeJson(doc, body);
     }
-    if (!put(*http, "/api/v1/stats/global", body, "accepted_daily", static_cast<int>(count))) {
+    const Put answer = put(*http, "/api/v1/stats/global", body, "accepted_daily", static_cast<int>(count));
+    if (answer != Put::Accepted) {
+      if (answer == Put::Unanswered) unanswered[unansweredCount++] = PageUploads::OVERALL;
       ok = false;
       break;
     }
     globalSent = true;
+    pages.confirm(PageUploads::OVERALL);
     from += count;
     if (from >= days.size()) break;
   }
@@ -636,6 +815,9 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
   // The server now holds this card's own minutes up to here: the next download's base leaves them out.
   if (globalSent) KOREADER_STORE.setStatsTimeOfDay(ownTimeOfDay);
   if (from > start || booksDone || globalSent) KOREADER_STORE.saveToFile();
+  // Best effort: without it the next sync recognises this upload by the server's numbers.
+  pages.withdrawExcept(unanswered, unansweredCount);
+  if (pagesReady && pages.changed()) pages.save();
   if (ok) LOG_INF("STATS", "Reading stats uploaded");
   return ok;
 }

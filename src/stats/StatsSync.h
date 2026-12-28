@@ -22,6 +22,7 @@ struct Day {
 struct Totals {
   int32_t today = 0;  // days since 2000-01-01; anchors the history bitmap
   uint32_t seconds = 0;
+  uint32_t pages = 0;  // forward page turns on every CrossPoint reader of the account (see PageUploads)
   uint16_t booksFinished = 0;
   int longestStreak = 0;                                            // the server's `streak` is the all-time longest
   uint32_t timeOfDay[ReadingStatsStore::TIME_OF_DAY_BUCKETS] = {};  // seconds: morning, afternoon, evening, night
@@ -51,7 +52,8 @@ constexpr size_t DAYS_PER_ITEM = 20;
 // `dailyCount` of those days from `daily` as the item's per-day seconds. finished: the book is on the finished
 // list; finishDay is the day the device stored, else the last reading day stands in for it.
 void addBook(JsonDocument& doc, const std::string& documentHash, const std::vector<BookDay>& days, uint32_t sessions,
-             bool finished, const BookDay* daily = nullptr, size_t dailyCount = 0, const BookDay* finishDay = nullptr);
+             uint32_t pages, bool finished, const BookDay* daily = nullptr, size_t dailyCount = 0,
+             const BookDay* finishDay = nullptr);
 
 // Uploads the stats of every book read since the last upload (all of them the first time), then the daily
 // totals. Only for crosspoint-sync servers with credentials. Failures are logged and never fail the

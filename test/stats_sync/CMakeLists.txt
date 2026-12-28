@@ -10,6 +10,7 @@ add_executable(StatsSyncTest
   StatsSyncTest.cpp
   ${REPO_ROOT}/src/stats/StatsPayload.cpp
   ${REPO_ROOT}/src/stats/DailyStatsParser.cpp
+  ${REPO_ROOT}/src/stats/DevicePagesParser.cpp
   ${REPO_ROOT}/src/stats/BookListParser.cpp
   ${REPO_ROOT}/src/stats/OverviewParser.cpp
   ${REPO_ROOT}/src/stats/ProgressChangesParser.cpp

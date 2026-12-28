@@ -9,6 +9,7 @@
 #include "stats/BookActivityParser.h"
 #include "stats/BookListParser.h"
 #include "stats/DailyStatsParser.h"
+#include "stats/DevicePagesParser.h"
 #include "stats/OverviewParser.h"
 #include "stats/ProgressChangesParser.h"
 #include "stats/StatsSync.h"
@@ -34,6 +35,7 @@ void global() {
   totals.today = today;
   totals.seconds = 2160;
   totals.booksFinished = 4;
+  totals.pages = 142177;
   totals.longestStreak = 2;
   totals.timeOfDay[0] = 1200;
   totals.timeOfDay[3] = 60;
@@ -43,6 +45,7 @@ void global() {
   assert(doc["anchor_day"] == today);
   assert(doc["seconds"] == 2160);
   assert(doc["completed"] == 4);
+  assert(doc["pages"] == 142177);
   assert(doc["streak"] == 2);
   assert(doc["v"] == 5);
 
@@ -75,10 +78,11 @@ void book() {
   // 2026-10-01 is a Thursday, 2026-10-06 a Tuesday.
   const std::vector<BookDay> days = {{2026, 10, 1, 10}, {2026, 10, 6, 15}};
   JsonDocument doc;
-  statsSync::addBook(doc, "0123456789abcdef0123456789abcdef", days, 3, true);
+  statsSync::addBook(doc, "0123456789abcdef0123456789abcdef", days, 3, 310, true);
   JsonObjectConst item = doc["items"][0];
   assert(item["seconds"] == 1500);
   assert(item["sessions"] == 3);
+  assert(item["pages"] == 310);
   assert(item["completed"] == true);
   assert(item["start_date"] == 1790812800u);     // 2026-10-01 00:00 UTC
   assert(item["finished_date"] == 1791244800u);  // 2026-10-06, the last reading day
@@ -86,7 +90,7 @@ void book() {
   assert(item["dow"][1] == 900);                 // Tuesday
 
   // A second book goes into the same body.
-  statsSync::addBook(doc, "fedcba9876543210fedcba9876543210", days, 1, false);
+  statsSync::addBook(doc, "fedcba9876543210fedcba9876543210", days, 1, 0, false);
   assert(doc["items"].size() == 2);
   assert(doc["items"][0]["completed"] == true);
   assert(doc["items"][1]["document"] == "fedcba9876543210fedcba9876543210");
@@ -94,13 +98,13 @@ void book() {
 
   // A stored finish day wins over the last reading day.
   const BookDay finishDay{2026, 10, 3, 0};
-  statsSync::addBook(doc, "00112233445566778899aabbccddeeff", days, 1, true, nullptr, 0, &finishDay);
+  statsSync::addBook(doc, "00112233445566778899aabbccddeeff", days, 1, 0, true, nullptr, 0, &finishDay);
   assert(doc["items"][2]["finished_date"] == 1790985600u);  // 2026-10-03
   assert(!doc["items"][0]["daily"].is<JsonArray>());        // no days asked for: none sent
 
   // Days go out as the server's {date, seconds}, only the slice asked for.
   JsonDocument withDays;
-  statsSync::addBook(withDays, "0123456789abcdef0123456789abcdef", days, 3, false, &days[1], 1);
+  statsSync::addBook(withDays, "0123456789abcdef0123456789abcdef", days, 3, 0, false, &days[1], 1);
   JsonArrayConst daily = withDays["items"][0]["daily"];
   assert(daily.size() == 1);
   assert(daily[0]["date"] == "2026-10-06");
@@ -305,6 +309,36 @@ void progressChanges() {
   end.feed(last.data(), last.size());
   assert(end.complete() && end.cursor() == 4900 && !end.more() && end.changes() == 0);
 }
+
+uint32_t pagesIn(const std::string& body, const char* document, bool& complete) {
+  DevicePagesParser parser(statsSync::DEVICE_ID, document);
+  for (size_t i = 0; i < body.size(); i += 5) parser.feed(body.data() + i, std::min<size_t>(5, body.size() - i));
+  complete = parser.complete();
+  return parser.pages();
+}
+
+// The server's page count for this account's readers, among other devices and merged copies.
+void devicePages() {
+  bool complete = false;
+  const std::string global =
+      R"({"devices":[{"device_id":"crosspoint-reader","device":"CrossPoint","updated_at":1,)"
+      R"("stats":{"v":5,"sessions":0,"seconds":9,"pages":9120,"tod":[1,2,3,4],"daily":[{"date":"2026-10-23","seconds":7}]}},)"
+      R"({"device_id":"kobo","device":"Kobo","stats":{"pages":77}}],"bookorbit":{"pages":5},"until":1761300100})";
+  assert(pagesIn(global, nullptr, complete) == 9120 && complete);
+  assert(pagesIn(global.substr(0, global.size() - 1), nullptr, complete) == 9120 && !complete);
+  assert(pagesIn(R"({"devices":[],"until":1})", nullptr, complete) == 0 && complete);
+
+  constexpr char A[] = "0123456789abcdef0123456789abcdef";
+  constexpr char B[] = "fedcba9876543210fedcba9876543210";
+  const std::string book =
+      R"({"document":"0123456789abcdef0123456789abcdef","combined":{"pages":999,"daily":[]},"bookorbit":null,)"
+      R"("devices":[{"device_id":"kobo","document":"0123456789abcdef0123456789abcdef","stats":{"pages":11}},)"
+      R"({"device_id":"crosspoint-reader","document":"fedcba9876543210fedcba9876543210","stats":{"pages":22,"completed":true}},)"
+      R"({"device_id":"crosspoint-reader","document":"0123456789abcdef0123456789abcdef","stats":{"pages":33,"daily":[]}}]})";
+  assert(pagesIn(book, A, complete) == 33 && complete);
+  assert(pagesIn(book, B, complete) == 22 && complete);
+  assert(pagesIn(book, "00000000000000000000000000000000", complete) == 0 && complete);
+}
 }  // namespace
 
 int main() {
@@ -316,6 +350,7 @@ int main() {
   bookList();
   progressChanges();
   bookActivity();
+  devicePages();
   puts("stats sync tests passed");
   return 0;
 }

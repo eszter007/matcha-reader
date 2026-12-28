@@ -606,7 +606,7 @@ bool endOfBookReplacer = false;
 struct EpubReaderActivity : Activity {
   bool bookFinished = false;
   int handedOver = 0;
-  bool endOfBookTakenOver() {
+  bool endOfBookTakenOver(uint32_t = 1) {
     if (!atEnd || !endOfBookReplacer) return false;
     return ++handedOver > 0;
   }
@@ -616,7 +616,11 @@ struct EpubReaderActivity : Activity {
   int8_t pendingManualTurn = 0;
   bool pendingManualTurnTouch = false;
   int turnsNoted = 0;
-  void notePageTurn(bool, bool succeeded) { turnsNoted += succeeded; }
+  uint32_t pagesNoted = 0;
+  void notePageTurn(bool, bool succeeded, uint32_t pages = 1) {
+    turnsNoted += succeeded;
+    pagesNoted += succeeded ? pages : 0;
+  }
   int pendingRecentPageIndex = 0;
   bool shownPageHasImages_ = false;
   uint16_t lastViewportWidth = 480;
@@ -1014,6 +1018,7 @@ int main() {
     playingQueued = true;
     a.playQueuedTurns(/*buildServingTurns=*/false);
     assert(a.section->currentPage == 2 && a.turnsNoted == 1 && a.pendingManualTurn == 0 && locks == 0);
+    assert(a.pagesNoted == 2);  // each queued press is a page
     for (const int8_t queued : {int8_t{1}, int8_t{-1}}) {
       EpubReaderActivity dropped;  // the chapter goes while they wait for the lock
       dropped.pendingManualTurn = queued;
