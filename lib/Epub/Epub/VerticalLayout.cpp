@@ -1618,6 +1618,12 @@ struct VerticalParsedText::LayoutCursor {
       idx = runEnd;
       return true;
     }
+    // A space before a number that belongs to no word (２０１２／ 11) does not turn the number sideways.
+    const bool afterWord = idx > 0 && Kinsoku::isRotatedRunCharacter(o.stream_[idx - 1].codepoint);
+    if (pc.codepoint == ' ' && !afterWord && std::all_of(remaining.begin(), remaining.end(), isAsciiDigit)) {
+      while (o.stream_[idx].codepoint == ' ') idx++;
+      return true;  // the number is placed next, by itself
+    }
     size_t textEnd = runEnd;
     while (o.stream_[textEnd - 1].codepoint == ' ') textEnd--;
     // The first character of what is still to be placed: `remaining` always reaches to textEnd.
