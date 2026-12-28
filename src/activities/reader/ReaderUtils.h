@@ -10,6 +10,7 @@
 #include <TrustedTime.h>
 #include <components/bars/tap-zones.h>
 
+#include <atomic>
 #include <cctype>
 #include <ctime>
 #include <mutex>
@@ -89,18 +90,30 @@ constexpr unsigned long READING_STATS_FLUSH_MS = 5UL * 60UL * 1000UL;
 // True when no whole minute is left pending: none had accrued, or they were recorded. pause: the time
 // from here on is not reading (the end-of-book screen), so the session restarts once nothing is
 // pending. The render task flushes too, before it builds the end-of-book stamp, hence the lock.
-inline bool flushReadingStats(unsigned long& sessionStartMs, const bool force = false, const char* bookPath = nullptr,
-                              const char* language = nullptr, const bool pause = false) {
+//
+// turnedPages goes into the same writes and is lowered by what they took. Without a whole minute it
+// waits for the next one, or for the reader to close.
+inline bool flushReadingStats(unsigned long& sessionStartMs, std::atomic<uint32_t>& turnedPages,
+                              const bool force = false, const char* bookPath = nullptr, const char* language = nullptr,
+                              const bool pause = false) {
   static std::mutex flushMutex;
   std::lock_guard<std::mutex> lock(flushMutex);
-  if (sessionStartMs == 0) return true;
-  const unsigned long elapsed = millis() - sessionStartMs;
+  if (sessionStartMs == 0 && !force) return true;
+  const unsigned long elapsed = sessionStartMs == 0 ? 0 : millis() - sessionStartMs;
   if (!force && elapsed < READING_STATS_FLUSH_MS) return false;
   const uint16_t minutes = static_cast<uint16_t>(elapsed / 60000UL);
-  if (minutes == 0) {
-    if (pause) sessionStartMs = millis();
+  const uint32_t pages = turnedPages.load(std::memory_order_relaxed);
+  if (minutes == 0 && (pages == 0 || pause)) {
+    if (pause && sessionStartMs != 0) sessionStartMs = millis();
     return true;
   }
+  const auto minutesWritten = [&] {
+    if (minutes > 0) sessionStartMs = pause ? millis() : sessionStartMs + static_cast<unsigned long>(minutes) * 60000UL;
+  };
+  ReadingStatsStore::Change update;
+  update.pages = pages;
+  update.bookPath = bookPath;
+  update.language = language;
   // Local-midnight day boundary, so an evening session doesn't get logged against
   // "tomorrow" (UTC midnight is 9am in Japan). Reads the process TZ rule that
   // timezones::applyToClock() installs, which is DST-aware and follows the zone the
@@ -109,32 +122,33 @@ inline bool flushReadingStats(unsigned long& sessionStartMs, const bool force = 
   // is not safe with the render task also converting time.
   const time_t now = time(nullptr);
   // The clock is a guess after a power loss on a board without an RTC: hold the minutes until
-  // the first sync says which day they belong to (see PendingSessions).
+  // the first sync says which day they belong to (see PendingSessions). Pages have no day and do not wait.
   if (trustedtime::clockEstimated()) {
-    if (!pendingsessions::add(static_cast<int64_t>(now), minutes, bookPath, language)) return false;
-    sessionStartMs = pause ? millis() : sessionStartMs + static_cast<unsigned long>(minutes) * 60000UL;
-    return true;
+    if (minutes > 0 && !pendingsessions::add(static_cast<int64_t>(now), minutes, bookPath, language)) return false;
+    minutesWritten();
+    if (pages == 0) return true;
+  } else {
+    struct tm t = {};
+    localtime_r(&now, &t);
+    // The day counts from Settings > Insights > Day Starts At; the time-of-day bucket uses the clock.
+    struct tm day = {};
+    statsday::localDate(now, day);
+    update.year = static_cast<uint16_t>(day.tm_year + 1900);
+    update.month = static_cast<uint8_t>(day.tm_mon + 1);
+    update.day = static_cast<uint8_t>(day.tm_mday);
+    update.minutes = minutes;
+    if (update.year >= 2020) update.timeOfDay = ReadingStatsStore::timeOfDay(t.tm_hour);  // an unset clock has no hour
   }
-  struct tm t = {};
-  localtime_r(&now, &t);
-  // The day counts from Settings > Insights > Day Starts At; the time-of-day bucket uses the clock.
-  struct tm day = {};
-  statsday::localDate(now, day);
-  ReadingStatsStore::Change update;
-  update.year = static_cast<uint16_t>(day.tm_year + 1900);
-  update.month = static_cast<uint8_t>(day.tm_mon + 1);
-  update.day = static_cast<uint8_t>(day.tm_mday);
-  update.minutes = minutes;
-  if (update.year >= 2020) update.timeOfDay = ReadingStatsStore::timeOfDay(t.tm_hour);  // an unset clock has no hour
-  update.bookPath = bookPath;
-  update.language = language;
-  // Not written: keep the minutes pending (sessionStartMs unchanged) for the next flush.
-  if (!READING_STATS_STORE.record(update)) return false;
+  // Not written: what is still pending waits for the next flush.
+  if (!READING_STATS_STORE.record(update)) return update.minutes == 0;
   // Per-book day history (see BookStats). Loaded and dropped here: nothing stays in DRAM.
-  if (bookPath && *bookPath && !BookStats::addMinutes(bookPath, update.year, update.month, update.day, minutes)) {
-    LOG_ERR("STATS", "book stats update failed (%u min not attributed)", minutes);
+  if (bookPath && *bookPath &&
+      !BookStats::addMinutes(bookPath, update.year, update.month, update.day, update.minutes, pages)) {
+    LOG_ERR("STATS", "book stats update failed (%u min, %lu pages not attributed)", update.minutes,
+            static_cast<unsigned long>(pages));
   }
-  sessionStartMs = pause ? millis() : sessionStartMs + static_cast<unsigned long>(minutes) * 60000UL;
+  turnedPages.fetch_sub(pages, std::memory_order_relaxed);
+  if (update.minutes > 0) minutesWritten();
   return true;
 }
 enum ReaderTouchAction : freeink::ui::ActionId {

@@ -457,9 +457,9 @@ void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
   // the rest of it is dropped. In a chapter still being laid out, turns past its first unbuilt
   // page wait for the render that builds it.
   // A vertical build holds the lock for its whole run, so a turn it serves takes one press.
-  bool succeeded = false;
+  uint32_t turned = 0;
   if (buildServingTurns) {
-    succeeded = pageTurn(forward);
+    if (pageTurn(forward)) turned = 1;
   } else {
     RenderLock lock(*this);
     if (!chapter()) {  // dropped while this waited: a turn would take that for the end of the chapter
@@ -475,14 +475,14 @@ void EpubReaderActivity::playQueuedTurns(const bool buildServingTurns) {
     }
     const int startSpine = currentSpineIndex;
     while (queued > 0 && pageTurn(forward)) {
-      succeeded = true;
+      ++turned;
       --queued;
       if (currentSpineIndex != startSpine) break;
     }
-    if (succeeded && queued == 0 && currentSpineIndex == startSpine) pendingManualTurn = static_cast<int8_t>(held);
+    if (turned > 0 && queued == 0 && currentSpineIndex == startSpine) pendingManualTurn = static_cast<int8_t>(held);
   }
-  notePageTurn(forward, succeeded);
-  if (succeeded && pendingManualTurnTouch) haptic_feedback::touchAction();
+  notePageTurn(forward, turned > 0, turned);
+  if (turned > 0 && pendingManualTurnTouch) haptic_feedback::touchAction();
   // Held turns keep the flag, so their replay buzzes too.
   if (pendingManualTurn == 0) pendingManualTurnTouch = false;
 }
@@ -1197,7 +1197,7 @@ bool EpubReaderActivity::skipPages(const int amount) {
     moveTo(currentSpineIndex + (forward ? 1 : -1));
   }
   lock.unlock();
-  if (forward && endOfBookTakenOver()) return false;
+  if (forward && endOfBookTakenOver(0)) return false;
   requestUpdate();
   return true;
 }

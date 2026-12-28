@@ -774,7 +774,7 @@ bool ActivityManager::remoteTurn(const bool forward, const bool chapter) {
   const bool turned = chapter ? reader->skipPages(forward ? 1 : -1) : reader->pageTurn(forward);
   if (turned) {
     if (chapter) queuedRemoteTurns = 0;  // meant for the chapter just left
-    reader->noteRemoteTurn();
+    reader->noteRemoteTurn(forward, chapter);
     requestUpdate();
   }
   return turned;
@@ -856,7 +856,7 @@ bool ActivityManager::applyQueuedRemoteInput() {
   queuedRemoteTurnAtMs = millis();
   const bool turned = reader->pageTurn(forward);
   if (turned) {
-    reader->noteRemoteTurn();
+    reader->noteRemoteTurn(forward, false);
     requestUpdate();
   }
   return turned;

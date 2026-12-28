@@ -1,7 +1,6 @@
 #include "BookListParser.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 #include <iterator>
 
@@ -9,15 +8,7 @@
 
 namespace {
 using statsjson::equals;
-
-uint32_t number(const char* v, const size_t len) {
-  char buf[16];
-  const size_t n = len < sizeof(buf) - 1 ? len : sizeof(buf) - 1;
-  memcpy(buf, v, n);
-  buf[n] = '\0';
-  return static_cast<uint32_t>(strtoul(buf, nullptr, 10));
-}
-
+using statsjson::number;
 using statsjson::parseDate;
 }  // namespace
 

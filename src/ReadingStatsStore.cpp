@@ -33,6 +33,9 @@ static constexpr uint8_t JOURNAL_RECORD_MAGIC = 0xA5;
 // Leads the language field of a record that carries only the time of day of the minutes before it: the bucket,
 // then the minutes as two bytes. Its minutes are 0 and its paths empty, so a reader that does not know it skips it.
 static constexpr char TIME_OF_DAY_MARK = '\x02';
+// The same for a record that carries only page turns, as four bytes. It names the book when no minutes were
+// recorded with them, so that the book's day still moves.
+static constexpr char PAGES_MARK = '\x03';
 // A journal opens with this byte and a random nonce, so no two journals share a prefix: the fold
 // marker (see compact()) recognises a journal by its leading bytes.
 static constexpr uint8_t JOURNAL_HEADER_MAGIC = 0x5A;
@@ -54,8 +57,8 @@ static bool tableFits(const size_t bytes) { return HalMemory::largestBlockFor(by
 // v3 appends the per-book block after the finished-book paths; v4 appends the per-day-per-language
 // block after that. Each older reader stops where its own format ends and ignores what follows,
 // rather than rejecting the file -- it will, however, drop the newer blocks the next time it saves. v5 appends
-// the time-of-day totals after the fold marker.
-static constexpr uint8_t STATS_VERSION = 5;
+// the time-of-day totals after the fold marker, v6 the page turns after those.
+static constexpr uint8_t STATS_VERSION = 6;
 // A byte no stats format could carry: 0, or a version far past any written so far. Such a file is
 // not read, folded or rewritten -- one filled with text (cross-linked clusters; '{' is 123) would
 // otherwise parse as stats. A newer real format still reads, as above.
@@ -610,6 +613,7 @@ bool ReadingStatsStore::saveToFile() const {
   out.put(&foldedJournalHash, 4);
   out.put(timeOfDayMinutes, sizeof(timeOfDayMinutes));  // v5
   out.put(timeOfDayBase, sizeof(timeOfDayBase));
+  out.put(&pagesTurned, sizeof(pagesTurned));  // v6
   if (out.commit()) return true;
   LOG_ERR("STAT", "Stats save failed; previous file kept");
   return false;
@@ -759,6 +763,12 @@ bool ReadingStatsStore::loadMainFile(const size_t pendingRecords) {
           if (onCard) return false;
           memset(timeOfDayMinutes, 0, sizeof(timeOfDayMinutes));
           memset(timeOfDayBase, 0, sizeof(timeOfDayBase));
+        } else if (version >= 6) {
+          const bool pagesOnCard = f.size() - f.position() >= sizeof(pagesTurned);
+          if (f.read(reinterpret_cast<uint8_t*>(&pagesTurned), sizeof(pagesTurned)) != sizeof(pagesTurned)) {
+            if (pagesOnCard) return false;
+            pagesTurned = 0;
+          }
         }
       }
       // Same ordering guarantee as days, for the same passes.
@@ -816,6 +826,7 @@ struct JournalRecord {
   // A time-of-day record (see TIME_OF_DAY_MARK), read as one that changes nothing else.
   uint8_t timeOfDay = ReadingStatsStore::NO_TIME_OF_DAY;
   uint16_t timeOfDayMinutes = 0;
+  uint32_t pages = 0;  // of a page-turn record (see PAGES_MARK)
 };
 bool readRecord(HalFile& f, JournalRecord& r) {
   uint8_t magic = 0;
@@ -826,6 +837,11 @@ bool readRecord(HalFile& f, JournalRecord& r) {
                   readString(f, r.finishedPath, MAX_STORED_PATH);
   r.timeOfDay = ReadingStatsStore::NO_TIME_OF_DAY;
   r.timeOfDayMinutes = 0;
+  r.pages = 0;
+  if (ok && r.minutes == 0 && r.language.size() == 5 && r.language[0] == PAGES_MARK && r.finishedPath.empty()) {
+    memcpy(&r.pages, &r.language[1], 4);
+    r.language.clear();
+  }
   if (ok && r.minutes == 0 && r.language.size() == 4 && r.language[0] == TIME_OF_DAY_MARK && r.bookPath.empty() &&
       r.finishedPath.empty()) {
     r.timeOfDay = static_cast<uint8_t>(r.language[1]);
@@ -906,7 +922,8 @@ bool readFoldMarker(const std::string& path, uint32_t& bytes, uint32_t& hash) {
   uint32_t b = 0, h = 0;
   if (f.read(reinterpret_cast<uint8_t*>(&n), 2) != 2 || !skipBytes(f, n * 10u) ||
       f.read(reinterpret_cast<uint8_t*>(&b), 4) != 4 || f.read(reinterpret_cast<uint8_t*>(&h), 4) != 4 ||
-      (version >= 5 && !skipBytes(f, 2 * ReadingStatsStore::TIME_OF_DAY_BUCKETS * sizeof(uint32_t)))) {
+      (version >= 5 && !skipBytes(f, 2 * ReadingStatsStore::TIME_OF_DAY_BUCKETS * sizeof(uint32_t))) ||
+      (version >= 6 && !skipBytes(f, sizeof(uint32_t)))) {
     return false;
   }
   bytes = b;
@@ -932,6 +949,13 @@ bool ReadingStatsStore::replayJournal() {
   JournalRecord r;
   while (readRecord(f, r)) {
     if (r.timeOfDay < TIME_OF_DAY_BUCKETS) timeOfDayMinutes[r.timeOfDay] += r.timeOfDayMinutes;
+    pagesTurned += r.pages;
+    if (r.pages > 0 && !r.bookPath.empty() && r.year >= 2020) {
+      // Puts the book in the next stats upload. One without any reading time yet stays out of the table.
+      const auto it =
+          std::find_if(books.begin(), books.end(), [&r](const BookReading& b) { return b.path == r.bookPath; });
+      if (it != books.end()) it->lastReadDay = std::max(it->lastReadDay, dayNumber(r.year, r.month, r.day));
+    }
     if (r.minutes > 0) {
       if (r.year >= 2020) {  // the loader drops unset-clock days; the per-book total keeps them
         addMinutes(r.year, r.month, r.day, r.minutes);
@@ -984,6 +1008,7 @@ void ReadingStatsStore::release() {
   booksFinished = 0;
   memset(timeOfDayMinutes, 0, sizeof(timeOfDayMinutes));
   memset(timeOfDayBase, 0, sizeof(timeOfDayBase));
+  pagesTurned = 0;
   foldedJournalBytes = 0;
   foldedJournalHash = 0;
   loaded = false;
@@ -1000,7 +1025,7 @@ bool ReadingStatsStore::record(const Change& change) {
   }
   const char* finishedField = change.unfinished && change.finishedPath ? unfinished.c_str() : change.finishedPath;
   const bool timed = change.minutes > 0 && change.timeOfDay < TIME_OF_DAY_BUCKETS;
-  rec.reserve(JOURNAL_HEADER_BYTES + 2 * 13 + MAX_STORED_LANGUAGE + 4 +
+  rec.reserve(JOURNAL_HEADER_BYTES + 3 * 13 + MAX_STORED_LANGUAGE + 4 + 5 +
               (change.bookPath ? strnlen(change.bookPath, MAX_STORED_PATH) : 0) +
               (finishedField ? strnlen(finishedField, MAX_STORED_PATH) : 0));
   const auto appendHeader = [&rec, &change](const uint16_t minutes) {
@@ -1010,10 +1035,12 @@ bool ReadingStatsStore::record(const Change& change) {
     rec.push_back(static_cast<char>(change.day));
     rec.append(reinterpret_cast<const char*>(&minutes), 2);
   };
-  appendHeader(change.minutes);
-  appendString(rec, change.language, MAX_STORED_LANGUAGE);
-  appendString(rec, change.bookPath, MAX_STORED_PATH);
-  appendString(rec, finishedField, MAX_STORED_PATH);
+  if (change.minutes > 0 || change.finishedPath || change.pages == 0) {
+    appendHeader(change.minutes);
+    appendString(rec, change.language, MAX_STORED_LANGUAGE);
+    appendString(rec, change.bookPath, MAX_STORED_PATH);
+    appendString(rec, finishedField, MAX_STORED_PATH);
+  }
   if (timed) {
     appendHeader(0);
     // Binary, so not through appendString: its bytes can be 0.
@@ -1023,6 +1050,15 @@ bool ReadingStatsStore::record(const Change& change) {
     rec.push_back(static_cast<char>(change.timeOfDay));
     rec.append(reinterpret_cast<const char*>(&change.minutes), 2);
     rec.append(4, '\0');  // no book path, no finished path
+  }
+  if (change.pages > 0) {
+    appendHeader(0);
+    const uint16_t len = 5;
+    rec.append(reinterpret_cast<const char*>(&len), 2);
+    rec.push_back(PAGES_MARK);
+    rec.append(reinterpret_cast<const char*>(&change.pages), 4);
+    appendString(rec, change.minutes > 0 ? nullptr : change.bookPath, MAX_STORED_PATH);
+    appendString(rec, nullptr, MAX_STORED_PATH);
   }
 
   std::lock_guard<std::recursive_mutex> lock(journalMutex());

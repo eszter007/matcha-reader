@@ -1302,6 +1302,137 @@ TEST_F(StatsTest, TempFileWithoutItsTimeOfDayIsNotAdopted) {
   EXPECT_EQ(s.getTotalMinutes(), 7u);
 }
 
+// --- Page turns ------------------------------------------------------------------------------
+
+// Pages go through the journal and compact() along with the minutes, and alone when no minute passed.
+TEST_F(StatsTest, PagesAddUpThroughJournalAndCompact) {
+  auto& s = READING_STATS_STORE;
+  ReadingStatsStore::Change read{Y, M, 5, 10, "/a.epub", "ja", nullptr};
+  read.timeOfDay = 0;
+  read.pages = 12;
+  ASSERT_TRUE(s.record(read));
+  ReadingStatsStore::Change brief{Y, M, 7, 0, "/a.epub", "ja", nullptr};
+  brief.pages = 3;
+  ASSERT_TRUE(s.record(brief));
+  ReadingStatsStore::Change unopened{Y, M, 7, 0, "/new.epub", "ja", nullptr};
+  unopened.pages = 70000;
+  ASSERT_TRUE(s.record(unopened));
+  ReadingStatsStore::Change undated;  // no clock yet
+  undated.bookPath = "/a.epub";
+  undated.pages = 1;
+  ASSERT_TRUE(s.record(undated));
+
+  const auto check = [&s] {
+    EXPECT_EQ(s.getPagesTurned(), 70016u);
+    EXPECT_EQ(s.getTotalMinutes(), 10u);
+    EXPECT_EQ(s.getTimeOfDayMinutes(0), 10u);
+    EXPECT_EQ(s.getDays().size(), 1u) << "pages alone are no reading day";
+    ASSERT_EQ(s.getBooks().size(), 1u) << "nor a book without reading time";
+    EXPECT_EQ(s.getBooks()[0].lastReadDay, ReadingStatsStore::dayNumber(Y, M, 7)) << "the next upload takes the book";
+    EXPECT_EQ(s.getBooks()[0].language, "ja");
+  };
+  ASSERT_TRUE(s.loadFromFile());
+  check();
+  s.release();
+  EXPECT_EQ(s.summarize(Y, M, 8, nullptr).streak, 0);
+  ASSERT_TRUE(s.compact());
+  READING_STATS_STORE = ReadingStatsStore{};
+  ASSERT_TRUE(s.loadFromFile());
+  check();
+  s.release();
+  ASSERT_TRUE(s.compact());  // folded once only
+  ASSERT_TRUE(s.loadFromFile());
+  EXPECT_EQ(s.getPagesTurned(), 70016u);
+}
+
+// A stats file from before pages were counted loads whole and starts them at zero.
+TEST_F(StatsTest, Version5StatsFileLoadsWithoutPages) {
+  auto& s = READING_STATS_STORE;
+  ReadingStatsStore::Change night{Y, M, 5, 7, "/a.epub", "ja", "/a.epub"};
+  night.timeOfDay = 3;
+  ASSERT_TRUE(s.record(night));
+  ASSERT_TRUE(s.compact());
+  const std::string bin = testRoot() + sdsystem::path("reading_stats.bin");
+  std::filesystem::resize_file(bin, std::filesystem::file_size(bin) - 4);
+  {
+    std::fstream f(bin, std::ios::in | std::ios::out | std::ios::binary);
+    f.put(5);
+  }
+  READING_STATS_STORE = ReadingStatsStore{};
+  EXPECT_EQ(s.summarize(Y, M, 5, "ja").booksFinished, 1);
+  ASSERT_TRUE(s.compact());  // upgrades it
+  READING_STATS_STORE = ReadingStatsStore{};
+  ASSERT_TRUE(s.loadFromFile());
+  EXPECT_EQ(s.getTotalMinutes(), 7u);
+  EXPECT_EQ(s.getTimeOfDayMinutes(3), 7u);
+  EXPECT_EQ(s.getBooksFinished(), 1);
+  EXPECT_EQ(s.getPagesTurned(), 0u);
+}
+
+// A save cut off right before its page count is not adopted: the journal still has the pages.
+TEST_F(StatsTest, TempFileWithoutItsPagesIsNotAdopted) {
+  auto& s = READING_STATS_STORE;
+  ReadingStatsStore::Change read{Y, M, 5, 7, "/a.epub", "ja", nullptr};
+  read.pages = 9;
+  ASSERT_TRUE(s.record(read));
+  ASSERT_TRUE(s.loadFromFile());
+  ASSERT_TRUE(s.saveToFile());
+  s.release();
+  const std::string bin = testRoot() + sdsystem::path("reading_stats.bin");
+  std::filesystem::rename(bin, bin + ".tmp");
+  std::filesystem::resize_file(bin + ".tmp", std::filesystem::file_size(bin + ".tmp") - 4);
+  READING_STATS_STORE = ReadingStatsStore{};
+  ASSERT_TRUE(s.loadFromFile());
+  EXPECT_EQ(s.getPagesTurned(), 9u);
+}
+
+// A book's pages live at the end of its history file, in every combination with a finish day and its counts.
+TEST_F(StatsTest, BookPagesPersistAlongsideTheFinish) {
+  const char* path = "/Japanese/pages.epub";
+  ASSERT_TRUE(readSession(path));
+  ASSERT_TRUE(BookStats::addMinutes(path, Y, M, 6, 30, 25));
+  ASSERT_TRUE(BookStats::addMinutes(path, 0, 0, 0, 0, 4));  // no whole minute, no clock
+  ASSERT_TRUE(BookStats::addCounts(path, 5, 2));
+  BookStats b;
+  ASSERT_TRUE(b.load(path));
+  EXPECT_EQ(b.getPages(), 29u);
+  const uint32_t id = b.getPagesId();
+  EXPECT_NE(id, 0u);
+  EXPECT_EQ(b.getDaysRead(), 1);
+  EXPECT_EQ(b.getTotalMinutes(), 30u);
+  uint16_t y;
+  uint8_t m, d;
+  EXPECT_FALSE(b.getFinishDay(y, m, d));
+  EXPECT_EQ(b.getLookupsAtFinish(), 5u);
+
+  BookStats finished;
+  ASSERT_TRUE(BookStats::recordFinish(path, Y, M, 7, true, finished));
+  ASSERT_TRUE(BookStats::addCounts(path, 10, 0));
+  ASSERT_TRUE(BookStats::addMinutes(path, Y, M, 8, 3, 1));
+  ASSERT_TRUE(b.load(path));
+  EXPECT_EQ(b.getPages(), 30u);
+  ASSERT_TRUE(b.getFinishDay(y, m, d));
+  EXPECT_EQ(d, 7);
+  EXPECT_EQ(b.getLookups(), 15u);
+  EXPECT_EQ(b.getLookupsAtFinish(), 5u) << "the counts stay those of the finish";
+
+  ASSERT_TRUE(BookStats::clearFinish(path));  // Mark as Unread
+  ASSERT_TRUE(b.load(path));
+  EXPECT_EQ(b.getPages(), 30u);
+  EXPECT_FALSE(b.getFinishDay(y, m, d));
+  EXPECT_EQ(b.getLookupsAtFinish(), 15u);
+
+  ASSERT_TRUE(BookStats::movePath(path, "/Japanese/moved.epub"));
+  ASSERT_TRUE(b.load("/Japanese/moved.epub"));
+  EXPECT_EQ(b.getPages(), 30u);
+  EXPECT_EQ(b.getPagesId(), id) << "the uploads still know the count";
+
+  ASSERT_TRUE(readSession("/English/other.epub"));
+  ASSERT_TRUE(BookStats::addMinutes("/English/other.epub", Y, M, 8, 3, 7));
+  ASSERT_TRUE(b.load("/English/other.epub"));
+  EXPECT_NE(b.getPagesId(), id) << "another book has a count of its own";
+}
+
 // --- A book moved or renamed keeps its insights (issue #828) ---------------------------------
 
 namespace {

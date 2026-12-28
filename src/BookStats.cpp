@@ -1,5 +1,6 @@
 #include "BookStats.h"
 
+#include <Arduino.h>
 #include <DirListing.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
@@ -36,6 +37,10 @@ constexpr size_t DAY_RECORD_BYTES = 6;
 // drop it on their next save.
 constexpr size_t FINISH_BYTES = 4;
 constexpr size_t FINISH_COUNTS_BYTES = 8;
+// Then optionally the page turns (4), their id (4) and a flag byte. A file that has them always has the finish day and
+// the counts too: a day of zeros stands for none, and the flag tells whether the counts are those of the finish.
+constexpr size_t PAGES_BYTES = 9;
+constexpr uint8_t FLAG_FINISH_COUNTS = 1;
 
 // The render task records a finish while the main loop flushes minutes into the same file. A load can finish
 // a save that a power cut stopped, so it takes the lock too.
@@ -103,7 +108,8 @@ bool wholeHistory(const std::string& temp) {
   const uint32_t dayCount = getU32(head + 9);
   if (dayCount > BookStats::MAX_DAYS) return false;
   const size_t days = HEADER_BYTES + getU16(head + 13) + dayCount * DAY_RECORD_BYTES;
-  return size == days || size == days + FINISH_BYTES || size == days + FINISH_BYTES + FINISH_COUNTS_BYTES;
+  return size == days || size == days + FINISH_BYTES || size == days + FINISH_BYTES + FINISH_COUNTS_BYTES ||
+         size == days + FINISH_BYTES + FINISH_COUNTS_BYTES + PAGES_BYTES;
 }
 
 // Whether there is a history file, after finishing a save that a power cut stopped. Call with the file mutex held.
@@ -208,6 +214,8 @@ void BookStats::clear() {
   sessions = 0;
   lookups = 0;
   sentencesSaved = 0;
+  pages = 0;
+  pagesId = 0;
   days.clear();
   finished = {};
   hasFinishCounts = false;
@@ -271,13 +279,22 @@ void BookStats::parse(HalFile& f, const std::string& file, bool& cardError) {
     days.push_back(d);
   }
   uint8_t fin[FINISH_BYTES];
-  if (complete && get(fin, FINISH_BYTES) && getU16(fin) >= 2020) {
-    finished = statsrecords::getDate(fin);
+  if (complete && get(fin, FINISH_BYTES)) {
+    const bool hasFinish = getU16(fin) >= 2020;
+    if (hasFinish) finished = statsrecords::getDate(fin);
     uint8_t counts[FINISH_COUNTS_BYTES];
     if (get(counts, FINISH_COUNTS_BYTES)) {
-      hasFinishCounts = true;
-      finishLookups = getU32(counts);
-      finishSentences = getU32(counts + 4);
+      uint8_t tail[PAGES_BYTES];
+      const bool hasPages = get(tail, PAGES_BYTES);
+      if (hasPages) {
+        pages = getU32(tail);
+        pagesId = getU32(tail + 4);
+      }
+      hasFinishCounts = hasFinish && (!hasPages || (tail[8] & FLAG_FINISH_COUNTS) != 0);
+      if (hasFinishCounts) {
+        finishLookups = getU32(counts);
+        finishSentences = getU32(counts + 4);
+      }
     }
   }
   // save() trims by keeping the tail, so the order has to hold for a file we did not write.
@@ -342,15 +359,22 @@ bool BookStats::save() const {
     statsrecords::putDay(rec, days[i]);
     f.put(rec, DAY_RECORD_BYTES);
   }
-  if (finished.year != 0) {
+  if (finished.year != 0 || pages > 0) {
     uint8_t fin[FINISH_BYTES];
     statsrecords::putDate(fin, finished);
     f.put(fin, FINISH_BYTES);
-    if (hasFinishCounts) {
+    if (hasFinishCounts || pages > 0) {
       uint8_t counts[FINISH_COUNTS_BYTES];
-      putU32(counts, finishLookups);
-      putU32(counts + 4, finishSentences);
+      putU32(counts, getLookupsAtFinish());
+      putU32(counts + 4, getSentencesAtFinish());
       f.put(counts, FINISH_COUNTS_BYTES);
+    }
+    if (pages > 0) {
+      uint8_t tail[PAGES_BYTES];
+      putU32(tail, pages);
+      putU32(tail + 4, pagesId);
+      tail[8] = hasFinishCounts ? FLAG_FINISH_COUNTS : 0;
+      f.put(tail, PAGES_BYTES);
     }
   }
   return f.commit();
@@ -442,12 +466,14 @@ bool BookStats::addCounts(const char* path, const uint32_t addLookups, const uin
 }
 
 bool BookStats::addMinutes(const char* path, const uint16_t year, const uint8_t month, const uint8_t day,
-                           const uint16_t minutes) {
+                           const uint16_t minutes, const uint32_t pages) {
   if (!path || !*path) return false;
   std::lock_guard<std::mutex> lock(fileMutex());
   BookStats b;
   if (!b.loadLocked(path)) return false;
-  b.recordMinutes(year, month, day, minutes);
+  if (minutes > 0) b.recordMinutes(year, month, day, minutes);
+  b.pages += pages;
+  while (b.pages > 0 && b.pagesId == 0) b.pagesId = esp_random();
   return b.save();
 }
 

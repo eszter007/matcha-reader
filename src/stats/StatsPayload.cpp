@@ -69,7 +69,7 @@ void statsSync::buildGlobal(JsonDocument& doc, const std::vector<Day>& days, con
   doc["v"] = 5;
   doc["sessions"] = 0;  // counted per book only
   doc["seconds"] = totals.seconds;
-  doc["pages"] = 0;  // not recorded on the device
+  doc["pages"] = totals.pages;
   doc["completed"] = totals.booksFinished;
   doc["anchor_day"] = totals.today;
   doc["history_b64"] = encoded;
@@ -88,8 +88,8 @@ void statsSync::buildGlobal(JsonDocument& doc, const std::vector<Day>& days, con
 }
 
 void statsSync::addBook(JsonDocument& doc, const std::string& documentHash, const std::vector<BookDay>& days,
-                        const uint32_t sessions, const bool finished, const BookDay* daily, const size_t dailyCount,
-                        const BookDay* finishDay) {
+                        const uint32_t sessions, const uint32_t pages, const bool finished, const BookDay* daily,
+                        const size_t dailyCount, const BookDay* finishDay) {
   doc["device_id"] = DEVICE_ID;
   JsonArray items = doc["items"].is<JsonArray>() ? doc["items"].as<JsonArray>() : doc["items"].to<JsonArray>();
   JsonObject item = items.add<JsonObject>();
@@ -104,7 +104,7 @@ void statsSync::addBook(JsonDocument& doc, const std::string& documentHash, cons
   item["v"] = 5;
   item["sessions"] = sessions;
   item["seconds"] = seconds;
-  item["pages"] = 0;
+  item["pages"] = pages;
   item["completed"] = finished;
   item["avg_fwd"] = 0;
   item["pace_n"] = 0;

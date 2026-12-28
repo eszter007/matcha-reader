@@ -1568,6 +1568,16 @@ they are when their period can no longer be measured, or after 14 days. The file
 nothing is left. The sessions that stay are written to `stats_pending.tmp`, which then replaces the file.
 When a power loss leaves the temporary file but no `stats_pending.bin`, the temporary file is taken over.
 
+## Uploaded page counts (`stats_pages_<account>.bin`, in the system folder)
+
+Which page turns the sync server already has. One file per sync account; the name ends in the account key as
+8 hex digits. A `uint8` version (1), then up to 400 records of four little-endian `uint32`:
+
+* key: 0 for the overall count, otherwise the random id stored with the book's page count
+* pages of this card that the server has
+* pages of this card in the last upload
+* the number that upload sent
+
 ## chars.bin
 
 Per book, in the book's cache folder. Each spine file's readable character count for the status bar's Character Count: every codepoint except whitespace and furigana. It does not depend on layout settings.

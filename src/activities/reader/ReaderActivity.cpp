@@ -53,10 +53,16 @@ std::unique_ptr<Activity> ReaderActivity::create(GfxRenderer& renderer, MappedIn
   return makeUniqueNoThrow<EpubReaderActivity>(renderer, mappedInput, std::move(path), allowFastInitialRefresh);
 }
 
-void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
+void ReaderActivity::notePageTurn(const bool forward, const bool succeeded, const uint32_t pages) {
   if (succeeded) pageTurned.store(true, std::memory_order_release);
+  if (forward && succeeded) turnedPages.fetch_add(pages, std::memory_order_relaxed);
   sessionReporter.noteTurn(forward, succeeded);
   paceForwardPending.store(forward && succeeded, std::memory_order_release);
+}
+
+void ReaderActivity::noteRemoteTurn(const bool forward, const bool skip) {
+  pageTurned.store(true, std::memory_order_release);
+  if (forward && !skip) turnedPages.fetch_add(1, std::memory_order_relaxed);
 }
 
 // The one place every reader here reports a page reaching the panel -- horizontal and vertical
@@ -150,7 +156,7 @@ void ReaderActivity::rememberBookOnceRendered() {
 void ReaderActivity::onExit() {
   Activity::onExit();
   countSessionIfEarned(false);
-  ReaderUtils::flushReadingStats(readingSessionStartMs, true, hasBook() ? bookPath.c_str() : nullptr,
+  ReaderUtils::flushReadingStats(readingSessionStartMs, turnedPages, true, hasBook() ? bookPath.c_str() : nullptr,
                                  hasBook() ? getBookLanguage() : nullptr);
   // The book's CJK companion policy ends with the book: Home asks again, at the UI size, if a
   // title on screen needs one. Cleared before onReaderExit(), whose font restore would otherwise
@@ -233,8 +239,8 @@ void ReaderActivity::loop() {
   }
   if (readingSessionStartMs == 0) readingSessionStartMs = millis();
   // The end-of-book screen is not reading: what came before it is recorded, its own time is not.
-  ReaderUtils::flushReadingStats(readingSessionStartMs, isAtEndOfBook(), bookPath.c_str(), getBookLanguage(),
-                                 isAtEndOfBook());
+  ReaderUtils::flushReadingStats(readingSessionStartMs, turnedPages, isAtEndOfBook(), bookPath.c_str(),
+                                 getBookLanguage(), isAtEndOfBook());
   // Here rather than in each format's readerLoop(): every reader routes through this, and the
   // write it defers (APP_STATE + Recent Books) belongs on the loop task, not the render task.
   rememberBookOnceRendered();
@@ -269,7 +275,7 @@ bool ReaderActivity::handleBackNavigation() {
                                            {this, [](void* ctx) { static_cast<ReaderActivity*>(ctx)->onGoHome(); }});
 }
 
-bool ReaderActivity::handleEndOfBookReached() {
+bool ReaderActivity::handleEndOfBookReached(const uint32_t handoverPages) {
   if (!isAtEndOfBook()) {
     readerEndEmitted = false;
     return false;
@@ -293,13 +299,14 @@ bool ReaderActivity::handleEndOfBookReached() {
   // filtering left no replacement, fall through so the firmware menu still draws.
   if (replacementArmed) {
     // As on the reader's own end-of-book screen: the last minutes go in first, then the book is finished.
-    if (ReaderUtils::flushReadingStats(readingSessionStartMs, true, bookPath.c_str(), getBookLanguage(), true)) {
+    if (ReaderUtils::flushReadingStats(readingSessionStartMs, turnedPages, true, bookPath.c_str(), getBookLanguage(),
+                                       true)) {
       readingSessionStartMs = 0;  // time in the app is not reading; loop() starts the clock again
     }
     EndOfBookOptions::recordFinish(bookPath, getBookLanguage());
     if (handingOver) {  // the end-of-book screen, already drawn otherwise, would credit the last page
       RenderLock lock(*this);
-      notePageTurn(true, true);
+      notePageTurn(true, true, handoverPages);
       markPageRendered();
     }
     onEndOfBookReplaced();    // the book is finished; commit finished-book handling (subclass)
@@ -309,10 +316,10 @@ bool ReaderActivity::handleEndOfBookReached() {
   return false;
 }
 
-bool ReaderActivity::endOfBookTakenOver() {
+bool ReaderActivity::endOfBookTakenOver(const uint32_t pages) {
   if (!isAtEndOfBook() || !pluginevents::anyEndOfBookReplacer()) return false;
   handingOver = true;
-  const bool taken = handleEndOfBookReached();
+  const bool taken = handleEndOfBookReached(pages);
   handingOver = false;
   return taken;
 }
@@ -402,7 +409,8 @@ bool ReaderActivity::renderEndOfBook(const char* logTag) {
     // Only the first render loads: the cover check reads the SD card, and every redraw comes here.
     if (!endOfBookOptions->menuActive()) {
       // The stamp counts the read up to this screen, so its last minutes go in first.
-      ReaderUtils::flushReadingStats(readingSessionStartMs, true, bookPath.c_str(), getBookLanguage(), true);
+      ReaderUtils::flushReadingStats(readingSessionStartMs, turnedPages, true, bookPath.c_str(), getBookLanguage(),
+                                     true);
       endOfBookOptions->loadOnce(
           bookPath, getBookTitle(), getBookLanguage(),
           [](void* ctx, const int height) { return static_cast<ReaderActivity*>(ctx)->prepareEndOfBookCover(height); },

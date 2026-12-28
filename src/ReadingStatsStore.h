@@ -97,7 +97,8 @@ class ReadingStatsStore {
   // The account's minutes that did not come from this card (another reader, before a reset), from the last
   // download; what is uploaded is this plus timeOfDayMinutes.
   uint32_t timeOfDayBase[TIME_OF_DAY_BUCKETS] = {};
-  bool loaded = false;  // set by loadFromFile(), cleared by release()
+  uint32_t pagesTurned = 0;  // forward page turns on this card, manga panels included
+  bool loaded = false;       // set by loadFromFile(), cleared by release()
   // The account digests ([0] all languages), loaded only for display: with them the getters count
   // a day read on any device, plus this reader's own minutes since the server answered.
   std::vector<StatsDigest> account;
@@ -213,6 +214,7 @@ class ReadingStatsStore {
   const std::vector<DailyReading>& getDays() const { return days; }
   uint32_t getTimeOfDayMinutes(const uint8_t bucket) const { return timeOfDayMinutes[bucket]; }
   uint32_t getTimeOfDayBase(const uint8_t bucket) const { return timeOfDayBase[bucket]; }
+  uint32_t getPagesTurned() const { return pagesTurned; }
   // The time-of-day bucket a local hour (0-23) falls in.
   static uint8_t timeOfDay(int hour) {
     return hour >= 6 && hour < 12 ? 0 : hour >= 12 && hour < 18 ? 1 : hour >= 18 ? 2 : 3;
@@ -250,6 +252,7 @@ class ReadingStatsStore {
     const char* finishedPath = nullptr;  // book marked finished, or nullptr
     bool unfinished = false;             // finishedPath comes off the finished list instead
     uint8_t timeOfDay = NO_TIME_OF_DAY;  // bucket the minutes were read in (see timeOfDay())
+    uint32_t pages = 0;                  // forward page turns
   };
   static bool record(const Change& change);
   // Folds the journal and any saved download into the stats file (load, replay, merge, save, remove

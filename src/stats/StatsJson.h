@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 
@@ -9,6 +10,14 @@
 namespace statsjson {
 inline bool equals(const char* value, const size_t len, const char* expected) {
   return len == strlen(expected) && memcmp(value, expected, len) == 0;
+}
+
+inline uint32_t number(const char* value, const size_t len) {
+  char buf[16];
+  const size_t n = std::min(len, sizeof(buf) - 1);
+  memcpy(buf, value, n);
+  buf[n] = '\0';
+  return static_cast<uint32_t>(strtoul(buf, nullptr, 10));
 }
 
 // "YYYY-MM-DD" into out.year/month/day. False for anything else; on a bad month or day the
