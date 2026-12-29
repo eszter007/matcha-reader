@@ -101,6 +101,19 @@ TEST(LookupSections, AnAlternativeHeadwordNamesItsPages) {
   EXPECT_EQ(pages[3].head, "て");
 }
 
+TEST(LookupSections, TheBestMatchesComeFirst) {
+  auto pages = split("• to hang" + SEP + "• to concern" + SEP + DEFINITION_ALTERNATIVE_ARROW "ない\n• not\n\n" +
+                         DEFINITION_GRAMMAR_HEADING "まで —\nuntil" + SEP +
+                         "even\n\n" DEFINITION_GRAMMAR_HEADING "させる —\nto make",
+                     "かかる");
+  ASSERT_EQ(pages.size(), 6u);
+  lookupsections::bestMatchesFirst(pages, {{"させる", "", true}, {"ない", "", false}, {"たい", "", true}}, "まで");
+  std::string order;
+  for (const auto& page : pages) order += (page.head.empty() ? page.text : page.head) + ' ';
+  EXPECT_EQ(pages[3].text, "until");
+  EXPECT_EQ(order, "to hang させる ない まで to concern まで ");
+}
+
 // The same senses under another headword (足りる, 足る) are a page of their own.
 TEST(LookupSections, TheSameSensesUnderAnotherHeadwordStay) {
   const auto pages = split(
@@ -152,6 +165,26 @@ TEST(LookupSections, MovesAnEntryToTheFront) {
   auto entry = lookupsections::firstEntry(single);
   EXPECT_EQ(entry.end, 4u);
   EXPECT_FALSE(lookupsections::nextEntry(single, entry));
+}
+
+TEST(LookupSections, OnlyGrammarEntriesKeepTheirOrder) {
+  const std::string none;
+  const std::string word = "まで";
+  std::string definition = "until" + SEP + "even";
+  std::vector<LookupSection> pages;
+  lookupsections::append(definition, {word, DictIndex::DICT_GRAMMAR, nullptr, nullptr, nullptr, none}, pages);
+  ASSERT_EQ(pages.size(), 2u);
+  lookupsections::bestMatchesFirst(pages, {}, "");
+  EXPECT_EQ(pages[0].kind, StrId::STR_DICT_KIND_GRAMMAR);
+  EXPECT_EQ(pages[1].head, "まで");
+  EXPECT_EQ(pages[0].text, "until");
+  EXPECT_EQ(pages[1].text, "even");
+  // A further word of a touch selection names its pages with the arrow line.
+  appendWord(pages, "ことは", "indeed" + SEP + "certainly", DictIndex::DICT_GRAMMAR);
+  ASSERT_EQ(pages.size(), 4u);
+  EXPECT_EQ(pages[2].text, "indeed");
+  EXPECT_EQ(pages[2].head, "ことは");
+  EXPECT_EQ(pages[3].head, "ことは");
 }
 
 }  // namespace

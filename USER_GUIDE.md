@@ -1551,8 +1551,8 @@ one you were reading, in the same panel.
 | Power (short click) | Same as Back, when **Short click** is set to **Word Lookup** |
 
 The bottom of the entry shows which dictionary answered (e.g. `Vocab | JMdict` or `Vocab | CC-CEDICT`) and, when
-there is more than one screen to page through, which one you are on, counting the screens of every entry (e.g. 1/3). You only land on words the dictionary has. When stepping from word to word in manga, each word
-shows one entry so stepping stays quick. The word you held or picked shows all of its entries, as in a book.
+there is more than one screen to page through, which one you are on, counting the screens of every entry (e.g. 1/3). You only land on words the dictionary has.
+In a book each entry has pages of its own. In manga the entries of a word follow each other in one text.
 
 If the panel shows "No match found" or "Low memory - try again", **Select** (Confirm) tries again. **Back** returns
 to reading. So do a short power click and a side button, when they are set to **Word Lookup**.
@@ -1744,8 +1744,14 @@ the book. Choosing the same **Vertical Text** layout the global setting gives pu
 
 - **Conjugated forms are found.** 読んで finds 読む, and 食べませんでした finds 食べる. The entry shows the dictionary
   form.
+- **The best matches come first.** The best vocabulary entry opens the result, the best grammar entry follows it,
+  and then come all the others. A word with only grammar entries starts with those.
+- **The ending is explained too.** かからず shows かかる first, then ず: on the next page in a book, further down
+  in the same entry in manga. Up to three endings are shown: 食べさせられる has させる and られる. The text comes
+  from the grammar dictionary, or from the vocabulary dictionary when the grammar one has no entry. Plain た and
+  て are left out. A word looked up inside an entry shows no endings.
 - **Three dictionaries:** vocabulary, names and grammar. A word in both the vocabulary and the grammar dictionary
-  gets one page for each. For short grammar words such as こと or よう, the grammar page opens first.
+  shows both, vocabulary first.
 - **The book's own readings come first.** If the book puts furigana on a word, its entry starts with
   "In this book:" and that reading (e.g. はやし). Names the book annotates are picked whole, even when the
   dictionary only has their parts (緋 and 美津子 in 緋倉美津子).

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <I18n.h>
+#include <VerbEndings.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -53,5 +54,10 @@ bool nextEntry(const std::string& definition, EntryRange& entry);
 // Moves an entry to the front in place: an entry can run to 16 KB, and a copy is an unguarded
 // allocation on a fragmented heap.
 void moveToFront(std::string& definition, const EntryRange& entry);
+
+// The best vocabulary entry stays first. The best entry of each verb ending and of the grammar pattern
+// (empty: none) follow it, then all the others in their order.
+void bestMatchesFirst(std::vector<LookupSection>& sections, const std::vector<verbendings::Ending>& endings,
+                      const std::string& grammarHeadword);
 
 }  // namespace lookupsections

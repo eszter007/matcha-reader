@@ -10,6 +10,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Utf8.h>
+#include <WordLookup.h>
 
 #include <algorithm>
 
@@ -149,6 +150,7 @@ void grammarAround(const WordSelectionScan& scan, const size_t allStart, const s
       if (scan.allGlyphs[scanStart - 1].paragraphIndex != paraIdx) break;
       scanStart--;
     }
+    const int steppedBack = static_cast<int>(allStart - scanStart);  // a pattern reaches the cursor's character
     std::string gramText;
     int gramChars = 0;
     for (size_t j = scanStart; j < scan.allGlyphs.size() && gramChars < 12; j++) {
@@ -156,7 +158,7 @@ void grammarAround(const WordSelectionScan& scan, const size_t allStart, const s
       WordSelectionScan::encodeUtf8(scan.allGlyphs[j].codepoint, gramText);
       gramChars++;
     }
-    for (int wLen = std::min(gramChars, 10); wLen >= 2; wLen--) {
+    for (int wLen = std::min(gramChars, 10); wLen >= std::max(2, steppedBack + 1); wLen--) {
       size_t byteEnd = 0;
       for (int cnt = 0; byteEnd < gramText.size() && cnt < wLen; cnt++) {
         byteEnd += utf8CharLength(static_cast<unsigned char>(gramText[byteEnd]));
@@ -175,20 +177,62 @@ void grammarAround(const WordSelectionScan& scan, const size_t allStart, const s
   }
 }
 
-void appendGrammar(std::string& definition, const std::string& grammarHeadword, const std::string& grammarDefinition,
-                   const char* tag) {
-  // One guarded reserve and appends: a temporary `a + b + c` chain needs about twice the merged size
-  // in contiguous heap, an abort() risk exactly when definitions are long.
-  const size_t mergedLen = definition.size() + grammarHeadword.size() + grammarDefinition.size() + 32;
+namespace {
+// One guarded reserve and appends: a temporary `a + b + c` chain needs about twice the merged size
+// in contiguous heap, an abort() risk exactly when definitions are long.
+bool reserveFor(std::string& definition, const size_t added, const char* tag) {
+  const size_t mergedLen = definition.size() + added;
   if (HalMemory::largestBlockFor(mergedLen) <= mergedLen + 8 * 1024) {
     LOG_ERR(tag, "Skipping grammar merge, heap too low (maxAlloc=%u)", ESP.getMaxAllocHeap());
-    return;
+    return false;
   }
   definition.reserve(mergedLen);
+  return true;
+}
+}  // namespace
+
+void appendGrammar(std::string& definition, const std::string& grammarHeadword, const std::string& grammarDefinition,
+                   const char* tag) {
+  if (!reserveFor(definition, grammarHeadword.size() + grammarDefinition.size() + 32, tag)) return;
   definition += "\n\n" DEFINITION_GRAMMAR_HEADING;
   definition += grammarHeadword;
   definition += " —\n";
   definition += grammarDefinition;
+}
+
+std::string takeLaterEntries(std::string& definition) {
+  static constexpr char kSeparator[] = DEFINITION_ENTRY_SEPARATOR;
+  const size_t at = definition.find(kSeparator);
+  if (at == std::string::npos || !DictIndex::fitsInHeap(definition.size() - at)) return {};
+  std::string later = definition.substr(at + sizeof(kSeparator) - 1);
+  definition.erase(at);
+  return later;
+}
+
+void appendLaterEntries(std::string& definition, const std::string& later, const char* tag) {
+  if (later.empty() || !reserveFor(definition, later.size() + 2, tag)) return;
+  definition += "\n\n";
+  definition += later;
+}
+
+void appendEndings(std::string& definition, std::vector<verbendings::Ending>& endings, const bool grammar,
+                   const size_t keepFree, const char* tag) {
+  for (auto& ending : endings) {
+    if (ending.grammar != grammar) continue;
+    // The pages are cut from a copy of the merged text, and the entries that follow need their room.
+    const size_t merged = definition.size() + ending.headword.size() + ending.definition.size() + 32;
+    if (HalMemory::largestBlockFor(merged) <= 2 * merged + keepFree + 8 * 1024) {
+      LOG_ERR(tag, "Skipping verb ending, heap too low (maxAlloc=%u)", ESP.getMaxAllocHeap());
+    } else if (grammar) {
+      appendGrammar(definition, ending.headword, ending.definition, tag);
+    } else if (reserveFor(definition, ending.headword.size() + ending.definition.size() + 32, tag)) {
+      definition += kAlternativeSeparator;
+      definition += ending.headword;
+      definition += '\n';
+      definition += ending.definition;
+    }
+    ending.definition = std::string();
+  }
 }
 
 }  // namespace japanese_lookup

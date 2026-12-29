@@ -757,7 +757,7 @@ void EpubReaderWordLookupActivity::enterDefinition() {
   if (selectionPending) {
     // Started with the opening lookup, so any later lookup (another word) ends it.
     selectionWalk = SelectionWalk::Running;
-    selectionSeen.reserve(MAX_SELECTION_WORDS + 1);
+    selectionSeen.reserve(MAX_SELECTION_WORDS + 1 + endingHeadwords.size());
     selectionSpans.reserve(MAX_SELECTION_WORDS);
     // A selection that holds the whole opened word starts after it: page 1 already shows it.
     // One that holds only part of it (バナ of バナナ) is walked from its start.
@@ -770,9 +770,13 @@ void EpubReaderWordLookupActivity::enterDefinition() {
       }
       if (!surface.empty() && selectCtx.selectionText.compare(0, surface.size(), surface) == 0) {
         selectionPos = surface.size();
+      } else if (selectsEnding(surface)) {
+        // The ず of かからず alone has its page among the verb's endings, not as a word that sounds the same.
+        selectionPos = selectCtx.selectionText.size();
       }
     }
     if (hasResult) selectionSeen.push_back(resultHeadword);
+    selectionSeen.insert(selectionSeen.end(), endingHeadwords.begin(), endingHeadwords.end());
   }
   if (!hasResult && !selectionPending) {
     mode = Mode::Select;
@@ -780,6 +784,19 @@ void EpubReaderWordLookupActivity::enterDefinition() {
     selectPageDrawn = false;
   }
   requestUpdate();
+}
+
+// Whether the selection lies in the part of the opened word that its verb endings explain.
+bool EpubReaderWordLookupActivity::selectsEnding(const std::string& surface) const {
+  if (endingHeadwords.empty()) return false;
+  const std::string& selection = selectCtx.selectionText;
+  if (std::find(endingHeadwords.begin(), endingHeadwords.end(), selection) != endingHeadwords.end()) return true;
+  const size_t at = surface.find(selection);
+  size_t shared = 0;
+  while (shared < surface.size() && shared < resultHeadword.size() && surface[shared] == resultHeadword[shared]) {
+    shared++;
+  }
+  return at != std::string::npos && at >= shared;
 }
 
 void EpubReaderWordLookupActivity::returnToSelect() {
@@ -1637,8 +1654,8 @@ void EpubReaderWordLookupActivity::performLookup() {
 void EpubReaderWordLookupActivity::performLookupImpl() {
   hasResult = false;
   hasGrammar = false;
-  grammarFirst = false;
-  promotedGrammarLen = 0;
+  endingHeadwords.clear();
+  wordGrammarLen = 0;
   grammarHeadword.clear();
   grammarDefinition.clear();
   resultHeadword.clear();
@@ -1730,6 +1747,7 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   }
 
   WordLookupResult result;
+  std::vector<verbendings::Ending> endings;
   // The character before the word, from the same paragraph: a particle there makes a verb stem of
   // 乗り in バスに乗り、.
   uint32_t precedingCp = 0;
@@ -1776,7 +1794,10 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
       if (!promotePageReading(currentAllGlyphIndex(), matchChars)) promoteBookReading(text.substr(0, matchEnd), name);
     }
     DefinitionText::EntryMetadata metadata;
-    DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, metadata);
+    // The pages of a grammar entry read its header themselves; a second pass would take 解説 for a tag.
+    if (!pagedDefinition() || result.entry.sourceDict != DictIndex::DICT_GRAMMAR) {
+      DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, metadata);
+    }
     resultReading = std::move(metadata.reading);
     resultFurigana = std::move(metadata.furigana);
     resultGrammar = std::move(metadata.grammar);
@@ -1784,33 +1805,19 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
     resultSource = dictsource::name(resultDict);
     resultDictionaryLabel = std::move(metadata.source);
     prependBookReading(text.substr(0, matchEnd), name);
+    if (japanese && counterBytes == 0 && resultDict != DictIndex::DICT_GRAMMAR) {
+      endings = verbendings::find(text, matchEnd, resultHeadword, result.entry.posFlags);
+    }
     const int chars = japanese_lookup::charCount(text, result.matchLength);
     resultMatchLen = counterBytes > 0 ? sourceSpan : charCount(digitPrefix) + chars;
-    // A short hiragana match (こと, もの, よう) gets an unhelpful vocabulary hit ("ancient
-    // capital"); its grammar entry is the one meant.
+    // The grammar entry of a short hiragana word (こと, もの, よう) follows its vocabulary entry.
     std::string gramHeadword, gramDefinition;
-    if (japanese_lookup::shortHiraganaGrammar(text, result.matchLength, resultHeadword, gramHeadword, gramDefinition)) {
-      if (!keepsWordGrammar()) {
-        // One scrolling block: the grammar entry replaces the vocab one rather than making the
-        // reader scroll past both.
-        resultDefinition = std::move(gramDefinition);
-        DefinitionText::EntryMetadata grammarMetadata;
-        DefinitionText::extractEntryMetadata(resultDefinition, resultHeadword, grammarMetadata);
-        resultReading = std::move(grammarMetadata.reading);
-        resultFurigana = std::move(grammarMetadata.furigana);
-        resultGrammar = std::move(grammarMetadata.grammar);
-        resultDictionaryLabel = std::move(grammarMetadata.source);
-        resultDict = DictIndex::DICT_GRAMMAR;
-        resultSource = dictsource::name(resultDict);
-      } else {
-        // Paged, the grammar entry gets its own page beside the vocab one and opens first. In one
-        // text it follows the vocab entry.
-        hasGrammar = true;
-        grammarFirst = true;
-        promotedGrammarLen = chars;
-        grammarHeadword = std::move(gramHeadword);
-        grammarDefinition = std::move(gramDefinition);
-      }
+    if (resultDict != DictIndex::DICT_GRAMMAR &&
+        japanese_lookup::shortHiraganaGrammar(text, result.matchLength, resultHeadword, gramHeadword, gramDefinition)) {
+      hasGrammar = true;
+      wordGrammarLen = chars;
+      grammarHeadword = std::move(gramHeadword);
+      grammarDefinition = std::move(gramDefinition);
     }
   }
 
@@ -1860,8 +1867,8 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
       resultDefinition.clear();
       hasResult = true;
       hasGrammar = false;
-      grammarFirst = false;
-      promotedGrammarLen = 0;
+      wordGrammarLen = 0;
+      endings.clear();
       resultMatchLen = static_cast<int>(RubyGlossary::charCount(base));
       resultHeadword = std::move(base);
       resultDefinition = std::move(definition);
@@ -1872,29 +1879,57 @@ void EpubReaderWordLookupActivity::performLookupImpl() {
   }
 
   // A grammar pattern around the cursor (ことになる with the cursor on こと). A longer one replaces
-  // the word's own grammar entry found above, which is otherwise left out where it replaced the
-  // vocab entry (see above).
-  int bestGramLen = promotedGrammarLen;
-  japanese_lookup::grammarAround(scan, currentAllGlyphIndex(), keepsWordGrammar() ? nullptr : &resultHeadword,
-                                 bestGramLen, grammarHeadword, grammarDefinition, "WLA");
-  if (bestGramLen > promotedGrammarLen) {
+  // the word's own grammar entry found above.
+  int bestGramLen = wordGrammarLen;
+  japanese_lookup::grammarAround(scan, currentAllGlyphIndex(),
+                                 resultDict == DictIndex::DICT_GRAMMAR ? &resultHeadword : nullptr, bestGramLen,
+                                 grammarHeadword, grammarDefinition, "WLA");
+  if (bestGramLen > wordGrammarLen) {
     hasGrammar = true;
-    grammarFirst = false;
   }
+  if (hasGrammar) {
+    endings.erase(std::remove_if(endings.begin(), endings.end(),
+                                 [this](const auto& ending) { return ending.headword == grammarHeadword; }),
+                  endings.end());
+  }
+  // One text takes the grammar between its first entry and the others. Pages are put in order below.
+  const bool grammarEntry = resultDict == DictIndex::DICT_GRAMMAR;
+  std::string laterEntries;
+  if (!pagedDefinition() && !grammarEntry && (hasGrammar || !endings.empty())) {
+    laterEntries = japanese_lookup::takeLaterEntries(resultDefinition);
+  }
+  // There each ending goes under its headword, as a grammar entry does.
+  if (!pagedDefinition()) {
+    for (auto& ending : endings) {
+      if (ending.grammar) continue;
+      ending.grammar = true;
+      // Without the source and reading lines the footer and header of a page would take.
+      const size_t tags = ending.definition.find("\n[");
+      if (tags != std::string::npos && ending.definition.front() != '[') ending.definition.erase(0, tags + 1);
+    }
+  }
+  japanese_lookup::appendEndings(resultDefinition, endings, /*grammar=*/false,
+                                 grammarHeadword.size() + grammarDefinition.size(), "WLA");
+  japanese_lookup::appendEndings(resultDefinition, endings, /*grammar=*/true,
+                                 grammarHeadword.size() + grammarDefinition.size(), "WLA");
   if (hasGrammar) japanese_lookup::appendGrammar(resultDefinition, grammarHeadword, grammarDefinition, "WLA");
   if (pagedDefinition()) kanjipages::appendTo(resultHeadword, resultDefinition);
 
   splitDefinitionIntoSections();
-  if (grammarFirst) {
-    const auto grammar = std::find_if(sections.begin(), sections.end(), [](const LookupSection& section) {
-      return section.kind == StrId::STR_DICT_KIND_GRAMMAR;
-    });
-    if (grammar != sections.end()) currentSection = static_cast<int>(grammar - sections.begin());
+  lookupsections::bestMatchesFirst(sections, endings, hasGrammar ? grammarHeadword : std::string());
+  for (const auto& ending : endings) {
+    const bool shown = std::any_of(sections.begin(), sections.end(),
+                                   [&](const LookupSection& section) { return section.head == ending.headword; });
+    if (shown) endingHeadwords.push_back(ending.headword);
   }
-  if (sections.empty())
-    DefinitionText::formatEntryBody(resultDefinition,
-                                    resultDict == DictIndex::DICT_GRAMMAR ? resultHeadword : std::string(),
-                                    resultGrammar, resultDict == DictIndex::DICT_NAMES);
+  if (sections.empty()) {
+    DefinitionText::formatEntryBody(resultDefinition, grammarEntry ? resultHeadword : std::string(), resultGrammar,
+                                    resultDict == DictIndex::DICT_NAMES);
+    if (!laterEntries.empty()) {
+      DefinitionText::formatEntryBody(laterEntries, {}, resultGrammar, resultDict == DictIndex::DICT_NAMES);
+      japanese_lookup::appendLaterEntries(resultDefinition, laterEntries, "WLA");
+    }
+  }
   // One text keeps its kanji pages after the formatted entry; appendEntries() gives each its page.
   if (!pagedDefinition() && hasResult && !resultDefinition.empty()) {
     kanjipages::appendTo(resultHeadword, resultDefinition);

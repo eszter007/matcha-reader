@@ -598,9 +598,28 @@ void formatEntryBody(std::string& text, const std::string& omitLeading, const st
     std::string grammar = text.substr(grammarAt + 2);
     text.erase(grammarAt);
     formatEntryBody(text, {}, headerGrammar);
-    formatGrammarBody(grammar, {});
-    if (!text.empty() && !grammar.empty()) text += "\n\n";
-    text += grammar;
+    // Each grammar entry on its own: one's sections do not run on into the next.
+    for (size_t start = 0; start < grammar.size();) {
+      const size_t end = std::min(grammar.find(kGrammarSeparator, start), grammar.size());
+      std::string entry = grammar.substr(start, end - start);
+      // Its own line, "— Grammar: <pattern> —", becomes a bold headword.
+      std::string head = entry.substr(0, entry.find('\n'));
+      entry.erase(0, std::min(head.size() + 1, entry.size()));
+      head.erase(0, sizeof(DEFINITION_GRAMMAR_HEADING) - 1);
+      head.erase(std::min(head.rfind(" \xe2\x80\x94"), head.size()));  // the closing dash
+      // An ending from the vocabulary dictionary opens with its tags and has that dictionary's bullets.
+      if (!entry.empty() && entry.front() == '[' && entry.find("\xe2\x80\xa2") != std::string::npos) {
+        formatEntryBody(entry);
+      } else {
+        formatGrammarBody(entry, head);
+      }
+      if (!entry.empty()) {
+        if (!text.empty()) text += "\n\n";
+        text += kBoldLinePrefix + head + '\n';
+        text += entry;
+      }
+      start = end < grammar.size() ? end + 2 : end;
+    }
 #ifndef NDEBUG
     assert(text.find(kGrammarSeparator) == std::string::npos);
 #endif
