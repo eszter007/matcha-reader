@@ -11,8 +11,10 @@
 #include <cctype>
 #include <cstring>
 #include <functional>
+#include <string_view>
 
 #include "CrossPointSettings.h"
+#include "SenseMarkers.h"
 
 namespace {
 
@@ -185,8 +187,33 @@ bool writeNormalizedXhtml(const std::string& html, HalFile& file) {
   bool inlineTextPending = false;
   bool expectGloss = false;    // the next text run is a single-sense entry's gloss
   bool pronBlockOpen = false;  // inside the block holding the entry's transcriptions
+  // An entry without any markup is one long paragraph: its senses get lines of their own. Dictionary joins the entries
+  // of one headword with ENTRY_SEPARATOR, and each counts its own senses.
+  constexpr std::string_view ENTRY_SEPARATOR = "<hr/>";
+  std::string_view entry;
+  size_t entryStart = 0;
+  bool plainEntry = false;
+  SenseMarkers senses;
+  const auto startEntry = [&](const size_t pos) {
+    entryStart = pos;
+    entry = std::string_view(html).substr(pos);
+    entry = entry.substr(0, entry.find(ENTRY_SEPARATOR));
+    plainEntry = entry.find('<') == std::string_view::npos;
+    senses = SenseMarkers();
+  };
+  startEntry(0);
   while (i < n) {
     const char c = html[i];
+    if (i > entryStart + entry.size()) startEntry(i);
+    if (plainEntry) {
+      const SenseMarkers::Marker marker = senses.next(entry, i - entryStart);
+      if (marker.startsLine && !out.append("</div><div style=\"text-indent:0;margin-top:0.5em\">")) return false;
+      if (marker.length > 0) {
+        if (!out.append("<b>") || !out.append(html.data() + i, marker.length) || !out.append("</b>")) return false;
+        i += marker.length;
+        continue;
+      }
+    }
     if (c == '<' && i + 1 < n && (html[i + 1] == '!' || html[i + 1] == '?')) {
       // Comment, doctype or processing instruction: drop it entirely.
       const bool isComment = html.compare(i, 4, "<!--") == 0;
@@ -454,10 +481,8 @@ bool writeNormalizedXhtml(const std::string& html, HalFile& file) {
       inlineTextPending = true;
       continue;
     }
-    // The transcriptions are the entry's opening line: "/x/, /y/, /z/". Justified, a line of two
-    // or three stretches the gaps between them across the whole panel, which reads as a layout
-    // fault rather than as text. Give just this line its own left-aligned block -- the rest of
-    // the entry keeps whatever alignment the reader chose for prose.
+    // The transcriptions are the entry's opening line: "/x/, /y/, /z/". It gets a block of its own, always aligned to
+    // the left.
     if (!pronBlockOpen && !inPronunciation && c == '/' && html.compare(i + 1, 5, "<font") == 0 &&
         html.find("gray", i + 1) != std::string::npos && html.find("gray", i + 1) < html.find('>', i + 1)) {
       if (!out.append("<div style=\"text-align:left;margin-top:0;margin-bottom:0\">")) return false;
@@ -508,11 +533,13 @@ bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definiti
   size_t retainedElements = 0;
   {
     const std::string tmpPath = TMP_HTML_PATH;  // the parser stores a reference
-    // A rule-less parser, present only so the element handlers parse style="" attributes at all:
-    // they are guarded on cssParser being non-null, and the dictionary's normalized XHTML carries
-    // its whole presentation inline (the sense page breaks, the italic part of speech, the
-    // smaller pronunciation). Without it every one of those was silently dropped.
+    // The normalized XHTML carries its whole presentation in style="" attributes, which are read only with
+    // embeddedStyle on. There are no stylesheet rules, so this parser is empty.
     const CssParser inlineStyleParser{""};
+    // The panel is narrow: justified lines would have wide gaps.
+    const bool justified = SETTINGS.paragraphAlignment == CrossPointSettings::JUSTIFIED ||
+                           SETTINGS.paragraphAlignment == CrossPointSettings::BOOK_STYLE;
+    const uint8_t alignment = justified ? CrossPointSettings::LEFT_ALIGN : SETTINGS.paragraphAlignment;
     // Heap-allocated as Section does — the parser object is far too large for
     // a stack local. Null epub is safe: imageRendering=2 suppresses <img>
     // handling, the only path that dereferences it.
@@ -520,8 +547,8 @@ bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definiti
         // No extra paragraph spacing: a dictionary entry is a dense list of senses, and the
         // reader's paragraph gap (tuned for prose) pushed a three-line entry over two pages.
         nullptr, tmpPath, renderer, fontId, SETTINGS.getReaderLineCompression(),
-        /*extraParagraphSpacing=*/0, SETTINGS.paragraphAlignment, viewportWidth, viewportHeight,
-        SETTINGS.hyphenationEnabled, SETTINGS.focusReadingEnabled,
+        /*extraParagraphSpacing=*/0, alignment, viewportWidth, viewportHeight, SETTINGS.hyphenationEnabled,
+        SETTINGS.focusReadingEnabled,
         // Furigana is per-book reader state (EpubReaderActivity::useFurigana), not a global
         // setting: a dictionary definition is not the book, so it renders without ruby.
         /*furiganaEnabled=*/false,
@@ -551,7 +578,7 @@ bool buildDictionaryHtmlPages(GfxRenderer& renderer, const std::string& definiti
           retainedElements += pageElements;
           pagesOut.push_back(std::move(page));
         },
-        /*embeddedStyle=*/false, /*contentBase=*/"", /*imageBasePath=*/"", /*imageRendering=*/2,
+        /*embeddedStyle=*/true, /*contentBase=*/"", /*imageBasePath=*/"", /*imageRendering=*/2,
         /*tocAnchors=*/std::vector<std::string>{}, /*popupFn=*/nullptr, &inlineStyleParser);
     if (!parser) {
       LOG_ERR("DHTML", "OOM: ChapterHtmlSlimParser");

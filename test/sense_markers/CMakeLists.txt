@@ -1,0 +1,4 @@
+add_executable(SenseMarkersTest SenseMarkersTest.cpp)
+target_include_directories(SenseMarkersTest BEFORE PRIVATE ${REPO_ROOT}/src)
+target_link_libraries(SenseMarkersTest PRIVATE crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(SenseMarkersTest)
