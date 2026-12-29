@@ -946,16 +946,14 @@ EpubReaderActivity::ChapterPageInfo EpubReaderActivity::chapterPageInfo() const 
   return {currentPage, pageCount, bookProgress};
 }
 
-int32_t EpubReaderActivity::charsReadInFile(int& file) const {
-  file = -1;
-  if (!chapter()) return -1;
-  // Zero until the file is laid out to its end.
-  const uint32_t fileChars = chapter()->readableChars;
-  const uint32_t fileVisibleChars = chapter()->visibleChars;
-  const auto pageOffset = visibleOffsetForPage(shownPage(-1));
-  if (fileChars == 0 || fileVisibleChars == 0 || !pageOffset) return -1;
-  file = currentSpineIndex;
-  return static_cast<int32_t>(CharCount::countedBefore(*pageOffset, fileChars, fileVisibleChars));
+TextPosition EpubReaderActivity::textPosition() const {
+  TextPosition at;
+  at.file = currentSpineIndex;
+  if (isAtEndOfBook() || !chapter()) return at;
+  at.fileChars = chapter()->readableChars;
+  at.fileVisibleChars = chapter()->visibleChars;
+  if (const auto offset = visibleOffsetForPage(shownPage(-1))) at.offset = *offset;
+  return at;
 }
 
 ReaderRenderSpec EpubReaderActivity::readerSpec(const uint16_t viewportWidth, const uint16_t viewportHeight) const {

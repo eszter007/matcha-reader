@@ -41,6 +41,9 @@ constexpr size_t FINISH_COUNTS_BYTES = 8;
 // the counts too: a day of zeros stands for none, and the flag tells whether the counts are those of the finish.
 constexpr size_t PAGES_BYTES = 9;
 constexpr uint8_t FLAG_FINISH_COUNTS = 1;
+// Then optionally the characters read and their seconds (4 + 4), and the same two at the finish. Such a file has all
+// of the above too.
+constexpr size_t CHARS_BYTES = 16;
 
 // The render task records a finish while the main loop flushes minutes into the same file. A load can finish
 // a save that a power cut stopped, so it takes the lock too.
@@ -109,7 +112,8 @@ bool wholeHistory(const std::string& temp) {
   if (dayCount > BookStats::MAX_DAYS) return false;
   const size_t days = HEADER_BYTES + getU16(head + 13) + dayCount * DAY_RECORD_BYTES;
   return size == days || size == days + FINISH_BYTES || size == days + FINISH_BYTES + FINISH_COUNTS_BYTES ||
-         size == days + FINISH_BYTES + FINISH_COUNTS_BYTES + PAGES_BYTES;
+         size == days + FINISH_BYTES + FINISH_COUNTS_BYTES + PAGES_BYTES ||
+         size == days + FINISH_BYTES + FINISH_COUNTS_BYTES + PAGES_BYTES + CHARS_BYTES;
 }
 
 // Whether there is a history file, after finishing a save that a power cut stopped. Call with the file mutex held.
@@ -219,6 +223,8 @@ void BookStats::clear() {
   days.clear();
   finished = {};
   hasFinishCounts = false;
+  charsRead = {};
+  finishCharsRead = {};
 }
 
 void BookStats::parse(HalFile& f, const std::string& file, bool& cardError) {
@@ -295,6 +301,11 @@ void BookStats::parse(HalFile& f, const std::string& file, bool& cardError) {
         finishLookups = getU32(counts);
         finishSentences = getU32(counts + 4);
       }
+      uint8_t text[CHARS_BYTES];
+      if (hasPages && get(text, CHARS_BYTES)) {
+        charsRead = {getU32(text), getU32(text + 4)};
+        finishCharsRead = {getU32(text + 8), getU32(text + 12)};
+      }
     }
   }
   // save() trims by keeping the tail, so the order has to hold for a file we did not write.
@@ -359,22 +370,32 @@ bool BookStats::save() const {
     statsrecords::putDay(rec, days[i]);
     f.put(rec, DAY_RECORD_BYTES);
   }
-  if (finished.year != 0 || pages > 0) {
+  const bool hasChars = charsRead.chars > 0;
+  const bool hasPages = pages > 0 || hasChars;
+  if (finished.year != 0 || hasPages) {
     uint8_t fin[FINISH_BYTES];
     statsrecords::putDate(fin, finished);
     f.put(fin, FINISH_BYTES);
-    if (hasFinishCounts || pages > 0) {
+    if (hasFinishCounts || hasPages) {
       uint8_t counts[FINISH_COUNTS_BYTES];
       putU32(counts, getLookupsAtFinish());
       putU32(counts + 4, getSentencesAtFinish());
       f.put(counts, FINISH_COUNTS_BYTES);
     }
-    if (pages > 0) {
+    if (hasPages) {
       uint8_t tail[PAGES_BYTES];
       putU32(tail, pages);
       putU32(tail + 4, pagesId);
       tail[8] = hasFinishCounts ? FLAG_FINISH_COUNTS : 0;
       f.put(tail, PAGES_BYTES);
+    }
+    if (hasChars) {
+      uint8_t text[CHARS_BYTES];
+      putU32(text, charsRead.chars);
+      putU32(text + 4, charsRead.seconds);
+      putU32(text + 8, finishCharsRead.chars);
+      putU32(text + 12, finishCharsRead.seconds);
+      f.put(text, CHARS_BYTES);
     }
   }
   return f.commit();
@@ -466,13 +487,15 @@ bool BookStats::addCounts(const char* path, const uint32_t addLookups, const uin
 }
 
 bool BookStats::addMinutes(const char* path, const uint16_t year, const uint8_t month, const uint8_t day,
-                           const uint16_t minutes, const uint32_t pages) {
+                           const uint16_t minutes, const uint32_t pages, const uint32_t chars,
+                           const uint32_t charSeconds) {
   if (!path || !*path) return false;
   std::lock_guard<std::mutex> lock(fileMutex());
   BookStats b;
   if (!b.loadLocked(path)) return false;
   if (minutes > 0) b.recordMinutes(year, month, day, minutes);
   b.pages += pages;
+  b.charsRead.add({chars, charSeconds});
   while (b.pages > 0 && b.pagesId == 0) b.pagesId = esp_random();
   return b.save();
 }
@@ -487,6 +510,7 @@ bool BookStats::clearFinish(const char* path) {
   b.hasFinishCounts = false;
   b.finishLookups = 0;
   b.finishSentences = 0;
+  b.finishCharsRead = {};
   return b.save();
 }
 
@@ -500,6 +524,7 @@ bool BookStats::recordFinish(const char* path, const uint16_t year, const uint8_
     out.hasFinishCounts = true;
     out.finishLookups = out.lookups;
     out.finishSentences = out.sentencesSaved;
+    out.finishCharsRead = out.charsRead;
     if (!out.save()) LOG_ERR("BSTAT", "finish not saved for %s", out.bookPath.c_str());
   };
   if (out.finished.year != 0) {
