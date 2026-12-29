@@ -79,4 +79,40 @@ inline bool isReadableCodepoint(const uint32_t cp) {
   return cp != ' ' && cp != '\t' && cp != '\n' && cp != '\r' && cp != 0x00A0 && cp != 0x3000;
 }
 
+// The width of a white space character in eighths of an em, or -1 for any other character.
+inline int spaceEighths(const uint32_t cp) {
+  switch (cp) {
+    case 0x2001:
+    case 0x2003:
+    case 0x3000:
+      return 8;
+    case 0x2000:
+    case 0x2002:
+    case 0x2007:
+      return 4;
+    case 0x2004:
+      return 3;
+    case ' ':
+    case '\t':
+    case '\n':
+    case '\r':
+    case 0xA0:
+    case 0x2005:
+    case 0x2008:
+    case 0x205F:
+      return 2;
+    case 0x2006:
+    case 0x2009:
+    case 0x200A:
+    case 0x202F:
+      return 1;
+    case 0x200B:
+    case 0x2060:
+    case 0xFEFF:
+      return 0;
+    default:
+      return -1;
+  }
+}
+
 }  // namespace VisibleTextUtils

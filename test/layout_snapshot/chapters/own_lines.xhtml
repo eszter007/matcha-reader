@@ -1,0 +1,84 @@
+<html>
+<head>
+<title>Inline elements with display: block</title>
+<style>
+h1, h2 { margin: 20px 0; }
+.b { display: block; }
+.c { display: block; text-align: center; }
+.r { display: block; text-align: right; margin: 10px; }
+.big { display: block; font-size: 200%; margin-top: 1em; }
+.indent { text-indent: 2em; }
+.float { display: block; float: left; }
+.gap { margin-right: 1em; }
+.small { padding-right: 0.1em; }
+.pad { padding: 0 0.4em; }
+.in { margin-left: 2em; }
+.line { border-bottom: 1px solid; }
+.frame { border: 1px solid; }
+td { text-align: right; }
+.before::before { content: "\2003"; }
+.after:after { content: "\A0\A0 "; }
+.dash::after { content: "–"; }
+.empty::after { content: ""; margin-left: 1em; }
+.none::after { content: "\2003"; display: none; }
+.box { display: inline-block; width: 8em; }
+.narrow { display: inline-block; width: 1em; }
+.side { float: left; width: 8em; }
+.initial { float: left; width: 2em; margin-right: 1em; }
+.track { letter-spacing: 1em; }
+</style>
+</head>
+<body>
+<h1><span class="b">Chapter 1</span><span class="b">The title of this chapter is long enough for two lines</span></h1>
+<p>The margin of the heading is above this text.</p>
+<h2>Plain heading</h2>
+<p>As above.</p>
+<h2><span class="c">Centred</span><a class="b" href="#note">Link</a>rest</h2>
+<h2><span class="big">Large</span>small</h2>
+<p class="indent">Before <b class="b">own lines</b> after, without an indent.</p>
+<h2>No blank line<br/><span class="b">after a break</span></h2>
+<p><span class="b">No blank line<br/></span>here</p>
+<p><span class="b">A blank line</span><br/><span class="b">here</span></p>
+<div><span class="r">Title</span><table><tr><td>1</td><td>2</td></tr></table></div>
+<div><span class="r">Right</span><hr/>left</div>
+<p><span class="float">F</span>loated</p>
+<p dir="rtl"><span class="b">אב</span>ג</p>
+<h2 dir="rtl"><span class="b">אב</span>ג</h2>
+<ul><li><span class="b">Item</span>more</li></ul>
+<h2><span class="b">Empty link at the end</span><a id="x"></a></h2>
+<h2><span class="gap">Chapter 2</span>Title</h2>
+<p>A <i class="small">word</i>, a <b class="pad">padded</b> one and <span class="gap">a gap</span> before a space.</p>
+<p><span class="in">Indented</span> line</p>
+<p>Gap at the <span class="gap">end</span></p>
+<p>No gap here</p>
+<h2>Before<span class="before">Title</span></h2>
+<h2><span class="after">After</span>Title</h2>
+<h2><span class="empty">Empty</span>Title</h2>
+<p><span class="dash">Text</span>, <span class="none">hidden</span>: no gap</p>
+<h2><span class="box">Chapter 3</span>Title</h2>
+<h2>Spacer<span class="narrow"></span>Title</h2>
+<p><span class="narrow">Longer than its box</span>: no gap</p>
+<h2><span class="side">Chapter 4</span>Title</h2>
+<p><span class="initial">It</span>alic</p>
+<h2>Chapter <span class="track">5</span>Title</h2>
+<h2>Chapter 6&#x2003;Title</h2>
+<h2>Chapter&emsp;of this heading&ensp;where the line ends at a wide&#x2003;space</h2>
+<p>&#x2003;Indented&#x3000;text</p>
+<h2>Chapterchapterchapterchapt 7 The circumstancesofthischap, which</h2>
+<p>Chapterchapterchapterchapt 7 The circumstancesofthischap, which</p>
+<p>&#x2003;</p>
+<p>A blank line above</p>
+<h2><span class="gap">Before</span><ruby>章<rt>しょう</rt></ruby></h2>
+<table><tr><td>Cell&emsp;</td><td>no gap</td></tr></table>
+<h2><span class="b">Part 1</span><span class="box">Chapter 8</span>Title</h2>
+<h2>Break<br/>Chapterchapterchapterchapt 7 The circumstancesofthischap, which</h2>
+<p class="line">&#x2003;</p>
+<div>&#x2003;<p class="frame">Framed</p></div>
+<h2><span class="b">Margin below the title</span><a id="y" class="in"></a></h2>
+<h2><span class="b">Title<span class="gap"> </span></span>no gap</h2>
+<p id="note">The margin of the heading is above this text.</p>
+<p style="page-break-before: always">Line 1<br/>Line 2<br/>Line 3<br/>Line 4<br/>Line 5<br/>Line 6<br/>Line 7<br/>Line 8<br/>Line 9<br/>Line 10<br/>Line 11<br/>Line 12<br/>Line 13</p>
+<h2><span class="b">Both parts of this heading</span><span class="b">move to the next page</span></h2>
+<p>with this text, which has two lines at least on a page this wide.</p>
+</body>
+</html>

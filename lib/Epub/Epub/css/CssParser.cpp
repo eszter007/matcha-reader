@@ -17,6 +17,8 @@
 #include <string_view>
 #include <type_traits>
 
+#include "../VisibleTextUtils.h"
+
 namespace {
 
 // Stack-allocated string buffer to avoid heap reallocations during parsing
@@ -85,11 +87,11 @@ constexpr size_t CSS_LEADING_ENUM_BYTES = 5;   // textAlign, fontStyle, fontWeig
 constexpr size_t CSS_LENGTH_FIELD_COUNT = 14;  // CssLength members written, in order
 // display, verticalAlign, border, emphasis, variant, listType, inkMode, pageBreaks, textFlags,
 // then the four per-side border specs
-constexpr size_t CSS_TRAILING_ENUM_BYTES = 15;  // + font-family key (2)
+constexpr size_t CSS_TRAILING_ENUM_BYTES = 16;  // + font-family key (2) and content
 constexpr size_t RULE_FIXED_BYTES = CSS_LEADING_ENUM_BYTES +
                                     CSS_LENGTH_FIELD_COUNT * (sizeof(float) + sizeof(uint8_t)) +
                                     CSS_TRAILING_ENUM_BYTES + sizeof(uint32_t);
-static_assert(RULE_FIXED_BYTES == 94, "the rule record changed: bump CSS_CACHE_VERSION");
+static_assert(RULE_FIXED_BYTES == 95, "the rule record changed: bump CSS_CACHE_VERSION");
 
 constexpr char asciiToLower(const char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c; }
 
@@ -864,6 +866,64 @@ uint8_t borderLineWidthFrom(const std::string_view value) {
   return result;
 }
 
+namespace {
+int hexValue(const char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+}  // namespace
+
+uint8_t CssParser::interpretContent(const std::string_view val) {
+  char quote = 0;
+  bool anyString = false;
+  bool afterSpace = false;
+  int eighths = 0;
+  size_t i = 0;
+  while (i < val.size()) {
+    const char c = val[i];
+    if (quote == 0) {
+      if (c == '"' || c == '\'') {
+        quote = c;
+        anyString = true;
+      } else if (!CssSelector::isWhitespace(c)) {
+        return CssStyle::CONTENT_OTHER;
+      }
+      ++i;
+      continue;
+    }
+    if (c == quote) {
+      quote = 0;
+      ++i;
+      continue;
+    }
+    uint32_t cp = 0;
+    if (c == '\\') {
+      const size_t digits = ++i;
+      while (i < val.size() && i - digits < 6 && hexValue(val[i]) >= 0) {
+        cp = cp * 16 + static_cast<uint32_t>(hexValue(val[i++]));
+      }
+      if (i == digits) return CssStyle::CONTENT_OTHER;
+      if (i < val.size() && CssSelector::isWhitespace(val[i])) ++i;  // ends the escape
+    } else {
+      const auto lead = static_cast<uint8_t>(c);
+      const size_t length = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+      if (i + length > val.size()) return CssStyle::CONTENT_OTHER;
+      cp = length == 1 ? lead : lead & (0x7Fu >> length);
+      for (size_t k = 1; k < length; ++k) cp = cp << 6 | (static_cast<uint8_t>(val[i + k]) & 0x3Fu);
+      i += length;
+    }
+    const int width = VisibleTextUtils::spaceEighths(cp);
+    if (width < 0) return CssStyle::CONTENT_OTHER;
+    // A run of ordinary spaces is one space, as in the text.
+    const bool ordinary = cp <= ' ';
+    if (!ordinary || !afterSpace) eighths += width;
+    afterSpace = ordinary;
+  }
+  if (!anyString || quote != 0) return CssStyle::CONTENT_OTHER;
+  return static_cast<uint8_t>(std::min(eighths + CssStyle::CONTENT_EMPTY, CssStyle::CONTENT_OTHER - 1));
+}
+
 // Declaration parsing
 
 void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style, InkColors& ink) {
@@ -1212,9 +1272,17 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     } else if (iequalsAscii(value, "inline-block")) {
       style.display = CssDisplay::InlineBlock;
     } else {
-      style.display = CssDisplay::Block;
+      constexpr std::string_view BLOCK_VALUES[] = {"block", "flow-root", "list-item", "table", "flex", "grid"};
+      const bool block = std::any_of(std::begin(BLOCK_VALUES), std::end(BLOCK_VALUES),
+                                     [value](const std::string_view v) { return iequalsAscii(value, v); });
+      style.display = block ? CssDisplay::Block : CssDisplay::Inline;
     }
     style.defined.display = 1;
+  } else if (iequalsAscii(name, "content")) {
+    style.content = interpretContent(value);
+  } else if (iequalsAscii(name, "float")) {
+    style.setFloated(iequalsAscii(value, "left") || iequalsAscii(value, "right"));
+    style.defined.cssFloat = 1;
   } else if (iequalsAscii(name, "direction")) {
     if (iequalsAscii(value, "rtl")) {
       style.direction = CssTextDirection::Rtl;
@@ -1304,7 +1372,8 @@ CssStyle CssParser::parseDeclarations(std::string_view declBlock) {
 
 void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const CssStyle& style) {
   // Skip rules that don't define any supported properties to save RAM.
-  if (!style.defined.anySet()) {
+  const bool anySet = style.defined.anySet();
+  if (!anySet && style.content == CssStyle::CONTENT_UNSET) {
     return;
   }
 
@@ -1354,6 +1423,10 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
         if (!CssSelector::parse(sel, parsed)) {
           return;  // unsupported selector syntax
         }
+        // ::before and ::after show nothing without `content`, and on other rules it means nothing.
+        const bool generated =
+            parsed.pseudo == CssSelector::BEFORE_PSEUDO || parsed.pseudo == CssSelector::AFTER_PSEUDO;
+        if (generated ? style.content == CssStyle::CONTENT_UNSET : !anySet) return;
 
         // The EBPAJ template's writing-mode scoping keeps its own key space and takes
         // precedence over ordinary descendant storage: `.hltr X` / `.vrtl X` (the body carries
@@ -1375,11 +1448,11 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
           // The pseudo-element travels with the subject. Dropping it here would store
           // `.hltr p::first-letter` under the plain key "h|p", where resolveStyle's own "h|"
           // twin lookup finds it -- applying a drop cap's font-size to the whole paragraph.
-          const CssSelector::Selector subjectOnly{{}, parsed.subject, 0, parsed.firstLetter};
+          const CssSelector::Selector subjectOnly{{}, parsed.subject, 0, parsed.pseudo};
           CssSelector::forEachKeyPiece(
               subjectOnly, [&builtKey](const std::string_view piece) { builtKey.append(piece.data(), piece.size()); });
           sel = builtKey;
-        } else if (parsed.combinator != 0 || parsed.firstLetter) {
+        } else if (parsed.combinator != 0 || !parsed.pseudo.empty()) {
           // Normalized compound key: `.callout   p` and `blockquote > p` both collapse to the
           // single-character-combinator form, so the two spellings share one rule.
           // A simple selector would otherwise be stored under its RAW text, which is only the
@@ -1423,16 +1496,18 @@ void CssParser::processRuleBlockWithStyle(std::string_view selectorGroup, const 
             heapTruncated_ = true;  // transient drop -- blocks saveToCache (unlike the cap)
             return;
         }
-        noteCombinatorsIn(sel);
+        noteCombinatorsIn(sel, style);
       });
 }
 
-void CssParser::noteCombinatorsIn(const std::string_view key) {
+void CssParser::noteCombinatorsIn(const std::string_view key, const CssStyle& style) {
   if (key.find(CssSelector::DESCENDANT_COMBINATOR) != std::string_view::npos) hasDescendantRules_ = true;
   if (key.find(CssSelector::CHILD_COMBINATOR) != std::string_view::npos) hasChildRules_ = true;
-  bool firstLetter = false;
-  CssSelector::withoutFirstLetterPseudo(key, firstLetter);
-  if (firstLetter) hasFirstLetterRules_ = true;
+  const std::string_view pseudo = key.substr(CssSelector::withoutPseudo(key).size());
+  if (pseudo == CssSelector::FIRST_LETTER_PSEUDO) hasFirstLetterRules_ = true;
+  if (style.isContentSpace() && (pseudo == CssSelector::BEFORE_PSEUDO || pseudo == CssSelector::AFTER_PSEUDO)) {
+    hasContentRules_ = true;
+  }
 }
 
 // Main parsing entry point
@@ -1623,7 +1698,7 @@ bool CssParser::loadFromStream(HalFile& source) {
 // Style resolution
 
 CssStyle CssParser::resolveStyle(const std::string_view tagName, const std::string_view classAttr,
-                                 const CssElementPath* path) const {
+                                 const CssElementPath* path, const std::string_view pseudo) const {
   // Matching rules are collected first and applied in ascending specificity afterwards,
   // because the enumeration order is not the cascade order once compound selectors exist:
   // `div p` (1+1) must apply before `.note` (16), which is found later, and `.callout p`
@@ -1663,14 +1738,17 @@ CssStyle CssParser::resolveStyle(const std::string_view tagName, const std::stri
   // `.vrtl X`), which applies over its unscoped form at the same specificity.
   constexpr uint32_t SCOPED_ORDER = 1u << 31;
   const auto emit = [&](const std::string_view* pieces, const size_t count, const uint8_t spec, const bool simple) {
+    // The scope prefix, the key and the pseudo-element.
+    std::string_view keyed[CssSelector::MAX_KEY_PIECES + 2];
+    keyed[0] = scope_;
+    for (size_t i = 0; i < count; ++i) keyed[i + 1] = pieces[i];
+    const size_t total = pseudo.empty() ? count : count + 1;
+    if (!pseudo.empty()) keyed[total] = pseudo;
     bool exact = false;
-    size_t index = lowerBound(pieces, count, exact);
+    size_t index = lowerBound(keyed + 1, total, exact);
     if (exact) addCandidate(&styleRef(entries_[index].styleIndex), spec, entries_[index].offset);
     if (!simple) return;
-    std::string_view scoped[CssSelector::MAX_KEY_PIECES + 1];
-    scoped[0] = scope_;
-    for (size_t i = 0; i < count; ++i) scoped[i + 1] = pieces[i];
-    index = lowerBound(scoped, count + 1, exact);
+    index = lowerBound(keyed, total + 1, exact);
     if (exact) addCandidate(&styleRef(entries_[index].styleIndex), spec, SCOPED_ORDER | entries_[index].offset);
   };
 
@@ -1853,7 +1931,7 @@ static_assert(std::size(WIRE_LENGTHS) == CSS_LENGTH_FIELD_COUNT);
   X(marginLeft) X(marginRight) X(paddingTop) X(paddingBottom) X(paddingLeft) X(paddingRight) X(imageHeight) \
   X(imageWidth) X(display) X(direction) X(verticalAlign) X(border) X(textEmphasis) X(fontVariant)           \
   X(listStyleType) X(fontSize) X(inkMode) X(pageBreak) X(lineHeight) X(textTransform) X(hyphens)            \
-  X(letterSpacing) X(whiteSpace) X(fontFamily)
+  X(letterSpacing) X(whiteSpace) X(fontFamily) X(cssFloat)
 // clang-format on
 }  // namespace
 
@@ -1884,6 +1962,7 @@ void CssParser::encodeStyleWire(const CssStyle& style, uint8_t* out) {
   for (const uint8_t side : style.borderSides) putByte(side);
   putByte(static_cast<uint8_t>(style.fontFamilyKey & 0xFF));
   putByte(static_cast<uint8_t>(style.fontFamilyKey >> 8));
+  putByte(style.content);
 
   uint32_t definedBits = 0;
   int bit = 0;
@@ -1932,8 +2011,8 @@ void CssParser::decodeStyleWire(const uint8_t* in, CssStyle& style) {
   }
 
   // Only the bits this build defines.
-  style.textFlags =
-      static_cast<uint8_t>(takeByte() & (CSS_TEXT_TRANSFORM_MASK | CSS_HYPHENS_NONE_BIT | CSS_WHITE_SPACE_MASK));
+  style.textFlags = static_cast<uint8_t>(
+      takeByte() & (CSS_TEXT_TRANSFORM_MASK | CSS_HYPHENS_NONE_BIT | CSS_WHITE_SPACE_MASK | CSS_FLOATED_BIT));
 
   // A side keeps only its own edge bit, so a corrupt byte cannot draw a line on another edge.
   for (size_t side = 0; side < std::size(style.borderSides); ++side) {
@@ -1944,6 +2023,7 @@ void CssParser::decodeStyleWire(const uint8_t* in, CssStyle& style) {
   }
   style.fontFamilyKey = takeByte();
   style.fontFamilyKey = static_cast<uint16_t>(style.fontFamilyKey | takeByte() << 8);
+  style.content = takeByte();
 
   uint32_t definedBits = 0;
   memcpy(&definedBits, in + at, sizeof(definedBits));
@@ -2504,7 +2584,7 @@ class CssParser::RuleWriter {
   }
   // False on a card error. Rules past the limits of a rule file are left out.
   bool add(const std::string_view selector, const uint8_t* const style) {
-    // The stored form of `:first-letter` is one character longer than the shortest spelling.
+    // The stored form of a pseudo-element with one colon is one character longer than the shortest spelling.
     if (count_ >= MAX_CACHED_RULES || selector.size() > MAX_SELECTOR_LENGTH) return ok_;
     const auto length = static_cast<uint16_t>(selector.size());
     put(&SOURCE_UNKNOWN, 1);
@@ -2674,8 +2754,7 @@ bool CssParser::readRules(const std::string& path, const RuleChoice& choice, Rul
       // otherwise be read as part of that compound's class name (".dropcap::first-letter"
       // tests the class "dropcap::first-letter", which no chapter can ever list, and every
       // class-based drop cap rule would be dropped on each cache-loaded open).
-      bool selHadPseudo = false;
-      sel = CssSelector::withoutFirstLetterPseudo(sel, selHadPseudo);
+      sel = CssSelector::withoutPseudo(sel);
       bool allClassesUsed = true;
       while (!sel.empty()) {
         const size_t end = sel.find_first_of(" >");
@@ -2725,7 +2804,7 @@ bool CssParser::readRules(const std::string& path, const RuleChoice& choice, Rul
       ++rulesPastLimit;
       continue;
     }
-    noteCombinatorsIn(selector);
+    noteCombinatorsIn(selector, style);
   }
 
   if (rulesPastLimit > 0) {

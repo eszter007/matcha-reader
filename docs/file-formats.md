@@ -143,6 +143,36 @@ when the memory runs out or a card read fails.
 
 ## `section.bin`
 
+### Version 149 (fork numbering)
+
+No change to the records. A line of a heading ends where the next word does not fit. The lines were made as even as
+possible before. Cached pages are rebuilt.
+
+### Version 148 (fork numbering)
+
+No change to the records. The spaces U+2000 to U+2005, `&ensp;` and `&emsp;` are saved as one or more ordinary spaces of
+about the same width. A line can end there when the gap is wider than one ordinary space. U+3000 is saved the same way,
+except in Chinese, Japanese and Korean books and in books with no language set. Cached pages are rebuilt.
+
+### Version 147 (fork numbering)
+
+No change to the records. An inline element puts more kinds of space in the line: what its text leaves free of a fixed
+`width` (`display: inline-block` or `float`), its `letter-spacing` after the last letter, and white space from
+`::before` and `::after`. Cached pages are rebuilt.
+
+CSS cache version 36: rules for `::before` and `::after` with a `content` are stored. A record has one more byte, after
+the font family: 0 = no `content`, 1 to 254 = white space, 1 plus its width in eighths of an em, 255 = anything else.
+
+### Version 146 (fork numbering)
+
+No change to the records. An inline element with `display: block`, such as each `<span>` of
+`<h1><span>Chapter 1</span><span>Title</span></h1>`, has lines of its own. The left and right margin and padding of an
+inline element are saved as spaces in the line. Headings are not justified. Cached pages are rebuilt.
+
+CSS cache version 35: `display` has a new value 3 for `inline` and other values that are not a block. `float: left` or
+`right` is bit 5 of the text flags, with bit 31 of the defined flags. The record layout is the same. Older CSS caches
+are rebuilt.
+
 ### Version 144 (fork numbering)
 
 No change to the records. The anchors of a chapter now point to the page their text is on, also inside a long paragraph,
@@ -953,6 +983,11 @@ Space: the uncompressed size of each chapter that was laid out. The sum for a bo
 
 One file per spine item laid out as vertical text. Unlike `section.bin` it is documented here by
 its trailer only; the page records are written and read by `VerticalSection.cpp`.
+
+### Version 185
+
+No change to the records. An inline element with `display: block` has columns of its own, as in horizontal text. Cached
+chapters are laid out again.
 
 ### Version 184
 

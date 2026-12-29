@@ -141,7 +141,7 @@ TEST_F(CssParserTest, ARecordKeepsEveryField) {
       " vertical-align: super; border-top: 1px solid; border-left: 3px dashed; text-emphasis: open dot;"
       " font-variant: small-caps; list-style-type: lower-greek; color: white; background-color: black;"
       " page-break-before: always; page-break-inside: avoid; text-transform: uppercase; hyphens: none;"
-      " white-space: pre-line; font-family: Mincho; }\n"
+      " white-space: pre-line; font-family: Mincho; float: left; }\n"
       ".one { margin-left: 0.75em; }\n";
   const auto bytes = [this] {
     std::ifstream in(cachePath() + "/css_rules.cache", std::ios::binary);
@@ -152,8 +152,7 @@ TEST_F(CssParserTest, ARecordKeepsEveryField) {
   const CssPropertyFlags defined = writer.resolveStyle("p", "all").defined;
   uint32_t set = 0;
   std::memcpy(&set, &defined, sizeof(defined));
-  // Bit 31 is padding.
-  EXPECT_EQ(set & 0x7FFFFFFFu, 0x7FFFFFFFu) << "a property has no value in this test";
+  EXPECT_EQ(set, 0xFFFFFFFFu) << "a property has no value in this test";
   ASSERT_TRUE(writer.saveToCache());
   const std::string written = bytes();
 
@@ -165,6 +164,7 @@ TEST_F(CssParserTest, ARecordKeepsEveryField) {
   EXPECT_EQ(style.letterSpacing.value, 0.5f);
   EXPECT_EQ(style.listStyleType, CssListStyleType::LowerGreek);
   EXPECT_EQ(style.whiteSpace(), CssWhiteSpace::PreLine);
+  EXPECT_TRUE(style.floated());
   ASSERT_TRUE(reader.saveToCache());
   EXPECT_EQ(bytes(), written);
 
@@ -270,6 +270,17 @@ TEST_F(CssParserTest, LinkedStylesheetBringsInWhatItImports) {
   EXPECT_TRUE(reader.resolveStyle("div", "k-solid").hasBorder()) << "an @imported stylesheet was filtered out";
   EXPECT_TRUE(reader.resolveStyle("div", "start-1em").defined.marginTop) << "a nested @import was not followed";
   EXPECT_FALSE(reader.resolveStyle("body", "").defined.textAlign) << "an unlinked stylesheet leaked into the chapter";
+}
+
+TEST(CssParserDisplay, OnlyABlockThatDoesNotFloatHasLinesOfItsOwn) {
+  const auto isBlock = [](const char* css) { return CssParser::parseInlineStyle(css).isDisplayBlock(); };
+  EXPECT_TRUE(isBlock("display: block"));
+  EXPECT_TRUE(isBlock("display: Block !important"));
+  EXPECT_TRUE(isBlock("display: block; float: none"));
+  for (const char* css : {"display: inline", "display: inline-block", "display: none", "display: contents",
+                          "display: block; float: left", "float: right; display: block", "margin: 1em"}) {
+    EXPECT_FALSE(isBlock(css)) << css;
+  }
 }
 
 TEST(CssParserListStyle, JapaneseAndChineseCounterStyles) {
@@ -594,6 +605,52 @@ TEST_F(CssParserTest, OtherPseudoSelectorsAreStillRejected) {
 
   CssLength size;
   EXPECT_FALSE(parser.resolveFirstLetterFontSize("p", "", nullptr, size));
+}
+
+TEST_F(CssParserTest, ContentOfBeforeAndAfterKeepsItsWhiteSpace) {
+  struct Case {
+    const char* content;
+    float em;
+    bool space;
+  };
+  for (const Case& c : {Case{"\"\\2003\"", 1.0f, true}, Case{"'\\00a0\\2002 '", 0.75f, true}, Case{"\"\"", 0.0f, true},
+                        Case{"\"\xE3\x80\x80\" \"   \"", 1.25f, true}, Case{"\"\\2003 x\"", 0.0f, false},
+                        Case{"none", 0.0f, false}, Case{"attr(title)", 0.0f, false}, Case{"\"\\\"", 0.0f, false}}) {
+    CssParser parser(cachePath());
+    ASSERT_TRUE(loadCss(parser, std::string(".n:after { content: ") + c.content + "; }\n"));
+    const CssStyle style = parser.resolveStyle("span", "n", nullptr, CssSelector::AFTER_PSEUDO);
+    EXPECT_EQ(style.isContentSpace(), c.space) << c.content;
+    EXPECT_FLOAT_EQ(style.contentSpaceEm(), c.em) << c.content;
+    EXPECT_FALSE(parser.resolveStyle("span", "n", nullptr, CssSelector::BEFORE_PSEUDO).isContentSpace());
+    EXPECT_FALSE(parser.resolveStyle("span", "n").isContentSpace());
+  }
+}
+
+TEST_F(CssParserTest, BeforeAndAfterRulesWithoutContentAreNotStored) {
+  CssParser parser(cachePath());
+  ASSERT_TRUE(loadCss(parser, ".n::before { margin-right: 1em; }\np { content: \"\\2003\"; }\n"));
+  EXPECT_EQ(parser.ruleCount(), 0u);
+}
+
+TEST_F(CssParserTest, ContentRuleSurvivesTheFilteredCacheRoundTrip) {
+  {
+    CssParser writer(cachePath());
+    ASSERT_TRUE(loadCss(writer, "h1 .n::after { content: \"\\2003\"; margin-left: 1em; }\n"));
+    ASSERT_TRUE(writer.saveToCache());
+  }
+
+  CssParser reader(cachePath());
+  CssClassFilter usedClasses;
+  usedClasses.add(CssClassFilter::hash("n"));
+  ASSERT_TRUE(reader.loadFromCache({.classes = &usedClasses}));
+  EXPECT_TRUE(reader.hasContentRules());
+  CssElementPath path;
+  path.push("h1");
+  path.push("span");
+  path.setTopClasses("n");
+  const CssStyle style = reader.resolveStyle("span", "n", &path, CssSelector::AFTER_PSEUDO);
+  EXPECT_FLOAT_EQ(style.contentSpaceEm(), 1.0f);
+  EXPECT_TRUE(style.hasMarginLeft());
 }
 
 // A class-based first-letter rule has to survive the chapter-usage filter loadFromCache applies:

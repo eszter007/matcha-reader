@@ -598,6 +598,7 @@ void ChapterHtmlSlimParser::softFlushIfLong(const char* reason) {
 // Lay out the pending text block NOW (block layout is normally deferred until the next block
 // starts) so currentPageNextY reflects everything before/inside a box boundary.
 void ChapterHtmlSlimParser::flushPendingBlockLayout() {
+  endInlineSpace();
   if (!currentTextBlock || currentTextBlock->isEmpty()) return;
   makePages();
   const auto style = currentTextBlock->getBlockStyle();
@@ -664,7 +665,12 @@ void ChapterHtmlSlimParser::emitPreservedSpaces(const uint32_t visibleOffset) {
   // Mid-line, one space of the run is the ordinary (breakable) gap before the next word.
   const int tokens = lineStart ? preSpaceRun : preSpaceRun - 1;
   preSpaceRun = 0;
-  for (int k = 0; k < tokens; ++k) {
+  addSpaceTokens(tokens, visibleOffset);
+  nextWordContinues = lineStart && tokens > 0;
+}
+
+void ChapterHtmlSlimParser::addSpaceTokens(const int count, const uint32_t visibleOffset) {
+  for (int k = 0; k < count; ++k) {
     partWordBuffer[0] = ' ';
     partWordBuffer[1] = '\0';
     partWordBufferIndex = 1;
@@ -672,7 +678,136 @@ void ChapterHtmlSlimParser::emitPreservedSpaces(const uint32_t visibleOffset) {
     nextWordContinues = true;
     flushPartWordBuffer();
   }
-  nextWordContinues = lineStart && tokens > 0;
+}
+
+float ChapterHtmlSlimParser::contentWidth(const char* name, const TagAttributes& tag, const std::string_view pseudo,
+                                          const float emSize) const {
+  const CssStyle style = styles.contentStyle(name, tag.classAttr, pseudo);
+  if (!style.isContentSpace() || style.isDisplayBlock() || (style.hasDisplay() && style.display == CssDisplay::None)) {
+    return 0.0f;
+  }
+  const auto pixels = [&](const CssLength& length) { return length.toPixels(emSize, viewportWidth); };
+  float width = style.contentSpaceEm() * emSize;
+  if (width > 0.0f) {
+    // The narrowest white space still separates two words.
+    const int blockFontId = currentTextBlock ? currentTextBlock->getBlockStyle().resolveFontId(fontId) : fontId;
+    width = std::max(width, static_cast<float>(renderer.getSpaceWidth(blockFontId, EpdFontFamily::REGULAR)));
+  }
+  if (style.hasFixedWidth()) width = std::max(width, pixels(style.imageWidth));
+  return width + pixels(style.marginLeft) + pixels(style.marginRight) + pixels(style.paddingLeft) +
+         pixels(style.paddingRight);
+}
+
+void ChapterHtmlSlimParser::openInlineSpace(const char* name, const TagAttributes& tag, const CssStyle& cssStyle) {
+  if (!cssStyle.hasMarginLeft() && !cssStyle.hasMarginRight() && !cssStyle.hasPaddingLeft() &&
+      !cssStyle.hasPaddingRight() && !cssStyle.hasLetterSpacing() && !cssStyle.hasFixedWidth() &&
+      !styles.hasContentSpace()) {
+    return;
+  }
+  // A drop cap has a distance of its own.
+  if (dropCapSpanDepth == reader_.depth() || inlineSpaceCount == MAX_INLINE_SPACES) return;
+  const int blockFontId = currentTextBlock ? currentTextBlock->getBlockStyle().resolveFontId(fontId) : fontId;
+  const auto emSize = static_cast<float>(renderer.getFontAscenderSize(blockFontId));
+  const auto pixels = [&](const CssLength& length) { return length.toPixels(emSize, viewportWidth); };
+
+  const float left = pixels(cssStyle.marginLeft) + pixels(cssStyle.paddingLeft);
+  const float right = pixels(cssStyle.marginRight) + pixels(cssStyle.paddingRight);
+  const bool rtl = effectiveDirection == CssTextDirection::Rtl;
+  const int before =
+      cssStyle.floated()
+          ? 0
+          : spacesFor((rtl ? right : left) + contentWidth(name, tag, CssSelector::BEFORE_PSEUDO, emSize));
+  const int after = spacesFor((rtl ? left : right) + contentWidth(name, tag, CssSelector::AFTER_PSEUDO, emSize) +
+                              cssLetterSpacingPx(cssStyle, emSize));
+  const int boxWidth =
+      cssStyle.hasFixedWidth() ? static_cast<int>(std::clamp(pixels(cssStyle.imageWidth), 0.0f, 4096.0f)) : 0;
+  if (before == 0 && after == 0 && boxWidth == 0) return;
+
+  flushWordBeforeInline();
+  addInlineSpace(before);
+  if (after == 0 && boxWidth == 0) return;
+  inlineSpaces[inlineSpaceCount++] = {.depth = reader_.depth(),
+                                      .after = static_cast<uint8_t>(after),
+                                      .floated = cssStyle.floated(),
+                                      .boxWidth = static_cast<int16_t>(boxWidth),
+                                      .textStart = reader_.textOffset(),
+                                      .block = ownLinesEnded ? nullptr : currentTextBlock.get(),
+                                      .firstWord = currentTextBlock && !ownLinesEnded ? currentTextBlock->size() : 0};
+}
+
+void ChapterHtmlSlimParser::closeInlineSpace() {
+  if (inlineSpaceCount == 0 || inlineSpaces[inlineSpaceCount - 1].depth != reader_.depth()) return;
+  const InlineSpace space = inlineSpaces[--inlineSpaceCount];
+  flushWordBeforeInline();
+  // Text runs around a floated initial: a space would split the word.
+  constexpr uint32_t MAX_INITIAL_CHARS = 3;
+  const uint32_t chars = reader_.textOffset() - space.textStart;
+  if (space.floated && chars > 0 && chars <= MAX_INITIAL_CHARS) return;
+
+  int spaces = space.after;
+  if (space.boxWidth > 0 && currentTextBlock && currentTextBlock.get() == space.block &&
+      currentTextBlock->size() >= space.firstWord) {
+    // What the text leaves free of a fixed width follows it.
+    const int blockFontId = currentTextBlock->getBlockStyle().resolveFontId(fontId);
+    const size_t words = currentTextBlock->size();
+    const int gap = renderer.getSpaceWidth(blockFontId, EpdFontFamily::REGULAR);
+    int width = 0;
+    for (size_t i = space.firstWord; i < words && width < space.boxWidth; ++i) {
+      width += renderer.getTextAdvanceX(blockFontId, std::string(currentTextBlock->wordAt(i)).c_str(),
+                                        currentTextBlock->getWordStyleAt(i));
+      if (i > space.firstWord) width += gap;
+    }
+    spaces += spacesFor(static_cast<float>(space.boxWidth - width));
+  }
+  if (spaces > 0) addInlineSpace(spaces);
+}
+
+int ChapterHtmlSlimParser::wideSpaceAt(const std::string_view text) const {
+  if (text.size() < 3 || (text[0] != '\xE2' && text[0] != '\xE3') || inRuby) return 0;
+  const auto* bytes = reinterpret_cast<const unsigned char*>(text.data());
+  const uint32_t cp = utf8NextCodepoint(&bytes);
+  // The full-width space is a character of its own in Chinese, Japanese and Korean text.
+  if (cp == 0x3000) {
+    const std::string_view language = epub ? std::string_view(epub->getLanguage()) : std::string_view();
+    if (language.empty() || languageTagIs(language, "ja") || languageTagIs(language, "zh") ||
+        languageTagIs(language, "ko")) {
+      return 0;
+    }
+  } else if (cp < 0x2000 || cp > 0x2005) {
+    return 0;
+  }
+  return VisibleTextUtils::spaceEighths(cp);
+}
+
+int ChapterHtmlSlimParser::spacesFor(const float pixels) const {
+  const int blockFontId = currentTextBlock ? currentTextBlock->getBlockStyle().resolveFontId(fontId) : fontId;
+  const auto spaceWidth = static_cast<float>(std::max(1, renderer.getSpaceWidth(blockFontId, EpdFontFamily::REGULAR)));
+  return static_cast<int>(std::clamp(pixels / spaceWidth, 0.0f, static_cast<float>(MAX_SPACE_RUN)));
+}
+
+void ChapterHtmlSlimParser::addInlineSpace(const int spaces) {
+  pendingInlineSpace = static_cast<uint8_t>(std::min(MAX_SPACE_RUN, pendingInlineSpace + spaces));
+}
+
+void ChapterHtmlSlimParser::emitInlineSpace(const uint32_t visibleOffset) {
+  const bool lineStart = !currentTextBlock || currentTextBlock->isEmpty();
+  const bool afterSpace = !lineStart && !nextWordContinues;
+  int count = pendingInlineSpace;
+  pendingInlineSpace = 0;
+  pendingSpaceIsText = false;
+  // A line can end in a wide space, not in the small one between a word and its punctuation.
+  const bool canBreak = afterSpace || (!lineStart && count > 1);
+  if (canBreak && !afterSpace) count--;
+  addSpaceTokens(count, visibleOffset);
+  nextWordContinues = !canBreak;
+}
+
+void ChapterHtmlSlimParser::endInlineSpace() {
+  if (pendingSpaceIsText && partWordBufferIndex == 0 && currentTextBlock && currentTextBlock->isEmpty()) {
+    emitInlineSpace(reader_.textOffset());
+  }
+  pendingInlineSpace = 0;
+  pendingSpaceIsText = false;
 }
 
 void ChapterHtmlSlimParser::preservedLineBreak() {
@@ -1007,6 +1142,8 @@ void ChapterHtmlSlimParser::closeBoxBlock() {
 }
 
 void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
+  ownLinesEnded = false;
+  endInlineSpace();
   lineHasPrint = false;
   nextWordContinues = false;  // New block = new paragraph, no continuation
   if (currentTextBlock) {
@@ -1034,7 +1171,7 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
       // Another <br> on a still-empty <br> block: keep the mark, so each further <br> adds a line.
       if (incoming.fromBrElement) combined.fromBrElement = true;
       currentTextBlock->setBlockStyle(combined);
-      currentBlockIsHeading = false;
+      currentBlockIsHeading = headingDepth != INT_MAX;
 
       takeTocPageBreak();
       updateEffectiveInlineStyle();
@@ -1048,7 +1185,7 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
       const auto style = currentTextBlock->getBlockStyle();
       currentTextBlock->setBlockStyle(style.getCombinedBlockStyle(blockStyle, BlockStyle::CombineAxis::Vertical));
       listItemBulletOnly = false;
-      currentBlockIsHeading = false;
+      currentBlockIsHeading = headingDepth != INT_MAX;
       takeTocPageBreak();
       updateEffectiveInlineStyle();
       return;
@@ -1056,7 +1193,7 @@ void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle) {
 
     makePages();
   }
-  currentBlockIsHeading = false;
+  currentBlockIsHeading = headingDepth != INT_MAX;
   // The previous block is on its pages: a chapter that starts here starts a fresh page.
   takeTocPageBreak();
   currentTextBlock =
@@ -1106,8 +1243,8 @@ void ChapterHtmlSlimParser::applyDropCap(const char* tagName, const std::string&
 
 void ChapterHtmlSlimParser::applyInlineDropCap(const CssStyle& style) {
   // Only the first inline element of an otherwise-empty paragraph: an enlarged span mid-sentence
-  // is emphasis, not an initial.
-  if (!currentTextBlock) return;
+  // is emphasis, not an initial. Nor is one with lines of its own.
+  if (!currentTextBlock || hasOwnLines() || ownLinesEnded) return;
   if (currentTextBlock->getBlockStyle().hasDropCap()) return;  // a ::first-letter rule got there first
   if (dropCapSpanDepth >= 0) return;                           // one claim per paragraph
   if (!style.hasFontSize()) return;
@@ -1233,6 +1370,7 @@ void ChapterHtmlSlimParser::closeTableCell() {
   if (!table.inCell()) {
     return;
   }
+  endInlineSpace();
   table.closeCell();
 
   if (!currentTextBlock) {
@@ -1572,6 +1710,7 @@ void ChapterHtmlSlimParser::startNestedTable() {
 }
 
 void ChapterHtmlSlimParser::startTable(const char** atts, const CssStyle& cssStyle) {
+  ownLinesEnded = false;
   if (partWordBufferIndex > 0) {
     flushPartWordBuffer();
   }
@@ -1618,6 +1757,7 @@ void ChapterHtmlSlimParser::startTableCell(const char* name, const char** atts, 
     flushPartWordBuffer();
   }
   closeTableCell();
+  endInlineSpace();
   if (currentTextBlock && !currentTextBlock->isEmpty()) {
     makePages();
   }
@@ -2296,6 +2436,7 @@ bool ChapterHtmlSlimParser::startRubyTag(const char* name, const char** atts) {
     // <ruby> is an inline element: a base that follows text with no whitespace between them
     // continues the same visual word, exactly like <b>/<i> handling in closeElement().
     flushWordBeforeInline();
+    if (pendingInlineSpace > 0) emitInlineSpace(reader_.textOffset());  // not part of the base text
     inRuby = true;
     rubyDropped = generatedRubyHidden && parser_rules::hasClass(atts, ruby::GENERATED_CLASS);
     rubyStartWordIndex = currentTextBlock ? static_cast<int>(currentTextBlock->size()) : 0;
@@ -2418,6 +2559,87 @@ void ChapterHtmlSlimParser::startHorizontalRule(const CssStyle& cssStyle, const 
   emitHorizontalRule(hrBlockStyle);
 }
 
+// A heading is not justified: a few large words would stand far apart. Without an alignment of its own, right-to-left
+// text goes to the right.
+static void unjustify(BlockStyle& style) {
+  if (style.alignment != CssTextAlign::Justify) return;
+  style.alignment = CssTextAlign::Left;
+  style.textAlignDefined = false;
+}
+
+float ChapterHtmlSlimParser::blockEmSize(const CssStyle& cssStyle) const {
+  const int blockFontId = cssBlockFontId(cssStyle, fontId);
+  return static_cast<float>(renderer.getFontAscenderSize(blockFontId != 0 ? blockFontId : fontId));
+}
+
+BlockStyle ChapterHtmlSlimParser::pushBlockStyle(const CssStyle& cssStyle, const BlockStyle& ownStyle) {
+  auto accumulated = blockStyleStack.back().getCombinedBlockStyle(ownStyle, BlockStyle::CombineAxis::Horizontal);
+  if (preserveWhitespaceActive()) {
+    // Preformatted text is laid out as written: no justification, no first-line indent.
+    accumulated.alignment = CssTextAlign::Left;
+    accumulated.textIndent = 0;
+    accumulated.textIndentDefined = true;
+  }
+  if (headingDepth != INT_MAX) {
+    // The book aligns its headings, whatever the reader's alignment is.
+    if (cssStyle.hasTextAlign()) {
+      accumulated.alignment = cssStyle.textAlign;
+      accumulated.textAlignDefined = true;
+    }
+    unjustify(accumulated);
+  }
+  fitStyleInsideBox(accumulated);
+  blockStyleStack.push_back(accumulated);
+  return accumulated;
+}
+
+void ChapterHtmlSlimParser::startOwnLines(const CssStyle& cssStyle) {
+  if (partWordBufferIndex > 0) flushPartWordBuffer();
+  ignoreBreakAfterText();
+  BlockStyle ownStyle = blockStyleFor(cssStyle, blockEmSize(cssStyle), static_cast<CssTextAlign>(paragraphAlignment),
+                                      blockBaseFontId(cssStyle));
+  ownStyle.fontId = 0;                                      // its font is set on its words, as for every inline element
+  ownStyle.pageBreaks = blockStyleStack.back().pageBreaks;  // it is a part of the block around it
+  startNewTextBlock(pushBlockStyle(cssStyle, ownStyle).withoutBottom());
+  ownLinesDepths[ownLinesCount++] = reader_.depth();
+}
+
+void ChapterHtmlSlimParser::ignoreBreakAfterText() {
+  if (!breakEndedText || !currentTextBlock || !currentTextBlock->isEmpty()) return;
+  BlockStyle style = currentTextBlock->getBlockStyle();
+  style.fromBrElement = false;
+  currentTextBlock->setBlockStyle(style);
+}
+
+void ChapterHtmlSlimParser::closeOwnLines() {
+  if (currentTextBlock) {
+    currentTextBlock->setBlockStyle(currentTextBlock->getBlockStyle().addBottom(blockStyleStack.back()));
+  }
+  blockStyleStack.pop_back();
+  ownLinesCount--;
+  // The new line waits for its text: at the end of the paragraph there is none, and the paragraph's own bottom margin
+  // belongs below this line.
+  ownLinesEnded = true;
+  pendingInlineSpace = 0;  // it was at the end of the line
+  updateEffectiveInlineStyle();
+}
+
+void ChapterHtmlSlimParser::continueAfterOwnLines() {
+  if (!ownLinesEnded) return;
+  ignoreBreakAfterText();
+  BlockStyle style = blockStyleStack.back().withoutTop().withoutBottom();
+  // Not the paragraph's first line, which alone has the book's indent.
+  if (currentTextBlock && !currentTextBlock->isEmpty() && style.textIndentDefined) style.textIndent = 0;
+  // The space of the elements that opened since belongs to the new line.
+  const uint8_t spaces = pendingInlineSpace;
+  pendingInlineSpace = 0;
+  startNewTextBlock(style);
+  pendingInlineSpace = spaces;
+  for (int i = 0; i < inlineSpaceCount; ++i) {
+    if (!inlineSpaces[i].block) inlineSpaces[i].block = currentTextBlock.get();
+  }
+}
+
 void ChapterHtmlSlimParser::startHeading(const CssStyle& cssStyle, const float emSize, const int baseFontId) {
   // Text running straight into a block ("text<h3>…") is still in the part-word
   // buffer; flush it into the block it belongs to before that block is replaced.
@@ -2440,6 +2662,7 @@ void ChapterHtmlSlimParser::startHeading(const CssStyle& cssStyle, const float e
   headingDepth = std::min(headingDepth, reader_.depth());
   auto accumulated =
       blockStyleStack.back().getCombinedBlockStyle(headerBlockStyle, BlockStyle::CombineAxis::Horizontal);
+  unjustify(accumulated);
   fitStyleInsideBox(accumulated);
   blockStyleStack.push_back(accumulated);
   startNewTextBlock(accumulated.withoutBottom());
@@ -2489,8 +2712,10 @@ void ChapterHtmlSlimParser::startLineBreak() {
   // block opens; once text follows the tag is inert.
   // Style comes from the block style stack, not the current block, so a closed
   // element's style can't leak through (#2679).
+  const bool afterText = currentTextBlock && !currentTextBlock->isEmpty();
+  if (afterText || !currentTextBlock || !currentTextBlock->getBlockStyle().fromBrElement) breakEndedText = afterText;
   BlockStyle brStyle = blockStyleStack.back();
-  if (currentTextBlock && !currentTextBlock->isEmpty()) {
+  if (afterText) {
     brStyle = brStyle.withoutTop().withoutBottom();
   }
   brStyle.fromBrElement = true;
@@ -2504,16 +2729,7 @@ void ChapterHtmlSlimParser::startBlock(const char* name, const TagAttributes& ta
     flushPartWordBuffer();
   }
   currentCssStyle = cssStyle;
-  auto accumulated = blockStyleStack.back().getCombinedBlockStyle(ownStyle, BlockStyle::CombineAxis::Horizontal);
-  if (preserveWhitespaceActive()) {
-    // Preformatted text is laid out as written: no justification, no first-line indent.
-    accumulated.alignment = CssTextAlign::Left;
-    accumulated.textIndent = 0;
-    accumulated.textIndentDefined = true;
-  }
-  fitStyleInsideBox(accumulated);
-  blockStyleStack.push_back(accumulated);
-  startNewTextBlock(accumulated.withoutBottom());
+  startNewTextBlock(pushBlockStyle(cssStyle, ownStyle).withoutBottom());
   // On the block itself, never on the style stack: a drop cap belongs to this one
   // paragraph, and the stack is what every nested and sibling block inherits from.
   applyDropCap(name, tag.classAttr);
@@ -2727,9 +2943,8 @@ void ChapterHtmlSlimParser::startInlineTag(const char* name, const CssStyle& css
 void ChapterHtmlSlimParser::startContentTag(const char* name, const TagAttributes& tag, const CssStyle& cssStyle) {
   // CSS em inside a block resolves against that block's OWN font size, so an element with a
   // font-size gets its margins/padding/indent measured in the larger em too.
-  const int blockFontId = cssBlockFontId(cssStyle, fontId);
   const int baseFontId = blockBaseFontId(cssStyle);
-  const float emSize = static_cast<float>(renderer.getFontAscenderSize(blockFontId != 0 ? blockFontId : fontId));
+  const float emSize = blockEmSize(cssStyle);
   const BlockStyle userAlignmentBlockStyle =
       blockStyleFor(cssStyle, emSize, static_cast<CssTextAlign>(paragraphAlignment), baseFontId);
 
@@ -2797,6 +3012,16 @@ void ChapterHtmlSlimParser::startTag(const char* name, const char** atts) {
 
   if (startTableTag(name, atts, cssStyle)) return;
 
+  if (cssStyle.isDisplayBlock() && parser_rules::canHaveOwnLines(name) && !table.isOpen() && !inRuby &&
+      ownLinesCount < MAX_OWN_LINES) {
+    startOwnLines(cssStyle);
+  } else if (ownLinesEnded && (strcmp(name, "br") == 0 || strcmp(name, "hr") == 0 || strcmp(name, "ruby") == 0 ||
+                               parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS) ||
+                               epub_link::isInternal(parser_rules::attribute(atts, "href")))) {
+    // These need the line now. Other elements can be empty: text() starts it.
+    continueAfterOwnLines();
+  }
+
   if (atts != nullptr && parser_rules::isTagIn(name, parser_rules::IMAGE_TAGS)) {
     startImage(atts, tag, cssStyle);
     return;
@@ -2807,9 +3032,11 @@ void ChapterHtmlSlimParser::startTag(const char* name, const char** atts) {
   // Detect internal <a href="..."> links (footnotes, cross-references)
   // Note: <aside epub:type="footnote"> elements are rendered as normal content
   // without special handling. Links pointing to them are collected as footnotes.
-  if (strcmp(name, "a") == 0 && startInternalLink(atts, cssStyle)) return;
+  if (strcmp(name, "a") != 0 || !startInternalLink(atts, cssStyle)) startContentTag(name, tag, cssStyle);
 
-  startContentTag(name, tag, cssStyle);
+  if (parser_rules::canHaveInlineSpace(name) && !hasOwnLines() && !table.isOpen() && !inRuby) {
+    openInlineSpace(name, tag, cssStyle);
+  }
 }
 
 void ChapterHtmlSlimParser::text(const std::string_view text, const uint32_t offset, const bool counted) {
@@ -2851,6 +3078,8 @@ void ChapterHtmlSlimParser::text(const std::string_view text, const uint32_t off
     wordsExtractedInBlock = 0;
   }
 
+  if (ownLinesEnded && !std::all_of(text.begin(), text.end(), isHtmlSpace)) continueAfterOwnLines();
+
   lineHasPrint = lineHasPrint || epub_link::printsText(text);
 
   // Collect footnote link display text (for the number label).
@@ -2887,6 +3116,21 @@ void ChapterHtmlSlimParser::text(const std::string_view text, const uint32_t off
       continue;
     }
     if (preSpaceRun > 0) emitPreservedSpaces(codepointOffset);
+    if (const int width = wideSpaceAt(text.substr(i)); width > 0) {
+      // Not every font has these characters, and a line can end in a wide gap.
+      if (counted) stampPendingAnchorOffsets(codepointOffset);
+      flushWordBeforeInline();
+      const int blockFontId = currentTextBlock ? currentTextBlock->getBlockStyle().resolveFontId(fontId) : fontId;
+      addInlineSpace(std::max(1, spacesFor(width * renderer.getFontAscenderSize(blockFontId) / 8.0f)));
+      pendingSpaceIsText = true;
+      preJustOpened = false;
+      i += 2;
+      continue;
+    }
+    if (pendingInlineSpace > 0 && !isHtmlSpace(s[i])) {
+      if (partWordBufferIndex > 0) flushWordBeforeInline();
+      emitInlineSpace(codepointOffset);
+    }
     preJustOpened = false;
 
     // In a table a pre-line line end is a space, as in the vertical reader: a line break would end the cell.
@@ -3149,7 +3393,7 @@ void ChapterHtmlSlimParser::closeElement(const char* name, const bool leftOut) {
     // PRECEDING word instead -- or drops it when the ruby opens a paragraph. Flushing here ends
     // the base at its own closing tag, which is where it ends visually too.
     const bool closingRubyBase = inRuby && !collectingRubyText;
-    const bool shouldFlush = closingRubyBase || styleWillChange || headerOrBlockTag ||
+    const bool shouldFlush = closingRubyBase || styleWillChange || headerOrBlockTag || hasOwnLines() ||
                              parser_rules::isTagIn(name, parser_rules::BOLD_TAGS) ||
                              parser_rules::isTagIn(name, parser_rules::ITALIC_TAGS) ||
                              matches(name, UNDERLINE_TAGS, std::size(UNDERLINE_TAGS)) ||
@@ -3256,6 +3500,9 @@ void ChapterHtmlSlimParser::closeElement(const char* name, const bool leftOut) {
     popped = true;
   }
   if (popped) updateEffectiveInlineStyle();
+
+  closeInlineSpace();
+  if (!leftOut && hasOwnLines()) closeOwnLines();
 
   // Clear block style when leaving header or block elements
   if (headerOrBlockTag && !leftOut) {
@@ -3665,6 +3912,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine) {
   }
   layoutParagraph = currentTextBlock.get();
   layoutParagraphHasDropCap = currentTextBlock->hasDropCapLines();
+  currentTextBlock->setFillsLines(currentBlockIsHeading);
   currentTextBlock->layoutAndExtractLines(
       renderer, fontId, effectiveWidth,
       [this](std::unique_ptr<TextBlock> textBlock, const uint32_t offset) {
@@ -3694,7 +3942,11 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine) {
   }
 
   // A heading's lines wait at the page tail for the first line of the block after it.
-  if (includeLastLine && currentBlockIsHeading) keepWithNextLines = paragraphLinesOnPage;
+  // So do the lines of a heading before it, or of its own parts.
+  if (includeLastLine && currentBlockIsHeading) {
+    const int lines = paragraphLinesOnPage + paragraphHeadingLines;
+    keepWithNextLines = lines < MAX_CARRIED_LINES ? static_cast<uint8_t>(lines) : paragraphLinesOnPage;
+  }
 
   // Trailing spacing and footnotes only apply when the block is finalized
   if (includeLastLine) {

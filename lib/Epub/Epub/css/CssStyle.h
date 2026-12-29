@@ -77,7 +77,7 @@ constexpr uint8_t CSS_TEXT_DECORATION_MASK =
     static_cast<uint8_t>(CssTextDecoration::Underline) | static_cast<uint8_t>(CssTextDecoration::LineThrough);
 
 // Display options retained by the block renderer.
-enum class CssDisplay : uint8_t { Block = 0, None = 1, InlineBlock = 2 };
+enum class CssDisplay : uint8_t { Block = 0, None = 1, InlineBlock = 2, Inline = 3 };
 enum class CssBorderLineStyle : uint8_t { Solid = 0, Dotted = 1, Dashed = 2, Double = 3 };
 
 // Vertical alignment options for inline elements (e.g. superscript/subscript)
@@ -179,6 +179,7 @@ constexpr uint8_t cssPageBreakWith(const uint8_t packed, const CssPageBreakSlot 
 //   bit  2    hyphens: none  (the ONLY hyphens value that changes anything -- see hyphensNone())
 //   bit  3    white-space: pre / pre-wrap / break-spaces (spaces and line breaks kept)
 //   bit  4    white-space: pre-line (line breaks kept, spaces collapsed)
+//   bit  5    float: left / right
 // Set in a fontFamilyListKey() whose list falls back to a sans-serif (Gothic) face.
 constexpr uint16_t CSS_FONT_SANS_BIT = 1;
 
@@ -249,6 +250,7 @@ constexpr uint8_t CSS_TEXT_TRANSFORM_MASK = 0x03;
 constexpr uint8_t CSS_HYPHENS_NONE_BIT = 1 << 2;
 constexpr uint8_t CSS_PRESERVE_WHITESPACE_BIT = 1 << 3;
 constexpr uint8_t CSS_PRE_LINE_BIT = 1 << 4;
+constexpr uint8_t CSS_FLOATED_BIT = 1 << 5;
 constexpr uint8_t CSS_WHITE_SPACE_MASK = CSS_PRESERVE_WHITESPACE_BIT | CSS_PRE_LINE_BIT;
 
 // white-space, as far as layout tells the values apart: nowrap reads as Normal, pre-wrap and break-spaces as Pre.
@@ -287,6 +289,7 @@ struct CssPropertyFlags {
   uint16_t letterSpacing : 1;
   uint16_t whiteSpace : 1;
   uint16_t fontFamily : 1;
+  uint16_t cssFloat : 1;
 
   CssPropertyFlags()
       : textAlign(0),
@@ -319,7 +322,8 @@ struct CssPropertyFlags {
         hyphens(0),
         letterSpacing(0),
         whiteSpace(0),
-        fontFamily(0) {}
+        fontFamily(0),
+        cssFloat(0) {}
 
   // EVERY flag above must appear in both anySet() and clearAll(). An omission is silent and
   // total: anySet() gates processRuleBlockWithStyle's first line, so a rule that defines only
@@ -330,7 +334,7 @@ struct CssPropertyFlags {
            marginLeft || marginRight || paddingTop || paddingBottom || paddingLeft || paddingRight || imageHeight ||
            imageWidth || display || direction || verticalAlign || border || textEmphasis || fontVariant ||
            listStyleType || fontSize || inkMode || pageBreak || lineHeight || textTransform || hyphens ||
-           letterSpacing || whiteSpace || fontFamily;
+           letterSpacing || whiteSpace || fontFamily || cssFloat;
   }
 
   void clearAll() {
@@ -339,11 +343,11 @@ struct CssPropertyFlags {
     paddingTop = paddingBottom = paddingLeft = paddingRight = 0;
     imageHeight = imageWidth = display = direction = verticalAlign = border = 0;
     textEmphasis = fontVariant = listStyleType = fontSize = inkMode = pageBreak = lineHeight = 0;
-    textTransform = hyphens = letterSpacing = whiteSpace = fontFamily = 0;
+    textTransform = hyphens = letterSpacing = whiteSpace = fontFamily = cssFloat = 0;
   }
 };
 
-// Cache serializes defined flags as uint32_t with bit indices 0..30.
+// Cache serializes defined flags as uint32_t with bit indices 0..31: the word is full.
 static_assert(sizeof(CssPropertyFlags) <= sizeof(uint32_t),
               "CssPropertyFlags exceeds 32 bits; update cache read/write in CssParser.cpp");
 static_assert(sizeof(CssPropertyFlags) * 8 >= 19,
@@ -385,7 +389,7 @@ struct CssStyle {
   // Turned into a whole-pixel per-glyph delta at layout time by cssLetterSpacingPx()
   // (Epub/ReaderFontScale.h). `normal` leaves the property unset, which is the same as 0.
   CssLength letterSpacing;
-  CssDisplay display = CssDisplay::Block;                       // display property (Block or None)
+  CssDisplay display = CssDisplay::Block;                       // display property
   CssVerticalAlign verticalAlign = CssVerticalAlign::Baseline;  // vertical-align (super/sub positioning)
   // Packed border byte: low nibble is TOP/RIGHT/BOTTOM/LEFT, bits 4..5 are the line style,
   // bits 6..7 encode widths 1..4 px. Packing preserves the v18 per-rule RAM footprint while
@@ -455,6 +459,15 @@ struct CssStyle {
 
   // text-transform + hyphens, packed. See CSS_TEXT_TRANSFORM_MASK.
   uint8_t textFlags = 0;
+  // `content` of a ::before or ::after rule: the width of its white space in eighths of an em, plus CONTENT_EMPTY.
+  static constexpr uint8_t CONTENT_UNSET = 0;
+  static constexpr uint8_t CONTENT_EMPTY = 1;    // content: ""
+  static constexpr uint8_t CONTENT_OTHER = 255;  // text, a picture or none: adds no space
+  uint8_t content = CONTENT_UNSET;
+  [[nodiscard]] bool isContentSpace() const { return content != CONTENT_UNSET && content != CONTENT_OTHER; }
+  [[nodiscard]] float contentSpaceEm() const {
+    return isContentSpace() ? static_cast<float>(content - CONTENT_EMPTY) / 8.0f : 0.0f;
+  }
 
   [[nodiscard]] CssTextTransform textTransform() const {
     return static_cast<CssTextTransform>(textFlags & CSS_TEXT_TRANSFORM_MASK);
@@ -469,6 +482,11 @@ struct CssStyle {
   void setHyphensNone(const bool value) {
     textFlags = static_cast<uint8_t>(value ? (textFlags | CSS_HYPHENS_NONE_BIT)
                                            : (textFlags & static_cast<uint8_t>(~CSS_HYPHENS_NONE_BIT)));
+  }
+  [[nodiscard]] bool floated() const { return (textFlags & CSS_FLOATED_BIT) != 0; }
+  void setFloated(const bool value) {
+    textFlags = static_cast<uint8_t>(value ? (textFlags | CSS_FLOATED_BIT)
+                                           : (textFlags & static_cast<uint8_t>(~CSS_FLOATED_BIT)));
   }
   [[nodiscard]] CssWhiteSpace whiteSpace() const {
     if ((textFlags & CSS_PRESERVE_WHITESPACE_BIT) != 0) return CssWhiteSpace::Pre;
@@ -613,10 +631,15 @@ struct CssStyle {
       setWhiteSpace(base.whiteSpace());
       defined.whiteSpace = 1;
     }
+    if (base.defined.cssFloat) {
+      setFloated(base.floated());
+      defined.cssFloat = 1;
+    }
     if (base.hasFontFamily()) {
       fontFamilyKey = base.fontFamilyKey;
       defined.fontFamily = 1;
     }
+    if (base.content != CONTENT_UNSET) content = base.content;
     if (base.hasInkMode()) {
       inkMode = base.inkMode;
       defined.inkMode = 1;
@@ -649,6 +672,14 @@ struct CssStyle {
   [[nodiscard]] bool hasImageHeight() const { return defined.imageHeight; }
   [[nodiscard]] bool hasImageWidth() const { return defined.imageWidth; }
   [[nodiscard]] bool hasDisplay() const { return defined.display; }
+  // A width that holds whatever the text is: only a floated or inline-block element has one, and a percentage is a part
+  // of the page, not a space between words.
+  [[nodiscard]] bool hasFixedWidth() const {
+    return hasImageWidth() && imageWidth.unit != CssUnit::Percent &&
+           (floated() || (hasDisplay() && display == CssDisplay::InlineBlock));
+  }
+  // display: block puts the element on lines of its own. Not a floated one: text runs beside it.
+  [[nodiscard]] bool isDisplayBlock() const { return defined.display && display == CssDisplay::Block && !floated(); }
   [[nodiscard]] bool hasDirection() const { return defined.direction; }
   [[nodiscard]] bool hasVerticalAlign() const { return defined.verticalAlign; }
   [[nodiscard]] bool hasBorder() const { return defined.border; }
@@ -701,6 +732,7 @@ struct CssStyle {
     inkMode = CssInkMode::Normal;
     pageBreaks = 0;
     textFlags = 0;
+    content = CONTENT_UNSET;
     defined.clearAll();
   }
 };

@@ -63,6 +63,21 @@ inline bool isVerticalBlockTag(const char* name) {
   return isTagIn(name, HEADER_TAGS) || (isTagIn(name, BLOCK_TAGS) && !isTagIn(name, HORIZONTAL_ONLY_BLOCK_TAGS));
 }
 
+// Whether display: block puts this element on lines of its own. The others are blocks already, have no text of their
+// own or are laid out by their own rules (tables, ruby, images).
+inline bool canHaveOwnLines(const char* name) {
+  constexpr const char* OTHER_TAGS[] = {"html", "body", "hr",    "svg", "ruby", "rt",
+                                        "rp",   "rb",   "table", "tr",  "td",   "th"};
+  return !isTagIn(name, HEADER_TAGS) && !isTagIn(name, BLOCK_TAGS) && !isTagIn(name, IMAGE_TAGS) &&
+         !isTagIn(name, OTHER_TAGS);
+}
+
+// Whether the left and right margin and padding of this element are space inside a line.
+inline bool canHaveInlineSpace(const char* name) {
+  constexpr const char* TEXT_TAGS[] = {"span", "a", "b", "strong", "i", "em", "u", "cite", "small", "big", "font"};
+  return isTagIn(name, TEXT_TAGS);
+}
+
 // Whether the CSS font-size of this element is ignored. On <html> and <body> the book states the size of its body text,
 // and that is the reader's font size here: applied on top of it, `body { font-size: 0.8em }` would make the whole book
 // smaller than the size the user chose. Every font-size inside still applies.

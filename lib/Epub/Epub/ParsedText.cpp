@@ -1520,8 +1520,8 @@ std::vector<size_t> ParsedText::computeLineBreaks(const GfxRenderer& renderer, c
       }
 
       int cost;
-      if (j == totalWordCount - 1) {
-        cost = 0;  // Last line
+      if (fillsLines || j == totalWordCount - 1) {
+        cost = 0;  // The longest line wins, and the last line can be short
       } else {
         const int remainingSpace = effectivePageWidth - currlen;
         // Use long long for the square to prevent overflow

@@ -434,6 +434,50 @@ class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
 
   // The text before an inline tag keeps its own style, and the text after it continues the word.
   void flushWordBeforeInline();
+  // The space inline elements put in the line, as a number of spaces: margin, padding, a fixed width, letter-spacing
+  // and the white space of ::before and ::after.
+  static constexpr int MAX_INLINE_SPACES = 8;
+  static constexpr int MAX_SPACE_RUN = 16;
+  struct InlineSpace {
+    int depth;
+    uint8_t after;
+    bool floated;
+    int16_t boxWidth;         // a fixed width in pixels, or 0
+    uint32_t textStart;       // reader_.textOffset() where the element opened
+    const ParsedText* block;  // the text block it is in, to compare only. Null until its line starts
+    size_t firstWord;
+  };
+  InlineSpace inlineSpaces[MAX_INLINE_SPACES] = {};
+  int inlineSpaceCount = 0;
+  uint8_t pendingInlineSpace = 0;   // waits for the next text of the line
+  bool pendingSpaceIsText = false;  // a wide space of the text is in it: alone it is a blank line
+  // The line or table cell ends: drops the space that still waits.
+  void endInlineSpace();
+  void openInlineSpace(const char* name, const TagAttributes& tag, const CssStyle& cssStyle);
+  void closeInlineSpace();
+  float contentWidth(const char* name, const TagAttributes& tag, std::string_view pseudo, float emSize) const;
+  int spacesFor(float pixels) const;  // how many spaces fit in this width
+  // The width of the en, em or full-width space this text starts with, in eighths of an em. 0 when it has none.
+  int wideSpaceAt(std::string_view text) const;
+  void addInlineSpace(int spaces);
+  void emitInlineSpace(uint32_t visibleOffset);
+  void addSpaceTokens(int count, uint32_t visibleOffset);
+  // Inline elements with display: block. Past the limit they stay in the line.
+  static constexpr int MAX_OWN_LINES = 8;
+  int ownLinesDepths[MAX_OWN_LINES] = {};
+  int ownLinesCount = 0;
+  // One has ended: what follows it in the paragraph starts a new line.
+  bool ownLinesEnded = false;
+  bool hasOwnLines() const { return ownLinesCount > 0 && ownLinesDepths[ownLinesCount - 1] == reader_.depth(); }
+  void startOwnLines(const CssStyle& cssStyle);
+  // Whether the first <br> of the empty current line ended a line with text: it adds no blank line.
+  bool breakEndedText = false;
+  void ignoreBreakAfterText();
+  float blockEmSize(const CssStyle& cssStyle) const;
+  // Pushes the style of a block that opens, inside the blocks around it, and returns it.
+  BlockStyle pushBlockStyle(const CssStyle& cssStyle, const BlockStyle& ownStyle);
+  void closeOwnLines();
+  void continueAfterOwnLines();
   bool startRubyTag(const char* name, const char** atts);
   bool startInternalLink(const char** atts, const CssStyle& cssStyle);
 

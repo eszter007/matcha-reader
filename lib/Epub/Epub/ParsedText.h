@@ -87,6 +87,7 @@ class ParsedText {
   uint8_t wordSpacingPercent = 100;
   uint8_t paragraphIndentSpaces;
   bool hyphenationEnabled;
+  bool fillsLines = false;
   bool focusReadingEnabled;
   bool isNaturalAlign;
   bool hasRtlWord;
@@ -249,6 +250,8 @@ class ParsedText {
   void setBlockStyle(const BlockStyle& blockStyle) { this->blockStyle = blockStyle; }
   void setDropCapWordIndex(const uint8_t wordIndex) { dropCapWordIndex = wordIndex; }
   void setHyphenationEnabled(const bool enabled) { hyphenationEnabled = enabled; }
+  // Puts as many words as fit on each line. Otherwise the lines are made as even as possible.
+  void setFillsLines(const bool enabled) { fillsLines = enabled; }
   bool isHyphenationEnabled() const { return hyphenationEnabled; }
   BlockStyle& getBlockStyle() { return blockStyle; }
   size_t size() const { return words.size(); }

@@ -1,11 +1,11 @@
 page 0 paragraph=3 item=0 text=0
-  style reader justify
+  style reader left?
   line 0,0
-    ¶14:The@1+3/b  82:first@5+5/b  188:heading@11+7/b
+    ¶14:The@1+3/b  65:first@5+5/b  154:heading@11+7/b
   line 0,39
-    0:of@19+2/b  48:the@22+3/b  95:chapter,@26+8/b  227:long@35+4/b
+    0:of@19+2/b  47:the@22+3/b  93:chapter,@26+8/b  224:long@35+4/b
   line 0,78
-    0:enough@40+6/b  145:for@47+3/b  248:two@51+3/b
+    0:enough@40+6/b  106:for@47+3/b  170:two@51+3/b
   line 0,117
     0:lines@55+5/b
   style reader justify?
@@ -27,7 +27,7 @@ page 0 paragraph=3 item=0 text=0
     ¶14:Text@180+4  81:under@185+5  155:the@191+3  199:second@195+6
   line 0,469
     0:heading.@202+8
-  style serif16 justify
+  style serif16 left?
   line 0,508
     ¶16:Larger,@211+7/b  161:not@219+3/b  225:bold@223+4/b
   style reader justify?
@@ -44,40 +44,40 @@ page 1 paragraph=4 item=0 text=250
   style reader justify?
   line 0,132
     ¶14:Running@291+7  133:text@299+4
-  style serif16 justify
+  style serif16 left?
   line 0,171
-    ¶16:straight@303+8/b  183:into@312+4/b  282:a@317+1/b
+    ¶16:straight@303+8/b  165:into@312+4/b  246:a@317+1/b
   line 0,215
     0:heading@319+7/b
   style reader justify?
   line 0,259
     ¶14:and@326+3  60:out@330+3  107:of@334+2  150:it.@337+3
 page 2 paragraph=7 item=0 text=341
-  style reader justify
+  style reader left?
   line 0,0
     ¶14:On@341+2/b  53:a@344+1/b  76:new@346+3/b  136:page@350+4/b
   style reader justify?
   line 0,39
     ¶14:Text@355+4  77:under@360+5  147:the@366+3  187:fourth.@370+7
-  style reader justify
+  style reader left?
   line 0,78
     ¶14:Stays@378+5/b  97:with@384+4/b  162:the@389+3/b  208:next@393+4/b
   line 0,126
-    ¶14:A@398+1/b  63:paragraph@400+9/b  226:in@410+2/b  284:a@413+1/b
+    ¶14:A@398+1/b  44:paragraph@400+9/b  188:in@410+2/b  227:a@413+1/b
   line 0,174
     0:heading@415+7/b
   style reader justify?
   line 0,222
     ¶14:Text@423+4  77:under@428+5  147:the@434+3  187:fifth.@438+6
 page 3 paragraph=8 item=0 text=445
-  style reader justify
+  style reader left?
   line 0,0
-    ¶14:Framed@445+6/b  129:below,@452+6/b  246:new@459+3/b
+    ¶14:Framed@445+6/b  125:below,@452+6/b  238:new@459+3/b
   line 0,39
     0:page@463+4/b
   box 2,0 295x78 bottom=1/0
   line 0,78
-    ¶14:Two@468+3/b  150:headings,@472+9/b
+    ¶14:Two@468+3/b  80:headings,@472+9/b
   line 0,117
     0:weight@482+6/b  102:inherited@489+9/b
   style reader center margin=27,0,13,0

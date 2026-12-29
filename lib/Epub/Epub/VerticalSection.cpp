@@ -193,7 +193,8 @@ namespace {
 // img_gaiji), as in horizontal text.
 // v183: a link record has a byte after `continued` that is 1 for a reference to a footnote.
 // v184: no format change. A space before a number does not turn the number sideways.
-constexpr uint8_t VSECTION_FILE_VERSION = 184;
+// v185: no format change. An inline element with display: block starts a line of its own.
+constexpr uint8_t VSECTION_FILE_VERSION = 185;
 // Top bit of an anchor's stored offset: no text lies between the anchor and the next image. An
 // image page adds no visible characters, so it shares its start offset with the text page after
 // it; this is what tells the two apart.
@@ -571,6 +572,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
   StyleStack boldStack;  // <b>, <strong> and class="bold": bold whatever the CSS says inside
   StyleStack italicStack;
   StyleStack emphasisStack;
+  StyleStack ownLinesStack;  // inline elements with display: block
 
   // CSS font-size, nested: each sized element's size, as a multiple of the body text, and the depth
   // that opened it. em and % compound through the sized ancestors; px, rem and keywords do not.
@@ -836,11 +838,11 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
 
   // An element with a block style starts or ends. An inline one is set as a block, but the paragraph
   // around it goes on.
-  void flushStyledElement(const char* name) {
+  void flushStyledElement(const char* name, const bool ownLines) {
     // Blocks that start a paragraph only when they have a style of their own (see BLOCK_TAGS).
     constexpr const char* STYLED_BLOCK_TAGS[] = {"dl", "dt",   "dd",     "table",  "tr",  "td",
                                                  "th", "main", "header", "footer", "nav", "center"};
-    if (parser_rules::isVerticalBlockTag(name) ||
+    if (ownLines || parser_rules::isVerticalBlockTag(name) ||
         std::any_of(std::begin(STYLED_BLOCK_TAGS), std::end(STYLED_BLOCK_TAGS),
                     [name](const char* tag) { return strcasecmp(name, tag) == 0; })) {
       flushParagraph();
@@ -914,6 +916,8 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       if (inRuby && strcasecmp(name, "rt") == 0) pushBareRubyBase();
       return false;
     }
+    const bool ownLines =
+        style.ownLines && parser_rules::canHaveOwnLines(name) && !table.isOpen() && !inRuby && ownLinesStack.canOpen();
     if (boxOpenedAtDepth >= 0 && !boxHasText) {
       const VerticalBlockParams params = blockParamsOf(style);
       // text-align: left clears the centring of the block around it. The block goes on after this element in a new
@@ -934,7 +938,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     } else if (boxOpenedAtDepth < 0) {
       const VerticalBlockParams params = blockParamsOf(style);
       if (params.any()) {
-        flushStyledElement(name);
+        flushStyledElement(name, ownLines);
         LOG_DBG(
             "VSC",
             "styled block open: <%s> start=%.1f hang=%.1f before=%.1f after=%.1f center=%d end=%d block=%d edges=0x%X",
@@ -956,7 +960,8 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     } else if (table.isOpen() && TableStructure::isPart(name)) {
       startNestedCell();
     }
-    if (parser_rules::isVerticalBlockTag(name)) {
+    if (ownLines) ownLinesStack.open(reader.depth());
+    if (ownLines || parser_rules::isVerticalBlockTag(name)) {
       flushParagraph();
       const bool ordered = strcasecmp(name, "ol") == 0;
       if (ordered || strcasecmp(name, "ul") == 0) {
@@ -1121,6 +1126,8 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
     styles.close();
     if (leftOut) return;
     if (supDepth == reader.depth()) supDepth = -1;
+    const bool closesOwnLines = ownLinesStack.closesHere(reader.depth());
+    const bool hadText = paragraphHasText;
     const bool inTable = table.isOpen();
     if (table.depth() == 1 && TableStructure::isCell(name)) {
       closeCell();
@@ -1138,7 +1145,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       mergedAtDepth = -1;
       openParams = preMergeParams;
       if (boxHasText) {
-        flushStyledElement(name);
+        flushStyledElement(name, closesOwnLines);
         VerticalBlockParams rest = preMergeParams;
         rest.beforeEm = 0;  // the same element continuing, not a new block to set apart
         if (sink && showBlockStyle) {
@@ -1151,7 +1158,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       }
     }
     if (boxOpenedAtDepth >= 0 && reader.depth() == boxOpenedAtDepth) {
-      flushStyledElement(name);
+      flushStyledElement(name, closesOwnLines);
       if (sink && showBlockStyle) sink->onBlockStyleEnd();
       boxOpenedAtDepth = -1;
       mergedAtDepth = -1;
@@ -1222,7 +1229,7 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       flushCurrentTextInline();
       emphasisStack.close();
     }
-    if (parser_rules::isVerticalBlockTag(name)) {
+    if (closesOwnLines || parser_rules::isVerticalBlockTag(name)) {
       if (indentCount > 0 && indentLevels[indentCount - 1].depth == reader.depth()) {
         flushCurrentText();
         indentCount--;
@@ -1233,6 +1240,10 @@ struct TextExtractor final : ChapterHtmlReader::Handler {
       flushParagraph();
       closeListItemAt(reader.depth());
       listMarkers.close(reader.depth());
+      if (closesOwnLines) {
+        ownLinesStack.close();
+        pastFirstLine = hadText;  // the paragraph around it goes on
+      }
     }
   }
 
