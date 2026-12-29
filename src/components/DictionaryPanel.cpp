@@ -61,8 +61,6 @@ constexpr int ADD_ICON_SIZE = 24;
 constexpr int ADD_TAP_SLOP = 12;
 // How long the save popup stays up.
 constexpr unsigned long SAVE_POPUP_MS = 1500;
-constexpr int POPUP_PADDING_X = 16;
-constexpr int POPUP_PADDING_Y = 8;
 // Space kept between the headword and the button, and between the footer label and the counter.
 constexpr int TITLE_GAP = 8;
 constexpr int FOOTER_GAP = 16;
@@ -218,17 +216,7 @@ DictionaryPanel::Layout DictionaryPanel::draw(const GfxRenderer& renderer, const
 
 void DictionaryPanel::drawPopup(const GfxRenderer& renderer, const Layout& layout, const char* text) {
   if (!text || text[0] == '\0') return;
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, text, EpdFontFamily::BOLD);
-  const int w = std::min(textWidth + POPUP_PADDING_X * 2, layout.body.width);
-  const int h = renderer.getLineHeight(SMALL_FONT_ID) + POPUP_PADDING_Y * 2;
-  const int x = layout.body.x + (layout.body.width - w) / 2;
-  const int y = layout.body.y + (layout.body.height - h) / 2;
-  const int radius = panelRadius(metrics);
-  renderer.fillRoundedRect(x - FRAME_STROKE, y - FRAME_STROKE, w + FRAME_STROKE * 2, h + FRAME_STROKE * 2,
-                           radius + FRAME_STROKE, Color::White);
-  renderer.fillRoundedRect(x, y, w, h, radius, Color::Black);
-  renderer.drawText(SMALL_FONT_ID, x + (w - textWidth) / 2, y + POPUP_PADDING_Y, text, false, EpdFontFamily::BOLD);
+  GUI.paintPopupIn(renderer, layout.body, text);
 }
 
 void DictionaryPanel::MiningFeedback::record(const bool ok, const unsigned long now) {
