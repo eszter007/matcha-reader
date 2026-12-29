@@ -24,6 +24,7 @@
 #include "MappedInputManager.h"
 #include "ReadingStatsStore.h"
 #include "activities/ActivityManager.h"
+#include "activities/reader/ReadCharacters.h"
 #include "components/UITheme.h"
 #include "stats/PendingSessions.h"
 #include "util/StatsDay.h"
@@ -91,10 +92,10 @@ constexpr unsigned long READING_STATS_FLUSH_MS = 5UL * 60UL * 1000UL;
 // from here on is not reading (the end-of-book screen), so the session restarts once nothing is
 // pending. The render task flushes too, before it builds the end-of-book stamp, hence the lock.
 //
-// turnedPages goes into the same writes and is lowered by what they took. Without a whole minute it
+// `pending` goes into the same writes and is lowered by what they took. Without a whole minute it
 // waits for the next one, or for the reader to close.
-inline bool flushReadingStats(unsigned long& sessionStartMs, std::atomic<uint32_t>& turnedPages,
-                              const bool force = false, const char* bookPath = nullptr, const char* language = nullptr,
+inline bool flushReadingStats(unsigned long& sessionStartMs, PendingReading& pending, const bool force = false,
+                              const char* bookPath = nullptr, const char* language = nullptr,
                               const bool pause = false) {
   static std::mutex flushMutex;
   std::lock_guard<std::mutex> lock(flushMutex);
@@ -102,16 +103,22 @@ inline bool flushReadingStats(unsigned long& sessionStartMs, std::atomic<uint32_
   const unsigned long elapsed = sessionStartMs == 0 ? 0 : millis() - sessionStartMs;
   if (!force && elapsed < READING_STATS_FLUSH_MS) return false;
   const uint16_t minutes = static_cast<uint16_t>(elapsed / 60000UL);
-  const uint32_t pages = turnedPages.load(std::memory_order_relaxed);
-  if (minutes == 0 && (pages == 0 || pause)) {
-    if (pause && sessionStartMs != 0) sessionStartMs = millis();
-    return true;
-  }
+  const uint32_t pages = pending.pages.load(std::memory_order_relaxed);
+  const uint32_t chars = pending.chars.load(std::memory_order_relaxed);
+  const uint32_t charSeconds = pending.charSeconds.load(std::memory_order_relaxed);
+  // The last page's characters are counted when the end-of-book screen is drawn, after its minutes went in.
+  const bool charsWaiting = chars > 0 && ReadingStatsStore::countsCharacters(language);
+  if (minutes == 0 && pause && sessionStartMs != 0) sessionStartMs = millis();
+  if (minutes == 0 && !charsWaiting && (pages == 0 || pause)) return true;
   const auto minutesWritten = [&] {
     if (minutes > 0) sessionStartMs = pause ? millis() : sessionStartMs + static_cast<unsigned long>(minutes) * 60000UL;
   };
   ReadingStatsStore::Change update;
   update.pages = pages;
+  if (charsWaiting) {
+    update.chars = chars;
+    update.charSeconds = charSeconds;
+  }
   update.bookPath = bookPath;
   update.language = language;
   // Local-midnight day boundary, so an evening session doesn't get logged against
@@ -122,11 +129,12 @@ inline bool flushReadingStats(unsigned long& sessionStartMs, std::atomic<uint32_
   // is not safe with the render task also converting time.
   const time_t now = time(nullptr);
   // The clock is a guess after a power loss on a board without an RTC: hold the minutes until
-  // the first sync says which day they belong to (see PendingSessions). Pages have no day and do not wait.
+  // the first sync says which day they belong to (see PendingSessions). Pages and characters have no day and
+  // do not wait.
   if (trustedtime::clockEstimated()) {
     if (minutes > 0 && !pendingsessions::add(static_cast<int64_t>(now), minutes, bookPath, language)) return false;
     minutesWritten();
-    if (pages == 0) return true;
+    if (pages == 0 && !charsWaiting) return true;
   } else {
     struct tm t = {};
     localtime_r(&now, &t);
@@ -143,11 +151,14 @@ inline bool flushReadingStats(unsigned long& sessionStartMs, std::atomic<uint32_
   if (!READING_STATS_STORE.record(update)) return update.minutes == 0;
   // Per-book day history (see BookStats). Loaded and dropped here: nothing stays in DRAM.
   if (bookPath && *bookPath &&
-      !BookStats::addMinutes(bookPath, update.year, update.month, update.day, update.minutes, pages)) {
+      !BookStats::addMinutes(bookPath, update.year, update.month, update.day, update.minutes, pages, update.chars,
+                             update.charSeconds)) {
     LOG_ERR("STATS", "book stats update failed (%u min, %lu pages not attributed)", update.minutes,
             static_cast<unsigned long>(pages));
   }
-  turnedPages.fetch_sub(pages, std::memory_order_relaxed);
+  pending.pages.fetch_sub(pages, std::memory_order_relaxed);
+  pending.chars.fetch_sub(chars, std::memory_order_relaxed);
+  pending.charSeconds.fetch_sub(charSeconds, std::memory_order_relaxed);
   if (update.minutes > 0) minutesWritten();
   return true;
 }

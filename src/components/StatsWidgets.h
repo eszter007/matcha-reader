@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "stats/CharsRead.h"
 #include "themes/BaseTheme.h"  // Rect
 
 // Cards shared by the Insights, per-book and per-language stats screens.
@@ -54,6 +55,9 @@ struct Tile {
 
 // Two-column grid, `count` tiles filled row by row. Returns height consumed.
 int drawTileGrid(const GfxRenderer& renderer, int x, int y, int w, const Tile* tiles, int count = 4);
+
+// The characters read and characters per hour tiles. Returns height consumed, like drawTileGrid().
+int drawReadingSpeed(const GfxRenderer& renderer, int x, int y, int w, const CharsRead& read);
 
 // Day data source. Function pointers, not std::function or a virtual: called from render(),
 // and the two stores share no base class.

@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+#include "stats/CharsRead.h"
+
 struct DailyReading {
   uint16_t year;
   uint8_t month;
@@ -98,7 +100,12 @@ class ReadingStatsStore {
   // download; what is uploaded is this plus timeOfDayMinutes.
   uint32_t timeOfDayBase[TIME_OF_DAY_BUCKETS] = {};
   uint32_t pagesTurned = 0;  // forward page turns on this card, manga panels included
-  bool loaded = false;       // set by loadFromFile(), cleared by release()
+  // Characters are counted for Japanese, Chinese and Cantonese only: others are measured in words.
+  static constexpr size_t CHAR_LANGUAGE_COUNT = 3;
+  // 0, 1 and 2 in that order, which is stored; -1 for any other.
+  static int charLanguageIndex(const char* language);
+  CharsRead charsRead[CHAR_LANGUAGE_COUNT];
+  bool loaded = false;  // set by loadFromFile(), cleared by release()
   // The account digests ([0] all languages), loaded only for display: with them the getters count
   // a day read on any device, plus this reader's own minutes since the server answered.
   std::vector<StatsDigest> account;
@@ -215,6 +222,10 @@ class ReadingStatsStore {
   uint32_t getTimeOfDayMinutes(const uint8_t bucket) const { return timeOfDayMinutes[bucket]; }
   uint32_t getTimeOfDayBase(const uint8_t bucket) const { return timeOfDayBase[bucket]; }
   uint32_t getPagesTurned() const { return pagesTurned; }
+  static constexpr size_t CHARS_BLOCK_BYTES = CHAR_LANGUAGE_COUNT * sizeof(CharsRead);
+  static bool countsCharacters(const char* language) { return charLanguageIndex(language) >= 0; }
+  // This card's own, whatever Insights data shows: characters are not synced. nullptr language: all of them.
+  CharsRead getCharsRead(const char* language) const;
   // The time-of-day bucket a local hour (0-23) falls in.
   static uint8_t timeOfDay(int hour) {
     return hour >= 6 && hour < 12 ? 0 : hour >= 12 && hour < 18 ? 1 : hour >= 18 ? 2 : 3;
@@ -253,6 +264,8 @@ class ReadingStatsStore {
     bool unfinished = false;             // finishedPath comes off the finished list instead
     uint8_t timeOfDay = NO_TIME_OF_DAY;  // bucket the minutes were read in (see timeOfDay())
     uint32_t pages = 0;                  // forward page turns
+    uint32_t chars = 0;                  // characters read; only for a language that countsCharacters()
+    uint32_t charSeconds = 0;            // the time they took
   };
   static bool record(const Change& change);
   // Folds the journal and any saved download into the stats file (load, replay, merge, save, remove

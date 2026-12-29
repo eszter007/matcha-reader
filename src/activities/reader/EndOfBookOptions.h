@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "stats/CharsRead.h"
+
 class GfxRenderer;
 struct Rect;
 class MappedInputManager;
@@ -67,6 +69,7 @@ class EndOfBookOptions {
     int daysToFinish = 0;  // first reading day to the finish day
     uint32_t lookups = 0;
     uint32_t sentences = 0;
+    CharsRead charsRead;  // left at 0 while Show reading speed is off
     uint16_t booksFinished = 0;
     uint16_t languageBooksFinished = 0;
     std::string languageName;  // empty when the book declares no language

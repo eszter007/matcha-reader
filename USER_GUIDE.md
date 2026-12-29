@@ -495,6 +495,11 @@ other four only affect the CrossPoint List. The cover grid always shows every bo
   holds time on books that declare no language, e.g. TXT and XTC files. The CrossPoint app has no such group either.
   The time still counts in **All languages**.
 
+- **Show reading speed (characters)** (off by default): Adds **Characters read** and **Characters per hour** to
+  [Insights](#71-insights) and to a book's insights, and a line with both to the end-of-book ticket. For EPUB and text
+  books in Japanese, Chinese and Cantonese, and for manga with recognised text. The numbers are this device's own and
+  are not synced. See [Reading Speed](#reading-speed).
+
 - **Insights data** (All devices by default): **All devices** shows your whole sync account in
   [Insights](#71-insights) and on the **Insights** sleep screen, as the CrossPoint app counts it: every device, the app's
   own reader and imported time. **This device** shows only what this reader recorded. See
@@ -2174,6 +2179,29 @@ and, if any, the words you looked up and the sentences you saved. Below that you
 Books finished before the finish day was saved show their last reading day before today instead.
 
 <p align="center"><img src="docs/images/screenshots/end-of-book.png" width="260" alt="End-of-book screen with the book's insights and the next books"></p>
+
+#### Reading Speed
+
+Turn on **Settings → Insights → Show reading speed (characters)** (off by default) to see how fast you read Japanese,
+Chinese and Cantonese. It adds:
+
+- **Characters read** and **Characters per hour** to Insights, when you pick Japanese, Chinese or Cantonese from the
+  title. Under **All languages** they only show when you have read no other language.
+- The same two cards to a book's insights, once characters have been counted.
+- A line such as "115 150 characters · 14 700 / h" to the end-of-book ticket.
+
+Furigana and spaces are not counted. A page counts when you turn forward from it, after 2 seconds to 30 minutes. Time on
+one page counts up to 10 minutes, dictionary lookups included. Turning back and reading the last pages again adds
+nothing. Rereading after you jumped elsewhere or reopened the book counts again. Until five minutes have been measured,
+the speed shows as "–" and the ticket has no line.
+
+Counting starts when you install this version, whether the setting is on or off, so reading from before is missing.
+EPUB and text books in these languages count, and [converted manga](docs/manga-conversion.md) whose text was recognised
+during the conversion. A manga page counts as a whole when you go on to the next page, with the time spent on its
+panels. XTC books have no text to count.
+
+The numbers are this device's own: they are not synced and do not include other devices, even with **Insights data**
+set to **All devices**.
 
 ### 7.3 What the Numbers Do Not Cover
 
