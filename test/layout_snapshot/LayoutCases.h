@@ -17,6 +17,7 @@ const Case CASES[] = {
       .sideMargins = false}},
     {"headings", "headings"},
     {"headings_justified", "headings", {.alignment = CssTextAlign::Justify, .width = 300, .hyphenation = true}},
+    {"own_lines", "own_lines", {.alignment = CssTextAlign::Justify}},
     {"page_breaks", "page_breaks", {.height = 320}},
     {"page_breaks_landscape", "page_breaks", {.font = NOTOSERIF_18_FONT_ID, .width = 760, .height = 400}},
     {"boxes", "boxes"},

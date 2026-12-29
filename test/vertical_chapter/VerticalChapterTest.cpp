@@ -290,6 +290,17 @@ TEST_F(VerticalChapter, OnlyTheFirstLineOfAParagraphIsIndented) {
   EXPECT_EQ(columns(), (Columns{"0:題", "2:一", "0:二", "0:三", "2:四", "1:五", "2:六", "1:七"}));
 }
 
+TEST_F(VerticalChapter, ASpanWithDisplayBlockHasColumnsOfItsOwn) {
+  constexpr const char* CSS =
+      "h1 span,.b{display:block} p{text-indent:1em} .f{display:block;float:right}"
+      " .m{display:block;margin-top:2em}";
+  build(
+      "<h1><span>第一章</span><span>題</span></h1><p>一<span class=\"b\">二</span>三</p>"
+      "<p><span class=\"f\">四</span>五</p><p>六<span class=\"m\">七</span>八</p>",
+      CSS);
+  EXPECT_EQ(columns(), (Columns{"0:第一章", "0:題", "1:一", "1:二", "0:三", "1:四五", "1:六", "3:七", "0:八"}));
+}
+
 TEST_F(VerticalChapter, ALineBreakKeepsTheIndentOfAListItem) {
   build("<ol><li>一<br/>二</li></ol>", "li{text-indent:2em}");
   EXPECT_EQ(columns(), (Columns{"[0:1]2:一", "2:二"}));

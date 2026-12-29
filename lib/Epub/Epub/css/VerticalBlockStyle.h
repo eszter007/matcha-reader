@@ -22,6 +22,7 @@ struct VerticalBlockStyle {
   bool alignCenter = false;
   bool alignEnd = false;     // text-align: right -> each column ends at the foot
   bool hidden = false;       // display: none
+  bool ownLines = false;     // display: block, see CssStyle::isDisplayBlock()
   bool superscript = false;  // not drawn raised; it tells a footnote number from other links
   BlockAlign blockAlign = BlockAlign::None;
   uint8_t borderEdges = 0;  // CssStyle::BORDER_* edge mask; vertical text draws them solid

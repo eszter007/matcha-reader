@@ -36,7 +36,7 @@ page 0 paragraph=8 item=0 text=0
   style reader justify?
   line 0,507
     ¶14:外@245+1{そと}  43:の@248+1  72:文@249+1  101:字@250+1
-  style reader justify
+  style reader left?
   line 0,546
     ¶14:見@251+1/b{みだ}  43:出@252+1/br  72:し@255+1/b
 page 1 paragraph=8 item=0 text=257

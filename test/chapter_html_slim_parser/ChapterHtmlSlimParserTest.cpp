@@ -404,6 +404,34 @@ TEST_F(ChapterHtmlSlimParserTest, FootnoteLabelKeepsSpacesAcrossTextPieces) {
 INSTANTIATE_TEST_SUITE_P(CssVerticalAlign, ChapterHtmlSlimParserTest,
                          ::testing::Values("vertical-align: super", "vertical-align: sub"));
 
+// parseToParagraphText() starts a line at each paragraph.
+TEST_F(ChapterHtmlSlimParserTest, ASpanWithDisplayBlockHasLinesOfItsOwn) {
+  const std::string b = "<span style=\"display:block\">";
+  EXPECT_EQ(parseToParagraphText("<h1>" + b + "Kapitel 1</span>" + b + "Die Welt</span></h1><p>Text</p>"),
+            "Kapitel 1\nDie Welt\nText");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, TextAroundASpanWithDisplayBlockHasLinesOfItsOwn) {
+  EXPECT_EQ(parseToParagraphText("<p>vor<b style=\"display:block\">Titel</b>nach <i>dem</i> Titel</p>"),
+            "vor\nTitel\nnach dem Titel");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, ALinkWithDisplayBlockHasLinesOfItsOwn) {
+  EXPECT_EQ(parseToParagraphText("<h2><a href=\"#toc\" style=\"display:block\">Kapitel 1</a>Titel</h2>"),
+            "Kapitel 1\nTitel");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, AFloatedOrInlineSpanStaysInItsLine) {
+  EXPECT_EQ(parseToParagraphText("<p><span style=\"display:block;float:left\">E</span>in "
+                                 "<span style=\"display:inline\">Wo</span>rt</p>"),
+            "Ein Wort");
+}
+
+TEST_F(ChapterHtmlSlimParserTest, ABlockSpanInATableCellStaysInTheCell) {
+  EXPECT_EQ(parseToParagraphText("<table><tr><td><span style=\"display:block\">eins</span>zwei</td></tr></table>"),
+            parseToParagraphText("<table><tr><td><span>eins</span>zwei</td></tr></table>"));
+}
+
 class ChapterHtmlSlimParserFrenchInversionTest : public ::testing::Test {
  protected:
   std::string filepath = "unused.xhtml";
@@ -800,6 +828,33 @@ TEST_F(DropCapTest, IgnoresAMildlyEnlargedOpeningSpan) {
   openParagraph();
   feedSpan("let", "L");
   EXPECT_EQ(parser->currentTextBlock->getBlockStyle().dropCapLines, 0u);
+}
+
+TEST_F(DropCapTest, AChapterNumberOnItsOwnLineIsNoDropCap) {
+  makeParser(".n { display: block; font-size: 300%; }");
+  openParagraph();
+  feedSpan("n", "1");
+  EXPECT_EQ(parser->currentTextBlock->getBlockStyle().dropCapLines, 0);
+}
+
+TEST_F(DropCapTest, HeadingsAreNotJustified) {
+  const auto alignment = [this](const std::string& css) {
+    makeParser(css, CssTextAlign::Justify);
+    const XML_Char* none[] = {nullptr};
+    ChapterHtmlReader::startElement(&parser->reader_, "h1", none);
+    const CssTextAlign heading = parser->currentTextBlock->getBlockStyle().alignment;
+    ChapterHtmlReader::startElement(&parser->reader_, "span", none);
+    EXPECT_EQ(parser->currentTextBlock->getBlockStyle().alignment, heading);
+    return heading;
+  };
+  EXPECT_EQ(alignment("span { display: block; }"), CssTextAlign::Left);
+  EXPECT_EQ(alignment("span { display: block; } h1 { text-align: justify; }"), CssTextAlign::Left);
+  EXPECT_EQ(alignment("span { display: block; } h1 { text-align: center; }"), CssTextAlign::Center);
+  makeParser("span { display: block; text-align: center; }", CssTextAlign::Justify);
+  const XML_Char* none[] = {nullptr};
+  ChapterHtmlReader::startElement(&parser->reader_, "h1", none);
+  ChapterHtmlReader::startElement(&parser->reader_, "span", none);
+  EXPECT_EQ(parser->currentTextBlock->getBlockStyle().alignment, CssTextAlign::Center);
 }
 
 // A single-size reader font (an SD-card font) has no 12/14/16/18pt ladder to snap to, so

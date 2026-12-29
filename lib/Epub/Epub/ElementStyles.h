@@ -43,6 +43,16 @@ class ElementStyles {
     return rules_ && embeddedStyle_ && rules_->resolveFirstLetterFontSize(tag, classes, &path_, out);
   }
 
+  // Whether ::before or ::after can add space.
+  [[nodiscard]] bool hasContentSpace() const { return rules_ && embeddedStyle_ && rules_->hasContentRules(); }
+
+  // The rules for the element's ::before or ::after (CssSelector::BEFORE_PSEUDO, AFTER_PSEUDO).
+  [[nodiscard]] CssStyle contentStyle(const std::string_view tag, const std::string_view classes,
+                                      const std::string_view pseudo) const {
+    if (!hasContentSpace()) return CssStyle();
+    return rules_->resolveStyle(tag, classes, &path_, pseudo);
+  }
+
  private:
   const CssParser* rules_;
   bool embeddedStyle_;

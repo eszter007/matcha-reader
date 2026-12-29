@@ -34,7 +34,7 @@ static constexpr EntityPair ENTITY_LOOKUP[] = {
     {"&cong;", "≅"},     {"&copy;", "©"},       {"&crarr;", "↵"},       {"&cup;", "∪"},        {"&curren;", "¤"},
     {"&dArr;", "⇓"},     {"&dagger;", "†"},     {"&darr;", "↓"},        {"&deg;", "°"},        {"&delta;", "δ"},
     {"&diams;", "♦"},    {"&divide;", "÷"},     {"&eacute;", "é"},      {"&ecirc;", "ê"},      {"&egrave;", "è"},
-    {"&empty;", "∅"},    {"&emsp;", " "},       {"&ensp;", " "},        {"&epsilon;", "ε"},    {"&equiv;", "≡"},
+    {"&empty;", "∅"},    {"&emsp;", "\u2003"},  {"&ensp;", "\u2002"},   {"&epsilon;", "ε"},    {"&equiv;", "≡"},
     {"&eta;", "η"},      {"&eth;", "ð"},        {"&euml;", "ë"},        {"&euro;", "€"},       {"&exist;", "∃"},
     {"&fnof;", "ƒ"},     {"&forall;", "∀"},     {"&frac12;", "½"},      {"&frac14;", "¼"},     {"&frac34;", "¾"},
     {"&frasl;", "⁄"},    {"&gamma;", "γ"},      {"&ge;", "≥"},          {"&gt;", ">"},         {"&hArr;", "⇔"},

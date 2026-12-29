@@ -1,0 +1,272 @@
+page 0 paragraph=2 item=0 text=0
+  style reader left? margin=20,0,0,0
+  line 0,20
+    ¶14:Chapter@1+7/b  118:1@9+1/b
+  style reader left? margin=0,0,20,0
+  line 0,59
+    ¶14:The@10+3/b  67:title@14+5/b  138:of@20+2/b  185:this@23+4/b  250:chapter@28+7/b  361:is@36+2/b
+  line 0,98
+    0:long@39+4/b  78:enough@44+6/b  184:for@51+3/b  248:two@55+3/b  308:lines@59+5/b
+  style reader justify?
+  line 0,157
+    ¶14:The@65+3  74:margin@69+6  184:of@76+2  240:the@79+3  293:heading@83+7  408:is@91+2
+  line 0,196
+    0:above@94+5  86:this@100+4  142:text.@105+5
+  style reader left? margin=20,0,20,0
+  line 0,255
+    ¶14:Plain@111+5/b  100:heading@117+7/b
+  style reader justify?
+  line 0,314
+    ¶14:As@125+2  59:above.@128+6
+  style reader center margin=20,0,0,0
+  line 0,373
+    ¶168:Centred@135+7/b
+  style reader left?
+  line 0,412
+    ¶14:Link@142+4/bu
+  style reader left? margin=0,0,20,0
+  line 0,451
+    ¶14:rest@146+4/b
+  style reader left? margin=35,0,0,0
+  line 0,545
+    ¶14:Large@151+5/b/serif18
+  link 14,412 73x38 #note
+  note "Link" #note
+page 1 paragraph=5 item=0 text=156
+  style reader left? margin=0,0,20,0
+  line 0,0
+    ¶14:small@156+5/b
+  style reader justify? indent=54
+  line 0,59
+    ¶54:Before@162+6
+  line 0,98
+    ¶54:own@169+3/b  121:lines@173+5/b
+  style reader justify? indent=0
+  line 0,137
+    ¶0:after,@179+6  92:without@186+7  188:an@194+2  225:indent.@197+7
+  style reader left? margin=20,0,0,0
+  line 0,196
+    ¶14:No@205+2/b  66:blank@208+5/b  159:line@214+4/b
+  style reader left? margin=0,0,20,0
+  line 0,235
+    ¶14:after@218+5/b  98:a@224+1/b  121:break@226+5/b
+  style reader justify?
+  line 0,294
+    ¶14:No@232+2  61:blank@235+5  142:line@241+4
+  line 0,333
+    ¶14:here@245+4
+  line 0,372
+    ¶14:A@250+1  43:blank@252+5  124:line@258+4
+  style reader justify? margin=38,0,0,0
+  line 0,449
+    ¶14:here@262+4
+  style reader justify margin=10,10,10,10
+  line 10,498
+    ¶14:Title@267+5
+  style reader right margin=0,0,0,4
+  line 4,547
+    ¶193:1@272+1
+  style reader right margin=0,0,0,224
+  line 224,547
+    ¶203:2@273+1
+  rule 0,586 440x1
+page 2 paragraph=8 item=1 text=275
+  style reader justify margin=10,10,10,10
+  line 10,0
+    ¶14:Right@275+5
+  rule 165,68 110x2
+  style reader justify?
+  line 0,89
+    ¶14:left@280+4
+  line 0,128
+    ¶14:Floated@285+7
+  style reader justify? rtl dir-set
+  line 0,167
+    ¶403:אב@293+2
+  line 0,206
+    ¶409:ג@295+1
+  style reader left? rtl dir-set margin=20,0,0,0
+  line 0,265
+    ¶412:אב@297+2/b
+  style reader left? rtl dir-set margin=0,0,20,0
+  line 0,304
+    ¶421:ג@299+1/b
+  style reader justify?
+  line 0,363
+    ¶14:•@301+1  37:Item@301+4
+  line 0,402
+    ¶14:more@305+4
+page 3 paragraph=12 item=1 text=310
+  style reader left? margin=20,0,20,0
+  line 0,0
+    ¶14:Empty@310+5/b  95:link@316+4/b  166:at@321+2/b  201:the@324+3/b  247:end@328+3/b
+  line 0,39
+    ¶14:Chapter@332+7/b  119:2@340+1/b  130:␣@341+1/b  137:␣@341+1/b  151:Title@341+5/b
+  style reader justify?
+  line 0,78
+    ¶14:A@347+1  45:word@349+4/i  101:,@353+1  124:a@355+1  139:␣@357+1/b  154:padded@357+6/b  232:␣@364+1  247:one@364+3  304:and@368+3  349:a@372+1  373:gap@374+3  417:␣@378+1  425:␣@378+1  433:␣@378+1
+  line 0,117
+    0:before@378+6  101:a@385+1  123:space.@387+6
+  line 0,156
+    ¶14:␣@394+1  21:␣@394+1  28:␣@394+1  35:␣@394+1  42:␣@394+1  49:␣@394+1  56:␣@394+1  63:Indented@394+8  172:line@403+4
+  line 0,195
+    ¶14:Gap@408+3  57:at@412+2  86:the@415+3  126:end@419+3
+  line 0,234
+    ¶14:No@423+2  62:gap@426+3  113:here@430+4
+  style reader left? margin=20,0,20,0
+  line 0,293
+    ¶14:Before@435+6/b  129:␣@441+1/b  136:␣@441+1/b  150:Title@441+5/b
+  line 0,372
+    ¶14:After@447+5/b  99:␣@452+1/b  106:Title@452+5/b
+  line 0,451
+    ¶14:Empty@458+5/b  87:␣@463+1/b  94:␣@463+1/b  108:Title@463+5/b
+  style reader justify?
+  line 0,510
+    ¶14:Text,@469+5  95:hidden:@475+7  177:no@483+2  218:gap@486+3
+page 4 paragraph=15 item=1 text=490
+  style reader left? margin=20,0,20,0
+  line 0,0
+    ¶14:Chapter@490+7/b  119:3@498+1/b  134:␣@499+1/b  141:␣@499+1/b  148:␣@499+1/b  155:␣@499+1/b  162:␣@499+1/b  169:␣@499+1/b  176:␣@499+1/b  183:␣@499+1/b  190:␣@499+1/b  197:␣@499+1/b  204:␣@499+1/b  211:␣@499+1/b  225:Title@499+5/b
+  line 0,79
+    ¶14:Spacer@505+6/b  110:␣@511+1/b  117:␣@511+1/b  131:Title@511+5/b
+  style reader justify?
+  line 0,138
+    ¶14:Longer@517+6  123:than@524+4  179:its@529+3  227:box@533+3  282::@536+1  298:no@538+2  339:gap@541+3
+  style reader left? margin=20,0,20,0
+  line 0,197
+    ¶14:Chapter@545+7/b  119:4@553+1/b  138:␣@554+1/b  145:␣@554+1/b  152:␣@554+1/b  159:␣@554+1/b  166:␣@554+1/b  173:␣@554+1/b  180:␣@554+1/b  187:␣@554+1/b  194:␣@554+1/b  201:␣@554+1/b  208:␣@554+1/b  215:␣@554+1/b  229:Title@554+5/b
+  style reader justify?
+  line 0,256
+    ¶14:It@560+2  43:alic@562+4
+page 5 paragraph=18 item=1 text=567
+  style reader left? margin=20,0,20,0
+  line 0,0
+    ¶14:Chapter@567+7/b  119:5@575+1/b  140:␣@576+1/b  147:Title@576+5/b
+  line 0,39
+    ¶14:Chapter@582+7/b  117:6@590+1/b  128:␣@592+1/b  135:␣@592+1/b  149:Title@592+5/b
+  line 0,78
+    ¶14:Chapter@598+7/b  112:␣@606+1/b  119:␣@606+1/b  133:of@606+2/b  180:this@609+4/b
+  line 0,117
+    0:heading@614+7/b  110:␣@622+1/b  117:where@622+5/b  205:the@628+3/b  252:line@632+4/b  319:ends@637+4/b  389:at@642+2/b  423:a@645+1/b
+  line 0,156
+    0:wide@647+4/b  62:␣@652+1/b  69:␣@652+1/b  83:space@652+5/b
+  style reader justify?
+  line 0,195
+    ¶14:␣@659+1  21:␣@659+1  28:␣@659+1  35:Indented@659+8  138:␣@668+1  145:␣@668+1  159:text@668+4
+  style reader left? margin=20,0,20,0
+  line 0,254
+    ¶14:Chapterchapterchapterchapt@673+26/b  397:7@700+1/b
+  line 0,293
+    0:The@702+3/b
+  line 0,332
+    0:circumstancesofthischap,@706+24/b
+  line 0,371
+    0:which@731+5/b
+  style reader justify?
+  line 0,430
+    ¶14:Chapterchapterchapterchapt@737+26  362:7@764+1  399:The@766+3
+  line 0,469
+    0:circumstancesofthischap,@770+24  363:which@795+5
+  line 0,508
+    ¶14:␣@802+1  21:␣@802+1  28:␣@802+1
+  line 0,547
+    ¶14:A@803+1  43:blank@805+5  124:line@811+4  182:above@816+5
+page 6 paragraph=20 item=1 text=822
+  style reader left? margin=20,0,20,0
+  line 0,0
+    ¶14:Before@822+6/b  129:␣@828+1/b  136:␣@828+1/b  155:章@828+1/b{しょう}
+  style reader right margin=0,0,0,4
+  line 4,72
+    ¶166:Cell@833+4
+  style reader right margin=0,0,0,224
+  line 224,72
+    ¶127:no@838+2  168:gap@841+3
+  rule 0,111 440x1
+  style reader left? margin=20,0,0,0
+  line 0,134
+    ¶14:Part@845+4/b  82:1@850+1/b
+  style reader left? margin=0,0,20,0
+  line 0,173
+    ¶14:Chapter@851+7/b  119:8@859+1/b  136:␣@860+1/b  143:␣@860+1/b  150:␣@860+1/b  157:␣@860+1/b  164:␣@860+1/b  171:␣@860+1/b  178:␣@860+1/b  185:␣@860+1/b  192:␣@860+1/b  199:␣@860+1/b  206:␣@860+1/b  213:␣@860+1/b  227:Title@860+5/b
+  style reader left? margin=20,0,0,0
+  line 0,252
+    ¶14:Break@866+5/b
+  style reader left? margin=0,0,20,0
+  line 0,291
+    ¶14:Chapterchapterchapterchapt@871+26/b  397:7@898+1/b
+  line 0,330
+    0:The@900+3/b
+  line 0,369
+    0:circumstancesofthischap,@904+24/b
+  line 0,408
+    0:which@929+5/b
+  style reader justify?
+  line 0,467
+    ¶14:␣@936+1  21:␣@936+1  28:␣@936+1
+  box 2,455 435x51 bottom=1/0
+  line 0,506
+    ¶14:␣@938+1  21:␣@938+1  28:␣@938+1
+  line 0,545
+    ¶14:Framed@938+6
+  box 2,533 435x51 top=1/0 right=1/0 bottom=1/0 left=1/0
+page 7 paragraph=22 item=1 text=945
+  style reader left? margin=20,0,20,0
+  line 0,0
+    ¶14:Margin@945+6/b  132:below@952+5/b  225:the@958+3/b  271:title@962+5/b
+  style reader left? margin=20,0,0,0
+  line 0,79
+    ¶14:Title@968+5/b
+  style reader left? margin=0,0,20,0
+  line 0,118
+    ¶14:no@974+2/b  59:gap@977+3/b
+  style reader justify?
+  line 0,177
+    ¶14:The@981+3  74:margin@985+6  184:of@992+2  240:the@995+3  293:heading@999+7  408:is@1007+2
+  line 0,216
+    0:above@1010+5  86:this@1016+4  142:text.@1021+5
+page 8 paragraph=22 item=1 text=1027
+  style reader justify?
+  line 0,0
+    ¶14:Line@1027+4  80:1@1032+1
+  line 0,39
+    ¶14:Line@1033+4  82:2@1038+1
+  line 0,78
+    ¶14:Line@1039+4  82:3@1044+1
+  line 0,117
+    ¶14:Line@1045+4  82:4@1050+1
+  line 0,156
+    ¶14:Line@1051+4  82:5@1056+1
+  line 0,195
+    ¶14:Line@1057+4  82:6@1062+1
+  line 0,234
+    ¶14:Line@1063+4  83:7@1068+1
+  line 0,273
+    ¶14:Line@1069+4  82:8@1074+1
+  line 0,312
+    ¶14:Line@1075+4  82:9@1080+1
+  line 0,351
+    ¶14:Line@1081+4  80:10@1086+2
+  line 0,390
+    ¶14:Line@1088+4  80:11@1093+2
+  line 0,429
+    ¶14:Line@1095+4  80:12@1100+2
+  line 0,468
+    ¶14:Line@1102+4  80:13@1107+2
+page 9 paragraph=23 item=1 text=1110
+  style reader left? margin=20,0,0,0
+  line 0,0
+    ¶14:Both@1110+4/b  91:parts@1115+5/b  173:of@1121+2/b  220:this@1124+4/b  285:heading@1129+7/b
+  style reader left? margin=0,0,20,0
+  line 0,39
+    ¶14:move@1136+4/b  90:to@1141+2/b  129:the@1144+3/b  175:next@1148+4/b  252:page@1153+4/b
+  style reader justify?
+  line 0,98
+    ¶14:with@1158+4  84:this@1163+4  153:text,@1168+5  241:which@1174+5  330:has@1180+3  393:two@1184+3
+  line 0,137
+    0:lines@1188+5  77:at@1194+2  105:least@1197+5  176:on@1203+2  217:a@1206+1  239:page@1208+4  301:this@1213+4  358:wide.@1218+5
+chapter
+  anchors on page 3: x
+  anchors on page 7: y note
+  note "Link" #note page=0
+  reading 章 しょう
+  characters=1224 readable=1027 popups=0

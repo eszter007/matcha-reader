@@ -575,7 +575,9 @@ to that book only.
       same indent on every paragraph, except where the book pulls the first line out to the left.
       Vertical text is not affected.
     - **Alignment**: **Justify** (default), **Left**, **Center**, **Right**, or **Book's Style**, which follows
-      the book.
+      the book. Headings are never justified: with **Justify** they start at the left, or at the right in Arabic and
+      Hebrew. An alignment the book sets for a heading, such as centred, is kept. Each line of a heading takes
+      as many words as fit.
     - **Screen Margin**: the space around the text, 5 to 40 pixels in steps of 5 (default 5).
     - **Use Book Margins** (on by default): keeps the extra side margins a book sets, e.g. for indented quotes and
       letters. When off, those blocks line up with the rest of the text.

@@ -90,7 +90,11 @@ class CssParser {
   // v33: vertical-align keeps top and text-top (CssVerticalAlign::Top). Framing is unchanged.
   // v34: the lowest bit of the font-family key says the list falls back to sans-serif (CSS_FONT_SANS_BIT).
   //      Framing is unchanged.
-  static constexpr uint8_t CSS_CACHE_VERSION = 34;
+  // v35: display keeps inline apart from block (CssDisplay::Inline). float is stored: bit 5 of textFlags, defined
+  //      bit 31. Framing is unchanged.
+  // v36: ::before and ::after rules with `content` are stored, and a record has a byte for it after the font-family
+  //      key (94 -> 95 fixed).
+  static constexpr uint8_t CSS_CACHE_VERSION = 36;
 
   // The stylesheets one chapter links, as indices into the book's stylesheet list. A record from a
   // stylesheet the chapter does not link is skipped on load: an image-page stylesheet's
@@ -148,10 +152,13 @@ class CssParser {
    * @param classAttr The class attribute value (may contain multiple space-separated classes)
    * @param path Open-element chain with THIS element on top; nullptr disables descendant and
    *             child matching (simple selectors are unaffected)
+   * @param pseudo Empty, or CssSelector::BEFORE_PSEUDO or AFTER_PSEUDO for the rules of that pseudo-element
    * @return Combined style with all applicable rules merged
    */
   [[nodiscard]] CssStyle resolveStyle(std::string_view tagName, std::string_view classAttr,
-                                      const CssElementPath* path = nullptr) const;
+                                      const CssElementPath* path = nullptr, std::string_view pseudo = {}) const;
+  // Whether there are ::before or ::after rules that add space.
+  [[nodiscard]] bool hasContentRules() const { return hasContentRules_; }
 
   /**
    * The `font-size` an element's `::first-letter` rule declares, if any. Returns false when the
@@ -199,6 +206,7 @@ class CssParser {
     hasDescendantRules_ = false;
     hasChildRules_ = false;
     hasFirstLetterRules_ = false;
+    hasContentRules_ = false;
   }
 
   // clear() plus the pool allocations themselves. The parser lives on the Epub for the whole
@@ -393,9 +401,10 @@ class CssParser {
   // the table actually holds one, so a book without drop caps pays a single bool test per
   // block rather than a second pass of candidate lookups.
   bool hasFirstLetterRules_ = false;
+  bool hasContentRules_ = false;  // see hasContentRules()
 
   /** Record which combinators and pseudo-elements the table contains, from a stored key. */
-  void noteCombinatorsIn(std::string_view key);
+  void noteCombinatorsIn(std::string_view key, const CssStyle& style);
 
   // Incremental cache writing state (beginCacheAppend/appendRulesToCache/endCacheAppend).
   HalFile cacheAppendFile_;
@@ -459,6 +468,7 @@ class CssParser {
   static CssTextDecoration interpretDecoration(std::string_view val);
   static CssTextEmphasis interpretTextEmphasis(std::string_view val);
   static CssListStyleType interpretListStyleType(std::string_view val);
+  static uint8_t interpretContent(std::string_view val);
   static CssLength interpretLength(std::string_view val);
   // interpretLength, but `auto` is kept as CssUnit::Auto (margins only).
   static CssLength interpretMargin(std::string_view val);

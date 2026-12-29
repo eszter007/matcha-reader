@@ -291,7 +291,12 @@ namespace {
 //       text-top is superscript. The file starts with a state byte, and the version is the first header value.
 // v144: an anchor is saved with the page its text is on, also inside a long paragraph and for lines moved to the next
 //       page. Binary layout unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 144;
+// v146: an inline element with display: block has lines of its own, and its left and right margin and padding are
+//       space in the line. Headings are not justified. Lines move. Binary layout unchanged.
+// v147: a fixed width, letter-spacing and the white space of ::before and ::after are space in the line too.
+// v148: an en, em or full-width space is saved as the reader font's spaces, and a line can end in a wide one.
+// v149: the lines of a heading are filled one after the other, not made even.
+constexpr uint8_t SECTION_FILE_VERSION = 149;
 // The first byte of the file. Up to v140 it held the version, or 282 minus the version for a stopped build, which took
 // every value but these three: a file of that time is never read as one of these.
 // Cut off: patched to one of the others as the last step of a build, so an unfinished file is never taken for a whole
