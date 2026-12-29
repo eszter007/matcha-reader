@@ -38,19 +38,41 @@ uint32_t fnvString(uint32_t h, const std::string& s) {
   return h;
 }
 
-// Writes a zip entry straight into a PSRAM buffer reserved to its inflated size.
+// PsramAlloc aborts on failure, so the room is checked before every reservation.
+bool hasPsramFor(const size_t size) {
+  return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= size + PSRAM_HEADROOM;
+}
+
+// Writes a font file straight into a PSRAM buffer. The caller reserves its size. When that is only an estimate
+// (a protected book need not state the size of its content), the buffer grows up to MAX_FONT_BYTES.
 class PsramSink : public Print {
  public:
-  explicit PsramSink(freeink::font::PsramVector<uint8_t>& out) : out_(out) {}
+  PsramSink(freeink::font::PsramVector<uint8_t>& out, const bool mayGrow) : out_(out), mayGrow_(mayGrow) {}
   size_t write(const uint8_t b) override { return write(&b, 1); }
   size_t write(const uint8_t* data, const size_t size) override {
-    if (out_.size() + size > out_.capacity()) return 0;  // never regrow: the size was checked
+    if (out_.size() + size > out_.capacity() && !grow(out_.size() + size)) return 0;
     out_.insert(out_.end(), data, data + size);
     return size;
   }
 
  private:
+  bool grow(const size_t needed) {
+    if (!mayGrow_) return false;
+    if (needed > MAX_FONT_BYTES) {
+      LOG_ERR("BFNT", "Font larger than %u bytes", static_cast<unsigned>(MAX_FONT_BYTES));
+      return false;
+    }
+    const size_t capacity = std::min(MAX_FONT_BYTES, std::max(needed, out_.capacity() + out_.capacity() / 2));
+    if (!hasPsramFor(capacity)) {
+      LOG_ERR("BFNT", "No PSRAM to grow a font to %u bytes", static_cast<unsigned>(capacity));
+      return false;
+    }
+    out_.reserve(capacity);
+    return true;
+  }
+
   freeink::font::PsramVector<uint8_t>& out_;
+  bool mayGrow_;
 };
 
 struct Obfuscation {
@@ -98,7 +120,8 @@ BookFonts::BookFonts() = default;
 BookFonts::~BookFonts() = default;
 
 namespace {
-// The font file is in the book and small enough to load. size is its length, 0 when missing.
+// The font file is in the book and small enough to load. size is its length (an estimate in a protected book),
+// 0 when missing.
 bool usableFile(const Epub& epub, const std::string& path, size_t& size) {
   size = 0;
   return epub.getItemSize(path, &size) && size > 0 && size <= MAX_FONT_BYTES;
@@ -152,18 +175,25 @@ uint32_t BookFonts::load(const Epub& epub, GfxRenderer& renderer, const uint8_t 
         LOG_ERR("BFNT", "Font %s missing or too large (%u bytes)", path.c_str(), static_cast<unsigned>(size));
         continue;
       }
+      const bool sizeIsEstimate = epub.isItemProtected(path);
       // PSRAM only: up to eight faces stay for the whole book, and no cache release frees them.
-      // PsramAlloc aborts on failure, so the reservation is checked first.
-      if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < size + PSRAM_HEADROOM) {
+      if (!hasPsramFor(size)) {
         LOG_ERR("BFNT", "No PSRAM for %s (%u bytes)", path.c_str(), static_cast<unsigned>(size));
         continue;
       }
       bytes.reserve(size);
-      PsramSink sink(bytes);
-      if (!epub.readItemContentsToStream(path, sink, 1024) || bytes.size() != size) {
+      PsramSink sink(bytes, sizeIsEstimate);
+      if (!epub.readItemContentsToStream(path, sink, 1024) || bytes.empty() ||
+          (!sizeIsEstimate && bytes.size() != size)) {
         LOG_ERR("BFNT", "Short read on %s", path.c_str());
         freeink::font::PsramVector<uint8_t>().swap(bytes);
         continue;
+      }
+      // The font stays for the whole book: give back the room it did not need. A copy, because shrink_to_fit() does
+      // nothing without exceptions.
+      constexpr size_t MAX_UNUSED_BYTES = 16 * 1024;
+      if (bytes.capacity() - bytes.size() > MAX_UNUSED_BYTES && hasPsramFor(bytes.size())) {
+        freeink::font::PsramVector<uint8_t>(bytes).swap(bytes);
       }
       const fontobfuscation::Scheme scheme = obfuscation.schemeFor(path);
       if (scheme != fontobfuscation::Scheme::None) {

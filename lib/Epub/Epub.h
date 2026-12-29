@@ -136,7 +136,10 @@ class Epub {
   // Extract an item to a file on SD. On failure the partial file is removed.
   bool extractItemToFile(const std::string& itemHref, const std::string& destPath,
                          BmpConvertCancelFn shouldCancel = nullptr, void* cancelCtx = nullptr) const;
+  // An estimate for a protected item (see isItemProtected()): the size of the encrypted entry when the book does not
+  // state the size of the content.
   bool getItemSize(const std::string& itemHref, size_t* size) const;
+  bool isItemProtected(const std::string& itemHref) const;
   // The package's unique identifier (the dc:identifier its unique-identifier names), read from
   // content.opf. Empty when there is none. Obfuscated fonts are keyed on it.
   std::string readUniqueIdentifier() const;

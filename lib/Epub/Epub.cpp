@@ -1547,7 +1547,16 @@ bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
     return false;
   }
   const std::string path = FsHelpers::normalisePath(itemHref);
+  if (decryptor && decryptor->isEncrypted(path)) {
+    const size_t contentSize = decryptor->decryptedSize(path);
+    if (size) *size = contentSize;
+    return contentSize > 0;
+  }
   return ZipFile(filepath).getInflatedFileSize(path.c_str(), size);
+}
+
+bool Epub::isItemProtected(const std::string& itemHref) const {
+  return decryptor && decryptor->isEncrypted(FsHelpers::normalisePath(itemHref));
 }
 
 int Epub::getSpineItemsCount() const {
