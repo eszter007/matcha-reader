@@ -13,9 +13,14 @@ const char* lookupHtmlEntity(const char*, size_t) { return nullptr; }
 #include <BidiUtils.h>
 
 bool isExplicitHyphen(uint32_t) { return false; }
-bool isSoftHyphen(uint32_t) { return false; }
+bool isSoftHyphen(uint32_t cp) { return cp == 0x00AD; }
 
-std::vector<Hyphenator::BreakInfo> Hyphenator::breakOffsets(const std::string&, bool) { return {}; }
+// Only at a soft hyphen.
+std::vector<Hyphenator::BreakInfo> Hyphenator::breakOffsets(const std::string& word, bool) {
+  const size_t softHyphen = word.find("\xC2\xAD");
+  if (softHyphen == std::string::npos) return {};
+  return {{softHyphen + 2, true}};
+}
 
 // Per-line word data the drop-cap tests read back; refilled from the real TextBlocks after each
 // layout (see DropCapTest::layout). Global scope on purpose -- an extern inside the anonymous

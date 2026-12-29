@@ -296,7 +296,8 @@ namespace {
 // v147: a fixed width, letter-spacing and the white space of ::before and ::after are space in the line too.
 // v148: an en, em or full-width space is saved as the reader font's spaces, and a line can end in a wide one.
 // v149: the lines of a heading are filled one after the other, not made even.
-constexpr uint8_t SECTION_FILE_VERSION = 149;
+// v150: a footnote is stored on the page its reference is drawn on, also after hyphenated words.
+constexpr uint8_t SECTION_FILE_VERSION = 150;
 // The first byte of the file. Up to v140 it held the version, or 282 minus the version for a stopped build, which took
 // every value but these three: a file of that time is never read as one of these.
 // Cut off: patched to one of the others as the last step of a build, so an unfinished file is never taken for a whole

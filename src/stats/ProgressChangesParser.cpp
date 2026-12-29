@@ -1,7 +1,10 @@
 #include "ProgressChangesParser.h"
 
+#include <AsciiText.h>
+
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 
 #include "StatsJson.h"
 #include "util/RemoteProgress.h"
@@ -47,13 +50,13 @@ void ProgressChangesParser::onString(void* ctx, const char* value, const size_t 
 
 void ProgressChangesParser::onNumber(void* ctx, const char* value, const size_t len) {
   auto* self = static_cast<ProgressChangesParser*>(ctx);
-  char buf[32];
-  copyNumber(value, len, buf);
   if (self->key == Key::CURSOR) {
+    char buf[32];
+    copyNumber(value, len, buf);
     self->nextCursor = strtoull(buf, nullptr, 10);
     self->hasCursor = true;
   }
-  if (self->key == Key::PERCENTAGE) self->percentage = strtof(buf, nullptr);
+  if (self->key == Key::PERCENTAGE) tryParseNumber(std::string_view(value, len), self->percentage);
   self->key = Key::NONE;
 }
 

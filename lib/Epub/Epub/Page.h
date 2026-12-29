@@ -125,12 +125,13 @@ class Page {
   // progress without a second section-file open per page turn.
   uint32_t visibleTextOffset = 0;
 
-  void addFootnote(const char* number, const char* href) {
+  void addFootnote(const char* number, const char* href, const uint16_t reference = 0) {
     if (footnotes.size() >= MAX_FOOTNOTES_PER_PAGE) return;  // Cap per-page footnotes
     FootnoteEntry entry;
     strncpy(entry.number, number, sizeof(entry.number) - 1);
     entry.number[sizeof(entry.number) - 1] = '\0';
     entry.href.assign(href, strnlen(href, FOOTNOTE_HREF_LEN - 1));
+    entry.reference = reference;
     footnotes.push_back(std::move(entry));
   }
 

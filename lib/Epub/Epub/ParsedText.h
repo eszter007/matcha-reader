@@ -50,6 +50,7 @@ class ParsedText {
   std::vector<uint8_t> wordLinkIds;
   struct LinkTarget {
     std::string href;
+    uint16_t reference;
     bool note = false;  // a reference to a footnote
   };
   std::vector<LinkTarget> linkTargets;
@@ -231,8 +232,8 @@ class ParsedText {
     const int32_t slot = index < wordFonts.size() ? wordFonts[index] : 0;
     return TextBlock::scaleOfSlot(slot);
   }
-  uint8_t addLinkTarget(const char* href);
-  bool linkTargetMatches(uint8_t linkId, const char* href) const;
+  uint8_t addLinkTarget(const char* href, uint16_t reference);
+  bool linkTargetMatches(uint8_t linkId, uint16_t reference) const;
   void markNoteLink(uint8_t linkId);
   void setRubyForWordAt(size_t index, const std::string& ruby);
   void setRubyGroupAt(size_t startIndex, size_t count, const std::string& ruby);

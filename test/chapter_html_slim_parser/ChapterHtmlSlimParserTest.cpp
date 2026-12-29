@@ -347,11 +347,11 @@ TEST_P(ChapterHtmlSlimParserTest, KeepsCssVerticalAlignAndInternalLinkMetadata) 
   EXPECT_NE(static_cast<uint8_t>(style) & static_cast<uint8_t>(expectedStyle), 0u);
 
   ASSERT_EQ(parser.pendingFootnotes.size(), 1u);
-  const FootnoteEntry& footnote = parser.pendingFootnotes.front().second;
+  const FootnoteEntry& footnote = parser.pendingFootnotes.front();
   EXPECT_EQ(footnote.href, expectedHref);
   ASSERT_EQ(parser.currentTextBlock->wordLinkIds.size(), 1u);
   EXPECT_EQ(parser.currentTextBlock->wordLinkIds.front(), linkId);
-  EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, expectedHref));
+  EXPECT_TRUE(parser.currentTextBlock->linkTargetMatches(linkId, parser.currentReference));
 }
 
 TEST_F(ChapterHtmlSlimParserTest, TextAlignedToTheTopIsSuperscriptOnlyWhenSmall) {
@@ -393,7 +393,7 @@ TEST_F(ChapterHtmlSlimParserTest, FootnoteLabelKeepsSpacesAcrossTextPieces) {
     ChapterHtmlReader::startElement(&parser.reader_, "a", attributes);
     for (const char* piece : pieces) ChapterHtmlReader::characterData(&parser.reader_, piece, strlen(piece));
     ChapterHtmlReader::endElement(&parser.reader_, "a");
-    return parser.pendingFootnotes.empty() ? std::string() : std::string(parser.pendingFootnotes.back().second.number);
+    return parser.pendingFootnotes.empty() ? std::string() : std::string(parser.pendingFootnotes.back().number);
   };
   EXPECT_EQ(label({"Chapter ", "II"}), "Chapter II");
   EXPECT_EQ(label({"Chapter", " ", "II"}), "Chapter II");
@@ -2623,6 +2623,172 @@ TEST_F(ChapterWidowOrphanTest, LinkAboveTheCarryStaysOnItsPage) {
   EXPECT_EQ(pageObjects[1]->links.size(), 0u);
   ASSERT_EQ(parser->sectionFootnoteData.size(), 1u);
   EXPECT_EQ(parser->sectionFootnoteData[0].first, 0);
+}
+
+// Which page lists a footnote. The rule for all: the page where the text of its reference starts.
+class ChapterFootnotePageTest : public ChapterWidowOrphanTest {
+ protected:
+  void openLink() {
+    const XML_Char* link[] = {"href", "#note", nullptr};
+    ChapterHtmlReader::startElement(&parser->reader_, "a", link);
+  }
+  void link(const char* label) {
+    openLink();
+    text(label);
+    close("a");
+  }
+  void words(const int count) {
+    for (int i = 0; i < count; ++i) text("word ");
+  }
+  void lineBreak() {
+    open("br");
+    close("br");
+  }
+  // Each page lists its notes, and the chapter's list has the same ones on the same pages.
+  void expectNotes(const std::vector<std::pair<int, std::string>>& expected) {
+    std::vector<std::pair<int, std::string>> onPages, inChapter;
+    for (size_t p = 0; p < pageObjects.size(); ++p) {
+      for (const auto& note : pageObjects[p]->footnotes) onPages.emplace_back(static_cast<int>(p), note.number);
+    }
+    for (const auto& [page, note] : parser->sectionFootnoteData) inChapter.emplace_back(page, note.number);
+    EXPECT_EQ(onPages, expected);
+    EXPECT_EQ(inChapter, expected);
+  }
+  int firstLinkPage() const {
+    for (size_t p = 0; p < pageObjects.size(); ++p) {
+      if (!pageObjects[p]->links.empty()) return static_cast<int>(p);
+    }
+    return -1;
+  }
+};
+
+// Words divided at a line end used to push a footnote to the page before its reference.
+TEST_F(ChapterFootnotePageTest, AfterHyphenatedWords) {
+  int laterPages = 0;
+  for (int count = 10; count < 60; ++count) {
+    SCOPED_TRACE(count);
+    pages.clear();
+    pageObjects.clear();
+    makeParser("", FIVE_LINES);
+    parser->hyphenationEnabled = true;
+    parser->currentTextBlock = std::make_unique<ParsedText>(true);
+    open("p");
+    for (int i = 0; i < count; ++i) text("abcdef\xC2\xADghilmn ");
+    text("word");
+    link("1");
+    text(" ");
+    words(60);
+    close("p");
+    finish();
+    const int page = firstLinkPage();
+    laterPages += page > 0;
+    expectNotes({{page, "1"}});
+  }
+  EXPECT_GT(laterPages, 0);
+}
+
+// Every line of the first link used to be able to take the entry of the second one.
+TEST_F(ChapterFootnotePageTest, TwoLinksToTheSameNote) {
+  makeParser("", FIVE_LINES);
+  open("p");
+  openLink();
+  for (int n = 1; n <= 2; ++n) text((lineWord('a', n) + " ").c_str());
+  close("a");
+  for (int n = 3; n <= 7; ++n) text((lineWord('a', n) + " ").c_str());
+  link("2");
+  close("p");
+  finish();
+  ASSERT_EQ(pageObjects.size(), 2u);
+  EXPECT_EQ(pageObjects[0]->links.size(), 2u);
+  ASSERT_EQ(pageObjects[0]->footnotes.size(), 1u);
+  EXPECT_STRNE(pageObjects[0]->footnotes[0].number, "2");
+  ASSERT_EQ(pageObjects[1]->footnotes.size(), 1u);
+  EXPECT_STREQ(pageObjects[1]->footnotes[0].number, "2");
+}
+
+// A link over two pages is listed once.
+TEST_F(ChapterFootnotePageTest, LongLinkIsListedWhereItStarts) {
+  makeParser("", FIVE_LINES);
+  open("p");
+  openLink();
+  for (int n = 1; n <= 8; ++n) text((lineWord('a', n) + " ").c_str());
+  close("a");
+  close("p");
+  finish();
+  ASSERT_EQ(pageObjects.size(), 2u);
+  EXPECT_FALSE(pageObjects[1]->links.empty());
+  EXPECT_EQ(pageObjects[0]->footnotes.size(), 1u);
+  EXPECT_TRUE(pageObjects[1]->footnotes.empty());
+  EXPECT_EQ(parser->sectionFootnoteData.size(), 1u);
+}
+
+// A break or a block inside the link lays out its first line before </a>.
+TEST_F(ChapterFootnotePageTest, BreakInsideTheLink) {
+  for (const bool inside : {true, false}) {
+    for (int count = 1; count < 80; count += 7) {
+      SCOPED_TRACE(std::to_string(inside) + " " + std::to_string(count));
+      pages.clear();
+      pageObjects.clear();
+      makeParser("", FIVE_LINES);
+      open("p");
+      text("See ");
+      openLink();
+      text("1");
+      if (inside) lineBreak();
+      close("a");
+      if (!inside) lineBreak();
+      words(count);
+      close("p");
+      finish();
+      expectNotes({{0, "1"}});
+    }
+  }
+}
+
+TEST_F(ChapterFootnotePageTest, BreakInsideTheLinkKeepsTheWholeLabel) {
+  makeParser("", FIVE_LINES);
+  open("p");
+  openLink();
+  text("[1");
+  lineBreak();
+  text("2]");
+  close("a");
+  close("p");
+  finish();
+  expectNotes({{0, "12"}});
+}
+
+// A drop cap has no link area, so a link on that letter alone keeps it in the text.
+TEST_F(ChapterFootnotePageTest, LinkOnTheDropCapLetter) {
+  for (const bool wholeWord : {false, true}) {
+    SCOPED_TRACE(wholeWord);
+    pages.clear();
+    pageObjects.clear();
+    makeParser("p::first-letter { font-size: 300%; float: left; }", FIVE_LINES);
+    open("p");
+    link(wholeWord ? "When" : "W");
+    text(wholeWord ? " " : "hen ");
+    words(80);
+    close("p");
+    finish();
+    ASSERT_GT(pageObjects.size(), 1u);
+    EXPECT_EQ(firstLinkPage(), 0);
+    expectNotes({{0, wholeWord ? "When" : "W"}});
+  }
+}
+
+// The lines of a block that is kept together are placed when it ends, maybe on the next page.
+TEST_F(ChapterFootnotePageTest, BlockKeptTogether) {
+  makeParser("div { page-break-inside: avoid; }", FIVE_LINES);
+  lines("p", 'a', 3);
+  open("div");
+  link("1");
+  text(" ");
+  for (int n = 1; n <= 3; ++n) text((lineWord('b', n) + " ").c_str());
+  close("div");
+  finish();
+  ASSERT_EQ(firstLinkPage(), 1);
+  expectNotes({{1, "1"}});
 }
 
 // A chapter is never saved without a picture that there was no memory for, and the tags after the picture still match

@@ -1,6 +1,7 @@
 #include "DefinitionTextRenderer.h"
 
 #include <Arduino.h>
+#include <AsciiText.h>
 #include <Bitmap.h>
 #include <DefinitionParts.h>
 #include <DictIndex.h>
@@ -20,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <string_view>
 #include <vector>
 
 #include "components/themes/BaseTheme.h"
@@ -966,14 +968,21 @@ static void placePicture(const GfxRenderer& renderer, const std::string& text, c
                          const size_t paraEnd, const int textX, const int lineHeight, const int maxWidth,
                          const int maxY, const int scrollOffset, const bool draw, const int pageLines,
                          const int pageLineOffset, int& lineIndex, int& defY, WrapResult& out) {
-  char spec[64];
-  const size_t len = std::min(paraEnd - specStart, sizeof(spec) - 1);
-  memcpy(spec, text.data() + specStart, len);
-  spec[len] = '\0';
+  const std::string_view spec = std::string_view(text).substr(specStart, paraEnd - specStart);
+  const size_t times = spec.find('x');
+  const size_t space = spec.find(' ');
+  if (times == std::string_view::npos || space == std::string_view::npos || times > space) return;
   int width = 0;
   int height = 0;
   char name[40];
-  if (sscanf(spec, "%dx%d %39s", &width, &height, name) != 3 || width <= 0 || height <= 0) return;
+  const std::string_view file = trimAsciiWhitespace(spec.substr(space));
+  if (!tryParseNumber(spec.substr(0, times), width) ||
+      !tryParseNumber(spec.substr(times + 1, space - times - 1), height) || width <= 0 || height <= 0 || file.empty() ||
+      file.size() >= sizeof(name)) {
+    return;
+  }
+  memcpy(name, file.data(), file.size());
+  name[file.size()] = '\0';
   int drawWidth = std::min(width, maxWidth);
   int drawHeight = height * drawWidth / width;
   if (pageLines > 0 && drawHeight > pageLines * lineHeight) {

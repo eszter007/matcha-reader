@@ -10,6 +10,7 @@ target_include_directories(ContentOpfParserTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
   ${REPO_ROOT}/test/common/logging
   ${REPO_ROOT}/lib/Epub/Epub/parsers
+  ${REPO_ROOT}/lib/AsciiText
   ${REPO_ROOT}/lib/XmlParserUtils
 )
 

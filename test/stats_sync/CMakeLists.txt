@@ -20,6 +20,7 @@ add_executable(StatsSyncTest
 
 target_include_directories(StatsSyncTest PRIVATE
   ${REPO_ROOT}/src
+  ${REPO_ROOT}/lib/AsciiText
   ${REPO_ROOT}/freeink-sdk/libs/network/JsonSax/include
   ${REPO_ROOT}/freeink-sdk/libs/book/ContentProtection/include
 )
