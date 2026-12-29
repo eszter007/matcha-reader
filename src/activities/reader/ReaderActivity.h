@@ -7,6 +7,7 @@
 #include <string>
 
 #include "EndOfBookOptions.h"
+#include "ReadCharacters.h"
 #include "ReaderSessionReporter.h"
 #include "ReadingPace.h"
 #include "activities/Activity.h"
@@ -91,13 +92,9 @@ class ReaderActivity : public Activity {
   // False while getProgressBasisPoints() is only a page-count stand-in; the reading speed then
   // takes no sample rather than a skewed one.
   virtual bool hasTextProgress() const { return true; }
-  // Characters before the page on screen within its file, and the file; -1 where unknown. Within
-  // one file only: other files' counts may still be estimates that the background count replaces,
-  // so a book-wide position can jump between two pages.
-  virtual int32_t charsReadInFile(int& file) const {
-    file = -1;
-    return -1;
-  }
+  // The page on screen within its file's text. Within one file only: other files' counts may still
+  // be estimates that the background count replaces, so a book-wide position can jump between two pages.
+  virtual TextPosition textPosition() const { return {}; }
 
   // Entry points for a Bluetooth remote. Pure, so every book type has to answer for each action: one
   // it does not offer says so in its own class and in the user guide.
@@ -175,8 +172,12 @@ class ReaderActivity : public Activity {
   static constexpr unsigned long SESSION_MIN_MS = 60000;
   unsigned long openedMs = 0;
   std::atomic<bool> pageTurned{false};
-  // Forward turns not in the reading stats yet; flushReadingStats() writes them along with the minutes.
-  std::atomic<uint32_t> turnedPages{0};
+  // Read but not in the reading stats yet; flushReadingStats() writes it along with the minutes.
+  PendingReading pendingReading;
+  ReadCharacters readCharacters;
+  std::atomic<uint32_t> forwardPagesPending{0};  // turned forward since the last page reached the screen
+  void noteForwardPages(uint32_t pages);
+  void countReadCharacters(const TextPosition& at);
   bool sessionCounted = false;
   void countSessionIfEarned(bool byTime);
   bool syncedPositionOffered = false;

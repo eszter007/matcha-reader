@@ -90,6 +90,8 @@ void forEachBaseSetting(const SettingVisitor visit, void* context) {
                            StrId::STR_STATS));
   emit(SettingInfo::Toggle(StrId::STR_HIDE_UNKNOWN_LANGUAGES, &CrossPointSettings::hideUnknownLanguages,
                            "hideUnknownLanguages", StrId::STR_STATS));
+  emit(SettingInfo::Toggle(StrId::STR_SHOW_READING_SPEED, &CrossPointSettings::showReadingSpeed, "showReadingSpeed",
+                           StrId::STR_STATS));
   emit(SettingInfo::Enum(StrId::STR_INSIGHTS_DATA, &CrossPointSettings::insightsAllDevices,
                          {StrId::STR_INSIGHTS_THIS_DEVICE, StrId::STR_INSIGHTS_ALL_DEVICES}, "insightsAllDevices",
                          StrId::STR_STATS));

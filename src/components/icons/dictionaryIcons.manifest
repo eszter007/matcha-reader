@@ -13,3 +13,6 @@ DictSavedCardIcon = copy-check-filled
 DictLookupIcon = vocabulary
 # Day streak at the stat-row size on the end-of-book screen (flame.h is 32px).
 StreakIcon24 = flame
+# Characters read and characters per hour, on the Insights pages.
+CharactersReadIcon = typography
+ReadingSpeedIcon = gauge

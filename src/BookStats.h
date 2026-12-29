@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "stats/CharsRead.h"
+
 class HalFile;
 
 // Same shape as DailyReading: both feed the same calendar widget.
@@ -70,8 +72,9 @@ class BookStats {
                             uint16_t& oldMinutes);
 
   // Adds reading minutes to the day, and forward page turns, and saves (the readers' periodic flush).
+  // chars: characters read, over charSeconds of reading.
   static bool addMinutes(const char* bookPath, uint16_t year, uint8_t month, uint8_t day, uint16_t minutes,
-                         uint32_t pages = 0);
+                         uint32_t pages = 0, uint32_t chars = 0, uint32_t charSeconds = 0);
 
   // Loads the book's stats into `out` and stores today as its finish day on a first finish, with the
   // lookup and sentence counts at that moment. A stored day always wins. Without one, a reopened book
@@ -90,11 +93,14 @@ class BookStats {
   // Names this count for the uploads: it moves along with the book, and a count started over gets a new one.
   // 0 before the first page.
   uint32_t getPagesId() const { return pagesId; }
+  // Characters read on this card (Japanese and Chinese books only) and the time they took. Not synced.
+  const CharsRead& getCharsRead() const { return charsRead; }
   uint32_t getLookups() const { return lookups; }
   uint32_t getSentencesSaved() const { return sentencesSaved; }
   // The counts when the book was finished; the current ones before that.
   uint32_t getLookupsAtFinish() const { return hasFinishCounts ? finishLookups : lookups; }
   uint32_t getSentencesAtFinish() const { return hasFinishCounts ? finishSentences : sentencesSaved; }
+  const CharsRead& getCharsReadAtFinish() const { return hasFinishCounts ? finishCharsRead : charsRead; }
   // The read that finished the book, up to and including the finish day: its minutes, and its reading
   // days (days with time, or another device's opens after showEveryDevice()). Reopenings after it add nothing.
   void readUntil(uint16_t year, uint8_t month, uint8_t day, uint32_t& minutes, int& daysToFinish) const;
@@ -153,4 +159,6 @@ class BookStats {
   bool hasFinishCounts = false;
   uint32_t finishLookups = 0;
   uint32_t finishSentences = 0;
+  CharsRead charsRead;
+  CharsRead finishCharsRead;
 };

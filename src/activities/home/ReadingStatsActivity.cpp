@@ -112,7 +112,11 @@ void ReadingStatsActivity::onEnter() {
   Activity::onEnter();
   stats_.emplace(statsSync::insightsAccountKey());
   languages.clear();
-  if (SETTINGS.showLanguageStats) READING_STATS_STORE.getLanguages(languages);
+  READING_STATS_STORE.getLanguages(languages);
+  readsOnlyCharLanguages = std::all_of(languages.begin(), languages.end(), [](const auto& language) {
+    return language.code[0] == '\0' || ReadingStatsStore::countsCharacters(language.code);
+  });
+  if (!SETTINGS.showLanguageStats) languages.clear();
   if (SETTINGS.hideUnknownLanguages) {
     languages.erase(std::remove_if(languages.begin(), languages.end(),
                                    [](const ReadingStatsStore::LanguageSummary& l) { return l.code[0] == '\0'; }),
@@ -376,7 +380,16 @@ void ReadingStatsActivity::render(RenderLock&&) {
       {timeBuf, tr(STR_STAT_TOTAL_TIME), ClockIcon24, false},
       {streakLBuf, tr(STR_STAT_LONGEST_STREAK), FlameIcon, true},
   };
-  y += StatsWidgets::drawTileGrid(renderer, cardX, y, cardW, tiles) + 8;
+  y += StatsWidgets::drawTileGrid(renderer, cardX, y, cardW, tiles);
+  if (SETTINGS.showReadingSpeed) {
+    // Under All languages only when no other language is read: the numbers cover Japanese and Chinese.
+    const bool shown = code ? ReadingStatsStore::countsCharacters(code)
+                            : readsOnlyCharLanguages && READING_STATS_STORE.getCharsRead(nullptr).chars > 0;
+    if (shown) {
+      y += StatsWidgets::drawReadingSpeed(renderer, cardX, y, cardW, READING_STATS_STORE.getCharsRead(code));
+    }
+  }
+  y += 8;
 
   // ==================== CALENDAR ====================
   const StatsWidgets::MonthSource source{code, statsMonthStatus, statsDaysReadInMonth, statsMinutesOnDay};

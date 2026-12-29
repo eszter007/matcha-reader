@@ -20,6 +20,7 @@ add_executable(ReadingStatsTest
   ReadingStatsTest.cpp
   PendingSessionsTest.cpp
   PageUploadsTest.cpp
+  ReadCharactersTest.cpp
   ${REPO_ROOT}/src/ReadingStatsStore.cpp
   ${REPO_ROOT}/src/BookStats.cpp
   ${REPO_ROOT}/src/BookStatsDownload.cpp
