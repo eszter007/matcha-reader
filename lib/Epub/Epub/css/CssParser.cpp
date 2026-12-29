@@ -10,7 +10,6 @@
 #include <array>
 #include <cassert>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -215,19 +214,6 @@ constexpr size_t FNV_PRIME =
     sizeof(size_t) == 8 ? static_cast<size_t>(1099511628211ULL) : static_cast<size_t>(16777619U);
 
 constexpr size_t fnv1aMix(size_t hash, unsigned char byte) { return (hash ^ byte) * FNV_PRIME; }
-
-// Parse the entirety of s as a number into `out`. Accepts an optional leading
-// '+' (which std::from_chars rejects by spec) so callers can pass CSS-style
-// signed numbers without manual trimming. Returns false on empty input, a
-// non-numeric suffix, or any from_chars error.
-template <typename T>
-bool tryParseNumber(std::string_view s, T& out) {
-  const char* begin = s.data();
-  const char* end = s.data() + s.size();
-  if (begin < end && *begin == '+') ++begin;
-  const auto r = std::from_chars(begin, end, out);
-  return r.ec == std::errc{} && r.ptr == end;
-}
 
 // Collect up to 4 whitespace-separated tokens for a CSS edge-value shorthand
 // (margin, padding, and the border-* family). Returns the number of tokens

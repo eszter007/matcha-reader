@@ -26,6 +26,7 @@ add_executable(LookupSectionsTest
 )
 
 target_include_directories(LookupSectionsTest BEFORE PRIVATE
+  ${REPO_ROOT}/lib/AsciiText
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
   ${REPO_ROOT}/test/common/dict
   ${REPO_ROOT}/test/common/hal_storage

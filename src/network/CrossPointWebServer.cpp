@@ -51,6 +51,7 @@
 #include "html/js/jszip_minJs.generated.h"
 #include "html/js/plugin_hostJs.generated.h"
 #include "stats/StatsEditor.h"
+#include "stats/StatsJson.h"
 #include "util/BookCacheUtils.h"
 #include "util/DeleteUtils.h"
 #include "util/DictionaryRegistry.h"
@@ -1726,13 +1727,15 @@ void CrossPointWebServer::handlePostStatsDay() const {
   const char* path = doc["path"] | "";
   const char* date = doc["date"] | "";
   const int minutes = doc["minutes"] | -1;
-  unsigned y = 0, m = 0, d = 0;
-  if (!*path || sscanf(date, "%4u-%2u-%2u", &y, &m, &d) != 3 || minutes < 0 || minutes > 1440) {
+  struct {
+    uint16_t year = 0;
+    uint8_t month = 0, day = 0;
+  } day;
+  if (!*path || !statsjson::parseDate(date, strlen(date), day) || minutes < 0 || minutes > 1440) {
     server->send(400, "text/plain", "Need path, date and 0-1440 minutes");
     return;
   }
-  switch (statsEditor::setBookDay(path, static_cast<uint16_t>(y), static_cast<uint8_t>(m), static_cast<uint8_t>(d),
-                                  static_cast<uint16_t>(minutes))) {
+  switch (statsEditor::setBookDay(path, day.year, day.month, day.day, static_cast<uint16_t>(minutes))) {
     case statsEditor::Result::Ok:
       server->send(200, "text/plain", "OK");
       return;

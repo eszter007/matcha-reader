@@ -143,6 +143,11 @@ when the memory runs out or a card read fails.
 
 ## `section.bin`
 
+### Version 150 (fork numbering)
+
+No change to the records. Each footnote is stored on the page its reference is drawn on. Before, words hyphenated
+earlier in the paragraph could put it one page too early. Cached pages are rebuilt.
+
 ### Version 149 (fork numbering)
 
 No change to the records. A line of a heading ends where the next word does not fit. The lines were made as even as
@@ -1359,6 +1364,9 @@ Fold version 4 preserves leading articles in title sort and search keys.
 Fold version 5 adds manga: a `.matcha` file, and a folder holding `panels.idx`, which is one
 book keyed by that file's size and time and titled by the folder name.
 Fold version 6 drops all Unicode 18.0 Hebrew combining marks, including U+05C8 and U+05C9.
+Fold version 7 leaves out the device's own text files.
+Fold version 8 leaves out only the dictionary folder at the root of the card.
+Fold version 9 stores `authorKey` as a hash of all the name's words except initials.
 
 Sections are 512-byte aligned so each starts on an SD block boundary.
 
@@ -1369,9 +1377,9 @@ offset table, and read a screenful in one 4 KB block. `static_assert` enforces i
 
 Each record carries `fold[96]`, the title normalised for search and sorting —
 accents stripped, case dropped, leading articles preserved — and `authorKey[12]`,
-the author's words folded and sorted so that "Victor Hugo" and "Hugo Victor" group as
-one person. `authorKey` is a GROUPING key, not an ordering one: the shelf orders by
-surname, derived separately from the display name.
+an 8-byte sum of the hashes of the author's folded words, skipping initials and
+zero-padded, so that "Victor Hugo" and "Hugo Victor" group as one person. `authorKey`
+is a GROUPING key, not an ordering one: the shelf orders by surname, derived separately from the display name.
 
 The byte before the folded title records metadata extraction status: not
 attempted, extracted, or failed. The final four bytes contain the packed FAT

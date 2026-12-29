@@ -199,6 +199,8 @@ Files go onto the SD card with a card reader or over Wi-Fi from the device's **F
 2. Connect the device by USB-C and wake it.
 3. Open the [CrossPoint flash tool](https://crosspointreader.com/#flash-tools), select your device, click **Custom .bin** and choose the file.
 
+   With `esptool`, a BOOX Picco needs the address `0xE0000`. The address of most other devices, `0x10000`, overwrites the Picco's recovery firmware, and it may not start again.
+
 USB-locked units must be [unlocked first](https://github.com/crosspoint-reader/crosspoint-reader#usb-locked-devices-xteink-unlocker). After that, **Settings → System → Check for updates** installs new releases over Wi-Fi (the BOOX Picco is flashed over USB each time).
 
 **2. Install a font.** Required for Chinese, optional for Japanese, not needed otherwise. Download the zip for your language from the [fonts release](https://github.com/eszter007/matcha-reader-assets/releases/tag/fonts-2.0) and copy the `fonts` folder inside it to the root of the card.

@@ -759,17 +759,17 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   }
 }
 
-uint8_t ParsedText::addLinkTarget(const char* href) {
+uint8_t ParsedText::addLinkTarget(const char* href, const uint16_t reference) {
   if (!href || href[0] == '\0' || strnlen(href, FOOTNOTE_HREF_LEN) >= FOOTNOTE_HREF_LEN ||
       linkTargets.size() >= UINT8_MAX) {
     return 0;
   }
-  linkTargets.push_back({href});
+  linkTargets.push_back({href, reference});
   return static_cast<uint8_t>(linkTargets.size());
 }
 
-bool ParsedText::linkTargetMatches(const uint8_t linkId, const char* href) const {
-  return linkId > 0 && linkId <= linkTargets.size() && href && linkTargets[linkId - 1].href == href;
+bool ParsedText::linkTargetMatches(const uint8_t linkId, const uint16_t reference) const {
+  return linkId > 0 && linkId <= linkTargets.size() && linkTargets[linkId - 1].reference == reference;
 }
 
 void ParsedText::markNoteLink(const uint8_t linkId) {
@@ -942,6 +942,12 @@ bool ParsedText::prepareDropCap(const GfxRenderer& renderer, const int fontId, c
   // A column this wide leaves too little for the text beside it to break sensibly; the greedy
   // fill would put one word per line and any long word would overhang the margin.
   if (indent > pageWidth / 3) {
+    return false;
+  }
+
+  // A link on this letter alone stays in the text: a drop cap has no link area.
+  const uint8_t linkId = wordLinkIds[idx];
+  if (linkId != 0 && letterBytes == words[idx].len && (idx + 1 == words.size() || wordLinkIds[idx + 1] != linkId)) {
     return false;
   }
 
@@ -2297,6 +2303,7 @@ void ParsedText::collectLineLinks(LineLayout& line) const {
       auto& span = line.links.back();
       strncpy(span.href, linkTargets[linkId - 1].href.c_str(), sizeof(span.href) - 1);
       span.href[sizeof(span.href) - 1] = '\0';
+      span.reference = linkTargets[linkId - 1].reference;
       span.x = line.xPos[i];
       span.width = static_cast<int16_t>(width);
       span.topLift = static_cast<int16_t>(topLift);
