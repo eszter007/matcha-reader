@@ -751,7 +751,12 @@ bool DictIndex::lookupInFile(const char* headword, const char* idxPath, const ch
       // POS gate: a record with flags counts only if it intersects the caller's mask; a record
       // with posFlags==0 (no POS data, e.g. a pre-flags dict file) always counts. posMask==0
       // means the caller doesn't care (exact surface-form lookups).
-      const auto posAccept = [posMask](uint8_t flags) { return posMask == 0 || flags == 0 || (flags & posMask) != 0; };
+      const uint8_t classes = posMask & static_cast<uint8_t>(~DictIndexRecord::NO_READINGS);
+      const bool noReadings = (posMask & DictIndexRecord::NO_READINGS) != 0;
+      const auto posAccept = [classes, noReadings](uint8_t flags) {
+        if (noReadings && (flags & DictIndexRecord::POS_READING) != 0) return false;
+        return classes == 0 || flags == 0 || (flags & classes) != 0;
+      };
       // Siblings retained for the priority ranking below (heap cost: 32 * 8 B).
       constexpr size_t kMaxSiblingScan = 32;
       // Hard bound on how far either walk below may travel, so a degenerate index (every record

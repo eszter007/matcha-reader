@@ -273,6 +273,7 @@ class EpubReaderWordLookupActivity final : public Activity {
   // XOR the given boxes. Self-inverse -- the same call over the same boxes erases them.
   void invertBoxes(const HighlightBox* boxes, int count) const;
   void enterDefinition();
+  bool selectsEnding(const std::string& surface) const;
   void returnToSelect();
   bool handleSelectInput();
   // Definition view before its panel is up. False when the activity finished or opened the panel.
@@ -317,9 +318,6 @@ class EpubReaderWordLookupActivity final : public Activity {
   // Selectable word covering `glyph`, else the one whose span is nearest; -1 when the text has
   // none. Scans ahead as far as needed first.
   int selectableForGlyph(size_t glyph);
-  // A word's own grammar entry is shown beside its vocab entry: on a page of its own, or in one
-  // text for the word the reader picked. Stepping through words in one text shows one entry each.
-  bool keepsWordGrammar() const { return pagedDefinition() || targetGlyph >= 0; }
 
   bool hasResult = false;
   // Which dictionary the shown entry came from, for the panel footer. A literal, not a tr()
@@ -338,10 +336,8 @@ class EpubReaderWordLookupActivity final : public Activity {
   std::string resultGrammar;
   int resultMatchLen = 0;
   bool hasGrammar = false;
-  // The grammar entry is the looked-up word itself (a short function word such as こと), so its
-  // page opens before the vocab one.
-  bool grammarFirst = false;
-  int promotedGrammarLen = 0;
+  std::vector<std::string> endingHeadwords;  // the verb's endings (ず of かからず) that have a page
+  int wordGrammarLen = 0;                    // characters of the word when it has a grammar entry of its own (こと)
   std::string grammarHeadword;
   std::string grammarDefinition;
   // Tategaki shows ONE source per page: the merged definition is split at the separators the

@@ -26,6 +26,8 @@ struct DictIndexRecord {
   // converter; kana-only lemmas stay unflagged. Hiragana segmentation suppresses uncommon
   // flagged matches -- text that equals a rare kanji word's reading is morphology, not the word.
   static constexpr uint8_t POS_READING = 0x40;
+  // Only in a lookup's posMask, never in a record: leaves out the POS_READING records.
+  static constexpr uint8_t NO_READINGS = 0x80;
 
   char headword[HEADWORD_SIZE]{};
   uint32_t offset{};

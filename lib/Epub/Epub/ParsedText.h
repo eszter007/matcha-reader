@@ -50,7 +50,7 @@ class ParsedText {
   std::vector<uint8_t> wordLinkIds;
   struct LinkTarget {
     std::string href;
-    uint16_t reference;
+    uint16_t reference = 0;
     bool note = false;  // a reference to a footnote
   };
   std::vector<LinkTarget> linkTargets;

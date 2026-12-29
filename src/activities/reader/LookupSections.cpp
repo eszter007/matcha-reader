@@ -86,10 +86,14 @@ void append(std::string& definition, const Word& word, std::vector<LookupSection
   sections.reserve(firstSection + 1 + countOf(definition, kEntrySep) + countOf(definition, kGrammarSep) +
                    countOf(definition, kanjipages::kSeparator));
 
-  // Vocab until the grammar separator is crossed; a name lookup has no separators at all, so its
-  // single piece takes the kind the lookup itself resolved.
-  StrId kind = word.dict == DictIndex::DICT_NAMES ? StrId::STR_DICT_KIND_NAME : StrId::STR_DICT_KIND_VOCAB;
-  std::string grammarHead;      // the pattern named by the grammar heading, once it is seen
+  // Vocab until the grammar separator is crossed. A name or a word only the grammar dictionary has
+  // takes the kind the lookup itself resolved.
+  const bool onlyGrammar = word.dict == DictIndex::DICT_GRAMMAR;
+  StrId kind = word.dict == DictIndex::DICT_NAMES ? StrId::STR_DICT_KIND_NAME
+               : onlyGrammar                      ? StrId::STR_DICT_KIND_GRAMMAR
+                                                  : StrId::STR_DICT_KIND_VOCAB;
+  // The pattern named by the grammar heading, once it is seen.
+  std::string grammarHead = onlyGrammar ? word.headword : std::string();
   std::string alternativeHead;  // another headword the text can be, from its arrow line on
   std::string kanjiHead;        // the character of the kanji page being cut
   const StrId kanjiKind = dictsource::kind(DictIndex::DICT_KANJI);  // Kanji, or Hanzi for Chinese
@@ -130,14 +134,15 @@ void append(std::string& definition, const Word& word, std::vector<LookupSection
       piece.erase(0, lineEnd == std::string::npos ? piece.size() : lineEnd + 1);
       grammarHead = head;
       alternativeHead.clear();
-    } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && piece.compare(arrowAt, sizeof(kArrow) - 1, kArrow) == 0) {
+    } else if ((onlyGrammar || kind != StrId::STR_DICT_KIND_GRAMMAR) &&
+               piece.compare(arrowAt, sizeof(kArrow) - 1, kArrow) == 0) {
       // Another headword the same text can be (分かつ after 分かる): it names its own page.
       const size_t headAt = arrowAt + sizeof(kArrow) - 1;
       const size_t lineEnd = piece.find('\n', headAt);
       const size_t headEnd = lineEnd == std::string::npos ? piece.size() : lineEnd;
       head = piece.substr(headAt, headEnd - headAt);
       piece.erase(arrowAt, (lineEnd == std::string::npos ? piece.size() : lineEnd + 1) - arrowAt);
-      alternativeHead = head;
+      (onlyGrammar ? grammarHead : alternativeHead) = head;
     } else if (kind != StrId::STR_DICT_KIND_GRAMMAR && !alternativeHead.empty()) {
       // A further record of that headword: it keeps the name until the next one or the grammar.
       head = alternativeHead;
@@ -243,6 +248,22 @@ void append(std::string& definition, const Word& word, std::vector<LookupSection
     definition.clear();
     definition.shrink_to_fit();
   }
+}
+
+void bestMatchesFirst(std::vector<LookupSection>& sections, const std::vector<verbendings::Ending>& endings,
+                      const std::string& grammarHeadword) {
+  size_t to = 1;
+  const auto moveUp = [&sections, &to](const std::string& headword, const bool grammarOnly) {
+    if (headword.empty() || to >= sections.size()) return;
+    const auto at = std::find_if(sections.begin() + to, sections.end(), [&](const LookupSection& section) {
+      return section.head == headword && (!grammarOnly || section.kind == StrId::STR_DICT_KIND_GRAMMAR);
+    });
+    if (at == sections.end()) return;
+    std::rotate(sections.begin() + to, at, at + 1);
+    to++;
+  };
+  for (const auto& ending : endings) moveUp(ending.headword, false);
+  moveUp(grammarHeadword, true);
 }
 
 }  // namespace lookupsections

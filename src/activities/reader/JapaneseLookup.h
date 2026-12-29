@@ -1,8 +1,11 @@
 #pragma once
 
+#include <VerbEndings.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class GfxRenderer;
 class WordSelectionScan;
@@ -68,6 +71,19 @@ void grammarAround(const WordSelectionScan& scan, size_t allStart, const std::st
 
 // Appends a grammar entry to a definition, when the merged text fits in the heap.
 void appendGrammar(std::string& definition, const std::string& grammarHeadword, const std::string& grammarDefinition,
+                   const char* tag);
+
+// Cuts the entries after the first out of a definition and returns them, so that grammar can go
+// between. Empty, and the definition whole, when there are none or they do not fit in the heap.
+std::string takeLaterEntries(std::string& definition);
+
+// Appends them again. Left out when the text does not fit in the heap.
+void appendLaterEntries(std::string& definition, const std::string& later, const char* tag);
+
+// Appends a verb's endings, those from one dictionary: the vocabulary's as entries under their own
+// headword, before any grammar entry, or the grammar's as grammar entries. Frees each definition once
+// it is appended. An ending that would not leave keepFree bytes is left out.
+void appendEndings(std::string& definition, std::vector<verbendings::Ending>& endings, bool grammar, size_t keepFree,
                    const char* tag);
 
 }  // namespace japanese_lookup
