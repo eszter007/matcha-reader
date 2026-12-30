@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <string>
 
 #include "I18n.h"
@@ -1132,15 +1133,38 @@ void BaseTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount
 }
 
 namespace {
+EpdFontFamily::Style popupTextStyle(const ThemeMetrics& metrics) {
+  return metrics.popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+}
+
 // The popup's box, without its frame.
 Rect popupBox(const GfxRenderer& renderer, const char* message) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const auto style = metrics.popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
   // Scale y position proportionally to screen height
   const int y = static_cast<int>(renderer.getScreenHeight() * metrics.popupTopOffsetRatio);
-  const int w = renderer.getTextWidth(UI_12_FONT_ID, message, style) + metrics.popupMarginX * 2;
+  const int w = renderer.getTextWidth(UI_12_FONT_ID, message, popupTextStyle(metrics)) + metrics.popupMarginX * 2;
   const int h = renderer.getLineHeight(UI_12_FONT_ID) + metrics.popupMarginY * 2;
   return Rect{(renderer.getScreenWidth() - w) / 2, y, w, h};
+}
+
+void paintPopupBox(const GfxRenderer& renderer, const Rect& box) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int frameThickness = metrics.popupFrameThickness;
+  const auto [x, y, w, h] = box;
+  if (metrics.popupCornerRadius > 0) {
+    renderer.fillRoundedRect(x - frameThickness, y - frameThickness, w + frameThickness * 2, h + frameThickness * 2,
+                             metrics.popupCornerRadius + frameThickness, Color::White);
+    renderer.fillRoundedRect(x, y, w, h, metrics.popupCornerRadius, Color::Black);
+  } else {
+    renderer.fillRect(x - frameThickness, y - frameThickness, w + frameThickness * 2, h + frameThickness * 2, true);
+    renderer.fillRect(x, y, w, h, false);
+  }
+}
+
+void paintPopupLine(const GfxRenderer& renderer, const int x, const int y, const char* text) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  renderer.drawText(UI_12_FONT_ID, x, y + metrics.popupTextBaselineOffsetY, text, metrics.popupTextInverted,
+                    popupTextStyle(metrics));
 }
 }  // namespace
 
@@ -1158,25 +1182,32 @@ void BaseTheme::drawPopupOverGrays(const GfxRenderer& renderer, const char* mess
 
 Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) const {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  const int frameThickness = metrics.popupFrameThickness;
-  const EpdFontFamily::Style popupFontFamily = metrics.popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-  const auto [x, y, w, h] = popupBox(renderer, message);
-
-  const bool useRoundedPopup = metrics.popupCornerRadius > 0;
-  if (useRoundedPopup) {
-    renderer.fillRoundedRect(x - frameThickness, y - frameThickness, w + frameThickness * 2, h + frameThickness * 2,
-                             metrics.popupCornerRadius + frameThickness, Color::White);
-    renderer.fillRoundedRect(x, y, w, h, metrics.popupCornerRadius, Color::Black);
-  } else {
-    renderer.fillRect(x - frameThickness, y - frameThickness, w + frameThickness * 2, h + frameThickness * 2, true);
-    renderer.fillRect(x, y, w, h, false);
-  }
-
-  const int textX = x + metrics.popupMarginX;
-  const int textY = y + metrics.popupMarginY + metrics.popupTextBaselineOffsetY;
-  renderer.drawText(UI_12_FONT_ID, textX, textY, message, metrics.popupTextInverted, popupFontFamily);
+  const Rect box = popupBox(renderer, message);
+  paintPopupBox(renderer, box);
+  paintPopupLine(renderer, box.x + metrics.popupMarginX, box.y + metrics.popupMarginY, message);
   renderer.displayBuffer();
-  return Rect{x, y, w, h};
+  return box;
+}
+
+void BaseTheme::paintPopupIn(const GfxRenderer& renderer, const Rect& area, const char* message) {
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto style = popupTextStyle(metrics);
+  const auto lines =
+      renderer.wrappedText(UI_12_FONT_ID, message, area.width - metrics.popupMarginX * 2, /*maxLines=*/2, style);
+  const int textWidth = std::accumulate(lines.begin(), lines.end(), 0, [&](const int widest, const std::string& line) {
+    return std::max(widest, renderer.getTextWidth(UI_12_FONT_ID, line.c_str(), style));
+  });
+  const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
+  const int w = textWidth + metrics.popupMarginX * 2;
+  const int h = static_cast<int>(lines.size()) * lineHeight + metrics.popupMarginY * 2;
+  const Rect box{area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h};
+  paintPopupBox(renderer, box);
+  int y = box.y + metrics.popupMarginY;
+  for (const auto& line : lines) {
+    const int lineWidth = renderer.getTextWidth(UI_12_FONT_ID, line.c_str(), style);
+    paintPopupLine(renderer, box.x + (w - lineWidth) / 2, y, line.c_str());
+    y += lineHeight;
+  }
 }
 
 void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, const int progress) const {
