@@ -94,7 +94,9 @@ class CssParser {
   //      bit 31. Framing is unchanged.
   // v36: ::before and ::after rules with `content` are stored, and a record has a byte for it after the font-family
   //      key (94 -> 95 fixed).
-  static constexpr uint8_t CSS_CACHE_VERSION = 36;
+  // v37: upstream merge (their v23): `auto` for an image's width or height is stored as CssUnit::Auto, so it replaces
+  //      the size of a less specific rule. Framing is unchanged.
+  static constexpr uint8_t CSS_CACHE_VERSION = 37;
 
   // The stylesheets one chapter links, as indices into the book's stylesheet list. A record from a
   // stylesheet the chapter does not link is skipped on load: an image-page stylesheet's
@@ -472,6 +474,8 @@ class CssParser {
   static CssLength interpretLength(std::string_view val);
   // interpretLength, but `auto` is kept as CssUnit::Auto (margins only).
   static CssLength interpretMargin(std::string_view val);
+  // `auto` is kept as CssUnit::Auto, so it replaces the size of a less specific rule.
+  static bool tryInterpretImageSize(std::string_view val, CssLength& out);
   /** Returns true only when a numeric length was parsed (e.g. 2em, 50%). False for auto/inherit/initial. */
   static bool tryInterpretLength(std::string_view val, CssLength& out);
 };

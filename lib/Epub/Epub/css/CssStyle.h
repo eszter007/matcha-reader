@@ -16,6 +16,7 @@ enum class CssTextAlign : uint8_t { Justify = 0, Left = 1, Center = 2, Right = 3
 // because only line-height produces it and a bare number is not a length.
 // Auto is a margin's `auto`: it resolves to 0 like any unknown unit, but the vertical engine reads it as
 // block alignment along the column (EBPAJ .block-align-center is `margin: auto 0` in vertical writing).
+// For an image's width or height it means no size, see hasImageWidth().
 enum class CssUnit : uint8_t { Pixels = 0, Em = 1, Rem = 2, Points = 3, Percent = 4, Number = 5, Auto = 6 };
 enum class CssTextDirection : uint8_t { Ltr = 0, Rtl = 1 };
 
@@ -567,11 +568,11 @@ struct CssStyle {
       paddingRight = base.paddingRight;
       defined.paddingRight = 1;
     }
-    if (base.hasImageHeight()) {
+    if (base.defined.imageHeight) {  // also `auto`
       imageHeight = base.imageHeight;
       defined.imageHeight = 1;
     }
-    if (base.hasImageWidth()) {
+    if (base.defined.imageWidth) {
       imageWidth = base.imageWidth;
       defined.imageWidth = 1;
     }
@@ -669,8 +670,8 @@ struct CssStyle {
   [[nodiscard]] bool hasPaddingBottom() const { return defined.paddingBottom; }
   [[nodiscard]] bool hasPaddingLeft() const { return defined.paddingLeft; }
   [[nodiscard]] bool hasPaddingRight() const { return defined.paddingRight; }
-  [[nodiscard]] bool hasImageHeight() const { return defined.imageHeight; }
-  [[nodiscard]] bool hasImageWidth() const { return defined.imageWidth; }
+  [[nodiscard]] bool hasImageHeight() const { return defined.imageHeight && imageHeight.unit != CssUnit::Auto; }
+  [[nodiscard]] bool hasImageWidth() const { return defined.imageWidth && imageWidth.unit != CssUnit::Auto; }
   [[nodiscard]] bool hasDisplay() const { return defined.display; }
   // A width that holds whatever the text is: only a floated or inline-block element has one, and a percentage is a part
   // of the page, not a space between words.

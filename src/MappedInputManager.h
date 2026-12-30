@@ -67,6 +67,7 @@ class MappedInputManager {
   void resetPowerButtonInput() const {
     powerButtonClickInput.reset();
     powerSingleClickFrame = false;
+    powerBackFrame = false;
     powerSleepFrame = false;
     deferredPowerSleepFrame = false;
   }
@@ -100,6 +101,9 @@ class MappedInputManager {
   bool wasReleased(Button button) const;
   // One-shot threshold event while the button is down; consumes its release.
   bool wasLongPressed(Button button, unsigned long thresholdMs) const;
+  // A front button as it goes down (its release is consumed), or one click of a source that is not that button,
+  // such as the power button set to Confirm or Back, or a remote.
+  bool wasClickedAtOnce(Button button) const;
   bool consumeSuppressedRelease() const;
   // For a screen opened by a button press: that button's release is not input for it.
   void suppressHeldButtons() const { suppressNextRelease(pressedRawButtons()); }
@@ -251,9 +255,7 @@ class MappedInputManager {
   bool wasBottomEdgeUpSwipe() const;
   // Fetch the pending swipe (if any) and map both endpoints to logical screen coords
   bool decodeSwipe(int& sx, int& sy, int& ex, int& ey) const;
-#if FREEINK_CAP_TOUCH
   bool wasPowerConfirmClick() const;
-#endif
   void rememberTouchHeldTime() const;
   // Bitmask of HalGPIO button indices, not of Button values -- see pressedRawButtons().
   uint16_t pressedRawButtons() const;
@@ -283,6 +285,8 @@ class MappedInputManager {
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
   mutable bool powerSingleClickFrame = false;
+  // Power click mapped to Back (PWR_BACK); reported as Button::Back.
+  mutable bool powerBackFrame = false;
   mutable bool powerSleepFrame = false;
   mutable bool deferredPowerSleepFrame = false;
   mutable uint8_t powerClickAction = 0;  // SHORT_PWRBTN value classified this frame

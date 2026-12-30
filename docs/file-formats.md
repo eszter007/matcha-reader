@@ -143,6 +143,9 @@ when the memory runs out or a card read fails.
 
 ## `section.bin`
 
+CSS cache version 37: `auto` for an image's `width` or `height` is stored as length unit 6, so it replaces the size set
+by a less specific rule. The record layout is the same. Older CSS caches and their sections are rebuilt.
+
 ### Version 150 (fork numbering)
 
 No change to the records. Each footnote is stored on the page its reference is drawn on. Before, words hyphenated
