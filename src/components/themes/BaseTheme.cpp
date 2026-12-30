@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <string>
 
 #include "I18n.h"
@@ -1188,15 +1189,14 @@ Rect BaseTheme::drawPopup(const GfxRenderer& renderer, const char* message) cons
   return box;
 }
 
-void BaseTheme::paintPopupIn(const GfxRenderer& renderer, const Rect& area, const char* message) const {
+void BaseTheme::paintPopupIn(const GfxRenderer& renderer, const Rect& area, const char* message) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto style = popupTextStyle(metrics);
   const auto lines =
       renderer.wrappedText(UI_12_FONT_ID, message, area.width - metrics.popupMarginX * 2, /*maxLines=*/2, style);
-  int textWidth = 0;
-  for (const auto& line : lines) {
-    textWidth = std::max(textWidth, renderer.getTextWidth(UI_12_FONT_ID, line.c_str(), style));
-  }
+  const int textWidth = std::accumulate(lines.begin(), lines.end(), 0, [&](const int widest, const std::string& line) {
+    return std::max(widest, renderer.getTextWidth(UI_12_FONT_ID, line.c_str(), style));
+  });
   const int lineHeight = renderer.getLineHeight(UI_12_FONT_ID);
   const int w = textWidth + metrics.popupMarginX * 2;
   const int h = static_cast<int>(lines.size()) * lineHeight + metrics.popupMarginY * 2;

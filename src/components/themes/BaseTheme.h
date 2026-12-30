@@ -395,7 +395,7 @@ class BaseTheme {
                                    int anchorX = -1, bool pointUp = false);
   virtual Rect drawPopup(const GfxRenderer& renderer, const char* message) const;
   // The same popup centred in `area`, on up to two lines. Framebuffer only: the caller refreshes.
-  void paintPopupIn(const GfxRenderer& renderer, const Rect& area, const char* message) const;
+  static void paintPopupIn(const GfxRenderer& renderer, const Rect& area, const char* message);
   // drawPopup() over a page shown with gray levels. A fast refresh drives only pixels whose
   // black/white value changes, which would leave the page's gray edges visible in the popup, so
   // its area is shown inverted first: one more fast refresh that moves every pixel there.
