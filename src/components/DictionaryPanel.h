@@ -42,7 +42,7 @@ Layout compute(const GfxRenderer& renderer);
 Layout draw(const GfxRenderer& renderer, const char* headword, const char* dictName, const char* counter,
             const char* kind = nullptr, bool addButton = false, bool saved = false);
 
-// A small popup centred on the panel body, drawn after the body. It stays inside the panel, so
+// The theme's popup centred on the panel body, drawn after the body. It stays inside the panel, so
 // the panel's next redraw removes it without touching the page around it.
 void drawPopup(const GfxRenderer& renderer, const Layout& layout, const char* text);
 
