@@ -11,6 +11,7 @@
 
 #include "ReadingStatsStore.h"
 #include "stats/PendingSessions.h"
+#include "sync/ReadingSessionLog.h"
 #include "test/ScopedTempDir.h"
 #include "util/StatsDay.h"
 
@@ -28,6 +29,15 @@ bool clockCorrection(int64_t& deltaSecs, int64_t& of) {
 }
 void clearClockCorrection() { correctedPeriod = 0; }
 }  // namespace trustedtime
+
+namespace {
+int64_t loggedCorrection = 0;
+bool logWritable = true;
+}  // namespace
+bool readingSessionLog::recordClockCorrection(const int64_t of, int64_t) {
+  if (logWritable) loggedCorrection = of;
+  return logWritable;
+}
 
 namespace statsday {
 void localDate(const time_t t, tm& out) { localtime_r(&t, &out); }
@@ -80,6 +90,20 @@ TEST_F(PendingSessionsTest, WritesWhatNeedNotWait) {
   EXPECT_EQ(minutesOnceNothingWaits(), 17u);
   EXPECT_FALSE(std::filesystem::exists(path));
   EXPECT_FALSE(std::filesystem::exists(temp));
+}
+
+// The session log needs the correction after it is forgotten here.
+TEST_F(PendingSessionsTest, CorrectionGoesToTheSessionLogFirst) {
+  period = 0;
+  correctedPeriod = 5;
+  logWritable = false;
+  pendingsessions::flush();
+  EXPECT_EQ(correctedPeriod, 5);
+
+  logWritable = true;
+  pendingsessions::flush();
+  EXPECT_EQ(loggedCorrection, 5);
+  EXPECT_EQ(correctedPeriod, 0);
 }
 
 TEST_F(PendingSessionsTest, FailedReplaceKeepsTheWaitingSession) {

@@ -27,6 +27,8 @@
 #include "PageUploads.h"
 #include "PendingSessions.h"
 #include "ProgressChangesParser.h"
+#include "sync/ReadingSessionLog.h"
+#include "sync/SyncEngine.h"
 #include "util/RemoteProgress.h"
 #include "util/StatsDay.h"
 #include "util/SyncedPosition.h"
@@ -137,18 +139,8 @@ std::string urlEncode(const std::string& v) {
 }
 
 // Minutes UTC is ahead of local time, as JS getTimezoneOffset() gives it: the server's `tz`.
-int utcOffsetMinutes() {
-  const time_t now = time(nullptr);
-  tm local{};
-  tm utc{};
-  localtime_r(&now, &local);
-  gmtime_r(&now, &utc);
-  const int32_t days = statsSync::daysSince2000(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday) -
-                       statsSync::daysSince2000(utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
-  // A later day start moves the server's day boundary with it, as if the zone were that much further west.
-  return -((days * 24 + local.tm_hour - utc.tm_hour) * 60 + local.tm_min - utc.tm_min) +
-         statsday::startOffsetSeconds() / 60;
-}
+// A later day start moves the server's day boundary with it, as if the zone were that much further west.
+int serverTimezone() { return statsday::startOffsetSeconds() / 60 - statsday::utcOffsetMinutes(time(nullptr)); }
 
 // The account's numbers as the server's Stats page counts them, every device and every source, for
 // Insights' "All devices" view. Display only: never merged into this reader's stats. Best effort: on
@@ -166,7 +158,7 @@ void downloadOverview(freeink::SecureHttpClient& http, const std::vector<Account
   static_assert(sizeof(StatsDigest::history) * 8 >= 730, "history too small");
   char path[96];
   snprintf(path, sizeof(path), "/api/v1/stats/overview?tz=%d&days=730&group_by=language&week_start=1",
-           utcOffsetMinutes());
+           serverTimezone());
   if (!parser || !begin(http, path)) return;
   const int status = http.sendRequest("GET", nullptr, 0, [&](const uint8_t* data, const size_t length) {
     parser->feed(reinterpret_cast<const char*>(data), length);
@@ -290,7 +282,7 @@ void downloadActivity(freeink::SecureHttpClient& http, const std::vector<Activit
         if (it == c.books->end()) return true;  // not one asked about
         return c.writer->addBook({it->nameHash, localDate(startedAt), localDate(finishedAt)}, days, dayCount);
       }};
-  const int tz = utcOffsetMinutes();
+  const int tz = serverTimezone();
   int saved = 0;
   for (size_t from = 0; from < books.size(); from += ACTIVITY_BOOKS_PER_REQUEST) {
     std::string path = "/api/v1/stats/activity/books?tz=" + std::to_string(tz) + "&documents=";
@@ -390,16 +382,6 @@ struct BookCursor {
   size_t day = 0;
 };
 
-// The hash progress sync uses for this book.
-// A manga folder has no file to hash by content, so it goes by its title, as progress sync does.
-std::string documentHashFor(const std::string& path) {
-  if (KOREADER_STORE.getMatchMethod() == DocumentMatchMethod::BINARY) {
-    std::string hash = KOReaderDocumentId::calculate(path);
-    if (!hash.empty() || !manga::MangaBook::isMangaFolder(path)) return hash;
-  }
-  return KOReaderDocumentId::calculateFromFilename(path);
-}
-
 // A deleted book, or a folder that is not a manga, has no document hash and is skipped. Any other
 // failure is a read error that the next sync retries.
 bool unidentifiable(const std::string& path) {
@@ -424,7 +406,7 @@ bool buildBatch(const std::vector<PendingBook>& books, BookCursor& at, const int
   docs = 0;
   while (at.book < books.size() && items < static_cast<int>(statsSync::ITEMS_PER_UPLOAD)) {
     const PendingBook& book = books[at.book];
-    const std::string hash = book.path == openPath ? openHash : documentHashFor(book.path);
+    const std::string hash = book.path == openPath ? openHash : syncEngine::documentId(book.path);
     if (hash.empty()) {
       if (!unidentifiable(book.path)) {
         LOG_ERR("STATS", "No document hash for %s", book.path.c_str());
@@ -521,7 +503,7 @@ std::vector<PageBook> booksWithNewPages(const std::vector<PendingBook>& books, c
       continue;
     }
     if (stats.getPages() == 0 || stats.getDays().empty()) continue;
-    const std::string hash = book.path == openPath ? openHash : documentHashFor(book.path);
+    const std::string hash = book.path == openPath ? openHash : syncEngine::documentId(book.path);
     if (hash.empty() && !unidentifiable(book.path)) heldFrom = std::min(heldFrom, book.lastReadDay);
     if (hash.size() != 32 || !pages.pending(stats.getPagesId(), stats.getPages())) continue;
     const auto same = std::find_if(out.begin(), out.end(), [&](const PageBook& b) { return hash == b.hash; });
@@ -599,9 +581,9 @@ bool preparePages(freeink::SecureHttpClient& http, PageUploads& pages, const uin
   }
   return !changed || pages.save();
 }
-}  // namespace
 
-bool statsSync::run(const std::string& bookPath, const std::string& documentHash, const bool uploadOnly) {
+bool uploadStats(const std::string& bookPath, const std::string& documentHash, const bool uploadOnly) {
+  using namespace statsSync;
   tm local{};
   if (!ready(local)) return false;
   pendingsessions::flush();  // a sync just measured the clock: their days are known now
@@ -820,6 +802,16 @@ bool statsSync::run(const std::string& bookPath, const std::string& documentHash
   if (pagesReady && pages.changed()) pages.save();
   if (ok) LOG_INF("STATS", "Reading stats uploaded");
   return ok;
+}
+}  // namespace
+
+bool statsSync::run(const std::string& bookPath, const std::string& documentHash, const bool uploadOnly) {
+  const bool uploaded = uploadStats(bookPath, documentHash, uploadOnly);
+  if (uploadOnly && !uploaded) return false;  // before sleep, no second wait for a server that does not answer
+  // Afterwards, when the lists and the connection of the stats upload have left the heap.
+  tm local{};
+  if (ready(local) && !readingSessionLog::upload(uploadOnly)) LOG_ERR("STATS", "Reading sessions not uploaded");
+  return uploaded;
 }
 
 bool statsSync::download() {

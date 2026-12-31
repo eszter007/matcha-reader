@@ -1,5 +1,7 @@
 #pragma once
 
+#include <TrustedTime.h>
+
 #include <cstdint>
 
 // Reading sessions recorded while the clock is only an estimate (a board without an RTC after a
@@ -17,5 +19,10 @@ bool add(int64_t epoch, uint16_t minutes, const char* bookPath, const char* lang
 void flush();
 
 constexpr int64_t MAX_WAIT_DAYS = 14;
+
+// True while a session stamped at `epoch` by the estimated clock of `period` waits for the sync that measures it.
+inline bool waitsForClock(const int64_t period, const int64_t epoch, const int64_t now) {
+  return period == trustedtime::estimatePeriod() && now - epoch < MAX_WAIT_DAYS * 86400;
+}
 
 }  // namespace pendingsessions

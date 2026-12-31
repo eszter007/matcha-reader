@@ -680,7 +680,10 @@ bool EpubReaderActivity::launchKOReaderSync(const bool withClockAndInsights) {
     if (!pluginListening) return false;
   }
 
-  flushReaderSession();
+  {
+    RenderLock sessionLock(*this);  // a page still being drawn adds its time to the session
+    flushReaderSession();
+  }
 
   // Without a KOReader server the sync activity only brings the device online
   // and drains that outbox; a failed join exits back to the reader with the

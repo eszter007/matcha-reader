@@ -14,6 +14,7 @@
 
 #include "BookStats.h"
 #include "ReadingStatsStore.h"
+#include "sync/ReadingSessionLog.h"
 #include "util/StatsDay.h"
 
 namespace pendingsessions {
@@ -134,13 +135,14 @@ void flush() {
   int64_t delta = 0;
   int64_t correctedPeriod = 0;
   const bool hasCorrection = trustedtime::clockCorrection(delta, correctedPeriod);
+  // The session log needs it too, for the sessions uploaded after it is forgotten here.
+  if (hasCorrection && !readingSessionLog::recordClockCorrection(correctedPeriod, delta)) return;
   const std::string path = pendingPath();
   finishRewrite();
   if (!Storage.exists(path.c_str())) {
     if (hasCorrection) trustedtime::clearClockCorrection();
     return;
   }
-  const int64_t currentPeriod = trustedtime::estimatePeriod();
   const auto now = static_cast<int64_t>(time(nullptr));
 
   HalFile in;
@@ -156,7 +158,7 @@ void flush() {
   while (readSession(in, s)) {
     const bool corrected = hasCorrection && s.period == correctedPeriod;
     // Uncorrected sessions of the current period wait for the sync that measures it.
-    const bool waiting = !corrected && s.period == currentPeriod && now - s.epoch < MAX_WAIT_DAYS * 86400;
+    const bool waiting = !corrected && waitsForClock(s.period, s.epoch, now);
     if (!waiting && commit(s, s.epoch + (corrected ? delta : 0))) {
       written++;
       continue;

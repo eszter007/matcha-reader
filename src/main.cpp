@@ -45,6 +45,7 @@
 #include "activities/ActivityManager.h"
 #include "components/UITheme.h"
 #include "stats/PendingSessions.h"
+#include "sync/ReadingSessionLog.h"
 #include "util/ButtonNavigator.h"
 #include "util/NightLight.h"
 #include "util/PluginEvents.h"
@@ -264,6 +265,7 @@ static void loadSettingsAndStores() {
   // Restore the monotonic clock floor before anything reads time() (event
   // timestamps, loan-expiry checks).
   trustedtime::init(clockWasLost && !rtcSetClock);
+  readingSessionLog::recoverOpenSession();  // before flush(), which logs the clock correction for it
   pendingsessions::flush();
   pageturner::begin();
 }

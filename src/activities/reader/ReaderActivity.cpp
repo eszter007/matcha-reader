@@ -65,6 +65,7 @@ void ReaderActivity::noteRemoteTurn(const bool forward, const bool skip) {
   pageTurned.store(true, std::memory_order_release);
   if (forward && !skip) pendingReading.pages.fetch_add(1, std::memory_order_relaxed);
   noteForwardPages(forward && !skip ? 1 : 0);
+  sessionReporter.noteTurn(forward, !skip);
 }
 
 void ReaderActivity::noteForwardPages(const uint32_t pages) {
@@ -248,7 +249,7 @@ void ReaderActivity::restoreReaderFonts() {
 }
 
 void ReaderActivity::flushReaderSession() {
-  sessionReporter.flush(bookPath, sessionDocumentPath());
+  sessionReporter.flush(bookPath, sessionDocumentPath(), getBookTitle());
   const std::string pacePath = paceFilePath();
   if (!pacePath.empty()) readingPace.save(pacePath);
 }
@@ -267,6 +268,7 @@ void ReaderActivity::loop() {
   // write it defers (APP_STATE + Recent Books) belongs on the loop task, not the render task.
   rememberBookOnceRendered();
   countSessionIfEarned(true);
+  if (sessionReporter.checkpointDue()) sessionReporter.checkpoint(bookPath, getBookTitle());
   // Once per open, after the first page is up; enterPercent is this reader's own saved progress.
   if (!syncedPositionOffered && pageRendered.load(std::memory_order_acquire) && !isAtEndOfBook()) {
     syncedPositionOffered = true;

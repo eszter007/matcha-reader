@@ -956,7 +956,7 @@ All settings live in **Settings → Connectivity → CrossPoint Sync**. Two of t
 - **KoSync**: Standard KOReader sync servers, e.g. `sync.koreader.rocks` or a self-hosted `koreader/kosync`. Sends only the standard KOReader data.
 - **Other**: Custom servers that support the extra CrossPoint data. With **Send Document Metadata** on, it can also send the ISBN, ASIN, series name and series number.
 
-**Send Document Metadata** controls your privacy. Turn it off to sync only your position, without the book's title, author, ISBN/ASIN or series.
+**Send Document Metadata** decides whether your position is sent with the book's title, author, ISBN/ASIN and series. It does not stop the upload of bookmarks, insights and reading sessions. To send only the standard KOReader data, set the server type to **KoSync**.
 
 Your password is typed in plain. The device turns it into the coded form (an MD5 hash) that sync servers expect.
 
@@ -1084,7 +1084,14 @@ For a shortcut, set **Settings → Controls → Front buttons → Menu long pres
 
 With the server type set to **CrossPoint** or **Other**, **Sync Progress** in an EPUB also syncs the book's bookmarks, if the server offers it. Each bookmark's position, text excerpt and name are uploaded, so a bookmark added, renamed or deleted on one device shows on your other devices after they sync. If the server does not offer it, or this step fails, your progress still syncs.
 
-**Sync On Sleep** is off by default. When it is on and you put the device to sleep from an EPUB, the device joins a saved WiFi network that is in range, preferring the last one you used, if the battery is at least 20%. After the sleep screen appears it syncs that book: clippings if turned on, bookmarks and your position. Your position is uploaded only when the server is not further ahead; a position further ahead on the server waits for a manual **Sync Progress**. With the CrossPoint server it also uploads your reading insights, as **Sync Progress** does (see below), so the CrossPoint app shows today's reading. It does not download insights or other devices' positions; **Sync Progress** still does that. Going to sleep takes a few seconds longer, more the first time insights are sent, and uses more battery. If no saved network can be joined, the device just sleeps. A BOOX Picco plugged into USB skips the sync.
+**Reading sessions.** The device writes each reading session to `/.crosspoint/reading_sessions.jsonl` on the SD card, in all book types and also without a sync account. A session is one stretch of reading with at least one page turned forward and at least 10 seconds of reading. Closing the book, sleep and **Sync Progress** end a session, so this number can differ from **Sessions** in the book's insights. While you read, the device saves the open session every few minutes, so a crash or an empty battery costs you only the last minutes. The file is never shortened. Every sync that sends your insights uploads the sessions the server does not have yet, up to 200 at a time (20 with **Sync On Sleep** or the server type **Other**), so the CrossPoint app can show when and how long you read. With the server type set to **Other**, every sync of an EPUB uploads them if the server supports CrossPoint bookmark sync. With **KoSync** they are never uploaded. The upload has the book's id, start time, reading time, time zone, when your reading day starts, and an id with this device's hardware address. The book's title and path are not part of this upload. Two cases wait:
+
+- If **Day starts at** is not midnight, reading before that time counts towards the day before. A CrossPoint sync server that does not support this yet would count it on two days, so these sessions wait on the card and are sent after the server is updated. Your reading time per day is sent as before.
+- If the device lost its clock, sessions wait until the next clock sync and then get the corrected time. After 14 days, or if the clock is lost again first, they are sent with the estimated time.
+
+While the clock has never been set, no sessions are saved. See [Syncing the Clock](#syncing-the-clock).
+
+**Sync On Sleep** is off by default. When it is on and you put the device to sleep from an EPUB, the device joins a saved WiFi network that is in range, preferring the last one you used, if the battery is at least 20%. After the sleep screen appears it syncs that book: clippings if turned on, bookmarks and your position. Your position is uploaded only when the server is not further ahead; a position further ahead on the server waits for a manual **Sync Progress**. With the CrossPoint server it also uploads your reading insights and reading sessions, as **Sync Progress** does (see below), so the CrossPoint app shows today's reading. It does not download insights or other devices' positions; **Sync Progress** still does that. Going to sleep takes a few seconds longer, more the first time insights are sent, and uses more battery. If no saved network can be joined, the device just sleeps. A BOOX Picco plugged into USB skips the sync.
 
 With the CrossPoint sync server, **Sync Progress** also uploads your reading insights: minutes per day, total time, books finished and your longest streak, plus each book's reading time, sessions, pages turned and finished status (as the finish date it sends the day on the end-of-book stamp, or your last reading day for books finished before that day was saved). The CrossPoint app then shows your measured reading time, overall and per book. **Sync Progress** also sends how much of your reading fell in the morning, afternoon, evening and night, so the app's time-of-day chart fills up from the first time you read after installing this version. **Sync Progress** also sends how many pages you turned, in total and per book. The reader itself does not show this number. Counting starts when you install this version. Every page turned forward counts, in all book types, whether you use buttons, touch, tilt, auto page turn or a remote. In manga, each step to the next panel counts as a page. Turning back, skipping with a long press and jumping (**Go to %**, bookmarks, the chapter list) do not count. Insights are only sent once the clock is set (see [Syncing the Clock](#syncing-the-clock)). The first sync sends up to two years of history and the insights of every book in your reading insights, so it takes longer than usual; later syncs only send the days and books read since. If the upload fails, your progress still syncs and the next sync picks up where it stopped. Your insights then live on the server too, so switching to another reader or resetting this one loses nothing: the CrossPoint app keeps showing your whole history, and **Refresh Insights** brings your daily reading time back to the device (see [Syncing Insights Between Devices](#74-syncing-insights-between-devices)). Dictionary lookups and saved sentences are not synced. All CrossPoint readers on one account count as one device. Ordinary KOSync servers get no insights.
 
@@ -2234,7 +2241,7 @@ sets the clock first; without a sync account it only sets the clock.
 The same sync uploads the reading position of every EPUB you opened on this device, one book after another; the screen
 shows **Sync Progress** and a count such as "3/12 books". A position the server already has further ahead is never
 overwritten; open that book and choose **Sync Progress** to decide. This part works with any KOSync account, also
-without the CrossPoint sync server, and then only the positions sync.
+without the CrossPoint sync server. The insights do not sync then.
 
 What comes back is what any CrossPoint reader on your account uploaded:
 
@@ -2330,7 +2337,8 @@ set as Back) together with the Power button. The device starts on the Home scree
 book. If a book crashes while opening, the next start goes to Home on its own.
 
 **Broken cache or settings:** delete the `.crosspoint` folder on the SD card. This also removes your reading
-positions, saved Wi-Fi networks and settings. Your reading insights are kept. To lose less, delete only part of it:
+positions, saved Wi-Fi networks and settings. Your reading insights are kept, but the list of reading
+sessions (`reading_sessions.jsonl`) is deleted: copy that file first if you want to keep it. To lose less, delete only part of it:
 `settings.json` resets your settings, `state.json` resets what the device remembers between restarts, and the
 `epub_*` folders hold each book's unpacked text, prepared pages and reading position. A book's folder name
 includes its file size and date, so copying a changed file over a book starts that book fresh. Folders made by
