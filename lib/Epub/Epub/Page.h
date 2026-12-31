@@ -1,5 +1,5 @@
 #pragma once
-#include <HalStorage.h>
+#include <BufferedFile.h>
 
 #include <algorithm>
 #include <cstring>
@@ -28,7 +28,8 @@ class PageElement {
   explicit PageElement(const int16_t xPos, const int16_t yPos) : xPos(xPos), yPos(yPos) {}
   virtual ~PageElement() = default;
   virtual void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) = 0;
-  virtual bool serialize(HalFile& file) = 0;
+  // Write errors are reported by the writer's flush(), not by the return value.
+  virtual bool serialize(serialization::BufferedFileWriter& file) = 0;
   virtual PageElementTag getTag() const = 0;  // Add type identification
 };
 
@@ -41,7 +42,7 @@ class PageLine final : public PageElement {
       : PageElement(xPos, yPos), block(std::move(block)) {}
   const TextBlock* getBlock() const { return block.get(); }
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
-  bool serialize(HalFile& file) override;
+  bool serialize(serialization::BufferedFileWriter& file) override;
   PageElementTag getTag() const override { return TAG_PageLine; }
   static std::unique_ptr<PageLine> deserialize(HalFile& file, bool* lowMemory = nullptr);
 };
@@ -54,7 +55,7 @@ class PageImage final : public PageElement {
   PageImage(std::unique_ptr<ImageBlock> block, const int16_t xPos, const int16_t yPos)
       : PageElement(xPos, yPos), imageBlock(std::move(block)) {}
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
-  bool serialize(HalFile& file) override;
+  bool serialize(serialization::BufferedFileWriter& file) override;
   PageElementTag getTag() const override { return TAG_PageImage; }
   static std::unique_ptr<PageImage> deserialize(HalFile& file, bool* lowMemory = nullptr);
   const ImageBlock& getImageBlock() const { return *imageBlock; }
@@ -69,7 +70,7 @@ class PageHorizontalRule final : public PageElement {
       : PageElement(xPos, yPos), width(width), thickness(thickness) {}
 
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
-  bool serialize(HalFile& file) override;
+  bool serialize(serialization::BufferedFileWriter& file) override;
   PageElementTag getTag() const override { return TAG_PageHorizontalRule; }
   static std::unique_ptr<PageHorizontalRule> deserialize(HalFile& file, bool* lowMemory = nullptr);
 };
@@ -105,7 +106,7 @@ class PageBox final : public PageElement {
   void extendHeight(const int16_t extraPixels) { height = static_cast<int16_t>(height + extraPixels); }
 
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
-  bool serialize(HalFile& file) override;
+  bool serialize(serialization::BufferedFileWriter& file) override;
   PageElementTag getTag() const override { return TAG_PageBox; }
   int16_t getWidth() const { return width; }
   static std::unique_ptr<PageBox> deserialize(HalFile& file, bool* lowMemory = nullptr);
@@ -159,7 +160,7 @@ class Page {
   void renderGuidelines(const GfxRenderer& renderer, int fontId, int xOffset, int yOffset, int bodyWidth,
                         bool skipRuby = false) const;
   void renderImages(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) const;
-  bool serialize(HalFile& file) const;
+  bool serialize(HalFile& sectionFile) const;
   // lowMemory is set when the page is null for lack of memory, so what the file holds may be fine.
   static std::unique_ptr<Page> deserialize(HalFile& file, bool* lowMemory = nullptr);
 

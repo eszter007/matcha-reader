@@ -21,22 +21,22 @@ page 0 paragraph=4 item=0 text=0
     ¶14:Text@180+4  77:under@185+5  147:the@191+3  187:second@195+6  292:heading.@202+8
   style serif16 left
   line 0,352
-    ¶16:Larger,@211+7/b  161:not@219+3/b  225:bold@223+4/b
+    ¶16:Larger,@211+7  146:not@219+3  204:bold@223+4
   style reader justify?
   line 0,396
     ¶14:Text@228+4  77:under@233+5  147:the@239+3  187:third.@243+6
   style serif16 right
   line 0,435
-    ¶41:Right@250+5/b  144:aligned,@256+8/b  298:part@265+4/b  368:bold@270+4/b
+    ¶26:Right@250+5  119:aligned,@256+8  255:part@265+4/b  325:bold@270+4  396:and@275+3
   line 0,479
-    218:and@275+3/b  278:part@279+4/bi  344:italic@284+6/bi
+    298:part@279+4/i  356:italic@284+6/i
   style reader justify?
   line 0,523
     ¶14:Running@291+7  133:text@299+4
 page 1 paragraph=4 item=0 text=303
   style serif16 left
   line 0,0
-    ¶16:straight@303+8/b  165:into@312+4/b  246:a@317+1/b  272:heading@319+7/b
+    ¶16:straight@303+8  147:into@312+4  221:a@317+1  245:heading@319+7
   style reader justify?
   line 0,44
     ¶14:and@326+3  60:out@330+3  107:of@334+2  150:it.@337+3

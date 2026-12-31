@@ -143,6 +143,15 @@ when the memory runs out or a card read fails.
 
 ## `section.bin`
 
+### Version 151 (fork numbering)
+
+No change to the records. Headings follow the `font-weight` of the book's CSS and are bold when it sets none. The weight
+of a block also applies to the blocks inside it. Cached pages are rebuilt.
+
+CSS cache version 38: a `font-weight` above 500 is stored as bold. Before, it was 700 and above in rules and 600 and
+above in `@font-face`. Unknown values and numbers outside 1 to 1000 are ignored. The record layout is the same. Older
+CSS caches and their sections are rebuilt.
+
 CSS cache version 37: `auto` for an image's `width` or `height` is stored as length unit 6, so it replaces the size set
 by a less specific rule. The record layout is the same. Older CSS caches and their sections are rebuilt.
 

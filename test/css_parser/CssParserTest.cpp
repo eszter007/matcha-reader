@@ -855,3 +855,17 @@ TEST_F(CssParserTest, AutoWidthKeepsTheMaxWidthOfItsRule) {
   }
   EXPECT_FALSE(CssParser::parseInlineStyle("max-width: auto").defined.imageWidth);
 }
+
+TEST(CssParserFontWeight, FollowsCssMatchingWithTwoFaces) {
+  const auto style = [](const char* css) { return CssParser::parseInlineStyle(css); };
+  EXPECT_EQ(style("font-weight: 500").fontWeight, CssFontWeight::Normal);
+  EXPECT_EQ(style("font-weight: 600").fontWeight, CssFontWeight::Bold);
+  EXPECT_EQ(style("font-weight: 1000").fontWeight, CssFontWeight::Bold);
+  EXPECT_EQ(style("font-weight: unset").fontWeight, CssFontWeight::Inherit);
+  EXPECT_EQ(style("font-weight: bold; font-weight: 400.0").fontWeight, CssFontWeight::Normal);
+  EXPECT_FALSE(style("font-weight: var(--weight)").hasFontWeight());
+  EXPECT_FALSE(style("font-weight: 0").hasFontWeight());
+  EXPECT_EQ(style("font-weight: bold; font-weight: var(--weight)").fontWeight, CssFontWeight::Bold);
+  EXPECT_EQ(style("font-weight: bold; font-weight: -1").fontWeight, CssFontWeight::Bold);
+  EXPECT_EQ(style("font-weight: normal; font-weight: 1001").fontWeight, CssFontWeight::Normal);
+}

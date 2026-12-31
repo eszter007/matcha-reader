@@ -642,7 +642,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int baseFontId, const 
   flushDecorations();
 }
 
-bool TextBlock::serialize(HalFile& file) const {
+bool TextBlock::serialize(serialization::BufferedFileWriter& file) const {
   if (!isValid) {
     LOG_ERR("TXB", "Serialization failed: invalid block");
     return false;
@@ -663,10 +663,7 @@ bool TextBlock::serialize(HalFile& file) const {
   }
   if (numWords > 0) {
     const size_t size = arenaSize(numWords, focusPresent, fontsPresent, textBytes, displayPresent, displayBytes);
-    if (file.write(arena.get(), size) != size) {
-      LOG_ERR("TXB", "Serialization failed: arena write (%u bytes)", static_cast<uint32_t>(size));
-      return false;
-    }
+    file.write(arena.get(), size);
   }
 
   // Ruby text data

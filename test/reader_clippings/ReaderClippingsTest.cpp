@@ -16,7 +16,7 @@
 
 // Page.cpp also draws images; these tests have none.
 void ImageBlock::render(GfxRenderer&, int, int) {}
-bool ImageBlock::serialize(HalFile&) { return false; }
+bool ImageBlock::serialize(serialization::BufferedFileWriter&) { return false; }
 std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile&, bool*) { return nullptr; }
 
 namespace {

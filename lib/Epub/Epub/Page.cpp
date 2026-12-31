@@ -16,6 +16,10 @@
 
 namespace {
 
+// Pages start mid-sector, so a buffer of 1 KB or less holds at most one whole sector and SdFat would still
+// write sector by sector.
+constexpr size_t PAGE_WRITE_BUFFER_SIZE = 2048;
+
 // GfxRenderer::drawLine's width stacks lines downward, so a vertical edge is drawn as parallel
 // lines instead, thickening to the right just as a horizontal one thickens downward.
 void drawPatternedLine(GfxRenderer& renderer, const int x1, const int y1, const int x2, const int y2,
@@ -65,7 +69,7 @@ void PageLine::render(GfxRenderer& renderer, const int fontId, const int xOffset
   block->render(renderer, fontId, xPos + xOffset, yPos + yOffset);
 }
 
-bool PageLine::serialize(HalFile& file) {
+bool PageLine::serialize(serialization::BufferedFileWriter& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
 
@@ -98,7 +102,7 @@ void PageImage::render(GfxRenderer& renderer, const int fontId, const int xOffse
   imageBlock->render(renderer, xPos + xOffset, yPos + yOffset);
 }
 
-bool PageImage::serialize(HalFile& file) {
+bool PageImage::serialize(serialization::BufferedFileWriter& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
 
@@ -187,7 +191,7 @@ void PageBox::render(GfxRenderer& renderer, const int fontId, const int xOffset,
   }
 }
 
-bool PageBox::serialize(HalFile& file) {
+bool PageBox::serialize(serialization::BufferedFileWriter& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
   serialization::writePod(file, width);
@@ -224,7 +228,7 @@ std::unique_ptr<PageBox> PageBox::deserialize(HalFile& file, bool* const lowMemo
   return box;
 }
 
-bool PageHorizontalRule::serialize(HalFile& file) {
+bool PageHorizontalRule::serialize(serialization::BufferedFileWriter& file) {
   serialization::writePod(file, xPos);
   serialization::writePod(file, yPos);
   serialization::writePod(file, width);
@@ -296,7 +300,8 @@ void Page::renderImages(GfxRenderer& renderer, const int fontId, const int xOffs
                              [](const PageElement& element) { return element.getTag() == TAG_PageImage; });
 }
 
-bool Page::serialize(HalFile& file) const {
+bool Page::serialize(HalFile& sectionFile) const {
+  serialization::BufferedFileWriter file(sectionFile, PAGE_WRITE_BUFFER_SIZE);
   const uint16_t count = elements.size();
   serialization::writePod(file, count);
 
@@ -314,20 +319,15 @@ bool Page::serialize(HalFile& file) const {
   serialization::writePod(file, fnCount);
   for (uint16_t i = 0; i < fnCount; i++) {
     const auto& fn = footnotes[i];
-    if (file.write(fn.number, sizeof(fn.number)) != sizeof(fn.number) || !writeFootnoteHref(file, fn.href)) {
-      LOG_ERR("PGE", "Failed to write footnote");
-      return false;
-    }
+    file.write(fn.number, sizeof(fn.number));
+    writeFootnoteHref(file, fn.href);
   }
 
   const uint16_t linkCount = std::min<uint16_t>(links.size(), MAX_LINKS_PER_PAGE);
   serialization::writePod(file, linkCount);
   for (uint16_t i = 0; i < linkCount; i++) {
     const auto& link = links[i];
-    if (file.write(link.href, sizeof(link.href)) != sizeof(link.href)) {
-      LOG_ERR("PGE", "Failed to write link %u", i);
-      return false;
-    }
+    file.write(link.href, sizeof(link.href));
     serialization::writePod(file, link.x);
     serialization::writePod(file, link.y);
     serialization::writePod(file, link.width);
@@ -335,6 +335,10 @@ bool Page::serialize(HalFile& file) const {
     serialization::writePod(file, static_cast<uint8_t>(link.note));
   }
 
+  if (!file.flush()) {
+    LOG_ERR("PGE", "Failed to write page");
+    return false;
+  }
   return true;
 }
 
