@@ -1,6 +1,6 @@
 #pragma once
 
-#include <HalStorage.h>
+#include <BufferedFile.h>
 
 #include <algorithm>
 #include <cstring>
@@ -12,16 +12,15 @@
 // Both helpers work in 32-byte chunks rather than on a FOOTNOTE_HREF_LEN stack buffer.
 // Kept out of FootnoteEntry.h so the plain data type stays free of the HAL, which the
 // host test build has no implementation of.
-inline bool writeFootnoteHref(HalFile& f, const std::string& href) {
+inline void writeFootnoteHref(serialization::BufferedFileWriter& f, const std::string& href) {
   const size_t len = std::min(href.size(), static_cast<size_t>(FOOTNOTE_HREF_LEN - 1));
-  if (len > 0 && f.write(href.data(), len) != len) return false;
+  f.write(href.data(), len);
   char zeros[32] = {};
   for (size_t left = FOOTNOTE_HREF_LEN - len; left > 0;) {
     const size_t n = std::min(left, sizeof(zeros));
-    if (f.write(zeros, n) != n) return false;
+    f.write(zeros, n);
     left -= n;
   }
-  return true;
 }
 
 inline bool readFootnoteHref(HalFile& f, std::string& href) {

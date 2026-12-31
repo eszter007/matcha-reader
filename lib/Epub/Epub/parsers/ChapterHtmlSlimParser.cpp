@@ -239,6 +239,15 @@ void ChapterHtmlSlimParser::pushBlockFontScaleEntry(const CssStyle& cssStyle, co
   inlineStyleStack.push_back(entry);
 }
 
+void ChapterHtmlSlimParser::pushBlockWeightEntry(const CssStyle& cssStyle, const bool isHeading) {
+  if (!cssStyle.hasFontWeight() && !isHeading) return;
+  StyleStackEntry entry;
+  entry.depth = reader_.depth();
+  entry.hasBold = true;
+  entry.bold = !cssStyle.hasFontWeight() || cssStyle.fontWeight == CssFontWeight::Bold;
+  inlineStyleStack.push_back(entry);
+}
+
 // The font a block's font-size is measured against: the publisher font it names or inherits
 // (resident at one size, so sizes scale its glyphs), else the reader font.
 int ChapterHtmlSlimParser::blockBaseFontId(const CssStyle& cssStyle) const {
@@ -2674,7 +2683,7 @@ void ChapterHtmlSlimParser::startHeading(const CssStyle& cssStyle, const float e
   // it was already on. The break is spent by the first block laid out from here on.
   if (cssStyle.pageBreakBefore() == CssPageBreak::Always && !forcedBreakTaken) pendingForcedBreak = true;
   forcedBreakTaken = false;
-  boldUntilDepth = std::min(boldUntilDepth, reader_.depth());
+  pushBlockWeightEntry(cssStyle, true);
   updateEffectiveInlineStyle();
 }
 
@@ -2736,6 +2745,7 @@ void ChapterHtmlSlimParser::startBlock(const char* name, const TagAttributes& ta
   // paragraph, and the stack is what every nested and sibling block inherits from.
   applyDropCap(name, tag.classAttr);
   pushBlockFontScaleEntry(cssStyle, baseFontId);
+  pushBlockWeightEntry(cssStyle, false);
   // Raised only once the previous block has been flushed, as in startHeading().
   if (cssStyle.pageBreakBefore() == CssPageBreak::Always && !forcedBreakTaken) {
     pendingForcedBreak = true;
@@ -3492,7 +3502,7 @@ void ChapterHtmlSlimParser::closeElement(const char* name, const bool leftOut) {
   releaseInlineDropCapIfNotSingleLetter();
 
   // Pop every inline style entry this element pushed: inline elements (b, i, u, span, ...) and a
-  // block's font-size scale, which can share its depth with a table cell's text style.
+  // block's font-size scale and weight, which can share their depth with a table cell's text style.
   bool popped = false;
   while (!inlineStyleStack.empty() && inlineStyleStack.back().depth == reader_.depth()) {
     inlineStyleStack.pop_back();

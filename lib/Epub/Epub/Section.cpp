@@ -297,7 +297,9 @@ namespace {
 // v148: an en, em or full-width space is saved as the reader font's spaces, and a line can end in a wide one.
 // v149: the lines of a heading are filled one after the other, not made even.
 // v150: a footnote is stored on the page its reference is drawn on, also after hyphenated words.
-constexpr uint8_t SECTION_FILE_VERSION = 150;
+// v151: headings follow the font weight of the book's CSS, and a block's weight is inherited by the blocks inside it.
+//       Binary layout unchanged.
+constexpr uint8_t SECTION_FILE_VERSION = 151;
 // The first byte of the file. Up to v140 it held the version, or 282 minus the version for a stopped build, which took
 // every value but these three: a file of that time is never read as one of these.
 // Cut off: patched to one of the others as the last step of a build, so an unfinished file is never taken for a whole
@@ -849,21 +851,26 @@ bool Section::commitBuildFile(const uint8_t state, const uint32_t bytesConsumed,
   // of widening the header keeps every HEADER_SIZE-relative seek untouched, and keeps the
   // partial watermark trailer (located from liLutOffset) where loadSectionFile expects it.
   {
-    const uint32_t footnoteTableOffset = static_cast<uint32_t>(file.position());
+    serialization::BufferedFileWriter table(file, 512);
+    const uint32_t footnoteTableOffset = static_cast<uint32_t>(table.position());
     const auto& sectionFootnotes = build_->parser->getSectionFootnotes();
     uint16_t footnoteCount = 0;
     for (const auto& [pageIdx, fn] : sectionFootnotes) {
       (void)fn;
       if (!asPartial || pageIdx < builtPageCount_) footnoteCount++;
     }
-    serialization::writePod(file, footnoteCount);
+    serialization::writePod(table, footnoteCount);
     for (const auto& [pageIdx, fn] : sectionFootnotes) {
       if (asPartial && pageIdx >= builtPageCount_) continue;
-      serialization::writePod(file, pageIdx);
-      file.write(reinterpret_cast<const uint8_t*>(fn.number), sizeof(fn.number));
-      writeFootnoteHref(file, fn.href);
+      serialization::writePod(table, pageIdx);
+      table.write(fn.number, sizeof(fn.number));
+      writeFootnoteHref(table, fn.href);
     }
-    serialization::writePod(file, footnoteTableOffset);
+    serialization::writePod(table, footnoteTableOffset);
+    if (!table.flush()) {
+      LOG_ERR("SCT", "Failed to write footnote table");
+      return failCommit();
+    }
   }
 
   // Patch header with the built page count and section offsets...

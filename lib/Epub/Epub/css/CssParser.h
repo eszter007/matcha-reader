@@ -96,7 +96,9 @@ class CssParser {
   //      key (94 -> 95 fixed).
   // v37: upstream merge (their v23): `auto` for an image's width or height is stored as CssUnit::Auto, so it replaces
   //      the size of a less specific rule. Framing is unchanged.
-  static constexpr uint8_t CSS_CACHE_VERSION = 37;
+  // v38: upstream merge (their v24): a font-weight above 500 is bold (it was 700 and above, 600 in @font-face), and
+  //      values that are not a weight are left out. Framing is unchanged.
+  static constexpr uint8_t CSS_CACHE_VERSION = 38;
 
   // The stylesheets one chapter links, as indices into the book's stylesheet list. A record from a
   // stylesheet the chapter does not link is skipped on load: an image-page stylesheet's
@@ -466,7 +468,8 @@ class CssParser {
   // Individual property value parsers
   static CssTextAlign interpretAlignment(std::string_view val);
   static CssFontStyle interpretFontStyle(std::string_view val);
-  static CssFontWeight interpretFontWeight(std::string_view val);
+  /** Returns false for unsupported values and leaves out untouched. */
+  static bool tryInterpretFontWeight(std::string_view val, CssFontWeight& out);
   static CssTextDecoration interpretDecoration(std::string_view val);
   static CssTextEmphasis interpretTextEmphasis(std::string_view val);
   static CssListStyleType interpretListStyleType(std::string_view val);

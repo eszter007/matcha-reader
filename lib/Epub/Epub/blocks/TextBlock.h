@@ -1,8 +1,8 @@
 #pragma once
 
+#include <BufferedFile.h>
 #include <EpdFontFamily.h>
 #include <GfxRenderer.h>
-#include <HalStorage.h>
 #include <fontIds.h>
 
 #include <algorithm>
@@ -321,6 +321,6 @@ class TextBlock final : public Block {
   // BlockStyle::resolveFontId(baseFontId), the same id it was measured with.
   void render(const GfxRenderer& renderer, int baseFontId, int x, int y, bool suppressRuby = false) const;
   BlockType getType() override { return TEXT_BLOCK; }
-  bool serialize(HalFile& file) const;
+  bool serialize(serialization::BufferedFileWriter& file) const;
   static std::unique_ptr<TextBlock> deserialize(HalFile& file, bool* lowMemory = nullptr);
 };

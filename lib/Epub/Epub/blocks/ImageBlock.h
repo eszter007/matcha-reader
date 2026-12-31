@@ -1,5 +1,5 @@
 #pragma once
-#include <HalStorage.h>
+#include <BufferedFile.h>
 
 #include <memory>
 #include <string>
@@ -87,7 +87,7 @@ class ImageBlock final : public Block {
                        bool decoderInLentFramebuffer = false) const;
 
   void render(GfxRenderer& renderer, const int x, const int y);
-  bool serialize(HalFile& file);
+  bool serialize(serialization::BufferedFileWriter& file);
   // As Page::deserialize().
   static std::unique_ptr<ImageBlock> deserialize(HalFile& file, bool* lowMemory = nullptr);
 

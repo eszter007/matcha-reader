@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <new>
 #include <set>
@@ -3401,4 +3402,168 @@ TEST_F(ChapterHtmlSlimParserTest, AnchoredTextBeforeOverflowingEmptyBorderedBloc
   ASSERT_TRUE(recorded.has_value());
   EXPECT_EQ(*recorded, 0u);
   EXPECT_NE(pageWords[0].find(" Lead "), std::string::npos);
+}
+
+TEST_F(ChapterPagingTest, HeadingWeightFollowsCss) {
+  makeParser(
+      "body { font-weight: normal; }\n"
+      ".light { font-weight: normal; }\n"
+      ".bold { font-weight: 600; }\n"
+      ".keep { font-weight: inherit; }\n"
+      ".bad { font-weight: 0; }\n");
+  open("body");
+  open("h2", "light");
+  text("light ");
+  open("strong");
+  text("strong");
+  close("strong");
+  close("h2");
+  open("h2");
+  text("default ");
+  open("div");
+  text("nested");
+  close("div");
+  open("div", "light");
+  text("nestedlight");
+  close("div");
+  text("again");
+  close("h2");
+  open("h2", "bold");
+  text("bold ");
+  open("span", "light");
+  text("span");
+  close("span");
+  close("h2");
+  para("invalid", "bad");
+  open("h3", "bad");
+  text("invalidheading");
+  close("h3");
+  open("h3", "keep");
+  text("inherited");
+  close("h3");
+  open("div", "bold");
+  para("inbold");
+  para("inlight", "light");
+  close("div");
+  para("body");
+  close("body");
+  finish();
+  std::map<std::string, bool> bold;
+  for (const auto& page : pageObjects) {
+    for (const auto& element : page->elements) {
+      if (element->getTag() != TAG_PageLine) continue;
+      const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+      for (uint16_t i = 0; i < block.wordCount(); ++i) {
+        bold[block.wordText(i)] = (block.wordStyle(i) & EpdFontFamily::BOLD) != 0;
+      }
+    }
+  }
+  const std::map<std::string, bool> expected = {
+      {"light", false},     {"strong", true}, {"default", true},  {"nested", true},   {"nestedlight", false},
+      {"again", true},      {"bold", true},   {"span", false},    {"invalid", false}, {"invalidheading", true},
+      {"inherited", false}, {"inbold", true}, {"inlight", false}, {"body", false}};
+  EXPECT_EQ(bold, expected);
+}
+
+namespace {
+
+// Larger than the page write buffer, with every record type that follows the lines.
+void fillLargePage(Page& page, const std::string& prefix) {
+  for (int16_t line = 0; line < 60; ++line) {
+    std::vector<std::string> words;
+    std::vector<int16_t> positions;
+    for (int16_t i = 0; i < 12; ++i) {
+      words.push_back(prefix + std::to_string(line * 12 + i));
+      positions.push_back(i * 40);
+    }
+    const std::vector<EpdFontFamily::Style> styles(words.size(), EpdFontFamily::REGULAR);
+    auto block = std::make_unique<TextBlock>(words, positions, styles, std::vector<uint8_t>{}, std::vector<uint16_t>{});
+    page.elements.push_back(std::make_unique<PageLine>(std::move(block), 0, line * 12));
+  }
+  page.addFootnote("1", (prefix + "note").c_str());
+  ASSERT_TRUE(page.addLink((prefix + "link").c_str(), 1, 2, 3, 4));
+}
+
+void expectLargePage(const Page& page, const std::string& prefix) {
+  ASSERT_EQ(page.elements.size(), 60u);
+  for (int line = 0; line < 60; ++line) {
+    const auto& block = *static_cast<const PageLine&>(*page.elements[line]).getBlock();
+    ASSERT_EQ(block.wordCount(), 12);
+    for (int i = 0; i < 12; ++i) EXPECT_EQ(block.wordText(i), prefix + std::to_string(line * 12 + i));
+  }
+  ASSERT_EQ(page.footnotes.size(), 1u);
+  EXPECT_EQ(page.footnotes[0].href, prefix + "note");
+  ASSERT_EQ(page.links.size(), 1u);
+  EXPECT_EQ(page.links[0].href, prefix + "link");
+  EXPECT_EQ(page.links[0].height, 4);
+}
+
+}  // namespace
+
+TEST(PageSerialization, ConsecutiveLargePagesKeepTheirFileOffsets) {
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "pages.bin";
+  size_t secondPage = 0;
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    Page first, second;
+    fillLargePage(first, "first");
+    fillLargePage(second, "second");
+    ASSERT_TRUE(first.serialize(file));
+    // Section stores this position in its page table right after each page.
+    secondPage = file.position();
+    ASSERT_GT(secondPage, 2 * 4096u);
+    ASSERT_TRUE(second.serialize(file));
+  }
+  HalFile file;
+  ASSERT_TRUE(file.open(path.c_str(), "rb"));
+  ASSERT_TRUE(file.seek(secondPage));
+  const auto second = Page::deserialize(file);
+  ASSERT_NE(second, nullptr);
+  expectLargePage(*second, "second");
+  ASSERT_TRUE(file.seek(0));
+  const auto first = Page::deserialize(file);
+  ASSERT_NE(first, nullptr);
+  expectLargePage(*first, "first");
+}
+
+TEST(PageSerialization, ReportsAFailedWrite) {
+  const ScopedTempDir tempDir;
+  Page page;
+  fillLargePage(page, "word");
+  HalFile file;
+  ASSERT_TRUE(file.open((tempDir.path() / "short.bin").c_str(), "wb"));
+  HalFileTest::failNextWrite = true;
+  EXPECT_FALSE(page.serialize(file));
+  HalFileTest::reset();
+}
+
+// An empty page fits in the write buffer, so its only write is the last flush.
+TEST(PageSerialization, ReportsALastWriteThatStopsPartway) {
+  const ScopedTempDir tempDir;
+  const Page page;
+  HalFile file;
+  ASSERT_TRUE(file.open((tempDir.path() / "short.bin").c_str(), "wb"));
+  HalFileTest::nextWriteTakes = 1;
+  EXPECT_FALSE(page.serialize(file));
+  HalFileTest::reset();
+  EXPECT_TRUE(page.serialize(file));
+}
+
+TEST(PageSerialization, RejectsATruncatedPage) {
+  const ScopedTempDir tempDir;
+  const auto path = tempDir.path() / "truncated.bin";
+  {
+    HalFile file;
+    ASSERT_TRUE(file.open(path.c_str(), "wb"));
+    Page page;
+    page.addFootnote("1", "note");
+    ASSERT_TRUE(page.serialize(file));
+  }
+  std::filesystem::resize_file(path, std::filesystem::file_size(path) - 10);
+  HalFile file;
+  ASSERT_TRUE(file.open(path.c_str(), "rb"));
+  // The link count is missing and the footnote is cut short.
+  EXPECT_EQ(Page::deserialize(file), nullptr);
 }

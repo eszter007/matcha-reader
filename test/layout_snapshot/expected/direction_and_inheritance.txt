@@ -28,15 +28,13 @@ page 0 paragraph=4 item=0 text=0
 page 1 paragraph=6 item=0 text=192
   style reader left dir-set
   line 0,0
-    ¶14:Not@192+3/b  78:bold@196+4/b  149:by@201+2/b  188:CSS,@204+4/b  259:but@209+3/b  311:by@213+2/b  350:the@216+3/b
-  line 0,39
-    0:tag@220+3/b
+    ¶14:Not@192+3  69:bold,@196+5  146:as@202+2  186:the@205+3  226:CSS@209+3  273:says@213+4
   style reader justify? dir-set
+  line 0,39
+    ¶14:Upper@218+5  99:case@224+4  185:tags@229+4  264:are@234+3  326:the@238+3  378:same@242+4
   line 0,78
-    ¶14:Upper@224+5  99:case@230+4  185:tags@235+4  264:are@240+3  326:the@244+3  378:same@248+4
+    0:tags.@247+5
   line 0,117
-    0:tags.@253+5
-  line 0,156
-    ¶14:The@259+3  61:end.@263+4
+    ¶14:The@253+3  61:end.@257+4
 chapter
-  characters=268 readable=216 popups=0
+  characters=262 readable=212 popups=0

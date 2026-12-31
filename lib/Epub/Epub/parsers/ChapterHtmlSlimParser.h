@@ -391,6 +391,8 @@ class ChapterHtmlSlimParser final : private ChapterHtmlReader::Handler {
   void pushTableTextStyleEntry(const CssStyle& cssStyle);
   void pushDecorationStyleEntry(CssTextDecoration defaultDecoration, const CssStyle& cssStyle);
   void pushBlockFontScaleEntry(const CssStyle& cssStyle, int baseFontId);
+  // The weight of a block for all the text in it, also in nested blocks. A heading without its own is bold.
+  void pushBlockWeightEntry(const CssStyle& cssStyle, bool isHeading);
   int blockBaseFontId(const CssStyle& cssStyle) const;
   void emitHorizontalRule(const BlockStyle& blockStyle);
 
