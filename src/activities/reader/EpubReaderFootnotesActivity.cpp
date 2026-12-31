@@ -68,8 +68,8 @@ bool EpubReaderFootnotesActivity::scrollBy(const int lines) {
 void EpubReaderFootnotesActivity::cancel() { finishCancelled(); }
 
 void EpubReaderFootnotesActivity::loop() {
-  // The Power button jumps to the note, as Confirm does.
-  if (mappedInput.wasPowerSingleClick()) {
+  // The Power button jumps to the note, as Confirm does, unless it is set to Back.
+  if (mappedInput.wasPowerSingleClick() && !mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     jumpToNote();
     return;
   }

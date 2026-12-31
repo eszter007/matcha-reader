@@ -93,6 +93,7 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   powerSleepFrame = false;
   powerSingleClickFrame = false;
   powerClickAction = CrossPointSettings::IGNORE;
+  powerBackFrame = false;
   const bool classifyPower =
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
   if (classifyPower && !gpio.isPressed(HalGPIO::BTN_DOWN) && !powerButtonInput.suppressesHold() &&
@@ -145,6 +146,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         case CrossPointSettings::PWR_HOME:
           homeAction = HomeButtonAction::Home;
           break;
+        case CrossPointSettings::PWR_BACK:
+          powerBackFrame = true;
+          break;
         default:
           break;  // Word Lookup and Previous Page are read through wasPowerAction().
       }
@@ -152,8 +156,8 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   } else {
     powerButtonClickInput.reset();
   }
-  // A short power click can carry a home-button action (see SHORT_PWRBTN): the reader shortcuts
-  // for touch boards without a Home key, and the syncs on every board.
+  // Without double-click classification, a short power click can carry Back or a home-button action
+  // (see SHORT_PWRBTN): the reader shortcuts for touch boards without a Home key, and the syncs.
   if (!classifyPower && homeAction == HomeButtonAction::Ignore && wasShortPowerReleased()) {
     switch (SETTINGS.shortPwrBtn) {
       case CrossPointSettings::PWR_BOOKMARK:
@@ -173,6 +177,9 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
         break;
       case CrossPointSettings::PWR_HOME:
         homeAction = HomeButtonAction::Home;
+        break;
+      case CrossPointSettings::PWR_BACK:
+        powerBackFrame = true;
         break;
       default:
         break;
@@ -589,13 +596,11 @@ bool MappedInputManager::wasHomeGesture() const {
 
 bool MappedInputManager::wasLightPanelGesture() const { return wasTopEdgeDownSwipe(); }
 
-#if FREEINK_CAP_TOUCH
 bool MappedInputManager::wasPowerConfirmClick() const {
-  if (!gpio.hasTouch() || SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM) return false;
+  if (SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM) return false;
   if (CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE) return false;
   return wasShortPowerReleased();
 }
-#endif
 
 bool MappedInputManager::injectRemoteClick(const RemoteButton button) {
   if (gpio.wasAnyPressed() || gpio.wasAnyReleased() || isPressed(Button::Confirm) || isPressed(Button::Back))
@@ -614,10 +619,8 @@ bool MappedInputManager::wasPressed(const Button button) const {
   if ((button == Button::NavPrevious || button == Button::Left) && remoteInput.button == RemoteButton::Previous)
     return true;
   if (button == Button::Confirm && wasConfirmAction()) return true;
-  if (button == Button::Back && wasBackGesture()) return true;
-#if FREEINK_CAP_TOUCH
+  if (button == Button::Back && (powerBackFrame || wasBackGesture())) return true;
   if (button == Button::Confirm && wasPowerConfirmClick()) return true;
-#endif
   return mapButton(button, &HalGPIO::wasPressed);
 }
 
@@ -639,10 +642,8 @@ bool MappedInputManager::wasReleased(const Button button) const {
   if ((button == Button::NavPrevious || button == Button::Left) && remoteInput.button == RemoteButton::Previous)
     return true;
   if (button == Button::Confirm && wasConfirmAction()) return true;
-  if (button == Button::Back && wasBackGesture()) return true;
-#if FREEINK_CAP_TOUCH
+  if (button == Button::Back && (powerBackFrame || wasBackGesture())) return true;
   if (button == Button::Confirm && wasPowerConfirmClick()) return true;
-#endif
   return mapButton(button, &HalGPIO::wasReleased);
 }
 
@@ -656,6 +657,12 @@ bool MappedInputManager::wasLongPressed(const Button button, const unsigned long
     HalHaptics::longPress(SETTINGS.vibration == CrossPointSettings::VIBRATION_TOUCH_PAGE, SETTINGS.hapticIntensity);
   }
   return true;
+}
+
+bool MappedInputManager::wasClickedAtOnce(const Button button) const {
+  if (wasLongPressed(button, 0)) return true;
+  // A key shared by Confirm and Power reports its press and release in one frame.
+  return wasReleased(button) && (!mapButton(button, &HalGPIO::wasReleased) || mapButton(button, &HalGPIO::wasPressed));
 }
 
 void MappedInputManager::suppressNextRelease(const uint16_t rawButtons) const {
@@ -686,7 +693,7 @@ bool MappedInputManager::wasAnyReleased() const { return gpio.wasAnyReleased(); 
 
 unsigned long MappedInputManager::getHeldTime() const {
   // A mapped action has its own meaning, independent of the contact duration.
-  if (hasRemoteClick() || homeAction != HomeButtonAction::Ignore ||
+  if (hasRemoteClick() || homeAction != HomeButtonAction::Ignore || powerBackFrame ||
       comboAction != static_cast<uint8_t>(SideButtonAction::None)) {
     return 0;
   }

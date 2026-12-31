@@ -822,6 +822,14 @@ bool CssParser::tryInterpretLength(std::string_view val, CssLength& out) {
   return true;
 }
 
+bool CssParser::tryInterpretImageSize(const std::string_view val, CssLength& out) {
+  if (iequalsAscii(trimAsciiWhitespace(val), "auto")) {
+    out = CssLength{0.0f, CssUnit::Auto};
+    return true;
+  }
+  return tryInterpretLength(val, out);
+}
+
 CssBorderLineStyle borderLineStyleFrom(const std::string_view value) {
   CssBorderLineStyle result = CssBorderLineStyle::Solid;
   forEachDelimitedToken(value, isAsciiWhitespace, [&result](const std::string_view token) {
@@ -1242,13 +1250,15 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
     }
   } else if (iequalsAscii(name, "height")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    if (tryInterpretImageSize(value, len)) {
       style.imageHeight = len;
       style.defined.imageHeight = 1;
     }
   } else if (iequalsAscii(name, "width") || iequalsAscii(name, "max-width")) {
     CssLength len;
-    if (tryInterpretLength(value, len)) {
+    // Both share imageWidth. `width: auto` does not drop the max-width of its own rule, and max-width has no `auto`.
+    if (tryInterpretImageSize(value, len) &&
+        (len.unit != CssUnit::Auto || (name.size() == 5 && !style.defined.imageWidth))) {
       style.imageWidth = len;
       style.defined.imageWidth = 1;
     }

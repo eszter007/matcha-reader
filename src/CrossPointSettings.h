@@ -191,9 +191,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     REFRESH_FREQUENCY_COUNT
   };
 
-  // Short power button press actions. Touch boards also get PWR_CONFIRM; touch boards
-  // without a home key also get the reader shortcuts (see SettingsList.h). Persisted by
-  // index: append only.
+  // Short power button press actions. Touch boards, and boards where power is not already
+  // Confirm, also get PWR_CONFIRM; the latter also get PWR_BACK. Touch boards without a home
+  // key also get the reader shortcuts (see SettingsList.h). Persisted by index: append only.
   enum SHORT_PWRBTN {
     IGNORE = 0,
     SLEEP = 1,
@@ -220,6 +220,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     // Upstream's 10: the X4 Pro double-click default, appended like the entries above.
     PWR_FRONTLIGHT = 14,
     PWR_HOME = 15,
+    // Upstream's 11, which is PWR_READER_MENU here.
+    PWR_BACK = 16,
     SHORT_PWRBTN_COUNT
   };
 

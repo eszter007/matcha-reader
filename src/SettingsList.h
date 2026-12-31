@@ -382,8 +382,8 @@ inline std::vector<uint8_t> powerDownButtonOrder() {
   return order;
 }
 
-// Confirm is offered only on touch boards, where the power button stands in for it (button
-// boards have their own). Bookmark, Sync and Reader Menu are offered only on touch boards
+// Confirm and Back are offered where the power button is not already Confirm; touch boards always
+// get Confirm. Bookmark, Sync and Reader Menu are offered only on touch boards
 // without a Home key, which have no other button for them.
 inline std::vector<uint8_t> shortPowerButtonOrder() {
   std::vector<uint8_t> order = {
@@ -391,7 +391,9 @@ inline std::vector<uint8_t> shortPowerButtonOrder() {
       CrossPointSettings::SLEEP,          CrossPointSettings::FORCE_REFRESH,   CrossPointSettings::FOOTNOTES,
       CrossPointSettings::WORD_LOOKUP,    CrossPointSettings::CREATE_CLIPPING, CrossPointSettings::PWR_SYNC_STATS_CLOCK,
       CrossPointSettings::PWR_SYNC_CLOCK, CrossPointSettings::PWR_HOME};
-  if (BoardConfig::hasTouch()) order.push_back(CrossPointSettings::PWR_CONFIRM);
+  const bool powerIsSeparate = CrossPointSettings::hasPowerDoubleClick();
+  if (BoardConfig::hasTouch() || powerIsSeparate) order.push_back(CrossPointSettings::PWR_CONFIRM);
+  if (powerIsSeparate) order.push_back(CrossPointSettings::PWR_BACK);
   // The EEGO A4 offers them on the power button as well.
   if (BoardConfig::hasTouch() && (!BoardConfig::hasHomeKey() || BoardConfig::isEegoA4())) {
     order.insert(order.end(),
@@ -402,11 +404,12 @@ inline std::vector<uint8_t> shortPowerButtonOrder() {
 
 // Short power click labels, indexed by stored SHORT_PWRBTN value.
 inline std::vector<StrId> shortPowerButtonLabels() {
-  static constexpr StrId LABELS[] = {
-      StrId::STR_STATE_OFF,        StrId::STR_SLEEP,           StrId::STR_NEXT_PAGE_OPT, StrId::STR_FORCE_REFRESH,
-      StrId::STR_FOOTNOTES,        StrId::STR_WORD_LOOKUP,     StrId::STR_CONFIRM,       StrId::STR_PREVIOUS_PAGE,
-      StrId::STR_SAVE_CLIPPING,    StrId::STR_BOOKMARK_OPTION, StrId::STR_KOSYNC,        StrId::STR_READER_MENU,
-      StrId::STR_SYNC_STATS_CLOCK, StrId::STR_CLOCK_SYNC,      StrId::STR_FRONTLIGHT,    StrId::STR_EOB_HOME};
+  static constexpr StrId LABELS[] = {StrId::STR_STATE_OFF,        StrId::STR_SLEEP,         StrId::STR_NEXT_PAGE_OPT,
+                                     StrId::STR_FORCE_REFRESH,    StrId::STR_FOOTNOTES,     StrId::STR_WORD_LOOKUP,
+                                     StrId::STR_CONFIRM,          StrId::STR_PREVIOUS_PAGE, StrId::STR_SAVE_CLIPPING,
+                                     StrId::STR_BOOKMARK_OPTION,  StrId::STR_KOSYNC,        StrId::STR_READER_MENU,
+                                     StrId::STR_SYNC_STATS_CLOCK, StrId::STR_CLOCK_SYNC,    StrId::STR_FRONTLIGHT,
+                                     StrId::STR_EOB_HOME,         StrId::STR_BACK};
   static_assert(std::size(LABELS) == CrossPointSettings::SHORT_PWRBTN_COUNT);
   return {std::begin(LABELS), std::end(LABELS)};
 }

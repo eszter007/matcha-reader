@@ -810,3 +810,48 @@ TEST(CssParser, AnInheritedFontFamilyIsNotAChoice) {
   EXPECT_EQ(CssParser::parseInlineStyle("font-family: UNSET !important").defined.fontFamily, 0);
   EXPECT_EQ(CssParser::parseInlineStyle("font-family: serif").defined.fontFamily, 1);
 }
+
+TEST_F(CssParserTest, AutoSizeReplacesTheSizeOfALessSpecificRule) {
+  CssParser writer(cachePath());
+  ASSERT_TRUE(loadCss(writer,
+                      "img { width: 100%; height: 50%; }\n"
+                      "span.inline img { height: 1em; width: auto; }\n"
+                      "img.tall { height: AUTO !important; }\n"));
+  ASSERT_TRUE(writer.saveToCache());
+  CssParser reader(cachePath());
+  ASSERT_TRUE(reader.loadFromCache());
+
+  CssElementPath path;
+  path.push("span");
+  path.setTopClasses("inline");
+  path.push("img");
+  for (const CssParser* parser : {&writer, &reader}) {
+    const CssStyle plain = parser->resolveStyle("img", "");
+    EXPECT_TRUE(plain.hasImageWidth());
+    EXPECT_TRUE(plain.hasImageHeight());
+
+    const CssStyle inlined = parser->resolveStyle("img", "", &path);
+    EXPECT_FALSE(inlined.hasImageWidth());
+    ASSERT_TRUE(inlined.hasImageHeight());
+    EXPECT_EQ(inlined.imageHeight.unit, CssUnit::Em);
+
+    const CssStyle tall = parser->resolveStyle("img", "tall");
+    EXPECT_TRUE(tall.hasImageWidth());
+    EXPECT_FALSE(tall.hasImageHeight());
+  }
+
+  CssStyle style = writer.resolveStyle("img", "");
+  style.applyOver(CssParser::parseInlineStyle("width: auto"));
+  EXPECT_FALSE(style.hasImageWidth());
+  style.applyOver(CssParser::parseInlineStyle("width: 40%"));
+  EXPECT_TRUE(style.hasImageWidth());
+}
+
+TEST_F(CssParserTest, AutoWidthKeepsTheMaxWidthOfItsRule) {
+  for (const char* rule : {"max-width: 8em; width: auto", "width: auto; max-width: 8em"}) {
+    const CssStyle style = CssParser::parseInlineStyle(rule);
+    ASSERT_TRUE(style.hasImageWidth()) << rule;
+    EXPECT_EQ(style.imageWidth.unit, CssUnit::Em) << rule;
+  }
+  EXPECT_FALSE(CssParser::parseInlineStyle("max-width: auto").defined.imageWidth);
+}

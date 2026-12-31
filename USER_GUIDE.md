@@ -124,7 +124,7 @@ The X4 Pro and the M5Stack Paper Mono have a built-in light. On the X4 Pro you c
 * **Slide along the screen edge:** Turn on **Edge Swipes for Light** in **Settings → Controls → Taps and gestures** (off by default). While reading with the light on, slide a finger up or down along the left edge of the screen to change the brightness. On devices with warmth, the right edge changes the warmth. Start away from the top and bottom of the screen.
 * **Use the buttons:** While the panel is open, **Side Up**/**Side Down**, **Left**/**Right** and the page-turn buttons change the brightness. Hold a button to keep changing it. On devices with side buttons on the edge, the upper button always makes the light brighter.
 * **Close the panel:** Swipe up, tap below the panel, or press **Back**.
-* **Quick on/off (X4 Pro only):** Double-click **Power**. This shortcut is **Double click** in **Settings → Controls → Power button** and is set to **Frontlight** by default.
+* **Quick on/off (X4 Pro and EEGO A4):** Double-click **Power**. This shortcut is **Double click** in **Settings → Controls → Power button** and is set to **Frontlight** by default.
 
 > [!NOTE]
 > The daytime brightness and warmth are not in **[Display Settings](#362-display)** on purpose. Change them in the pull-down panel or with the edge swipes above. The night levels are also in **Light Schedule** below.
@@ -694,7 +694,7 @@ Which rows you see depends on your device. Touch devices hide the rows that only
 The rows are grouped by the control they change. Each one is described further down.
 
 - **Home Button Gestures** (devices with a Home key)
-- **Power button**: **Short click**, **Double click** (X4 Pro), **Power + Up** and **Power + Down**.
+- **Power button**: **Short click**, **Double click** (devices where the power button is not also Confirm), **Power + Up** and **Power + Down**.
 - **Front buttons** (button devices): **Remap Front Buttons**, **Orient Front Buttons**, **Short Back to File
   Browser**, **Page turn long press** and **Menu long press**.
 - **Side buttons**: **Upper Side Button in Reader**, **Lower Side Button in Reader** and **Page turn long press**.
@@ -782,9 +782,10 @@ The rows are grouped by the control they change. Each one is described further d
 - **Power + Down** (Screenshot by default): What pressing Power and the lower side button together does. It can take a
   screenshot, go **Home**, act as **Confirm**, or run the same actions as **Power + Up**.
 
-- **Double click** (X4 Pro, in Power button): What a quick double click of Power does. It offers the **Short click**
-  actions plus **Frontlight**, the default, which switches the light on or off. **Off** lets a single click act at
-  once; with any other choice a single click waits half a second for a possible second click.
+- **Double click** (devices where the power button is not also Confirm, in Power button): What a quick double click of
+  Power does. It offers the **Short click** actions and, on devices with a frontlight, **Frontlight**, which switches
+  the light on or off. The default is **Frontlight** on the X4 Pro and EEGO A4 and **Off** on other devices. **Off** lets
+  a single click act at once; with any other choice a single click waits half a second for a possible second click.
 
 - **Short click** (in Power button): What a quick press of the power button does.
   - **Off** (default): nothing. Hold the button to switch off.
@@ -802,7 +803,8 @@ The rows are grouped by the control they change. Each one is described further d
     device restarts at the end; started in a book, it reopens the book.
   - **Sync Clock**: sets the clock from the internet.
   - **Home**: returns to Home.
-  - **Confirm** (touch devices only): works like a Confirm button.
+  - **Confirm** (touch devices, and devices where the power button is not also Confirm): works like a Confirm button.
+  - **« Back** (devices where the power button is not also Confirm): works like a Back button.
   - **Bookmark**, **KOSync** and **Reader Menu** (touch devices without a Home key, and the EEGO A4): add or remove a
     bookmark, start a sync, or open the reader menu.
 

@@ -741,7 +741,7 @@ bool EpubReaderActivity::handleToolbarTouch(const ReaderToolbarUi::Routed& route
 }
 
 void EpubReaderActivity::handleToolbarButtons() {
-  if (mappedInput.wasLongPressed(MappedInputManager::Button::Back, 0)) {
+  if (mappedInput.wasClickedAtOnce(MappedInputManager::Button::Back)) {
     closeOverlayToPage();
     return;
   }
@@ -754,7 +754,7 @@ void EpubReaderActivity::handleToolbarButtons() {
     redrawOverlay();
     return;
   }
-  if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 0)) {
+  if (mappedInput.wasClickedAtOnce(MappedInputManager::Button::Confirm)) {
     if (cursor_.control() == ReaderMenuCursor::kPrevChapter) {
       scrubToSpine(currentSpineIndex - 1);
     } else if (cursor_.control() == ReaderMenuCursor::kNextChapter) {
@@ -965,7 +965,7 @@ void EpubReaderActivity::movePanelCursor(const int count, const bool pressedUp, 
 }
 
 void EpubReaderActivity::handlePanelButtons(const PanelRows& rows) {
-  if (mappedInput.wasLongPressed(MappedInputManager::Button::Back, 0)) {
+  if (mappedInput.wasClickedAtOnce(MappedInputManager::Button::Back)) {
     dismissPanel();
     return;
   }
@@ -974,7 +974,7 @@ void EpubReaderActivity::handlePanelButtons(const PanelRows& rows) {
   const bool nextPanel = mappedInput.wasLongPressed(MappedInputManager::Button::ScreenRight, 0);
   const bool pressedUp = mappedInput.wasLongPressed(MappedInputManager::Button::ScreenUp, 0);
   const bool pressedDown = mappedInput.wasLongPressed(MappedInputManager::Button::ScreenDown, 0);
-  const bool confirm = mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 0);
+  const bool confirm = mappedInput.wasClickedAtOnce(MappedInputManager::Button::Confirm);
 
   // The tool row below the rows: Left/Right pick a tool, Confirm opens it, Up/Down go back to the rows.
   if (cursor_.onToolRow()) {
