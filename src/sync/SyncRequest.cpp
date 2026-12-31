@@ -14,8 +14,8 @@ constexpr size_t MIN_FREE_FOR_TLS = 35000;
 constexpr size_t MIN_BLOCK_FOR_TLS = 20000;
 }  // namespace
 
-SyncRequest::SyncRequest() {
-  buffer = makeUniqueNoThrow<char[]>(BUFFER_SIZE).release();
+SyncRequest::SyncRequest(const size_t bufferSize) : bufferSize(bufferSize) {
+  buffer = makeUniqueNoThrow<char[]>(bufferSize).release();
   http = makeUniqueNoThrow<freeink::SecureHttpClient>();
   if (http) http->setInsecure();
 }
@@ -48,13 +48,17 @@ bool SyncRequest::parse(JsonDocument& doc, char* text, const size_t length) {
 bool SyncRequest::send(const std::string& url, JsonDocument& doc, const bool upload) {
   size_t payloadSize = 0;
   if (upload) {
-    payloadSize = serialize(doc, buffer, BUFFER_SIZE);
+    payloadSize = serialize(doc, buffer, bufferSize);
     if (payloadSize == 0) {
       LOG_ERR("SYNC", "Request exceeds buffer");
       return false;
     }
   }
   return transfer(url, upload ? "PUT" : "GET", payloadSize, doc);
+}
+
+bool SyncRequest::sendBody(const std::string& url, const size_t length, JsonDocument& response) {
+  return length < bufferSize && transfer(url, "PUT", length, response);
 }
 
 bool SyncRequest::transfer(const std::string& url, const char* method, const size_t payloadSize, JsonDocument& doc) {
@@ -77,7 +81,7 @@ bool SyncRequest::transfer(const std::string& url, const char* method, const siz
   size_t received = 0;
   const int status = http->sendRequest(method, reinterpret_cast<const uint8_t*>(buffer), payloadSize,
                                        [&](const uint8_t* data, const size_t length) {
-                                         if (length >= BUFFER_SIZE - received) return false;
+                                         if (length >= bufferSize - received) return false;
                                          memcpy(buffer + received, data, length);
                                          received += length;
                                          return true;

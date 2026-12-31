@@ -3,10 +3,12 @@
 #include <KOReaderCredentialStore.h>
 #include <KOReaderDocumentId.h>
 #include <Logging.h>
+#include <MangaPanel.h>
 
 #include <utility>
 
 #include "BookmarkSync.h"
+#include "ReadingSessionLog.h"
 #include "SyncRequest.h"
 #include "clippings/ClippingSync.h"
 
@@ -48,12 +50,19 @@ bool syncEngine::syncExtensions(const std::string& bookPath, const std::string& 
   LOG_INF("SYNC", "Extensions: clippings=%d offered=%d", clippingsSynced, offered);
   if (offered) {
     if (!bookmarkSync::run(sync, bookPath, documentHash)) LOG_ERR("SYNC", "Bookmark sync failed");
+    // With a CrossPoint server the Insights upload sends them, for every book type.
+    if (KOREADER_STORE.getServerType() == KOReaderServerType::OTHER && !readingSessionLog::upload(sync)) {
+      LOG_ERR("SYNC", "Reading session upload failed");
+    }
   }
   return clippingsSynced;
 }
 
 std::string syncEngine::documentId(const std::string& bookPath) {
-  return documentIdFor(bookPath, KOREADER_STORE.getMatchMethod());
+  const std::string id = documentIdFor(bookPath, KOREADER_STORE.getMatchMethod());
+  // A manga folder has no file to hash by content, so it goes by its title.
+  return id.empty() && manga::MangaBook::isMangaFolder(bookPath) ? KOReaderDocumentId::calculateFromFilename(bookPath)
+                                                                 : id;
 }
 
 syncEngine::Pull syncEngine::pull(const std::string& bookPath, const bool smartSync) {

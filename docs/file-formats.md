@@ -1614,6 +1614,30 @@ together. The stored source path is informational and is refreshed on the next
 save; the current file path selects the store. Local book deletion cleans up all
 of these sidecars but preserves the independent `My Clippings.txt` export.
 
+## Reading session log (`/.crosspoint/reading_sessions.jsonl`)
+
+One JSON object per line, only ever appended. Lines are at most 512 bytes; a reader of the file skips lines
+it cannot parse. A session:
+
+* `doc`: 32-hex document id, by **Document Matching**, as Insights are uploaded
+* `start`: Unix time of the first counted page, `secs`: active reading seconds
+* `tz`: UTC offset in minutes at the start
+* `from`, `to`: whole-book progress in basis points (0 to 10000)
+* `day`: **Day starts at** in minutes after midnight; absent for midnight
+* `est`: the estimate period (see below) when the clock was an estimate at the start; absent otherwise
+* `title` (at most 80 bytes) and `path`: never uploaded; a path that does not fit is left out
+
+A line with only `est` and `shift` says how many seconds the clock of that period was off. It is added when a
+sync has measured it.
+
+`/.crosspoint/reading_session_open.json` is a copy of the session of the open book, in the same form as a log
+line. It is written about every five minutes of reading and removed when the session is logged. If it is there at
+boot, its session is added to the log.
+
+`/.crosspoint/reading_sessions_sync.json` holds the upload position for one account: `account`, `offset` (bytes
+of the log that are done with), `held` (offset of the first session left out because the server does not take
+`day_start_minutes`) and `day_starts` (the server takes it).
+
 ## Held reading sessions (`stats_pending.bin`, in the system folder)
 
 Reading sessions recorded while the clock is only an estimate: a board without an RTC after a power

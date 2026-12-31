@@ -75,7 +75,7 @@ All values are strings in the event's `vars` object:
 |---|---|
 | `book` | SD path |
 | `document` | binary KOSync partial-MD5, exactly 32 lowercase hex characters |
-| `start_time` | trusted Unix epoch at the start of the first counted dwell |
+| `start_time` | Unix epoch at the start of the first counted dwell |
 | `end_time` | compact active end, exactly `start_time + duration_seconds` |
 | `duration_seconds` | sum of counted active dwell seconds |
 | `start_progress_bp` | first counted whole-book progress, 0..10000 basis points |
@@ -87,8 +87,10 @@ when it remains visible for at least 2 seconds; one dwell is capped at 1800
 seconds. Reverse turns, chapter skips, failed turns, and shorter displays are
 excluded and re-anchor the timer. At least 10 active seconds and a trustworthy
 positive start time are required. EPUB retains basis-point precision; TXT/XTC
-may report whole-percent steps. The document hash is calculated lazily only
-when an emit-worthy summary and a subscriber both exist.
+may report whole-percent steps. The `document` hash is calculated only
+when an emit-worthy summary and a subscriber both exist. The same times and
+progress go to `/.crosspoint/reading_sessions.jsonl` with or without a subscriber. The id there
+follows **Document Matching**, so it can differ from `document`.
 
 `end_time` is deliberately not the wall-clock time of the last interaction.
 Idle gaps are removed, so it always equals `start_time + duration_seconds` and

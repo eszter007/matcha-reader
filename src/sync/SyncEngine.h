@@ -22,8 +22,8 @@ std::string documentId(const std::string& bookPath);
 
 // True when this sync has clippings or bookmarks to exchange.
 bool hasExtensions();
-// Clippings (when enabled), then bookmarks when the server offers them. False only when clipping
-// sync is enabled and failed; bookmarks are best effort.
+// Clippings (when enabled), then bookmarks when the server offers them, and with the server type Other
+// the reading sessions. False only when clipping sync is enabled and failed; the rest is best effort.
 bool syncExtensions(const std::string& bookPath, const std::string& documentHash);
 
 // What the server holds at the start of a sync.

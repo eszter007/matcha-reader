@@ -4,7 +4,7 @@
 
 namespace {
 
-TEST(ReaderSession, UsesOnlyBoundedScalarState) { EXPECT_LE(sizeof(ReaderSession), 48u); }
+TEST(ReaderSession, UsesOnlyBoundedScalarState) { EXPECT_LE(sizeof(ReaderSession), 64u); }
 
 void anchor(ReaderSession& session, uint32_t ms, int64_t epoch, int progress) {
   session.onRenderComplete(ms, epoch, progress);
@@ -37,6 +37,19 @@ TEST(ReaderSession, AccumulatesSuccessfulForwardDwellsAndCompactsEndTime) {
   EXPECT_EQ(session.startProgressBp(), 1000);
   EXPECT_EQ(session.endProgressBp(), 1200);
   EXPECT_TRUE(session.isEmitWorthy());
+}
+
+TEST(ReaderSession, KeepsTheClockPeriodOfTheStart) {
+  ReaderSession session;
+  session.onRenderComplete(1000, 100, 1000, 7);
+  session.noteTurn(true, true);
+  session.onRenderComplete(12000, 50111, 1100, 0);  // a sync corrected the clock while the page was read
+
+  EXPECT_EQ(session.startTime(), 100);
+  EXPECT_EQ(session.startClockPeriod(), 7);
+
+  session.reset();
+  EXPECT_EQ(session.startClockPeriod(), 0);
 }
 
 TEST(ReaderSession, ExcludesBackwardSkipAndFailedTurns) {
@@ -109,6 +122,18 @@ TEST(ReaderSession, ResetClearsSummaryAnchorAndPendingTurn) {
   EXPECT_EQ(session.startProgressBp(), 0);
   EXPECT_EQ(session.endProgressBp(), 0);
   EXPECT_FALSE(session.isEmitWorthy());
+}
+
+TEST(ReaderSession, RecognizesARedrawOfTheSamePage) {
+  ReaderSession session;
+  EXPECT_FALSE(session.isRedraw(1000));
+  anchor(session, 1000, 0, 1000);
+  EXPECT_FALSE(session.isRedraw(1000));  // no trusted clock yet: the page starts over once there is one
+  anchor(session, 1000, 100, 1000);
+  EXPECT_TRUE(session.isRedraw(1000));
+  EXPECT_FALSE(session.isRedraw(1100));
+  session.noteTurn(true, true);
+  EXPECT_FALSE(session.isRedraw(1000));
 }
 
 TEST(ReaderSession, MonotonicElapsedHandlesMillisWrap) {

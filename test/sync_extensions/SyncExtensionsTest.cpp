@@ -7,17 +7,22 @@
 #include <PersistableStore.h>
 #include <TrustedTime.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <string>
 #include <vector>
 
 #include "sync/BookmarkSync.h"
+#include "sync/ReadingSessionLog.h"
 #include "sync/SyncEngine.h"
 #include "sync/SyncRequest.h"
 #include "util/BookmarkFile.h"
 #include "util/BookmarkUtil.h"
 #include "util/MangaBookmarks.h"
+#include "util/StatsDay.h"
 
 // The KOSync progress client and document ids are replaced by fakes: the engine's sequencing is under test.
 std::vector<std::string> progressFetches;
@@ -33,6 +38,20 @@ KOReaderSyncClient::Error KOReaderSyncClient::getProgress(const std::string& doc
 KOReaderSyncClient::Error KOReaderSyncClient::updateProgress(const KOReaderProgress&) { return OK; }
 std::string KOReaderDocumentId::calculate(const std::string&) { return "binary-id"; }
 std::string KOReaderDocumentId::calculateFromFilename(const std::string&) { return "filename-id"; }
+
+// The system clock, which dates the sessions.
+#ifndef __THROW
+#define __THROW
+#endif
+extern "C" time_t time(time_t* out) __THROW {
+  if (out) *out = static_cast<time_t>(fake::now);
+  return static_cast<time_t>(fake::now);
+}
+
+namespace {
+int32_t dayStartSeconds = 0;
+}
+int32_t statsday::startOffsetSeconds() { return dayStartSeconds; }
 
 namespace {
 constexpr const char* book = "/book.epub";
@@ -192,16 +211,23 @@ void engineGatesEveryUpload() {
   pull = syncEngine::pull(book, true);
   assert(pull.remote.progress == "/primary" && pull.alternate && pull.alternate->progress == "/alternate");
 
-  // A supporting server receives the bookmark.
+  // A supporting server receives the bookmark and, without an Insights upload, the reading session.
   uploads.clear();
+  syncCredentials.serverType = KOReaderServerType::OTHER;
+  assert(readingSessionLog::append(document, book, "Title", {1700000000, 0, 600, 0, 0}));
   fake::server = [](const std::string& method, const std::string& url, const std::string& body) -> std::string {
     if (method == "GET") return "{\"sync_version\":2,\"cursor\":0,\"more\":false,\"items\":[]}";
     uploads.push_back(url);
+    if (url.find("/stats/sessions") != std::string::npos) {
+      return "{\"accepted_session_ids\":[\"1700000000-a0a1a2a3a4a5\"]}";
+    }
     return "{\"accepted\":" + std::to_string(acceptedCount(body)) + "}";
   };
   assert(syncEngine::pull(book, false).extensionsSynced);
-  assert(uploads.size() == 1);
+  assert(uploads.size() == 2);
   assert(uploads[0].find("/api/v1/bookmarks/") != std::string::npos);
+  assert(uploads[1].find("/api/v1/stats/sessions") != std::string::npos);
+  syncCredentials.serverType = KOReaderServerType::CROSSPOINT;
   syncCredentials.enabled = true;
 }
 
@@ -211,6 +237,250 @@ void summaryIsCutOnCharacterBoundary() {
   assert(BookmarkUtil::sanitizeBookmarkSummary(std::string(70, 'a') + "\xC3\xA9").size() == 72);
 }
 }  // namespace
+
+// A server that stores every session it gets. gets counts the questions about day_start_minutes.
+struct SessionServer {
+  bool acknowledges = true;
+  bool dayStarts = false;
+  int gets = 0;
+  std::vector<JsonDocument> puts;
+
+  void install() {
+    fake::server = [this](const std::string& method, const std::string& url, const std::string& body) -> std::string {
+      assert(url == "https://sync.test/api/v1/stats/sessions");
+      if (method == "GET") {
+        ++gets;
+        return dayStarts ? "{\"day_starts\":true}" : "";
+      }
+      JsonDocument request;
+      assert(!deserializeJson(request, body));
+      puts.push_back(request);
+      if (!acknowledges) return "{\"until\":1}";
+      JsonDocument response;
+      for (JsonObjectConst item : request["items"].as<JsonArrayConst>()) {
+        response["accepted_session_ids"].add(item["session_id"].as<std::string>());
+      }
+      std::string json;
+      serializeJson(response, json);
+      return json;
+    };
+  }
+  size_t items(const size_t put) const { return puts.at(put)["items"].size(); }
+};
+
+std::string storedLog() {
+  const auto& bytes = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
+  return {bytes.begin(), bytes.end()};
+}
+
+bool logSession(const int64_t start, const uint32_t seconds = 45, const int64_t clockPeriod = 0) {
+  return readingSessionLog::append(document, book, "Title", {start, clockPeriod, seconds, 0, 0});
+}
+
+void sessionsUploadOnce() {
+  fake::reset();
+  SessionServer server;
+  server.acknowledges = false;
+  server.install();
+
+  assert(readingSessionLog::upload(false));  // no log yet
+  assert(!readingSessionLog::append("not-a-document", book, "Title", {1700000000, 0, 60, 0, 10}));
+  assert(readingSessionLog::append(document, book, "A \"quoted\" title", {1700000000, 0, 600, 100, 250}));
+  assert(logSession(fake::now + 3600, 600));  // wrong clock: kept, not uploaded
+  for (int i = 1; i <= 21; ++i) assert(logSession(1700000000 + i * 1000));
+
+  // Path and title are stored escaped, and a path too long for one line is left out.
+  assert(storedLog().find("\"title\":\"A \\\"quoted\\\" title\",\"path\":\"/book.epub\"}\n") != std::string::npos);
+  assert(storedLog().find("\"day\"") == std::string::npos && storedLog().find("\"est\"") == std::string::npos);
+  assert(readingSessionLog::append(document, std::string(600, 'p'), "Long", {1700050000, 0, 30, 0, 0}));
+  assert(storedLog().find("\"title\":\"Long\"}\n") != std::string::npos &&
+         storedLog().find("ppp") == std::string::npos);
+
+  SyncRequest sync;
+  // A server that does not list the stored ids leaves everything queued.
+  assert(!readingSessionLog::upload(sync));
+  assert(server.puts.size() == 1);
+
+  server.puts.clear();
+  server.acknowledges = true;
+  assert(readingSessionLog::upload(false));
+  assert(server.puts.size() == 2 && server.items(0) == 20 && server.items(1) == 3);
+  const JsonDocument& first = server.puts[0];
+  assert(first["device_id"] == "crosspoint-reader" && first["device_time"] == fake::now);
+  assert(server.puts[1]["device_time"] == fake::now);
+  assert(first["items"][0]["session_id"] == "1700000000-a0a1a2a3a4a5" && first["items"][0]["document"] == document);
+  assert(first["items"][0]["started_at"] == 1700000000 && first["items"][0]["ended_at"] == 1700000600);
+  assert(first["items"][0]["seconds"] == 600 && first["items"][0]["utc_offset_minutes"].is<int>());
+  assert(first["items"][0]["day_start_minutes"].isUnbound() || first["items"][0]["day_start_minutes"].isNull());
+  assert(first["items"][0]["title"].isNull() && first["items"][0]["path"].isNull());
+
+  // Nothing new: no request, also without a connection from the caller.
+  server.puts.clear();
+  assert(readingSessionLog::upload(sync) && readingSessionLog::upload(false));
+  assert(server.puts.empty() && server.gets == 0);
+
+  // Only sessions added since the last upload are sent.
+  assert(logSession(1700100000));
+  assert(readingSessionLog::upload(false));
+  assert(server.puts.size() == 1 && server.items(0) == 1);
+
+  // A power cut left an unfinished line. The next session starts on its own line and is uploaded.
+  auto& bytes = fake::files["/.crosspoint/reading_sessions.jsonl"]->bytes;
+  const char cut[] = "{\"doc\":\"";
+  bytes.insert(bytes.end(), cut, cut + sizeof(cut) - 1);
+  assert(logSession(1700200000));
+  server.puts.clear();
+  assert(readingSessionLog::upload(sync));
+  assert(server.puts.size() == 1 && server.items(0) == 1);
+
+  // An unfinished last line is not uploaded, and the upload position stays in front of it.
+  bytes.insert(bytes.end(), cut, cut + sizeof(cut) - 1);
+  server.puts.clear();
+  assert(readingSessionLog::upload(sync));
+  assert(server.puts.empty());
+  assert(logSession(1700300000));
+  assert(readingSessionLog::upload(sync));
+  assert(server.puts.size() == 1 && server.items(0) == 1);
+
+  // A clock that was never set sends no reading of it.
+  const int64_t savedNow = fake::now;
+  fake::now = 0;
+  assert(logSession(1700400000));
+  server.puts.clear();
+  assert(readingSessionLog::upload(sync));
+  fake::now = savedNow;
+  assert(server.puts.size() == 1 && server.items(0) == 1 && !server.puts[0]["device_time"].is<int64_t>());
+
+  // Another account gets the whole history. Before sleep, one request of it.
+  syncCredentials.username = "third";
+  server.puts.clear();
+  assert(readingSessionLog::upload(true));
+  assert(server.puts.size() == 1 && server.items(0) == 20);
+  syncCredentials.username = "other";
+  server.puts.clear();
+  assert(readingSessionLog::upload(false));
+  syncCredentials.username = "reader";
+  assert(server.puts.size() == 2 && server.items(0) == 20 && server.items(1) == 7);
+}
+
+// Insights counts reading before the day start towards the day before. A server that cannot do the same would
+// add it to both days, so those sessions wait until it can.
+void sessionsBeforeTheDayStartWaitForTheServer() {
+  fake::reset();
+  SessionServer server;
+  server.install();
+  SyncRequest sync;
+  constexpr int64_t midnight = 1700006400;  // 2023-11-15 00:00 UTC
+  dayStartSeconds = 4 * 3600;
+  assert(logSession(midnight - 7200, 600));      // 22:00
+  assert(logSession(midnight - 300, 600));       // 23:55 to 00:05
+  assert(logSession(midnight + 3600, 600));      // 01:00
+  assert(logSession(midnight + 4 * 3600, 600));  // 04:00
+  assert(storedLog().find("\"day\":240") != std::string::npos);
+
+  assert(readingSessionLog::upload(sync));
+  assert(server.gets == 1 && server.puts.size() == 1 && server.items(0) == 2);
+  assert(server.puts[0]["items"][0]["started_at"] == midnight - 7200);
+  assert(server.puts[0]["items"][1]["started_at"] == midnight + 4 * 3600);
+
+  // With nothing new, the sync of each book does not ask again. The one with Insights does.
+  assert(readingSessionLog::upload(sync));
+  assert(server.gets == 1);
+  dayStartSeconds = 0;  // the setting they were read under counts, not the one now
+  assert(readingSessionLog::upload(false));
+  assert(server.gets == 2 && server.puts.size() == 1);
+
+  server.dayStarts = true;
+  server.puts.clear();
+  assert(readingSessionLog::upload(false));
+  assert(server.gets == 3 && server.puts.size() == 1 && server.items(0) == 3);
+  assert(server.puts[0]["items"][0]["started_at"] == midnight - 300);
+  assert(server.puts[0]["items"][0]["day_start_minutes"] == 240);
+  assert(readingSessionLog::upload(false));
+  assert(server.gets == 3 && server.puts.size() == 1);
+
+  // Known to the server from now on.
+  dayStartSeconds = 4 * 3600;
+  assert(logSession(midnight + 86400 + 3600, 600));
+  assert(readingSessionLog::upload(sync));
+  assert(server.gets == 3 && server.puts.size() == 2 && server.items(1) == 1);
+  dayStartSeconds = 0;
+}
+
+// Sessions stamped by an estimated clock wait until a sync has measured it, and are then moved.
+void sessionsOfAnEstimatedClockAreCorrected() {
+  fake::reset();
+  SessionServer server;
+  server.install();
+  SyncRequest sync;
+  const int64_t savedNow = fake::now;
+  constexpr int64_t period = 1750000000;
+  fake::estimatePeriod = period;
+  fake::now = period + 5000;
+  assert(logSession(period + 100, 60, period));
+  assert(logSession(period + 1000, 60, period));
+  assert(readingSessionLog::upload(sync));
+  assert(server.puts.empty());
+
+  // Just measured: the correction is still in the clock's own store.
+  fake::now = savedNow;
+  fake::estimatePeriod = 0;
+  fake::correctedPeriod = period;
+  fake::clockCorrection = 86400;
+  server.acknowledges = false;
+  assert(!readingSessionLog::upload(sync));
+  assert(server.puts.size() == 1 && server.puts[0]["items"][0]["started_at"] == period + 100 + 86400);
+  assert(server.puts[0]["items"][0]["session_id"] == "1750086500-a0a1a2a3a4a5");
+
+  // Forgotten there: the log has it, after other sessions.
+  assert(logSession(savedNow - 5000));
+  assert(readingSessionLog::recordClockCorrection(period, 86400));
+  fake::correctedPeriod = 0;
+  server.acknowledges = true;
+  server.puts.clear();
+  assert(readingSessionLog::upload(sync));
+  assert(server.puts.size() == 1 && server.items(0) == 3);
+  assert(server.puts[0]["items"][1]["started_at"] == period + 1000 + 86400);
+  assert(server.puts[0]["items"][2]["started_at"] == savedNow - 5000);
+
+  // A period that ended in another power loss is never measured: its sessions go as they are.
+  assert(logSession(period + 200000, 60, period + 199000));
+  fake::estimatePeriod = period + 300000;
+  assert(readingSessionLog::upload(sync));
+  assert(server.puts.size() == 2 && server.puts[1]["items"][0]["started_at"] == period + 200000);
+  fake::estimatePeriod = 0;
+}
+
+// A restart that never closes the book leaves the copy of its session, which the next boot logs.
+void openSessionSurvivesARestart() {
+  fake::reset();
+  constexpr char openCopy[] = "/.crosspoint/reading_session_open.json";
+  constexpr int64_t period = 1760000000;
+  readingSessionLog::recoverOpenSession();  // nothing to log
+  assert(fake::files.empty());
+
+  assert(readingSessionLog::saveOpenSession(document, book, "Title", {1700000000, 0, 300, 0, 10}));
+  assert(readingSessionLog::saveOpenSession(document, book, "Title", {1700000000, 0, 600, 0, 20}));
+  PersistableStoreBase::cardFails = true;
+  readingSessionLog::recoverOpenSession();
+  assert(fake::files.contains(openCopy));
+  PersistableStoreBase::cardFails = false;
+  readingSessionLog::recoverOpenSession();
+  assert(!fake::files.contains(openCopy));
+  assert(storedLog().find("\"secs\":600") != std::string::npos);
+  assert(storedLog().find("\"secs\":300") == std::string::npos);
+
+  // Closed normally, the session is logged once.
+  assert(readingSessionLog::saveOpenSession(document, book, "Title", {1700010000, 0, 300, 0, 10}));
+  assert(logSession(1700010000, 400));
+  assert(!fake::files.contains(openCopy));
+
+  // Logged after its clock was measured: the corrected time goes into the line.
+  assert(readingSessionLog::recordClockCorrection(period, 1000));
+  assert(logSession(period + 50, 60, period));
+  assert(storedLog().find("\"start\":1760001050") != std::string::npos);
+  assert(storedLog().find("\"est\":1760000000,\"shift\":1000") != std::string::npos);
+}
 
 // A bookmark file that cannot be read now is not replaced: the list being saved was not made from it.
 // One that will never read is.
@@ -433,6 +703,8 @@ void damagedFileIsSynced() {
 }
 
 int main() {
+  setenv("TZ", "UTC0", 1);
+  tzset();
   fake::syncHeap = 100000;  // room for the heap transfer buffer and TLS
   localDeletionIsRemembered();
   unreadableFileIsKept();
@@ -445,5 +717,9 @@ int main() {
   bookmarksMerge();
   engineGatesEveryUpload();
   summaryIsCutOnCharacterBoundary();
+  sessionsUploadOnce();
+  sessionsBeforeTheDayStartWaitForTheServer();
+  sessionsOfAnEstimatedClockAreCorrected();
+  openSessionSurvivesARestart();
   puts("Sync extension tests passed");
 }
