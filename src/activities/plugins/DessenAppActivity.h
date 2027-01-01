@@ -42,6 +42,9 @@ class DessenAppActivity final : public Activity {
 #endif
 
   bool loadApp();
+  // With the board's bezel insets for the current rotation, which the app draws
+  // inside; they are 0 for a full-screen app.
+  freeink::ui::DeviceContext deviceContext() const;
   // home: the reader pressed Home, so leave as Home does.
   void leaveApp(bool home = false);
   void openKeyboard();       // service asked for text input
@@ -52,6 +55,7 @@ class DessenAppActivity final : public Activity {
   const bool homeLauncher;
   // Opened in place of the built-in Insights, which shows when the app cannot run.
   const bool insightsTab;
+  bool fullScreen = false;
   freeink::ui::GfxRendererTarget uiTarget;
   std::unique_ptr<uint8_t[]> memory;
   // host, pendingInput: written by the render task and by loop() under RenderLock.

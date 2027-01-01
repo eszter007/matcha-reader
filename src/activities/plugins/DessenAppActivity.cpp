@@ -1,6 +1,7 @@
 #if CROSSPOINT_DESSEN_APPS
 #include "DessenAppActivity.h"
 
+#include <ArduinoJson.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -30,6 +31,19 @@ constexpr unsigned long FORCE_QUIT_HOLD_MS = 1000;
 // not slow it. ponytail: tuned by eye; raise if a heavy app's first frame drags.
 constexpr uint32_t STEP_BUDGET = 200000;
 constexpr int MAX_STEPS_PER_RENDER = 16;
+constexpr size_t MAX_MANIFEST_SIZE = 8 * 1024;
+
+// "fullscreen": true in the plugin's manifest.json: the app draws up to the panel's edges.
+bool wantsFullScreen(const std::string& appDir) {
+  const std::string path = appDir + "/manifest.json";
+  std::string raw;
+  if (!Storage.exists(path.c_str()) || !Storage.readFileToString("DSN", path, MAX_MANIFEST_SIZE, raw)) return false;
+  JsonDocument filter;
+  filter["fullscreen"] = true;
+  JsonDocument doc;
+  return deserializeJson(doc, raw, DeserializationOption::Filter(filter)) == DeserializationError::Ok &&
+         (doc["fullscreen"] | false);
+}
 
 bool hasEvent(const fui::InputSnapshot& s) {
   return s.confirm || s.back || s.prev || s.next || (s.touchReleased && s.touchX >= 0);
@@ -44,7 +58,18 @@ DessenAppActivity::DessenAppActivity(GfxRenderer& renderer, MappedInputManager& 
       insightsTab(insightsTab),
       uiTarget(makeUiTarget(renderer)) {}
 
+fui::DeviceContext DessenAppActivity::deviceContext() const {
+  fui::DeviceContext device = uiTarget.deviceContext();
+  if (fullScreen) device.safeArea = fui::Insets{};
+  return device;
+}
+
 bool DessenAppActivity::loadApp() {
+  // appDir = the plugin folder; appName = its basename. These scope the app's
+  // device id and key store.
+  const size_t slash = appPath.find_last_of('/');
+  const std::string appDir = slash == std::string::npos ? "/" : appPath.substr(0, slash);
+  fullScreen = wantsFullScreen(appDir);  // before the app takes its memory
   HalFile file;
   if (!Storage.openFileForRead("DSN", appPath, file)) return false;
   const size_t size = file.fileSize();
@@ -74,10 +99,6 @@ bool DessenAppActivity::loadApp() {
 #ifdef BOARD_HAS_PSRAM
   host.setPsram(true);  // dsn_device's has_psram
 #endif
-  // appDir = the plugin folder; appName = its basename. These scope the app's
-  // device id and key store.
-  const size_t slash = appPath.find_last_of('/');
-  const std::string appDir = slash == std::string::npos ? "/" : appPath.substr(0, slash);
   const size_t nameSlash = appDir.find_last_of('/');
   const std::string appName = nameSlash == std::string::npos ? appDir : appDir.substr(nameSlash + 1);
   services = makeUniqueNoThrow<CrosspointServices>(appName, appDir);
@@ -196,7 +217,7 @@ void DessenAppActivity::loop() {
   // on the spot a header back button lives. touchX/Y are panel coordinates;
   // the safe-area origin is the app's (0,0).
   if (homeLauncher && snap.longPress) {
-    const fui::DeviceContext dev = uiTarget.deviceContext();
+    const fui::DeviceContext dev = deviceContext();
     const int ox = dev.safeArea.left, oy = dev.safeArea.top;
     if (snap.touchX >= ox && snap.touchX < ox + 88 && snap.touchY >= oy && snap.touchY < oy + 72) {
       leaveApp();
@@ -356,8 +377,7 @@ void DessenAppActivity::showFrame() {
 
 void DessenAppActivity::render(RenderLock&&) {
   if (!services || host.state() == dessen::State::Launch) return;
-  // Carries the board's bezel insets for the current rotation; the app draws inside them.
-  const fui::DeviceContext device = uiTarget.deviceContext();
+  const fui::DeviceContext device = deviceContext();
   bool drew = false;
   dessen::State state = dessen::State::Running;
   for (int i = 0; i < MAX_STEPS_PER_RENDER; i++) {
