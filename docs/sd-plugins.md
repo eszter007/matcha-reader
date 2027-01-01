@@ -36,6 +36,10 @@ CrossPoint opens its built-in Home when the selected launcher is unavailable,
 is being installed, fails to load, or Plugins is disabled. To leave a custom
 launcher, hold Back for one second, or on touch devices long-press the top-left
 header Back area.
+An app normally draws inside the panel's safe area (a small margin for the bezel
+and rounded corners). With `"fullscreen": true` in its `manifest.json` it gets
+the whole panel. The insets it reads are then 0, so choose a margin that keeps
+text and buttons away from the edges.
 In Matcha, two app names have a place of their own: an app called `insights`
 opens instead of the built-in Insights, and an app called `flashcards` gets a tab
 in the Cover Grid theme's tab bar. The name is the plugin folder's, or else the
