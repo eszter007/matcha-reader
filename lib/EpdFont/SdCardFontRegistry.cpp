@@ -94,6 +94,13 @@ bool pathFits(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo& file
   return family.filePath(file, path, sizeof(path));
 }
 
+// Puts the backup of an interrupted font update back. Call only if isReplaceInterrupted().
+bool restoreFont(const std::string& fontPath) {
+  // The font is missing or empty here, and recoverWrittenFile() drops the backup if there is a file.
+  if (Storage.exists(fontPath.c_str()) && !Storage.remove(fontPath.c_str())) return false;
+  return Storage.recoverWrittenFile(fontPath.c_str());
+}
+
 // True if `filename` is the backup of an interrupted font update and the old font is back in place.
 bool restoreInterruptedReplace(const char* dirPath, const char* filename) {
   static constexpr char BACKUP_EXT[] = ".bak";
@@ -104,7 +111,7 @@ bool restoreInterruptedReplace(const char* dirPath, const char* filename) {
   std::string fontPath = std::string(dirPath) + "/";
   fontPath.append(filename, nameLen - BACKUP_EXT_LEN);
   if (!SdCardFontRegistry::isReplaceInterrupted(fontPath)) return false;
-  const bool restored = Storage.recoverWrittenFile(fontPath.c_str());
+  const bool restored = restoreFont(fontPath);
   LOG_INF("SDREG", "Interrupted font update: %s %s", fontPath.c_str(), restored ? "restored" : "not restored");
   return restored;
 }
@@ -152,7 +159,7 @@ bool SdCardFontRegistry::isReplaceInterrupted(const std::string& fontPath) {
 }
 
 bool SdCardFontRegistry::prepareReplace(const std::string& fontPath) {
-  if (!isReplaceInterrupted(fontPath) || Storage.recoverWrittenFile(fontPath.c_str())) return true;
+  if (!isReplaceInterrupted(fontPath) || restoreFont(fontPath)) return true;
   LOG_ERR("SDREG", "Could not restore font: %s", fontPath.c_str());
   return false;
 }

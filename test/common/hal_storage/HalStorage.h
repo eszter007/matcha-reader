@@ -261,8 +261,7 @@ class HalStorage {
   bool recoverWrittenFile(const char* path) {
     const std::string backup = std::string(path) + ".bak";
     if (!exists(backup.c_str())) return true;
-    if (exists(path) && !remove(path)) return false;
-    return rename(backup.c_str(), path);
+    return exists(path) ? remove(backup.c_str()) : rename(backup.c_str(), path);
   }
   bool replaceFile(const char* tmpPath, const char* path) {
     if (!recoverWrittenFile(path)) return false;
@@ -274,7 +273,11 @@ class HalStorage {
       if (previous) recoverWrittenFile(path);
       return false;
     }
-    return !previous || remove(backup.c_str());
+    if (previous && !remove(backup.c_str())) {
+      if (remove(path)) rename(backup.c_str(), path);
+      return false;
+    }
+    return true;
   }
 
  private:

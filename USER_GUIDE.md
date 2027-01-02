@@ -261,7 +261,7 @@ The list keeps an index of up to 4,096 books on the SD card, so you can find a b
 * **Recent** shows the ten books you opened most recently first, then the rest of your books by file date. Turn on
   **Hide New Files in Recent** in **Settings → Library** to show only the books you opened.
 * **Title** groups books by the first letter of the title. Titles that start with a number or a symbol go under `#`. Other alphabets, such as Hebrew, get their own groups.
-* **Author** groups books by author.
+* **Author** groups books by author. On a touch device, tap an author's name in the search results of this tab to see all books by that author. Tap the name again, or go back, to return to the results.
 * The folder button at the top right opens Browse Files. With buttons, press **Right** on the tabs to select it, then **Confirm**. Press **Back** at the top of the card to return to the list.
 
 `My Clippings.txt`, `crash_report.txt` and `reset_report.txt` in the main folder of the SD card are not listed. They stay in **Browse Files**.

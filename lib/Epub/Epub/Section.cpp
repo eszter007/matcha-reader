@@ -299,7 +299,8 @@ namespace {
 // v150: a footnote is stored on the page its reference is drawn on, also after hyphenated words.
 // v151: headings follow the font weight of the book's CSS, and a block's weight is inherited by the blocks inside it.
 //       Binary layout unchanged.
-constexpr uint8_t SECTION_FILE_VERSION = 151;
+// v152: a word with a dash or a word joiner at its edge is hyphenated.
+constexpr uint8_t SECTION_FILE_VERSION = 152;
 // The first byte of the file. Up to v140 it held the version, or 282 minus the version for a stopped build, which took
 // every value but these three: a file of that time is never read as one of these.
 // Cut off: patched to one of the others as the last step of a build, so an unfinished file is never taken for a whole

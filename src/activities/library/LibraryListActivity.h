@@ -77,6 +77,10 @@ class LibraryListActivity final : public UiTabListActivity {
   static constexpr freeink::ui::ActionId ACTION_FILES = ACTION_SEARCH + 1;
   static constexpr freeink::ui::ActionId ACTION_BACK = ACTION_FILES + 1;
   static constexpr freeink::ui::ActionId ACTION_REBUILD = ACTION_BACK + 1;
+#if FREEINK_CAP_TOUCH
+  // A tap on an author heading in Author-sorted search results.
+  static constexpr freeink::ui::ActionId ACTION_AUTHOR_HEADING = ACTION_REBUILD + 1;
+#endif
 
   // Walk the card and write a fresh index. Blocking, with a popup: at ~70 books
   // it is well under a second, and it only runs when the index is missing or the
@@ -115,6 +119,13 @@ class LibraryListActivity final : public UiTabListActivity {
   // Button boards: the header's Files button is a key stop to the right of the tabs.
   int headerButton = -1;  // the header button under the cursor, -1 for the tabs
   static void backActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+#if FREEINK_CAP_TOUCH
+  static void authorHeadingTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  // Author-sorted search results: a heading tap narrows the list to every book
+  // by that author; a tap on the heading there returns to the results.
+  void toggleAuthorOnly(int entry);
+  void leaveAuthorOnly();
+#endif
 
   // Data
   void applyFilter();
@@ -180,6 +191,15 @@ class LibraryListActivity final : public UiTabListActivity {
   std::unique_ptr<uint16_t[]> filtered;
   uint16_t filteredCount = 0;
   bool filterFailed = false;
+#if FREEINK_CAP_TOUCH
+  // Author-only view of a search: while set, the filter keeps every book whose
+  // author identity (LibraryIndexFile::readAuthorIdentity) is authorOnlyId
+  // instead of the query's matches. The query stays, so leaving returns to its
+  // results at the position saved in searchNav.
+  bool authorOnly = false;
+  std::string authorOnlyId;
+  freeink::ui::ListNav searchNav;
+#endif
 
   // One start row per group. Grouping is only offered for the sorted <=512-book
   // index, so this fallible allocation is at most 1 KiB and is reused after its
