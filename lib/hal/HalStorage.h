@@ -71,8 +71,8 @@ class HalStorage {
   // Move a fully written temp file over `path`, replacing any existing file. The old file is kept
   // as `path`.bak until the new one is in place.
   bool replaceFile(const char* tmpPath, const char* path);
-  // Puts back `path`.bak left by a replaceFile() a power cut interrupted. True when there was
-  // nothing to recover.
+  // Cleans up after a replaceFile() a power cut interrupted: puts `path`.bak back, or deletes it if
+  // `path` exists, even empty. True when there was nothing to recover.
   bool recoverWrittenFile(const char* path);
   bool rmdir(const char* path);
 

@@ -143,6 +143,11 @@ when the memory runs out or a card read fails.
 
 ## `section.bin`
 
+### Version 152 (fork numbering)
+
+No change to the records. Words with a dash or a word joiner at an edge (`word—`, `—word`, `word&#x2060;—`) are
+hyphenated. The edge character stopped this before. Cached pages are rebuilt.
+
 ### Version 151 (fork numbering)
 
 No change to the records. Headings follow the `font-weight` of the book's CSS and are bold when it sets none. The weight

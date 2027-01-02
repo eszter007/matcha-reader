@@ -1,4 +1,5 @@
 #pragma once
+#include <BoardConfig.h>
 #include <FreeInkApp.h>
 #include <FreeInkUIGfxRenderer.h>
 
@@ -26,8 +27,15 @@ class UiAppHost {
   // capacity-templated, so per-screen capacities each minted a fresh copy of
   // that code in flash. The wider interaction buffer costs ~300 bytes of RAM
   // per live host, bounded by the activity stack depth. Handlers: the reader
-  // toolbar registers 8 actions, and an action past the limit is dropped silently.
+  // toolbar and the touch Library register 8 actions. An action past the limit
+  // is dropped, and renderUi() logs it.
+#if FREEINK_CAP_TOUCH
+  // 32 leaves room for the Library's tappable author headings on a page of
+  // one-book authors.
+  using UiApp = freeink::ui::FreeInkApp<32, 8>;
+#else
   using UiApp = freeink::ui::FreeInkApp<24, 8>;
+#endif
   using UiScreen = UiApp::ScreenType;
 
   explicit UiAppHost(const GfxRenderer& renderer);
